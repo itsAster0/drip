@@ -1,0 +1,426 @@
+//! A module as bytes, by `docs/module.md`.
+
+use crate::{Func, Ins, Module, Op, Refused, Type};
+
+const START: &[u8; 4] = b"DRIP";
+const VERSION: u32 = 1;
+const NO_RESULT: u32 = u32::MAX;
+
+/// Every instruction, at the place of its number.
+pub const OPS: [Op; Op::COUNT as usize] = [
+    Op::Int,
+    Op::IntK,
+    Op::Num,
+    Op::Bool,
+    Op::Text,
+    Op::Move,
+    Op::AddI,
+    Op::SubI,
+    Op::MulI,
+    Op::DivI,
+    Op::RemI,
+    Op::AddIK,
+    Op::MulIK,
+    Op::RemIK,
+    Op::AddN,
+    Op::SubN,
+    Op::MulN,
+    Op::DivN,
+    Op::ToNum,
+    Op::Floor,
+    Op::ScaleN,
+    Op::MulAddN,
+    Op::EqI,
+    Op::LtI,
+    Op::LeI,
+    Op::EqN,
+    Op::LtN,
+    Op::LeN,
+    Op::EqT,
+    Op::EqR,
+    Op::Not,
+    Op::Jump,
+    Op::Back,
+    Op::JumpIf,
+    Op::JumpNot,
+    Op::JumpLtI,
+    Op::JumpLeI,
+    Op::JumpLtIK,
+    Op::Loop,
+    Op::Some,
+    Op::Nil,
+    Op::JumpNil,
+    Op::Call,
+    Op::Ret,
+    Op::RetNone,
+    Op::Stop,
+    Op::New,
+    Op::GetF,
+    Op::SetF,
+    Op::NewL,
+    Op::LenL,
+    Op::GetL,
+    Op::TryL,
+    Op::SetL,
+    Op::Push,
+    Op::RemoveL,
+    Op::NewM,
+    Op::LenM,
+    Op::TryM,
+    Op::SetM,
+    Op::RemoveM,
+    Op::KeyM,
+    Op::Join,
+    Op::LenT,
+    Op::IntT,
+];
+
+const _: () = {
+    let mut at = 0;
+    while at < OPS.len() {
+        assert!(OPS[at] as usize == at);
+        at += 1;
+    }
+};
+
+/// The length of each list has to fit in 32 bits.
+pub fn encode(module: &Module) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend(START);
+    out.extend(VERSION.to_le_bytes());
+    list(&mut out, &module.types, |out, t| {
+        let (case, x, y) = match *t {
+            Type::Int => (0, 0, 0),
+            Type::Num => (1, 0, 0),
+            Type::Bool => (2, 0, 0),
+            Type::Text => (3, 0, 0),
+            Type::List(item) => (4, item, 0),
+            Type::Map(key, value) => (5, key, value),
+            Type::Record(r) => (6, r, 0),
+            Type::Opt(t) => (7, t, 0),
+        };
+        out.push(case);
+        u16_out(out, &x);
+        u16_out(out, &y);
+    });
+    list(&mut out, &module.records, |out, r| list(out, r, u16_out));
+    list(&mut out, &module.ints, |out, n| out.extend(n.to_le_bytes()));
+    list(&mut out, &module.nums, |out, n| {
+        out.extend(n.to_bits().to_le_bytes());
+    });
+    list(&mut out, &module.texts, |out, text| {
+        list(out, text.as_bytes(), |out, byte| out.push(*byte));
+    });
+    list(&mut out, &module.funcs, |out, f| {
+        out.push(f.inputs);
+        out.extend(f.result.map_or(NO_RESULT, u32::from).to_le_bytes());
+        list(out, &f.regs, u16_out);
+        list(out, &f.code, |out, ins| {
+            out.extend([ins.op as u8, ins.a, ins.b, ins.c]);
+            out.extend(ins.k.to_le_bytes());
+        });
+    });
+    out
+}
+
+fn u16_out(out: &mut Vec<u8>, n: &u16) {
+    out.extend(n.to_le_bytes());
+}
+
+fn list<T>(out: &mut Vec<u8>, items: &[T], mut item: impl FnMut(&mut Vec<u8>, &T)) {
+    out.extend((items.len() as u32).to_le_bytes());
+    for one in items {
+        item(out, one);
+    }
+}
+
+/// Reads what `encode` wrote. It only looks at the bytes; `check` looks at what they mean.
+pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
+    let mut r = Reader { bytes, at: 0 };
+    if r.take()? != *START {
+        return Err(r.refused("this isn't a module"));
+    }
+    if r.u32()? != VERSION {
+        return Err(r.refused("the version is unknown"));
+    }
+    // The fields are read in the order in which they are written here.
+    let module = Module {
+        types: r.list(5, Reader::type_entry)?,
+        records: r.list(4, |r| r.list(2, Reader::u16))?,
+        ints: r.list(8, |r| Ok(i64::from_le_bytes(r.take()?)))?,
+        nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
+        texts: r.list(4, Reader::text)?,
+        funcs: r.list(13, Reader::func)?,
+    };
+    if r.at != bytes.len() {
+        return Err(r.refused("something follows the module"));
+    }
+    Ok(module)
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn refused(&self, why: &'static str) -> Refused {
+        Refused {
+            func: 0,
+            at: self.at,
+            why,
+        }
+    }
+
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], Refused> {
+        let Some(chunk) = self.bytes[self.at..].first_chunk() else {
+            return Err(self.refused("the bytes end too early"));
+        };
+        self.at += N;
+        Ok(*chunk)
+    }
+
+    fn u16(&mut self) -> Result<u16, Refused> {
+        self.take().map(u16::from_le_bytes)
+    }
+
+    fn u32(&mut self) -> Result<u32, Refused> {
+        self.take().map(u32::from_le_bytes)
+    }
+
+    /// The length of a list whose items take at least `least` bytes each. So a wrong length can't reserve much memory.
+    fn len(&mut self, least: usize) -> Result<usize, Refused> {
+        let len = self.u32()? as usize;
+        if len > (self.bytes.len() - self.at) / least {
+            return Err(self.refused("a list is longer than the bytes"));
+        }
+        Ok(len)
+    }
+
+    fn list<T>(
+        &mut self,
+        least: usize,
+        mut item: impl FnMut(&mut Self) -> Result<T, Refused>,
+    ) -> Result<Vec<T>, Refused> {
+        let len = self.len(least)?;
+        let mut items = Vec::with_capacity(len);
+        for _ in 0..len {
+            items.push(item(self)?);
+        }
+        Ok(items)
+    }
+
+    fn type_entry(&mut self) -> Result<Type, Refused> {
+        let [case] = self.take()?;
+        let (x, y) = (self.u16()?, self.u16()?);
+        Ok(match (case, x, y) {
+            (0, 0, 0) => Type::Int,
+            (1, 0, 0) => Type::Num,
+            (2, 0, 0) => Type::Bool,
+            (3, 0, 0) => Type::Text,
+            (4, item, 0) => Type::List(item),
+            (5, key, value) => Type::Map(key, value),
+            (6, r, 0) => Type::Record(r),
+            (7, t, 0) => Type::Opt(t),
+            (0..=7, ..) => return Err(self.refused("an unused part of a type isn't 0")),
+            _ => return Err(self.refused("a type is unknown")),
+        })
+    }
+
+    fn text(&mut self) -> Result<String, Refused> {
+        let len = self.len(1)?;
+        let Ok(text) = str::from_utf8(&self.bytes[self.at..self.at + len]) else {
+            return Err(self.refused("a text isn't UTF-8"));
+        };
+        self.at += len;
+        Ok(text.into())
+    }
+
+    fn func(&mut self) -> Result<Func, Refused> {
+        let [inputs] = self.take()?;
+        let result = match self.u32()? {
+            NO_RESULT => None,
+            t => Some(u16::try_from(t).map_err(|_| self.refused("a result is too large"))?),
+        };
+        Ok(Func {
+            inputs,
+            result,
+            regs: self.list(2, Self::u16)?,
+            code: self.list(8, Self::ins)?,
+        })
+    }
+
+    fn ins(&mut self) -> Result<Ins, Refused> {
+        let [op, a, b, c] = self.take()?;
+        let Some(&op) = OPS.get(usize::from(op)) else {
+            return Err(self.refused("an instruction is unknown"));
+        };
+        let k = i32::from_le_bytes(self.take()?);
+        Ok(Ins { op, a, b, c, k })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> Module {
+        Module {
+            types: vec![
+                Type::Int,
+                Type::Num,
+                Type::Bool,
+                Type::Text,
+                Type::List(1),
+                Type::Map(3, 0x1234),
+                Type::Record(1),
+                Type::Opt(3),
+            ],
+            records: vec![vec![], vec![0, 6]],
+            ints: vec![i64::MIN, -1],
+            nums: vec![-0.0, f64::INFINITY],
+            texts: vec!["".into(), "é🙂".into()],
+            funcs: vec![
+                Func {
+                    inputs: 2,
+                    result: Some(3),
+                    regs: vec![0, 0x0102],
+                    code: OPS
+                        .iter()
+                        .map(|&op| Ins {
+                            op,
+                            a: 1,
+                            b: 2,
+                            c: 255,
+                            k: -2,
+                        })
+                        .collect(),
+                },
+                Func {
+                    inputs: 0,
+                    result: None,
+                    regs: vec![],
+                    code: vec![],
+                },
+            ],
+        }
+    }
+
+    /// An empty module: the start and six empty lists.
+    fn empty() -> Vec<u8> {
+        encode(&Module::default())
+    }
+
+    fn why(bytes: &[u8]) -> &'static str {
+        decode(bytes).expect_err("it was accepted").why
+    }
+
+    #[test]
+    fn gives_the_same_module_back() {
+        assert_eq!(decode(&encode(&sample())), Ok(sample()));
+        let nan = Module {
+            nums: vec![f64::from_bits(0x7ff8_0000_0000_0123)],
+            ..Module::default()
+        };
+        let back = decode(&encode(&nan)).unwrap();
+        assert_eq!(back.nums[0].to_bits(), 0x7ff8_0000_0000_0123);
+    }
+
+    /// Written by hand from `docs/module.md`, so a mistake that `encode` and `decode` share shows up.
+    #[test]
+    fn has_the_bytes_of_the_document() {
+        let module = Module {
+            types: vec![Type::Map(3, 0x0102)],
+            records: vec![vec![5]],
+            ints: vec![-2],
+            nums: vec![1.0],
+            texts: vec!["é".into()],
+            funcs: vec![Func {
+                inputs: 1,
+                result: None,
+                regs: vec![7],
+                code: vec![Ins {
+                    op: Op::IntK,
+                    a: 2,
+                    b: 3,
+                    c: 4,
+                    k: -1,
+                }],
+            }],
+        };
+        let bytes: &[&[u8]] = &[
+            b"DRIP\x01\0\0\0",
+            b"\x01\0\0\0\x05\x03\0\x02\x01",
+            b"\x01\0\0\0\x01\0\0\0\x05\0",
+            b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
+            b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
+            b"\x01\0\0\0\x02\0\0\0\xc3\xa9",
+            b"\x01\0\0\0\x01\xff\xff\xff\xff",
+            b"\x01\0\0\0\x07\0",
+            b"\x01\0\0\0\x01\x02\x03\x04\xff\xff\xff\xff",
+        ];
+        assert_eq!(encode(&module), bytes.concat());
+    }
+
+    #[test]
+    fn refuses_bytes_that_are_cut_or_go_on() {
+        let bytes = encode(&sample());
+        for end in 0..bytes.len() {
+            assert!(decode(&bytes[..end]).is_err(), "{end}");
+        }
+        let more = [&bytes[..], &[0]].concat();
+        assert_eq!(why(&more), "something follows the module");
+    }
+
+    #[test]
+    fn refuses_wrong_bytes() {
+        let set = |at: usize, new: &[u8]| {
+            let mut bytes = empty();
+            bytes.splice(at..at + 4, new.iter().copied());
+            bytes
+        };
+        assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
+        assert_eq!(why(&set(4, &[2, 0, 0, 0])), "the version is unknown");
+        assert_eq!(
+            why(&set(8, &[1, 0, 0, 0, 8, 0, 0, 0, 0])),
+            "a type is unknown"
+        );
+        for unused in [[0, 1, 0, 0, 0], [3, 0, 0, 1, 0], [4, 0, 0, 0, 1]] {
+            let one = [&[1, 0, 0, 0][..], &unused].concat();
+            assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
+        }
+        let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
+        assert_eq!(why(&set(24, &text)), "a text isn't UTF-8");
+        let result = [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        assert_eq!(why(&set(28, &result)), "a result is too large");
+        let mut code = encode(&Module {
+            funcs: vec![Func {
+                inputs: 0,
+                result: None,
+                regs: vec![],
+                code: vec![Ins {
+                    op: Op::Stop,
+                    a: 0,
+                    b: 0,
+                    c: 0,
+                    k: 0,
+                }],
+            }],
+            ..Module::default()
+        });
+        let op = code.len() - 8;
+        code[op] = Op::COUNT;
+        assert_eq!(why(&code), "an instruction is unknown");
+    }
+
+    /// Each of the six lists says it has four billion items. Reserving that would end the test.
+    #[test]
+    fn a_wrong_length_reserves_nothing() {
+        for list in 0..6 {
+            let mut bytes = empty();
+            let at = 8 + list * 4;
+            bytes[at..at + 4].fill(0xff);
+            assert_eq!(why(&bytes), "a list is longer than the bytes");
+        }
+    }
+}
