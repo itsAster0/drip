@@ -321,8 +321,8 @@ fn like(card: Card) {
 The screen shows the like at once. If the request fails, `undo` reverses what this event did to state and
 ends the event. It only works where an effect can fail.
 
-- Each value goes back only if nothing else changed it since. Otherwise it stays, so a newer answer from the server is
-  never lost.
+- **It takes out what this event wrote, and nothing else.** What another event or the server wrote since stays. When two likes
+  both fail, in any order, both are gone.
 - It reverses everything this event changed since it started, also before an earlier pause.
 - It can't take back what was sent to the phone or the network.
 
@@ -498,7 +498,7 @@ one version for each way a value is stored, and only those that are used.
 ### One run at a time
 
 `single fn sign_in()` never runs twice at once. A second call with the same inputs joins the first and gets
-its answer. A call with other inputs waits. Once started, it goes on when its callers are gone, but not when its
+its answer. A call with other inputs waits, and so does one from a newer version of the code. Once started, it goes on when its callers are gone, but not when its
 scope closes.
 
 ## Screens and views
