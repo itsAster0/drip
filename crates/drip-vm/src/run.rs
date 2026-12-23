@@ -128,29 +128,29 @@ impl Vm {
             }
             macro_rules! call {
                 () => {{
-                        step!();
-                        if left < ONE_CALL {
-                            return Err(Bug::Depth);
-                        }
-                        left -= ONE_CALL;
-                        let from = r.add(usize::from((*i).b));
-                        // Over the last register of this function and the place for the way back.
-                        let size = usize::from((*i).c) + 2;
-                        r = r.add(size);
-                        *r.sub(1) = way_back(i.offset_from_unsigned(code), size);
-                        i = i.offset((*i).k as isize);
-                        let head = i.sub(1);
-                        // One by one: a wide read of registers that were just written waits for those writes.
-                        *r = *from;
-                        *r.add(1) = *from.add(1);
-                        r.add(usize::from((*head).a))
-                            .cast::<[u64; ZEROS]>()
-                            .write([0; ZEROS]);
-                        if (*head).c != 0 {
-                            large_frame(from, r, head);
-                        }
-                        continue;
-                                    }};
+                    step!();
+                    if left < ONE_CALL {
+                        return Err(Bug::Depth);
+                    }
+                    left -= ONE_CALL;
+                    let from = r.add(usize::from((*i).b));
+                    // Over the last register of this function and the place for the way back.
+                    let size = usize::from((*i).c) + 2;
+                    r = r.add(size);
+                    *r.sub(1) = way_back(i.offset_from_unsigned(code), size);
+                    i = i.offset((*i).k as isize);
+                    let head = i.sub(1);
+                    // One by one: a wide read of registers that were just written waits for those writes.
+                    *r = *from;
+                    *r.add(1) = *from.add(1);
+                    r.add(usize::from((*head).a))
+                        .cast::<[u64; ZEROS]>()
+                        .write([0; ZEROS]);
+                    if (*head).c != 0 {
+                        large_frame(from, r, head);
+                    }
+                    continue;
+                }};
             }
             macro_rules! ret {
                 ($value:expr) => {{
