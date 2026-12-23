@@ -24,22 +24,23 @@ the end, each a `u8` and its values:
 | Nr | Change | Values | What it does |
 |---|---|---|---|
 | 1 | `make` | node, part `u8` | A new node, not on the screen yet |
-| 2 | `put` | parent, node, index `u32` | Puts it into a `box` or `scroll`, before the child that has this index then. Moves it when it is elsewhere, and keeps its state |
+| 2 | `put` | parent, node, index `u32` | Puts it into a `box` or `scroll`. One that is already somewhere is taken out first, and keeps its state. Then it goes before the child that has this index, or to the end when the index is the number of children |
 | 3 | `drop` | node | Removes it and everything in it |
 | 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
 | 5 | `look` | node, look, motion `u16` | How a `box` is drawn |
 | 6 | `text` | node, paragraph | What a `text` shows |
 | 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or `http` for what a plugin has fetched |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
-| 9 | `input` | node, run `u32`, value text, hint text, paragraph style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
+| 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
-| 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | |
+| 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | Goes to this place, and ends a drag or fling |
 | 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 16 scrolling |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
 | 17 | `phone` | node, name text, data | A view from a plugin. `data` is a `u32` with its size, and bytes that only the plugin reads |
+| 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -71,7 +72,7 @@ end.
 ## `measure`: how large a text is
 
 The engine sends a count `u32` of questions: the greatest width `i32` (-1 is no limit) and a paragraph. For each, the answer is
-width, height and first baseline as `i32`. The renderer keeps the layout and draws the same one later, so both always agree.
+width, height and first baseline as `i32`, rounded up. A width that is rounded down would break a line that fits. The renderer keeps the layout and draws the same one later, so both always agree.
 
 ## `deliver`: what the user did
 
@@ -89,6 +90,15 @@ One block for each event. It starts with a `u8`:
 | 8 | `back` | The phone's back |
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool` |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
+
+## Lists
+
+A list only has the rows near the visible part. The engine guesses how tall the others are. When a guess above the visible
+part was wrong, the rows get new places and the same block has a `scroll_by` with the difference, so nothing seems to move.
+The engine can't use `scroll_to` for this, because the user has scrolled on since the last `scrolled`.
+
+A scroll is only kept inside its content after the whole block, because the size can come before or after the `scroll_by`.
+When that moves it, the renderer sends `scrolled`.
 
 ## Typing
 
