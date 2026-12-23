@@ -520,6 +520,49 @@ fn the_thread_writes_whole_events() {
     });
 }
 
+/// While a new release hasn't shown its first screen, only the memory knows what it saves.
+#[test]
+fn held_values_reach_the_disk_only_once_they_may() {
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let before = [set("a|x", "1", false), set("a|f", "2", true)];
+    saved.write(before.into()).unwrap();
+    saved.flush().unwrap();
+    drop(saved);
+    let change = |saved: &mut Saved| {
+        saved.write(kept("b", "3")).unwrap();
+        assert_eq!(saved.get(b"b"), Some(&b"3"[..]));
+        saved.clear_fetched();
+        assert_eq!(saved.get(b"a|f"), None);
+        saved.forget(b"a|");
+        assert_eq!(saved.get(b"a|x"), None);
+        saved.write(kept("a|x", "4")).unwrap();
+    };
+
+    // The release never shows a screen. Not even closing the app writes anything.
+    let bytes = disk.world().all_bytes().concat();
+    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    saved.hold();
+    change(&mut saved);
+    assert_eq!(saved.flush(), Err(Error::Held));
+    drop(saved);
+    assert_eq!(disk.world().all_bytes().concat(), bytes);
+
+    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    assert_eq!(saved.get(b"a|x"), Some(&b"1"[..]));
+    saved.hold();
+    change(&mut saved);
+    saved.let_go();
+    assert_eq!(saved.get(b"a|x"), Some(&b"4"[..]));
+    saved.flush().unwrap();
+    drop(saved);
+    let (files, _) = Files::open(disk, SMALL).unwrap();
+    let expected: Changes = [set("a|x", "4", false), set("b", "3", false)].into();
+    let mut values = Values::default();
+    values.apply(&expected);
+    assert_eq!(*files.values(), values);
+}
+
 #[test]
 fn write_does_not_wait_for_the_disk() {
     let disk = Pretend::new(0);

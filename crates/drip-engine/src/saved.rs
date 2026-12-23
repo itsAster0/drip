@@ -40,6 +40,8 @@ pub enum Error {
     ValueTooLarge(usize),
     /// All values would take this many bytes, more than [`MAX_STORE`].
     StoreTooLarge(usize),
+    /// Everything waits for [`Saved::let_go`].
+    Held,
     /// `StorageFull` when the phone has no space left.
     Disk(ErrorKind),
 }
@@ -65,6 +67,10 @@ impl fmt::Display for Error {
                 f,
                 "the saved values take {size} bytes together, and {MAX_STORE} is the most"
             ),
+            Error::Held => write!(
+                f,
+                "nothing is saved before the first screen of a new release is there"
+            ),
             Error::Disk(kind) => write!(f, "the saved values can't be read or written: {kind}"),
         }
     }
@@ -75,6 +81,8 @@ impl std::error::Error for Error {}
 pub struct Saved {
     values: Values,
     unread: usize,
+    /// What waits for the first screen of a new release.
+    held: Option<Batch>,
     shared: Arc<Shared>,
     writer: Option<JoinHandle<()>>,
 }
@@ -112,7 +120,7 @@ impl Saved {
         Self::open_on(Folder::new(folder)?)
     }
 
-    fn open_on(disk: impl Disk) -> Result<Self, Error> {
+    pub(crate) fn open_on(disk: impl Disk) -> Result<Self, Error> {
         let (files, unread) = Files::open(disk, PIECE)?;
         let values = files.values().clone();
         let shared = Arc::new(Shared::default());
@@ -122,6 +130,7 @@ impl Saved {
         Ok(Saved {
             values,
             unread,
+            held: None,
             shared,
             writer: Some(writer),
         })
@@ -131,6 +140,19 @@ impl Saved {
     /// than that is damage, and every change from there on is lost.
     pub fn unread(&self) -> usize {
         self.unread
+    }
+
+    /// From here on, changes stay in memory until [`Saved::let_go`]. Without that they are gone when the app ends. For a
+    /// release that may still be undone: see `Releases::is_new`.
+    pub fn hold(&mut self) {
+        self.held.get_or_insert_default();
+    }
+
+    /// The release stays, so what it changed may be written.
+    pub fn let_go(&mut self) {
+        if let Some(batch) = self.held.take() {
+            self.send(batch);
+        }
     }
 
     pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
@@ -150,7 +172,10 @@ impl Saved {
         if size > MAX_STORE && size > self.values.size() {
             return Err(Error::StoreTooLarge(size));
         }
-        self.give(changes, |_| ());
+        self.give(Batch {
+            changes,
+            ..Batch::default()
+        });
         Ok(())
     }
 
@@ -158,32 +183,43 @@ impl Saved {
     /// They are gone from the disk after a `flush` that went well. End the prefix so that `1` doesn't also mean `12`.
     pub fn forget(&mut self, prefix: &[u8]) {
         let changes = self.values.without_prefix(prefix);
-        self.give(changes, |batch| batch.forget = true);
+        self.give(Batch {
+            changes,
+            forget: true,
+            ..Batch::default()
+        });
     }
 
     /// Removes every value that can be fetched again. It frees space first and needs none for that, so it also works when
     /// the phone is full.
     pub fn clear_fetched(&mut self) {
         let changes = self.values.without_fetched();
-        self.give(changes, |batch| batch.clear_fetched = true);
+        self.give(Batch {
+            changes,
+            clear_fetched: true,
+            ..Batch::default()
+        });
     }
 
-    fn give(&mut self, changes: Changes, mark: impl FnOnce(&mut Batch)) {
-        self.values.apply(&changes);
-        let mut inbox = self.shared.inbox();
-        if inbox.batch.changes.is_empty() {
-            inbox.batch.changes = changes;
-        } else {
-            inbox.batch.changes.extend(changes);
+    fn give(&mut self, batch: Batch) {
+        self.values.apply(&batch.changes);
+        match &mut self.held {
+            Some(held) => held.add(batch),
+            None => self.send(batch),
         }
-        mark(&mut inbox.batch);
-        drop(inbox);
+    }
+
+    fn send(&self, batch: Batch) {
+        self.shared.inbox().batch.add(batch);
         self.shared.work.notify_one();
     }
 
     /// Waits until everything given so far is on the disk, also after a loss of power. After an error nothing that was on
     /// the disk is lost, the rest is still in memory, and the next `write` or `flush` tries all of it again.
     pub fn flush(&mut self) -> Result<(), Error> {
+        if self.held.is_some() {
+            return Err(Error::Held);
+        }
         let mut inbox = self.shared.inbox();
         inbox.flush = true;
         self.shared.work.notify_one();
@@ -202,7 +238,7 @@ impl Saved {
     }
 }
 
-/// Writes what is left, and waits for it.
+/// Writes what is left, and waits for it. What is held is gone.
 impl Drop for Saved {
     fn drop(&mut self) {
         self.shared.inbox().close = true;
