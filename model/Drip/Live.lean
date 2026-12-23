@@ -1,0 +1,485 @@
+import Drip.Live.Memory
+
+/-! The engine while requests are running and code changes: scopes, tasks, runs, versions. `docs/live.md` says it in words.
+
+Small on purpose. A function is a list of steps without jumps, and a value is a number or a record. What is proved holds
+for every module and every order of `Step`s, so the steps that a task takes could be any. -/
+
+namespace Drip.Live
+
+/-! ## Code -/
+
+/-- One step of a function. `r` and `a` are registers. `up` counts outwards: 0 is the task's own scope, 1 the one around it. -/
+inductive Ins where
+  | num (r : Nat) (n : Int)
+  | add (r a : Nat) (n : Int)
+  /-- State of a scope -/
+  | read (r up name : Nat)
+  | write (up name a : Nat)
+  | make (r : Nat)
+  | get (r a name : Nat)
+  | set (a name r : Nat)
+  /-- Asks the phone or a plugin, and waits. `undo` stands for `else undo`. Without it, a failure gives 0. -/
+  | call (r effect a : Nat) (undo : Bool)
+  /-- Calls the `single fn` of this name in that scope, and waits -/
+  | single (r name up a : Nat) (undo : Bool)
+  /-- Opens a scope inside that one, and closes the one of its kind that was open there -/
+  | enter (up kind key : Nat)
+  | exit (up kind : Nat)
+  /-- The end, with an answer -/
+  | done (a : Nat)
+  | fail
+  | bug
+  deriving DecidableEq, Repr
+
+/-- One `state` or `source` of a kind of scope. `ty` stands for the shape of its type. -/
+structure Slot where
+  kind : Nat
+  name : Nat
+  ty : Nat
+  deriving DecidableEq, Repr
+
+/-- Names are the same in each version: a source is fetched by the function with its name. -/
+structure Module where
+  slots : List Slot
+  funs : List (Nat × List Ins)
+  deriving DecidableEq, Repr
+
+/-- No state has one type in the first and another in the second. -/
+def Module.fits (old new : Module) : Bool :=
+  old.slots.all fun x => new.slots.all fun y => !(x.kind = y.kind && x.name = y.name) || x.ty = y.ty
+
+/-! ## The engine -/
+
+/-- How a task ended, for those that wait for it. -/
+inductive Answer where
+  | ok (v : Val)
+  | failed
+  | bug
+  deriving DecidableEq, Repr
+
+inductive Wait where
+  /-- Can go on -/
+  | got (a : Answer)
+  | call (n : Nat)
+  /-- For the answer of that task, a run of a `single fn` -/
+  | run (task : Nat)
+  /-- Until that task is over. Then it asks again -/
+  | turn (task : Nat)
+  deriving DecidableEq, Repr
+
+inductive Job where
+  | event
+  | source (name : Nat)
+  | single (name : Nat) (input : Val)
+  deriving DecidableEq, Repr
+
+structure Task where
+  id : Nat
+  job : Job
+  /-- The scope it began in, then those around it -/
+  scopes : List Nat
+  /-- The version it began in -/
+  ver : Nat
+  fn : Nat
+  place : Nat := 0
+  regs : List Val
+  /-- Counts its pauses -/
+  part : Nat := 0
+  wait : Wait := .got (.ok (.num 0))
+  /-- Where the answer goes, and what a failure does -/
+  into : Nat := 0
+  undo : Bool := false
+  deriving DecidableEq, Repr
+
+structure Scope where
+  num : Nat
+  kind : Nat
+  key : Nat
+  /-- Its own number, then those around it -/
+  chain : List Nat
+  /-- A closed scope stays until the running task pauses or ends. -/
+  live : Bool := true
+  deriving DecidableEq, Repr
+
+/-- Everything apart from memory. -/
+structure Control where
+  /-- The next number. Scopes, tasks, calls and versions all take theirs from here, so none is used twice. -/
+  next : Nat
+  /-- Newest first -/
+  code : List (Nat × Module)
+  scopes : List Scope
+  /-- Those that wait, oldest first -/
+  tasks : List Task
+  running : Option Task
+  deriving Repr
+
+structure Engine where
+  control : Control
+  mem : Mem
+  deriving Repr
+
+inductive End where
+  | done
+  | failed
+  | undone
+  | bug
+  | stopped
+  deriving DecidableEq, Repr
+
+/-- What the outside can see. A record is never shown, only that it is one. -/
+inductive Out where
+  | began (task ver : Nat)
+  | start (call effect : Nat) (arg : Option Int)
+  | cancel (call : Nat)
+  | dropped (call : Nat)
+  | ended (task : Nat) (how : End) (answer : Option Int)
+  | opened (scope : Nat)
+  | closed (scope : Nat)
+  | loaded (ver : Nat)
+  /-- The new version waits for the next start of the app -/
+  | later
+  /-- The run that is there already is the answer -/
+  | joined (task : Nat)
+  /-- Not now, or not there -/
+  | refused
+  /-- The code of a task isn't there. Proved never to happen -/
+  | lost
+  deriving DecidableEq, Repr
+
+def Val.shown : Val → Option Int
+  | .num n => some n
+  | .row _ => none
+
+/-- What a step does: to the control, to memory, and to the outside. -/
+structure Plan where
+  control : Control
+  ops : List Op := []
+  outs : List Out := []
+
+namespace Control
+
+def isLive (k : Control) (n : Nat) : Bool := k.scopes.any fun s => s.num = n && s.live
+
+/-- The state that some loaded version knows, in the scopes that are there. -/
+def declared (k : Control) (scope name : Nat) : Bool :=
+  k.scopes.any fun s => s.num = scope && k.code.any fun c => c.2.slots.any fun x => x.kind = s.kind && x.name = name
+
+/-- Between events: closed scopes go, old code that no task needs goes, and state that no loaded version knows goes. -/
+def tidy (k : Control) : Control :=
+  { k with
+    scopes := k.scopes.filter (·.live)
+    code := k.code.take 1 ++ (k.code.drop 1).filter fun c => k.tasks.any (·.ver = c.1) }
+
+end Control
+
+def Plan.tidy (p : Plan) : Plan :=
+  if p.control.running.isSome then p
+  else { p with control := p.control.tidy, ops := p.ops ++ [.keep p.control.tidy.declared] }
+
+/-! ## Tasks -/
+
+/-- A task that waits for one of `over` can go on, now that those are over. -/
+def Task.free (over : List Nat) (a : Answer) (t : Task) : Task :=
+  match t.wait with
+  | .run n => if n ∈ over then { t with wait := .got a } else t
+  | .turn n => if n ∈ over then { t with wait := .got (.ok (.num 0)) } else t
+  | _ => t
+
+def Task.stopped (t : Task) : List Out :=
+  match t.wait with
+  | .call n => [.cancel n, .ended t.id .stopped none]
+  | _ => [.ended t.id .stopped none]
+
+/-- Stops waiting tasks. What they changed before they paused stays. -/
+def Control.stop (k : Control) (which : Task → Bool) : Plan :=
+  let gone := k.tasks.filter which
+  { control := { k with tasks := (k.tasks.filter (!which ·)).map (Task.free (gone.map (·.id)) .bug) }
+    ops := gone.map (.settle ·.id)
+    outs := gone.flatMap Task.stopped }
+
+/-- The running task is over. -/
+def Control.over (k : Control) (t : Task) (a : Answer) : Control :=
+  { k with running := none, tasks := k.tasks.map (Task.free [t.id] a) }
+
+def endDone (k : Control) (t : Task) (v : Val) : Plan :=
+  { control := k.over t (.ok v)
+    ops := (match t.job, t.scopes with
+      | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
+      | _, _ => []) ++ [.settle t.id]
+    outs := [.ended t.id .done v.shown] }
+
+def endFailed (k : Control) (t : Task) : Plan :=
+  { control := k.over t .failed, ops := [.settle t.id], outs := [.ended t.id .failed none] }
+
+/-- `else undo`: everything since the start goes back. -/
+def endUndone (k : Control) (t : Task) : Plan :=
+  { control := k.over t .failed, ops := [.back t.id 0, .settle t.id], outs := [.ended t.id .undone none] }
+
+/-- Only what it changed since its last pause goes back. Those that wait for it have the bug too. -/
+def endBug (k : Control) (t : Task) : Plan :=
+  { control := k.over t .bug, ops := [.back t.id t.part, .settle t.id], outs := [.ended t.id .bug none] }
+
+/-- The running task waits. In a scope that is closed, it is stopped instead. -/
+def pause (k : Control) (t : Task) (outs : List Out) : Plan :=
+  if t.scopes.all k.isLive then
+    { control := { k with running := none, tasks := k.tasks ++ [{ t with part := t.part + 1 }] }, outs }
+  else
+    { control := k.over t .bug, ops := [.settle t.id], outs := [.ended t.id .stopped none] }
+
+/-- Goes on with an answer. -/
+def resume (k : Control) (t : Task) : Answer → Plan
+  | .ok v => { control := { k with running := some { t with regs := t.regs.set t.into v } } }
+  | .failed =>
+    if t.undo then endUndone k t
+    else { control := { k with running := some { t with regs := t.regs.set t.into (.num 0) } } }
+  | .bug => endBug k t
+
+def newRegs (input : Val) : List Val := input :: List.replicate 7 (.num 0)
+
+/-! ## Scopes -/
+
+/-- A scope closes with everything inside it. -/
+def Control.closing (k : Control) (which : Scope → Bool) : Control :=
+  let gone := (k.scopes.filter fun s => s.live && which s).map (·.num)
+  { k with scopes := k.scopes.map fun (s : Scope) => if s.chain.any (· ∈ gone) then { s with live := false } else s }
+
+/-- Closes the scopes that `which` picks, and stops what waits there. -/
+def Control.shut (k : Control) (which : Scope → Bool) : Plan :=
+  let p := (k.closing which).stop fun t => !t.scopes.all (k.closing which).isLive
+  { p with outs := p.outs ++ (k.scopes.filter fun s => s.live && !(k.closing which).isLive s.num).map (.closed ·.num) }
+
+/-- The scope of this kind right inside `chain`. -/
+def Scope.isIn (s : Scope) (chain : List Nat) (kind : Nat) : Bool := s.kind = kind && s.chain.drop 1 = chain
+
+/-- Opening the scope that is open already changes nothing. -/
+def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :=
+  if !chain.all k.isLive || chain.isEmpty then { control := k }
+  else if k.scopes.any fun s => s.live && s.isIn chain kind && s.key = key then { control := k }
+  else
+    let p := k.shut (·.isIn chain kind)
+    { p with
+      control := { p.control with
+        next := k.next + 1
+        scopes := p.control.scopes ++ [{ num := k.next, kind, key, chain := k.next :: chain }] }
+      outs := p.outs ++ [.opened k.next] }
+
+/-! ## Steps -/
+
+/-- It's the run of this `single fn` in that scope. -/
+def Task.runs (name : Nat) (home : List Nat) (t : Task) : Bool :=
+  match t.job with
+  | .single x _ => x = name && t.scopes = home
+  | _ => false
+
+/-- One step of the running task. `k` is the control without it running. -/
+def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
+  let reg (a : Nat) : Val := t.regs.getD a (.num 0)
+  let next := { t with place := t.place + 1 }
+  let go (t : Task) (ops : List Op := []) : Plan := { control := { k with running := some t }, ops }
+  let put (r : Nat) (v : Val) : Task := { next with regs := t.regs.set r v }
+  match i with
+  | .num r n => go (put r (.num n))
+  | .add r a n => match reg a with
+    | .num x => go (put r (.num (x + n)))
+    | .row _ => endBug k t
+  | .read r up name => match t.scopes[up]? with
+    | some scope => go (put r (look (.slot scope name) m.cells))
+    | none => endBug k t
+  | .write up name a => match t.scopes[up]? with
+    | some scope => go next [.write t.id t.part (.slot scope name) (reg a)]
+    | none => endBug k t
+  | .make r => go (put r (.row m.rows)) [.make]
+  | .get r a name => match reg a with
+    | .row x => go (put r (look (.field x name) m.cells))
+    | .num _ => endBug k t
+  | .set a name r => match reg a with
+    | .row x => go next [.write t.id t.part (.field x name) (reg r)]
+    | .num _ => endBug k t
+  | .call r effect a undo =>
+    pause { k with next := k.next + 1 } { next with wait := .call k.next, into := r, undo }
+      [.start k.next effect (reg a).shown]
+  | .single r name up a undo =>
+    let home := t.scopes.drop up
+    match (t :: k.tasks).find? (·.runs name home) with
+    | some o =>
+      if o.job = .single name (reg a) && o.ver = t.ver then
+        pause k { next with wait := .run o.id, into := r, undo } [.joined o.id]
+      else -- It asks again later, so its registers stay as they are.
+        pause k { t with wait := .turn o.id, into := t.regs.length, undo } []
+    | none =>
+      if home.isEmpty || !home.all k.isLive || !(k.code.any fun c => c.1 = t.ver && c.2.funs.any (·.1 = name)) then endBug k t
+      else
+        let new : Task :=
+          { id := k.next, job := .single name (reg a), scopes := home, ver := t.ver, fn := name
+            regs := newRegs (reg a), wait := .got (.ok (reg a)) }
+        pause { k with next := k.next + 1, tasks := k.tasks ++ [new] } { next with wait := .run k.next, into := r, undo }
+          [.began k.next t.ver]
+  | .enter up kind key =>
+    let p := k.openScope (t.scopes.drop up) kind key
+    { p with control := { p.control with running := some next } }
+  | .exit up kind =>
+    let p := k.shut (·.isIn (t.scopes.drop up) kind)
+    { p with control := { p.control with running := some next } }
+  | .done a => endDone k t (reg a)
+  | .fail => endFailed k t
+  | .bug => endBug k t
+
+/-- What a task does next: its version is looked up each time, as it was when it began. -/
+def Control.fetch (k : Control) (t : Task) : Option Ins := do
+  let code ← k.code.find? (·.1 = t.ver)
+  let fn ← code.2.funs.find? (·.1 = t.fn)
+  return fn.2.getD t.place (.done 0)
+
+inductive Step where
+  /-- Something happened in this scope, for the function with this name -/
+  | event (scope fn : Nat) (input : Int)
+  /-- The running task takes one step -/
+  | go
+  /-- This task got what it waited for, and goes on -/
+  | wake (task : Nat)
+  /-- From the phone. `none` is a failure -/
+  | answer (call : Nat) (a : Option Int)
+  /-- A source is shown, or `refresh()` -/
+  | refresh (scope name : Nat)
+  /-- No screen shows the source any more -/
+  | leave (scope name : Nat)
+  /-- A new version. `now` is for developing: it stops tasks that are in the way -/
+  | load (new : Module) (now : Bool)
+  /-- Cleanup: two rows change places -/
+  | move (i j : Nat)
+  /-- Cleanup: the rows from here on are free again -/
+  | cut (n : Nat)
+  deriving DecidableEq, Repr
+
+/-- A new task in the newest version. -/
+def Control.start (k : Control) (scope fn : Nat) (job : Job) (input : Val) : Plan :=
+  match k.scopes.find? (fun s => s.num = scope && s.live), k.code with
+  | some s, (ver, code) :: _ =>
+    if code.funs.any (·.1 = fn) then
+      { control := { k with
+          next := k.next + 1
+          running := some { id := k.next, job, scopes := s.chain, ver, fn, regs := newRegs input } }
+        outs := [.began k.next ver] }
+    else { control := k, outs := [.refused] }
+  | _, _ => { control := k, outs := [.refused] }
+
+def Task.fetches (scope name : Nat) (t : Task) : Bool := t.job = .source name && t.scopes.head? = some scope
+
+/-- Runs `more` after `first`. -/
+def Plan.andThen (first : Plan) (more : Control → Plan) : Plan :=
+  let p := more first.control
+  { p with ops := first.ops ++ p.ops, outs := first.outs ++ p.outs }
+
+/-- A new version comes between events. At most two stay: the newest, and one that tasks still need. -/
+def Control.load (k : Control) (new : Module) (now : Bool) : Plan :=
+  let fits := k.code.all (·.2.fits new)
+  let full := k.code.length ≥ 2 && k.code.all fun c => k.tasks.any (·.ver = c.1)
+  if (!fits || full) && !now then { control := k, outs := [.later] }
+  else
+    let last := (k.code.getLast?.map (·.1)).getD 0
+    let p := k.stop fun t => !fits || (full && t.ver = last)
+    -- State whose type changed starts again.
+    let same (scope name : Nat) : Bool := k.scopes.all fun s => s.num ≠ scope || k.code.all fun c =>
+      c.2.slots.all fun x => new.slots.all fun y =>
+        !(x.kind = s.kind && x.name = name && y.kind = s.kind && y.name = name) || x.ty = y.ty
+    { control := { p.control with next := k.next + 1, code := (k.next, new) :: k.code }
+      ops := p.ops ++ [.keep same]
+      outs := p.outs ++ [.loaded k.next] }
+
+/-- What comes from outside, while nothing runs. -/
+def Control.outside (k : Control) : Step → Plan
+  | .event scope fn input => k.start scope fn .event (.num input)
+  | .wake id => match k.tasks.find? (·.id = id) with
+    | some t => match t.wait with
+      | .got a => (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy
+      | _ => { control := k, outs := [.refused] }
+    | none => { control := k, outs := [.refused] }
+  | .answer call a => match k.tasks.find? (·.wait = .call call) with
+    | some t => (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t
+        (match a with | some n => .ok (.num n) | none => .failed)).tidy
+    | none => { control := k, outs := [.dropped call] }
+  | .refresh scope name => match k.tasks.find? (·.fetches scope name) with
+    | some t =>
+      if k.code.head?.map (·.1) = some t.ver then { control := k, outs := [.joined t.id] }
+      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num 0)).tidy
+    | none => k.start scope name (.source name) (.num 0)
+  | .leave scope name => (k.stop (·.fetches scope name)).tidy
+  | .load new now => (k.load new now).tidy
+  | _ => { control := k }
+
+/-- Every step apart from cleanup. While a task runs, only `go` does something. -/
+def plan (k : Control) (m : Mem) (s : Step) : Plan :=
+  match k.running with
+  | some t =>
+    if s = .go then match k.fetch t with
+      | some i => (exec { k with running := none } m t i).tidy
+      | none => { control := k, outs := [.lost] }
+    else { control := k, outs := [.refused] }
+  | none => k.outside s
+
+/-! ## Cleanup -/
+
+def Answer.move (p : Nat → Nat) : Answer → Answer
+  | .ok v => .ok (v.move p)
+  | .failed => .failed
+  | .bug => .bug
+
+def Wait.move (p : Nat → Nat) : Wait → Wait
+  | .got a => .got (a.move p)
+  | .call n => .call n
+  | .run n => .run n
+  | .turn n => .turn n
+
+def Job.move (p : Nat → Nat) : Job → Job
+  | .event => .event
+  | .source name => .source name
+  | .single name input => .single name (input.move p)
+
+def Task.move (p : Nat → Nat) (t : Task) : Task :=
+  { t with job := t.job.move p, regs := t.regs.map (·.move p), wait := t.wait.move p }
+
+def Control.move (p : Nat → Nat) (k : Control) : Control :=
+  { k with tasks := k.tasks.map (·.move p), running := k.running.map (·.move p) }
+
+def Answer.below (n : Nat) : Answer → Bool
+  | .ok v => v.below n
+  | _ => true
+
+def Wait.below (n : Nat) : Wait → Bool
+  | .got a => a.below n
+  | _ => true
+
+def Job.below (n : Nat) : Job → Bool
+  | .single _ input => input.below n
+  | _ => true
+
+def Task.below (n : Nat) (t : Task) : Bool := t.job.below n && t.regs.all (·.below n) && t.wait.below n
+
+def Control.below (n : Nat) (k : Control) : Bool := k.tasks.all (·.below n) && k.running.all (·.below n)
+
+/-- One step of the engine, and what the outside sees of it. -/
+def Engine.step (e : Engine) : Step → Engine × List Out
+  | .move i j =>
+    if i < e.mem.rows && j < e.mem.rows then (⟨e.control.move (places i j), e.mem.move (places i j)⟩, []) else (e, [])
+  | .cut n => if e.control.below n && e.mem.canCut n then (⟨e.control, e.mem.cut n⟩, []) else (e, [])
+  | s =>
+    let p := plan e.control e.mem s
+    (⟨p.control, p.ops.foldl Mem.act e.mem⟩, p.outs)
+
+/-- An app that just started: the scope of the whole app, and nothing in it. -/
+def Engine.begin (m : Module) : Engine :=
+  { control :=
+      { next := 2, code := [(0, m)], scopes := [{ num := 1, kind := 0, key := 0, chain := [1] }], tasks := []
+        running := none }
+    mem := {} }
+
+/-- Many steps, one after the other. -/
+def Engine.run (e : Engine) (steps : List Step) : Engine := steps.foldl (fun e s => (e.step s).1) e
+
+/-- All that the outside sees. -/
+def Engine.shown (e : Engine) : List Step → List Out
+  | [] => []
+  | s :: rest => (e.step s).2 ++ (e.step s).1.shown rest
+
+end Drip.Live

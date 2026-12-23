@@ -14,6 +14,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Run](Drip/Run.lean) | The interpreter |
 | [Show](Drip/Show.lean) | The line for a module |
 | [Proof](Drip/Proof.lean) | The proof |
+| [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
 ## Proved, for every instruction
 

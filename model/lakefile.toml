@@ -1,5 +1,5 @@
 name = "drip"
-defaultTargets = ["Drip", "drip-model", "drip-tests"]
+defaultTargets = ["Drip", "drip-model", "drip-tests", "drip-live"]
 
 [[lean_lib]]
 name = "Drip"
@@ -12,3 +12,7 @@ moreLeancArgs = ["-O3"]
 [[lean_exe]]
 name = "drip-tests"
 root = "Tests"
+
+[[lean_exe]]
+name = "drip-live"
+root = "Orders"

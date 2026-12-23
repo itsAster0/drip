@@ -1,0 +1,244 @@
+import Drip.Live.Cases
+
+/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, prints a trace for each and
+fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
+each of the simpler rules for undo. The form of a trace is in `docs/live.md`. -/
+
+open Drip.Live
+
+/-! ## The app
+
+The app has state 12, a record. Account is a scope of kind 1 with source 10, a record too. Its field 20 says which
+version made it, and field 21 is the answer from the network. -/
+
+def fetch (ver : Int) : List Ins :=
+  [.make 1, .num 2 ver, .set 1 20 2, .call 3 7 0 false, .set 1 21 3, .done 1]
+
+def app (ver : Int) (ty : Nat) : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨1, 10, ty⟩]
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.enter 0 1 2, .done 0]),
+      -- One record that stays between two that don't
+      (3, [.make 1, .make 2, .num 3 9, .set 2 20 3, .write 0 12 2, .make 1, .done 0]),
+      (10, fetch ver)] }
+
+/-! ## Cleanup -/
+
+def rowsIn (v : Val) : List Nat := match v with | .row r => [r] | .num _ => []
+
+def Drip.Live.Task.rows (t : Task) : List Nat :=
+  t.regs.flatMap rowsIn ++ (match t.job with | .single _ v => rowsIn v | _ => [])
+    ++ (match t.wait with | .got (.ok v) => rowsIn v | _ => [])
+
+/-- The rows that something still needs. The notes count. -/
+def Drip.Live.Engine.needed (e : Engine) : List Nat := Id.run do
+  let k := e.control
+  let mut found := (k.running.toList ++ k.tasks).flatMap Task.rows
+  for n in e.mem.notes do
+    found := found ++ rowsIn n.old ++ (match n.cell with | .field r _ => [r] | _ => [])
+  for (c, v) in e.mem.cells do
+    if let .slot .. := c then found := found ++ rowsIn v
+  for _ in [0:e.mem.rows] do
+    for (c, v) in e.mem.cells do
+      if let .field r _ := c then if found.contains r then found := found ++ rowsIn v
+  return found.eraseDups
+
+/-- Puts the needed rows first, the last one at the start, and cuts off the rest. -/
+def Drip.Live.Engine.cleanup (e : Engine) : List Step := Id.run do
+  let mut e := e
+  let mut steps := []
+  let count := e.needed.length
+  for place in [0:count] do
+    let next := (e.needed.filter (place ≤ ·)).foldl max place
+    steps := steps ++ [.move place next]
+    e := (e.step (.move place next)).1
+  return steps ++ [.cut count]
+
+/-! ## The steps -/
+
+inductive Do where
+  | refresh | load | move | switch | reopen | answer
+  deriving DecidableEq, Repr
+
+def Do.name : Do → String
+  | .refresh => "refresh" | .load => "load" | .move => "move" | .switch => "switch" | .reopen => "reopen" | .answer => "answer"
+
+/-- What the new version is: the same shape, or another one while developing or in a released app -/
+inductive Kind where
+  | same | other | released
+  deriving DecidableEq
+
+def Kind.name : Kind → String
+  | .same => "same" | .other => "other" | .released => "released"
+
+structure World where
+  engine : Engine
+  /-- The first call of the refresh, and the account that made it -/
+  call : Option (Nat × Nat) := none
+
+def Drip.Live.Engine.account (e : Engine) : Option Scope := e.control.scopes.find? fun s => s.kind = 1 && s.live
+
+/-- The steps for the engine -/
+def World.steps (w : World) (kind : Kind) : Do → List Step
+  | .refresh => w.engine.account.toList.map fun s => .refresh s.num 10
+  | .load => [.load (app 2 (if kind = .same then 0 else 1)) (kind = .other)]
+  | .move => w.engine.cleanup
+  | .switch => [.event 1 2 0]
+  | .reopen => [.event 1 1 0]
+  | .answer => w.call.toList.map fun (call, key) => .answer call (some (100 + key))
+
+/-! ## Text -/
+
+def orDash (parts : List String) (between : String) : String := if parts.isEmpty then "-" else between.intercalate parts
+
+def number : Option Int → String
+  | some n => toString n
+  | none => "record"
+
+def Drip.Live.Out.text : Out → String
+  | .began t v => s!"began {t} {v}"
+  | .start c e a => s!"start {c} {e} {number a}"
+  | .cancel c => s!"cancel {c}"
+  | .dropped c => s!"dropped {c}"
+  | .ended t how a => s!"ended {t} " ++ match how with
+    | .done => s!"done {number a}" | .failed => "failed" | .undone => "undone" | .bug => "bug" | .stopped => "stopped"
+  | .opened s => s!"opened {s}"
+  | .closed s => s!"closed {s}"
+  | .loaded v => s!"loaded {v}"
+  | .later => "later"
+  | .joined t => s!"joined {t}"
+  | .refused => "refused"
+  | .lost => "lost"
+
+def Drip.Live.Engine.value (e : Engine) : Val → String
+  | .num n => toString n
+  | .row r => s!"({number (look (.field r 20) e.mem.cells).shown} {number (look (.field r 21) e.mem.cells).shown})"
+
+/-- Everything that stands between two events. Row numbers aren't in it. -/
+def Drip.Live.Engine.text (e : Engine) : String :=
+  let k := e.control
+  let slot (s : Scope) := if s.kind = 0 then 12 else 10
+  let state := k.scopes.map fun s => s!"{s.num}.{slot s}={e.value (look (.slot s.num (slot s)) e.mem.cells)}"
+  s!"code {orDash (k.code.map (toString ·.1)) " "} | tasks {orDash (k.tasks.map fun t => s!"{t.id}@{t.ver}") " "} | {" ".intercalate state}"
+
+/-- One line: what was done, what the outside saw, and what stands after it -/
+def World.does (w : World) (name : String) (steps : List Step) : World × List Out × String :=
+  let all := Cases.full w.engine steps
+  let outs := w.engine.shown all
+  let e := w.engine.run all
+  ({ w with engine := e }, outs, s!"{name}: {orDash (outs.map (·.text)) ", "} | {e.text}")
+
+/-! ## What has to be true -/
+
+/-- What the user should see, worked out without the engine: which account is open, and which version fetched its courses.
+`asked` is the version that has a request on its way for this account. -/
+structure Right where
+  key : Nat := 1
+  ver : Int := 1
+  asked : Option Int := none
+  shown : Option Int := none
+
+def Right.does (r : Right) (kind : Kind) : Do → Right
+  | .refresh => { r with asked := some r.ver }
+  | .load => match kind with
+    | .same => { r with ver := 2 }
+    | .other => { r with ver := 2, asked := none, shown := none }
+    | .released => r
+  | .move => r
+  | .switch => if r.key = 2 then r else { key := 2, ver := r.ver }
+  | .reopen => if r.key = 1 then r else { key := 1, ver := r.ver }
+  | .answer => if r.asked.isSome then { r with asked := none, shown := r.asked } else r
+
+/-- The engine shows that, and nothing else is open. -/
+def Right.isIn (r : Right) (e : Engine) : Bool :=
+  let field (v : Val) (name : Nat) := match v with | .row n => look (.field n name) e.mem.cells | _ => .num 0
+  let kept := look (.slot 1 12) e.mem.cells
+  e.control.scopes.length = 2 && field kept 20 = .num 9 && e.control.tasks.length = r.asked.toList.length &&
+  e.control.scopes.any fun s => s.kind = 1 && s.key = r.key &&
+    let courses := look (.slot s.num 10) e.mem.cells
+    match r.shown with
+    | some ver => field courses 20 = .num ver && field courses 21 = .num (100 + r.key)
+    | none => courses = .num 0
+
+/-- One order. Gives its lines, and what is wrong with it. -/
+def order (kind : Kind) (dos : List Do) : List String × List String := Id.run do
+  let mut w : World := { engine := Cases.after (app 1 0) [.event 1 3 0, .event 1 1 0] }
+  let mut right : Right := {}
+  let mut lines := [s!"{kind.name}: {" ".intercalate (dos.map (·.name))}"]
+  let mut wrong := []
+  for d in dos do
+    let before := w.engine.text
+    let old := w.call.isSome && right.asked.isNone
+    -- An answer to a request that nobody made yet is nothing.
+    if d ≠ .answer || w.call.isSome then right := right.does kind d
+    let (next, outs, line) := w.does d.name (w.steps kind d)
+    w := next
+    lines := lines ++ [line]
+    if d = .refresh then
+      for o in outs do if let .start call .. := o then w := { w with call := some (call, right.key) }
+    if !right.isIn w.engine then wrong := wrong ++ [s!"{d.name} gives the wrong state"]
+    if d = .answer && old && w.engine.text ≠ before then wrong := wrong ++ ["an old answer changed something"]
+    if d = .move then
+      if w.engine.text ≠ before then wrong := wrong ++ ["cleanup can be seen"]
+      if w.engine.mem.rows ≠ w.engine.needed.length then wrong := wrong ++ ["cleanup left a row"]
+    if outs.contains .lost then wrong := wrong ++ ["code is missing"]
+    if w.engine.control.code.length > 2 then wrong := wrong ++ ["too many versions"]
+  -- What still waits gets its answer, so that everything ends.
+  let rest := w.engine.control.tasks.filterMap fun t => match t.wait with
+    | .call c => some (Step.answer c (w.call.map fun c => (100 : Int) + c.2))
+    | _ => none
+  let (last, outs, line) := w.does "rest" rest
+  lines := lines ++ [line]
+  if outs.contains .lost then wrong := wrong ++ ["code is missing"]
+  if !(right.does kind .answer).isIn last.engine then wrong := wrong ++ ["the end is wrong"]
+  if last.engine.control.code.length ≠ 1 then wrong := wrong ++ ["old code is still there"]
+  return (lines, wrong)
+
+/-- Each order of a list -/
+def orders [DecidableEq α] : Nat → List α → List (List α)
+  | 0, _ => [[]]
+  | n + 1, xs => if xs.isEmpty then [[]] else xs.flatMap fun x => (orders n (xs.erase x)).map (x :: ·)
+
+def printOrders : IO UInt32 := do
+  let mut bad := 0
+  let mut count := 0
+  for kind in [Kind.same, .other, .released] do
+    for dos in orders 6 [Do.refresh, .load, .move, .switch, .reopen, .answer] do
+      let (lines, wrong) := order kind dos
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{kind.name}: {" ".intercalate (dos.map (·.name))}: {w}"
+        bad := bad + 1
+  IO.eprintln s!"{count} orders, {bad} wrong"
+  return if bad = 0 then 0 else 1
+
+/-! ## The simpler rules -/
+
+open Cases in
+/-- All orders of this length in which each task ends at most once and does nothing after that -/
+def acts : Nat → List (List Act)
+  | 0 => [[]]
+  | n + 1 => (acts n).flatMap fun before =>
+    let over (t : Nat) := before.any fun a => a = .undo t || a = .done t
+    let wrote (t : Nat) := before.any fun a => match a with | .write u _ => u = t | _ => false
+    [1, 2].flatMap fun t => if over t then [] else
+      ([1, 2].map fun v => before ++ [.write t v]) ++ if wrote t then [before ++ [.undo t], before ++ [.done t]] else []
+
+open Cases in
+def Drip.Live.Cases.Act.text : Act → String
+  | .write t v => s!"{t} writes {v}"
+  | .undo t => s!"{t} is undone"
+  | .done t => s!"{t} ends"
+
+open Cases in
+def printRules : IO UInt32 := do
+  for (r, name) in [(Rule.all, "all"), (.mine, "mine"), (.same, "same")] do
+    let some broken := ((List.range 6).flatMap acts).find? fun a => r.result a ≠ ours a | return 1
+    let value (v : Val) := number v.shown
+    IO.println s!"{name}: {", ".intercalate (broken.map (·.text))} | {value (r.result broken)}, not {value (ours broken)}"
+  return 0
+
+def main : List String → IO UInt32
+  | ["orders"] => printOrders
+  | ["rules"] => printRules
+  | _ => do IO.eprintln "drip-live orders, or drip-live rules"; return 2
