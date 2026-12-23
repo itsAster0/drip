@@ -1,4 +1,4 @@
-use drip_code::{Func, Ins, Module, Op, Record, State, Type};
+use drip_code::{Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Start, State, Type};
 
 use crate::Rng;
 
@@ -14,13 +14,173 @@ const LARGE: usize = 3;
 const ODD: usize = 5;
 /// The registers for calls have these numbers until all the others are known. Then they come right after those.
 const CALLS: u8 = 160;
+/// How many of those there can be.
+const MOST_CALLS: usize = 90;
 
-/// A module that `check` accepts. Function 0 has no inputs, and most of them end with a value: places in lists are
+/// A module that `check` accepts and that asks no engine. Function 0 has no inputs, and most of them end with a value: places in lists are
 /// looked at first, numbers are kept small, and loops are short. Now and then one of these is left out, so each `Bug`
 /// except `Memory` also happens. Lists, maps and texts stay short.
 pub fn random_module(seed: u64) -> Module {
     let mut rng = Rng::new(seed);
-    let mut m = Module {
+    let mut m = constants();
+    tables(&mut rng, &mut m);
+
+    // A body needs the inputs and results of the others, so these come first.
+    let any = m.types.len();
+    let mut sigs: Vec<Sig> = (0..1 + rng.below(5))
+        .map(|_| random_sig(&mut rng, &m))
+        .collect();
+    // A list, map or record shows more of what happened than a number does.
+    let shown = if rng.percent(80) { 4 } else { 0 };
+    let results = if rng.percent(3) { 0 } else { 1 + rng.below(3) };
+    sigs[0] = Sig {
+        inputs: vec![],
+        lent: vec![],
+        results: (0..results)
+            .map(|_| (shown + rng.below(any - shown)) as u16)
+            .collect(),
+        inside: None,
+        first: false,
+    };
+    for me in 0..sigs.len() {
+        let func = Body::new(&mut rng, &m, &sigs, me, false).build();
+        m.funcs.push(func);
+    }
+    m
+}
+
+/// A module with scopes, states, effects, starts and groups, which `check` accepts too. The two halves of the seed are apart: with
+/// the same `tables`, everything but the code of the functions is the same, as in a new version of an app.
+pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
+    let mut rng = Rng::new(tables_seed);
+    let mut m = constants();
+    tables(&mut rng, &mut m);
+    m.types.extend([Type::Scope(ACCOUNT), Type::Scope(TERM)]);
+    let scope = |name: &str, parent, key| Scope {
+        name: name.into(),
+        parent,
+        key,
+    };
+    m.scopes = vec![
+        scope("Account", 0, vec![TEXT]),
+        scope("Term", ACCOUNT, vec![INT, TEXT]),
+    ];
+    let scoped = |kind: u16| m.types.len() as u16 - 3 + kind;
+    let any = m.types.len();
+
+    let mut sigs = vec![];
+    for at in 0..4 + rng.below(4) {
+        let mut sig = random_sig(&mut rng, &m);
+        // The last two can be parts, and nothing but those after them is called from one.
+        if at < 2 {
+            sig.inputs.truncate(2);
+            sig.lent.truncate(2);
+        }
+        if rng.percent(40) {
+            let kind = 1 + rng.below(2) as u16;
+            sig.inputs.insert(0, scoped(kind));
+            sig.lent.insert(0, false);
+            sig.inside = Some(kind);
+        }
+        sigs.push(sig);
+    }
+    for sig in sigs.iter_mut().rev().take(2) {
+        sig.results.truncate(2);
+        sig.results.insert(0, BOOL);
+    }
+    let tasks = sigs.len();
+    for at in 0..3 + rng.below(4) {
+        let kind = if at < 3 { at } else { rng.below(3) } as u16;
+        m.states.push(ScopeState {
+            scope: kind,
+            name: format!("state {at}"),
+            means: String::new(),
+            saved: false,
+            first: sigs.len() as u32,
+        });
+        let inputs: Vec<u16> = (kind > 0).then(|| scoped(kind)).into_iter().collect();
+        sigs.push(Sig {
+            lent: vec![false; inputs.len()],
+            inputs,
+            // Lists, maps and records say more than numbers.
+            results: (0..1 + rng.below(3))
+                .map(|_| (4 + rng.below(any - 4)) as u16)
+                .collect(),
+            inside: None,
+            first: true,
+        });
+    }
+    for at in 0..3 {
+        let mut some = |most| {
+            (0..rng.below(most))
+                .map(|_| rng.below(any) as u16)
+                .collect()
+        };
+        m.effects.push(Effect {
+            name: format!("effect {at}"),
+            inputs: some(4),
+            results: some(4),
+        });
+    }
+    m.starts = (0..tasks)
+        .map(|func| Start {
+            name: format!("start {func}"),
+            func: func as u32,
+            after: false,
+        })
+        .collect();
+    let last = tasks as u32 - 1;
+    m.groups = vec![vec![last, last - 1], vec![last - 1], vec![last, last, last]];
+
+    let mut rng = Rng::new(code);
+    for me in 0..sigs.len() {
+        let func = Body::new(&mut rng, &m, &sigs, me, true).build();
+        m.funcs.push(func);
+    }
+    m
+}
+
+/// The kinds of scopes.
+const ACCOUNT: u16 = 1;
+const TERM: u16 = 2;
+
+/// The same module with other numbers for its types and records, as when a new version has more of them. Its first record is a new one.
+pub fn moved(mut m: Module) -> Module {
+    let by = 2;
+    let ty = |t: &mut u16| *t += by;
+    for entry in &mut m.types {
+        match entry {
+            Type::List(t) | Type::Opt(t) => ty(t),
+            Type::Map(key, value) => {
+                ty(key);
+                ty(value);
+            }
+            Type::Record(record) => *record += 1,
+            _ => {}
+        }
+    }
+    m.types.splice(0..0, [Type::Record(0), Type::List(0)]);
+    let funcs = m.funcs.iter_mut();
+    let funcs = funcs.flat_map(|func| func.regs.iter_mut().chain(&mut func.results));
+    let effects = m.effects.iter_mut();
+    let effects = effects.flat_map(|it| it.inputs.iter_mut().chain(&mut it.results));
+    let records = m.records.iter_mut().flat_map(|it| &mut it.fields);
+    let scopes = m.scopes.iter_mut().flat_map(|it| &mut it.key);
+    funcs
+        .chain(effects)
+        .chain(records)
+        .chain(scopes)
+        .for_each(ty);
+    let new = Record {
+        name: "new".into(),
+        fields: vec![1, 0],
+    };
+    m.records.insert(0, new);
+    m
+}
+
+fn constants() -> Module {
+    Module {
         ints: vec![0, -7, 1 << 40, i64::MAX, i64::MIN, 1 << 62],
         nums: vec![
             1.5,
@@ -37,58 +197,39 @@ pub fn random_module(seed: u64) -> Module {
             .map(String::from)
             .to_vec(),
         ..Module::default()
-    };
-    tables(&mut rng, &mut m);
-
-    // A body needs the inputs and results of the others, so these come first.
-    let any = m.types.len();
-    let mut sigs: Vec<Sig> = (0..1 + rng.below(5))
-        .map(|_| {
-            let inputs: Vec<u16> = (0..rng.below(5)).map(|_| rng.below(any) as u16).collect();
-            let lent = inputs
-                .iter()
-                .map(|&t| can_lend(&m, t) && rng.percent(60))
-                .collect();
-            let results = match rng.below(100) {
-                0..15 => 0,
-                15..65 => 1,
-                65..95 => 2 + rng.below(2),
-                _ => 8,
-            };
-            Sig {
-                lent,
-                inputs,
-                results: (0..results).map(|_| rng.below(any) as u16).collect(),
-            }
-        })
-        .collect();
-    // A list, map or record shows more of what happened than a number does.
-    let shown = if rng.percent(80) { 4 } else { 0 };
-    let results = if rng.percent(3) { 0 } else { 1 + rng.below(3) };
-    sigs[0] = Sig {
-        inputs: vec![],
-        lent: vec![],
-        results: (0..results)
-            .map(|_| (shown + rng.below(any - shown)) as u16)
-            .collect(),
-    };
-    for me in 0..sigs.len() {
-        let func = Body::new(&mut rng, &m, &sigs, me).build();
-        m.funcs.push(func);
     }
-    m
+}
+
+fn random_sig(rng: &mut Rng, m: &Module) -> Sig {
+    let any = m.types.len();
+    let inputs: Vec<u16> = (0..rng.below(5)).map(|_| rng.below(any) as u16).collect();
+    let lent = inputs
+        .iter()
+        .map(|&t| can_lend(m, t) && rng.percent(60))
+        .collect();
+    let results = match rng.below(100) {
+        0..15 => 0,
+        15..65 => 1,
+        65..95 => 2 + rng.below(2),
+        _ => 8,
+    };
+    Sig {
+        lent,
+        inputs,
+        results: (0..results).map(|_| rng.below(any) as u16).collect(),
+        inside: None,
+        first: false,
+    }
 }
 
 struct Sig {
     inputs: Vec<u16>,
     lent: Vec<bool>,
     results: Vec<u16>,
-}
-
-impl Sig {
-    fn before_inputs(&self) -> usize {
-        self.results.len().max(1)
-    }
+    /// The kind of scope that it's inside of.
+    inside: Option<u16>,
+    /// It gives a state its first values, so it only reads.
+    first: bool,
 }
 
 fn can_lend(m: &Module, t: u16) -> bool {
@@ -159,6 +300,8 @@ struct Body<'a> {
     m: &'a Module,
     sigs: &'a [Sig],
     me: usize,
+    /// It may ask the engine.
+    asks: bool,
     regs: Vec<u16>,
     /// The registers for calls, from `CALLS`. A call unsets all registers after its first one, so they are the last.
     calls: Vec<u16>,
@@ -171,8 +314,8 @@ struct Body<'a> {
     code: Vec<Ins>,
     /// The first of the registers in a row for each list of types that `New` and `Ret` needed.
     rows: Vec<(Vec<u16>, u8)>,
-    /// The same for each function that is called.
-    frames: Vec<(usize, u8)>,
+    /// The same for each function that is called, and for all else that has a row like a call.
+    frames: Vec<((Op, usize), u8)>,
     place: u8,
     /// Right after `place`, as `CutT` wants it.
     len: u8,
@@ -186,13 +329,14 @@ struct Body<'a> {
 }
 
 impl<'a> Body<'a> {
-    fn new(rng: &'a mut Rng, m: &'a Module, sigs: &'a [Sig], me: usize) -> Self {
+    fn new(rng: &'a mut Rng, m: &'a Module, sigs: &'a [Sig], me: usize, asks: bool) -> Self {
         let left = 6 + rng.below(25);
         let mut body = Body {
             rng,
             m,
             sigs,
             me,
+            asks,
             regs: vec![],
             calls: vec![],
             kept: vec![],
@@ -217,6 +361,9 @@ impl<'a> Body<'a> {
             } else {
                 State::Owned
             };
+        }
+        if sigs[me].inside.is_some() {
+            body.kept[0] = true;
         }
         body.place = body.reg(INT, true);
         body.len = body.reg(INT, true);
@@ -271,9 +418,9 @@ impl<'a> Body<'a> {
             results: sig.results.clone(),
             regs: self.regs,
             code: self.code,
-            pauses: false,
-            sets: true,
-            inside: false,
+            pauses: self.asks && !sig.first,
+            sets: !sig.first,
+            inside: sig.inside.is_some(),
         }
     }
 
@@ -398,8 +545,8 @@ impl<'a> Body<'a> {
     fn emit(&mut self, op: Op, a: u8, b: u8, c: u8, k: i32) {
         self.code.push(Ins { op, a, b, c, k });
         match op {
-            Op::Back | Op::Ret | Op::Stop => self.over = true,
-            Op::Loop | Op::Each | Op::SetF | Op::MulAddN => {}
+            Op::Back | Op::Ret | Op::Stop | Op::Quit => self.over = true,
+            Op::Loop | Op::Each | Op::SetF | Op::MulAddN | Op::SetS | Op::Close | Op::Undo => {}
             Op::Take => {
                 self.set(b, State::Unset);
                 self.set(a, State::Owned);
@@ -411,16 +558,23 @@ impl<'a> Body<'a> {
                 };
                 self.set(a, state);
             }
-            Op::Call => {
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open => {
+                let results = self.results(op, k as usize).len() as u8;
                 for r in a..=255 {
                     self.set(r, State::Unset);
                 }
-                for r in 0..self.sigs[k as usize].results.len() as u8 {
-                    self.set(a + r, State::Owned);
-                }
+                self.own_row(a, results);
             }
+            Op::GetS => self.own_row(a, self.holds(k as usize).len() as u8),
+            Op::Current => self.own_row(a, 2),
             // Also what changes a.
             _ => self.set(a, State::Owned),
+        }
+    }
+
+    fn own_row(&mut self, first: u8, len: u8) {
+        for r in first..first + len {
+            self.set(r, State::Owned);
         }
     }
 
@@ -501,7 +655,7 @@ impl<'a> Body<'a> {
             Type::Map(..) => Op::NewM,
             Type::Record(_) => Op::NoRow,
             Type::Opt(_) => Op::Nil,
-            Type::Scope(_) => todo!("docs/events.md"),
+            Type::Scope(_) => Op::NoRow,
         };
         self.emit(op, r, 0, 0, 0);
     }
@@ -514,7 +668,18 @@ impl<'a> Body<'a> {
     fn fill(&mut self, r: u8, depth: u32) {
         let t = self.ty(r);
         match self.m.types[usize::from(t)] {
-            Type::Scope(_) => todo!("docs/events.md"),
+            Type::Scope(_) if self.rng.percent(40) => self.emit(Op::NoRow, r, 0, 0, 0),
+            Type::Scope(kind) => {
+                let (found, skips) = self.current(kind);
+                self.emit(Op::Move, r, found, 0, 0);
+                // Where it's skipped, r has to be set too.
+                if !skips.is_empty() {
+                    let end = self.jump(Op::Jump, 0, 0, 0);
+                    skips.into_iter().for_each(|skip| self.land(skip));
+                    self.emit(Op::NoRow, r, 0, 0, 0);
+                    self.land(end);
+                }
+            }
             Type::Int if self.rng.percent(20) => {
                 let all = if self.rng.percent(4) {
                     self.m.ints.len()
@@ -654,6 +819,9 @@ impl<'a> Body<'a> {
 
     fn statement(&mut self) {
         self.left = self.left.saturating_sub(1);
+        if self.asks && self.rng.percent(35) {
+            return self.scoped();
+        }
         match self.rng.below(46) {
             0..=5 => self.int(),
             6..=8 => self.num(),
@@ -1009,7 +1177,7 @@ impl<'a> Body<'a> {
             return;
         }
         let k = self.rng.below(fields.len());
-        if self.rng.percent(50) {
+        if self.sigs[self.me].first || self.rng.percent(50) {
             let (a, b) = (self.dst(fields[k]), self.src(t));
             self.emit(Op::GetF, a, b, 0, k as i32);
         } else {
@@ -1048,38 +1216,94 @@ impl<'a> Body<'a> {
         if first == self.sigs.len() || (self.loops > 1 && self.rng.percent(80)) {
             return;
         }
-        let k = first + self.rng.below(self.sigs.len() - first);
-        let sigs = self.sigs;
-        let sig = &sigs[k];
-        let known = self.frames.iter().find(|(func, _)| *func == k);
+        // Those for first values are no use here, and are the last.
+        let most = self.sigs.iter().filter(|sig| !sig.first).count();
+        if self.sigs[self.me].first || first >= most {
+            return;
+        }
+        let k = first + self.rng.below(most - first);
+        self.ask(Op::Call, k);
+    }
+
+    /// The types of what a row like that of a call gives.
+    fn results(&self, op: Op, k: usize) -> Vec<u16> {
+        match op {
+            Op::Call => self.sigs[k].results.clone(),
+            Op::Ask => self.m.effects[k].results.clone(),
+            Op::Single => self.sigs[self.m.starts[k].func as usize].results.clone(),
+            Op::Together => {
+                let parts = self.m.groups[k].iter();
+                parts
+                    .flat_map(|&f| self.sigs[f as usize].results.clone())
+                    .collect()
+            }
+            _ => vec![self.scope_type(k as u16)],
+        }
+    }
+
+    /// The types of what it takes, and which of them are lent.
+    fn takes(&self, op: Op, k: usize) -> (Vec<u16>, Vec<bool>) {
+        let inputs = match op {
+            Op::Call => return (self.sigs[k].inputs.clone(), self.sigs[k].lent.clone()),
+            Op::Ask => self.m.effects[k].inputs.clone(),
+            Op::Single => self.sigs[self.m.starts[k].func as usize].inputs.clone(),
+            Op::Together => {
+                let parts = self.m.groups[k].iter();
+                parts
+                    .flat_map(|&f| self.sigs[f as usize].inputs.clone())
+                    .collect()
+            }
+            _ => {
+                let scope = &self.m.scopes[k - 1];
+                let parent = (scope.parent != 0).then(|| self.scope_type(scope.parent));
+                parent
+                    .into_iter()
+                    .chain(scope.key.iter().copied())
+                    .collect()
+            }
+        };
+        // The interpreter copies or marks them, so all can be lent.
+        let lent = vec![true; inputs.len()];
+        (inputs, lent)
+    }
+
+    /// `Call`, or something else with a row like it.
+    fn ask(&mut self, op: Op, k: usize) {
+        let results = self.results(op, k);
+        let (takes, lends) = self.takes(op, k);
+        let known = self.frames.iter().find(|(what, _)| *what == (op, k));
         let a = known.map_or(CALLS + self.calls.len() as u8, |(_, a)| *a);
         if known.is_none() {
-            self.frames.push((k, a));
             // Without results, there is still one register before the inputs.
-            let before = if sig.results.is_empty() {
+            let before = if results.is_empty() {
                 &[INT][..]
             } else {
-                &sig.results
+                &results
             };
-            self.calls.extend(before.iter().chain(&sig.inputs));
+            if self.calls.len() + before.len() + takes.len() > MOST_CALLS {
+                return;
+            }
+            self.frames.push(((op, k), a));
+            self.calls.extend(before.iter().chain(&takes));
         }
-        let inputs = a + sig.before_inputs() as u8;
-        for ((r, &t), &lent) in (inputs..).zip(&sig.inputs).zip(&sig.lent) {
-            if self.rng.percent(20) {
+        let inputs = a + results.len().max(1) as u8;
+        // Lent to a row that isn't a call, it may also be lent from the row itself.
+        for ((r, &t), &lent) in (inputs..).zip(&takes).zip(&lends) {
+            if self.rng.percent(20) && !matches!(self.m.types[usize::from(t)], Type::Scope(_)) {
                 self.fill(r, 1);
             } else {
                 self.pass(r, t, lent);
             }
         }
-        self.complete(inputs, sig.inputs.len(), |me, r| match me.state(r) {
+        self.complete(inputs, takes.len(), |me, r| match me.state(r) {
             State::Unset => false,
             State::Owned => true,
-            State::Lent(s) => sig.lent[usize::from(r - inputs)] && s < a,
-            State::LentInput => sig.lent[usize::from(r - inputs)],
+            State::Lent(s) => lends[usize::from(r - inputs)] && s < a,
+            State::LentInput => lends[usize::from(r - inputs)],
         });
-        self.emit(Op::Call, a, 0, 0, k as i32);
+        self.emit(op, a, 0, 0, k as i32);
         // The other results stay where they are, until the next call.
-        for (r, &t) in (a..).zip(&sig.results) {
+        for (r, &t) in (a..).zip(&results) {
             if self.rng.percent(60) {
                 let to = self.dst(t);
                 if to != r && self.state(r) == State::Owned {
@@ -1088,6 +1312,140 @@ impl<'a> Body<'a> {
                 }
             }
         }
+    }
+
+    // Scopes, states and asking the engine
+
+    fn scope_type(&self, kind: u16) -> u16 {
+        let is = |t: &Type| *t == Type::Scope(kind);
+        let at = self.m.types.iter().position(is);
+        at.expect("each kind has its type") as u16
+    }
+
+    /// The types of a state's values.
+    fn holds(&self, state: usize) -> &'a [u16] {
+        &self.sigs[self.m.states[state].first as usize].results
+    }
+
+    /// Registers in a row with these types, as they are.
+    fn row_of(&mut self, types: &[u16]) -> u8 {
+        if let Some((_, first)) = self.rows.iter().find(|(row, _)| row == types) {
+            return *first;
+        }
+        let first = self.regs.len() as u8;
+        for &t in types {
+            self.reg(t, false);
+        }
+        self.rows.push((types.to_vec(), first));
+        first
+    }
+
+    /// A register with a scope that was open a moment ago. The jumps skip what comes next when there is none.
+    fn current(&mut self, kind: u16) -> (u8, Vec<Way>) {
+        let own = self.scope_type(kind);
+        let sig = &self.sigs[self.me];
+        if sig.inside == Some(kind) && self.rng.percent(80) {
+            return (0, vec![]);
+        }
+        let parent = self.m.scopes[usize::from(kind) - 1].parent;
+        let (around, mut skips) = if parent == 0 {
+            (0, vec![])
+        } else {
+            self.current(parent)
+        };
+        let row = self.row_of(&[BOOL, own]);
+        self.emit(Op::Current, row, around, 0, kind.into());
+        if self.rng.percent(97) {
+            skips.push(self.jump(Op::JumpNot, row, 0, 0));
+        }
+        (row + 1, skips)
+    }
+
+    fn scoped(&mut self) {
+        let first = self.sigs[self.me].first;
+        let state = self.rng.below(self.m.states.len());
+        let kind = self.m.states[state].scope;
+        let some = ACCOUNT + self.rng.below(2) as u16;
+        // Tasks only start those after them, so that all of them end.
+        let tasks = self.m.starts.len();
+        match self.rng.below(if first { 40 } else { 100 }) {
+            0..22 => {
+                let types = self.holds(state);
+                let (scope, skips) = self.scope_of(kind);
+                let row = self.row_of(types);
+                self.emit(Op::GetS, row, scope, 0, state as i32);
+                for (r, &t) in (row..).zip(types) {
+                    if self.rng.percent(50) {
+                        let to = self.dst(t);
+                        self.emit(Op::Move, to, r, 0, 0);
+                    }
+                }
+                skips.into_iter().for_each(|skip| self.land(skip));
+            }
+            22..30 => {
+                let (scope, skips) = self.scope_of(some);
+                let key = &self.m.scopes[usize::from(some) - 1].key;
+                let k = self.rng.below(key.len());
+                let a = self.dst(key[k]);
+                self.emit(Op::KeyS, a, scope, 0, k as i32);
+                skips.into_iter().for_each(|skip| self.land(skip));
+            }
+            30..34 => {
+                let (scope, skips) = self.scope_of(TERM);
+                let to = self.scope_type(ACCOUNT);
+                let a = self.dst(to);
+                self.emit(Op::Outer, a, scope, 0, 0);
+                skips.into_iter().for_each(|skip| self.land(skip));
+            }
+            34..40 => {
+                let t = self.scope_type(some);
+                let a = self.dst(t);
+                self.fill(a, 0);
+            }
+            40..64 => {
+                let row = self.row(self.holds(state), 1, false);
+                let (scope, skips) = self.scope_of(kind);
+                // Finding the scope may have changed the row.
+                self.complete(row, self.holds(state).len(), |me, r| {
+                    me.state(r) != State::Unset
+                });
+                self.emit(Op::SetS, row, scope, 0, state as i32);
+                skips.into_iter().for_each(|skip| self.land(skip));
+            }
+            64..74 => self.ask(Op::Open, some.into()),
+            74..77 => {
+                let (scope, skips) = self.scope_of(some);
+                self.emit(Op::Close, scope, 0, 0, 0);
+                skips.into_iter().for_each(|skip| self.land(skip));
+            }
+            77..88 => {
+                let k = self.rng.below(self.m.effects.len());
+                self.ask(Op::Ask, k);
+            }
+            88..92 if self.me + 1 < tasks => {
+                let k = self.me + 1 + self.rng.below(tasks - self.me - 1);
+                self.ask(Op::Single, k);
+            }
+            92..96 if self.me + 2 < tasks => {
+                let k = self.rng.below(self.m.groups.len());
+                self.ask(Op::Together, k);
+            }
+            96..98 => self.emit(Op::Undo, 0, 0, 0, 0),
+            98 if self.blocks > 0 => self.emit(Op::Quit, 0, 0, 0, 0),
+            _ => {}
+        }
+    }
+
+    /// The same as `current` for a kind that may be the app, or now and then any scope at all.
+    fn scope_of(&mut self, kind: u16) -> (u8, Vec<Way>) {
+        if kind == 0 {
+            return (0, vec![]);
+        }
+        if self.rng.percent(4) {
+            let t = self.scope_type(kind);
+            return (self.src(t), vec![]);
+        }
+        self.current(kind)
     }
 
     fn choice(&mut self) {
