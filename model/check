@@ -27,7 +27,8 @@ if grep -nwE 'sorry|admit|axiom|native_decide|unsafe|implemented_by|extern' Drip
 fi
 lake env lean Axioms.lean > $out/axioms
 grep -q 'depends on axioms' $out/axioms
-if tr -d ',[]' < $out/axioms | sed 's/.*depends on axioms: //' | tr ' ' '\n' | grep -vxE 'propext|Classical.choice|Quot.sound|'; then
+# Some need none at all.
+if grep -v 'does not depend on any axioms' $out/axioms | tr -d ',[]' | sed 's/.*depends on axioms: //' | tr ' ' '\n' | grep -vxE 'propext|Classical.choice|Quot.sound|'; then
   echo "A proof rests on something else"; exit 1
 fi
 echo "The model is good: $(wc -l < $out/lines | tr -d ' ') modules by hand, $(grep -c '^rest:' $out/orders) orders"
