@@ -199,12 +199,13 @@ impl Budget {
     }
 
     /// Cuts off the end of a table, and gives memory back when a large one is mostly empty. A small one would only grow
-    /// again until the next cleanup.
+    /// again until the next cleanup, so it stays as it is unless little memory is left.
     fn cut<T>(&mut self, table: &mut Vec<T>, len: usize) {
         table.truncate(len);
         let before = table.capacity() * size_of::<T>();
-        if before > PAUSE && table.capacity() / 4 > len {
-            table.shrink_to((len * 2).max(PAUSE / size_of::<T>()));
+        let small = if before > self.left() { 0 } else { PAUSE };
+        if before > small && table.capacity() / 4 > len {
+            table.shrink_to((len * 2).max(small / size_of::<T>()));
             self.held -= block_size(before) - block_size(table.capacity() * size_of::<T>());
         }
     }
@@ -216,38 +217,69 @@ impl Budget {
     }
 }
 
-/// Which places of a table are in use. While marking or copying out, those that were found but not yet read form a
-/// chain, so this needs no memory of its own and no recursion.
+/// 64 places of a table, with one bit for each. A place that was found and not yet read holds something that cleanup
+/// still has to look at.
+#[derive(Clone, Copy, Default)]
+struct Word {
+    used: u64,
+    found: u64,
+    read: u64,
+    /// The next word with something to read.
+    next: u32,
+}
+
+/// The places of the bits that are set.
+fn bits(mut word: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let bit = word.trailing_zeros();
+        word &= word.wrapping_sub(1);
+        (bit < 64).then_some(bit as usize)
+    })
+}
+
+/// Which places of a table are in use, and which of them cleanup found.
+///
+/// The words with something to read form a queue, so this needs no memory of its own and no recursion. A word is in it
+/// once at most, and by its turn it often has more places to read. So those that lie together are read together.
 struct Places {
-    /// For a place that lasts: `FREE`, `LIVE`, or already found: the next one in the chain, or 0 at its end. For one of
-    /// the event: the place it was copied to, or 0.
-    link: Vec<u32>,
-    chain: u32,
+    /// For the places from `first`.
+    words: Vec<Word>,
+    /// How many places there are from `first`, used or free.
+    len: usize,
+    head: u32,
+    tail: u32,
+    /// Whether anything in this table can lead to something else.
+    leads: bool,
+    /// Where each thing of the event was copied to, or 0. For the places from `start` to `first`.
+    copied: Vec<u32>,
     /// The places before this one stay for ever.
     start: usize,
     /// How many of the places from `start` to `first` the event took so far.
-    used: usize,
+    taken: usize,
     /// The first place that lasts.
     first: usize,
     free: usize,
-    /// No place before this one is free.
+    /// No word before this one has a free place.
     from: usize,
 }
 
-const FREE: u32 = u32::MAX;
-const LIVE: u32 = u32::MAX - 1;
+/// The end of the queue.
+const NONE: u32 = u32::MAX;
 
 impl Places {
-    fn new(start: usize, event: usize) -> Self {
-        let first = start + event;
+    fn new(start: usize, event: usize, leads: bool) -> Self {
         Self {
-            link: vec![0; first],
-            chain: 0,
+            words: Vec::new(),
+            len: 0,
+            head: NONE,
+            tail: NONE,
+            leads,
+            copied: vec![0; event],
             start,
-            used: 0,
-            first,
+            taken: 0,
+            first: start + event,
             free: 0,
-            from: first,
+            from: 0,
         }
     }
 
@@ -257,97 +289,120 @@ impl Places {
     }
 
     fn has_room(&self) -> bool {
-        self.used < self.first - self.start
+        self.taken < self.first - self.start
     }
 
     /// The next place for the event, when `has_room`.
     fn take(&mut self) -> usize {
-        self.used += 1;
-        self.start + self.used - 1
+        self.taken += 1;
+        self.start + self.taken - 1
     }
 
     /// The event ends.
     fn end(&mut self) -> std::ops::Range<usize> {
-        let taken = self.start..self.start + self.used;
-        self.link[taken.clone()].fill(0);
-        self.used = 0;
-        taken
+        let taken = std::mem::take(&mut self.taken);
+        self.copied[..taken].fill(0);
+        self.start..self.start + taken
     }
 
     fn reuse(&mut self) -> Option<usize> {
         if self.free == 0 {
             return None;
         }
-        while self.link[self.from] != FREE {
+        while self.words[self.from].used == u64::MAX {
             self.from += 1;
         }
         self.free -= 1;
-        self.link[self.from] = LIVE;
-        Some(self.from)
+        // The last word may have bits without a place. But the first free one has a place, because there is one.
+        let bit = self.words[self.from].used.trailing_ones() as usize;
+        self.words[self.from].used |= 1 << bit;
+        Some(self.first + self.from * 64 + bit)
     }
 
     fn add(&mut self, budget: &mut Budget) -> Result<(), Bug> {
-        if self.link.len() >= LIVE as usize {
+        // `copied` and the index of a map hold places in 32 bits.
+        if self.first + self.len >= u32::MAX as usize {
             return Err(Bug::Memory);
         }
-        if self.link.len() == self.link.capacity() {
-            let last = self.link.len() - self.first;
-            budget.grow_by(&mut self.link, last)?;
+        let (word, bit) = (self.len / 64, self.len % 64);
+        if word == self.words.len() {
+            budget.grow(&mut self.words)?;
+            self.words.push(Word::default());
         }
-        self.link.push(LIVE);
+        self.words[word].used |= 1 << bit;
+        self.len += 1;
         Ok(())
     }
 
     fn has(&self, value: u64) -> bool {
         let at = value as usize;
         if at < self.first {
-            return at < self.start + self.used;
+            return at < self.start + self.taken;
         }
-        self.link.get(at).is_some_and(|&link| link != FREE)
+        let at = at - self.first;
+        at < self.len && self.words[at / 64].used >> (at % 64) & 1 == 1
     }
 
-    /// `SOME_ZERO` is outside of every table.
-    fn mark(&mut self, value: u64) {
-        if let Some(link) = self.link.get_mut(value as usize)
-            && *link == LIVE
-        {
-            *link = self.chain;
-            self.chain = value as u32;
+    /// Cleanup found this value. It does nothing for one of the event, 0 and `SOME_ZERO`.
+    #[inline]
+    fn find(&mut self, value: u64) {
+        let at = (value as usize).wrapping_sub(self.first);
+        if at >= self.len {
+            return;
+        }
+        let word = &mut self.words[at / 64];
+        let bit = 1 << (at % 64);
+        if word.found & bit != 0 {
+            return;
+        }
+        let waits = word.found != word.read;
+        word.found |= bit;
+        if self.leads && !waits {
+            word.next = NONE;
+            let at = (at / 64) as u32;
+            if self.head == NONE {
+                self.head = at;
+            } else {
+                self.words[self.tail as usize].next = at;
+            }
+            self.tail = at;
         }
     }
 
-    fn next(&mut self) -> Option<usize> {
-        let place = self.chain as usize;
-        if place == 0 {
-            return None;
-        }
-        self.chain = self.link[place];
-        Some(place)
+    /// The next word with something to read, and which of its places to read.
+    fn next_word(&mut self) -> Option<(usize, u64)> {
+        let at = self.head as usize;
+        // `NONE` is outside of every table.
+        let word = self.words.get_mut(at)?;
+        self.head = word.next;
+        let read = word.found & !word.read;
+        word.read = word.found;
+        Some((at, read))
     }
 
     /// Frees every place that wasn't found. The table can be cut to the length that this returns.
     fn sweep(&mut self, budget: &mut Budget, mut free: impl FnMut(&mut Budget, usize)) -> usize {
-        self.chain = 0;
         self.free = 0;
-        let mut end = self.first;
-        for place in self.first..self.link.len() {
-            match self.link[place] {
-                FREE => self.free += 1,
-                LIVE => {
-                    free(budget, place);
-                    self.link[place] = FREE;
-                    self.free += 1;
-                }
-                _ => {
-                    self.link[place] = LIVE;
-                    end = place + 1;
-                }
+        let mut len = 0;
+        for (at, word) in self.words.iter_mut().enumerate() {
+            for bit in bits(word.used & !word.found) {
+                free(budget, self.first + at * 64 + bit);
+            }
+            *word = Word {
+                used: word.found,
+                ..Word::default()
+            };
+            if word.used != 0 {
+                let end = at * 64 + 64 - word.used.leading_zeros() as usize;
+                // Those between the last end and this one that aren't used.
+                self.free += end - len - word.used.count_ones() as usize;
+                len = end;
             }
         }
-        self.free -= self.link.len() - end;
-        self.from = self.first;
-        budget.cut(&mut self.link, end);
-        end
+        self.len = len;
+        self.from = 0;
+        budget.cut(&mut self.words, len.div_ceil(64));
+        self.first + len
     }
 }
 
@@ -356,26 +411,31 @@ struct Marks {
     lists: Places,
     maps: Places,
     rows: Vec<Places>,
-    /// The tables with a chain. Each is in here once at most, so it never grows.
+    /// The tables of records with something to read. Each is in here once at most, so it never grows.
     waiting: Vec<u16>,
     waits: Vec<bool>,
+    /// Copies that last, and may still hold something of the event. Each thing of the event is copied once, and
+    /// `copy_list` or `copy_map` can add one more. That is how much room it has, so it never grows.
+    copies: Vec<(Kind, usize)>,
 }
 
 impl Marks {
-    fn mark(&mut self, kind: Kind, value: u64) {
-        match kind {
-            Kind::Plain => {}
-            Kind::Text => self.texts.mark(value),
-            Kind::List => self.lists.mark(value),
-            Kind::Map => self.maps.mark(value),
-            Kind::Row(record) => {
-                let at = usize::from(record);
-                self.rows[at].mark(value);
-                if self.rows[at].chain != 0 && !self.waits[at] {
-                    self.waits[at] = true;
-                    self.waiting.push(record);
-                }
-            }
+    /// Cleanup found these values, all of one kind.
+    #[inline]
+    fn find(&mut self, kind: Kind, values: impl Iterator<Item = u64>) {
+        let places = match kind {
+            Kind::Plain => return,
+            Kind::Text => &mut self.texts,
+            Kind::List => &mut self.lists,
+            Kind::Map => &mut self.maps,
+            Kind::Row(record) => &mut self.rows[usize::from(record)],
+        };
+        values.for_each(|value| places.find(value));
+        if let Kind::Row(record) = kind
+            && places.head != NONE
+            && !std::mem::replace(&mut self.waits[usize::from(record)], true)
+        {
+            self.waiting.push(record);
         }
     }
 }
@@ -454,12 +514,16 @@ impl Heap {
             texts.push(block);
         }
         let marks = Marks {
-            texts: Places::new(texts.len(), event / 512),
-            lists: Places::new(1, event / 2048),
-            maps: Places::new(1, event / 8192),
-            rows: tables.iter().map(|_| Places::new(1, 0)).collect(),
+            texts: Places::new(texts.len(), event / 512, false),
+            lists: Places::new(1, event / 2048, true),
+            maps: Places::new(1, event / 8192, true),
+            rows: tables
+                .iter()
+                .map(|table: &Table| Places::new(1, 0, !table.refs.is_empty()))
+                .collect(),
             waiting: Vec::with_capacity(tables.len()),
             waits: vec![false; tables.len()],
+            copies: Vec::with_capacity(event / 2048 + event / 8192 + 1),
         };
         texts.resize_with(marks.texts.first, empty);
         let mut lists = Vec::new();
@@ -566,8 +630,9 @@ impl Heap {
             return Ok(value);
         }
         let from = value as usize;
-        if places.link[from] != 0 {
-            return Ok(u64::from(places.link[from]));
+        let at = from - places.start;
+        if places.copied[at] != 0 {
+            return Ok(u64::from(places.copied[at]));
         }
         // The first one stays as it is for the rest of the event: it can't change, or `store` marked it as shared, or
         // the event's things are about to go.
@@ -577,19 +642,19 @@ impl Heap {
                 let mut text = self.budget.block(false, self.texts[from].len())?;
                 text.extend_from_slice(&self.texts[from]);
                 self.texts[to] = text;
-                self.marks.texts.link[from] = to as u32;
+                self.marks.texts.copied[at] = to as u32;
                 to
             }
             Kind::List => {
                 let to = self.list_like(from, false)?;
                 self.lists[to].shared = self.lists[from].shared;
-                self.marks.lists.link[from] = to as u32;
+                self.marks.lists.copied[at] = to as u32;
                 to
             }
             _ => {
                 let to = self.map_like(from, false)?;
                 self.maps[to].shared = self.maps[from].shared;
-                self.marks.maps.link[from] = to as u32;
+                self.marks.maps.copied[at] = to as u32;
                 to
             }
         };
@@ -598,35 +663,30 @@ impl Heap {
 
     /// Copies out what the new copies hold, until nothing that lasts holds something of the event.
     fn settle(&mut self) -> Result<(), Bug> {
-        loop {
-            if let Some(at) = self.marks.lists.next() {
-                self.marks.lists.link[at] = LIVE;
+        while let Some((kind, at)) = self.marks.copies.pop() {
+            if kind == Kind::List {
                 let kind = self.item_kinds(self.lists[at].ty).1;
                 for n in 0..self.lists[at].items.len() {
                     self.lists[at].items[n] = self.copy_out(kind, self.lists[at].items[n])?;
                 }
-            } else if let Some(at) = self.marks.maps.next() {
-                self.marks.maps.link[at] = LIVE;
+            } else {
                 let (key, value) = self.item_kinds(self.maps[at].ty);
                 for n in 0..self.maps[at].keys.len() {
                     self.maps[at].keys[n] = self.copy_out(key, self.maps[at].keys[n])?;
                     self.maps[at].values[n] = self.copy_out(value, self.maps[at].values[n])?;
                 }
-            } else {
-                return Ok(());
             }
         }
+        Ok(())
     }
 
     /// After a failure, copies that aren't settled must not be found again. Nothing leads to them.
     fn or_forget<T>(&mut self, result: Result<T, Bug>) -> Result<T, Bug> {
         if result.is_err() {
             let marks = &mut self.marks;
+            marks.copies.clear();
             for places in [&mut marks.texts, &mut marks.lists, &mut marks.maps] {
-                while let Some(at) = places.next() {
-                    places.link[at] = LIVE;
-                }
-                places.link[places.start..places.first].fill(0);
+                places.copied.fill(0);
             }
         }
         result
@@ -733,7 +793,7 @@ impl Heap {
             for (column, &field) in columns.iter_mut().zip(fields) {
                 column.push(field);
             }
-            places.link.len() - 1
+            places.first + places.len - 1
         };
         for at in 0..self.tables[record].refs.len() {
             let (field, kind) = self.tables[record].refs[at];
@@ -770,7 +830,7 @@ impl Heap {
             shared: false,
         };
         if !event && code != 0 {
-            self.marks.lists.mark(to as u64);
+            self.marks.copies.push((Kind::List, to));
         }
         Ok(to)
     }
@@ -910,7 +970,7 @@ impl Heap {
         new.code = old.code;
         new.shared = false;
         if !event && (old.key_code, old.code) != (0, 0) {
-            self.marks.maps.mark(to as u64);
+            self.marks.copies.push((Kind::Map, to));
         }
         Ok(to)
     }
@@ -1063,15 +1123,15 @@ impl Heap {
         all += bytes(&self.texts) + bytes(&self.lists) + bytes(&self.maps);
         let marks = &self.marks;
         let places = [&marks.texts, &marks.lists, &marks.maps];
-        all += places.iter().map(|p| bytes(&p.link)).sum::<usize>();
-        all += marks.rows.iter().map(|p| bytes(&p.link)).sum::<usize>();
+        all += places.iter().map(|p| bytes(&p.words)).sum::<usize>();
+        all += marks.rows.iter().map(|p| bytes(&p.words)).sum::<usize>();
         all
     }
 
     /// Whether an event left something that has to go before the next one.
     pub fn has_event(&self) -> bool {
         let marks = &self.marks;
-        marks.texts.used + marks.lists.used + marks.maps.used > 0
+        marks.texts.taken + marks.lists.taken + marks.maps.taken > 0
     }
 
     /// Moves what the roots lead to out of the arena, and starts it again. Then frees what nothing leads to, if enough
@@ -1129,38 +1189,53 @@ impl Heap {
     pub fn mark(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
         let marks = &mut self.marks;
         for (kind, value) in roots {
-            marks.mark(kind, value);
+            marks.find(kind, std::iter::once(value));
         }
         for &(ty, value) in &self.slots {
-            marks.mark(self.kinds[usize::from(ty)], value);
+            marks.find(self.kinds[usize::from(ty)], std::iter::once(value));
         }
         let kind = |ty: u16| self.kinds[usize::from(ty)];
         loop {
-            if let Some(at) = marks.lists.next() {
-                let list = &self.lists[at];
-                if let Type::List(item) = self.types[usize::from(list.ty)]
-                    && kind(item) != Kind::Plain
-                {
-                    for &value in &list.items {
-                        marks.mark(kind(item), value);
+            if let Some((word, read)) = marks.lists.next_word() {
+                for bit in bits(read) {
+                    let list = &self.lists[marks.lists.first + word * 64 + bit];
+                    if let Type::List(item) = self.types[usize::from(list.ty)] {
+                        marks.find(kind(item), list.items.iter().copied());
                     }
                 }
-            } else if let Some(at) = marks.maps.next() {
-                let map = &self.maps[at];
-                if let Type::Map(key, item) = self.types[usize::from(map.ty)] {
-                    for (&k, &v) in map.keys.iter().zip(&map.values) {
-                        marks.mark(kind(key), k);
-                        marks.mark(kind(item), v);
+            } else if let Some((word, read)) = marks.maps.next_word() {
+                for bit in bits(read) {
+                    let map = &self.maps[marks.maps.first + word * 64 + bit];
+                    if let Type::Map(key, item) = self.types[usize::from(map.ty)] {
+                        marks.find(kind(key), map.keys.iter().copied());
+                        marks.find(kind(item), map.values.iter().copied());
                     }
                 }
             } else if let Some(record) = marks.waiting.pop() {
-                let table = &self.tables[usize::from(record)];
-                while let Some(row) = marks.rows[usize::from(record)].next() {
+                let at = usize::from(record);
+                let table = &self.tables[at];
+                while let Some((word, read)) = marks.rows[at].next_word() {
+                    let first = marks.rows[at].first + word * 64;
+                    if read.is_power_of_two() {
+                        let row = first + read.trailing_zeros() as usize;
+                        for &(field, kind) in &table.refs {
+                            let value = self.columns[table.first + field][row];
+                            if value != 0 {
+                                marks.find(kind, std::iter::once(value));
+                            }
+                        }
+                        continue;
+                    }
                     for &(field, kind) in &table.refs {
-                        marks.mark(kind, self.columns[table.first + field][row]);
+                        let column = &self.columns[table.first + field];
+                        if let (u64::MAX, Some(all)) = (read, column.get(first..first + 64)) {
+                            marks.find(kind, all.iter().copied());
+                        } else {
+                            marks.find(kind, bits(read).map(|bit| column[first + bit]));
+                        }
                     }
                 }
-                marks.waits[usize::from(record)] = false;
+                marks.waits[at] = false;
             } else {
                 break;
             }
