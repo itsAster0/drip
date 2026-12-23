@@ -695,7 +695,7 @@ pub unsafe fn go<E: Engine>(
                         make!(tell(heap, world, engine, version, (*i).k as usize, row));
                         made!();
                     }
-                    Do::Ask | Do::Single | Do::Together | Do::Open => {
+                    Do::Ask | Do::Single | Do::Together | Do::Open | Do::Forget => {
                         step!();
                         break Halt::Asks;
                     }

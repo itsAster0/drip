@@ -326,8 +326,8 @@ impl World {
                     },
                 }
             }
-            engine.kept(&mut |kept| {
-                found(self.type_kinds[usize::from(kept.ty)], kept.value);
+            engine.held(&mut |it| {
+                found(self.type_kinds[usize::from(it.ty)], it.value);
             });
             engine.notes(&mut |cell, old| match cell {
                 Cell::State { value, .. } => {
@@ -341,6 +341,7 @@ impl World {
                     found(field, old);
                 }
             });
+            engine.rows(&mut |row| found(Kind::Row(row.record as u16), row.row.into()));
         }
     }
 }

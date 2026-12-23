@@ -1,5 +1,5 @@
 use crate::states::{Flow, State, give_away};
-use crate::{Effect, Func, Ins, Module, Op, Scope, ScopeState, Start, Type};
+use crate::{Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type};
 use std::collections::HashSet;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
@@ -77,6 +77,13 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         first(&module, state).map_err(refused(0, at))?;
         let new = names.insert((state.scope, &*state.name));
         need(new, TWICE).map_err(refused(0, at))?;
+    }
+    let mut records = HashSet::new();
+    for (at, shape) in module.shapes.iter().enumerate() {
+        saved(&module, shape).map_err(refused(0, at))?;
+        let of = shape.slots.first().map(|&t| module.types[usize::from(t)]);
+        let new = !matches!(shape.is, Is::Record { .. }) || records.insert(of);
+        need(new, "two shapes are of the same record").map_err(refused(0, at))?;
     }
     for (at, effect) in module.effects.iter().enumerate() {
         asked(&module, effect).map_err(refused(0, at))?;
@@ -170,7 +177,112 @@ fn first(m: &Module, state: &ScopeState) -> Rule {
         0 => f.inputs == 0,
         kind => f.inputs == 1 && m.types[usize::from(f.regs[0])] == Type::Scope(kind),
     };
-    need(takes, "a first value takes something else than its scope")
+    need(takes, "a first value takes something else than its scope")?;
+    if let Some(shape) = state.saved {
+        need(m.same(m.shape(shape)?, &f.results), OTHER_SLOTS)?;
+    }
+    Ok(())
+}
+
+const OTHER_SLOTS: &str = "a value has other types than its shape";
+
+impl Module {
+    /// The slots of this shape.
+    fn shape(&self, shape: u16) -> Rule<&[u16]> {
+        let shape = self.shapes.get(usize::from(shape));
+        Ok(&shape.ok_or("there is no such shape")?.slots)
+    }
+
+    /// Two rows of the same types.
+    fn same(&self, a: &[u16], b: &[u16]) -> bool {
+        let ty = |t: &u16| self.types.get(usize::from(*t));
+        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| ty(a) == ty(b))
+    }
+
+    /// An item of this type holds a value with these slots.
+    fn is_item(&self, item: u16, slots: &[u16]) -> bool {
+        match (slots, self.types[usize::from(item)]) {
+            ([one], _) => self.same(&[item], &[*one]),
+            ([_, _, ..], Type::Record(r)) => self.same(&self.records[usize::from(r)].fields, slots),
+            _ => false,
+        }
+    }
+}
+
+/// The slots of a shape are what its parts make of them.
+fn saved(m: &Module, shape: &Shape) -> Rule {
+    let known = |t: &u16| usize::from(*t) < m.types.len();
+    need(shape.slots.iter().all(known), "a shape has an unknown type")?;
+    let ty = |t: u16| m.types[usize::from(t)];
+    let only = match shape.slots[..] {
+        [one] => Some(ty(one)),
+        _ => None,
+    };
+    let fits = match (&shape.is, only) {
+        (Is::Plain(_), Some(Type::Int | Type::Num | Type::Bool | Type::Text)) => true,
+        (Is::List(of), Some(Type::List(item))) => m.is_item(item, m.shape(*of)?),
+        (Is::Map(key, value), Some(Type::Map(k, v))) => {
+            m.same(&[k], m.shape(*key)?) && m.is_item(v, m.shape(*value)?)
+        }
+        (Is::Maybe(of), _) => {
+            let of = m.shape(*of)?;
+            let opt = match of {
+                [one] if m.can_be_nil(*one) => Some(*one),
+                _ => None,
+            };
+            match (opt, only, &shape.slots[..]) {
+                (Some(one), Some(Type::Opt(inner)), _) => m.same(&[inner], &[one]),
+                (None, _, [there, rest @ ..]) => ty(*there) == Type::Bool && m.same(rest, of),
+                _ => false,
+            }
+        }
+        (Is::Record { fields, .. }, Some(Type::Record(r))) => {
+            let mut names = HashSet::new();
+            let mut slots = Vec::new();
+            for field in fields {
+                need(names.insert(&*field.name), TWICE)?;
+                let of = m.shape(field.shape)?;
+                slots.extend(of);
+                if let Some(default) = field.default {
+                    let f = func(m, default)?;
+                    let plain = f.inputs == 0 && !f.pauses && !f.sets;
+                    need(plain, "a default takes something, pauses or sets state")?;
+                    need(m.same(&f.results, of), OTHER_SLOTS)?;
+                }
+            }
+            m.same(&m.records[usize::from(r)].fields, &slots)
+        }
+        (Is::Enum { error, cases, .. }, _) => {
+            let slots = match only {
+                Some(Type::Record(r)) => &m.records[usize::from(r)].fields,
+                _ => &shape.slots,
+            };
+            let text = |t: u16| matches!(ty(t), Type::Opt(t) if ty(t) == Type::Text);
+            let front = match slots[..] {
+                [case, message, ..] if *error => ty(case) == Type::Int && text(message),
+                [case, ..] => ty(case) == Type::Int && !error,
+                [] => false,
+            };
+            let mut names = HashSet::new();
+            for case in cases {
+                need(names.insert(&*case.name), TWICE)?;
+                let mut taken: HashSet<u8> = (0..=u8::from(*error)).collect();
+                for part in &case.values {
+                    let places = part.slots.iter();
+                    let of: Option<Vec<u16>> = places
+                        .map(|&at| slots.get(usize::from(at)).copied())
+                        .collect();
+                    let of = of.ok_or("a case has a value outside of its enum")?;
+                    need(m.same(&of, m.shape(part.shape)?), OTHER_SLOTS)?;
+                    let free = part.slots.iter().all(|&at| taken.insert(at));
+                    need(free, "a case has two values in one place")?;
+                }
+            }
+            front
+        }
+        _ => false,
+    };
+    need(fits, "a shape has other slots than its parts")
 }
 
 fn asked(m: &Module, effect: &Effect) -> Rule {
@@ -469,7 +581,7 @@ impl Place<'_> {
                 self.holds(a, self.opt(b)?)
             }
 
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open => {
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let row = m.row(Ins { op, a, b, c, k }).ok_or(OUTSIDE)?;
                 let a = usize::from(a);
                 self.ty(a)?;
@@ -477,11 +589,11 @@ impl Place<'_> {
                 self.all_of(a + row.before_inputs(), &row.inputs)?;
                 let k = k as usize;
                 let pauses = match op {
-                    Op::Call | Op::Open => false,
+                    Op::Call | Op::Open | Op::Forget => false,
                     Op::Ask => !m.effects[k].tells,
                     _ => true,
                 };
-                self.may(pauses, op == Op::Open)?;
+                self.may(pauses, matches!(op, Op::Open | Op::Forget))?;
                 match op {
                     Op::Call => self.may_all(&m.funcs[k]),
                     Op::Single => self.may_all(&m.funcs[m.starts[k].func as usize]),
@@ -644,7 +756,7 @@ impl Place<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{OPS, Record, Row};
+    use crate::{Case, Field, OPS, Part, Record, Row};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
         Ins { op, a, b, c, k }
@@ -764,6 +876,7 @@ mod tests {
             ],
             // A Text and a Num of the account, and an Int of the app
             states: vec![state(1, "login", 4), state(0, "count", 5)],
+            shapes: vec![],
             effects: vec![Effect {
                 name: "http.get".into(),
                 tells: false,
@@ -819,7 +932,7 @@ mod tests {
             scope,
             name: name.into(),
             means: String::new(),
-            saved: false,
+            saved: None,
             first,
         }
     }
@@ -937,6 +1050,7 @@ mod tests {
             (ins(Op::Together, BOTH, 0, 0, 0), "a"),
             (ins(Op::Undo, 0, 0, 0, 0), ""),
             (ins(Op::Quit, 0, 0, 0, 0), ""),
+            (ins(Op::Forget, OPENED, 0, 0, 2), "a"),
         ]
     }
 
@@ -1513,7 +1627,7 @@ mod tests {
             let pauses = matches!(one.op, Op::Ask | Op::Single | Op::Together);
             let sets = matches!(
                 one.op,
-                Op::SetF | Op::SetS | Op::Open | Op::Close | Op::Undo | Op::Quit
+                Op::SetF | Op::SetS | Op::Open | Op::Close | Op::Forget | Op::Undo | Op::Quit
             );
             let mut m = with(one);
             m.funcs[0].pauses = false;
@@ -1543,6 +1657,181 @@ mod tests {
             assert_eq!(why(m.clone()), NO_SETS);
             (m.funcs[0].sets, m.funcs[0].pauses) = (true, false);
             assert_eq!(why(m), NO_PAUSES);
+        }
+    }
+
+    /// `Card { id: int, note: text?, stars: int?, mood: Mood }` with `enum Mood { calm, loud(why: text, at: int), odd(at: int) }`, and
+    /// a list of `int?`.
+    fn shaped() -> Module {
+        const INT: u16 = 0;
+        const TEXT: u16 = 1;
+        const BOOL: u16 = 2;
+        const NOTE: u16 = 3;
+        let shape = |slots: &[u16], is| Shape {
+            slots: slots.to_vec(),
+            is,
+        };
+        let field = |name: &str, shape, default| Field {
+            name: name.into(),
+            shape,
+            default,
+        };
+        let part = |shape, slots: &[u8]| Part {
+            shape,
+            slots: slots.to_vec(),
+        };
+        let case = |name: &str, values| Case {
+            name: name.into(),
+            values,
+        };
+        let mood = Is::Enum {
+            name: "Mood".into(),
+            error: false,
+            cases: vec![
+                case("calm", vec![]),
+                case("loud", vec![part(1, &[2]), part(0, &[1])]),
+                case("odd", vec![part(0, &[1])]),
+            ],
+        };
+        let card = Is::Record {
+            name: "Card".into(),
+            fields: vec![
+                field("id", 0, None),
+                field("note", 2, None),
+                field("stars", 3, Some(1)),
+                field("mood", 4, None),
+            ],
+        };
+        Module {
+            types: vec![
+                Type::Int,
+                Type::Text,
+                Type::Bool,
+                Type::Opt(TEXT),
+                Type::Record(0),
+                Type::Record(1),
+                Type::List(5),
+            ],
+            records: vec![
+                record(vec![INT, NOTE, BOOL, INT, INT, INT, TEXT]),
+                record(vec![BOOL, INT]),
+            ],
+            shapes: vec![
+                shape(&[INT], Is::Plain("int".into())),
+                shape(&[TEXT], Is::Plain("text".into())),
+                shape(&[NOTE], Is::Maybe(1)),
+                shape(&[BOOL, INT], Is::Maybe(0)),
+                shape(&[INT, INT, TEXT], mood),
+                shape(&[4], card),
+                shape(&[6], Is::List(3)),
+            ],
+            states: vec![ScopeState {
+                saved: Some(5),
+                ..state(0, "card", 0)
+            }],
+            funcs: vec![only(&[], &[4]), only(&[], &[BOOL, INT])],
+            ..Module::default()
+        }
+    }
+
+    #[test]
+    fn a_shape_has_the_slots_of_its_parts() {
+        fn wrong(change: impl FnOnce(&mut Module)) -> Option<&'static str> {
+            let mut m = shaped();
+            change(&mut m);
+            check(m).err().map(|r| r.why)
+        }
+        fn fields(m: &mut Module) -> &mut Vec<Field> {
+            match &mut m.shapes[5].is {
+                Is::Record { fields, .. } => fields,
+                _ => unreachable!(),
+            }
+        }
+        fn loud(m: &mut Module) -> &mut Vec<Part> {
+            match &mut m.shapes[4].is {
+                Is::Enum { cases, .. } => &mut cases[1].values,
+                _ => unreachable!(),
+            }
+        }
+        assert_eq!(wrong(|_| ()), None);
+        let parts = Some("a shape has other slots than its parts");
+        for (shape, slots) in [
+            (0, vec![3]),
+            (0, vec![0, 0]),
+            (2, vec![1]),
+            (2, vec![2, 1]),
+            (3, vec![0, 0]),
+            (3, vec![2]),
+            (4, vec![2, 0, 1]),
+            (5, vec![5]),
+            (6, vec![4]),
+        ] {
+            let change = |m: &mut Module| {
+                m.states.clear();
+                m.shapes[shape].slots = slots;
+            };
+            assert_eq!(wrong(change), parts, "{shape}");
+        }
+        assert_eq!(wrong(|m| m.shapes[6].is = Is::List(0)), parts);
+        assert_eq!(wrong(|m| m.shapes[2].is = Is::Maybe(2)), parts);
+        assert_eq!(wrong(|m| fields(m).swap(0, 1)), parts);
+        let unknown = Some("a shape has an unknown type");
+        assert_eq!(wrong(|m| m.shapes[0].slots[0] = 7), unknown);
+        let none = Some("there is no such shape");
+        assert_eq!(wrong(|m| m.shapes[6].is = Is::List(7)), none);
+        assert_eq!(wrong(|m| fields(m)[0].shape = 7), none);
+        assert_eq!(wrong(|m| m.states[0].saved = Some(7)), none);
+        let other = Some(OTHER_SLOTS);
+        assert_eq!(wrong(|m| m.states[0].saved = Some(6)), other);
+        assert_eq!(wrong(|m| loud(m).swap(0, 1)), None);
+        assert_eq!(wrong(|m| loud(m)[0].slots[0] = 1), other);
+        assert_eq!(wrong(|m| fields(m)[2].default = Some(0)), other);
+        let place = Some("a case has two values in one place");
+        assert_eq!(wrong(|m| loud(m)[1].slots[0] = 0), place);
+        assert_eq!(
+            wrong(|m| {
+                let again = loud(m)[1].clone();
+                loud(m).push(again);
+            }),
+            place
+        );
+        let outside = Some("a case has a value outside of its enum");
+        assert_eq!(wrong(|m| loud(m)[1].slots[0] = 3), outside);
+        assert_eq!(wrong(|m| fields(m)[0].name = "note".into()), Some(TWICE));
+        let twice = Some("two shapes are of the same record");
+        assert_eq!(wrong(|m| m.shapes.push(m.shapes[5].clone())), twice);
+        let does = Some("a default takes something, pauses or sets state");
+        assert_eq!(wrong(|m| m.funcs[1].sets = true), does);
+        assert_eq!(wrong(|m| m.funcs[1].pauses = true), does);
+        assert_eq!(wrong(|m| m.funcs[1] = only(&[0], &[2, 0])), does);
+    }
+
+    /// An enum can be in a record that nobody sees, and one that can be an error has a text.
+    #[test]
+    fn a_shape_of_an_enum_in_a_record() {
+        let shape = |slots: &[u16], error| Module {
+            types: vec![Type::Int, Type::Text, Type::Opt(1), Type::Record(0)],
+            records: vec![record(vec![0, 2])],
+            shapes: vec![Shape {
+                slots: slots.to_vec(),
+                is: Is::Enum {
+                    name: "Problem".into(),
+                    error,
+                    cases: vec![],
+                },
+            }],
+            ..Module::default()
+        };
+        assert!(check(shape(&[3], true)).is_ok());
+        assert!(check(shape(&[0, 2], true)).is_ok());
+        assert!(check(shape(&[0], false)).is_ok());
+        for (slots, error) in [
+            (&[0][..], true),
+            (&[0, 1], true),
+            (&[], false),
+            (&[2], false),
+        ] {
+            assert!(check(shape(slots, error)).is_err());
         }
     }
 

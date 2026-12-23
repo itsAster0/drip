@@ -1,7 +1,7 @@
 //! `Undo` leaves the fields of a record alone that the task made itself since its last pause. The first values of a scope that it
 //! opens in between make records too, and these must not hide which ones are its own.
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
 use drip_code::{Func, Ins, Module, Op, Record, Scope, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
@@ -18,9 +18,10 @@ impl Engine for Counts {
         None
     }
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
         None
     }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
 }
 
 #[test]
@@ -72,9 +73,10 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             scope: 1,
             name: "note".into(),
             means: String::new(),
-            saved: false,
+            saved: None,
             first: 0,
         }],
+        shapes: vec![],
         effects: vec![],
         starts: vec![Start {
             name: "event".into(),
@@ -98,11 +100,14 @@ fn a_record_stays_its_own_when_a_scope_opens() {
     let code = vm.load(1, check(module).expect("a good module"));
     assert!(vm.open(APP, 0, 0, 0, &mut engine));
     assert!(vm.begin(1, 1, code.starts[0].name, APP, vec![]));
-    let Rest::Open { parent, kind, key } = Interpreter::run(&mut vm, 1, &mut engine) else {
+    let Rest::Open { parent, kind, key } = Interpreter::run(&mut vm, 1, &mut 0, &mut engine) else {
         panic!("it opens a scope")
     };
     assert!(vm.open(2, parent, kind, key, &mut engine));
     vm.opened(1, 2);
-    assert_eq!(Interpreter::run(&mut vm, 1, &mut engine), Rest::Done);
+    assert_eq!(
+        Interpreter::run(&mut vm, 1, &mut 0, &mut engine),
+        Rest::Done
+    );
     assert_eq!(engine.0, 0, "its own record needs no note");
 }

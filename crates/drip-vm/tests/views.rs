@@ -1,7 +1,7 @@
 //! What a run tells an engine with screens, what it reads, and the values that the engine keeps.
 
-use drip_code::border::{self, Cell, Engine, Interpreter, Rest, Value};
-use drip_code::views::{Draws, Hears, Kept, Told};
+use drip_code::border::{self, Cell, Engine, Interpreter, Rest};
+use drip_code::views::{Draws, Hears, Held, Told};
 use drip_code::{Effect, Func, Ins, Module, Op, Record, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
@@ -63,7 +63,7 @@ fn module() -> Module {
             scope: 0,
             name: "courses".into(),
             means: String::new(),
-            saved: false,
+            saved: None,
             first: 0,
         }],
         effects: vec![
@@ -144,7 +144,7 @@ fn module() -> Module {
 #[derive(Default)]
 struct Screen {
     told: Vec<(u32, String)>,
-    kept: Vec<Kept>,
+    kept: Vec<Held>,
     read: Vec<Cell>,
 }
 
@@ -155,14 +155,14 @@ impl Hears for Screen {
     }
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         for input in inputs {
-            if let Told::Kept(kept) = input {
+            if let Told::Held(kept) = input {
                 self.kept.push(kept);
             } else {
                 self.told.push((effect, format!("{input:?}")));
             }
         }
     }
-    fn kept(&self, each: &mut dyn FnMut(Kept)) {
+    fn held(&self, each: &mut dyn FnMut(Held)) {
         self.kept.iter().copied().for_each(each);
     }
 }
@@ -172,9 +172,10 @@ impl Engine for Screen {
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&border::Kept> {
         None
     }
+    fn rows(&self, _: &mut dyn FnMut(border::Row)) {}
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
 }
 
@@ -193,10 +194,10 @@ fn vm() -> (Vm, Screen) {
     (vm, screen)
 }
 
-fn draw(vm: &mut Vm, screen: &mut Screen, start: &str, kept: &[Kept]) {
+fn draw(vm: &mut Vm, screen: &mut Screen, start: &str, held: &[Held]) {
     let start = vm.name(start);
-    assert!(vm.begin_kept(7, 1, start, border::APP, kept, vec![]));
-    assert_eq!(Interpreter::run(vm, 7, screen), Rest::Done);
+    assert!(vm.begin_held(7, 1, start, border::APP, held, vec![]));
+    assert_eq!(Interpreter::run(vm, 7, &mut 0, screen), Rest::Done);
     vm.free(7);
 }
 
@@ -270,6 +271,6 @@ fn a_start_only_takes_kept_values_of_its_types() {
     let (mut vm, mut screen) = vm();
     draw(&mut vm, &mut screen, "list", &[]);
     let row = vm.name("row");
-    assert!(!vm.begin_kept(8, 1, row, border::APP, &[screen.kept[0]], vec![]));
-    assert!(!vm.begin_kept(8, 1, row, border::APP, &[], vec![]));
+    assert!(!vm.begin_held(8, 1, row, border::APP, &[screen.kept[0]], vec![]));
+    assert!(!vm.begin_held(8, 1, row, border::APP, &[], vec![]));
 }

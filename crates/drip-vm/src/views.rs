@@ -4,7 +4,7 @@ use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
 use crate::world::World;
 use drip_code::border::{Engine, Value};
-use drip_code::views::{Draws, Kept, Told};
+use drip_code::views::{Draws, Held, Told};
 use drip_code::{Bug, Type};
 
 /// Gives the engine the inputs of an effect that tells. What it may keep moves out of the arena first. Without memory for that it
@@ -35,7 +35,7 @@ pub unsafe fn tell(
     let mut inputs = row.iter().zip(types).map(|(&value, &ty)| {
         let ty = of.types[usize::from(ty)];
         if starts {
-            Told::Kept(Kept { ty, value })
+            Told::Held(Held { ty, value })
         } else {
             told(heap, ty, value)
         }
@@ -59,7 +59,7 @@ fn told(heap: &Heap, ty: u16, value: u64) -> Told<'_> {
         Type::Num => Told::Num(f64::from_bits(value)),
         Type::Bool => Told::Bool(value != 0),
         Type::Text => Told::Text(heap.str(value)),
-        _ if is_kept(heap, ty) => Told::Kept(Kept { ty, value }),
+        _ if is_kept(heap, ty) => Told::Held(Held { ty, value }),
         _ if value == 0 => Told::Nil,
         _ if value == SOME_ZERO => Told::Text(""),
         _ => Told::Text(heap.str(value)),
@@ -67,31 +67,31 @@ fn told(heap: &Heap, ty: u16, value: u64) -> Told<'_> {
 }
 
 impl Draws for Vm {
-    fn begin_kept(
+    fn begin_held(
         &mut self,
         task: u64,
         version: u64,
         start: u32,
         scope: u64,
-        kept: &[Kept],
+        held: &[Held],
         inputs: Vec<Value>,
     ) -> bool {
-        // A value of the engine is good, because `kept` gives it to cleanup. This finds a mistake there.
-        let good = |it: &Kept| self.world.has(&self.heap, it.value, it.ty);
-        assert!(kept.iter().all(good), "not a value that was kept");
-        self.begin_with(task, version, start, scope, kept, inputs)
+        // A value of the engine is good, because `held` gives it to cleanup. This finds a mistake there.
+        let good = |it: &Held| self.world.has(&self.heap, it.value, it.ty);
+        assert!(held.iter().all(good), "not a value that was kept");
+        self.begin_with(task, version, start, scope, held, inputs)
     }
 
-    fn alike(&self, one: Kept, other: Kept) -> bool {
+    fn alike(&self, one: Held, other: Held) -> bool {
         one.ty == other.ty && self.same_parts(one.ty, one.value, other.value, 0)
     }
 
-    fn items(&self, list: Kept, each: &mut dyn FnMut(Kept, u64)) {
+    fn items(&self, list: Held, each: &mut dyn FnMut(Held, u64)) {
         let Type::List(ty) = self.heap.types[usize::from(list.ty)] else {
             return;
         };
         for &value in &self.heap.lists[list.value as usize].items {
-            each(Kept { ty, value }, self.found_by(ty, value));
+            each(Held { ty, value }, self.found_by(ty, value));
         }
     }
 }

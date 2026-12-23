@@ -1,0 +1,705 @@
+//! Saved values as bytes. `docs/saved.md` has the format. What a value is made of is written next to it, with the names of fields and
+//! cases. So a release that knows it by another [`Shape`] can read it, or says that it doesn't fit.
+
+use crate::saved::Bytes;
+use drip_code::border::{Interpreter, Kept, Row, Value};
+use drip_code::{Case, Field, Is, Module, Record, Shape, Type};
+use std::collections::{HashMap, HashSet};
+
+/// All that the module of one version says about what is saved.
+pub struct Shapes {
+    shapes: Vec<Shape>,
+    types: Vec<Type>,
+    records: Vec<Record>,
+}
+
+impl Shapes {
+    pub fn new(module: &Module) -> Self {
+        Shapes {
+            shapes: module.shapes.clone(),
+            types: module.types.clone(),
+            records: module.records.clone(),
+        }
+    }
+
+    fn shape(&self, shape: u16) -> &Shape {
+        &self.shapes[usize::from(shape)]
+    }
+
+    fn width(&self, shape: u16) -> usize {
+        self.shape(shape).slots.len()
+    }
+
+    fn fields(&self, shape: u16) -> &[Field] {
+        match &self.shape(shape).is {
+            Is::Record { fields, .. } => fields,
+            _ => unreachable!("only a record has fields"),
+        }
+    }
+
+    /// The slots of an enum, and whether they are in a record that nobody sees.
+    fn slots_of_enum(&self, shape: &Shape) -> (Vec<u16>, bool) {
+        match self.types[usize::from(shape.slots[0])] {
+            Type::Record(record) => (self.records[usize::from(record)].fields.clone(), true),
+            _ => (shape.slots.clone(), false),
+        }
+    }
+
+    fn zeros(&self, slots: &[u16]) -> Vec<Value> {
+        let zero = |&ty: &u16| match self.types[usize::from(ty)] {
+            Type::Int => Value::Int(0),
+            Type::Num => Value::Num(0.0),
+            Type::Bool => Value::Bool(false),
+            Type::Text => Value::Text(String::new()),
+            Type::List(_) => Value::List(Vec::new()),
+            Type::Map(..) => Value::Map(Vec::new()),
+            Type::Record(_) | Type::Opt(_) => Value::Nil,
+            Type::Scope(_) => unreachable!("a shape has no scope"),
+        };
+        slots.iter().map(zero).collect()
+    }
+
+    /// This shape and all it leads to, by their numbers here. The same bytes in every release where they are the same.
+    pub fn describe(&self, root: u16) -> Vec<u8> {
+        let mut all = vec![root];
+        let mut out = Vec::new();
+        let mut at = 0;
+        while let Some(&shape) = all.get(at) {
+            at += 1;
+            let mut number = |out: &mut Vec<u8>, shape: u16| {
+                let place = all.iter().position(|&known| known == shape);
+                let place = place.unwrap_or_else(|| {
+                    all.push(shape);
+                    all.len() - 1
+                });
+                put_number(out, place);
+            };
+            let shape = self.shape(shape);
+            match &shape.is {
+                Is::Plain(name) => {
+                    let kind = match self.types[usize::from(shape.slots[0])] {
+                        Type::Int => 0,
+                        Type::Num => 1,
+                        Type::Bool => 2,
+                        _ => 3,
+                    };
+                    out.extend([0, kind]);
+                    put(&mut out, name.as_bytes());
+                }
+                Is::List(item) => {
+                    out.push(1);
+                    number(&mut out, *item);
+                }
+                Is::Map(key, value) => {
+                    out.push(2);
+                    number(&mut out, *key);
+                    number(&mut out, *value);
+                }
+                Is::Maybe(of) => {
+                    out.push(3);
+                    number(&mut out, *of);
+                }
+                Is::Record { name, fields } => {
+                    out.push(4);
+                    put(&mut out, name.as_bytes());
+                    put_number(&mut out, fields.len());
+                    for field in fields {
+                        put(&mut out, field.name.as_bytes());
+                        number(&mut out, field.shape);
+                    }
+                }
+                Is::Enum { name, error, cases } => {
+                    out.extend([5, u8::from(*error)]);
+                    put(&mut out, name.as_bytes());
+                    put_number(&mut out, cases.len());
+                    for case in cases {
+                        put(&mut out, case.name.as_bytes());
+                        put_number(&mut out, case.values.len());
+                        for part in &case.values {
+                            number(&mut out, part.shape);
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Writes what one entry of the file holds: the values of a state, or the fields of a record. Nothing from here is right after a `None`,
+/// which means that too much is inside each other.
+pub struct Writer<'a, I, F> {
+    pub shapes: &'a Shapes,
+    pub vm: &'a I,
+    /// Gives the number of a record in the file.
+    pub number: F,
+    pub out: &'a mut Vec<u8>,
+}
+
+impl<I: Interpreter, F: FnMut(Row, u16) -> u32> Writer<'_, I, F> {
+    pub fn fields(&mut self, shape: u16, row: Row) -> Option<()> {
+        let values = self.vm.row_values(row)?;
+        let mut rest = &values[..];
+        for field in self.shapes.fields(shape) {
+            let (own, others) = rest.split_at(self.shapes.width(field.shape));
+            self.value(field.shape, own, 0)?;
+            rest = others;
+        }
+        Some(())
+    }
+
+    pub fn value(&mut self, shape: u16, slots: &[Value], deep: usize) -> Option<()> {
+        if deep > Value::DEEPEST {
+            return None;
+        }
+        let place = shape;
+        let shape = self.shapes.shape(place);
+        match (&shape.is, &slots[0]) {
+            (Is::Plain(_), Value::Int(n)) => self.out.extend(n.to_le_bytes()),
+            (Is::Plain(_), Value::Num(n)) => self.out.extend(n.to_bits().to_le_bytes()),
+            (Is::Plain(_), Value::Bool(yes)) => self.out.push((*yes).into()),
+            (Is::Plain(_), Value::Text(text)) => put(self.out, text.as_bytes()),
+            (Is::List(of), Value::List(items)) => {
+                put_number(self.out, items.len());
+                for item in items {
+                    self.item(*of, item, deep + 1)?;
+                }
+            }
+            (Is::Map(key, of), Value::Map(items)) => {
+                put_number(self.out, items.len());
+                for (k, item) in items {
+                    self.item(*key, k, deep + 1)?;
+                    self.item(*of, item, deep + 1)?;
+                }
+            }
+            (Is::Maybe(_), Value::Nil | Value::Bool(false)) => self.out.push(0),
+            (Is::Maybe(of), _) => {
+                self.out.push(1);
+                let own = if slots.len() == 1 { slots } else { &slots[1..] };
+                self.value(*of, own, deep)?;
+            }
+            (Is::Record { .. }, Value::Nil) => put_number(self.out, 0),
+            (Is::Record { .. }, Value::Row(row)) => {
+                let number = (self.number)(*row, place);
+                put_number(self.out, number as usize);
+            }
+            (Is::Enum { error, cases, .. }, _) => {
+                let (types, held) = self.shapes.slots_of_enum(shape);
+                if !held {
+                    return self.case(*error, cases, slots, deep);
+                }
+                let slots = self.hidden(&types, &slots[0])?;
+                self.case(*error, cases, &slots, deep + 1)?;
+            }
+            _ => unreachable!("the check compared the shape with the types"),
+        }
+        Some(())
+    }
+
+    fn case(&mut self, error: bool, cases: &[Case], slots: &[Value], deep: usize) -> Option<()> {
+        if deep > Value::DEEPEST {
+            return None;
+        }
+        // Another number is no value of this enum, so nobody can read it.
+        let Value::Int(place) = slots[0] else {
+            return None;
+        };
+        let place = usize::try_from(place).ok()?;
+        let case = cases.get(place)?;
+        put_number(self.out, place);
+        if error {
+            match &slots[1] {
+                Value::Text(text) => {
+                    self.out.push(1);
+                    put(self.out, text.as_bytes());
+                }
+                _ => self.out.push(0),
+            }
+        }
+        for part in &case.values {
+            let at = |slot: &u8| usize::from(*slot);
+            let first = at(&part.slots[0]);
+            if part
+                .slots
+                .iter()
+                .map(at)
+                .eq(first..first + part.slots.len())
+            {
+                self.value(part.shape, &slots[first..][..part.slots.len()], deep)?;
+            } else {
+                let own = part.slots.iter().map(|slot| slots[at(slot)].clone());
+                self.value(part.shape, &own.collect::<Vec<_>>(), deep)?;
+            }
+        }
+        Some(())
+    }
+
+    fn item(&mut self, shape: u16, item: &Value, deep: usize) -> Option<()> {
+        let slots = &self.shapes.shape(shape).slots;
+        if slots.len() == 1 {
+            return self.value(shape, std::slice::from_ref(item), deep);
+        }
+        let slots = self.hidden(slots, item)?;
+        self.value(shape, &slots, deep + 1)
+    }
+
+    /// The fields of a record that nobody sees.
+    fn hidden(&self, types: &[u16], value: &Value) -> Option<Vec<Value>> {
+        match value {
+            Value::Row(row) => self.vm.row_values(*row),
+            _ => Some(self.shapes.zeros(types)),
+        }
+    }
+}
+
+/// A shape as the file has it.
+enum Old<'a> {
+    Plain(u8, &'a [u8]),
+    List(u16),
+    Map(u16, u16),
+    Maybe(u16),
+    Record(&'a [u8], Vec<(&'a [u8], u16)>),
+    Enum {
+        name: &'a [u8],
+        error: bool,
+        cases: Vec<(&'a [u8], Vec<u16>)>,
+    },
+}
+
+impl<'a> Old<'a> {
+    fn read(from: &mut &'a [u8]) -> Option<Self> {
+        Some(match byte(from)? {
+            0 => Old::Plain(byte(from)?, take(from)?),
+            1 => Old::List(place(from)?),
+            2 => Old::Map(place(from)?, place(from)?),
+            3 => Old::Maybe(place(from)?),
+            4 => Old::Record(
+                take(from)?,
+                many(from, |from| Some((take(from)?, place(from)?)))?,
+            ),
+            5 => Old::Enum {
+                error: byte(from)? == 1,
+                name: take(from)?,
+                cases: many(from, |from| Some((take(from)?, many(from, place)?)))?,
+            },
+            _ => return None,
+        })
+    }
+
+    fn inside(&self) -> Vec<u16> {
+        match self {
+            Old::Plain(..) => Vec::new(),
+            Old::List(of) | Old::Maybe(of) => vec![*of],
+            Old::Map(key, of) => vec![*key, *of],
+            Old::Record(_, fields) => fields.iter().map(|field| field.1).collect(),
+            Old::Enum { cases, .. } => cases.iter().flat_map(|case| case.1.clone()).collect(),
+        }
+    }
+}
+
+/// How a record of the file becomes one of this version.
+struct Plan {
+    /// For each field in the file its first slot and its shape here, or nothing when it's gone.
+    to: Vec<Option<(usize, u16)>>,
+    /// The first slot and the function of each field that is new.
+    new: Vec<(usize, u32)>,
+    width: usize,
+}
+
+/// What each function for a missing field gave, or nothing after a bug.
+pub type Defaults = HashMap<u32, Option<Vec<Value>>>;
+
+/// The entries of one state, by their numbers. 0 is the state itself, and the others are its records.
+pub type Entries = Vec<(u32, Bytes)>;
+
+/// Reads one state from its entries.
+pub struct Reader<'a> {
+    shapes: &'a Shapes,
+    root: u16,
+    old: Vec<Old<'a>>,
+    /// Each with the shape in the file and the one here. There are few.
+    plans: Vec<((u16, u16), Plan)>,
+    /// What comes after the shapes in the first entry
+    values: &'a [u8],
+}
+
+/// The records that were found, in the order in which something first led to them.
+struct Found<'a> {
+    entries: &'a Entries,
+    /// The entry of each, and its shape in the file and here
+    all: Vec<(usize, u16, u16)>,
+    /// Where each entry is in `all`
+    places: Vec<Option<u32>>,
+}
+
+/// A state as it is in the file.
+pub struct Fetched {
+    pub kept: Kept,
+    /// The entries that were read, in that same order. The state itself comes first.
+    pub order: Entries,
+}
+
+impl<'a> Reader<'a> {
+    /// Nothing when the shapes don't fit.
+    pub fn new(shapes: &'a Shapes, root: u16, first: &'a [u8]) -> Option<Self> {
+        let mut values = first;
+        let mut from = take(&mut values)?;
+        let mut old = Vec::new();
+        while !from.is_empty() {
+            old.push(Old::read(&mut from)?);
+        }
+        let known = |&of: &u16| usize::from(of) < old.len();
+        if old.is_empty() || !old.iter().all(|old| old.inside().iter().all(known)) {
+            return None;
+        }
+        let mut reader = Reader {
+            shapes,
+            root,
+            old,
+            plans: Vec::new(),
+            values,
+        };
+        reader.compare()?;
+        Some(reader)
+    }
+
+    /// The rules are those of "When an update changes them" in `docs/spec.md`.
+    fn compare(&mut self) -> Option<()> {
+        let mut left = vec![(0, self.root)];
+        let mut seen = HashSet::new();
+        while let Some((old, new)) = left.pop() {
+            if !seen.insert((old, new)) {
+                continue;
+            }
+            let shape = self.shapes.shape(new);
+            match (&self.old[usize::from(old)], &shape.is) {
+                (Old::Plain(kind, name), Is::Plain(new)) => {
+                    let ty = match kind {
+                        0 => Type::Int,
+                        1 => Type::Num,
+                        2 => Type::Bool,
+                        _ => Type::Text,
+                    };
+                    let same = self.shapes.types[usize::from(shape.slots[0])] == ty;
+                    (same && *name == new.as_bytes()).then_some(())?;
+                }
+                (Old::List(old), Is::List(new)) | (Old::Maybe(old), Is::Maybe(new)) => {
+                    left.push((*old, *new));
+                }
+                (Old::Map(key, old), Is::Map(new_key, new)) => {
+                    left.extend([(*key, *new_key), (*old, *new)]);
+                }
+                (Old::Record(name, fields), Is::Record { name: now, .. }) => {
+                    (*name == now.as_bytes()).then_some(())?;
+                    let mut plan = Plan {
+                        to: vec![None; fields.len()],
+                        new: Vec::new(),
+                        width: 0,
+                    };
+                    for field in self.shapes.fields(new) {
+                        let known = |old: &(&[u8], u16)| old.0 == field.name.as_bytes();
+                        if let Some(at) = fields.iter().position(known) {
+                            plan.to[at] = Some((plan.width, field.shape));
+                            left.push((fields[at].1, field.shape));
+                        } else {
+                            plan.new.push((plan.width, field.default?));
+                        }
+                        plan.width += self.shapes.width(field.shape);
+                    }
+                    self.plans.push(((old, new), plan));
+                }
+                (
+                    Old::Enum { name, cases, .. },
+                    Is::Enum {
+                        name: now,
+                        cases: new,
+                        ..
+                    },
+                ) => {
+                    (*name == now.as_bytes() && cases.len() == new.len()).then_some(())?;
+                    for ((name, values), new) in cases.iter().zip(new) {
+                        let same = *name == new.name.as_bytes() && values.len() == new.values.len();
+                        same.then_some(())?;
+                        let new = new.values.iter().map(|part| part.shape);
+                        left.extend(values.iter().copied().zip(new));
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(())
+    }
+
+    /// The functions for fields that the file may not have.
+    pub fn missing(&self) -> HashSet<u32> {
+        let plans = self.plans.iter();
+        plans
+            .flat_map(|(_, plan)| plan.new.iter().map(|n| n.1))
+            .collect()
+    }
+
+    pub fn read(&self, entries: &Entries, defaults: &Defaults) -> Option<Fetched> {
+        let mut found = Found {
+            entries,
+            all: Vec::new(),
+            places: vec![None; entries.len()],
+        };
+        let mut kept = Kept::default();
+        let mut from = self.values;
+        self.value(&mut from, 0, self.root, &mut kept.values, &mut found, 0)?;
+        from.is_empty().then_some(())?;
+        let mut order = vec![entries[0].clone()];
+        while let Some(&(entry, old, new)) = found.all.get(kept.rows.len()) {
+            order.push(entries[entry].clone());
+            let mut from = &*entries[entry].1;
+            let fields = self.fields(&mut from, (old, new), defaults, &mut found)?;
+            from.is_empty().then_some(())?;
+            kept.rows.push(fields);
+        }
+        Some(Fetched { kept, order })
+    }
+
+    fn fields(
+        &self,
+        from: &mut &[u8],
+        shapes: (u16, u16),
+        defaults: &Defaults,
+        found: &mut Found<'_>,
+    ) -> Option<Vec<Value>> {
+        let Old::Record(_, fields) = &self.old[usize::from(shapes.0)] else {
+            return None;
+        };
+        let (_, plan) = self.plans.iter().find(|(of, _)| *of == shapes)?;
+        let mut out = vec![Value::Nil; plan.width];
+        let mut one = Vec::new();
+        for (&(_, old), to) in fields.iter().zip(&plan.to) {
+            let Some((to, new)) = *to else {
+                self.skip(from, old, 0)?;
+                continue;
+            };
+            self.value(from, old, new, &mut one, found, 0)?;
+            for (out, value) in out[to..].iter_mut().zip(one.drain(..)) {
+                *out = value;
+            }
+        }
+        for (to, func) in &plan.new {
+            let values = defaults.get(func)?.as_ref()?;
+            out[*to..][..values.len()].clone_from_slice(values);
+        }
+        Some(out)
+    }
+
+    /// Reads a value of these shapes, and adds its slots to `out`.
+    fn value(
+        &self,
+        from: &mut &[u8],
+        old: u16,
+        new: u16,
+        out: &mut Vec<Value>,
+        found: &mut Found<'_>,
+        deep: usize,
+    ) -> Option<()> {
+        if deep > Value::DEEPEST {
+            return None;
+        }
+        let shape = self.shapes.shape(new);
+        match (&self.old[usize::from(old)], &shape.is) {
+            (Old::Plain(kind, _), _) => out.push(plain(from, *kind)?),
+            (Old::List(old), Is::List(new)) => {
+                let mut items = Vec::new();
+                for _ in 0..number(from)? {
+                    items.push(self.item(from, *old, *new, found, deep + 1)?);
+                }
+                out.push(Value::List(items));
+            }
+            (Old::Map(key, old), Is::Map(new_key, new)) => {
+                let mut items = Vec::new();
+                for _ in 0..number(from)? {
+                    let key = self.item(from, *key, *new_key, found, deep + 1)?;
+                    items.push((key, self.item(from, *old, *new, found, deep + 1)?));
+                }
+                out.push(Value::Map(items));
+            }
+            (Old::Maybe(old), Is::Maybe(new)) => {
+                let there = byte(from)? == 1;
+                if shape.slots.len() > 1 {
+                    out.push(Value::Bool(there));
+                }
+                if there {
+                    self.value(from, *old, *new, out, found, deep)?;
+                } else if shape.slots.len() > 1 {
+                    out.extend(self.shapes.zeros(&shape.slots[1..]));
+                } else {
+                    out.push(Value::Nil);
+                }
+            }
+            (Old::Record(..), _) => {
+                let id = number(from)? as u32;
+                if id == 0 {
+                    out.push(Value::Nil);
+                    return Some(());
+                }
+                let entries = found.entries;
+                let entry = entries.binary_search_by_key(&id, |entry| entry.0).ok()?;
+                let next = found.all.len() as u32;
+                let place = *found.places[entry].get_or_insert(next);
+                if place == next {
+                    found.all.push((entry, old, new));
+                }
+                // One record has one shape.
+                (found.all[place as usize] == (entry, old, new)).then_some(())?;
+                out.push(Value::Kept(place));
+            }
+            (
+                Old::Enum { error, cases, .. },
+                Is::Enum {
+                    error: can_fail,
+                    cases: new,
+                    ..
+                },
+            ) => {
+                let (types, held) = self.shapes.slots_of_enum(shape);
+                let deep = deep + usize::from(held);
+                let mut slots = self.shapes.zeros(&types);
+                let place = number(from)?;
+                slots[0] = Value::Int(place as i64);
+                if *error && byte(from)? == 1 {
+                    let said = plain(from, 3)?;
+                    if *can_fail {
+                        slots[1] = said;
+                    }
+                }
+                let mut one = Vec::new();
+                for (old, part) in cases.get(place)?.1.iter().zip(&new[place].values) {
+                    self.value(from, *old, part.shape, &mut one, found, deep)?;
+                    for (at, value) in part.slots.iter().zip(one.drain(..)) {
+                        slots[usize::from(*at)] = value;
+                    }
+                }
+                if held {
+                    out.push(Value::Record(slots));
+                } else {
+                    out.extend(slots);
+                }
+            }
+            _ => unreachable!("they were compared"),
+        }
+        Some(())
+    }
+
+    fn item(
+        &self,
+        from: &mut &[u8],
+        old: u16,
+        new: u16,
+        found: &mut Found<'_>,
+        deep: usize,
+    ) -> Option<Value> {
+        let hidden = self.shapes.width(new) > 1;
+        let mut slots = Vec::with_capacity(1);
+        self.value(
+            from,
+            old,
+            new,
+            &mut slots,
+            found,
+            deep + usize::from(hidden),
+        )?;
+        if hidden {
+            Some(Value::Record(slots))
+        } else {
+            slots.pop()
+        }
+    }
+
+    /// Goes past the value of a field that is gone.
+    fn skip(&self, from: &mut &[u8], old: u16, deep: usize) -> Option<()> {
+        if deep > Value::DEEPEST {
+            return None;
+        }
+        match &self.old[usize::from(old)] {
+            Old::Plain(kind, _) => drop(plain(from, *kind)?),
+            Old::List(of) => {
+                for _ in 0..number(from)? {
+                    self.skip(from, *of, deep + 1)?;
+                }
+            }
+            Old::Map(key, of) => {
+                for _ in 0..number(from)? {
+                    self.skip(from, *key, deep + 1)?;
+                    self.skip(from, *of, deep + 1)?;
+                }
+            }
+            Old::Maybe(of) => {
+                if byte(from)? == 1 {
+                    self.skip(from, *of, deep)?;
+                }
+            }
+            Old::Record(..) => drop(number(from)?),
+            Old::Enum { error, cases, .. } => {
+                let place = number(from)?;
+                if *error && byte(from)? == 1 {
+                    take(from)?;
+                }
+                for of in &cases.get(place)?.1 {
+                    // It may be one that holds itself.
+                    self.skip(from, *of, deep + 1)?;
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+pub fn put_number(to: &mut Vec<u8>, number: usize) {
+    // More than this doesn't fit in the memory of a script.
+    let number = u32::try_from(number).expect("less than four billion");
+    to.extend(number.to_le_bytes());
+}
+
+pub fn put(to: &mut Vec<u8>, bytes: &[u8]) {
+    put_number(to, bytes.len());
+    to.extend_from_slice(bytes);
+}
+
+fn some<'a>(from: &mut &'a [u8], count: usize) -> Option<&'a [u8]> {
+    let (some, rest) = from.split_at_checked(count)?;
+    *from = rest;
+    Some(some)
+}
+
+fn byte(from: &mut &[u8]) -> Option<u8> {
+    some(from, 1).map(|byte| byte[0])
+}
+
+fn number(from: &mut &[u8]) -> Option<usize> {
+    let bytes = some(from, 4)?.try_into().ok()?;
+    usize::try_from(u32::from_le_bytes(bytes)).ok()
+}
+
+/// The place of a shape.
+fn place(from: &mut &[u8]) -> Option<u16> {
+    number(from)?.try_into().ok()
+}
+
+fn take<'a>(from: &mut &'a [u8]) -> Option<&'a [u8]> {
+    let size = number(from)?;
+    some(from, size)
+}
+
+fn many<'a, T>(
+    from: &mut &'a [u8],
+    mut one: impl FnMut(&mut &'a [u8]) -> Option<T>,
+) -> Option<Vec<T>> {
+    (0..number(from)?).map(|_| one(from)).collect()
+}
+
+fn plain(from: &mut &[u8], kind: u8) -> Option<Value> {
+    let mut eight = || some(from, 8)?.try_into().ok();
+    Some(match kind {
+        0 => Value::Int(i64::from_le_bytes(eight()?)),
+        1 => Value::Num(f64::from_bits(u64::from_le_bytes(eight()?))),
+        2 => Value::Bool(byte(from)? == 1),
+        _ => Value::Text(str::from_utf8(take(from)?).ok()?.into()),
+    })
+}

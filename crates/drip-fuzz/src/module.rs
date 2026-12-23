@@ -97,7 +97,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             scope: kind,
             name: format!("state {at}"),
             means: String::new(),
-            saved: false,
+            saved: None,
             first: sigs.len() as u32,
         });
         let inputs: Vec<u16> = (kind > 0).then(|| scoped(kind)).into_iter().collect();
@@ -561,7 +561,7 @@ impl<'a> Body<'a> {
                 };
                 self.set(a, state);
             }
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open => {
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let results = self.results(op, k as usize).len() as u8;
                 for r in a..=255 {
                     self.set(r, State::Unset);
@@ -1240,6 +1240,7 @@ impl<'a> Body<'a> {
                     .flat_map(|&f| self.sigs[f as usize].results.clone())
                     .collect()
             }
+            Op::Forget => Vec::new(),
             _ => vec![self.scope_type(k as u16)],
         }
     }
@@ -1415,7 +1416,8 @@ impl<'a> Body<'a> {
                 self.emit(Op::SetS, row, scope, 0, state as i32);
                 skips.into_iter().for_each(|skip| self.land(skip));
             }
-            64..74 => self.ask(Op::Open, some.into()),
+            64..73 => self.ask(Op::Open, some.into()),
+            73 => self.ask(Op::Forget, some.into()),
             74..77 => {
                 let (scope, skips) = self.scope_of(some);
                 self.emit(Op::Close, scope, 0, 0, 0);

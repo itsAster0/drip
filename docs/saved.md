@@ -32,6 +32,40 @@ Numbers are little-endian. A file starts with 16 bytes, which stay like this in 
 A change is `1`, the lengths of key and value as `u32`, the key and the value. Or it's `0`, the length of the key as `u32`
 and the key, which removes it.
 
+## What a `saved` looks like
+
+The files don't know what a key means. The engine makes it from the scopes around the `saved`, and gives every record in the value an
+entry of its own. A text has its length as `u32` before it, and so has a list.
+
+| Key | Bytes |
+|---|---|
+| Each scope but the app | `1`, its name, how many parts its key has as `u32`, and the parts: `0` and an `i64`, `1` and a Bool, or `2` and a text |
+| The `saved` | `0` and its name. This is the entry of the value itself |
+| A record in it | The same, and then its number as `u32`, with the highest byte first. The numbers start at 1 and stay as long as the record is in it |
+
+The entry of the value starts with the length of its shapes as `u32`, and the shapes. The first is that of the value. They name others by
+their place in this list, as `u32`:
+
+| Shape | Bytes |
+|---|---|
+| `Plain` | `0`, then 0 to 3 for Int, Num, Bool and Text, and its name |
+| `List`, `Maybe` | `1` or `3`, and the shape of what is in it |
+| `Map` | `2`, and the shapes of key and value |
+| `Record` | `4`, its name, and a list of fields, each with its name and shape |
+| `Enum` | `5`, whether it's an `error` as `u8`, its name, and a list of cases, each with its name and a list of the shapes of its values |
+
+After that comes the value. The entry of a record has its fields, one after another.
+
+| Value | Bytes |
+|---|---|
+| Int, Num, Bool | 8, 8 and 1 |
+| Text, list, map | How many as `u32`, then the bytes, the items, or each key with its value |
+| `T?` | `0`, or `1` and the value |
+| Record | Its number as `u32`. 0 is the one that nobody may write |
+| Enum | The place of its case as `u32`. For an `error`, its text as a `T?`. Then the values of the case |
+
+A record that nothing in the value leads to any more loses its entry in the same write.
+
 ## All or nothing
 
 A write goes in this order, and counts from the moment its record in `saved` is whole:
