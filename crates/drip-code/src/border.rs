@@ -74,6 +74,12 @@ pub enum Value {
     Scope(u64),
 }
 
+impl Value {
+    /// How many lists, maps and records can be inside each other. A record can lead to itself, and a value has an end. So one that is
+    /// deeper is [`Bug::Depth`](crate::Bug::Depth) at its `Ask`, and doesn't fit when it comes from outside.
+    pub const DEEPEST: usize = 100;
+}
+
 /// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Rest {

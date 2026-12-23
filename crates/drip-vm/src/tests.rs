@@ -224,7 +224,7 @@ fn run_way(
 
 /// Undoes what `load` joined, so that the last of the `WAYS` compares both.
 fn take_apart(vm: &mut Vm) {
-    for step in &mut vm.code {
+    for step in &mut vm.world.versions[0].code {
         step.op = match step.op {
             Do::AddRet => Do::AddI,
             Do::AddCall => Do::AddIK,
@@ -658,7 +658,7 @@ fn joined_steps() {
     // Each of these is really joined, and with nothing in between.
     let joined = |code: &[Ins], op: Do| {
         let vm = plain_vm(vec![func(1, Some(INT), &[INT; 4], code)], LIMITS);
-        vm.code.iter().any(|step| step.op == op)
+        vm.world.versions[0].code.iter().any(|step| step.op == op)
     };
     let add = i(Op::AddI, 1, 0, 0, 0);
     assert!(joined(&[add, i(Op::Ret, 1, 0, 0, 0)], Do::AddRet));
@@ -2023,7 +2023,7 @@ fn random_changes() {
         let slots = [TEXTS, NODES].map(|ty| {
             let [a, b] = &mut vms;
             assert_eq!(a.add_slot(ty), b.add_slot(ty));
-            a.slots.len() - 1
+            a.world.slots.len() - 1
         });
         let mut counts = [0; 2];
         for round in 0..if cfg!(miri) { 25 } else { 3_000 } {
