@@ -1,0 +1,73 @@
+# State, saved values and events
+
+| Word | Lives | Who can change it |
+|---|---|---|
+| `state` in a file | Until the app closes | That file. With `pub`, others can read it |
+| `state` in a view | While the view is shown. In a `list` it follows its item | That view |
+| `saved` | On the phone | The file, scope or view that has it |
+| `source` | See `drip guide sources` | The fetch, and that file |
+
+`state count = 50 for query` starts again at 50 when `query` changes.
+
+## Saved values
+
+```
+enum Order { Name, Time }
+
+saved dark = false
+saved order = Order.Name
+
+view Settings() {
+  button(if dark { "Light" } else { "Dark" }) { dark = !dark }
+}
+```
+
+- Setting it saves it. It has its value before the first screen is drawn, so there is nothing to load.
+- What one event changes is saved together, or not at all.
+- **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
+- A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the
+  new value a new name.
+- Functions and handles, such as an `Image`, can't be saved. A `private` field goes to the phone's secure store.
+
+## Scopes
+
+```
+use bus
+
+scope Account(key id: text) {
+  saved pinned: [text] = []
+  saved source trips: [bus.Trip] = bus.fetch_trips(id)
+}
+
+fn pin(stop: text) in Account { pinned.push(stop) }
+
+screen Trips() in Account {
+  list(trips.value) { trip => text(trip.name) }
+}
+```
+
+- A scope holds what belongs to one account, one document or the like. `Account.open("a")` opens one and closes the one before.
+- Closing it stops its fetches and events. An answer that comes later is dropped. Nothing has to compare ids.
+- Only code marked `in Account` can use its names. Elsewhere `Account.current` gives an `Account?`.
+- `Account.forget("a")` removes everything saved for it.
+
+## Events
+
+```
+use push
+
+state seconds = 0
+saved visits = 0
+
+on every(1s) { seconds += 1 }
+on App.active { visits += 1 }
+on Push.opened { note => go(push.page_of(note)) }
+```
+
+- At the top of a file, `on` works as long as the app runs. In a screen or view, while that is shown.
+- `on open` runs once, when the view first shows. A tap runs to its end, also when its screen has closed.
+- `on change(x, after: 300ms) { }` runs after `x` changed. It can't change state, only bring something outside in step.
+- An event may pause. Other events run meanwhile, so read state again afterwards. The build warns when an old value is written
+  back. `balance -= 100` reads and writes at once.
+- `single fn` never runs twice at once. A second call with the same inputs gets the answer of the first.
+- `let a, b = together(f(), g()) else fail` starts both at once. Each has to give a `T!`.

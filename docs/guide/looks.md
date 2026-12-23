@@ -1,0 +1,69 @@
+# Looks and themes
+
+A view says what is there. A `look` says how a kind of part appears. A `theme` holds the values that looks use.
+
+```
+theme Base {
+  colors { page: #F7F7F8  card: #FFFFFF  ink: #16181D  accent: #2B6CFF  on_accent: #FFFFFF  bad: #C0322B }
+  dark { page: #0F1115  card: #1A1D24  ink: #F2F3F5 }
+  space { small: 8  large: 16 }
+  corners { card: 16 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true) }
+}
+
+look card { fill: .card  corners: .card  pad: .large  gap: .small }
+look text.title { font: .title }
+look text.body { font: .body }
+look text.bad { ink: .bad }
+look button.main {
+  fill: .accent
+  ink: .on_accent
+  pressed { scale: 0.97 }
+  disabled { opacity: 0.4 }
+}
+
+view Notice(title: text, late: bool) {
+  card {
+    text(title, .title)
+    text("Leaves soon", if late { .bad } else { .body })
+    button("Go", .main) { back() }
+  }
+}
+```
+
+- `.main` in a view picks `look button.main`. A view of your own gets looks as well: `look Notice { }` and `look Notice.small { }`.
+- **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. Where a
+  look is in a file doesn't matter, and no look reaches into another view.
+- Only `ink` and `font` go down to the parts inside.
+- States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `wide` `less_motion`.
+- The theme without `from` decides which names exist. An unknown name doesn't build.
+
+| Group | What a look can set |
+|---|---|
+| Space | `pad` `gap` `width` `height` `align` `justify` |
+| Fill | `fill` `gradient` `opacity` `glass` `blur` |
+| Edge | `corners` `border` `shadow` |
+| Text | `ink` `font` `text_align` `lines` |
+| Motion | `enter` `exit` `transition` `scale` |
+
+## Another theme
+
+```
+theme Paper from Base {
+  colors { page: #F4ECD8  card: #FBF6E9  ink: #3B2F1E }
+  corners { card: 0 }
+  look card { border: 1  shadow: .none }
+}
+
+view PaperButton() {
+  button("Paper") { Theme.use(Paper) }
+}
+
+view Sample() {
+  themed(Paper) { Notice("Harbour", late: false) }
+}
+```
+
+- It changes values, looks, or how a view is built: a `view` inside a theme replaces the one with that name and those inputs.
+- `Theme.use` changes the whole app, `themed` only the parts in its block. State stays, except in a view that the theme builds.
+- A part made of smaller ones names them: `look toggle.track` and `look toggle.knob`.
