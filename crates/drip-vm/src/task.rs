@@ -3,7 +3,7 @@
 use crate::heap::Kind;
 use crate::load::load;
 use crate::run::{Halt, MOST_CALLS, go};
-use crate::world::{Key, Scope, Spot, Version, frames, way_back};
+use crate::world::{Key, Scope, Spot, StateAt, Version, frames, way_back};
 use crate::{Failure, Slot, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Value};
 use drip_code::{Bug, Checked, Ins, Op, Type};
@@ -388,11 +388,17 @@ impl Vm {
     ) -> usize {
         let mut bugs = 0;
         for version in (0..self.world.versions.len()).rev() {
-            for state in 0..self.world.versions[version].states.len() {
-                let state = self.world.versions[version].states[state];
+            for place in 0..self.world.versions[version].states.len() {
+                let state = self.world.versions[version].states[place];
                 let slot = state.slot as usize;
                 let open = self.world.open_mut(scope).expect("it was just opened");
                 if open.kind != state.kind || std::mem::replace(&mut open.there[slot], true) {
+                    continue;
+                }
+                if self.world.versions[version].module.states[place].saved
+                    && let Some(values) = engine.saved(scope, state.first)
+                    && self.restore(scope, state, &values)
+                {
                     continue;
                 }
                 let mut task = self.new_task(0, version, state.func as usize);
@@ -419,6 +425,22 @@ impl Vm {
             }
         }
         bugs
+    }
+
+    /// Sets a state to what the phone kept, when it has the types.
+    fn restore(&mut self, scope: u64, state: StateAt, values: &[Value]) -> bool {
+        let slots = state.slot as usize..state.slot as usize + usize::from(state.count);
+        let open = self.world.open(scope).expect("it was just opened");
+        let types: Vec<u16> = open.values[slots.clone()].iter().map(|it| it.ty).collect();
+        let Some(values) = self.values(values, &types) else {
+            return false;
+        };
+        let open = self.world.open_mut(scope).expect("nothing closed it");
+        for (to, value) in open.values[slots].iter_mut().zip(values) {
+            let stored = self.heap.unlimited(|heap| heap.store(to.kind, value));
+            to.value = stored.unwrap_or(0);
+        }
+        true
     }
 
     /// Nothing needs what the last run left in the arena.
@@ -546,6 +568,26 @@ impl Interpreter for Vm {
                 value.value = 0;
             }
         }
+    }
+
+    fn key_values(&self, key: u64) -> Vec<Value> {
+        let key = self.world.keys.iter().find(|it| it.number == key);
+        let parts = key.expect("an unknown key").parts.iter();
+        parts.map(|part| self.value(part.value, part.ty)).collect()
+    }
+
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        let at = self.world.values[first as usize];
+        let values = self.world.values[first as usize..].iter();
+        let count = values.take_while(|value| value.first == at.first).count();
+        let open = self.world.open(scope).filter(|it| it.kind == at.kind)?;
+        let values = open.values[at.slot as usize..][..count].iter();
+        let values = values.map(|it| {
+            self.measure(it.value, it.ty, 0, &mut u64::MAX.clone())
+                .ok()?;
+            Some(self.value(it.value, it.ty)).filter(|value| !has_scope(value))
+        });
+        values.collect()
     }
 
     fn begin(
@@ -780,6 +822,15 @@ impl Interpreter for Vm {
     fn clean(&mut self, work: usize, engine: &impl Engine) -> bool {
         // SAFETY: nothing runs, so `World::kept` gives all that is used.
         unsafe { self.heap.clean_between(&self.world.kept(engine), work) }
+    }
+}
+
+fn has_scope(value: &Value) -> bool {
+    match value {
+        Value::Scope(_) => true,
+        Value::List(items) | Value::Record(items) => items.iter().any(has_scope),
+        Value::Map(items) => items.iter().any(|(_, item)| has_scope(item)),
+        _ => false,
     }
 }
 
