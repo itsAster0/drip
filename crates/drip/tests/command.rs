@@ -226,8 +226,8 @@ fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
 
 type Login { user: text, password: private text }
 
-state clicks = 0
-fn click() { clicks += 1 }
+screen Home() { text("Hi") }
+fn start() { go(Home()) }
 
 test "adds up" { check(1 + 1 == 2) }
 
@@ -254,7 +254,7 @@ test "ends with an error" {
   check(n == 1)
 }
 
-test "needs state" { click() }
+test "needs a screen" { start() }
 "#;
 
 const OTHER: &str = r#"pub fn double(n: int) -> int { n * 2 }
@@ -361,10 +361,10 @@ failed: ends with an error
 sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
      |                  ^^^^^^^^^
-can't run yet: needs state
-sums.drip:12:14: E100: State can't run yet
-  12 | fn click() { clicks += 1 }
-     |              ^^^^^^
+can't run yet: needs a screen
+sums.drip:12:14: E100: `go` can't run yet
+  12 | fn start() { go(Home()) }
+     |              ^^^^^^^^^^
 7 tests: 1 passed, 5 failed, 1 can't run yet
 "#;
     assert_eq!((code, &*text), (1, want));

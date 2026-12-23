@@ -1,6 +1,6 @@
 # Tests
 
-`drip test stops.drip` runs the tests of a file. A test that uses state, effects or screens can't run yet, and says so.
+`drip test stops.drip` runs the tests of a file. A test that uses a source or a screen can't run yet, and says so.
 
 ```
 use http

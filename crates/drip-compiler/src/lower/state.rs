@@ -6,46 +6,103 @@ use crate::check::walk::{Part, each_expr};
 impl<'t> Lower<'t> {
     // What the engine starts.
 
-    /// Something that was asked for by its declaration. The engine can start it too.
-    pub(super) fn root(&mut self, id: Id) -> FuncId {
-        let app = self.app;
-        let decl = &app.decls[id];
-        let file = &app.files[decl.file].name;
-        let (key, name) = match &decl.kind {
+    /// Something that was asked for by its declaration, and what its start is called.
+    pub(super) fn root(&mut self, id: Id) -> (FuncId, String) {
+        let func = match &self.app.decls[id].kind {
+            DeclKind::Test(_) => self.function(Key::Test(id)),
+            DeclKind::On(On { event, .. }) => match event {
+                Event::Effect(effect, at) => {
+                    let effect_name = self.effect_name(*effect, *at);
+                    let ty = self.sent(*effect, *at).clone();
+                    let ty = self.types.means(&ty, &mut vec![]);
+                    let name = format!("{} {effect_name}({ty})", self.on_name(id));
+                    let func = self.function(Key::On(id));
+                    self.start_of(func, name, false);
+                    func
+                }
+                Event::Value(value) if self.changing(value).is_some() => self.after_start(id).1,
+                // It says so when it's made.
+                _ => self.function(Key::On(id)),
+            },
+            _ => {
+                let func = self.function(Key::Decl(id, [].into()));
+                self.fn_start(id, &[].into(), func);
+                func
+            }
+        };
+        let at = self.start_at.get(&func);
+        let name = at.map_or(String::new(), |&at| self.tables.starts[at].name.clone());
+        (func, name)
+    }
+
+    /// The start that runs a function without inputs or a test, and tells what it gave.
+    pub(super) fn run_start(&mut self, id: Id) -> Option<(FuncId, String)> {
+        let decl = &self.app.decls[id];
+        let name = match &decl.kind {
             DeclKind::Test(_) => {
                 let same = |it: &&Decl| {
                     it.file == decl.file
                         && it.name == decl.name
                         && matches!(it.kind, DeclKind::Test(_))
                 };
-                let before = app.decls[..id].iter().filter(same).count();
-                (
-                    Key::Test(id),
-                    format!("{file}.test {:?} {before}", decl.name),
-                )
+                let before = self.app.decls[..id].iter().filter(same).count();
+                let file = &self.app.files[decl.file].name;
+                format!("run {file} {:?} {before}", decl.name)
             }
-            DeclKind::On(On { event, .. }) => match event {
-                Event::Effect(effect, at) => {
-                    let name = format!("{} {}", self.on_name(id), self.effect_name(*effect, *at));
-                    let ty = self.sent(*effect, *at).clone();
-                    let ty = self.types.means(&ty, &mut vec![]);
-                    (Key::On(id), format!("{name}({ty})"))
-                }
-                Event::Value(value) if self.changing(value).is_some() => {
-                    return self.after_start(id).1;
-                }
-                // It says so when it's made.
-                _ => (Key::On(id), self.on_name(id)),
-            },
+            DeclKind::Fn(function) if function.inputs.is_empty() => {
+                format!("run {}", self.types.path(id))
+            }
+            _ => return None,
+        };
+        let func = self.function(Key::Run(id));
+        self.start_of(func, name.clone(), false);
+        Some((func, name))
+    }
+
+    /// Every `on change` of the app.
+    pub(super) fn changes(&mut self) -> Vec<FuncId> {
+        let app = self.app;
+        let all = app.decls.iter().enumerate();
+        let changes = all.filter(|(_, decl)| match &decl.kind {
+            DeclKind::On(On {
+                event: Event::Value(value),
+                ..
+            }) => self.changing(value).is_some(),
+            _ => false,
+        });
+        let changes: Vec<Id> = changes.map(|(id, _)| id).collect();
+        changes
+            .into_iter()
+            .map(|id| self.after_start(id).1)
+            .collect()
+    }
+
+    pub(super) fn run_body(&mut self, id: FuncId, decl: Id) {
+        self.start_own(id);
+        self.gives(&Type::Nil);
+        let given = match &self.app.decls[decl].kind {
+            DeclKind::Fn(function) => {
+                let result = self.ty(&function.result);
+                let scope = self.scope_of(decl, None).into_iter().collect();
+                let slots = if self.is_single(decl) {
+                    self.single(decl, &[].into(), scope, &result)
+                } else {
+                    let func = self.function(Key::Decl(decl, [].into()));
+                    self.call_function(func, scope, &result)
+                };
+                self.packed(slots, &result)
+            }
             _ => {
-                let func = self.function(Key::Decl(id, [].into()));
-                self.fn_start(id, &[].into(), func);
-                return func;
+                let func = self.function(Key::Test(decl));
+                // It's made before this one.
+                let report = self.reports[&decl].record;
+                let report = self.raw(Raw::Record(report));
+                let ty = self.raw(Raw::Opt(report));
+                vec![self.fresh(What::Call(func), ty, vec![])]
             }
         };
-        let func = self.function(key);
-        self.start_of(func, name, false);
-        func
+        self.ask(crate::GAVE.into(), given, &Type::Nil);
+        self.give(vec![]);
     }
 
     fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
@@ -579,13 +636,13 @@ impl<'t> Lower<'t> {
 
     /// Asks the engine, and waits for the answer.
     fn ask(&mut self, name: String, from: Vec<Slot>, result: &Type) -> Vec<Slot> {
-        let at = match self.effect_at.get(&name) {
+        let inputs: Vec<u16> = from.iter().map(|&slot| self.f.func.slots[slot]).collect();
+        let key = (name.clone(), inputs.clone());
+        let at = match self.effect_at.get(&key) {
             Some(&at) => at,
             None => {
-                let inputs = from.iter().map(|&slot| self.f.func.slots[slot]).collect();
                 let results = self.types.results(result);
-                self.effect_at
-                    .insert(name.clone(), self.tables.effects.len());
+                self.effect_at.insert(key, self.tables.effects.len());
                 self.tables.effects.push(Effect {
                     name,
                     inputs,

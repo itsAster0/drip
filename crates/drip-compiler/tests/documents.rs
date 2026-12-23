@@ -3,10 +3,15 @@
 //! A block stands in the document as a reader wants to see it. `documents.txt` has the names around it, and `claims.txt` what
 //! the text beside the blocks says. A block that has to be refused says so after its fence: "```drip W01".
 
+use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, Why, build, check, format, read, read_fragment};
-use drip_vm::{Limits, Vm};
+use drip_compiler::{Source, Why, build_to_run, check, format, read, read_fragment};
+use drip_vm::Limits;
+use live::Outcome;
 use std::collections::BTreeSet;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
 
 const DOCUMENTS: [(&str, &str); 12] = [
     ("README.md", include_str!("../../../README.md")),
@@ -186,29 +191,37 @@ fn run(app: &App) -> (usize, String) {
     let tests: Vec<usize> = (0..app.decls.len())
         .filter(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)))
         .collect();
-    let mut built = build(app, &tests).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut built = build_to_run(app, &tests).unwrap_or_else(|errors| panic!("{errors:?}"));
     let (mut passed, mut wrong) = (0, String::new());
     for (at, &id) in tests.iter().enumerate() {
         let name = &app.decls[id].name;
-        let func = match &built.runs[at].func {
-            Ok(func) => *func,
-            Err(errors) => {
-                if let Some(error) = errors.iter().find(|error| error.code != "E100") {
-                    wrong += &format!("{name}: {}\n", error.message);
-                }
+        if let Err(errors) = &built.runs[at].func {
+            if let Some(error) = errors.iter().find(|error| error.code != "E100") {
+                wrong += &format!("{name}: {}\n", error.message);
+            }
+            continue;
+        }
+        let results = match live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
+            true
+        }) {
+            Outcome::Gave(results) => results,
+            Outcome::Bug(failure) => {
+                let why = match failure.bug {
+                    Bug::Stop(number) => built.stop(number).unwrap_or("").to_string(),
+                    bug => format!("{bug:?}"),
+                };
+                wrong += &format!("{name}: bug {why}\n");
+                continue;
+            }
+            Outcome::Stopped => {
+                wrong += &format!("{name}: stopped\n");
+                continue;
+            }
+            Outcome::Needs(effect) => {
+                wrong += &format!("{name}: needs {effect}\n");
                 continue;
             }
         };
-        let mut vm = Vm::new(built.module.clone(), LIMITS);
-        let values = match vm.run(func, &[]) {
-            Ok(values) => values,
-            Err(failure) => {
-                wrong += &format!("{name}: bug {:?}\n", failure.bug);
-                continue;
-            }
-        };
-        let both = values.iter().zip(&built.module.funcs[func].results);
-        let results: Vec<String> = both.map(|(&value, &ty)| vm.show(value, ty)).collect();
         match built.failed(id, &results).map(|(_, why)| why) {
             None => passed += 1,
             Some(Why::False) => wrong += &format!("{name}: a check is false\n"),
@@ -299,8 +312,7 @@ fn examples_are_right() {
         assert_eq!(result.shown, "");
         let (passed, wrong) = run(&result.app.unwrap());
         assert_eq!(wrong, "");
-        // The test of `signin` needs effects.
-        assert_eq!(passed, if name == "attendance" { 3 } else { 0 });
+        assert_eq!(passed, if name == "attendance" { 3 } else { 1 });
     }
 }
 

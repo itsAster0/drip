@@ -58,6 +58,8 @@ enum Key {
     Asked(Asked),
     /// A value of the second type out of a function with the first one.
     Wrap(Type, Type),
+    /// Runs a function or a test, and tells what it gave with an effect.
+    Run(Id),
     /// A function of this type that always gives the same, which it takes along.
     Always(Type),
 }
@@ -221,6 +223,8 @@ pub struct Made<'t> {
     pub reports: HashMap<Id, Report>,
     pub stops: Vec<Stop>,
     pub(crate) tables: Tables,
+    /// What the engine starts by itself.
+    pub(crate) others: Vec<FuncId>,
 }
 
 pub(crate) struct Lower<'t> {
@@ -241,7 +245,8 @@ pub(crate) struct Lower<'t> {
     stops: Vec<Stop>,
     tables: Tables,
     state_at: HashMap<Hidden, usize>,
-    effect_at: HashMap<String, usize>,
+    /// By name and inputs, because any function can tell what it gave.
+    effect_at: HashMap<(String, Vec<u16>), usize>,
     start_at: HashMap<FuncId, usize>,
     /// Effects are answered by the test, and not asked.
     test: bool,
@@ -254,7 +259,12 @@ pub(crate) struct Lower<'t> {
 
 /// Makes these declarations and all that they use. Each is a function, a test or an `on`. With a test among them, effects are
 /// answered by the tests and never asked.
-pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
+/// With `tells`, each function and test gets a start that tells what it gave.
+pub(crate) fn lower<'t>(
+    app: &'t App,
+    roots: &[Id],
+    tells: bool,
+) -> (Made<'t>, Vec<(FuncId, String)>) {
     let mut lower = Lower::of(app);
     lower.test = roots
         .iter()
@@ -262,7 +272,17 @@ pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
     if lower.test {
         lower.find_answered();
     }
-    let ids = roots.iter().map(|&id| lower.root(id)).collect();
+    let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
+    let mut others = vec![];
+    if tells {
+        for (at, &id) in roots.iter().enumerate() {
+            if let Some((func, name)) = lower.run_start(id) {
+                others.push(func);
+                ids[at].1 = name;
+            }
+        }
+        others.extend(lower.changes());
+    }
     // Nobody in the app asked for these.
     lower.asked.iter_mut().for_each(|asked| *asked = None);
     lower.uses.iter_mut().for_each(Vec::clear);
@@ -292,6 +312,7 @@ pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
         reports: lower.reports,
         stops: lower.stops,
         tables: lower.tables,
+        others,
     };
     (made, ids)
 }
@@ -499,6 +520,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
+            Job::Key(Key::Run(decl)) => self.run_body(id, decl),
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
             Job::Key(key) => self.make_own(id, key),

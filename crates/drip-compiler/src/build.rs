@@ -29,6 +29,8 @@ pub struct Run {
     pub decl: Id,
     /// Its number in the module, or why it can't run.
     pub func: Result<usize, Vec<Error>>,
+    /// What the engine starts it by.
+    pub start: String,
 }
 
 /// Makes a module from these tests and functions, and from all that they use. One that can't run yet is left out of it. A function
@@ -36,7 +38,19 @@ pub struct Run {
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    let (mut made, ids) = lower(app, wanted);
+    build_all(app, wanted, false)
+}
+
+/// The same, to run them on this computer. Each function without inputs and each test gets a start that asks for the effect
+/// [`GAVE`](crate::GAVE) with its results, and every `on change` goes along.
+pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
+    build_all(app, wanted, true)
+}
+
+fn build_all<'t>(app: &'t App, wanted: &[Id], tells: bool) -> Result<Built<'t>, Vec<Error>> {
+    let (mut made, starts) = lower(app, wanted, tells);
+    let mut ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
+    ids.extend(&made.others);
     let all = made.reached(&good(&made, &ids));
     let mut funcs: HashMap<FuncId, Func> = HashMap::new();
     for &id in &all {
@@ -137,10 +151,11 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
     })?;
     let runs = wanted
         .iter()
-        .zip(&ids)
-        .map(|(&decl, id)| Run {
+        .zip(starts)
+        .map(|(&decl, (id, start))| Run {
             decl,
-            func: numbers.get(id).copied().ok_or_else(|| made.why_not(*id)),
+            func: numbers.get(&id).copied().ok_or_else(|| made.why_not(id)),
+            start,
         })
         .collect();
     Ok(Built {

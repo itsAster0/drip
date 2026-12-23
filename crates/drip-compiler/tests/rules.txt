@@ -1252,6 +1252,122 @@ app:4:42: E015: Each part of `together` gives a `T!`, but `count()` is an `int`
   4 |   let a, b = together(bus.fetch_stops(), count()) else fail
     |                                          ^^^^^^^
   Fix: work it out before or after, on a line of its own
+=== Several at once: a part can't end what others wait for
+--- good
+use bus
+fn both() -> nil! {
+  let a, b = together(bus.fetch_stops(), bus.fetch_stops()) else undo
+  if a.len > b.len { fail("Full") }
+}
+--- bad
+use bus
+single fn both() -> nil! {
+  let a, b = together(load(), bus.fetch_stops()) else undo
+  if a > b.len { fail("Full") }
+}
+fn load() -> int! {
+  let all = bus.fetch_stops() else undo
+  return all.len
+}
+--- says
+app:3:23: E047: `load` can end the whole event with `else undo`, but others can wait for this `single fn`
+  3 |   let a, b = together(load(), bus.fetch_stops()) else undo
+    |                       ^^^^^^
+  app:7:31: `load` ends the whole event here
+  7 |   let all = bus.fetch_stops() else undo
+    |                               ^^^^^^^^^
+  Fix: write `else fail` there, and `else undo` in the `single fn` itself
+=== Single: what a small function in it undoes ends the event
+--- good
+use bus
+single fn all(ids: [int]) -> nil! {
+  for id in ids { bus.fetch_stops() else undo }
+}
+--- bad
+use bus
+fn each(ids: [int], run: (int) -> nil!) -> nil! {
+  for id in ids { run(id) else fail }
+}
+single fn all(ids: [int]) -> nil! {
+  each(ids, id => { bus.fetch_stops() else undo }) else undo
+}
+--- says
+app:6:39: E047: `else undo` ends the whole event here, but others can wait for this `single fn`
+  6 |   each(ids, id => { bus.fetch_stops() else undo }) else undo
+    |                                       ^^^^^^^^^
+  Fix: write `else fail` there, and `else undo` in the `single fn` itself
+=== Single: `else undo` says what went wrong
+--- good
+use bus
+enum Oops { Full "It's full", Other(Error) }
+single fn load() -> int!Oops {
+  let n = bus.fetch_stops() else undo
+  return n.len
+}
+--- bad
+use bus
+enum Oops { Full "It's full" }
+single fn load() -> int!Oops {
+  let n = bus.fetch_stops() else undo
+  return n.len
+}
+--- says
+app:4:29: E048: `else undo` hands the error on to those that wait for this `single fn`, but it's another kind of error
+  4 |   let n = bus.fetch_stops() else undo
+    |                             ^^^^^^^^^
+  Fix: give the kind of error a case that holds it, such as `Other(Error)`
+=== Single: one that gives nothing can't tell that it failed
+--- good
+use bus
+single fn load() -> nil! { bus.fetch_stops() else undo }
+--- bad
+use bus
+single fn load() { bus.fetch_stops() else undo }
+--- says
+app:2:38: E048: Others can wait for this `single fn`, and `else undo` has no way to tell them that it failed
+  2 | single fn load() { bus.fetch_stops() else undo }
+    |                                      ^^^^^^^^^
+  Fix: write a `!` after its result, or `-> nil!` when it has none
+=== Single: it can't wait for itself
+--- good
+use bus
+single fn a() -> nil! { b() else fail }
+single fn b() -> nil! { bus.fetch_stops() else fail }
+--- bad
+use bus
+single fn a() -> nil! { b() else fail }
+single fn b() -> nil! { c() else fail }
+fn c() -> nil! { a() else fail }
+--- says
+app:2:25: E049: `a` would wait for itself, because it never runs twice at once
+  2 | single fn a() -> nil! { b() else fail }
+    |                         ^^^
+  app:3:25: `b` calls `c` here
+  3 | single fn b() -> nil! { c() else fail }
+    |                         ^^^
+  app:4:18: `c` calls `a` here
+  4 | fn c() -> nil! { a() else fail }
+    |                  ^^^
+  Fix: leave out this call, or put what both need into a plain `fn`
+=== State: a first value can't need itself
+--- good
+state a = 1
+state b = a + 1 for a
+--- bad
+state a = next()
+state b = a + 1
+fn next() -> int { b + 1 }
+--- says
+app:1:11: E056: The first value of `a` needs `a` itself
+  1 | state a = next()
+    |           ^^^^^^
+  app:3:20: `next` uses `b` here
+  3 | fn next() -> int { b + 1 }
+    |                    ^
+  app:2:11: `b` uses `a` here
+  2 | state b = a + 1
+    |           ^
+  Fix: start with a plain value, and set it in an event
 === Functions: every input without a default is given
 --- good
 fn area(w: num, h: num = 1.0) -> num { w * h }

@@ -2,10 +2,11 @@
 
 use crate::app::{App, load};
 use crate::count;
+use crate::live::{self, Outcome};
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Spot, Why, build, place, show_place};
-use drip_vm::{Failure, Limits, Vm};
+use drip_compiler::{Built, Error, Spot, Why, build_to_run, place, show_place};
+use drip_vm::{Failure, Limits};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
 const LIMITS: Limits = Limits {
@@ -33,13 +34,11 @@ fn show_errors(app: &App, errors: &[Error]) {
     }
 }
 
-/// Runs a function, and gives its results as the interpreter writes them.
-fn call(built: &Built, func: usize) -> Result<Vec<String>, Failure> {
-    let mut vm = Vm::new(built.module.clone(), LIMITS);
-    let values = vm.run(func, &[])?;
-    let types = &built.module.funcs[func].results;
-    let both = values.iter().zip(types);
-    Ok(both.map(|(&value, &ty)| vm.show(value, ty)).collect())
+fn run_live(built: &Built, start: &str) -> Outcome {
+    live::run(built.module.clone(), start, LIMITS, |time| {
+        std::thread::sleep(time);
+        true
+    })
 }
 
 /// How many callers of a bug are shown.
@@ -74,6 +73,14 @@ fn show_bug(app: &App, built: &Built, failure: &Failure) {
     }
 }
 
+/// Why a run ended without results and without a bug.
+fn why_not(outcome: &Outcome) -> String {
+    match outcome {
+        Outcome::Needs(effect) => format!("`{effect}` works only on a phone"),
+        _ => "It was stopped: by an `else undo`, or because its scope closed".into(),
+    }
+}
+
 fn show_at(app: &App, place: Spot, message: &str) {
     let shown = show_place(&app.shown(), place.file, place.span, message);
     println!("{}", shown.trim_end());
@@ -101,34 +108,39 @@ pub fn run(file: &String) -> bool {
         eprintln!("{file} has no `fn main()` without inputs, which is what `drip run` calls");
         return false;
     };
-    let mut built = match build(&typed, &[main]) {
+    let mut built = match build_to_run(&typed, &[main]) {
         Ok(built) => built,
         Err(errors) => {
             show_errors(app, &errors);
             return false;
         }
     };
-    let func = match &built.runs[0].func {
-        Ok(func) => *func,
-        Err(errors) => {
-            show_errors(app, errors);
+    if let Err(errors) = &built.runs[0].func {
+        show_errors(app, errors);
+        return false;
+    }
+    let start = built.runs[0].start.clone();
+    let results = match run_live(&built, &start) {
+        Outcome::Gave(results) => results,
+        Outcome::Bug(failure) => {
+            show_bug(app, &built, &failure);
+            return false;
+        }
+        other => {
+            println!("{}", why_not(&other));
             return false;
         }
     };
-    match call(&built, func).map(|results| built.show(main, &results)) {
-        Ok(Ok(value)) => {
+    match built.show(main, &results) {
+        Ok(value) => {
             // What gives nothing has nothing to print.
-            if !built.module.funcs[func].results.is_empty() {
+            if !results.is_empty() {
                 println!("{value}");
             }
             true
         }
-        Ok(Err(message)) => {
+        Err(message) => {
             println!("It failed: {message}");
-            false
-        }
-        Err(failure) => {
-            show_bug(app, &built, &failure);
             false
         }
     }
@@ -153,7 +165,7 @@ pub fn test(files: &[&String]) -> bool {
                 decl.file < app.given && matches!(decl.kind, DeclKind::Test(_))
             })
             .collect();
-        let mut built = match build(&typed, &tests) {
+        let mut built = match build_to_run(&typed, &tests) {
             Ok(built) => built,
             Err(errors) => {
                 show_errors(app, &errors);
@@ -163,27 +175,28 @@ pub fn test(files: &[&String]) -> bool {
         };
         for (at, id) in tests.into_iter().enumerate() {
             let name = &typed.decls[id].name;
-            let func = match &built.runs[at].func {
-                Ok(func) => *func,
-                Err(errors) => {
-                    not_yet += 1;
-                    println!("can't run yet: {name}");
-                    show_errors(app, errors);
-                    continue;
-                }
+            if let Err(errors) = &built.runs[at].func {
+                not_yet += 1;
+                println!("can't run yet: {name}");
+                show_errors(app, errors);
+                continue;
+            }
+            let outcome = run_live(&built, &built.runs[at].start);
+            let wrong = match &outcome {
+                Outcome::Gave(results) => built.failed(id, results),
+                _ => None,
             };
-            let result = call(&built, func).map(|results| built.failed(id, &results));
-            if let Ok(None) = result {
+            if wrong.is_none() && matches!(outcome, Outcome::Gave(_)) {
                 passed += 1;
                 println!("passed: {name}");
                 continue;
             }
             failed += 1;
             println!("failed: {name}");
-            match result {
-                Ok(Some((place, why))) => show_failed(app, place, &why),
-                Ok(None) => {}
-                Err(failure) => show_bug(app, &built, &failure),
+            match (outcome, wrong) {
+                (_, Some((place, why))) => show_failed(app, place, &why),
+                (Outcome::Bug(failure), _) => show_bug(app, &built, &failure),
+                (outcome, _) => println!("{}", why_not(&outcome)),
             }
         }
     }
