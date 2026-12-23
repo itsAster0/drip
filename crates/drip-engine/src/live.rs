@@ -6,14 +6,16 @@
 
 mod notes;
 mod scopes;
+mod shape;
 mod store;
 
 use crate::saved::{self, Saved};
 use drip_code::Checked;
 pub use drip_code::border::APP;
-use drip_code::border::{Cell, Code, Engine, Interpreter, Rest, Start, State, Value};
+use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Start, State, Value};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
+use shape::{Defaults, Shapes};
 use store::Store;
 
 /// What the engine tells the app.
@@ -75,8 +77,14 @@ pub enum Out {
     Refused,
     /// The first value of a state has a bug. In the app or after a new version, the state is zero. Any other scope didn't open.
     BadFirst,
-    /// What the last event changed in a `saved` stays in memory only.
+    /// What the last event changed in a `saved` stays in memory only, until one of these changes again.
     NotSaved(saved::Error),
+    /// What the phone kept for the `saved` with this name is of a type that can't become the one it has now. So it got its first value.
+    /// The old one stays on the phone until the script sets it.
+    NoFit {
+        scope: u64,
+        state: u32,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -219,8 +227,10 @@ struct Here<'a> {
 impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
         if let Some(task) = &mut self.task {
-            (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
-            if let Some(store) = &mut self.store {
+            let new = (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
+            if let Some(store) = &mut self.store
+                && new
+            {
                 store.touch(cell);
             }
         }
@@ -230,8 +240,14 @@ impl Engine for Here<'_> {
         self.scopes.current(parent, kind).map(|s| s.number)
     }
 
-    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
-        self.store.as_ref()?.read(scope, first)
+    fn saved(&self, scope: u64, first: u32) -> Option<&Kept> {
+        self.store.as_ref()?.fetched(scope, first)
+    }
+
+    fn rows(&self, each: &mut dyn FnMut(Row)) {
+        if let Some(store) = &self.store {
+            store.rows(each);
+        }
     }
 
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
@@ -275,10 +291,12 @@ impl<I: Interpreter> Live<I> {
             notes: Notes::new(),
             store: saved.map(Store::new),
         };
+        let shapes = Shapes::new(&module);
+        let saved = saved_states(&module);
         let code = live.vm.load(0, module);
-        live.learn(&code);
+        live.learn(0, &code, &saved, shapes);
         live.versions.push(Version::new(0, code));
-        if !live.open_states(APP, 0, 0, 0) {
+        if !live.open_states(out, APP, 0, 0, 0) {
             out.say(Out::BadFirst);
         }
         live
@@ -393,6 +411,8 @@ impl<I: Interpreter> Live<I> {
     pub fn load(&mut self, out: &mut impl Outside, module: Checked, now: bool) {
         // The number is only taken when the version stays.
         let number = self.next;
+        let shapes = Shapes::new(&module);
+        let saved = saved_states(&module);
         let code = self.vm.load(number, module);
         let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
@@ -413,14 +433,18 @@ impl<I: Interpreter> Live<I> {
         self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
         self.tidy(out);
-        self.learn(&code);
+        self.learn(number, &code, &saved, shapes);
+        let scopes: Vec<u64> = self.scopes.0.iter().map(|s| s.number).collect();
+        for &scope in &scopes {
+            self.fetch(out, scope);
+        }
         let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
         }
         if let Some(store) = &mut self.store {
-            for scope in &self.scopes.0 {
-                store.opened(scope.number, &self.vm);
+            for scope in scopes {
+                store.opened(scope, &self.vm);
             }
         }
         self.settle(out);
@@ -462,11 +486,35 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, code: &Code) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<u16>], shapes: Shapes) {
         if let Some(store) = &mut self.store {
-            store.learn(code, &self.vm);
+            store.learn(version, code, saved, shapes, &self.vm);
         }
     }
+
+    /// Reads what the phone kept for the states that this scope gets next.
+    fn fetch(&mut self, out: &mut impl Outside, scope: u64) {
+        let states = self.store.as_ref().map(|store| store.wanted(scope));
+        for first in states.unwrap_or_default() {
+            let store = self.store.as_mut().expect("it wants something");
+            let mut defaults = Defaults::new();
+            if let Some((version, funcs)) = store.missing(scope, first) {
+                for func in funcs {
+                    let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+                    defaults.insert(func, self.vm.default_value(version, func, engine));
+                }
+            }
+            let store = self.store.as_mut().expect("it's still there");
+            if let Err(state) = store.fetch(scope, first, &defaults) {
+                out.say(Out::NoFit { scope, state });
+            }
+        }
+    }
+}
+
+/// The shape of each state, when it's a `saved`.
+fn saved_states(module: &Checked) -> Vec<Option<u16>> {
+    module.states.iter().map(|state| state.saved).collect()
 }
 
 /// For what runs in no task.
@@ -629,6 +677,12 @@ impl<I: Interpreter> Live<I> {
                     }
                 }
                 Rest::Close { scope } => self.close(out, scope),
+                Rest::Forget { parent, kind, key } => {
+                    if !self.scopes.is_open(parent) {
+                        return (Rest::Stopped, false);
+                    }
+                    self.forget_saved(out, parent, kind, key);
+                }
                 Rest::Undo => self.undo(task),
                 rest => return (rest, undone),
             }
@@ -719,11 +773,10 @@ impl<I: Interpreter> Live<I> {
                 break;
             }
         }
-        if let Some(store) = &mut self.store {
-            store.collect(&self.vm);
-            if let Err(error) = store.write() {
-                out.say(Out::NotSaved(error));
-            }
+        if let Some(store) = &mut self.store
+            && let Err(error) = store.write(&self.vm)
+        {
+            out.say(Out::NotSaved(error));
         }
     }
 
@@ -907,7 +960,14 @@ impl<I: Interpreter> Live<I> {
 /// Scopes and versions.
 impl<I: Interpreter> Live<I> {
     /// Gives all states of a new scope their first values.
-    fn open_states(&mut self, scope: u64, parent: u64, kind: u32, key: u64) -> bool {
+    fn open_states(
+        &mut self,
+        out: &mut impl Outside,
+        scope: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+    ) -> bool {
         if let Some(store) = &mut self.store {
             // One with the same key may have closed just now.
             store.collect(&self.vm);
@@ -918,6 +978,7 @@ impl<I: Interpreter> Live<I> {
             };
             store.open(scope, parent, kind, &key);
         }
+        self.fetch(out, scope);
         let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
         let good = self.vm.open(scope, parent, kind, key, engine);
         if let Some(store) = &mut self.store {
@@ -938,7 +999,7 @@ impl<I: Interpreter> Live<I> {
         key: u64,
     ) -> Option<u64> {
         let number = self.number();
-        if !self.open_states(number, parent, kind, key) {
+        if !self.open_states(out, number, parent, kind, key) {
             self.vm.close(number);
             out.say(Out::BadFirst);
             return None;
@@ -967,7 +1028,7 @@ impl<I: Interpreter> Live<I> {
             return Ok(());
         }
         let number = self.number();
-        if !self.open_states(number, parent, kind, key) {
+        if !self.open_states(out, number, parent, kind, key) {
             self.vm.close(number);
             return Err(Rest::Bug);
         }
@@ -988,6 +1049,16 @@ impl<I: Interpreter> Live<I> {
             self.scopes.0[at].stage = Stage::Closing;
             self.close_marked(out, at);
             self.changed = true;
+        }
+    }
+
+    /// Removes all that is saved for this key, also inside other scopes there. The scope closes first when it's open.
+    fn forget_saved(&mut self, out: &mut impl Outside, parent: u64, kind: u32, key: u64) {
+        if let Some(store) = &mut self.store {
+            store.forget(parent, kind, &self.vm.key_values(key));
+        }
+        if let Some(scope) = self.find(parent, kind, key) {
+            self.close(out, scope);
         }
     }
 
@@ -1029,6 +1100,9 @@ impl<I: Interpreter> Live<I> {
         }
         for version in &old {
             self.vm.unload(version.number);
+            if let Some(store) = &mut self.store {
+                store.unload(version.number);
+            }
             for at in 0..self.scopes.0.len() {
                 let Scope { kind, stage, .. } = self.scopes.0[at];
                 let known = kind == 0 || self.versions.iter().any(|v| v.kinds.contains(&kind));
@@ -1072,6 +1146,9 @@ impl<I: Interpreter> Live<I> {
                 for scope in self.scopes.0.iter().filter(|s| s.kind == state.kind) {
                     forget(&mut self.notes, scope.number, state);
                     self.vm.forget(scope.number, state.first);
+                    if let Some(store) = &mut self.store {
+                        store.leave(scope.number, state.first);
+                    }
                 }
             }
         }

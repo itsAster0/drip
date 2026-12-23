@@ -1,6 +1,6 @@
 //! What the bookkeeping costs by itself. Nothing is interpreted here.
 
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Start, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Row, Start, Value};
 use drip_code::{Checked, Module, check};
 use drip_engine::live::{Live, Out, Outside};
 use std::hint::black_box;
@@ -117,6 +117,15 @@ impl Interpreter for Fields {
         unreachable!()
     }
     fn key_values(&self, _: u64) -> Vec<Value> {
+        unreachable!()
+    }
+    fn row_values(&self, _: Row) -> Option<Vec<Value>> {
+        unreachable!()
+    }
+    fn record(&self, _: u32) -> u32 {
+        unreachable!()
+    }
+    fn default_value(&mut self, _: u64, _: u32, _: &mut impl Engine) -> Option<Vec<Value>> {
         unreachable!()
     }
     fn state_values(&self, _: u64, _: u32) -> Option<Vec<Value>> {

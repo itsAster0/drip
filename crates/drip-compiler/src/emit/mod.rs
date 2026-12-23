@@ -69,6 +69,7 @@ pub fn module(
         records: vec![],
         scopes: vec![],
         states: vec![],
+        shapes: vec![],
         effects: vec![],
         starts: vec![],
         groups: vec![],

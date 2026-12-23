@@ -657,7 +657,7 @@ pub unsafe fn go(
                         a!() = u64::from(scope.is_some());
                         *r.add(usize::from((*i).a) + 1) = scope.unwrap_or(0);
                     }
-                    Do::Ask | Do::Single | Do::Together | Do::Open => {
+                    Do::Ask | Do::Single | Do::Together | Do::Open | Do::Forget => {
                         step!();
                         break Halt::Asks;
                     }

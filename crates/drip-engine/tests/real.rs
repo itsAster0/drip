@@ -9,7 +9,10 @@ mod orders;
 mod toy;
 
 use drip_code::border::{Interpreter, Value};
-use drip_code::{Checked, Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Start, Type};
+use drip_code::{
+    Checked, Effect, Field, Func, Ins, Is, Module, Op, Record, Scope, ScopeState, Shape, Start,
+    Type,
+};
 use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
 use drip_vm::{Limits, Vm};
@@ -69,6 +72,24 @@ const END: [Ins; 1] = [Ins {
     k: 0,
 }];
 
+/// An int, and a page of two of them. Another `shape` is another type.
+fn shapes(shape: u64) -> Vec<Shape> {
+    let field = |name: &str| Field {
+        name: name.into(),
+        shape: 0,
+        default: None,
+    };
+    let page = Is::Record {
+        name: format!("Page{shape}"),
+        fields: vec![field("a"), field("b")],
+    };
+    let shape = |slot, is| Shape {
+        slots: vec![slot],
+        is,
+    };
+    vec![shape(INT, Is::Plain("int".into())), shape(RECORD, page)]
+}
+
 /// State 0 is `12` of the app and state 1 is `10` of the account. Their functions are 0 and 1.
 fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Module {
     let zero = |r, op| [ins(op, r, 0, 0), ins(Op::Ret, r, 0, 0)];
@@ -81,7 +102,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
         scope,
         name: name.into(),
         means: format!("type {shape}"),
-        saved: true,
+        saved: Some(if of == INT { 0 } else { 1 }),
         first: scope.into(),
     };
     let start = |(at, (name, _)): (usize, &(&str, _))| Start {
@@ -100,6 +121,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             parent: 0,
             key: vec![INT],
         }],
+        shapes: shapes(shape),
         states: vec![state(0, "12", 0), state(1, "10", shape)],
         effects: effects
             .iter()
@@ -252,10 +274,10 @@ impl Real {
         let first = self.states.iter().rposition(|s| s.0 == kind).unwrap();
         match &self.live.vm.state_values(scope, first as u32).unwrap()[..] {
             [Value::Int(n)] => n.to_string(),
-            [Value::Record(fields)] => match fields[..] {
-                // The record that nobody may write. No app here makes one like it.
-                [Value::Int(0), Value::Int(0)] => "0".into(),
-                [Value::Int(a), Value::Int(b)] => format!("({a} {b})"),
+            // The record that nobody may write
+            [Value::Nil] => "0".into(),
+            [Value::Row(row)] => match self.live.vm.row_values(*row).as_deref() {
+                Some([Value::Int(a), Value::Int(b)]) => format!("({a} {b})"),
                 _ => panic!("two numbers"),
             },
             other => panic!("what is {other:?}?"),
@@ -404,7 +426,8 @@ fn all_orders_are_the_same() {
     assert_eq!(orders, 2160 + 2880);
 }
 
-/// A record of the app and one of the account are there again after a new start. With another type they aren't.
+/// A record of the app and one of the account are there again after a new start. With another type they aren't, but they stay on the
+/// phone.
 #[test]
 fn saved_comes_back() {
     let folder = std::env::temp_dir().join(format!("drip-real-{}", std::process::id()));
@@ -423,10 +446,10 @@ fn saved_comes_back() {
     app.answer(call.unwrap(), Some(5));
     assert_eq!(app.state(account, 1), "(1 5)");
     drop(app);
-    for (shape, wanted) in [(1, "0"), (0, "(1 5)")] {
+    for (shape, of_app, wanted) in [(1, "0", "0"), (0, "(9 0)", "(1 5)")] {
         let mut app = start(shape);
         app.event(APP, 1);
-        assert_eq!(app.state(APP, 0), "(9 0)");
+        assert_eq!(app.state(APP, 0), of_app);
         assert_eq!(app.state(app.scopes()[1].0, 1), wanted);
     }
     std::fs::remove_dir_all(folder).unwrap();
