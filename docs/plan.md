@@ -195,7 +195,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
 - [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
 - [ ] `drip release`, which decides between over the air and the store
-- [ ] Signed releases, downloading only what changed, going back
+- [x] [Signed releases](release.md) that go back by themselves, on the phone's side and the computer's
+- [ ] The download itself, and `drip release` as a command. It needs the compiler's lists
 
 **Done when**
 - a plugin in another repository adds an effect, a word, a behaviour and a part, without a change to the engine
@@ -235,6 +236,11 @@ size and lines of code. **That table decides which of the two goes on.**
 | Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
+| A release whose app was closed before its first screen counts as bad for ever, although it may be good | 10 | Only after two starts without a first screen |
+| An undone release may have saved values that the older one can't read | 10 | Save nothing until the first screen is there |
+| A release that crashes later, after its first screen, is never undone | 10 | Also go back after three crashes in a row within ten seconds of the start |
+| The server can give a build the release made for another one, or hold updates back without a sign | 10 | Put the short name of the builds and a date in the signed list |
+| Only one key signs releases, and it can't be changed without the store | 10 | Put a second public key in the app. Its private half stays off the computer |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |

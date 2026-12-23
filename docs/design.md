@@ -297,6 +297,8 @@ pub screen WhyWeAsk(want: Permission) -> bool {
 
 ## Updates
 
+[release.md](release.md) has the bytes, the order of the steps, and what an attacker can do.
+
 - A release is a set of modules, each named by what it contains. A phone downloads those it lacks and swaps all at once.
 - A release that doesn't show its first screen is undone at the next start.
 - **Signatures use the phone's own code**: ECDSA with P-256 and SHA-256, which every Android version we support has. The

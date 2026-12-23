@@ -87,9 +87,8 @@ there, the phone's own SHA-256 can take its place.
 - **A release that showed its first screen once is never undone**, also when every later start crashes.
 - **Going back doesn't bring saved values back.** A release may drop a field without a default, save, and be undone. The older one
   then misses that field. Proposal: the engine saves nothing until the first screen is there.
-- **The rule for saved types isn't enough when it's compared only with releases in use**, as the spec says. A name that was
-  dropped and comes back with another type meets the old value. So the computer has to keep the list of every release ever made. The
-  phone can't find this, because it only knows the release that runs.
+- **The computer has to keep the list of every release ever made.** A saved name that was dropped and comes back with another
+  type meets the old value. The phone can't find this, because it only knows the release that runs.
 - **A phone doesn't notice that updates are held back.** The list has no date.
 - **The list doesn't say for which builds it was made.** That is why the server can mix them up. The short name in the signed list
   would end it.

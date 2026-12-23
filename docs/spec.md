@@ -225,7 +225,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
-- Each release lists what it saves, and the build compares that with every release still in use.
+- Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
+  hold what an old one saved.
 
 ### When the phone closes the app
 
