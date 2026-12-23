@@ -260,7 +260,7 @@ fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<Func
     may
 }
 
-/// What gives a state its first values may neither pause nor change anything. It never does, but a call of a function that is a
+/// What gives a state or a field its first values may neither pause nor change anything. It never does, but a call of a function that is a
 /// value looks like it may do all that any function of this type does. So here it gets copies that know only the harmless ones.
 fn first_values(
     made: &mut Made,
@@ -270,7 +270,8 @@ fn first_values(
     let may_do = may(made, funcs, true);
     let does =
         |may: &HashMap<FuncId, (bool, bool)>, id| may.get(&id).is_some_and(|it| it.0 || it.1);
-    let firsts = made.tables.states.iter().map(|state| state.first);
+    let states = made.tables.states.iter();
+    let firsts = states.flat_map(|state| [state.first].into_iter().chain(state.defaults.clone()));
     if !firsts.clone().any(|id| does(&may_do, id)) {
         return all;
     }
@@ -311,8 +312,11 @@ fn first_values(
         }
     }
     for state in &mut made.tables.states {
-        state.first = copies.get(&state.first).copied().unwrap_or(state.first);
+        for id in [&mut state.first].into_iter().chain(&mut state.defaults) {
+            *id = copies.get(id).copied().unwrap_or(*id);
+        }
     }
+    made.tables.shapes.rename(&copies);
     all
 }
 

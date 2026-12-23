@@ -124,7 +124,7 @@ impl<'t> Lower<'t> {
     pub(super) fn source_state(&self, id: Id, own: Own) -> (Type, String, Option<Id>, bool) {
         let parts = self.source_parts(id);
         let (name, ty) = match own {
-            Own::Value => ("", self.value_type(id)),
+            Own::Value => ("", self.value_named(id)),
             // When the type of the value changes, the time doesn't count any more either.
             Own::Updated => (" updated", Type::maybe(Type::Int)),
             Own::Old => (" old", Type::Bool),
@@ -145,13 +145,13 @@ impl<'t> Lower<'t> {
         if own != Own::Updated {
             return means;
         }
-        format!("{means} of {}", self.whole_type(&self.value_type(id)))
+        format!("{means} of {}", self.whole_type(&self.value_named(id)))
     }
 
     /// A type with the fields of all records in it.
     fn whole_type(&self, ty: &Type) -> String {
         let mut records = vec![];
-        self.records_in(ty, &mut |id, of| {
+        self.records_in(&self.types.stored(ty), &mut |id, of| {
             let one = (id, of.clone());
             let new = !records.contains(&one);
             if new {
@@ -166,12 +166,17 @@ impl<'t> Lower<'t> {
         text
     }
 
-    /// What `value` holds. A list and a map are never `nil`.
+    /// What `value` holds.
     pub(super) fn value_type(&self, id: Id) -> Type {
-        let ty = self.types.stored(self.source_parts(id).ty);
-        match ty {
-            Type::List(_) | Type::Map(..) => ty,
-            _ => Type::maybe(ty),
+        self.types.stored(&self.value_named(id))
+    }
+
+    /// The same as the source has it. A list and a map are never `nil`.
+    fn value_named(&self, id: Id) -> Type {
+        let ty = self.source_parts(id).ty;
+        match self.types.stored(ty) {
+            Type::List(_) | Type::Map(..) => ty.clone(),
+            _ => Type::maybe(ty.clone()),
         }
     }
 
@@ -220,7 +225,11 @@ impl<'t> Lower<'t> {
         };
         self.start_source(id, source, age.unwrap_or(parts.fetch));
         self.f.first = true;
-        let ty = self.types.stored(&self.source_state(source, own).0);
+        let (ty, _, _, saved) = self.source_state(source, own);
+        if saved {
+            self.keep(self.state_at[&Hidden::Source(source, own)], &ty);
+        }
+        let ty = self.types.stored(&ty);
         self.gives(&ty);
         let slots = match age {
             Some(age) => self.body_value(age, &ty),

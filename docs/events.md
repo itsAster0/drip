@@ -487,10 +487,11 @@ The compiler also has to:
 
 - Sort first values so that each comes after those it reads. A circle doesn't build.
 - Write `means` and the names of records with everything that an old value depends on, down to the cases of each `enum`.
-- **Write a shape for each `saved`**, and for every type in it. Until then it writes `saved: None`, and nothing of a program is kept.
-  - `Plain` has the name of the language: `int`, `date`, or the path of a `type` such as `CourseId`. Records and enums have their path
+- Write a shape for each `saved`, and for every type in it. `lower/shapes.rs` does that.
+  - `Plain` has the name of the language: `int`, `date`, or the path of a `type` such as `CourseId`. A `new [int]` has the shape of `[int]`. Records and enums have their path
     without inputs, and a type with inputs has one shape for each set of them. Two types never share a name.
-  - Each record type of the module has one `Record` shape, so a type that holds itself leads back to the same number.
+  - Each record type of the language has one `Record` shape, so a type that holds itself leads back to the same number. Two of them
+    can share a record of the module, such as `Box<date>` and `Box<int>`.
   - `slots` are the types of the registers. The check compares them with the parts: `T?` is an `Opt` where that can be, and else a Bool
     before T. An enum has its case first, then for an `error` the `Opt` of its text. `Part::slots` says where each value of a case is.
   - An enum that is kept in a record, and an item of several slots, have no shape for that record. Nobody sees it.
@@ -498,6 +499,7 @@ The compiler also has to:
     may not pause or set state. It may read constants of the module.
   - `T!`, a function or a scope in a `saved` doesn't build. `private T` has the shape of T, and `ScopeState::private` says that
     something in the state is private.
+  - An `enum` that is the key of a map is only the number of its case, so its shape there is never an `error`.
 - Turn `Account.forget(..)` into `Forget`.
 - Refuse `else undo` in a function that a `single fn` can call, and in a `single fn` that gives no `T!`. Refuse a `single fn` that can
   wait for itself.

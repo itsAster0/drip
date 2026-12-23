@@ -29,7 +29,7 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 | `T!` | Whether it failed, then the error, then the value |
 | A function | One: a record with its number and what it takes along |
 
-- An `enum` that holds itself, is nested deeply or takes more than 8 slots is kept in a record.
+- An `enum` that holds itself, is nested deeply or takes more than 7 slots is kept in a record. So a `T?` of one has 8 at most.
 - A list and a map hold one slot. A value with several goes into a record there. Nobody can see it.
 - A function gives up to 8 slots as its results. One with more gives them in a record too.
 - A function for any type is made once for each type that it's used with.

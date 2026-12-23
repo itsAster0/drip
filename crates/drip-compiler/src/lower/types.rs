@@ -8,8 +8,8 @@ use drip_code::Type as Raw;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// An `enum` with more slots than this is kept in a record.
-const WIDEST: usize = 8;
+/// An `enum` with more slots than this is kept in a record. So a `T?` of one still fits into the 8 results of a function.
+const WIDEST: usize = 7;
 /// So many types can be inside each other before an `enum` is kept in a record.
 const DEEPEST: usize = 32;
 /// Types that need themselves with another `T` never end.
@@ -586,8 +586,7 @@ impl<'t> Types<'t> {
         self.busy.push(key.clone());
         let mut shared = Shared::default();
         shared.slots.push(self.number(Raw::Int));
-        let error = !cases.is_empty() && cases.iter().all(|case| self.says(case).is_some());
-        if error {
+        if self.can_fail(id) {
             let text = self.number(Raw::Text);
             shared.slots.push(self.number(Raw::Opt(text)));
         }
@@ -620,6 +619,16 @@ impl<'t> Types<'t> {
         });
         self.cases.insert(key, cases.clone());
         cases
+    }
+
+    /// Whether an `enum` can be an error, because each case has a message.
+    pub fn can_fail(&self, id: Id) -> bool {
+        match &self.app.decls[id].kind {
+            DeclKind::Enum { cases, .. } => {
+                !cases.is_empty() && cases.iter().all(|case| self.says(case).is_some())
+            }
+            _ => false,
+        }
     }
 
     /// Where the message of a case comes from: a text of its own, or one of its values.

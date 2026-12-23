@@ -24,6 +24,7 @@ view Settings() {
 
 - Setting it saves it. It has its value before the first screen is drawn, so there is nothing to load.
 - What one event changes is saved together, or not at all.
+- A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
 - A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the
   new value a new name.

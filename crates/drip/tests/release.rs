@@ -283,6 +283,7 @@ fn what_a_build_lacks_does_not_build() {
     let project = Project::new("lacks");
     project.release();
     project.with_camera();
+    project.write("release/gone", "app.found\n");
     let bare = "use camera\nfn main() {\n  Camera.scan() else { return }\n}\n";
     project.write("app.drip", bare);
     assert_eq!(
@@ -439,6 +440,77 @@ fn a_lost_key_is_replaced_with_the_second_one() {
         assert_eq!((runs.number, runs.key.turn), (number, 1));
     }
     assert_eq!(Name::read(&sha256(b"a").to_string()), Some(sha256(b"a")));
+}
+
+/// Nothing that people saved is lost because of a new name, unless the developer says so.
+#[test]
+fn a_saved_value_that_is_gone_stops_the_release() {
+    let project = Project::new("gone");
+    let script = "type Id = new text\nsaved weekly: [Id] = []\nsaved size = 1\n\
+                  scope Account(key id: Id) { saved pins: private [int] = [] }\n\
+                  fn main() {\n  weekly = []\n  size = 2\n  Account.open(Id(\"a\")).pins = [1]\n}\n";
+    project.write("app.drip", script);
+    project.release();
+
+    let renamed = script.replace("weekly", "per_week");
+    project.write("app.drip", &renamed);
+    let why = "\
+saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
+  `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
+  Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
+";
+    assert_eq!(project.refused(), why);
+    // Of another account, or of none.
+    let whole = "app.pins in app.Account(text)";
+    for (from, to) in [
+        ("Account(key id: Id)", "Account(key id: int)"),
+        (
+            "scope Account(key id: Id) { saved",
+            "scope Account(key id: Id) { state x = 1 }\nscope Other(key id: Id) { saved",
+        ),
+    ] {
+        let to = script.replace(from, to);
+        let to = match to.contains("Other") {
+            true => to.replace("Account.open", "Other.open"),
+            false => to.replace("Id(\"a\")", "1"),
+        };
+        project.write("app.drip", &to);
+        let why = project.refused();
+        let line = format!("`release/gone`: {whole}\n");
+        assert!(
+            why.ends_with(&line) && why.matches("Fix").count() == 1,
+            "{why}"
+        );
+    }
+
+    // It's still in the source, so it isn't gone. Another `new text` as the key finds the same, and so does what isn't private.
+    let unused = script.replace("  weekly = []\n", "");
+    let unused = unused.replace("type Id", "type Name = new text\ntype Id");
+    let unused = unused
+        .replace("key id: Id", "key id: Name")
+        .replace("Id(\"a\")", "Name(\"a\")");
+    project.write("app.drip", &unused.replace("private [int]", "[int]"));
+    project.release();
+
+    project.write("app.drip", &renamed);
+    project.write("release/gone", "app.weekly\n");
+    project.release();
+    // Every later one still says that it's meant.
+    project.write("app.drip", &renamed.replace("size = 2", "size = 3"));
+    project.release();
+    project.write("release/gone", "");
+    // By now `per_week` isn't new any more.
+    let mut lines: Vec<&str> = why.lines().collect();
+    lines.remove(1);
+    assert_eq!(project.refused().lines().collect::<Vec<_>>(), lines);
+    // And the old name can't come back as something else.
+    project.write("release/gone", "app.weekly\n");
+    project.write("app.drip", &script.replace("weekly: [Id]", "weekly: [int]"));
+    let why = project.refused();
+    assert!(
+        why.contains("saved app.weekly: it has another type, unlike in release 1"),
+        "{why}"
+    );
 }
 
 #[test]

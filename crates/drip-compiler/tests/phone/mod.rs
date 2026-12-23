@@ -2,8 +2,8 @@
 
 #![allow(dead_code, reason = "no test uses all of it")]
 
+use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
-use drip_code::{Checked, Is, Module, Shape, Type};
 use drip_compiler::{GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::saved::{Saved, ToyVault};
@@ -55,34 +55,7 @@ pub fn module(text: &str) -> (Checked, HashMap<String, String>) {
     }
     let starts = built.runs.iter();
     let starts = starts.map(|run| (app.decls[run.decl].name.clone(), run.start.clone()));
-    (keeps(&built.module), starts.collect())
-}
-
-/// The compiler doesn't write the shapes of what is saved yet, so this does it for the two sources here, which are a `text`.
-fn keeps(module: &Module) -> Checked {
-    let mut module = module.clone();
-    let ty = |ty| module.types.iter().position(|&it| it == ty).unwrap() as u16;
-    let [bool, int, text] = [Type::Bool, Type::Int, Type::Text].map(ty);
-    let shape = |slots: &[u16], is| Shape {
-        slots: slots.to_vec(),
-        is,
-    };
-    module.shapes = vec![
-        shape(&[text], Is::Plain("text".into())),
-        shape(&[ty(Type::Opt(text))], Is::Maybe(0)),
-        shape(&[int], Is::Plain("time".into())),
-        shape(&[bool, int], Is::Maybe(2)),
-        shape(&[bool], Is::Plain("bool".into())),
-    ];
-    for state in &mut module.states {
-        state.saved = match &*state.name {
-            "main.kept" | "main.opened" => Some(1),
-            "main.kept updated" | "main.opened updated" => Some(3),
-            "main.kept old" | "main.opened old" => Some(4),
-            _ => None,
-        };
-    }
-    drip_code::check(module).unwrap()
+    (built.module, starts.collect())
 }
 
 pub struct App {
@@ -224,6 +197,13 @@ impl Folder {
 
     pub fn open(&self) -> Saved {
         Saved::open(&self.0, ToyVault::default()).unwrap()
+    }
+
+    /// Whether some file has this text in it.
+    pub fn has(&self, text: &str) -> bool {
+        let files = std::fs::read_dir(&self.0).unwrap();
+        let mut files = files.map(|file| std::fs::read(file.unwrap().path()).unwrap());
+        files.any(|file| file.windows(text.len()).any(|it| it == text.as_bytes()))
     }
 }
 

@@ -78,12 +78,8 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         let new = names.insert((state.scope, &*state.name));
         need(new, TWICE).map_err(refused(0, at))?;
     }
-    let mut records = HashSet::new();
     for (at, shape) in module.shapes.iter().enumerate() {
         saved(&module, shape).map_err(refused(0, at))?;
-        let of = shape.slots.first().map(|&t| module.types[usize::from(t)]);
-        let new = !matches!(shape.is, Is::Record { .. }) || records.insert(of);
-        need(new, "two shapes are of the same record").map_err(refused(0, at))?;
     }
     for (at, effect) in module.effects.iter().enumerate() {
         asked(&module, effect).map_err(refused(0, at))?;
@@ -1948,8 +1944,10 @@ mod tests {
         let outside = Some("a case has a value outside of its enum");
         assert_eq!(wrong(|m| loud(m)[1].slots[0] = 3), outside);
         assert_eq!(wrong(|m| fields(m)[0].name = "note".into()), Some(TWICE));
-        let twice = Some("two shapes are of the same record");
-        assert_eq!(wrong(|m| m.shapes.push(m.shapes[5].clone())), twice);
+        // `Box<date>` and `Box<int>` are one record of the module, and two types.
+        let mut two = shaped();
+        two.shapes.push(two.shapes[5].clone());
+        assert!(check(two).is_ok());
         let does = Some("a default takes something, pauses or sets state");
         assert_eq!(wrong(|m| m.funcs[1].sets = true), does);
         assert_eq!(wrong(|m| m.funcs[1].pauses = true), does);

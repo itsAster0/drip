@@ -2,13 +2,13 @@
 //! build can do, and keeps the files: `docs/release.md` says which.
 
 use crate::app::{self, load};
-use crate::lists::{add_own, add_part, add_saved};
+use crate::lists::{add_own, add_part, add_saved, all_saved};
 use crate::run::checked;
 use drip_code::encode;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
-use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, plan};
+use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, lost, plan};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -74,6 +74,11 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
         scripts.compile(can, who).map(|it| it.0)
     })?;
+    let old = kept.builds.iter().map(|build| &build.app.list);
+    let lost = lost(&all_saved(&typed), old.chain(&kept.sent), &kept.gone);
+    if !lost.is_empty() {
+        return Err(lost);
+    }
     let mut said = plan.to_string() + &warnings;
     let air = plan.groups.iter().filter_map(|group| match &group.way {
         Way::Air(release) => Some(&**release),
@@ -491,6 +496,8 @@ struct Kept {
     folder: PathBuf,
     builds: Vec<Build>,
     sent: Vec<List>,
+    /// The saved values that may be lost, which the developer wrote down.
+    gone: BTreeSet<String>,
 }
 
 impl Kept {
@@ -540,10 +547,15 @@ impl Kept {
         }
         let sent = lists("sent")?;
         let sent = sent.iter().map(|path| list(path)).collect::<Result<_>>()?;
+        let gone = folder.join("gone");
+        let gone = if gone.exists() { read(&gone)? } else { vec![] };
+        let gone = String::from_utf8_lossy(&gone);
+        let gone = gone.lines().map(|line| line.trim().to_string());
         Ok(Kept {
             folder: folder.into(),
             builds,
             sent,
+            gone: gone.collect(),
         })
     }
 

@@ -99,6 +99,19 @@ start main.f() = 0
 0: sets | Open main.A Current main.A JumpNot Open main.B Current main.A JumpNot Close Current main.A JumpNot GetS main.x Ret 1 GetS main.y Ret 1 Stop
 1: inside | Ret 1
 2: inside | Ret 1
+=== Forgetting what is saved for a key
+scope A(key n: int) { saved x = 1 }
+scope B(key m: int) in A { saved y = 1 }
+fn f() {
+  A.forget(4)
+  A.open(4)
+  B.forget(5)
+}
+--- module
+scope main.A in the app, key 1
+scope main.B in main.A, key 1
+start main.f() = 0
+0: sets | Forget main.A Open main.A Current main.A JumpNot Forget main.B Ret 0 Stop
 === Effects
 use http
 needs Http("a.com")
