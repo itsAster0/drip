@@ -2,11 +2,11 @@
 //!
 //! [`Saved`] belongs to the engine's thread. It has every value in memory, and hands what changed to a thread that writes.
 
-mod disk;
+pub(crate) mod disk;
 mod files;
 mod format;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod values;
 
 use std::fmt;
