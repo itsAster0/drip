@@ -17,9 +17,8 @@
 
 use crate::Arena;
 use crate::space::{Block, Pool, Space, block_size};
-use drip_code::{Bug, Module, Type};
+use drip_code::{Bug, Type};
 use std::alloc::Allocator;
-use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::io::Write;
 use std::rc::Rc;
@@ -95,7 +94,7 @@ pub struct Table {
     refs: Vec<(usize, Kind)>,
 }
 
-/// Calls the function it's given with each value that the app keeps. All of these last, and cleanup doesn't change them.
+/// Calls the function it's given with each value that something besides the running task keeps. All of these last, and cleanup doesn't change them.
 pub type Kept<'a> = &'a dyn Fn(&mut dyn FnMut(Kind, u64));
 
 pub struct Heap {
@@ -106,11 +105,15 @@ pub struct Heap {
     pub columns: Vec<Vec<u64>>,
     /// The kind of each column.
     fields: Vec<Kind>,
+    /// The type of each column, and its record.
+    pub field_types: Vec<u16>,
+    pub record_of: Vec<u16>,
     pub tables: Vec<Table>,
-    /// The module's types, where equal ones have the number of the first.
-    types: Vec<Type>,
-    same: Vec<u16>,
+    /// The types of all versions, each only once.
+    pub types: Vec<Type>,
     pub kinds: Vec<Kind>,
+    /// Stands for the running task since its last pause. Records made in it need no notes. No task has 0.
+    pub epoch: u32,
     marks: Marks,
     pub phase: Phase,
     /// Items that this run may still copy because a list or map is shared.
@@ -126,6 +129,8 @@ pub struct Heap {
 struct Budget {
     held: usize,
     limit: usize,
+    /// What of both is for the texts of modules.
+    modules: usize,
     /// Clean up, or do the next piece of it, once this much is held.
     next: usize,
     /// Cleanup should have ended by the time that this much is held.
@@ -296,6 +301,9 @@ struct Word {
     read: u64,
     /// The next word with something to read.
     next: u32,
+    /// Which records were made in this epoch.
+    epoch: u32,
+    fresh: u64,
 }
 
 /// The places of the bits that are set.
@@ -430,6 +438,26 @@ impl Places {
         }
     }
 
+    /// This record was made just now.
+    #[inline]
+    fn made_in(&mut self, row: usize, epoch: u32) {
+        let at = row - self.first;
+        let word = &mut self.words[at / 64];
+        if word.epoch != epoch {
+            word.epoch = epoch;
+            word.fresh = 0;
+        }
+        word.fresh |= 1 << (at % 64);
+    }
+
+    /// Whether `made_in` was called for this record in the same epoch. `row` isn't 0.
+    #[inline]
+    fn is_from(&self, row: u64, epoch: u32) -> bool {
+        let at = row as usize - self.first;
+        let word = &self.words[at / 64];
+        word.epoch == epoch && word.fresh >> (at % 64) & 1 == 1
+    }
+
     /// Whether this place is in use. While `sweeping`, those that cleanup is about to free aren't any more.
     fn has(&self, value: u64, sweeping: bool) -> bool {
         let at = value as usize;
@@ -507,6 +535,8 @@ impl Places {
         let gone = word.used & !word.found;
         *word = Word {
             used: word.used & word.found,
+            epoch: word.epoch,
+            fresh: word.fresh,
             ..Word::default()
         };
         self.free += gone.count_ones() as usize;
@@ -599,48 +629,11 @@ fn place<T>(
 
 impl Heap {
     /// The event may take `event` bytes, and has places for things of about the size that is usual.
-    pub fn new(module: &Module, limit: usize, event: usize) -> Self {
-        let mut seen = HashMap::new();
-        let (mut types, mut same, mut kinds) = (Vec::new(), Vec::<u16>::new(), Vec::<Kind>::new());
-        for (at, &ty) in (0u16..=u16::MAX).zip(&module.types) {
-            let first = |t: u16| same[usize::from(t)];
-            let ty = match ty {
-                Type::List(item) => Type::List(first(item)),
-                Type::Map(key, value) => Type::Map(first(key), first(value)),
-                Type::Opt(value) => Type::Opt(first(value)),
-                other => other,
-            };
-            kinds.push(match ty {
-                Type::Int | Type::Num | Type::Bool | Type::Scope(_) => Kind::Plain,
-                Type::Text => Kind::Text,
-                Type::List(_) => Kind::List,
-                Type::Map(..) => Kind::Map,
-                Type::Record(record) => Kind::Row(record),
-                Type::Opt(value) => kinds[usize::from(value)],
-            });
-            types.push(ty);
-            same.push(*seen.entry(ty).or_insert(at));
-        }
-        let mut columns = Vec::new();
-        let mut field_kinds = Vec::new();
-        let mut tables = Vec::new();
-        for record in &module.records {
-            let fields = &record.fields;
-            let kinds = fields.iter().map(|&ty| kinds[usize::from(ty)]);
-            field_kinds.extend(kinds.clone());
-            tables.push(Table {
-                first: columns.len(),
-                width: fields.len(),
-                refs: kinds
-                    .enumerate()
-                    .filter(|(_, kind)| *kind != Kind::Plain)
-                    .collect(),
-            });
-            columns.extend(fields.iter().map(|_| vec![0]));
-        }
+    pub fn new(limit: usize, event: usize) -> Self {
         let mut budget = Budget {
             held: 0,
             limit,
+            modules: 0,
             next: 0,
             goal: 0,
             step: 0,
@@ -651,27 +644,18 @@ impl Heap {
             lasts: Rc::new(Space::Lasts(Pool::new())),
             full: false,
         };
-        let empty = || Vec::new_in(budget.lasts.clone());
-        let mut texts = vec![empty()];
-        for text in &module.texts {
-            let mut block = empty();
-            block.extend_from_slice(text.as_bytes());
-            texts.push(block);
-        }
         let marks = Marks {
-            texts: Places::new(texts.len(), event / 512, false),
+            texts: Places::new(1, event / 512, false),
             lists: Places::new(1, event / 2048, true),
             maps: Places::new(1, event / 8192, true),
-            rows: tables
-                .iter()
-                .map(|table: &Table| Places::new(1, 0, !table.refs.is_empty()))
-                .collect(),
-            waiting: Vec::with_capacity(tables.len()),
-            waits: vec![false; tables.len()],
+            rows: Vec::new(),
+            waiting: Vec::new(),
+            waits: Vec::new(),
             copies: Vec::with_capacity(event / 2048 + event / 8192 + 1),
             rest: None,
         };
-        texts.resize_with(marks.texts.first, empty);
+        let mut texts = Vec::new();
+        texts.resize_with(marks.texts.first, || Vec::new_in(budget.lasts.clone()));
         let mut lists = Vec::new();
         lists.resize_with(marks.lists.first, || List::new(&budget));
         lists[0].shared = true;
@@ -679,18 +663,19 @@ impl Heap {
         maps.resize_with(marks.maps.first, || Map::new(&budget));
         maps[0].shared = true;
         budget.plan_next();
-        #[cfg_attr(not(test), expect(unused_mut))]
         let mut heap = Self {
             lists,
             maps,
             marks,
             texts,
-            columns,
-            fields: field_kinds,
-            tables,
-            types,
-            same,
-            kinds,
+            columns: Vec::new(),
+            fields: Vec::new(),
+            field_types: Vec::new(),
+            record_of: Vec::new(),
+            tables: Vec::new(),
+            types: Vec::new(),
+            kinds: Vec::new(),
+            epoch: 0,
             phase: Phase::Idle,
             copies: 0,
             budget,
@@ -698,29 +683,161 @@ impl Heap {
             #[cfg(test)]
             fixed: 0,
         };
+        heap.loaded();
+        heap
+    }
+
+    /// A type that isn't there yet, by the numbers that types have here.
+    pub fn add_type(&mut self, ty: Type) -> u16 {
+        let at = u16::try_from(self.types.len()).expect("too many types since the app started");
+        self.kinds.push(match ty {
+            Type::Int | Type::Num | Type::Bool | Type::Scope(_) => Kind::Plain,
+            Type::Text => Kind::Text,
+            Type::List(_) => Kind::List,
+            Type::Map(..) => Kind::Map,
+            Type::Record(record) => Kind::Row(record),
+            Type::Opt(value) => self.kinds[usize::from(value)],
+        });
+        self.types.push(ty);
+        at
+    }
+
+    /// The next record, with the types of its fields.
+    pub fn add_record(&mut self, fields: &[u16]) {
+        let kinds = fields.iter().map(|&ty| self.kinds[usize::from(ty)]);
+        let table = Table {
+            first: self.columns.len(),
+            width: fields.len(),
+            refs: (kinds.clone().enumerate())
+                .filter(|(_, kind)| *kind != Kind::Plain)
+                .collect(),
+        };
+        self.fields.extend(kinds);
+        self.field_types.extend(fields);
+        let record = self.tables.len() as u16;
+        self.record_of.extend(fields.iter().map(|_| record));
+        self.columns.extend(fields.iter().map(|_| vec![0]));
+        let marks = &mut self.marks;
+        let mut places = Places::new(1, 0, !table.refs.is_empty());
+        // A cleanup that runs comes to this table too.
+        if self.phase != Phase::Idle {
+            places.unswept = usize::MAX;
+            places.reads = places.leads && self.phase == Phase::Mark;
+        }
+        marks.rows.push(places);
+        marks.waits.push(false);
+        self.tables.push(table);
+        // `Marks::wait` never makes it longer than this.
+        marks
+            .waiting
+            .reserve(marks.waits.len() - marks.waiting.len());
+    }
+
+    /// The texts of a module, and how many bytes they take. They don't count for the limit, so it's higher until `unloaded`.
+    pub fn module_texts(&mut self, texts: &[String]) -> (Vec<u64>, usize) {
+        let before = self.budget.held;
+        let places = self.unlimited(|heap| {
+            let texts = texts.iter().map(|text| heap.text_from(text));
+            texts.collect::<Result<_, _>>()
+        });
+        let bytes = self.budget.held - before;
+        self.budget.limit = self.budget.limit.saturating_add(bytes);
+        self.budget.modules += bytes;
+        if self.phase == Phase::Idle {
+            self.budget.plan_next();
+        }
+        (places.expect("no memory for a module"), bytes)
+    }
+
+    pub fn unloaded(&mut self, bytes: usize) {
+        self.budget.limit -= bytes;
+        self.budget.modules -= bytes;
+    }
+
+    /// What `load` added besides texts is nowhere counted.
+    pub fn loaded(&mut self) {
         #[cfg(test)]
         {
-            heap.fixed = heap.bytes();
+            self.fixed = self.bytes() - self.budget.held;
         }
-        heap
+    }
+
+    /// Does something that has to work also when more than the limit is held after it. The next run cleans up then.
+    pub fn unlimited<T>(&mut self, what: impl FnOnce(&mut Self) -> T) -> T {
+        let limit = std::mem::replace(&mut self.budget.limit, usize::MAX);
+        let result = what(self);
+        self.budget.limit = limit;
+        result
+    }
+
+    pub fn is_over(&self) -> bool {
+        self.budget.held > self.budget.limit
+    }
+
+    // From outside. All of these last
+
+    pub fn text_from(&mut self, from: &str) -> Result<u64, Bug> {
+        if from.is_empty() {
+            return Ok(0);
+        }
+        let to = self.place_text(false)?;
+        let mut text = self.budget.block(false, from.len())?;
+        text.extend_from_slice(from.as_bytes());
+        self.texts[to] = text;
+        Ok(to as u64)
+    }
+
+    pub fn list_from(&mut self, ty: u16, items: &[u64]) -> Result<u64, Bug> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let to = self.place_list(false)?;
+        self.lists[to].items = self.budget.block(false, items.len())?;
+        self.set_type(to, ty);
+        for &item in items {
+            let item = self.put_in(true, self.lists[to].kind, item)?;
+            self.lists[to].items.push(item);
+        }
+        Ok(to as u64)
+    }
+
+    pub fn map_from(&mut self, ty: u16, items: &[(u64, u64)]) -> Result<u64, Bug> {
+        if items.is_empty() {
+            return Ok(0);
+        }
+        let empty = Map::new(&self.budget);
+        let to = place(
+            &mut self.budget,
+            &mut self.marks.maps,
+            &mut self.maps,
+            empty,
+        )?;
+        self.set_map_type(to, ty);
+        for &(key, value) in items {
+            self.set_key(to as u64, key, value, ty)?;
+        }
+        Ok(to as u64)
     }
 
     /// Whether this is a value of the type, so that instructions can rely on it.
     pub fn has(&self, value: u64, ty: u16) -> bool {
-        let ty = self.same[usize::from(ty)];
         let at = value as usize;
         let has = |places: &Places| places.has(value, matches!(self.phase, Phase::Sweep(_)));
         match self.types[usize::from(ty)] {
             Type::Int | Type::Num => true,
             Type::Bool => value <= 1,
-            // No scope can be open yet.
+            // `World::has` knows the scopes.
             Type::Scope(_) => value == 0,
             Type::Text => has(&self.marks.texts),
             Type::List(_) => value == 0 || has(&self.marks.lists) && self.lists[at].ty == ty,
             Type::Map(..) => value == 0 || has(&self.marks.maps) && self.maps[at].ty == ty,
-            Type::Record(record) => has(&self.marks.rows[usize::from(record)]),
+            Type::Record(record) => self.has_row(record.into(), value),
             Type::Opt(inner) => value == SOME_ZERO || self.has(value, inner),
         }
+    }
+
+    pub fn has_row(&self, record: usize, row: u64) -> bool {
+        self.marks.rows[record].has(row, matches!(self.phase, Phase::Sweep(_)))
     }
 
     /// Marks a list or map that gets a second place. `code` is `Kind::code` of its type.
@@ -969,7 +1086,7 @@ impl Heap {
         self.new_text(len, |_, text| text.extend_from_slice(&digits[..len]))
     }
 
-    fn str(&self, text: u64) -> &str {
+    pub fn str(&self, text: u64) -> &str {
         // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module are a `String`, and
         // every new one is made of others that are joined, or cut between two characters.
         unsafe { str::from_utf8_unchecked(&self.texts[text as usize]) }
@@ -1085,6 +1202,7 @@ impl Heap {
             }
             places.first + places.len - 1
         };
+        places.made_in(row, self.epoch);
         self.marks.wait(record as u16);
         for at in 0..self.tables[record].refs.len() {
             let (field, kind) = self.tables[record].refs[at];
@@ -1095,6 +1213,13 @@ impl Heap {
             }
         }
         Ok(row as u64)
+    }
+
+    /// Whether the running task made the record in this row since its last pause.
+    #[inline]
+    pub fn is_fresh(&self, column: usize, row: u64) -> bool {
+        let record = usize::from(self.record_of[column]);
+        self.marks.rows[record].is_from(row, self.epoch)
     }
 
     // Lists
@@ -1114,7 +1239,6 @@ impl Heap {
     }
 
     fn set_type(&mut self, list: usize, ty: u16) {
-        let ty = self.same[usize::from(ty)];
         self.lists[list].ty = ty;
         self.lists[list].kind = self.item_kinds(ty).1;
         self.lists[list].code = self.lists[list].kind.code();
@@ -1368,12 +1492,15 @@ impl Heap {
         let settled = self.settle();
         let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
         if let Some(ty) = ty {
-            let ty = self.same[usize::from(ty)];
-            let (key, value) = self.item_kinds(ty);
-            let new = &mut self.maps[to];
-            (new.ty, new.key_kind, new.kind) = (ty, key, value);
+            self.set_map_type(to, ty);
         }
         Ok(to as u64)
+    }
+
+    fn set_map_type(&mut self, map: usize, ty: u16) {
+        let (key, value) = self.item_kinds(ty);
+        let map = &mut self.maps[map];
+        (map.ty, map.key_kind, map.kind) = (ty, key, value);
     }
 
     /// Gives back the map to use from now on.
@@ -1495,7 +1622,7 @@ impl Heap {
             let clean = |word: &Word| word.found == 0 && word.read == 0;
             assert!(self.phase != Phase::Idle || places.words.iter().all(clean));
         }
-        held
+        held.saturating_sub(self.budget.modules)
     }
 
     #[cfg(test)]
@@ -1612,7 +1739,7 @@ impl Heap {
     ///
     /// # Safety
     /// As for `clean`.
-    unsafe fn empty_arena(
+    pub unsafe fn empty_arena(
         &mut self,
         mut roots: impl Iterator<Item = (Kind, *mut u64)>,
     ) -> Result<(), Bug> {

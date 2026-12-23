@@ -6,6 +6,8 @@ use crate::tree::Binary;
 /// Something that can be set, after what says where it is was worked out.
 enum Spot {
     Var(Vec<Slot>),
+    /// A state, and its scope.
+    State(Hidden, Option<Slot>),
     Field {
         record: Slot,
         fields: Vec<u16>,
@@ -55,9 +57,9 @@ impl<'t> Lower<'t> {
                     map,
                 }
             }
-            ExprKind::Decl(..) => {
-                self.cannot(to.span, "State can't run yet", "");
-                return None;
+            ExprKind::Decl(id, scope) => {
+                let (state, scope) = self.state_spot(*id, scope.as_deref())?;
+                Spot::State(state, scope)
             }
             _ => {
                 self.own_mistake(to.span, "this can't be set");
@@ -70,6 +72,7 @@ impl<'t> Lower<'t> {
     fn at_spot(&mut self, spot: &Spot, ty: &Type) -> Vec<Slot> {
         match spot {
             Spot::Var(slots) => slots.clone(),
+            Spot::State(state, scope) => self.state_in(state, *scope),
             Spot::Field { record, fields } => {
                 let types = self.slots(ty);
                 self.fields(*record, fields, &types)
@@ -93,6 +96,11 @@ impl<'t> Lower<'t> {
     fn change_at(&mut self, spot: &Spot, raw: u16, change: &mut dyn FnMut(&mut Self, Slot)) {
         match spot {
             Spot::Var(slots) => change(self, slots[0]),
+            Spot::State(state, scope) => {
+                let one = self.state_in(state, *scope)[0];
+                change(self, one);
+                self.write_state(state, *scope, vec![one]);
+            }
             Spot::Field { record, fields } => {
                 let one = self.fresh(What::Get(fields[0]), raw, vec![*record]);
                 change(self, one);
@@ -123,6 +131,7 @@ impl<'t> Lower<'t> {
     fn put(&mut self, spot: &Spot, ty: &Type, slots: Vec<Slot>) {
         match spot {
             Spot::Var(to) => self.copy_all(&slots, to),
+            Spot::State(state, scope) => self.write_state(state, *scope, slots),
             Spot::Field { record, fields } => {
                 for (slot, at) in slots.into_iter().zip(fields) {
                     self.step(What::Set(*at), None, vec![*record, slot]);
@@ -235,6 +244,7 @@ impl<'t> Lower<'t> {
     fn whole(&mut self, spot: &Spot, raw: u16) -> Slot {
         match spot {
             Spot::Var(slots) => slots[0],
+            Spot::State(state, scope) => self.state_in(state, *scope)[0],
             Spot::Field { record, fields } => self.fresh(What::Get(fields[0]), raw, vec![*record]),
             Spot::Item { of, at, .. } => {
                 let outer = self.raw(Raw::List(raw));
@@ -247,6 +257,7 @@ impl<'t> Lower<'t> {
     fn put_whole(&mut self, spot: &Spot, raw: u16, new: Slot) {
         match spot {
             Spot::Var(slots) => self.copy(new, slots[0]),
+            Spot::State(state, scope) => self.write_state(state, *scope, vec![new]),
             Spot::Field { record, fields } => {
                 self.step(What::Set(fields[0]), None, vec![*record, new]);
             }

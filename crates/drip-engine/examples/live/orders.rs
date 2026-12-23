@@ -1,7 +1,8 @@
 //! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, and a source with
 //! inputs. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
-use crate::toy::{App, Ins, Module, number, said_text};
+use crate::toy::{App, Ins, Module, number};
+use drip_code::border::Value;
 use drip_engine::live::Out;
 use std::io::{self, Write};
 
@@ -36,7 +37,7 @@ fn app(version: i64, shape: u64) -> Module {
             (3, keep),
             (10, fetch),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
@@ -117,7 +118,7 @@ fn splits(way: &str) -> Module {
             (5, first),
             (6, second),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
@@ -167,7 +168,7 @@ fn seats() -> Module {
             (2, vec![Exit(0, 1), Done(0)]),
             (10, vec![Call(1, 7, 0, false), Done(1)]),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
@@ -210,10 +211,12 @@ fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()
         }
         let said = app.said();
         for heard in &said {
-            if let Out::Start { call, input, .. } = *heard {
-                let key = input as i64 / 2;
+            if let Out::Start { call, inputs, .. } = heard {
+                let [Value::Int(key)] = inputs[..] else {
+                    panic!("the key of the source")
+                };
                 let before = calls.iter().filter(|c| c.1 / 100 == key).count() as i64;
-                calls.push((call, key * 100 + 1 + before));
+                calls.push((*call, key * 100 + 1 + before));
             }
         }
         line(out, step, &said, &app)?;
@@ -224,7 +227,7 @@ fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()
 }
 
 fn line(out: &mut impl Write, step: &str, said: &[Out], app: &App) -> io::Result<()> {
-    writeln!(out, "{step}: {} | {}", said_text(said), app.text(1))
+    writeln!(out, "{step}: {} | {}", app.said_text(said), app.text(1))
 }
 
 /// Calls `each` with every order of `left`, after what is in `steps`.

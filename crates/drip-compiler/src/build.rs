@@ -3,10 +3,10 @@
 use crate::emit;
 use crate::error::Error;
 use crate::inline::inline;
-use crate::ir::{Func, FuncId, Place, Site};
-use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, apply, lower};
+use crate::ir::{End, Func, FuncId, Place, Site, What};
+use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, Tables, apply, lower};
 use crate::typed::{App, Id};
-use drip_code::Checked;
+use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub struct Built<'t> {
@@ -52,6 +52,11 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         };
         funcs.insert(id, func);
     }
+    let all = first_values(&mut made, &mut funcs, all);
+    let may = may(&made, &funcs, true);
+    for (id, func) in &mut funcs {
+        (func.pauses, func.sets) = may[id];
+    }
     let mut inlined = inline(&mut funcs, &all, &made.types);
 
     let mut consts = emit::Consts::default();
@@ -60,13 +65,16 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         let mut left = good(&made, &ids);
         while let Some(id) = left.pop() {
             if let Some(func) = funcs.remove(&id) {
-                chosen.insert(id, emit::choose(func, &made.types, &mut consts));
-                left.extend(chosen[&id].calls());
+                chosen.insert(
+                    id,
+                    emit::choose(func, &made.types, &made.tables, &mut consts),
+                );
+                left.extend(chosen[&id].needs(&made.tables));
             }
         }
         let lent = emit::lent(&chosen, &made.types);
         // One that nobody can call any more isn't needed.
-        let called = called(&good(&made, &ids), &chosen);
+        let called = called(&good(&made, &ids), &chosen, &made.tables);
         let mut codes: Vec<(FuncId, emit::Code)> = vec![];
         let mut again = false;
         for id in called {
@@ -104,7 +112,7 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         sites.push(code.sites);
         owners.push(chosen[&id].owner());
     }
-    let module = emit::module(funcs, &numbers, &made.types, consts);
+    let module = emit::module(funcs, &numbers, &made.types, &made.tables, consts);
     let module = drip_code::check(module).map_err(|refused| {
         let place = places
             .get(refused.func)
@@ -148,15 +156,123 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
 }
 
 /// These functions and all that they still call, in order.
-fn called(ids: &[FuncId], chosen: &HashMap<FuncId, emit::Chosen>) -> BTreeSet<FuncId> {
+fn called(
+    ids: &[FuncId],
+    chosen: &HashMap<FuncId, emit::Chosen>,
+    tables: &Tables,
+) -> BTreeSet<FuncId> {
     let mut called = BTreeSet::new();
     let mut left = ids.to_vec();
     while let Some(id) = left.pop() {
         if called.insert(id) {
-            left.extend(chosen[&id].calls());
+            left.extend(chosen[&id].needs(tables));
         }
     }
     called
+}
+
+/// Whether each function may pause and may change something, also through others. Without `values`, a call of a function that is a
+/// value counts for nothing.
+fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<FuncId, (bool, bool)> {
+    let mut callers: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
+    let mut may: HashMap<FuncId, (bool, bool)> = HashMap::new();
+    for (&id, func) in funcs {
+        let own = may.entry(id).or_default();
+        let counts = values || !made.applies.contains_key(&id);
+        for block in &func.blocks {
+            own.1 |= matches!(block.end, End::Quit);
+            for step in &block.steps {
+                own.0 |= step.what.pauses();
+                own.1 |= step.what.sets();
+                let starts = match step.what {
+                    What::Call(to) => vec![to],
+                    What::Single(at) => made.tables.funcs(Op::Single, at),
+                    What::Together(at) => made.tables.funcs(Op::Together, at),
+                    _ => vec![],
+                };
+                for to in starts.into_iter().filter(|_| counts) {
+                    callers.entry(to).or_default().push(id);
+                }
+            }
+        }
+    }
+    let mut left: Vec<FuncId> = may.keys().copied().collect();
+    while let Some(id) = left.pop() {
+        let own = may[&id];
+        for &caller in callers.get(&id).into_iter().flatten() {
+            let old = may[&caller];
+            let new = (old.0 || own.0, old.1 || own.1);
+            if new != old {
+                may.insert(caller, new);
+                left.push(caller);
+            }
+        }
+    }
+    may
+}
+
+/// What gives a state its first values may neither pause nor change anything. It never does, but a call of a function that is a
+/// value looks like it may do all that any function of this type does. So here it gets copies that know only the harmless ones.
+fn first_values(
+    made: &mut Made,
+    funcs: &mut HashMap<FuncId, Func>,
+    mut all: Vec<FuncId>,
+) -> Vec<FuncId> {
+    let may_do = may(made, funcs, true);
+    let does =
+        |may: &HashMap<FuncId, (bool, bool)>, id| may.get(&id).is_some_and(|it| it.0 || it.1);
+    let firsts = made.tables.states.iter().map(|state| state.first);
+    if !firsts.clone().any(|id| does(&may_do, id)) {
+        return all;
+    }
+    let harmful = may(made, funcs, false);
+    let mut next = made.funcs.len();
+    let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
+    let mut left: Vec<FuncId> = firsts.collect();
+    while let Some(id) = left.pop() {
+        if copies.contains_key(&id) || !does(&may_do, id) {
+            continue;
+        }
+        let copy = match made.applies.get(&id) {
+            Some(&at) => {
+                let cases = &made.types.functions[at].cases;
+                let there: Vec<usize> = (0..cases.len())
+                    .filter(|&case| {
+                        funcs.contains_key(&cases[case].0) && !does(&harmful, cases[case].0)
+                    })
+                    .collect();
+                apply(&mut made.types, at, &there)
+            }
+            None => funcs[&id].clone(),
+        };
+        left.extend(called_by(&copy));
+        copies.insert(id, next);
+        funcs.insert(next, copy);
+        all.push(next);
+        next += 1;
+    }
+    for id in copies.values() {
+        let func = funcs.get_mut(id).expect("it was just made");
+        for step in func.blocks.iter_mut().flat_map(|block| &mut block.steps) {
+            if let What::Call(to) = &mut step.what
+                && let Some(&copy) = copies.get(to)
+            {
+                *to = copy;
+            }
+        }
+    }
+    for state in &mut made.tables.states {
+        state.first = copies.get(&state.first).copied().unwrap_or(state.first);
+    }
+    all
+}
+
+fn called_by(func: &Func) -> impl Iterator<Item = FuncId> {
+    let steps = func.blocks.iter().flat_map(|block| &block.steps);
+    steps.filter_map(|step| match step.what {
+        What::Call(to) => Some(to),
+        _ => None,
+    })
 }
 
 /// The ones that use nothing with an error.

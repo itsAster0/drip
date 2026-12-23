@@ -1,138 +1,29 @@
 //! Scopes, tasks, versions of the code and undo, by the rules of docs/live.md. The model in `model/Drip/Live.lean` does the
 //! same, and `model/compare-live` compares the two.
 //!
-//! It decides and keeps count. It never looks at a value: that is a slot, and what it points to belongs to [`Outside`],
-//! which also runs the instructions, holds the state, and talks to the phone. Each call here goes on until every task
-//! waits for something.
+//! It decides and keeps count. It never looks at a value: the [`Interpreter`] owns them all and runs the instructions, as
+//! docs/events.md says. Each call here goes on until every task waits for something.
 
 mod notes;
+mod scopes;
 
+use drip_code::Checked;
+pub use drip_code::border::APP;
+use drip_code::border::{Cell, Code, Engine, Interpreter, Rest, Start, State, Value};
 use notes::{Last, Notes};
+use scopes::{Scope, Scopes, Stage, Stay};
 
-/// The scope of the whole app. It never closes.
-pub const APP: u64 = 1;
-
-/// A place that `else undo` and bugs can take back.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Cell {
-    State {
-        scope: u64,
-        name: u32,
-    },
-    /// Each field of each record type has a column of its own.
-    Field {
-        column: u32,
-        row: u32,
-    },
-}
-
-/// Names are numbers that stay the same in each version. A source is fetched by the function with its name.
-#[derive(Clone, Debug, Default)]
-pub struct Code {
-    pub states: Vec<State>,
-    pub funcs: Vec<Func>,
-}
-
-/// One `state` or `source` in a kind of scope.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct State {
-    pub kind: u32,
-    pub name: u32,
-    /// Equal for equal types, also those of other versions.
-    pub shape: u64,
-}
-
-/// A function that can be a task.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub struct Func {
-    pub name: u32,
-    /// The shape of its input. Several inputs count as one.
-    pub input: u64,
-}
-
-impl Code {
-    fn sorted(mut self) -> Self {
-        self.states.sort_unstable();
-        self.funcs.sort_unstable();
-        self
-    }
-
-    fn state(&self, kind: u32, name: u32) -> Option<State> {
-        let at = self
-            .states
-            .binary_search_by_key(&(kind, name), |s| (s.kind, s.name));
-        at.ok().map(|at| self.states[at])
-    }
-
-    fn func(&self, name: u32) -> Option<Func> {
-        let at = self.funcs.binary_search_by_key(&name, |f| f.name);
-        at.ok().map(|at| self.funcs[at])
-    }
-
-    /// No state has one type here and another there.
-    fn fits(&self, new: &Code) -> bool {
-        self.states.iter().all(|old| {
-            new.state(old.kind, old.name)
-                .is_none_or(|new| new.shape == old.shape)
-        })
-    }
-}
-
-/// What the engine can't do itself.
+/// What the engine tells the app.
 pub trait Outside {
-    /// Runs a task until it waits or ends. The first time it gets [`With::Start`], and later what it waited for. While a
-    /// task waits, its registers stay here, under its number, until [`Out::Ended`].
-    fn run(&mut self, task: &mut Running, with: With) -> Rest;
-    /// A part of this task is over, and this is its answer. The task doesn't go on yet, so the value has to outlive the part:
-    /// put it where the task will look for the answer with this place. The first part has place 0.
-    fn part(&mut self, task: u64, place: u32, value: u64);
-    /// Puts an old value back, or the answer of a source into its state.
-    fn set(&mut self, cell: Cell, value: u64);
-    /// Whether two inputs of this function are equal.
-    fn same(&self, func: u32, a: u64, b: u64) -> bool;
-    /// This state is gone. If it's there again later, it starts from nothing.
-    fn forget(&mut self, scope: u64, name: u32);
-    /// No task needs this version any more.
-    fn unload(&mut self, version: u64);
-    /// Something happened, in order. A call has to start before this returns, or its input has to be copied.
+    /// Something happened, in order.
     fn say(&mut self, out: Out);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum With {
-    Start(u64),
-    Answer(u64),
-    /// All parts are over, and [`Outside::part`] got their answers.
-    Parts,
-    /// What it waited for has failed. If that was a part, the others are gone.
-    Failed,
-}
-
-/// Why [`Outside::run`] came back.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Rest {
-    /// Asks the phone or a plugin.
-    Call {
-        effect: u32,
-        input: u64,
-    },
-    /// Calls this `single fn`, which belongs to that scope.
-    Single {
-        scope: u64,
-        func: u32,
-        input: u64,
-    },
-    /// Waits for the parts that it named with [`Running::part`].
-    Together,
-    End(End),
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum End {
-    /// Whoever waits for this task gets the value after the task is gone, so it has to outlive it.
-    Done(u64),
-    Failed,
-    /// `else undo`: everything since the start goes back, and it counts as a failure. In a part, the whole event is undone.
+    /// With results, which can say that it failed.
+    Done,
+    /// `else undo`: everything since the start of the event went back. In a part, the whole event is undone.
     Undone,
     /// Everything since the last pause goes back. Whoever waits for it has the bug too.
     Bug,
@@ -140,7 +31,7 @@ pub enum End {
     Stopped,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Out {
     Began {
         task: u64,
@@ -149,7 +40,7 @@ pub enum Out {
     Start {
         call: u64,
         effect: u32,
-        input: u64,
+        inputs: Vec<Value>,
     },
     Cancel {
         call: u64,
@@ -177,24 +68,10 @@ pub enum Out {
     Joined {
         task: u64,
     },
-    /// The scope is closed, or the newest version has no such function.
+    /// The scope is closed, the newest version has no such function, or the inputs don't fit.
     Refused,
-}
-
-/// What cleanup has to keep. It may put other rows into them.
-pub enum Root<'a> {
-    Input {
-        version: u64,
-        func: u32,
-        value: &'a mut u64,
-    },
-    /// What this task will go on with.
-    Answer { task: u64, value: &'a mut u64 },
-    /// The row in `cell` counts as well.
-    Old {
-        cell: &'a mut Cell,
-        value: &'a mut u64,
-    },
+    /// The first value of a state has a bug. In the app or after a new version, the state is zero. Any other scope didn't open.
+    BadFirst,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -203,38 +80,33 @@ enum Job {
     /// An `on`, which never runs twice at the same time.
     On,
     Source,
-    Single {
-        input: u64,
-    },
+    Single,
     /// One of those in a `together`.
-    Part {
-        place: u32,
-    },
-}
-
-/// A call of a `single fn`.
-#[derive(Clone, Copy)]
-struct Ask {
-    scope: u64,
-    func: u32,
-    input: u64,
+    Part,
 }
 
 #[derive(Clone, Copy)]
 enum Wait {
     /// Can go on.
-    Go(With),
+    Go,
     /// Can go on, with a bug.
     Bug,
     /// Can go on, but only to be undone, because a part was.
     Undone,
     Call(u64),
-    /// For the answer of that task.
+    /// For the results of that task.
     Run(u64),
-    /// Until that task is over. Then it asks.
-    Turn(u64, Ask),
+    /// Until that task is over. Then it asks for this `single fn` in that scope.
+    Turn {
+        run: u64,
+        scope: u64,
+        start: u32,
+    },
     /// It's over now.
-    Ask(Ask),
+    Ask {
+        scope: u64,
+        start: u32,
+    },
     /// For all of its parts.
     Parts,
 }
@@ -244,16 +116,22 @@ struct Task {
     version: u64,
     /// The one it began in.
     scope: u64,
-    func: u32,
+    start: u32,
     /// Counts its pauses.
     part: u32,
     job: Job,
+    /// It began because of an `after`, so what it changes starts none.
+    quiet: bool,
     wait: Wait,
     notes: Last,
-    /// Scopes whose functions it's in right now, called from outside of them. The last one is the innermost.
+    /// The scopes that its functions are inside of, as of its last pause.
     inside: Vec<u64>,
     /// For a part: the task that waits for it, then those around that one.
     outers: Vec<u64>,
+    /// While it waits for parts: their tasks, and nothing for one that was stopped.
+    parts: Vec<Option<u64>>,
+    /// Those of them that are done. Their results are still needed.
+    done: Vec<u64>,
 }
 
 impl Task {
@@ -262,111 +140,163 @@ impl Task {
         *self.outers.last().unwrap_or(&self.number)
     }
 
-    fn is_run(&self, scope: u64, func: u32) -> bool {
-        matches!(self.job, Job::Single { .. }) && self.scope == scope && self.func == func
-    }
-
-    fn fetches(&self, scope: u64, source: u32) -> bool {
-        self.job == Job::Source && self.scope == scope && self.func == source
+    fn is(&self, job: Job, scope: u64, start: u32) -> bool {
+        self.job == job && self.scope == scope && self.start == start
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    Open,
-    /// A view that isn't shown any more. Nothing new begins there, but what waits goes on.
-    Left,
-    /// Closed, and `Out::Closed` comes next.
-    Closing,
-    /// Goes when the running task waits or ends.
-    Closed,
-}
-
-/// Who keeps a scope.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Stay {
-    /// It's open until somebody closes it.
-    Always,
-    /// It holds a source for one set of inputs, and a screen shows it.
-    Shown,
-    /// No screen shows it. The number grows with time.
-    Left(u64),
-}
-
-#[derive(Clone, Copy)]
-struct Scope {
-    number: u64,
-    /// 0 for the app.
-    parent: u64,
-    kind: u32,
-    key: u64,
-    stage: Stage,
-    stay: Stay,
+/// An event that waits for an `on`.
+struct Event {
+    scope: u64,
+    start: u32,
+    inputs: Vec<Value>,
 }
 
 struct Version {
     number: u64,
-    code: Code,
+    /// By kind and name
+    states: Vec<State>,
+    /// By name
+    starts: Vec<Start>,
+    /// Those with `after`, in the order of the module
+    after: Vec<Start>,
+    kinds: Vec<u32>,
 }
 
-pub struct Live {
+impl Version {
+    fn new(number: u64, mut code: Code) -> Self {
+        let after = code.starts.iter().copied().filter(|s| s.after).collect();
+        code.states.sort_unstable_by_key(|s| (s.kind, s.name));
+        code.starts.sort_unstable_by_key(|s| s.name);
+        Version {
+            number,
+            states: code.states,
+            starts: code.starts,
+            after,
+            kinds: code.kinds.iter().map(|k| k.kind).collect(),
+        }
+    }
+
+    fn state(&self, kind: u32, name: u32) -> Option<&State> {
+        let at = self
+            .states
+            .binary_search_by_key(&(kind, name), |s| (s.kind, s.name));
+        at.ok().map(|at| &self.states[at])
+    }
+
+    fn start(&self, name: u32) -> Option<&Start> {
+        let at = self.starts.binary_search_by_key(&name, |s| s.name);
+        at.ok().map(|at| &self.starts[at])
+    }
+
+    /// The same state, with the same type.
+    fn has(&self, state: &State) -> bool {
+        self.state(state.kind, state.name)
+            .is_some_and(|s| s.first == state.first)
+    }
+
+    /// No state has one type here and another there.
+    fn fits(&self, new: &Version) -> bool {
+        let fits = |old: &State| new.state(old.kind, old.name).is_none() || new.has(old);
+        self.states.iter().all(fits)
+    }
+}
+
+/// What the interpreter may ask while it works.
+struct Here<'a> {
+    scopes: &'a Scopes,
+    notes: &'a mut Notes,
+    /// The one that runs. First values and cleanup belong to none, and change nothing.
+    task: Option<&'a mut Task>,
+}
+
+impl Engine for Here<'_> {
+    fn changes(&mut self, cell: Cell, old: u64) {
+        if let Some(task) = &mut self.task {
+            (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
+        }
+    }
+
+    fn current(&self, parent: u64, kind: u32) -> Option<u64> {
+        self.scopes.current(parent, kind).map(|s| s.number)
+    }
+
+    fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
+        self.notes.each(each);
+    }
+}
+
+pub struct Live<I> {
+    /// Knows names and values. Running something in it is for `Live` alone.
+    pub vm: I,
     /// Scopes, tasks, calls and versions all take their number from here, so none is used twice.
     next: u64,
     /// Newest first, at most two.
     versions: Vec<Version>,
-    /// By number, so what is inside a scope comes after it.
-    scopes: Vec<Scope>,
+    scopes: Scopes,
     /// Those that wait, in the order in which they began to.
     tasks: Vec<Task>,
     /// Events that wait for an `on` that still runs, oldest first.
-    queue: Vec<Ask>,
+    queue: Vec<Event>,
+    /// The scope and name of each start with `after` that has to run.
+    after: Vec<(u64, u32)>,
+    /// Something changed since `after` was filled.
+    changed: bool,
     notes: Notes,
 }
 
-/// What happens from outside. None of these can be called while a task runs.
-impl Live {
-    pub fn new(code: Code) -> Self {
-        Live {
+/// What happens from outside.
+impl<I: Interpreter> Live<I> {
+    /// The app starts. Its first version is 0.
+    pub fn new(vm: I, module: Checked, out: &mut impl Outside) -> Self {
+        let mut live = Live {
+            vm,
             next: APP + 1,
-            versions: vec![Version {
-                number: 0,
-                code: code.sorted(),
-            }],
-            scopes: vec![Scope {
-                number: APP,
-                parent: 0,
-                kind: 0,
-                key: 0,
-                stage: Stage::Open,
-                stay: Stay::Always,
-            }],
+            versions: Vec::new(),
+            scopes: Scopes::new(),
             tasks: Vec::new(),
             queue: Vec::new(),
+            after: Vec::new(),
+            changed: false,
             notes: Notes::new(),
+        };
+        let code = live.vm.load(0, module);
+        live.versions.push(Version::new(0, code));
+        if !live.open_states(APP, 0, 0, 0) {
+            out.say(Out::BadFirst);
         }
+        live
     }
 
     /// Something happened in this scope, such as a tap.
-    pub fn event(&mut self, out: &mut impl Outside, scope: u64, func: u32, input: u64) {
-        self.start(out, Job::Event, Ask { scope, func, input });
+    pub fn event(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
+        self.start(out, Job::Event, false, scope, start, inputs);
         self.settle(out);
     }
 
     /// Something happened that an `on` handles. If that one still runs, this waits.
-    pub fn on(&mut self, out: &mut impl Outside, scope: u64, func: u32, input: u64) {
-        self.queue.push(Ask { scope, func, input });
+    pub fn on(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
+        self.queue.push(Event {
+            scope,
+            start,
+            inputs,
+        });
         self.settle(out);
     }
 
-    /// From the phone or a plugin. `None` is a failure.
-    pub fn answer(&mut self, out: &mut impl Outside, call: u64, answer: Option<u64>) {
+    /// The results of an effect, from the phone or a plugin.
+    pub fn answer(&mut self, out: &mut impl Outside, call: u64, results: Vec<Value>) {
         let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
         let Some(at) = self.tasks.iter().position(waits) else {
             out.say(Out::Dropped { call });
             return;
         };
         let task = self.tasks.remove(at);
-        self.go(out, task, answer.map_or(With::Failed, With::Answer));
+        if self.vm.answer(task.number, results) {
+            self.go(out, task);
+        } else {
+            self.end(out, task, End::Bug);
+        }
         self.settle(out);
     }
 
@@ -381,18 +311,18 @@ impl Live {
         key: u64,
         shown: bool,
     ) -> Option<u64> {
-        if !self.is_open(parent) {
+        if !self.scopes.is_open(parent) {
             out.say(Out::Refused);
             return None;
         }
         let (number, new) = match self.find(parent, kind, key) {
             Some(number) => (number, false),
-            None => (self.add_scope(out, parent, kind, key), true),
+            None => (self.add_scope(out, parent, kind, key)?, true),
         };
         if shown {
-            self.keep(number, Stay::Shown);
+            self.scopes.keep(number, Stay::Shown);
         } else if new {
-            self.keep(number, Stay::Left(number));
+            self.scopes.keep(number, Stay::Left(number));
         }
         Some(number)
     }
@@ -400,7 +330,7 @@ impl Live {
     /// Closes the places for inputs that no screen shows and no task needs, apart from the `kept` that were left last.
     pub fn forget(&mut self, out: &mut impl Outside, kept: usize) {
         let mut idle = Vec::new();
-        for (at, s) in self.scopes.iter().enumerate() {
+        for (at, s) in self.scopes.0.iter().enumerate() {
             if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
                 && !self.tasks.iter().any(|t| self.sees(t, s.number))
             {
@@ -410,7 +340,7 @@ impl Live {
         idle.sort_unstable();
         idle.truncate(idle.len().saturating_sub(kept));
         for &(_, at) in &idle {
-            self.scopes[at].stage = Stage::Closing;
+            self.scopes.0[at].stage = Stage::Closing;
         }
         if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
             self.close_marked(out, first);
@@ -418,102 +348,102 @@ impl Live {
         self.settle(out);
     }
 
-    /// A source is shown, or `refresh()`. One with inputs starts with the key of its scope, any other with 0.
+    /// A source is shown, or `refresh()`. One with inputs finds them in the key of its scope.
     pub fn refresh(&mut self, out: &mut impl Outside, scope: u64, source: u32) {
-        if let Some(t) = self.tasks.iter().find(|t| t.fetches(scope, source)) {
+        let mut tasks = self.tasks.iter();
+        if let Some(t) = tasks.find(|t| t.is(Job::Source, scope, source)) {
             if t.version == self.versions[0].number {
                 out.say(Out::Joined { task: t.number });
                 return;
             }
-            self.stop(out, |_, t| t.fetches(scope, source));
+            self.stop(out, |_, t| t.is(Job::Source, scope, source));
         }
-        let inputs = self.scope(scope).filter(|s| s.stay != Stay::Always);
-        let ask = Ask {
-            scope,
-            func: source,
-            input: inputs.map_or(0, |s| s.key),
-        };
-        self.start(out, Job::Source, ask);
+        self.start(out, Job::Source, false, scope, source, Vec::new());
         self.settle(out);
     }
 
     /// No screen shows the source any more. What it holds stays. For one with inputs that's until [`forget`](Self::forget).
     pub fn leave(&mut self, out: &mut impl Outside, scope: u64, source: u32) {
-        self.stop(out, |_, t| t.fetches(scope, source));
-        if self.scope(scope).is_some_and(|s| s.stay == Stay::Shown) {
+        self.stop(out, |_, t| t.is(Job::Source, scope, source));
+        if (self.scopes.get(scope)).is_some_and(|s| s.stay == Stay::Shown) {
             let since = self.number();
-            self.keep(scope, Stay::Left(since));
+            self.scopes.keep(scope, Stay::Left(since));
         }
         self.settle(out);
     }
 
     /// A new version. `now` is for developing: it stops the tasks that are in the way. Without it, such a version waits
     /// for the next start.
-    pub fn load(&mut self, out: &mut impl Outside, code: Code, now: bool) {
-        let code = code.sorted();
-        let fits = self.versions.iter().all(|v| v.code.fits(&code));
+    pub fn load(&mut self, out: &mut impl Outside, module: Checked, now: bool) {
+        // The number is only taken when the version stays.
+        let number = self.next;
+        let new = Version::new(number, self.vm.load(number, module));
+        let fits = self.versions.iter().all(|v| v.fits(&new));
         let full = self.versions.len() == 2 && self.versions.iter().all(|v| self.needs(v.number));
         if !(now || fits && !full) {
+            self.vm.unload(number);
             out.say(Out::Later);
             return;
         }
+        self.next += 1;
         let oldest = self.versions[self.versions.len() - 1].number;
         self.stop(out, |_, t| !fits || full && t.version == oldest);
         // They run in the new code. If the type of their input changed, they are dropped.
-        let old = &self.versions[0].code;
-        self.queue.retain(|ask| {
-            code.func(ask.func).is_some() && code.func(ask.func) == old.func(ask.func)
-        });
-        let number = self.number();
-        self.versions.insert(0, Version { number, code });
+        let old = &self.versions[0];
+        let same = |start: u32| new.start(start).is_some() && new.start(start) == old.start(start);
+        self.queue.retain(|event| same(event.start));
+        self.after.retain(|&(_, start)| same(start));
+        self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
+        self.tidy(out);
+        if self.vm.fill(&mut here(&self.scopes, &mut self.notes)) > 0 {
+            out.say(Out::BadFirst);
+        }
         self.settle(out);
     }
 
     /// A screen or view appears. It's a scope too, but several of a kind can be there.
     pub fn show(&mut self, out: &mut impl Outside, parent: u64, kind: u32) -> Option<u64> {
-        self.is_open(parent)
-            .then(|| self.add_scope(out, parent, kind, 0))
+        if !self.scopes.is_open(parent) {
+            return None;
+        }
+        self.add_scope(out, parent, kind, 0)
     }
 
     /// A screen or view is gone. Its `on`s and sources stop. Other events there go on, and its state stays until the last
     /// one that sees it ends.
     pub fn hide(&mut self, out: &mut impl Outside, scope: u64) {
-        for at in 0..self.scopes.len() {
-            let Scope { number, stage, .. } = self.scopes[at];
-            if stage == Stage::Open && self.is_in(number, scope) {
-                self.scopes[at].stage = Stage::Left;
+        for at in 0..self.scopes.0.len() {
+            let Scope { number, stage, .. } = self.scopes.0[at];
+            if stage == Stage::Open && self.scopes.is_in(number, scope) {
+                self.scopes.0[at].stage = Stage::Left;
                 out.say(Out::Closed { scope: number });
             }
         }
         self.stop(out, |live, t| {
-            matches!(t.job, Job::On | Job::Source) && live.is_in(t.scope, scope)
+            matches!(t.job, Job::On | Job::Source) && live.scopes.is_in(t.scope, scope)
         });
         self.drop_queued();
         self.settle(out);
     }
 
-    /// Everything here that points to memory. The state and the registers of tasks are outside. While a task runs, use
-    /// [`Running::roots`].
-    pub fn roots(&mut self, mut each: impl FnMut(Root)) {
-        for t in &mut self.tasks {
-            t.roots(&mut each);
-        }
-        let version = self.versions[0].number;
-        for Ask { func, input, .. } in &mut self.queue {
-            each(Root::Input {
-                version,
-                func: *func,
-                value: input,
-            });
-        }
-        self.notes
-            .each(|cell, value| each(Root::Old { cell, value }));
+    /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
+    pub fn clean(&mut self, work: usize) -> bool {
+        self.vm.clean(work, &here(&self.scopes, &mut self.notes))
+    }
+}
+
+/// For what runs in no task.
+fn here<'a>(scopes: &'a Scopes, notes: &'a mut Notes) -> Here<'a> {
+    Here {
+        scopes,
+        notes,
+        task: None,
     }
 }
 
 /// What is there.
-impl Live {
+impl<I: Interpreter> Live<I> {
     /// Newest first.
     pub fn versions(&self) -> impl Iterator<Item = u64> {
         self.versions.iter().map(|v| v.number)
@@ -526,58 +456,29 @@ impl Live {
 
     /// The number and kind of each open scope, in the order in which they opened.
     pub fn scopes(&self) -> impl Iterator<Item = (u64, u32)> {
-        let open = self.scopes.iter().filter(|s| s.stage == Stage::Open);
-        open.map(|s| (s.number, s.kind))
+        self.scopes.open().map(|s| (s.number, s.kind))
     }
 
     /// Kind and key of a scope and of those around it, for the names of `saved` values. So the same semester in two
     /// accounts has values of its own in each.
     pub fn path(&self, scope: u64) -> impl Iterator<Item = (u32, u64)> {
-        self.around(scope).map(|s| (s.kind, s.key))
+        self.scopes.around(scope).map(|s| (s.kind, s.key))
     }
 
-    /// The place for these inputs of a source, if it's kept. An event that reads `seats(bus).value` looks here, and finds the empty
-    /// value when there is none.
+    /// The place for these inputs of a source, if it's kept.
     pub fn find(&self, parent: u64, kind: u32, key: u64) -> Option<u64> {
-        let fits =
-            |s: &&Scope| s.stage == Stage::Open && (s.parent, s.kind, s.key) == (parent, kind, key);
-        self.scopes.iter().find(fits).map(|s| s.number)
-    }
-
-    fn scope(&self, number: u64) -> Option<&Scope> {
-        let at = self.scopes.binary_search_by_key(&number, |s| s.number);
-        at.ok().map(|at| &self.scopes[at])
-    }
-
-    /// A scope and those around it.
-    fn around(&self, scope: u64) -> impl Iterator<Item = &Scope> {
-        std::iter::successors(self.scope(scope), |s| self.scope(s.parent))
-    }
-
-    fn is_in(&self, scope: u64, outer: u64) -> bool {
-        self.around(scope).any(|s| s.number == outer)
-    }
-
-    fn is_open(&self, scope: u64) -> bool {
-        self.scope(scope).is_some_and(|s| s.stage == Stage::Open)
-    }
-
-    /// Tasks can still wait there.
-    fn is_live(&self, scope: u64) -> bool {
-        self.scope(scope)
-            .is_some_and(|s| matches!(s.stage, Stage::Open | Stage::Left))
+        let fits = |s: &&Scope| (s.parent, s.kind, s.key) == (parent, kind, key);
+        self.scopes.open().find(fits).map(|s| s.number)
     }
 
     fn can_wait(&self, task: &Task) -> bool {
         let there = |&outer: &u64| self.tasks.iter().any(|t| t.number == outer);
-        self.is_live(task.scope)
-            && task.inside.iter().all(|&s| self.is_live(s))
-            && task.outers.iter().all(there)
+        task.inside.iter().all(|&s| self.scopes.is_live(s)) && task.outers.iter().all(there)
     }
 
     /// The task is in this scope, or in one inside it.
     fn sees(&self, t: &Task, scope: u64) -> bool {
-        self.is_in(t.scope, scope) || t.inside.iter().any(|&s| self.is_in(s, scope))
+        t.inside.iter().any(|&s| self.scopes.is_in(s, scope))
     }
 
     /// Some task of this version waits.
@@ -587,90 +488,154 @@ impl Live {
 }
 
 /// Tasks.
-impl Live {
+impl<I: Interpreter> Live<I> {
     fn number(&mut self) -> u64 {
         self.next += 1;
         self.next - 1
     }
 
     /// A new task in the newest version.
-    fn start(&mut self, out: &mut impl Outside, job: Job, ask: Ask) {
-        let Version { number, code } = &self.versions[0];
-        let version = *number;
-        if !self.is_open(ask.scope) || code.func(ask.func).is_none() {
+    fn start(
+        &mut self,
+        out: &mut impl Outside,
+        job: Job,
+        quiet: bool,
+        scope: u64,
+        start: u32,
+        inputs: Vec<Value>,
+    ) {
+        let (task, version) = (self.next, self.versions[0].number);
+        if !self.scopes.is_open(scope)
+            || self.versions[0].start(start).is_none()
+            || !self.vm.begin(task, version, start, scope, inputs)
+        {
             out.say(Out::Refused);
             return;
         }
-        let task = self.task(job, version, ask);
+        let mut task = self.task(job, version, scope, start);
+        task.quiet = quiet;
         out.say(Out::Began {
             task: task.number,
             version,
         });
-        self.go(out, task, With::Start(ask.input));
+        self.go(out, task);
     }
 
-    fn task(&mut self, job: Job, version: u64, ask: Ask) -> Task {
+    fn task(&mut self, job: Job, version: u64, scope: u64, start: u32) -> Task {
         Task {
             number: self.number(),
             version,
-            scope: ask.scope,
-            func: ask.func,
+            scope,
+            start,
             part: 0,
             job,
-            wait: Wait::Go(With::Start(ask.input)),
+            quiet: false,
+            wait: Wait::Go,
             notes: Last::NONE,
             inside: Vec::new(),
             outers: Vec::new(),
+            parts: Vec::new(),
+            done: Vec::new(),
         }
     }
 
     /// Runs a task until it waits or ends.
-    fn go(&mut self, out: &mut impl Outside, task: Task, with: With) {
-        let mut running = Running {
-            live: self,
-            task,
-            parts: Vec::new(),
-        };
-        let rest = out.run(&mut running, with);
-        let Running { task, parts, .. } = running;
+    fn go(&mut self, out: &mut impl Outside, mut task: Task) {
+        let quiet = task.quiet;
+        let (rest, undone) = self.run(out, &mut task);
+        // A bug takes back what this run changed.
+        if rest != Rest::Bug && self.notes.has(task.notes, task.part) {
+            self.changed = true;
+        }
         match rest {
-            Rest::Call { effect, input } => {
-                let call = self.number();
+            Rest::Ask { effect } => {
+                let (number, call) = (task.number, self.number());
                 if self.pause(out, task, Wait::Call(call)) {
+                    let inputs = self.vm.asked(number);
                     out.say(Out::Start {
                         call,
                         effect,
-                        input,
+                        inputs,
                     });
                 }
             }
-            Rest::Single { scope, func, input } => self.ask(out, task, Ask { scope, func, input }),
-            Rest::Together => self.together(out, task, &parts),
-            Rest::End(End::Stopped) => self.end_event(out, task),
-            Rest::End(end) => self.end(out, task, end),
+            Rest::Single { start, scope } => self.single(out, task, scope, start),
+            Rest::Together { parts } => self.together(out, task, parts),
+            Rest::Done => self.end(out, task, End::Done),
+            Rest::Bug => self.end(out, task, End::Bug),
+            _ if undone => self.end(out, task, End::Undone),
+            _ => self.end_event(out, task),
+        }
+        if quiet {
+            self.changed = false;
         }
     }
 
-    /// Starts all parts of a task, which waits for them.
-    fn together(&mut self, out: &mut impl Outside, task: Task, parts: &[(u32, u64)]) {
-        if parts.is_empty() {
-            return self.end(out, task, End::Bug);
+    /// Goes on through all that is no pause. Also says whether it ended right after an `Undo`.
+    fn run(&mut self, out: &mut impl Outside, task: &mut Task) -> (Rest, bool) {
+        let number = task.number;
+        let mut undo = false;
+        loop {
+            let mut here = Here {
+                scopes: &self.scopes,
+                notes: &mut self.notes,
+                task: Some(task),
+            };
+            let rest = self.vm.run(number, &mut here);
+            let undone = undo && rest == Rest::Stopped && task.notes.is_none();
+            undo = rest == Rest::Undo;
+            match rest {
+                Rest::Open { parent, kind, key } => {
+                    if let Err(end) = self.open(out, number, parent, kind, key) {
+                        return (end, false);
+                    }
+                }
+                Rest::Close { scope } => self.close(out, scope),
+                Rest::Undo => self.undo(task),
+                rest => return (rest, undone),
+            }
         }
+    }
+
+    /// Takes back all that the event of the running task changed.
+    fn undo(&mut self, task: &mut Task) {
+        self.back(task, 0);
+        if task.outers.is_empty() {
+            return;
+        }
+        let event = task.event();
+        let mut tasks = std::mem::take(&mut self.tasks);
+        for t in tasks.iter_mut().filter(|t| t.event() == event) {
+            self.back(t, 0);
+        }
+        self.tasks = tasks;
+    }
+
+    fn back(&mut self, task: &mut Task, from: u32) {
+        let (vm, changed) = (&mut self.vm, &mut self.changed);
+        // Others may have seen what it changed before its last pause.
+        let took = |part| *changed |= part < task.part && !task.quiet;
+        self.notes
+            .back(&mut task.notes, from, took, |cell, old| vm.set(cell, old));
+    }
+
+    /// Starts all parts of a task, which waits for them.
+    fn together(&mut self, out: &mut impl Outside, mut task: Task, parts: u32) {
+        task.inside = self.vm.inside(task.number);
         if !self.can_wait(&task) {
             return self.end_event(out, task);
         }
         let first = self.next;
         let version = task.version;
-        for (place, &(func, input)) in (0..).zip(parts) {
-            let ask = Ask {
-                scope: task.scope,
-                func,
-                input,
-            };
-            let mut part = self.task(Job::Part { place }, version, ask);
-            part.inside.clone_from(&task.inside);
+        for place in 0..parts {
+            // A part has no name, because nobody else can start it.
+            let mut part = self.task(Job::Part, version, task.scope, 0);
+            self.vm.begin_part(part.number, task.number, place);
+            part.quiet = task.quiet;
+            part.inside = self.vm.inside(part.number);
             part.outers.push(task.number);
             part.outers.extend(&task.outers);
+            task.parts.push(Some(part.number));
             self.tasks.push(part);
         }
         self.pause(out, task, Wait::Parts);
@@ -683,41 +648,55 @@ impl Live {
     fn settle(&mut self, out: &mut impl Outside) {
         loop {
             self.tidy(out);
+            if std::mem::take(&mut self.changed) {
+                self.plan_after();
+            }
+            let busy =
+                |scope: u64, start: u32| self.tasks.iter().any(|t| t.is(Job::On, scope, start));
             let ready = |t: &Task| {
                 matches!(
                     t.wait,
-                    Wait::Go(_) | Wait::Bug | Wait::Undone | Wait::Ask(_)
+                    Wait::Go | Wait::Bug | Wait::Undone | Wait::Ask { .. }
                 )
             };
-            let busy = |ask: &Ask| {
-                let same =
-                    |t: &Task| t.job == Job::On && t.scope == ask.scope && t.func == ask.func;
-                self.tasks.iter().any(same)
-            };
-            if let Some(at) = self.tasks.iter().position(ready) {
+            if let Some(at) = self.after.iter().position(|a| !busy(a.0, a.1)) {
+                let (scope, start) = self.after.remove(at);
+                self.start(out, Job::On, true, scope, start, Vec::new());
+            } else if let Some(at) = self.tasks.iter().position(ready) {
                 let task = self.tasks.remove(at);
                 match task.wait {
-                    Wait::Go(with) => self.go(out, task, with),
-                    Wait::Ask(ask) => self.ask(out, task, ask),
+                    Wait::Go => self.go(out, task),
+                    Wait::Ask { scope, start } => self.single(out, task, scope, start),
                     Wait::Undone => self.end(out, task, End::Undone),
                     _ => self.end(out, task, End::Bug),
                 }
-            } else if let Some(at) = self.queue.iter().position(|ask| !busy(ask)) {
-                let ask = self.queue.remove(at);
-                self.start(out, Job::On, ask);
+            } else if let Some(at) = self.queue.iter().position(|e| !busy(e.scope, e.start)) {
+                let event = self.queue.remove(at);
+                self.start(out, Job::On, false, event.scope, event.start, event.inputs);
             } else {
                 return;
             }
         }
     }
 
-    /// Calls a `single fn`. Only a run of the same version with the same input can be joined.
-    fn ask(&mut self, out: &mut impl Outside, task: Task, ask: Ask) {
+    /// All starts with `after` have to run, in each open scope of their kind. One that waits for its turn runs once.
+    fn plan_after(&mut self) {
+        for scope in self.scopes.open() {
+            for start in &self.versions[0].after {
+                let one = (scope.number, start.name);
+                if start.kind == scope.kind && !self.after.contains(&one) {
+                    self.after.push(one);
+                }
+            }
+        }
+    }
+
+    /// Calls a `single fn`. Only a run of the same version with the same inputs can be joined.
+    fn single(&mut self, out: &mut impl Outside, task: Task, scope: u64, start: u32) {
         let mut tasks = std::iter::once(&task).chain(&self.tasks);
-        let run = tasks.find(|t| t.is_run(ask.scope, ask.func)).map(|t| {
-            let joins = t.version == task.version
-                && matches!(t.job, Job::Single { input } if out.same(ask.func, input, ask.input));
-            (t.number, joins)
+        let run = tasks.find(|t| t.is(Job::Single, scope, start)).map(|t| {
+            let same = t.version == task.version && self.vm.same(t.number, task.number);
+            (t.number, same)
         });
         match run {
             Some((run, true)) => {
@@ -726,13 +705,16 @@ impl Live {
                 }
             }
             Some((run, false)) => {
-                self.pause(out, task, Wait::Turn(run, ask));
+                self.pause(out, task, Wait::Turn { run, scope, start });
             }
-            None if !self.is_live(ask.scope) => self.end(out, task, End::Bug),
+            None if !self.scopes.is_live(scope) => self.end(out, task, End::Bug),
             None => {
                 let version = task.version;
-                let run = self.task(Job::Single { input: ask.input }, version, ask);
+                let mut run = self.task(Job::Single, version, scope, start);
                 let number = run.number;
+                self.vm.begin_single(number, task.number);
+                run.quiet = task.quiet;
+                run.inside = self.vm.inside(number);
                 self.tasks.push(run);
                 // As in the model, the run also begins when its caller can't wait for it, and then nobody hears of it.
                 if self.pause(out, task, Wait::Run(number)) {
@@ -747,6 +729,7 @@ impl Live {
 
     /// The running task waits. In a scope that is closed, it's stopped instead.
     fn pause(&mut self, out: &mut impl Outside, mut task: Task, wait: Wait) -> bool {
+        task.inside = self.vm.inside(task.number);
         if !self.can_wait(&task) {
             self.end_event(out, task);
             return false;
@@ -764,8 +747,7 @@ impl Live {
             End::Bug => task.part,
             _ => u32::MAX,
         };
-        self.notes
-            .back(&mut task.notes, from, |cell, old| out.set(cell, old));
+        self.back(&mut task, from);
         // The nearest one that is still there. When a part is cancelled, its own parts may go after it.
         let place = |&outer: &u64| self.tasks.iter().position(|t| t.number == outer);
         let outer = task.outers.iter().find_map(place);
@@ -777,57 +759,71 @@ impl Live {
             }
             None => self.notes.settle(task.notes),
         }
-        if let (Job::Source, End::Done(value)) = (task.job, end) {
-            let cell = Cell::State {
-                scope: task.scope,
-                name: task.func,
-            };
-            self.notes.forget(cell);
-            out.set(cell, value);
-        }
         for t in &mut self.tasks {
             match t.wait {
                 Wait::Run(run) if run == task.number => {
-                    t.wait = match end {
-                        End::Done(value) => Wait::Go(With::Answer(value)),
-                        End::Failed | End::Undone => Wait::Go(With::Failed),
-                        End::Bug | End::Stopped => Wait::Bug,
+                    t.wait = if end == End::Done {
+                        self.vm.pass(task.number, t.number);
+                        Wait::Go
+                    } else {
+                        Wait::Bug
                     }
                 }
-                Wait::Turn(run, ask) if run == task.number => t.wait = Wait::Ask(ask),
+                Wait::Turn { run, scope, start } if run == task.number => {
+                    t.wait = Wait::Ask { scope, start };
+                }
                 _ => {}
             }
-        }
-        if let (Some(at), Job::Part { place }, End::Done(value)) = (outer, task.job, end) {
-            out.part(self.tasks[at].number, place, value);
         }
         out.say(Out::Ended {
             task: task.number,
             end,
         });
+        for part in task.done {
+            self.vm.free(part);
+        }
+        // The results of a part stay until the task around it takes them.
+        match outer.map(|at| &mut self.tasks[at]) {
+            Some(outer) if end == End::Done => outer.done.push(task.number),
+            outer => {
+                let slots = outer.into_iter().flat_map(|t| &mut t.parts);
+                for slot in slots.filter(|p| **p == Some(task.number)) {
+                    *slot = None;
+                }
+                self.vm.free(task.number);
+            }
+        }
         if let Some(at) = outer {
-            self.tell(out, self.tasks[at].number, end);
+            self.tell(out, self.tasks[at].number, task.number, end);
         }
     }
 
     /// A part of this task is over. When it failed, the others are cancelled before the task hears of it.
-    fn tell(&mut self, out: &mut impl Outside, outer: u64, end: End) {
+    fn tell(&mut self, out: &mut impl Outside, outer: u64, part: u64, end: End) {
         let wait = match end {
             // Whoever stopped it takes care of the others.
             End::Stopped => return,
-            End::Done(_) => {
-                if self.tasks.iter().any(|t| t.outers.contains(&outer)) {
+            End::Done => {
+                let left = self.tasks.iter().any(|t| t.outers.contains(&outer));
+                if left && !self.vm.failed(part) {
                     return;
                 }
-                Wait::Go(With::Parts)
+                Wait::Go
             }
-            End::Failed => Wait::Go(With::Failed),
             End::Undone => Wait::Undone,
             End::Bug => Wait::Bug,
         };
         self.remove(out, |t| t.outers.contains(&outer));
-        let task = self.tasks.iter_mut().find(|t| t.number == outer);
-        task.expect("it waits for its parts").wait = wait;
+        let mut tasks = self.tasks.iter_mut();
+        let task = tasks.find(|t| t.number == outer);
+        let task = task.expect("it waits for its parts");
+        task.wait = wait;
+        if end == End::Done {
+            self.vm.join(&std::mem::take(&mut task.parts), outer);
+            for part in std::mem::take(&mut task.done) {
+                self.vm.free(part);
+            }
+        }
     }
 
     /// The running task is stopped, and the rest of its event with it.
@@ -838,7 +834,7 @@ impl Live {
     }
 
     /// Stops tasks that wait, always all of an event. What they changed stays.
-    fn stop(&mut self, out: &mut impl Outside, which: impl Fn(&Live, &Task) -> bool) {
+    fn stop(&mut self, out: &mut impl Outside, which: impl Fn(&Self, &Task) -> bool) {
         let picked = self.tasks.iter().filter(|t| which(self, t));
         let events: Vec<u64> = picked.map(Task::event).collect();
         self.remove(out, |t| events.contains(&t.event()));
@@ -861,53 +857,80 @@ impl Live {
 }
 
 /// Scopes and versions.
-impl Live {
-    fn keep(&mut self, scope: u64, stay: Stay) {
-        if let Ok(at) = self.scopes.binary_search_by_key(&scope, |s| s.number) {
-            self.scopes[at].stay = stay;
-        }
+impl<I: Interpreter> Live<I> {
+    /// Gives all states of a new scope their first values.
+    fn open_states(&mut self, scope: u64, parent: u64, kind: u32, key: u64) -> bool {
+        let engine = &mut here(&self.scopes, &mut self.notes);
+        self.vm.open(scope, parent, kind, key, engine)
     }
 
-    fn add_scope(&mut self, out: &mut impl Outside, parent: u64, kind: u32, key: u64) -> u64 {
+    fn add_scope(
+        &mut self,
+        out: &mut impl Outside,
+        parent: u64,
+        kind: u32,
+        key: u64,
+    ) -> Option<u64> {
         let number = self.number();
-        self.scopes.push(Scope {
-            number,
-            parent,
-            kind,
-            key,
-            stage: Stage::Open,
-            stay: Stay::Always,
-        });
+        if !self.open_states(number, parent, kind, key) {
+            self.vm.close(number);
+            out.say(Out::BadFirst);
+            return None;
+        }
+        self.scopes.add(number, parent, kind, key);
         out.say(Out::Opened { scope: number });
-        number
+        Some(number)
     }
 
-    /// The open scope of this kind right inside `parent`.
-    fn open_in(&self, parent: u64, kind: u32) -> Option<usize> {
-        let fits = |s: &Scope| s.stage == Stage::Open && s.parent == parent && s.kind == kind;
-        self.scopes.iter().position(fits)
+    /// Opens a scope for the running task, and closes the one of its kind that was open there. If that one has the same key,
+    /// nothing changes. An error is how the task ends.
+    fn open(
+        &mut self,
+        out: &mut impl Outside,
+        task: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+    ) -> Result<(), Rest> {
+        if !self.scopes.is_open(parent) {
+            return Err(Rest::Stopped);
+        }
+        let old = self.scopes.current(parent, kind).copied();
+        if let Some(old) = old.filter(|old| old.key == key) {
+            self.vm.opened(task, old.number);
+            return Ok(());
+        }
+        let number = self.number();
+        if !self.open_states(number, parent, kind, key) {
+            self.vm.close(number);
+            return Err(Rest::Bug);
+        }
+        if let Some(old) = old {
+            self.close(out, old.number);
+        }
+        self.scopes.add(number, parent, kind, key);
+        out.say(Out::Opened { scope: number });
+        self.changed = true;
+        self.vm.opened(task, number);
+        Ok(())
     }
 
-    /// Closes a scope with everything inside it, and stops what waits there. Its state stays for the running task.
-    fn close(&mut self, out: &mut impl Outside, at: usize) {
-        self.scopes[at].stage = Stage::Closing;
-        self.close_marked(out, at);
+    /// Closes an open scope with everything inside it, and stops what waits there. Its state stays for the running task.
+    fn close(&mut self, out: &mut impl Outside, scope: u64) {
+        let open = |s: &Scope| s.number == scope && s.stage == Stage::Open;
+        if let Some(at) = self.scopes.0.iter().position(open) {
+            self.scopes.0[at].stage = Stage::Closing;
+            self.close_marked(out, at);
+            self.changed = true;
+        }
     }
 
     /// Closes what is `Closing`, of which this is the first.
     fn close_marked(&mut self, out: &mut impl Outside, at: usize) {
-        for at in at + 1..self.scopes.len() {
-            let Scope { parent, stage, .. } = self.scopes[at];
-            if !self.is_live(parent) {
-                self.scopes[at].stage = match stage {
-                    Stage::Open | Stage::Closing => Stage::Closing,
-                    _ => Stage::Closed,
-                };
-            }
-        }
+        self.scopes.mark(at);
         self.stop(out, |live, t| !live.can_wait(t));
         self.drop_queued();
-        for s in &mut self.scopes[at..] {
+        for s in &mut self.scopes.0[at..] {
             if s.stage == Stage::Closing {
                 s.stage = Stage::Closed;
                 out.say(Out::Closed { scope: s.number });
@@ -915,23 +938,40 @@ impl Live {
         }
     }
 
-    /// Events that wait for an `on` go with its scope.
+    /// What waits for an `on` goes with its scope.
     fn drop_queued(&mut self) {
-        let mut queue = std::mem::take(&mut self.queue);
-        queue.retain(|ask| self.is_open(ask.scope));
-        self.queue = queue;
+        let scopes = &self.scopes;
+        self.queue.retain(|event| scopes.is_open(event.scope));
+        self.after.retain(|&(scope, _)| scopes.is_open(scope));
     }
 
-    /// Between events, scopes and versions go that nothing needs any more, and their state with them.
+    /// Between runs, versions and scopes go that nothing needs any more, and their state with them.
     fn tidy(&mut self, out: &mut impl Outside) {
+        let mut old = Vec::new();
+        for at in (1..self.versions.len()).rev() {
+            if !self.needs(self.versions[at].number) {
+                old.push(self.versions.remove(at));
+            }
+        }
+        for version in &old {
+            self.vm.unload(version.number);
+            for at in 0..self.scopes.0.len() {
+                let Scope { kind, stage, .. } = self.scopes.0[at];
+                let known = kind == 0 || self.versions.iter().any(|v| v.kinds.contains(&kind));
+                if stage == Stage::Open && !known {
+                    self.scopes.0[at].stage = Stage::Closing;
+                    self.close_marked(out, at);
+                }
+            }
+        }
         let mut at = 0;
-        while at < self.scopes.len() {
+        while at < self.scopes.0.len() {
             let Scope {
                 number,
                 kind,
                 stage,
                 ..
-            } = self.scopes[at];
+            } = self.scopes.0[at];
             let stays = match stage {
                 Stage::Open => true,
                 Stage::Left => self.tasks.iter().any(|t| self.sees(t, number)),
@@ -941,175 +981,29 @@ impl Live {
                 at += 1;
                 continue;
             }
-            for (v, version) in self.versions.iter().enumerate() {
-                for state in version.code.states.iter().filter(|s| s.kind == kind) {
-                    let mut newer = self.versions[..v].iter();
-                    if !newer.any(|v| v.code.state(kind, state.name).is_some()) {
-                        forget(&mut self.notes, out, number, state.name);
-                    }
+            for version in self.versions.iter().chain(&old) {
+                for state in version.states.iter().filter(|s| s.kind == kind) {
+                    forget(&mut self.notes, number, state);
                 }
             }
-            self.scopes.remove(at);
+            self.vm.close(number);
+            self.scopes.0.remove(at);
         }
-        for at in (1..self.versions.len()).rev() {
-            if self.needs(self.versions[at].number) {
-                continue;
-            }
-            let old = self.versions.remove(at);
-            // Also state whose type changed: it starts again.
-            for state in &old.code.states {
-                let kept = |v: &Version| v.code.state(state.kind, state.name) == Some(*state);
-                if !self.versions.iter().any(kept) {
-                    for s in self.scopes.iter().filter(|s| s.kind == state.kind) {
-                        forget(&mut self.notes, out, s.number, state.name);
-                    }
+        // Also state whose type changed: it starts again.
+        for state in old.iter().flat_map(|v| &v.states) {
+            if !self.versions.iter().any(|v| v.has(state)) {
+                for scope in self.scopes.0.iter().filter(|s| s.kind == state.kind) {
+                    forget(&mut self.notes, scope.number, state);
+                    self.vm.forget(scope.number, state.first);
                 }
             }
-            out.unload(old.number);
         }
     }
 }
 
-fn forget(notes: &mut Notes, out: &mut impl Outside, scope: u64, name: u32) {
-    notes.forget(Cell::State { scope, name });
-    out.forget(scope, name);
-}
-
-impl Task {
-    fn roots(&mut self, each: &mut impl FnMut(Root)) {
-        let (task, version, func) = (self.number, self.version, self.func);
-        if let Job::Single { input: value } = &mut self.job {
-            each(Root::Input {
-                version,
-                func,
-                value,
-            });
-        }
-        match &mut self.wait {
-            Wait::Go(With::Start(value)) => each(Root::Input {
-                version,
-                func,
-                value,
-            }),
-            Wait::Go(With::Answer(value)) => each(Root::Answer { task, value }),
-            Wait::Turn(_, ask) | Wait::Ask(ask) => each(Root::Input {
-                version,
-                func: ask.func,
-                value: &mut ask.input,
-            }),
-            Wait::Go(With::Failed | With::Parts)
-            | Wait::Bug
-            | Wait::Undone
-            | Wait::Call(_)
-            | Wait::Run(_)
-            | Wait::Parts => {}
-        }
-    }
-}
-
-/// The scope of a value is closed, so the task has to end with [`End::Stopped`].
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Closed;
-
-/// The task that runs, and what it can do meanwhile.
-pub struct Running<'a> {
-    live: &'a mut Live,
-    task: Task,
-    /// Function and input
-    parts: Vec<(u32, u64)>,
-}
-
-impl Running<'_> {
-    pub fn live(&self) -> &Live {
-        self.live
-    }
-
-    pub fn number(&self) -> u64 {
-        self.task.number
-    }
-
-    /// The code to run. It stays the same until the task ends.
-    pub fn version(&self) -> u64 {
-        self.task.version
-    }
-
-    pub fn func(&self) -> u32 {
-        self.task.func
-    }
-
-    /// The scope whose code runs, or the one that many steps around it.
-    ///
-    /// # Panics
-    /// When there aren't so many around it.
-    pub fn scope(&self, up: usize) -> u64 {
-        let own = self.task.inside.last().unwrap_or(&self.task.scope);
-        let scope = self.live.around(*own).nth(up);
-        scope.expect("no scope that far out").number
-    }
-
-    /// Call this before each change, with what the cell holds.
-    pub fn changes(&mut self, cell: Cell, old: u64) {
-        let Task {
-            number,
-            part,
-            notes,
-            ..
-        } = &mut self.task;
-        self.live.notes.add(notes, *number, *part, cell, old);
-    }
-
-    /// Names one part of a `together`. After all of them, come back with [`Rest::Together`]. They run in the scope of this task, and
-    /// may use the scopes that it's in now.
-    pub fn part(&mut self, func: u32, input: u64) {
-        self.parts.push((func, input));
-    }
-
-    /// Opens a scope and closes the one of its kind that was open there. If that one has the same key, nothing changes.
-    /// `None` when `parent` is closed.
-    pub fn open(
-        &mut self,
-        out: &mut impl Outside,
-        parent: u64,
-        kind: u32,
-        key: u64,
-    ) -> Option<u64> {
-        if !self.live.is_open(parent) {
-            return None;
-        }
-        if let Some(at) = self.live.open_in(parent, kind) {
-            let old = self.live.scopes[at];
-            if old.key == key {
-                return Some(old.number);
-            }
-            self.live.close(out, at);
-        }
-        Some(self.live.add_scope(out, parent, kind, key))
-    }
-
-    /// Closes the scope of this kind, if one is open there.
-    pub fn close(&mut self, out: &mut impl Outside, parent: u64, kind: u32) {
-        if let Some(at) = self.live.open_in(parent, kind) {
-            self.live.close(out, at);
-        }
-    }
-
-    /// Calls a function of that scope from outside of it, such as `account.page()`. Until [`leave`](Self::leave), the task
-    /// belongs to that scope as well, and is stopped with it.
-    pub fn enter(&mut self, scope: u64) -> Result<(), Closed> {
-        if !self.live.is_live(scope) {
-            return Err(Closed);
-        }
-        self.task.inside.push(scope);
-        Ok(())
-    }
-
-    pub fn leave(&mut self) {
-        self.task.inside.pop();
-    }
-
-    /// As [`Live::roots`], with those of this task.
-    pub fn roots(&mut self, mut each: impl FnMut(Root)) {
-        self.task.roots(&mut each);
-        self.live.roots(each);
+/// Nothing goes back to what this state held.
+fn forget(notes: &mut Notes, scope: u64, state: &State) {
+    for value in state.first..state.first + state.count {
+        notes.forget(Cell::State { scope, value });
     }
 }

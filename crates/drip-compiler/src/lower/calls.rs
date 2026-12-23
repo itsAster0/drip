@@ -1,7 +1,7 @@
 //! Calls, functions as values and what they take along, and what the language does itself.
 
 use super::*;
-use crate::check::walk::{Part, each_expr};
+use crate::check::walk::Part;
 use crate::tree::{Binary, FnKind};
 
 impl<'t> Lower<'t> {
@@ -61,29 +61,27 @@ impl<'t> Lower<'t> {
         let id = match &call.to {
             Target::Decl(id) => *id,
             Target::Value(value) => return self.call_value(value, call),
-            Target::Effect(id, at) => {
-                let DeclKind::Effect { calls, .. } = &self.app.decls[*id].kind else {
-                    return not_yet(self, "Effects".into());
-                };
-                let name = format!("`{}.{}`", self.app.decls[*id].name, calls[*at].name);
-                return not_yet(self, format!("Effects such as {name}"));
+            Target::Effect(id, at) => return self.effect_call(*id, *at, call, span),
+            Target::Scope(id, what) => return self.scope_call(*id, *what, call, span),
+            Target::Answer => {
+                self.answer_with(call, span);
+                return (vec![], Type::Nil);
             }
-            Target::Scope(..) => return not_yet(self, "Scopes".into()),
-            Target::Answer => return not_yet(self, "`answer`".into()),
-            Target::Calls => return not_yet(self, "`calls`".into()),
+            Target::Calls => return (self.calls(call, span), Type::Int),
             Target::Back => return not_yet(self, "Screens".into()),
         };
+        if let Some((func, from, result)) = self.plain_call(call) {
+            return (self.call_function(func, from, &result), result);
+        }
         let decl = &self.app.decls[id];
         let DeclKind::Fn(function) = &decl.kind else {
             return not_yet(self, "Screens and views".into());
         };
-        if call.scope.is_some() {
-            return not_yet(self, "Scopes".into());
+        if let Some(given) = self.language_effect(id, call, span) {
+            return given;
         }
-        match function.kind {
-            FnKind::Plain => {}
-            FnKind::Single => return not_yet(self, "A `single fn`".into()),
-            FnKind::Word => return not_yet(self, "A `word fn`".into()),
+        if function.kind == FnKind::Word {
+            return not_yet(self, "A `word fn`".into());
         }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
@@ -101,11 +99,7 @@ impl<'t> Lower<'t> {
 
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let result = self.types.stored(&function.result.fill(id, &of));
-        let mut types: Vec<Type> = function
-            .inputs
-            .iter()
-            .map(|input| self.types.stored(&input.ty.fill(id, &of)))
-            .collect();
+        let mut types = self.input_types(id, &function.inputs, &of);
         // It says `T` there, but takes the key of a `T`.
         let by_key = self.is_language(id, "find") && !matches!(types[1], Type::Fn(..));
         if by_key && let Some(Some(key)) = call.inputs.get(1) {
@@ -120,29 +114,98 @@ impl<'t> Lower<'t> {
             let all = self.expr_as(all, &types[0])[0];
             return (vec![self.fresh(What::Sum(field), ty, vec![all])], result);
         }
-        let mut inputs = self.in_order(&call.inputs, &types);
-        for (at, input) in function.inputs.iter().enumerate() {
-            if call.inputs.get(at).is_none_or(Option::is_none) {
-                let slots = match input.default.get() {
-                    Some(body) => self.default(body, id, &of, &types[at]),
-                    None => self.zeros(&types[at]),
-                };
-                match inputs.get_mut(at) {
-                    Some(input) => *input = slots,
-                    None => inputs.push(slots),
-                }
-            }
-        }
+        let inputs = self.given(id, &function.inputs, &call.inputs, &types, &of);
         let slots = if by_key {
             let of = [of[0].clone(), types[1].clone()];
             self.call_language("find_key", &of, inputs.concat(), &result)
         } else if function.body.is_none() {
             self.built_in(id, &types, inputs, &result)
         } else {
-            let function = self.function(Key::Decl(id, of));
-            self.call_function(function, inputs.concat(), &result)
+            let mut from = vec![];
+            if let Some(scope) = decl.scope {
+                from.push(self.scope_slot(scope, call.scope.as_deref()));
+            }
+            from.extend(inputs.concat());
+            if function.kind == FnKind::Single {
+                self.single(id, &of, from, &result)
+            } else {
+                let function = self.function(Key::Decl(id, of));
+                self.call_function(function, from, &result)
+            }
         };
         (slots, result)
+    }
+
+    /// The types of the inputs of a declaration as they are stored.
+    pub(super) fn input_types(&self, id: Id, inputs: &[Input], of: &Rc<[Type]>) -> Vec<Type> {
+        let inputs = inputs.iter();
+        inputs
+            .map(|input| self.types.stored(&input.ty.fill(id, of)))
+            .collect()
+    }
+
+    /// The inputs of a call, with the defaults of those that aren't given.
+    pub(super) fn given(
+        &mut self,
+        id: Id,
+        inputs: &'t [Input],
+        given: &'t [Option<Expr>],
+        types: &[Type],
+        of: &Rc<[Type]>,
+    ) -> Vec<Vec<Slot>> {
+        let mut all = self.in_order(given, types);
+        for (at, input) in inputs.iter().enumerate() {
+            if given.get(at).is_none_or(Option::is_none) {
+                let slots = match input.default.get() {
+                    Some(body) => self.default(body, id, of, &types[at]),
+                    None => self.zeros(&types[at]),
+                };
+                match all.get_mut(at) {
+                    Some(input) => *input = slots,
+                    None => all.push(slots),
+                }
+            }
+        }
+        all
+    }
+
+    /// A call that is only a `Call`: its function, what that takes and what it gives. Nothing for any other.
+    pub(super) fn plain_call(&mut self, call: &'t Call) -> Option<(FuncId, Vec<Slot>, Type)> {
+        let Target::Decl(id) = call.to else {
+            return None;
+        };
+        let decl = &self.app.decls[id];
+        let DeclKind::Fn(function) = &decl.kind else {
+            return None;
+        };
+        let answered = self.is_answered(id);
+        let plain = function.kind == FnKind::Plain && function.body.is_some();
+        let language = decl.file == self.language;
+        // The language's own functions that do something, and the ones that are more than a call.
+        let special = language
+            && (function.does.pauses
+                || function.does.changes
+                || ["find", "sum"].contains(&&*decl.name));
+        if !answered && (!plain || special) {
+            return None;
+        }
+        let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
+        let result = self.types.stored(&function.result.fill(id, &of));
+        let types = self.input_types(id, &function.inputs, &of);
+        let mut from = vec![];
+        if let Some(scope) = decl.scope {
+            from.push(self.scope_slot(scope, call.scope.as_deref()));
+        }
+        from.extend(
+            self.given(id, &function.inputs, &call.inputs, &types, &of)
+                .concat(),
+        );
+        let key = if answered {
+            Key::Asked(Asked::Decl(id, of))
+        } else {
+            Key::Decl(id, of)
+        };
+        Some((self.function(key), from, result))
     }
 
     /// The field that `by` in `all.sum(by)` gives, when that is all it does.
@@ -246,7 +309,14 @@ impl<'t> Lower<'t> {
     }
 
     /// A value for this function, which takes these slots along.
-    fn closure(&mut self, id: FuncId, ty: &Type, takes: Vec<Slot>) -> Slot {
+    /// `called` tells it apart from the others of its type, also in another version.
+    pub(super) fn closure(
+        &mut self,
+        id: FuncId,
+        ty: &Type,
+        takes: Vec<Slot>,
+        called: String,
+    ) -> Slot {
         let at = self.types.function(ty);
         self.report_type();
         let types: Vec<u16> = takes.iter().map(|&slot| self.f.func.slots[slot]).collect();
@@ -258,6 +328,7 @@ impl<'t> Lower<'t> {
             .position(|(function, _)| *function == id);
         let number = known.unwrap_or_else(|| {
             functions.cases.push((id, places.clone()));
+            functions.called.push(called);
             functions.cases.len() - 1
         });
         let record = functions.record;
@@ -275,25 +346,24 @@ impl<'t> Lower<'t> {
         body: &'t Block,
         ty: &Type,
     ) -> Slot {
-        let mut outside = vec![];
-        each_expr(Part::Block(body), &mut |value| {
-            if let ExprKind::Local(local) = value.kind
-                && self.f.code.slots.contains_key(&local)
-                && !outside.contains(&local)
-            {
-                outside.push(local);
-            }
-        });
-        let takes = outside
-            .iter()
-            .flat_map(|local| self.f.code.slots[local].clone())
-            .collect();
+        let (outside, takes) = self.outside(Part::Block(body));
         let id = self.reserve();
         self.uses[self.f.id].push(id);
         let code = Code {
             slots: HashMap::new(),
             ..self.f.code.clone()
         };
+        let of = self.f.code.of.iter();
+        let mut parts: Vec<String> = of.map(|ty| self.types.means(ty, &mut vec![])).collect();
+        parts.extend(outside.iter().map(|&local| {
+            let local = &self.f.code.locals[local];
+            let ty = self.types.means(&self.filled(&local.ty), &mut vec![]);
+            format!("{}: {ty}", local.name)
+        }));
+        let owner = self.types.path(self.f.code.owner);
+        let number = self.smalls.entry(self.f.code.owner).or_default();
+        *number += 1;
+        let called = format!("{owner} {number}({})", parts.join(", "));
         self.jobs.push_back((
             id,
             Job::Small {
@@ -304,7 +374,7 @@ impl<'t> Lower<'t> {
                 outside,
             },
         ));
-        self.closure(id, ty, takes)
+        self.closure(id, ty, takes, called)
     }
 
     /// A function with a name as a value.
@@ -321,11 +391,8 @@ impl<'t> Lower<'t> {
         };
         let plain =
             function.kind == FnKind::Plain && !self.is_language(id, "check") && !self.is_change(id);
-        let inputs: Vec<Type> = function.inputs.iter().map(|it| it.ty.clone()).collect();
-        let own = Type::Fn(inputs.into(), function.result.clone().into());
-        let mut of = vec![Type::Never; function.generics.len()];
-        learn(&self.types, id, &own, &want, &mut of);
-        if !plain || self.types.stored(&own.fill(id, &of)) != want {
+        let of = self.types_of(id, &want).filter(|_| plain);
+        let Some(of) = of else {
             self.cannot(
                 span,
                 format!("`{}` can't be used as a value here yet", decl.name),
@@ -333,9 +400,34 @@ impl<'t> Lower<'t> {
             );
             let raw = self.raw(raw);
             return self.zero(raw);
+        };
+        let mut takes = vec![];
+        if let Some(scope) = decl.scope {
+            takes.push(self.scope_slot(scope, None));
         }
-        let function = self.function(Key::Decl(id, of.into()));
-        self.closure(function, &want, vec![])
+        let parts: Vec<String> = of
+            .iter()
+            .map(|ty| self.types.means(ty, &mut vec![]))
+            .collect();
+        let called = format!("{}<{}>", self.types.path(id), parts.join(", "));
+        let function = self.function(if self.is_answered(id) {
+            Key::Asked(Asked::Decl(id, of))
+        } else {
+            Key::Decl(id, of)
+        });
+        self.closure(function, &want, takes, called)
+    }
+
+    /// Which types the `T`s of a function are when it's used as a value of this type.
+    pub(super) fn types_of(&self, id: Id, want: &Type) -> Option<Rc<[Type]>> {
+        let DeclKind::Fn(function) = &self.app.decls[id].kind else {
+            return None;
+        };
+        let inputs: Vec<Type> = function.inputs.iter().map(|it| it.ty.clone()).collect();
+        let own = Type::Fn(inputs.into(), function.result.clone().into());
+        let mut of = vec![Type::Never; function.generics.len()];
+        learn(&self.types, id, &own, want, &mut of);
+        (self.types.stored(&own.fill(id, &of)) == *want).then(|| of.into())
     }
 
     // Checks.

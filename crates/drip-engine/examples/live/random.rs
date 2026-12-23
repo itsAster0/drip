@@ -2,8 +2,8 @@
 //! that is there. The apps follow the rules that the compiler and the check will enforce: a function belongs to one kind of
 //! scope, and only names what exists there.
 
-use crate::toy::{App, Ins, Module, said_text};
-use drip_engine::live::{APP, Out, Root};
+use crate::toy::{App, Ins, Module};
+use drip_engine::live::{APP, Out};
 use drip_fuzz::Rng;
 use std::io::{self, Write};
 
@@ -222,7 +222,31 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             new.funcs.push((name, code));
         }
     }
+    // Nor can a `single fn` with parts that use `else undo`: that would end it without results for its callers.
+    let undoes: Vec<u32> = (new.funcs.iter().map(|f| f.0))
+        .filter(|&name| part_undoes(&new, name))
+        .collect();
+    for (_, code) in new.funcs.iter_mut().filter(|f| singles.contains(&f.0)) {
+        code.retain(|ins| match ins {
+            Ins::Together(_, parts, _) => !parts.iter().any(|p| undoes.contains(&p.0)),
+            _ => true,
+        });
+    }
     new
+}
+
+/// The function has an `else undo`, or one of its parts does.
+fn part_undoes(module: &Module, name: u32) -> bool {
+    let func = module.funcs.iter().find(|f| f.0 == name);
+    func.is_some_and(|(_, code)| {
+        code.iter().any(|ins| match ins {
+            Ins::Call(.., undo) | Ins::Single(.., undo) => *undo,
+            Ins::Together(_, parts, undo) => {
+                *undo || parts.iter().any(|p| part_undoes(module, p.0))
+            }
+            _ => false,
+        })
+    })
 }
 
 /// One app with its steps on one line of `apps`, and one line in `lines` for each step.
@@ -324,10 +348,8 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
         if let ("answer", Some(call)) = (name, steps.last().and_then(|s| s.split(' ').nth(1))) {
             waiting.retain(|c| c.to_string() != call);
         }
-        let mut notes = 0;
-        app.live
-            .roots(|root| notes += usize::from(matches!(root, Root::Old { .. })));
-        let (said, text, rows) = (said_text(&said), app.text(3), app.rows());
+        let notes = app.notes();
+        let (said, text, rows) = (app.said_text(&said), app.text(3), app.rows());
         writeln!(
             lines,
             "{name}: {said} | {text} | {rows} rows, {notes} notes"
@@ -379,7 +401,7 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Done(a) => write!(to, " 11 {a}"),
                 Ins::Fail => write!(to, " 12"),
                 Ins::Bug => write!(to, " 13"),
-                Ins::Into(_) | Ins::Back => unreachable!("not in the model"),
+                Ins::Into(_) | Ins::Back | Ins::Undo => unreachable!("not in the model"),
             }?;
         }
     }

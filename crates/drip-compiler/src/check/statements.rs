@@ -1213,7 +1213,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 Handler {
-                    kind: HandlerKind::Undo,
+                    kind: HandlerKind::Undo(Some(Pass::Same)),
                     error: true,
                     span,
                 }
@@ -1419,7 +1419,13 @@ impl<'a> Checker<'a> {
                         "write `else { return }`",
                     );
                 }
-                done(HandlerKind::Undo)
+                // Whether it has to be handed on is only known with the rest of what the function does.
+                let pass = match (&self.ctx.result, error) {
+                    (Some(Type::OrError(_, to)), Some(from)) => self.pass(from, *to),
+                    (Some(Type::Wrong), _) | (_, None) => Some(Pass::Same),
+                    _ => None,
+                };
+                done(HandlerKind::Undo(pass))
             }
             tree::HandlerKind::Block { error: name, body } => {
                 let visible = self.ctx.visible.len();

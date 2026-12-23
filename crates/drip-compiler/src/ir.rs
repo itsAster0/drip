@@ -40,6 +40,11 @@ pub struct Func {
     pub sites: Vec<Site>,
     /// The first slots are the inputs. They are never set.
     pub inputs: usize,
+    /// The first input is the scope that it runs in.
+    pub inside: bool,
+    /// What it may do, also through others. Known once everything is made.
+    pub pauses: bool,
+    pub sets: bool,
     /// The types of what it gives, at most 8.
     pub results: Vec<u16>,
     /// The type of each slot, as an index in the types of the module.
@@ -89,6 +94,51 @@ pub enum What {
     Sum(u16),
     /// The record, and what goes into its field.
     Set(u16),
+
+    // These name a place in one of the lists of `lower::Tables`.
+    /// The values of a state. `from` is its scope, or nothing for the app.
+    State(usize),
+    /// Sets a state. `from` are the values, and then its scope.
+    SetState(usize),
+    /// This part of the key of a scope.
+    Key(u16),
+    /// Whether a scope of this kind is open in the one in `from`, and which.
+    Current(u16),
+    Open(u16),
+    Close,
+    Ask(usize),
+    Single(usize),
+    /// Functions that run at once. Their results are in a row, and so are their inputs.
+    Together(usize),
+    /// Takes back all that the event changed.
+    Undo,
+}
+
+impl What {
+    /// Whether others can run before it's done.
+    pub fn pauses(&self) -> bool {
+        matches!(self, What::Ask(_) | What::Single(_) | What::Together(_))
+    }
+
+    /// The instruction for a place in one of the tables, and that place.
+    pub fn table(&self) -> Option<(Op, usize)> {
+        Some(match *self {
+            What::State(at) => (Op::GetS, at),
+            What::SetState(at) => (Op::SetS, at),
+            What::Ask(at) => (Op::Ask, at),
+            What::Single(at) => (Op::Single, at),
+            What::Together(at) => (Op::Together, at),
+            _ => return None,
+        })
+    }
+
+    /// Whether it changes something that others can see.
+    pub fn sets(&self) -> bool {
+        matches!(
+            self,
+            What::Set(_) | What::SetState(_) | What::Open(_) | What::Close | What::Undo
+        )
+    }
 }
 
 /// How a block ends. Only `Jump`, `Loop` and `Each` go back.
@@ -139,6 +189,8 @@ pub enum End {
     },
     Give(Vec<Slot>),
     Stop(i32),
+    /// Ends the whole event.
+    Quit,
 }
 
 impl End {
@@ -153,14 +205,14 @@ impl End {
             // The end of a loop comes after its start.
             End::Enter { next, again } => vec![again, next],
             End::Loop { again, done, .. } | End::Each { again, done, .. } => vec![again, done],
-            End::Give(_) | End::Stop(_) => vec![],
+            End::Give(_) | End::Stop(_) | End::Quit => vec![],
         }
     }
 
     /// The slots that it reads or sets.
     pub fn slots(&mut self) -> Vec<&mut Slot> {
         match self {
-            End::Jump(_) | End::Enter { .. } | End::Stop(_) => vec![],
+            End::Jump(_) | End::Enter { .. } | End::Stop(_) | End::Quit => vec![],
             End::If { test, .. } => vec![test],
             End::Nil { of, value, .. } => vec![of, value],
             End::Find { of, at, value, .. } | End::Each { of, at, value, .. } => {

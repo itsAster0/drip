@@ -90,6 +90,10 @@ pub fn live(func: &mut Func, code: &Selected, types: &Types) -> Live {
     let mut spans = vec![Span::NONE; count];
     // An input is there from the start, also when nobody reads it.
     spans[..func.inputs].iter_mut().for_each(|span| span.add(0));
+    // The interpreter looks at the scope whenever the task waits.
+    if func.inside {
+        spans[0].add(2 * code.lows.len() + 1);
+    }
 
     // Only what a block reads before it sets it comes from another one. Those get a number.
     let mut number: HashMap<Slot, usize> = HashMap::new();

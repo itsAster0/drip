@@ -1,0 +1,957 @@
+//! State, scopes, effects and what the engine starts. `docs/events.md` says what each becomes.
+
+use super::*;
+use crate::check::walk::{Part, each_expr};
+
+impl<'t> Lower<'t> {
+    // What the engine starts.
+
+    /// Something that was asked for by its declaration. The engine can start it too.
+    pub(super) fn root(&mut self, id: Id) -> FuncId {
+        let app = self.app;
+        let decl = &app.decls[id];
+        let file = &app.files[decl.file].name;
+        let (key, name) = match &decl.kind {
+            DeclKind::Test(_) => {
+                let same = |it: &&Decl| {
+                    it.file == decl.file
+                        && it.name == decl.name
+                        && matches!(it.kind, DeclKind::Test(_))
+                };
+                let before = app.decls[..id].iter().filter(same).count();
+                (
+                    Key::Test(id),
+                    format!("{file}.test {:?} {before}", decl.name),
+                )
+            }
+            DeclKind::On(On { event, .. }) => match event {
+                Event::Effect(effect, at) => {
+                    let name = format!("{} {}", self.on_name(id), self.effect_name(*effect, *at));
+                    let ty = self.sent(*effect, *at).clone();
+                    let ty = self.types.means(&ty, &mut vec![]);
+                    (Key::On(id), format!("{name}({ty})"))
+                }
+                Event::Value(value) if self.changing(value).is_some() => {
+                    return self.after_start(id).1;
+                }
+                // It says so when it's made.
+                _ => (Key::On(id), self.on_name(id)),
+            },
+            _ => {
+                let func = self.function(Key::Decl(id, [].into()));
+                self.fn_start(id, &[].into(), func);
+                return func;
+            }
+        };
+        let func = self.function(key);
+        self.start_of(func, name, false);
+        func
+    }
+
+    fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
+        if let Some(&at) = self.start_at.get(&func) {
+            return at;
+        }
+        self.tables.starts.push(Start { name, func, after });
+        let at = self.tables.starts.len() - 1;
+        self.start_at.insert(func, at);
+        at
+    }
+
+    /// The start of a function that has a name.
+    fn fn_start(&mut self, id: Id, of: &Rc<[Type]>, func: FuncId) -> usize {
+        let DeclKind::Fn(function) = &self.app.decls[id].kind else {
+            return self.start_of(func, self.types.path(id), false);
+        };
+        let shown = |types: &mut dyn Iterator<Item = Type>| {
+            let all: Vec<String> = types.map(|ty| self.types.means(&ty, &mut vec![])).collect();
+            all.join(", ")
+        };
+        let mut name = self.types.path(id);
+        if !of.is_empty() {
+            name += &format!("<{}>", shown(&mut of.iter().cloned()));
+        }
+        let inputs = &mut function.inputs.iter().map(|input| input.ty.fill(id, of));
+        name += &format!("({})", shown(inputs));
+        self.start_of(func, name, false)
+    }
+
+    /// What starts a state again, or an `on change`.
+    fn after_start(&mut self, id: Id) -> (usize, FuncId) {
+        let func = self.function(Key::After(id));
+        let name = match self.app.decls[id].kind {
+            DeclKind::On(_) => format!("{} change", self.on_name(id)),
+            _ => format!("{} for", self.types.path(id)),
+        };
+        (self.start_of(func, name, true), func)
+    }
+
+    /// Nothing in the source names an `on`, so its place among the others of its file does.
+    fn on_name(&self, id: Id) -> String {
+        let decl = &self.app.decls[id];
+        let same = |it: &&Decl| it.file == decl.file && matches!(it.kind, DeclKind::On(_));
+        let before = self.app.decls[..id].iter().filter(same).count();
+        format!("{}.on {before}", self.app.files[decl.file].name)
+    }
+
+    /// What `on change(value)` looks at.
+    fn changing(&self, event: &'t Expr) -> Option<&'t Expr> {
+        let ExprKind::Call(call) = &event.kind else {
+            return None;
+        };
+        let Target::Decl(id) = call.to else {
+            return None;
+        };
+        call.inputs
+            .first()?
+            .as_ref()
+            .filter(|_| self.is_language(id, "change"))
+    }
+
+    /// Gives the function the scope that it runs in, as its first input.
+    pub(super) fn runs_in(&mut self, scope: Option<Id>) {
+        if let Some(scope) = scope {
+            let slot = self.input(&Type::named(scope, &[]))[0];
+            self.f.code.scope = Some((scope, slot));
+            self.f.func.inside = true;
+        }
+    }
+
+    fn start_decl(&mut self, id: FuncId, decl: Id, locals: &'t [Local]) {
+        let own = &self.app.decls[decl];
+        let code = Code {
+            file: own.file,
+            owner: decl,
+            of: [].into(),
+            locals,
+            slots: HashMap::new(),
+            scope: None,
+        };
+        self.start(id, code, own.span);
+        self.runs_in(own.scope);
+    }
+
+    pub(super) fn on(&mut self, id: FuncId, decl: Id) {
+        let app = self.app;
+        let DeclKind::On(on) = &app.decls[decl].kind else {
+            unreachable!("only an `on` is asked for like this");
+        };
+        self.start_decl(id, decl, &on.body.locals);
+        self.gives(&Type::Nil);
+        let Event::Effect(effect, at) = &on.event else {
+            let what = match &on.event {
+                Event::Value(value) => value.span,
+                _ => app.decls[decl].span,
+            };
+            return self.cannot(what, "This event can't run yet", "");
+        };
+        let ty = self.sent(*effect, *at).clone();
+        let ty = self.ty(&ty);
+        let slots = self.input(&ty);
+        // The name for what came is the first local.
+        if on
+            .body
+            .locals
+            .first()
+            .is_some_and(|it| it.kind == LocalKind::Input)
+        {
+            self.f.code.slots.insert(0, slots);
+        }
+        self.body(&on.body.block);
+    }
+
+    /// What an effect sends with one of its events.
+    fn sent(&self, effect: Id, at: usize) -> &'t Type {
+        match &self.app.decls[effect].kind {
+            DeclKind::Effect { calls, .. } => match &calls[at].kind {
+                EffectKind::Event(ty) => ty,
+                EffectKind::Call { .. } => &Type::Nil,
+            },
+            _ => &Type::Nil,
+        }
+    }
+
+    /// Compares what it depends on with the last time, and does the rest only when that is another value.
+    pub(super) fn after(&mut self, id: FuncId, decl: Id) {
+        let app = self.app;
+        let last = Hidden::Last(decl);
+        let ty = self.state_type(&last);
+        self.start_decl(id, decl, &[]);
+        self.gives(&Type::Nil);
+        let own = self.ty(&ty);
+        let new = self.last_value(decl, &own);
+        let old = self.read_state(&last, None);
+        let same = self.same(&new, &own, &old, &own);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: same,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        self.give(vec![]);
+        self.begin(no);
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        self.write_state(&last, scope, new);
+        match &app.decls[decl].kind {
+            DeclKind::State { value, .. } => {
+                let ty = self.ty(&value.ty);
+                let slots = self.default(&value.body, decl, &[].into(), &ty);
+                self.write_state(&Hidden::Own(decl), scope, slots);
+                self.give(vec![]);
+            }
+            DeclKind::On(on) => {
+                self.f.code.locals = &on.body.locals;
+                self.body(&on.body.block);
+            }
+            _ => unreachable!("nothing else runs after an event"),
+        }
+    }
+
+    /// The value now of what starts a state again or of what an `on change` looks at.
+    fn last_value(&mut self, decl: Id, want: &Type) -> Vec<Slot> {
+        match &self.app.decls[decl].kind {
+            DeclKind::State {
+                restart: Some(body),
+                ..
+            } => self.default(body, decl, &[].into(), want),
+            DeclKind::On(On {
+                event: Event::Value(event),
+                body,
+            }) => {
+                if let ExprKind::Call(call) = &event.kind
+                    && let Some(Some(wait)) = call.inputs.get(1)
+                {
+                    self.cannot(wait.span, "`after:` can't run yet", "");
+                }
+                self.f.code.locals = &body.locals;
+                match self.changing(event) {
+                    Some(value) => self.expr_as(value, want),
+                    None => self.zeros(want),
+                }
+            }
+            _ => unreachable!("nothing else has a last value"),
+        }
+    }
+
+    // States.
+
+    /// The type of a state as the source has it.
+    fn state_type(&self, state: &Hidden) -> Type {
+        let body = |body: &Body| match &body.block.value {
+            Some(value) => value.ty.clone(),
+            None => Type::Nil,
+        };
+        match state {
+            Hidden::Own(id) => match &self.app.decls[*id].kind {
+                DeclKind::State { value, .. } => value.ty.clone(),
+                _ => Type::Nil,
+            },
+            Hidden::Last(id) => match &self.app.decls[*id].kind {
+                DeclKind::State {
+                    restart: Some(restart),
+                    ..
+                } => body(restart),
+                DeclKind::On(On {
+                    event: Event::Value(event),
+                    ..
+                }) => self
+                    .changing(event)
+                    .map_or(Type::Nil, |value| value.ty.clone()),
+                _ => Type::Nil,
+            },
+            Hidden::Count(_) | Hidden::Clock => Type::Int,
+            Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
+        }
+    }
+
+    fn state(&mut self, state: &Hidden) -> usize {
+        // Whoever uses a state also needs these.
+        let first = self.function(Key::First(state.clone()));
+        let (name, scope) = match state {
+            Hidden::Own(id) => (self.types.path(*id), self.app.decls[*id].scope),
+            Hidden::Last(id) => {
+                let name = match self.app.decls[*id].kind {
+                    DeclKind::On(_) => self.on_name(*id),
+                    _ => self.types.path(*id),
+                };
+                (format!("{name} last"), self.app.decls[*id].scope)
+            }
+            Hidden::Count(asked) => (format!("calls of {}", self.asked_name(asked)), None),
+            Hidden::Answer(asked) => (format!("answer for {}", self.asked_name(asked)), None),
+            Hidden::Clock => ("clock".into(), None),
+        };
+        let mut saved = false;
+        let mut after = None;
+        if let Hidden::Own(id) = state
+            && let DeclKind::State {
+                saved: own,
+                restart,
+                ..
+            } = &self.app.decls[*id].kind
+        {
+            saved = *own;
+            after = restart.is_some().then(|| self.after_start(*id).0);
+        }
+        if let Some(&at) = self.state_at.get(state) {
+            return at;
+        }
+        if let Some(scope) = scope {
+            self.types.scope(scope);
+        }
+        let means = self.types.means(&self.state_type(state), &mut vec![]);
+        self.tables.states.push(State {
+            name,
+            means,
+            scope,
+            saved,
+            first,
+            after,
+        });
+        let at = self.tables.states.len() - 1;
+        self.state_at.insert(state.clone(), at);
+        at
+    }
+
+    /// The function that gives a state its first values.
+    pub(super) fn first(&mut self, id: FuncId, state: &Hidden) {
+        let app = self.app;
+        let ty = self.types.stored(&self.state_type(state));
+        match state {
+            Hidden::Own(decl) | Hidden::Last(decl) => self.start_decl(id, *decl, &[]),
+            _ => self.start_own(id),
+        }
+        self.gives(&ty);
+        let slots = match state {
+            Hidden::Own(decl) => match &app.decls[*decl].kind {
+                DeclKind::State { value, .. } => self.default(&value.body, *decl, &[].into(), &ty),
+                _ => unreachable!("only a `state` is one"),
+            },
+            Hidden::Last(decl) => self.last_value(*decl, &ty),
+            _ => self.zeros(&ty),
+        };
+        self.give(slots);
+    }
+
+    /// The slot of the scope that a declaration belongs to.
+    fn scope_of(&mut self, decl: Id, given: Option<&'t Expr>) -> Option<Slot> {
+        let scope = self.app.decls[decl].scope?;
+        Some(self.scope_slot(scope, given))
+    }
+
+    /// The open scope of this kind: around a scope that is given, or around this function.
+    pub(super) fn scope_slot(&mut self, want: Id, given: Option<&'t Expr>) -> Slot {
+        if let Some(given) = given {
+            let ty = self.ty(&given.ty);
+            let slots = self.expr(given);
+            if let (Type::Named(id, _), [slot]) = (&ty, &*slots)
+                && let Some(slot) = self.around(*slot, *id, want)
+            {
+                return slot;
+            }
+        } else if let Some((id, slot)) = self.f.code.scope
+            && let Some(slot) = self.around(slot, id, want)
+        {
+            return slot;
+        }
+        let slots = self.current(want);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: slots[0],
+            yes,
+            no,
+        });
+        self.begin(no);
+        self.stop("The scope that this needs isn't open");
+        self.begin(yes);
+        slots[1]
+    }
+
+    /// From a scope outwards to one of this kind.
+    fn around(&mut self, mut slot: Slot, mut id: Id, want: Id) -> Option<Slot> {
+        let mut steps = vec![];
+        while id != want {
+            id = self.types.outer(id)?;
+            steps.push(id);
+        }
+        for id in steps {
+            let kind = self.types.scope(id);
+            slot = self.act(Op::Outer, Raw::Scope(kind), &[slot]);
+        }
+        Some(slot)
+    }
+
+    pub(super) fn read_state(&mut self, state: &Hidden, given: Option<&'t Expr>) -> Vec<Slot> {
+        let at = self.state(state);
+        let ty = self.types.stored(&self.state_type(state));
+        let scope = match state {
+            Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
+            _ => None,
+        };
+        self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
+    }
+
+    /// The same with a scope that is worked out already.
+    pub(super) fn state_in(&mut self, state: &Hidden, scope: Option<Slot>) -> Vec<Slot> {
+        let at = self.state(state);
+        let ty = self.types.stored(&self.state_type(state));
+        self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
+    }
+
+    pub(super) fn write_state(&mut self, state: &Hidden, scope: Option<Slot>, slots: Vec<Slot>) {
+        let at = self.state(state);
+        let ty = self.types.stored(&self.state_type(state));
+        let mut from = self.packed(slots, &ty);
+        from.extend(scope);
+        self.step(What::SetState(at), None, from);
+    }
+
+    /// A state that can be set, and the scope it's in.
+    pub(super) fn state_spot(
+        &mut self,
+        id: Id,
+        given: Option<&'t Expr>,
+    ) -> Option<(Hidden, Option<Slot>)> {
+        matches!(self.app.decls[id].kind, DeclKind::State { .. })
+            .then(|| (Hidden::Own(id), self.scope_of(id, given)))
+    }
+
+    // Scopes.
+
+    /// Whether a scope of this kind is open, and which: the slots of an `Account?`.
+    pub(super) fn current(&mut self, id: Id) -> Vec<Slot> {
+        let kind = self.types.scope(id);
+        let ty = Type::maybe(Type::named(id, &[]));
+        let Some(outer) = self.types.outer(id) else {
+            let out = self.new_slots(&ty);
+            self.step(What::Current(kind), out.clone(), vec![]);
+            return out;
+        };
+        let open = match self.f.code.scope {
+            Some((own, slot)) => self.around(slot, own, outer),
+            None => None,
+        };
+        if let Some(outer) = open {
+            let out = self.new_slots(&ty);
+            self.step(What::Current(kind), out.clone(), vec![outer]);
+            return out;
+        }
+        self.joined(&ty, |lower, out, done| {
+            let around = lower.current(outer);
+            let (yes, no) = (lower.block(), lower.block());
+            lower.end(End::If {
+                test: around[0],
+                yes,
+                no,
+            });
+            lower.begin(yes);
+            lower.step(What::Current(kind), out.to_vec(), vec![around[1]]);
+            lower.jump(done);
+            lower.begin(no);
+            let nothing = lower.zeros(&ty);
+            lower.copy_all(&nothing, out);
+            lower.jump(done);
+        })
+    }
+
+    /// An input of a scope, such as its `key`.
+    pub(super) fn scope_input(
+        &mut self,
+        id: Id,
+        at: usize,
+        given: Option<&'t Expr>,
+        ty: &Type,
+    ) -> Vec<Slot> {
+        let scope = self.scope_slot(id, given);
+        let raw = self.slots(ty).first().copied();
+        let raw = raw.unwrap_or_else(|| self.raw(Raw::Int));
+        let slot = self.fresh(What::Key(at as u16), raw, vec![scope]);
+        self.key_slots(slot, ty)
+    }
+
+    pub(super) fn scope_call(
+        &mut self,
+        id: Id,
+        what: ScopeCall,
+        call: &'t Call,
+        span: Span,
+    ) -> (Vec<Slot>, Type) {
+        let DeclKind::Scope { inputs, .. } = &self.app.decls[id].kind else {
+            self.own_mistake(span, "a call of a scope that isn't one");
+            return (vec![], Type::Never);
+        };
+        match what {
+            ScopeCall::Forget => {
+                self.cannot(span, "`forget` can't run yet", "");
+                (vec![], Type::Nil)
+            }
+            ScopeCall::Close => {
+                let open = self.current(id);
+                let (yes, done) = (self.block(), self.block());
+                self.end(End::If {
+                    test: open[0],
+                    yes,
+                    no: done,
+                });
+                self.begin(yes);
+                self.step(What::Close, None, vec![open[1]]);
+                self.jump(done);
+                self.begin(done);
+                (vec![], Type::Nil)
+            }
+            ScopeCall::Open => {
+                if let Some(Some(filled)) = call.inputs.get(inputs.len()) {
+                    self.cannot(
+                        filled.span,
+                        "Filling in the sources of a scope can't run yet",
+                        "",
+                    );
+                }
+                let kind = self.types.scope(id);
+                let mut from = vec![];
+                if let Some(outer) = self.types.outer(id) {
+                    from.push(self.scope_slot(outer, None));
+                }
+                let types = self.input_types(id, inputs, &[].into());
+                let given = &call.inputs[..call.inputs.len().min(inputs.len())];
+                let given = self.given(id, inputs, given, &types, &[].into());
+                for (slots, input) in given.iter().zip(inputs.iter()) {
+                    let key = self.key(slots);
+                    let raw = self.types.raw[usize::from(self.f.func.slots[key])];
+                    if slots.is_empty() || !matches!(raw, Raw::Int | Raw::Bool | Raw::Text) {
+                        self.cannot(
+                            input.span,
+                            format!("`{}` can't tell two scopes apart", input.name),
+                            "use an `int`, a `text` or a plain `enum`",
+                        );
+                    }
+                    from.push(key);
+                }
+                let ty = Type::named(id, &[]);
+                let out = self.new_slots(&ty);
+                self.step(What::Open(kind), out.clone(), from);
+                (out, ty)
+            }
+        }
+    }
+
+    // Effects.
+
+    fn effect_name(&self, id: Id, at: usize) -> String {
+        let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
+            return String::new();
+        };
+        format!("{}.{}", self.types.path(id), calls[at].name)
+    }
+
+    fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
+        match &self.app.decls[id].kind {
+            DeclKind::Effect { calls, .. } => match &calls[at].kind {
+                EffectKind::Call { inputs, result } => (inputs, result),
+                EffectKind::Event(_) => (&[], &Type::Nil),
+            },
+            _ => (&[], &Type::Nil),
+        }
+    }
+
+    pub(super) fn effect_call(
+        &mut self,
+        id: Id,
+        at: usize,
+        call: &'t Call,
+        span: Span,
+    ) -> (Vec<Slot>, Type) {
+        let (inputs, result) = self.effect_parts(id, at);
+        let types = self.input_types(id, inputs, &[].into());
+        let given = self.given(id, inputs, &call.inputs, &types, &[].into());
+        let result = self.ty(result);
+        if self.test {
+            let function = self.function(Key::Asked(Asked::Effect(id, at)));
+            let slots = self.call_function(function, given.concat(), &result);
+            return (slots, result);
+        }
+        let name = self.effect_name(id, at);
+        if name == "Clock.move" {
+            self.cannot(span, "`Clock.move` works only in a test", "");
+        }
+        (self.ask(name, given.concat(), &result), result)
+    }
+
+    /// Asks the engine, and waits for the answer.
+    fn ask(&mut self, name: String, from: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        let at = match self.effect_at.get(&name) {
+            Some(&at) => at,
+            None => {
+                let inputs = from.iter().map(|&slot| self.f.func.slots[slot]).collect();
+                let results = self.types.results(result);
+                self.effect_at
+                    .insert(name.clone(), self.tables.effects.len());
+                self.tables.effects.push(Effect {
+                    name,
+                    inputs,
+                    results,
+                });
+                self.tables.effects.len() - 1
+            }
+        };
+        self.gives_all(What::Ask(at), from, result)
+    }
+
+    /// `wait` and `ask`, which are effects without looking like one. Nothing for any other function.
+    pub(super) fn language_effect(
+        &mut self,
+        id: Id,
+        call: &'t Call,
+        span: Span,
+    ) -> Option<(Vec<Slot>, Type)> {
+        if self.is_language(id, "wait") && !self.test {
+            let time = self.in_order(&call.inputs, &[Type::Int]).concat();
+            return Some((self.ask("wait".into(), time, &Type::Nil), Type::Nil));
+        }
+        if !self.is_language(id, "ask") {
+            return None;
+        }
+        let Some(Some(Expr {
+            kind: ExprKind::Call(opens),
+            ..
+        })) = call.inputs.first()
+        else {
+            self.cannot(span, "A screen in a value can't be asked yet", "");
+            return Some((vec![], Type::Never));
+        };
+        let Target::Decl(screen) = opens.to else {
+            self.cannot(span, "A screen in a value can't be asked yet", "");
+            return Some((vec![], Type::Never));
+        };
+        let DeclKind::Screen(function) = &self.app.decls[screen].kind else {
+            self.cannot(span, "Only a screen can be asked", "");
+            return Some((vec![], Type::Never));
+        };
+        let of: Rc<[Type]> = opens.of.iter().map(|ty| self.ty(ty)).collect();
+        let result = Type::maybe(self.types.stored(&function.result.fill(screen, &of)));
+        let mut from = vec![];
+        from.extend(self.scope_of(screen, opens.scope.as_deref()));
+        let types = self.input_types(screen, &function.inputs, &of);
+        let given = self.given(screen, &function.inputs, &opens.inputs, &types, &of);
+        from.extend(given.concat());
+        if self.test {
+            self.stop("A test can't answer a screen yet");
+            return Some((self.zeros(&result), result));
+        }
+        let name = format!("ask {}", self.types.path(screen));
+        Some((self.ask(name, from, &result), result))
+    }
+
+    pub(super) fn single(
+        &mut self,
+        id: Id,
+        of: &Rc<[Type]>,
+        from: Vec<Slot>,
+        result: &Type,
+    ) -> Vec<Slot> {
+        let func = self.function(Key::Decl(id, of.clone()));
+        let at = self.fn_start(id, of, func);
+        self.gives_all(What::Single(at), from, result)
+    }
+
+    // Several things at once.
+
+    /// The parts of a `together`: for each its failure, its error and its value.
+    pub(super) fn parts_at_once(&mut self, calls: &'t [Expr]) -> Vec<(Vec<Slot>, Type)> {
+        let (mut group, mut from, mut types) = (vec![], vec![], vec![]);
+        for call in calls {
+            let ty = self.ty(&call.ty);
+            let plain = match &call.kind {
+                ExprKind::Call(it) => self.plain_call(it),
+                _ => None,
+            };
+            let (func, takes, gives) = match plain {
+                Some(plain) => plain,
+                None => {
+                    let (func, takes) = self.alone(call, &ty);
+                    (func, takes, ty)
+                }
+            };
+            // A later part can't change what this one gets.
+            from.extend(self.fixed(takes));
+            group.push(func);
+            types.push(gives);
+        }
+        let results: Vec<Vec<u16>> = types.iter().map(|ty| self.types.results(ty)).collect();
+        self.report_type();
+        let out: Vec<Slot> = results.iter().flatten().map(|&ty| self.slot(ty)).collect();
+        let at = match self.tables.groups.iter().position(|it| *it == group) {
+            Some(at) => at,
+            None => {
+                self.tables.groups.push(group);
+                self.tables.groups.len() - 1
+            }
+        };
+        self.step(What::Together(at), out.clone(), from);
+        let mut out = out.into_iter();
+        let given: Vec<Vec<Slot>> = results
+            .iter()
+            .map(|types| out.by_ref().take(types.len()).collect())
+            .collect();
+        // What failed is looked at first: the values of a part that was stopped are zero.
+        given.into_iter().zip(types).collect()
+    }
+
+    /// A function of its own for one value, and what it takes along.
+    pub(super) fn alone(&mut self, value: &'t Expr, ty: &Type) -> (FuncId, Vec<Slot>) {
+        let (outside, takes) = self.outside(Part::Expr(value));
+        let id = self.reserve();
+        self.uses[self.f.id].push(id);
+        let code = Code {
+            slots: HashMap::new(),
+            ..self.f.code.clone()
+        };
+        let job = Job::Alone {
+            value,
+            ty: ty.clone(),
+            code,
+            outside,
+        };
+        self.jobs.push_back((id, job));
+        (id, takes)
+    }
+
+    /// What a part of this function uses from the rest of it: the scope, and these locals.
+    pub(super) fn outside(&self, part: Part<'t>) -> (Vec<LocalId>, Vec<Slot>) {
+        let mut outside = vec![];
+        each_expr(part, &mut |value| {
+            if let ExprKind::Local(local) = value.kind
+                && self.f.code.slots.contains_key(&local)
+                && !outside.contains(&local)
+            {
+                outside.push(local);
+            }
+        });
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let locals = outside.iter().flat_map(|local| &self.f.code.slots[local]);
+        let takes = scope.into_iter().chain(locals.copied()).collect();
+        (outside, takes)
+    }
+
+    // Tests: an effect is a function that counts, and gives what the test said.
+
+    /// Looks through all tests for functions that one of them answers or counts.
+    pub(super) fn find_answered(&mut self) {
+        let mut found = HashSet::new();
+        for decl in &self.app.decls {
+            let DeclKind::Test(body) = &decl.kind else {
+                continue;
+            };
+            each_expr(Part::Block(&body.block), &mut |value| {
+                if let ExprKind::Call(call) = &value.kind
+                    && matches!(call.to, Target::Answer | Target::Calls)
+                    && let Some(Some(Expr {
+                        kind: ExprKind::Fn(Target::Decl(id)),
+                        ..
+                    })) = call.inputs.first()
+                {
+                    found.insert(*id);
+                }
+            });
+        }
+        self.answered = found;
+    }
+
+    /// Whether a call of this function goes to what a test says about it.
+    pub(super) fn is_answered(&self, id: Id) -> bool {
+        self.test && (self.answered.contains(&id) || self.is_language(id, "wait"))
+    }
+
+    fn asked_name(&self, asked: &Asked) -> String {
+        match asked {
+            Asked::Effect(id, at) => self.effect_name(*id, *at),
+            Asked::Decl(id, of) if of.is_empty() => self.types.path(*id),
+            Asked::Decl(id, of) => {
+                let of: Vec<String> = of
+                    .iter()
+                    .map(|ty| self.types.means(ty, &mut vec![]))
+                    .collect();
+                format!("{}<{}>", self.types.path(*id), of.join(", "))
+            }
+        }
+    }
+
+    /// The type of what can be asked, as a function.
+    fn asked_type(&self, asked: &Asked) -> Type {
+        let (id, of, inputs, result) = match asked {
+            Asked::Effect(id, at) => {
+                let (inputs, result) = self.effect_parts(*id, *at);
+                (*id, &[][..], inputs, result)
+            }
+            Asked::Decl(id, of) => match &self.app.decls[*id].kind {
+                DeclKind::Fn(function) => (*id, &**of, &*function.inputs, &function.result),
+                _ => (*id, &**of, &[][..], &Type::Nil),
+            },
+        };
+        let stored = |ty: &Type| self.types.stored(&ty.fill(id, of));
+        Type::Fn(
+            inputs.iter().map(|input| stored(&input.ty)).collect(),
+            stored(result).into(),
+        )
+    }
+
+    /// What `answer` and `calls` are about.
+    fn asked(&mut self, call: &Call, span: Span) -> Option<Asked> {
+        match call.inputs.first() {
+            Some(Some(Expr {
+                kind: ExprKind::Fn(target),
+                ty,
+                ..
+            })) => match target {
+                Target::Effect(id, at) => Some(Asked::Effect(*id, *at)),
+                Target::Decl(id) => {
+                    let want = self.ty(ty);
+                    self.types_of(*id, &want).map(|of| Asked::Decl(*id, of))
+                }
+                _ => None,
+            },
+            _ => {
+                self.cannot(span, "Sources can't run yet", "");
+                None
+            }
+        }
+    }
+
+    pub(super) fn calls(&mut self, call: &'t Call, span: Span) -> Vec<Slot> {
+        match self.asked(call, span) {
+            Some(asked) => self.read_state(&Hidden::Count(asked), None),
+            None => vec![self.int(0)],
+        }
+    }
+
+    /// `answer(what, with)`. The answer is always kept as a function.
+    pub(super) fn answer_with(&mut self, call: &'t Call, span: Span) {
+        let Some(asked) = self.asked(call, span) else {
+            return;
+        };
+        let Some(Some(with)) = call.inputs.get(1) else {
+            return self.own_mistake(span, "an answer without a value");
+        };
+        let ty = self.asked_type(&asked);
+        let Type::Fn(_, result) = &ty else {
+            unreachable!("whatever can be asked is a function");
+        };
+        let own = self.ty(&with.ty);
+        let function = if matches!(own, Type::Fn(..)) && !matches!(**result, Type::Fn(..)) {
+            let value = self.expr(with);
+            if own == ty {
+                value[0]
+            } else {
+                let wrap = self.function(Key::Wrap(own, ty.clone()));
+                self.closure(wrap, &ty, value, "wrap".into())
+            }
+        } else {
+            // `fail` ends only the function that gives the answer.
+            let (func, takes) = self.alone(with, result);
+            let slots = self.call_function(func, takes, result);
+            let always = self.function(Key::Always(ty.clone()));
+            self.closure(always, &ty, slots, "always".into())
+        };
+        let kept = self.some(vec![function], &Type::maybe(ty));
+        self.write_state(&Hidden::Answer(asked), None, kept);
+    }
+
+    fn start_own(&mut self, id: FuncId) {
+        let code = Code {
+            file: self.language,
+            owner: 0,
+            of: [].into(),
+            locals: &[],
+            slots: HashMap::new(),
+            scope: None,
+        };
+        self.start(id, code, Span::default());
+    }
+
+    pub(super) fn asked_body(&mut self, id: FuncId, asked: &Asked) {
+        self.start_own(id);
+        if let Asked::Decl(decl, _) = asked {
+            self.runs_in(self.app.decls[*decl].scope);
+        }
+        let ty = self.asked_type(asked);
+        let Type::Fn(types, result) = &ty else {
+            unreachable!("whatever can be asked is a function");
+        };
+        self.gives(result);
+        let inputs: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
+        self.add_to(&Hidden::Count(asked.clone()), None);
+
+        let kept = Hidden::Answer(asked.clone());
+        let answer = self.read_state(&kept, None);
+        let (there, missing) = (self.block(), self.block());
+        let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
+        self.begin(there);
+        from.extend(&inputs);
+        let at = self.types.function(&ty);
+        let apply = self.function(Key::Apply(at));
+        let slots = self.call_function(apply, from, result);
+        self.give(slots);
+
+        self.begin(missing);
+        match asked {
+            Asked::Effect(..) => match &*self.asked_name(asked) {
+                "Clock.now" => {
+                    let now = self.read_state(&Hidden::Clock, None);
+                    self.give(now);
+                }
+                "Clock.move" => {
+                    self.add_to(&Hidden::Clock, Some(inputs[0]));
+                    self.give(vec![]);
+                }
+                _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
+            },
+            // Time goes on only when the test says so.
+            Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {
+                self.add_to(&Hidden::Clock, Some(inputs[0]));
+                self.give(vec![]);
+            }
+            Asked::Decl(decl, of) => {
+                let scope = self.f.code.scope.map(|(_, slot)| slot);
+                let from = scope.into_iter().chain(inputs).collect();
+                let slots = if self.is_single(*decl) {
+                    self.single(*decl, of, from, result)
+                } else {
+                    let function = self.function(Key::Decl(*decl, of.clone()));
+                    self.call_function(function, from, result)
+                };
+                self.give(slots);
+            }
+        }
+    }
+
+    pub(super) fn is_single(&self, id: Id) -> bool {
+        matches!(&self.app.decls[id].kind, DeclKind::Fn(function) if function.kind == crate::tree::FnKind::Single)
+    }
+
+    /// Adds a number, or 1, to a state.
+    fn add_to(&mut self, state: &Hidden, by: Option<Slot>) {
+        let before = self.read_state(state, None)[0];
+        let by = by.unwrap_or_else(|| self.int(1));
+        let sum = self.act(Op::AddI, Raw::Int, &[before, by]);
+        self.write_state(state, None, vec![sum]);
+    }
+
+    /// A function that takes its answer along, and one that makes the answer of another one fit.
+    pub(super) fn answer_body(&mut self, id: FuncId, from: Option<&Type>, ty: &Type) {
+        self.start_own(id);
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("an answer is kept as a function");
+        };
+        self.gives(result);
+        let taken = self.input(from.unwrap_or(result));
+        let inputs: Vec<Slot> = inputs.iter().flat_map(|ty| self.input(ty)).collect();
+        let Some(Type::Fn(_, gives)) = from else {
+            return self.give(taken);
+        };
+        let at = self.types.function(from.expect("it was just there"));
+        let apply = self.function(Key::Apply(at));
+        let slots = self.call_function(apply, [taken, inputs].concat(), gives);
+        let slots = self.adapt(slots, gives, result);
+        self.give(slots);
+    }
+}
