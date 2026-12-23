@@ -1,5 +1,5 @@
 #!/bin/sh
-# Every check. Run it in a sandbox: boat run --no-env --push . -- ./check
+# Every check. Run it on a cloud machine: see "Machines" in AGENTS.md.
 set -eu
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --quiet -- -D warnings
