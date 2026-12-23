@@ -1,8 +1,10 @@
 //! The screen as a tree of nodes. Someone changes the tree, `present` lays it out by the rules of docs/layout.md and gives
 //! the changes for the renderer as the bytes of docs/screen.md. Only what changed is worked out again.
 
+mod deliver;
 mod list;
 mod screen;
+mod show;
 mod solve;
 #[cfg(test)]
 mod tests;
@@ -20,8 +22,17 @@ use solve::{Span, X, Y};
 use std::collections::HashMap;
 use wire::{Reader, Wire};
 
-/// A node, with the same number as in docs/screen.md.
+/// A node, with the same number as in docs/screen.md. The lower 20 bits are its slot in the tree. The upper 12 count how
+/// often the slot was used before, so that a late event for a dropped node doesn't reach the next one. They come round after
+/// 4096 uses, and the renderer has to hear of each of those first. No event waits that long.
 pub type Id = u32;
+
+/// The most nodes at once.
+const SLOTS: u32 = 1 << 20;
+
+fn slot(id: Id) -> usize {
+    (id % SLOTS) as usize
+}
 
 /// The box that always exists. Its children lie on top of each other, each as wide as the window.
 pub const WINDOW: Id = 0;
@@ -30,10 +41,24 @@ pub const WINDOW: Id = 0;
 /// could use up the stack.
 pub const MAX_DEPTH: usize = 200;
 
+/// What a node hears.
+pub mod hears {
+    pub const TAP: u8 = 1;
+    pub const LONG: u8 = 2;
+    pub const DRAG_ACROSS: u8 = 4;
+    pub const DRAG_DOWN: u8 = 8;
+    /// The only one for a scroll, and only for a scroll.
+    pub const SCROLLING: u8 = 16;
+}
+
 /// Answers of `measure` that are remembered: this many, and as many older ones.
 const REMEMBERED: usize = 2048;
 
+/// Its slot is never used.
 const NOBODY: Id = Id::MAX;
+
+/// Places and sizes stay between this and its negative, so that the renderer can add them up.
+const FAR: i32 = 1 << 29;
 
 /// What holds other nodes. The renderer only hears of a `Box`, a `Scroll`, and of others once they have a look, hear
 /// something or say something.
@@ -172,6 +197,16 @@ impl Content {
             _ => None,
         }
     }
+
+    fn colors(&self) -> usize {
+        match self {
+            Content::Text(paragraph) => paragraph.colors(),
+            Content::Image { tint, .. } => tint.colors(),
+            Content::Canvas(shapes) => shapes.colors(),
+            Content::Input(input) => input.colors(),
+            Content::Phone { .. } => 0,
+        }
+    }
 }
 
 /// Why the tree wasn't changed.
@@ -217,6 +252,7 @@ impl<T: PartialEq> Field<T> {
 
 /// What layout reads all the time. The rest is in `Paint`, so that this stays close together in memory.
 struct Node {
+    id: Id,
     /// `None` shows something and holds nothing.
     kind: Option<Kind>,
     alive: bool,
@@ -283,6 +319,9 @@ pub struct Tree {
     window: [i32; 2],
     right_to_left: bool,
     colors: Field<Vec<u32>>,
+    /// How many places in the table of colours were ever used, and how many the renderer has.
+    colors_used: usize,
+    colors_sent: usize,
     motions: Field<Vec<Motion>>,
     focus: Option<Id>,
     scroll_to: Vec<(Id, [i32; 2], bool)>,
@@ -293,8 +332,17 @@ pub struct Tree {
     visited: usize,
 }
 
-/// Gets the questions of `measure` in docs/screen.md as bytes, and gives back the bytes of the answers.
-pub type Measure<'a> = &'a mut dyn FnMut(&[u8]) -> Vec<u8>;
+/// The phone's half of `measure` in docs/screen.md. Gets the bytes of the questions and gives those of the answers. When it
+/// can't, it gives none, and `present` fails without having changed anything.
+pub trait Measure {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8>;
+}
+
+impl<F: FnMut(&[u8]) -> Vec<u8>> Measure for F {
+    fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+        self(questions)
+    }
+}
 
 impl Default for Tree {
     fn default() -> Self {
@@ -314,6 +362,8 @@ impl Tree {
             window: [0; 2],
             right_to_left: false,
             colors: Field::new(Vec::new()),
+            colors_used: 0,
+            colors_sent: 0,
             motions: Field::new(Vec::new()),
             focus: None,
             scroll_to: Vec::new(),
@@ -329,7 +379,12 @@ impl Tree {
     }
 
     fn new_node(&mut self, kind: Option<Kind>, content: Option<Content>) -> Id {
+        // `free` has numbers that were used. The next one for the same slot is a new one.
+        let old = self.free.pop();
+        let id = old.map_or(self.nodes.len() as Id, |old| old.wrapping_add(SLOTS));
+        assert!(slot(id) < slot(NOBODY), "too many nodes");
         let node = Node {
+            id,
             kind,
             alive: true,
             values: Values::default(),
@@ -363,14 +418,14 @@ impl Tree {
             shift: [0; 2],
             furthest: 0,
         };
-        if let Some(id) = self.free.pop() {
-            self.nodes[id as usize] = node;
-            self.paint[id as usize] = paint;
-            return id;
+        if old.is_some() {
+            self.nodes[slot(id)] = node;
+            self.paint[slot(id)] = paint;
+        } else {
+            self.nodes.push(node);
+            self.paint.push(paint);
         }
-        self.nodes.push(node);
-        self.paint.push(paint);
-        (self.nodes.len() - 1) as Id
+        id
     }
 
     /// A new node that holds others. It isn't on the screen before `insert`. It is quickest to put it in its place first,
@@ -385,8 +440,12 @@ impl Tree {
     }
 
     fn known(&self, id: Id) -> Result<usize, Refused> {
-        let n = id as usize;
-        if self.nodes.get(n).is_some_and(|node| node.alive) {
+        let n = slot(id);
+        if self
+            .nodes
+            .get(n)
+            .is_some_and(|node| node.alive && node.id == id)
+        {
             Ok(n)
         } else {
             Err(Refused::NoNode)
@@ -406,7 +465,7 @@ impl Tree {
                 return Err(Refused::InsideItself);
             }
             above += 1;
-            up = self.nodes[up as usize].parent;
+            up = self.nodes[slot(up)].parent;
         }
         if id == WINDOW {
             return Err(Refused::InsideItself);
@@ -435,21 +494,21 @@ impl Tree {
         1 + node
             .kids
             .iter()
-            .map(|&kid| self.height(kid as usize))
+            .map(|&kid| self.height(slot(kid)))
             .max()
             .unwrap_or(least)
     }
 
     fn unlink(&mut self, id: Id) {
-        let parent = std::mem::replace(&mut self.nodes[id as usize].parent, NOBODY);
+        let parent = std::mem::replace(&mut self.nodes[slot(id)].parent, NOBODY);
         if parent != NOBODY {
-            self.nodes[parent as usize].kids.retain(|&kid| kid != id);
+            self.nodes[slot(parent)].kids.retain(|&kid| kid != id);
             self.mark_dirty(parent);
             self.mark_regroup(parent);
         }
     }
 
-    /// Removes a node and everything in it. Their numbers will be used again.
+    /// Removes a node and everything in it.
     pub fn remove(&mut self, id: Id) -> Result<(), Refused> {
         self.known(id)?;
         if id == WINDOW {
@@ -458,7 +517,7 @@ impl Tree {
         self.unlink(id);
         let mut left = vec![id];
         while let Some(id) = left.pop() {
-            let n = id as usize;
+            let n = slot(id);
             self.nodes[n].alive = false;
             left.append(&mut self.nodes[n].kids);
             if self.paint[n].made {
@@ -468,8 +527,8 @@ impl Tree {
             }
         }
         self.scroll_to
-            .retain(|&(id, ..)| self.nodes[id as usize].alive);
-        self.focus = self.focus.filter(|&id| self.nodes[id as usize].alive);
+            .retain(|&(id, ..)| self.nodes[slot(id)].alive);
+        self.focus = self.focus.filter(|&id| self.nodes[slot(id)].alive);
         Ok(())
     }
 
@@ -481,7 +540,7 @@ impl Tree {
         self.mark_stale(id);
         let mut up = id;
         while up != NOBODY {
-            let node = &mut self.nodes[up as usize];
+            let node = &mut self.nodes[slot(up)];
             if node.dirty {
                 break;
             }
@@ -494,9 +553,9 @@ impl Tree {
 
     fn mark_stale(&mut self, id: Id) {
         let mut up = id;
-        while up != NOBODY && !self.nodes[up as usize].stale {
-            self.nodes[up as usize].stale = true;
-            up = self.nodes[up as usize].parent;
+        while up != NOBODY && !self.nodes[slot(up)].stale {
+            self.nodes[slot(up)].stale = true;
+            up = self.nodes[slot(up)].parent;
         }
     }
 
@@ -505,11 +564,11 @@ impl Tree {
         self.mark_stale(id);
         let mut up = id;
         while up != NOBODY {
-            self.paint[up as usize].regroup = true;
-            if self.is_shown(up as usize) {
+            self.paint[slot(up)].regroup = true;
+            if self.is_shown(slot(up)) {
                 break;
             }
-            up = self.nodes[up as usize].parent;
+            up = self.nodes[slot(up)].parent;
         }
     }
 
@@ -550,9 +609,9 @@ impl Tree {
     /// After a change that can make the renderer know a node.
     fn shown_or_not(&mut self, id: Id) {
         self.mark_stale(id);
-        if !self.paint[id as usize].made {
-            self.paint[id as usize].regroup = true;
-            let parent = self.nodes[id as usize].parent;
+        if !self.paint[slot(id)].made {
+            self.paint[slot(id)].regroup = true;
+            let parent = self.nodes[slot(id)].parent;
             if parent != NOBODY {
                 self.mark_regroup(parent);
             }
@@ -591,8 +650,8 @@ impl Tree {
         Ok(())
     }
 
-    /// `Event::Typed`: the renderer has this value already, so it isn't sent back.
-    pub fn typed(&mut self, id: Id, run: u32, value: &str) -> Result<(), Refused> {
+    /// The renderer has this value already, so it isn't sent back.
+    fn typed(&mut self, id: Id, run: u32, value: &str) -> Result<(), Refused> {
         let n = self.known(id)?;
         let Some(Content::Input(input)) = &self.paint[n].content.now else {
             return Err(Refused::OtherPart);
@@ -638,13 +697,13 @@ impl Tree {
         Ok(())
     }
 
-    /// The bits of `hears` in docs/screen.md. The renderer refuses those that a part can't hear, so they stop here.
+    /// The bits of `hears` in docs/screen.md, which are in [`hears`]. The renderer refuses those that a part can't hear, so they stop here.
     pub fn set_hears(&mut self, id: Id, bits: u8) -> Result<(), Refused> {
         let n = self.known(id)?;
         let able = match self.nodes[n].kind {
             None => 0,
-            Some(Kind::Scroll { .. }) => 16,
-            Some(_) => 1 | 2 | 4 | 8,
+            Some(Kind::Scroll { .. }) => hears::SCROLLING,
+            Some(_) => hears::TAP | hears::LONG | hears::DRAG_ACROSS | hears::DRAG_DOWN,
         };
         if bits & !able != 0 {
             return Err(Refused::OtherPart);
@@ -655,8 +714,12 @@ impl Tree {
         Ok(())
     }
 
+    /// Not for the window. Screen readers go straight to what is in it.
     pub fn set_says(&mut self, id: Id, says: Option<Says>) -> Result<(), Refused> {
         let n = self.known(id)?;
+        if id == WINDOW {
+            return Err(Refused::OtherPart);
+        }
         if self.paint[n].says.set(says.map(Box::new)) {
             self.shown_or_not(id);
         }
@@ -732,7 +795,7 @@ impl Tree {
 
     /// Works out where everything is. `measure` is called at most twice: for how wide texts want to be, and then for how
     /// tall they are at the width they got. `present` does this by itself.
-    pub fn layout(&mut self, measure: Measure) -> Result<(), Mistake> {
+    pub fn layout(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
         if !self.nodes[0].dirty {
             return Ok(());
         }
@@ -745,7 +808,7 @@ impl Tree {
         result
     }
 
-    fn solve(&mut self, measure: Measure) -> Result<(), Mistake> {
+    fn solve(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
         self.collect(0);
         self.ask(measure)?;
         self.arrange(0, X, self.window[X].max(0));
@@ -768,14 +831,14 @@ impl Tree {
         self.visited += 1;
         if self.nodes[n].kind.is_none() {
             if self.is_text(n) && self.nodes[n].own.is_none() {
-                self.asks.push((n as Id, -1));
+                self.asks.push((self.nodes[n].id, -1));
             }
             return;
         }
         let kids = std::mem::take(&mut self.nodes[n].kids);
         for &kid in &kids {
-            if self.nodes[kid as usize].dirty {
-                self.collect(kid as usize);
+            if self.nodes[slot(kid)].dirty {
+                self.collect(slot(kid));
             }
         }
         self.nodes[n].kids = kids;
@@ -789,7 +852,7 @@ impl Tree {
     }
 
     /// Answers `asks`, all of them with at most one call. The same text at the same width is only asked once.
-    fn ask(&mut self, measure: Measure) -> Result<(), Mistake> {
+    fn ask(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
         let asks = std::mem::take(&mut self.asks);
         let mut block = vec![0; 4];
         let mut new: HashMap<Vec<u8>, usize> = HashMap::new();
@@ -797,8 +860,8 @@ impl Tree {
         let mut question = Vec::new();
         for (id, width) in asks {
             question.clear();
-            width.put(&mut question);
-            match &self.paint[id as usize].content.now {
+            width.min(FAR).put(&mut question);
+            match &self.paint[slot(id)].content.now {
                 Some(Content::Text(paragraph)) => paragraph.put(&mut question),
                 other => other
                     .as_ref()
@@ -820,7 +883,7 @@ impl Tree {
             return Ok(());
         }
         block[..4].copy_from_slice(&(new.len() as u32).to_le_bytes());
-        let bytes = measure(&block);
+        let bytes = measure.measure(&block);
         let r = &mut Reader::new(&bytes);
         let mut sizes = Vec::with_capacity(new.len());
         for _ in 0..new.len() {
@@ -843,7 +906,7 @@ impl Tree {
     }
 
     fn answer(&mut self, id: Id, width: i32, size: [i32; 2]) {
-        let node = &mut self.nodes[id as usize];
+        let node = &mut self.nodes[slot(id)];
         if width < 0 {
             node.own = Some(size);
         } else {
@@ -869,15 +932,15 @@ impl Tree {
 
     /// Room in a scroll before and after its children.
     fn set_rest(&mut self, scroll: Id, rest: [i64; 2]) {
-        if self.nodes[scroll as usize].rest != rest {
-            self.nodes[scroll as usize].rest = rest;
+        if self.nodes[slot(scroll)].rest != rest {
+            self.nodes[slot(scroll)].rest = rest;
             self.mark_dirty(scroll);
         }
     }
 
     /// Moves what is inside a scroll without the user seeing it, because its place there has changed.
     fn shift(&mut self, scroll: Id, axis: usize, by: i32) {
-        let shift = &mut self.paint[scroll as usize].shift[axis];
+        let shift = &mut self.paint[slot(scroll)].shift[axis];
         *shift += if axis == X && self.right_to_left {
             -by
         } else {

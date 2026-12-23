@@ -2,7 +2,7 @@
 
 use super::solve::{X, Y};
 use super::wire::{Look, Mistake, Says, Wire, put_short};
-use super::{Content, Id, Kind, Measure, NOBODY, Tree, WINDOW};
+use super::{Content, FAR, Id, Kind, Measure, NOBODY, Tree, WINDOW, slot};
 
 /// The numbers of the changes in docs/screen.md.
 pub(super) mod change {
@@ -28,20 +28,23 @@ pub(super) mod change {
 
 pub(super) const VERSION: u8 = 1;
 
+fn near(place: i32) -> i32 {
+    place.clamp(-FAR, FAR)
+}
+
 /// A change with the node it is about.
-fn start(out: &mut Vec<u8>, change: u8, n: usize) {
+fn start(out: &mut Vec<u8>, change: u8, id: Id) {
     change.put(out);
-    (n as Id).put(out);
+    id.put(out);
 }
 
 impl Tree {
     /// Lays out what changed and gives one block for the renderer. It is empty when nothing on the screen changes.
-    pub fn present(&mut self, measure: Measure) -> Result<Vec<u8>, Mistake> {
+    pub fn present(&mut self, measure: &mut dyn Measure) -> Result<Vec<u8>, Mistake> {
         self.layout(measure)?;
         let mut out = vec![VERSION];
         if self.colors.take_changed() {
-            change::COLORS.put(&mut out);
-            put_short(&self.colors.now, &mut out);
+            self.write_colors(&mut out);
         }
         if self.motions.take_changed() {
             change::MOTIONS.put(&mut out);
@@ -52,27 +55,49 @@ impl Tree {
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
         left_over.append(&mut self.gone);
         for id in left_over {
-            self.write_drop(id as usize, &mut out);
+            self.write_drop(slot(id), &mut out);
         }
         for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
-            let n = id as usize;
+            let n = slot(id);
             if self.paint[n].made {
                 let x = if self.right_to_left {
                     self.paint[n].furthest.saturating_sub(to[X])
                 } else {
                     to[X]
                 };
-                start(&mut out, change::SCROLL_TO, n);
-                [x, to[Y]].put(&mut out);
+                start(&mut out, change::SCROLL_TO, id);
+                [x, to[Y]].map(near).put(&mut out);
                 smooth.put(&mut out);
             }
         }
         if let Some(id) = self.focus.take()
-            && self.paint[id as usize].made
+            && self.paint[slot(id)].made
         {
-            start(&mut out, change::FOCUS, id as usize);
+            start(&mut out, change::FOCUS, id);
+        }
+        // A place that isn't in the table is an error for the renderer. So it gets one, which can't be seen.
+        if self.colors_used > self.colors_sent {
+            self.write_colors(&mut out);
         }
         Ok(if out.len() == 1 { Vec::new() } else { out })
+    }
+
+    fn write_colors(&mut self, out: &mut Vec<u8>) {
+        let mut table = self.colors.now.clone();
+        table.resize(table.len().max(self.colors_used), 0);
+        self.colors_sent = table.len();
+        change::COLORS.put(out);
+        put_short(&table, out);
+    }
+
+    /// The renderer refuses a motion that isn't in the table.
+    fn motion(&self, n: usize) -> u16 {
+        let motion = self.paint[n].motion;
+        if usize::from(motion) <= self.motions.now.len() {
+            motion
+        } else {
+            0
+        }
     }
 
     /// Writes a node and what is inside it. `host` is the closest one around it that the renderer knows, and `from` is
@@ -97,8 +122,11 @@ impl Tree {
         }
         self.visited += 1;
         let shown = self.is_shown(n);
-        if shown && n != 0 {
-            self.write_place(n, place, out);
+        if shown {
+            // The window's place is the phone's own.
+            if n != 0 {
+                self.write_place(n, place, out);
+            }
             self.write_values(n, out);
         }
         let node = &mut self.nodes[n];
@@ -117,7 +145,7 @@ impl Tree {
         }
         let kids = std::mem::take(&mut self.nodes[n].kids);
         for &kid in &kids {
-            self.write(kid as usize, host, [place[X], place[Y]], left_over, out);
+            self.write(slot(kid), host, [place[X], place[Y]], left_over, out);
         }
         self.nodes[n].kids = kids;
     }
@@ -133,60 +161,72 @@ impl Tree {
             place[2] = (place[2] - start - end).max(0);
             place[3] = (place[3] - top - bottom).max(0);
         }
+        let place = [
+            near(place[0]),
+            near(place[1]),
+            place[2].min(FAR),
+            place[3].min(FAR),
+        ];
+        let (id, motion) = (self.nodes[n].id, self.motion(n));
         let paint = &mut self.paint[n];
         if paint.place != Some(place) {
-            start(out, change::PLACE, n);
+            start(out, change::PLACE, id);
             place.put(out);
-            (if paint.fresh { 0 } else { paint.motion }).put(out);
+            (if paint.fresh { 0 } else { motion }).put(out);
             paint.place = Some(place);
         }
     }
 
     fn write_values(&mut self, n: usize, out: &mut Vec<u8>) {
+        let (id, motion) = (self.nodes[n].id, self.motion(n));
         let paint = &mut self.paint[n];
         let fresh = std::mem::take(&mut paint.fresh);
         if paint.content.take_changed() || fresh {
+            let used = paint.content.now.as_ref().map_or(0, Content::colors);
+            self.colors_used = self.colors_used.max(used);
             match &paint.content.now {
                 None => {}
                 Some(Content::Text(paragraph)) => {
-                    start(out, change::TEXT, n);
+                    start(out, change::TEXT, id);
                     paragraph.put(out);
                 }
                 Some(Content::Image { source, fit, tint }) => {
-                    start(out, change::IMAGE, n);
+                    start(out, change::IMAGE, id);
                     source.put(out);
                     fit.put(out);
                     tint.put(out);
                 }
                 Some(Content::Canvas(shapes)) => {
-                    start(out, change::CANVAS, n);
+                    start(out, change::CANVAS, id);
                     shapes.put(out);
                 }
                 Some(Content::Input(input)) => {
-                    start(out, change::INPUT, n);
+                    start(out, change::INPUT, id);
                     input.put(out);
                 }
                 Some(Content::Phone { name, data }) => {
-                    start(out, change::PHONE, n);
+                    start(out, change::PHONE, id);
                     name.put(out);
                     data.put(out);
                 }
             }
         }
         if paint.look.take_changed() && !fresh || fresh && paint.look.now.is_some() {
-            start(out, change::LOOK, n);
+            let used = paint.look.now.as_ref().map_or(0, |look| look.colors());
+            self.colors_used = self.colors_used.max(used);
+            start(out, change::LOOK, id);
             match &paint.look.now {
                 Some(look) => look.put(out),
                 None => Look::default().put(out),
             }
-            (if fresh { 0 } else { paint.motion }).put(out);
+            (if fresh { 0 } else { motion }).put(out);
         }
         if paint.hears.take_changed() && !fresh || fresh && paint.hears.now != 0 {
-            start(out, change::HEARS, n);
+            start(out, change::HEARS, id);
             paint.hears.now.put(out);
         }
         if paint.says.take_changed() && !fresh || fresh && paint.says.now.is_some() {
-            start(out, change::SAYS, n);
+            start(out, change::SAYS, id);
             match &paint.says.now {
                 Some(says) => says.put(out),
                 None => Says::default().put(out),
@@ -194,11 +234,12 @@ impl Tree {
         }
         let node = &self.nodes[n];
         if let Some(Kind::Scroll { across }) = node.kind {
-            if paint.scroll != Some((across, node.inside)) {
-                paint.scroll = Some((across, node.inside));
-                start(out, change::SCROLL, n);
+            let inside = node.inside.map(|size| size.clamp(0, FAR));
+            if paint.scroll != Some((across, inside)) {
+                paint.scroll = Some((across, inside));
+                start(out, change::SCROLL, id);
                 across.put(out);
-                node.inside.put(out);
+                inside.put(out);
             }
             let furthest = (node.inside[X] - node.size[X]).max(0);
             let more = furthest - std::mem::replace(&mut paint.furthest, furthest);
@@ -208,8 +249,8 @@ impl Tree {
                 shift[X] = shift[X].saturating_add(more);
             }
             if shift != [0; 2] {
-                start(out, change::SCROLL_BY, n);
-                shift.put(out);
+                start(out, change::SCROLL_BY, id);
+                shift.map(near).put(out);
             }
         }
     }
@@ -217,10 +258,10 @@ impl Tree {
     /// The ones the renderer has to have directly in this node.
     pub(super) fn gather(&self, n: usize, found: &mut Vec<Id>) {
         for &kid in &self.nodes[n].kids {
-            if self.is_shown(kid as usize) {
+            if self.is_shown(slot(kid)) {
                 found.push(kid);
             } else {
-                self.gather(kid as usize, found);
+                self.gather(slot(kid), found);
             }
         }
     }
@@ -228,6 +269,7 @@ impl Tree {
     /// Brings the children the renderer has in `host` in the right order, with as few moves as possible. The ones that
     /// are too much go to `left_over`.
     fn regroup(&mut self, host: usize, left_over: &mut Vec<Id>, out: &mut Vec<u8>) {
+        let host_id = self.nodes[host].id;
         let mut wanted = Vec::new();
         self.gather(host, &mut wanted);
         if wanted == self.paint[host].kids {
@@ -235,13 +277,13 @@ impl Tree {
         }
         for i in 0..self.paint[host].kids.len() {
             let kid = self.paint[host].kids[i];
-            self.paint[kid as usize].slot = i as u32;
+            self.paint[slot(kid)].slot = i as u32;
         }
         let slots: Vec<Option<u32>> = wanted
             .iter()
             .map(|&kid| {
-                let paint = &self.paint[kid as usize];
-                (paint.made && paint.host == host as Id).then_some(paint.slot)
+                let paint = &self.paint[slot(kid)];
+                (paint.made && paint.host == host_id).then_some(paint.slot)
             })
             .collect();
         let stays = longest_rising(&slots);
@@ -254,21 +296,21 @@ impl Tree {
                 at += 1;
                 continue;
             }
-            let k = kid as usize;
+            let k = slot(kid);
             if !self.paint[k].made {
                 self.paint[k].made = true;
                 self.paint[k].fresh = true;
-                start(out, change::MAKE, k);
+                start(out, change::MAKE, kid);
                 self.part(k).put(out);
             } else {
                 let old = self.leave_host(k);
-                if self.paint[k].host == host as Id && old < at {
+                if self.paint[k].host == host_id && old < at {
                     at -= 1;
                 }
             }
-            self.paint[k].host = host as Id;
+            self.paint[k].host = host_id;
             self.paint[host].kids.insert(at, kid);
-            start(out, change::PUT, host);
+            start(out, change::PUT, host_id);
             kid.put(out);
             (at as u32).put(out);
             at += 1;
@@ -295,9 +337,9 @@ impl Tree {
 
     /// Takes a node out of the children the renderer has where it is, and says which one it was.
     fn leave_host(&mut self, n: usize) -> usize {
-        let host = self.paint[n].host as usize;
+        let host = slot(self.paint[n].host);
         let kids = &mut self.paint[host].kids;
-        let at = kids.iter().position(|&kid| kid as usize == n);
+        let at = kids.iter().position(|&kid| slot(kid) == n);
         let at = at.expect("the renderer has it there");
         kids.remove(at);
         at
@@ -309,15 +351,16 @@ impl Tree {
             return;
         }
         // Its host goes too, and takes it along.
-        let host = self.paint[n].host as usize;
+        let host = slot(self.paint[n].host);
         if !self.is_on_screen(host) {
             return self.write_drop(host, out);
         }
         self.leave_host(n);
-        start(out, change::DROP, n);
-        let mut left = vec![n as Id];
+        let id = self.nodes[n].id;
+        start(out, change::DROP, id);
+        let mut left = vec![id];
         while let Some(id) = left.pop() {
-            let paint = &mut self.paint[id as usize];
+            let paint = &mut self.paint[slot(id)];
             left.append(&mut paint.kids);
             paint.made = false;
             paint.regroup = true;
@@ -325,7 +368,7 @@ impl Tree {
             paint.place = None;
             paint.scroll = None;
             paint.furthest = 0;
-            if self.nodes[id as usize].alive {
+            if self.nodes[slot(id)].alive {
                 // It can come back, and then the renderer has to hear everything again.
                 self.mark_stale(id);
             } else {
@@ -335,12 +378,12 @@ impl Tree {
     }
 
     fn is_on_screen(&self, n: usize) -> bool {
-        let mut up = n as Id;
-        while up != NOBODY && self.nodes[up as usize].alive {
+        let mut up = self.nodes[n].id;
+        while up != NOBODY && self.nodes[slot(up)].alive {
             if up == WINDOW {
                 return true;
             }
-            up = self.nodes[up as usize].parent;
+            up = self.nodes[slot(up)].parent;
         }
         false
     }

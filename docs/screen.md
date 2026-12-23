@@ -9,10 +9,14 @@ says what the user did. This is a draft until [step 7 and 9](plan.md) use both s
   number of bytes and then UTF-8. A `bool` is a `u8`, 0 or 1.
 - Places and sizes are whole pixels of the phone. The engine turns the units of a script into pixels, so nothing is rounded
   twice. Font sizes are pixels too, with the user's font scale already in them, as `f32`.
-- A **node** is a `u32` that the engine picks. It can be used again after `drop`. Node 0 is the window: a box that always exists.
+- A **node** is a `u32` that the engine picks. Node 0 is the window: a box that always exists. The renderer only compares the
+  numbers. For the engine the lower 20 bits are a slot, and the upper 12 count how often the slot was used, so the next node in
+  a slot has another number.
 - `x` starts at the left, also for languages written from right to left. The engine has mirrored already.
 - The renderer checks every read against the end of the bytes. A block with a mistake is an error with the position in it, and
   never a crash without a message. What came before the mistake may be on the screen.
+- Numbers have limits: an opacity is from 0 to 1, a place at most 2²⁹ pixels away. The renderer refuses others. A script can
+  work out anything, so the engine moves a number to its limit first, and a colour or motion that no table has becomes none.
 - The engine has a thread of its own. `present` and `deliver` never wait for the other side. `measure` is called on the
   engine's thread and answers at once.
 
@@ -76,6 +80,9 @@ width, height and first baseline as `i32`, rounded up. A width that is rounded d
 fits. The renderer keeps the layout and draws the same one later, so both always agree.
 
 ## `deliver`: what the user did
+
+The renderer doesn't wait, so an event can come after its node has gone or has stopped hearing it. The engine drops those. A
+mistake in the bytes is an error with its position, as in `present`.
 
 One block for each event. It starts with a `u8`:
 

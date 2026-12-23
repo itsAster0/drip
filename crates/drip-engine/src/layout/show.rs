@@ -1,0 +1,191 @@
+//! The screen as text, for people and for tests: a line for each node, with what is inside it further to the right. What
+//! has its usual value is left out.
+
+use super::screen::{Screen, Shown};
+use super::wire::{Color, Form, Input, InputKind, Look, Paragraph, Role, Says};
+use super::{Content, Id, WINDOW, hears};
+use std::fmt::{Display, Formatter, Result};
+
+impl Display for Screen {
+    fn fmt(&self, f: &mut Formatter) -> Result {
+        show(self, WINDOW, 0, f)
+    }
+}
+
+fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
+    let node = &screen.nodes[&id];
+    write!(f, "{:1$}", "", depth * 2)?;
+    if id == WINDOW {
+        f.write_str("window")?;
+    } else {
+        let name = match node.part {
+            1 => "box",
+            2 => "text",
+            3 => "image",
+            4 => "canvas",
+            5 => "input",
+            6 => "scroll",
+            _ => "phone",
+        };
+        let [x, y, width, height] = node.place;
+        write!(f, "{name} {x},{y} {width}x{height}")?;
+    }
+    if let Some(content) = &node.content {
+        show_content(content, f)?;
+    }
+    if let Some((across, [width, height])) = node.scroll {
+        let way = if across { "across" } else { "down" };
+        let [x, y] = node.scrolled;
+        write!(f, " {way} inside={width}x{height} at={x},{y}")?;
+    }
+    show_look(&node.look, f)?;
+    show_hears(node, f)?;
+    show_says(&node.says, f)?;
+    if id == screen.focus && id != WINDOW {
+        f.write_str(" focus")?;
+    }
+    f.write_str("\n")?;
+    for &kid in &node.kids {
+        show(screen, kid, depth + 1, f)?;
+    }
+    Ok(())
+}
+
+fn show_content(content: &Content, f: &mut Formatter) -> Result {
+    match content {
+        Content::Text(paragraph) => show_text(paragraph, f),
+        Content::Image { source, fit, tint } => {
+            write!(f, " {source:?} {}", format!("{fit:?}").to_lowercase())?;
+            show_color("tint", *tint, f)
+        }
+        Content::Canvas(shapes) => {
+            for shape in shapes {
+                let form = match shape.form {
+                    Form::Line(_) => "line",
+                    Form::Rectangle(_) => "rectangle",
+                    Form::Circle(_) => "circle",
+                    Form::Path(_) => "path",
+                };
+                write!(f, " {form}")?;
+            }
+            Ok(())
+        }
+        Content::Input(input) => show_input(input, f),
+        Content::Phone { name, data } => write!(f, " {name:?} {} bytes", data.len()),
+    }
+}
+
+fn show_text(paragraph: &Paragraph, f: &mut Formatter) -> Result {
+    let text: String = paragraph
+        .pieces
+        .iter()
+        .map(|piece| piece.text.as_str())
+        .collect();
+    write!(f, " {text:?}")?;
+    let style = paragraph
+        .pieces
+        .first()
+        .map_or(&paragraph.style, |piece| &piece.style);
+    write!(f, " size={}", style.size)?;
+    if style.weight != 400 {
+        write!(f, " weight={}", style.weight)?;
+    }
+    show_color("color", style.color, f)
+}
+
+fn show_input(input: &Input, f: &mut Formatter) -> Result {
+    // Never a password, also not how long it is.
+    match (input.kind, input.value.is_empty()) {
+        (InputKind::Password, false) => f.write_str(" (a password)")?,
+        _ => write!(f, " {:?}", input.value)?,
+    }
+    if !input.hint.is_empty() {
+        write!(f, " hint={:?}", input.hint)?;
+    }
+    if input.kind != InputKind::Text {
+        write!(f, " kind={}", format!("{:?}", input.kind).to_lowercase())?;
+    }
+    if !input.on {
+        f.write_str(" off")?;
+    }
+    Ok(())
+}
+
+fn show_look(look: &Look, f: &mut Formatter) -> Result {
+    let usual = Look::default();
+    show_color("fill", look.fill, f)?;
+    show_color("gradient", look.gradient, f)?;
+    if look.corners != usual.corners {
+        let [a, b, c, d] = look.corners;
+        if look.corners == [a; 4] {
+            write!(f, " corners={a}")?;
+        } else {
+            write!(f, " corners={a},{b},{c},{d}")?;
+        }
+    }
+    for (name, value, usual) in [
+        ("border", look.border, usual.border),
+        ("shadow", look.shadow, usual.shadow),
+        ("opacity", look.opacity, usual.opacity),
+        ("scale", look.scale, usual.scale),
+        ("blur", look.blur, usual.blur),
+    ] {
+        if value != usual {
+            write!(f, " {name}={value}")?;
+        }
+    }
+    if look.cut_off {
+        f.write_str(" cut_off")?;
+    }
+    if look.pressed.is_some() {
+        f.write_str(" pressed")?;
+    }
+    Ok(())
+}
+
+fn show_color(name: &str, color: Color, f: &mut Formatter) -> Result {
+    match color {
+        Color::None => Ok(()),
+        Color::Is(value) => write!(f, " {name}=#{value:08x}"),
+        Color::Named(place) => write!(f, " {name}={place}"),
+    }
+}
+
+fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
+    let names = [
+        (hears::TAP, "tap"),
+        (hears::LONG, "long"),
+        (hears::DRAG_ACROSS, "drag_across"),
+        (hears::DRAG_DOWN, "drag_down"),
+        (hears::SCROLLING, "scrolling"),
+    ];
+    let heard: Vec<&str> = names
+        .iter()
+        .filter(|(bit, _)| node.hears & bit != 0)
+        .map(|&(_, name)| name)
+        .collect();
+    if heard.is_empty() {
+        Ok(())
+    } else {
+        write!(f, " hears={}", heard.join(","))
+    }
+}
+
+fn show_says(says: &Says, f: &mut Formatter) -> Result {
+    if says.role != Role::None {
+        write!(f, " role={}", format!("{:?}", says.role).to_lowercase())?;
+    }
+    let states = ["can_be_on", "on", "selected", "disabled", "hidden"];
+    for (i, name) in states.iter().enumerate() {
+        if says.state & 1 << i != 0 {
+            write!(f, " {name}")?;
+        }
+    }
+    if !says.label.is_empty() {
+        write!(f, " says={:?}", says.label)?;
+    }
+    if !says.value.is_empty() {
+        write!(f, " value={:?}", says.value)?;
+    }
+    Ok(())
+}

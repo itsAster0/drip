@@ -1,0 +1,73 @@
+//! What the user did, on its way from the renderer to the script.
+
+use super::wire::{Event, Mistake};
+use super::{Content, Kind, Tree, hears};
+
+impl Tree {
+    /// Reads one block of `deliver` and checks it. What the renderer already shows is taken over here: the size of the window,
+    /// what was typed and the size of a picture.
+    ///
+    /// The renderer doesn't wait for the engine. So the node of an event can be gone, or doesn't hear it any more. That is no
+    /// mistake, and there is nothing to do.
+    pub fn deliver(&mut self, bytes: &[u8]) -> Result<Option<Event>, Mistake> {
+        let event = Event::read(bytes)?;
+        let id = match event {
+            Event::Back => return Ok(Some(event)),
+            Event::Window(ref window) => {
+                self.set_window(
+                    window.width,
+                    window.height,
+                    window.unit,
+                    window.right_to_left,
+                );
+                return Ok(Some(event));
+            }
+            Event::Tap(node) | Event::Long(node) | Event::Submit(node) => node,
+            Event::Drag { node, .. }
+            | Event::Scrolled { node, .. }
+            | Event::Typed { node, .. }
+            | Event::Focus { node, .. }
+            | Event::Pictured { node, .. } => node,
+        };
+        let Ok(n) = self.known(id) else {
+            return Ok(None);
+        };
+        let (kind, paint) = (self.nodes[n].kind, &self.paint[n]);
+        if !paint.made {
+            return Ok(None);
+        }
+        let scrolls = matches!(kind, Some(Kind::Scroll { .. }));
+        let bits = match event {
+            Event::Tap(_) => hears::TAP,
+            Event::Long(_) => hears::LONG,
+            Event::Drag { .. } => hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Event::Scrolled { .. } => hears::SCROLLING,
+            _ => 0,
+        };
+        let fits = match event {
+            Event::Scrolled { .. } => scrolls,
+            Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
+            _ if bits != 0 => kind.is_some() && !scrolls,
+            _ => matches!(paint.content.now, Some(Content::Input(_))),
+        };
+        if !fits {
+            return Err(Mistake {
+                at: 1,
+                what: "a node that can't send this event",
+            });
+        }
+        if bits != 0 && paint.hears.now & bits == 0 {
+            return Ok(None);
+        }
+        match &event {
+            Event::Typed { run, value, .. } => {
+                self.typed(id, *run, value).expect("it is an input");
+            }
+            Event::Pictured {
+                size: Some(size), ..
+            } => self.set_own_size(id, *size).expect("it is an image"),
+            _ => {}
+        }
+        Ok(Some(event))
+    }
+}
