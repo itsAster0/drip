@@ -177,7 +177,18 @@ A name can't hide another one in the same function.
 - Drawing never changes state. Only events do.
 - Another file can read `pub state` but not set or change it.
 - `state count = 50 for query` starts again at 50 when `query` changes. A field that starts with a saved name
-  is `state name = profile.name for profile.name`.
+  is `state name = profile.name for profile.name`. Several can start again together. When a new `otp` comes, the typed code and
+  the message under it are gone, and drawing again for any other reason keeps them:
+
+```
+view OtpField(otp: Otp) {
+  state code = "" for otp
+  state problem: text? = nil for otp
+
+  input(value: code) { new => code = new }
+  if let why = problem { text(why, .bad) }
+}
+```
 
 ## Saved values
 
