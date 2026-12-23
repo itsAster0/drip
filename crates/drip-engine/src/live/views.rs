@@ -5,6 +5,7 @@ mod list;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks};
+use super::sources::Seen;
 use super::told::Tale;
 use crate::layout::{self, Id, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter};
@@ -192,7 +193,7 @@ pub struct Views {
     fresh: Vec<Part>,
     kids: Vec<Id>,
     passed: Vec<Held>,
-    shown: Vec<(u64, u32)>,
+    shown: Vec<(u64, u32, Seen)>,
     /// The new holders that are open, and which of the old parts are still to come in each.
     open: Vec<(u32, u32, u32)>,
     gone: Vec<(u32, u32)>,
@@ -264,7 +265,7 @@ impl Views {
                 self.each_read(part.of, each);
             } else if part.means == Means::List {
                 let rows = self.rows(part.of);
-                for row in (0..rows.len()).filter(|&row| rows.is_made(row)) {
+                for row in (0..rows.len()).filter(|&row| rows.is_near(row)) {
                     self.each_read(rows.view(row), each);
                 }
             }

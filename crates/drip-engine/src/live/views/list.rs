@@ -27,6 +27,8 @@ pub(super) struct Rows {
     /// `NONE` for a row that was never drawn, or has no state and is far away.
     views: Vec<u32>,
     pub worn: Worn,
+    /// The rows that were in the tree when the list left it, because another screen is over it.
+    left: Range<usize>,
 }
 
 /// What a new list means for the rows, first to last.
@@ -49,6 +51,7 @@ impl Rows {
             keys: Vec::new(),
             views: Vec::new(),
             worn,
+            left: 0..0,
         }
     }
 
@@ -78,6 +81,7 @@ impl Rows {
     pub fn put_in(&mut self, node: Id) {
         if self.node != node {
             self.node = node;
+            self.left = 0..0;
             if let Some(list) = &mut self.list {
                 list.begin_in(node);
                 self.moved = true;
@@ -159,6 +163,23 @@ impl Rows {
         self.views.splice(front..front + old.len(), views);
         self.items = items;
         self.keys = keys;
+    }
+
+    /// The tree doesn't have the list any more. All that is known about it stays.
+    pub fn leave(&mut self) {
+        if self.node == NONE {
+            return;
+        }
+        self.node = NONE;
+        if let Some(list) = &mut self.list {
+            self.left = list.made();
+            list.leave();
+        }
+    }
+
+    /// Whether a row can be seen or is close to that, or was when the list left the tree.
+    pub fn is_near(&self, row: usize) -> bool {
+        self.is_made(row) || self.left.contains(&row) && self.views[row] != NONE
     }
 
     /// Whether a row is in the tree.

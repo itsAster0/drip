@@ -309,10 +309,7 @@ impl Views {
                 continue;
             }
             let rows = self.lists[of as usize].as_mut().expect("its rows");
-            rows.node = NONE;
-            if let Some(list) = &mut rows.list {
-                list.leave();
-            }
+            rows.leave();
             for row in 0..rows.len() {
                 let view = self.rows(of).view(row);
                 any |= view != NONE && self.sleep(tree, view);

@@ -672,15 +672,56 @@ fn a_source_that_no_open_screen_shows_is_not_fetched() {
     assert!(phone.waits().is_empty());
 }
 
+impl Phone {
+    fn tick(&mut self, now: i64) -> usize {
+        self.live.tick(&mut self.said, now);
+        self.draw()
+    }
+
+    /// The phone's own way back.
+    fn back(&mut self) -> usize {
+        self.live.deliver(&mut self.said, &[8]).unwrap();
+        self.draw()
+    }
+}
+
+#[test]
+fn a_covered_screen_starts_no_fetch() {
+    let text = SOURCE.replace("= load()", "= load() fresh for 5s");
+    let mut phone = Phone::new(&text);
+    phone.answer();
+    phone.press("Other", "");
+    phone.tick(60_000);
+    assert!(phone.waits().is_empty());
+    // Coming back shows the old value and fetches a new one.
+    phone.back();
+    assert!(phone.has("100 seats"));
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(phone.has("200 seats"));
+
+    // The same for one that failed, which is tried again when it's seen.
+    phone.press("Break", "");
+    phone.press("Refresh", "");
+    phone.press("Other", "");
+    phone.answer();
+    phone.tick(600_000);
+    assert!(phone.waits().is_empty());
+    phone.back();
+    assert_eq!(phone.waits().len(), 1);
+}
+
 /// Each row shows a source of its own, and there are more of them than are kept without a screen.
 const SEATS: &str = r#"
 source seats(of: int): int = load(of)
 fn load(of: int) -> int! { wait(1s)  return of * 10 }
 screen Rows() {
+  button("Cover") { go(Over()) }
   list([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]) { n =>
     page(seats(n)) { free => text("{n} has {free}") }
   }
 }
+screen Over() { text("Over") }
 fn main() { go(Rows()) }
 "#;
 
@@ -699,4 +740,11 @@ fn each_row_shows_the_source_for_its_inputs() {
         "{}",
         phone.window.screen
     );
+
+    // Under another screen, all of them stay, although there are more than are kept without a screen.
+    phone.press("Cover", "");
+    assert!(phone.has("Over"));
+    phone.back();
+    assert!(phone.has("0 has 0") && phone.has("7 has 70"));
+    assert!(phone.waits().is_empty());
 }

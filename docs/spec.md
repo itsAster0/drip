@@ -402,7 +402,7 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
 - **`fresh for 6h`: older than that, and it's fetched again by itself.** The old value stays on the screen until the new one
   is there, so nobody looks at an empty page.
 - That happens when it's shown, while it's on the screen, when the app comes back and when the network does. What no
-  screen shows isn't fetched.
+  screen shows, or only one under another, isn't fetched.
 - Without `fresh for`, it's fetched once each time the app opens.
 - **`keep for 1d`: older than that, and it isn't shown at all.** It's removed from the phone too. Use it when an old answer
   is worse than none. Without it, the answer stays until the phone needs the space, and the ones not used for longest go

@@ -227,22 +227,25 @@ impl<I: Interpreter + Draws> Live<I> {
         self.settle(out);
     }
 
-    /// Tells the sources which of them the open screens show, and says whether that changed something to draw. A screen shows a source when
-    /// one of its views read it.
+    /// Tells the sources which of them the open screens read, and says whether that changed something to draw. Only the last screen can be
+    /// seen.
     fn show_sources(&mut self, out: &mut impl Outside) -> bool {
         if !self.sources.any() {
             return false;
         }
         let mut shown = std::mem::take(&mut self.views.shown);
         shown.clear();
-        for at in 0..self.views.screens.len() {
-            self.views
-                .each_read(self.views.screens[at].view, &mut |cell| {
-                    shown.extend(self.sources.of_cell(cell));
-                });
+        let mut seen = Seen::Now;
+        for screen in self.views.screens.iter().rev() {
+            self.views.each_read(screen.view, &mut |cell| {
+                let found = self.sources.of_cell(cell);
+                shown.extend(found.map(|(scope, fetch)| (scope, fetch, seen)));
+            });
+            seen = Seen::Covered;
         }
+        // One that both read counts as seen, because that comes first.
         shown.sort_unstable();
-        shown.dedup();
+        shown.dedup_by_key(|it| (it.0, it.1));
         self.show_only(out, &shown);
         self.views.shown = shown;
         !self.views.changed.is_empty()

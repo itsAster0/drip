@@ -102,7 +102,8 @@ It reads only what it needs for that. So a refresh in the background draws nothi
 each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
 frame.
 
-- **A screen under another one still counts**, because it's open. Its fetch goes on, and `back` finds the answer.
+- **A screen under another one starts no fetch.** Nobody sees it, so that would only cost battery and data. One that runs already goes on,
+  and what the screen has stays. When `back` shows it again, what got old by then is fetched.
 - A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
   and 1,000 rows then fetch only for those near what can be seen.
 - **A field that gets what it had is no change.** Merging writes all fields again, so 1,000 courses with one other number draw one row.
