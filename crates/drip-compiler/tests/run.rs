@@ -140,3 +140,34 @@ fn only_what_is_used_goes_into_the_module() {
     assert!(module.nums.is_empty() && module.texts.is_empty() && module.records.is_empty());
     assert_eq!(module.types.len(), 2);
 }
+
+#[test]
+fn what_is_too_large_says_so() {
+    let all = |count: usize, one: &dyn Fn(usize) -> String, between: &str| {
+        let all: Vec<String> = (0..count).map(one).collect();
+        all.join(between)
+    };
+    let values = |count| {
+        let lets = all(count, &|at| format!("  let a{at} = one({at})\n"), "");
+        let sum = all(count, &|at| format!("  sum += a{at}\n"), "");
+        format!(
+            "fn one(n: int) -> int {{ n }}\nfn main() -> int {{\n{lets}  var sum = 0\n{sum}  return sum\n}}"
+        )
+    };
+    let record = |count| {
+        let fields = all(count, &|at| format!("a{at}: int = {at}"), ", ");
+        format!("type A {{ {fields} }}\nfn main() -> int {{ A {{ }}.a7 }}")
+    };
+    let inputs = |count| {
+        let inputs = all(count, &|at| format!("a{at}: int"), ", ");
+        let given = all(count, &|at| at.to_string(), ", ");
+        format!("fn many({inputs}) -> int {{ a7 }}\nfn main() -> int {{ many({given}) }}")
+    };
+    assert_eq!(run(&values(200)), "19900");
+    assert_eq!(run(&record(200)), "7");
+    assert_eq!(run(&inputs(200)), "7");
+    for program in [values(300), record(300), inputs(300)] {
+        let got = run(&program);
+        assert!(got.contains(": E101: "), "{got}");
+    }
+}
