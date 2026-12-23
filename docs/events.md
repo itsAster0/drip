@@ -107,7 +107,8 @@ in one ends them all. A bug takes back what its own part changed since that part
 them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
 
 **Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
-a record made since the last pause. So `Undo` doesn't change the fields of such a record.
+a record that the task made itself since its last pause. So `Undo` doesn't change the fields of such a record. One that a first value made
+while the task opened a scope isn't its own.
 
 **After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
 in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
@@ -236,7 +237,7 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;

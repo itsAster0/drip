@@ -438,11 +438,15 @@ impl Places {
         }
     }
 
-    /// This record was made just now.
+    /// This record was made just now. In epoch 0 it belongs to no task, so what others know of their own stays.
     #[inline]
     fn made_in(&mut self, row: usize, epoch: u32) {
         let at = row - self.first;
         let word = &mut self.words[at / 64];
+        if epoch == 0 {
+            word.fresh &= !(1 << (at % 64));
+            return;
+        }
         if word.epoch != epoch {
             word.epoch = epoch;
             word.fresh = 0;

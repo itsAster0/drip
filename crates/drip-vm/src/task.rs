@@ -396,6 +396,8 @@ impl Vm {
                     continue;
                 }
                 let mut task = self.new_task(0, version, state.func as usize);
+                // The task that opens this scope still has to know which records are its own.
+                task.epoch = 0;
                 if state.kind != 0 {
                     task.stack[FIRST] = scope;
                 }
