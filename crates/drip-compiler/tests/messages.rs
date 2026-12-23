@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 78] = [
+const MISTAKES: [(&str, &str, &str); 79] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -128,6 +128,11 @@ const MISTAKES: [(&str, &str, &str); 78] = [
     (
         "fn f() {\n  var counts = {}\n}",
         "2:16 `{ }` isn't a value",
+        "write `var counts: [text: int] = [:]` for an empty map, with the types of what it will hold",
+    ),
+    (
+        "fn f() {\n  var counts: [text: int] = {}\n}",
+        "2:29 `{ }` isn't a value",
         "write `[:]` for an empty map, or `[]` for an empty list",
     ),
     (

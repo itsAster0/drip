@@ -25,6 +25,7 @@ Left is what people write out of habit, right is what to write here.
 | `for (item in items) { }` | `for item in items { }` | |
 | `for (let i = 0; i < 10; i++) { }` | `for i in 0..10 { }` | Goes from 0 to 9 |
 | `x = null` | `x = nil` | |
+| `var counts = {}` | `var counts: [text: int] = [:]` | What starts empty says its type |
 | `let n = a?.name` | `if let b = a { text(b.name) }` | Look inside only when it's there |
 | `let n = a!` | `let n = a else { return }` | Nothing can be forced open |
 | `let x = f() else return` | `let x = f() else { return }` | The block has braces |
@@ -53,6 +54,9 @@ Left is what people write out of habit, right is what to write here.
 | `items.map { it.name }` | `items.map(c => c.name)` | A small function has a name for its input |
 | `let count = items.length` | `let count = items.len` | |
 | `items.append(x)` | `items.push(x)` | |
+| `let first = items.first` | `let first = items.get(0)` | `nil` when the list is empty |
+| `let none = items.isEmpty()` | `let none = items.len == 0` | |
+| `items.forEach(c => toast(c.name))` | `for c in items { toast(c.name) }` | |
 | `let all: List<int> = []` | `let all: [int] = []` | |
 | `fn f(s: string) { }` | `fn f(s: text) { }` | Also `num` for `float` and `double` |
 | `wait(300)` | `wait(300ms)` | A length of time says its unit |
