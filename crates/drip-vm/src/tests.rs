@@ -1,0 +1,1324 @@
+use crate::{Limits, Vm};
+use drip_code::{Bug, Func, Ins, Module, Op, Type, check};
+
+const LIMITS: Limits = Limits {
+    steps: 100_000,
+    depth: 200,
+    bytes: 1 << 20,
+};
+
+// The types of every test module.
+const INT: u16 = 0;
+const NUM: u16 = 1;
+const BOOL: u16 = 2;
+const TEXT: u16 = 3;
+const INTS: u16 = 4;
+const LISTS: u16 = 5;
+/// Text to Int.
+const COUNTS: u16 = 6;
+/// Text to List(Int).
+const GROUPS: u16 = 7;
+/// Record 0: a List(Int), a Map(Text, List(Int)) and an Opt of itself.
+const NODE: u16 = 8;
+const MAYBE: u16 = 9;
+const MAYBE_INTS: u16 = 10;
+const MAYBE_TEXT: u16 = 11;
+/// Record 1: an Int and a Num.
+const PAIR: u16 = 12;
+/// Int to List(List(Int)).
+const NESTED: u16 = 13;
+const FLAGS: u16 = 14;
+const TEXTS: u16 = 15;
+/// The same as `INTS`, a second time.
+const INTS2: u16 = 16;
+const NODES: u16 = 17;
+
+fn i(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
+    Ins { op, a, b, c, k }
+}
+
+fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
+    Func {
+        inputs,
+        result,
+        regs: regs.to_vec(),
+        code: code.to_vec(),
+    }
+}
+
+fn module(funcs: Vec<Func>) -> Module {
+    Module {
+        types: vec![
+            Type::Int,
+            Type::Num,
+            Type::Bool,
+            Type::Text,
+            Type::List(INT),
+            Type::List(INTS),
+            Type::Map(TEXT, INT),
+            Type::Map(TEXT, INTS),
+            Type::Record(0),
+            Type::Opt(NODE),
+            Type::Opt(INTS),
+            Type::Opt(TEXT),
+            Type::Record(1),
+            Type::Map(INT, LISTS),
+            Type::Map(BOOL, INT),
+            Type::List(TEXT),
+            Type::List(INT),
+            Type::List(NODE),
+        ],
+        records: vec![vec![INTS, GROUPS, MAYBE], vec![INT, NUM]],
+        ints: vec![i64::MAX, i64::MIN, 1 << 40],
+        nums: vec![
+            0.5,
+            f64::NAN,
+            1e300,
+            -0.0,
+            9_223_372_036_854_775_808.0,
+            -2.5,
+        ],
+        texts: vec!["ab".into(), String::new(), "né€😀".into(), "k".into()],
+        funcs,
+    }
+}
+
+fn vm(funcs: Vec<Func>, limits: Limits, always: bool) -> Vm {
+    let mut vm = Vm::new(check(module(funcs)).unwrap(), limits);
+    if always {
+        vm.heap.always();
+    }
+    vm
+}
+
+/// Runs function 0 with cleanup at every chance and without any, and gives what both answered.
+fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
+    let run = |always| {
+        let mut vm = vm(funcs.clone(), limits, always);
+        let result = vm.run(0, &[]);
+        vm.heap.count();
+        result.map(|value| match value {
+            Some(value) => vm.show(value, funcs[0].result.unwrap()),
+            None => "none".into(),
+        })
+    };
+    let result = run(false);
+    assert_eq!(run(true), result);
+    result
+}
+
+fn one(regs: &[u16], result: u16, code: &[Ins]) -> Result<String, Bug> {
+    answer(vec![func(0, Some(result), regs, code)], LIMITS)
+}
+
+/// An instruction on two Ints, with the result in register 0.
+fn ints(op: Op, x: i64, y: i64, k: i32, result: u16) -> Result<String, Bug> {
+    let code = [
+        i(Op::IntK, 1, 0, 0, 0),
+        i(Op::IntK, 2, 0, 0, 1),
+        i(op, 0, 1, 2, k),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let mut m = module(vec![func(0, Some(result), &[result, INT, INT], &code)]);
+    m.ints = vec![x, y];
+    let mut vm = Vm::new(check(m).unwrap(), LIMITS);
+    vm.run(0, &[]).map(|value| vm.show(value.unwrap(), result))
+}
+
+fn nums(op: Op, x: f64, y: f64) -> Result<u64, Bug> {
+    let code = [
+        i(Op::Num, 1, 0, 0, 0),
+        i(Op::Num, 2, 0, 0, 1),
+        i(op, 0, 1, 2, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let mut m = module(vec![func(0, Some(NUM), &[NUM, NUM, NUM], &code)]);
+    m.nums = vec![x, y];
+    let mut vm = Vm::new(check(m).unwrap(), LIMITS);
+    vm.run(0, &[]).map(Option::unwrap)
+}
+
+#[test]
+fn whole_numbers() {
+    let ok = |op, x, y, k| ints(op, x, y, k, INT).unwrap().parse::<i64>().unwrap();
+    assert_eq!(ok(Op::AddI, 3, -5, 0), -2);
+    assert_eq!(ok(Op::SubI, 3, -5, 0), 8);
+    assert_eq!(ok(Op::MulI, 3, -5, 0), -15);
+    assert_eq!(ok(Op::AddIK, 3, 0, -7), -4);
+    assert_eq!(ok(Op::MulIK, 3, 0, -7), -21);
+    for (x, y, div, rem) in [
+        (7, 2, 3, 1),
+        (-7, 2, -4, 1),
+        (7, -2, -4, -1),
+        (-7, -2, 3, -1),
+        (6, -2, -3, 0),
+        (0, 5, 0, 0),
+    ] {
+        assert_eq!(
+            (ok(Op::DivI, x, y, 0), ok(Op::RemI, x, y, 0)),
+            (div, rem),
+            "{x} {y}"
+        );
+    }
+    assert_eq!(ok(Op::RemI, i64::MIN, -1, 0), 0);
+    assert_eq!(ok(Op::RemIK, 9, 0, 7), 2);
+    assert_eq!(ok(Op::RemIK, -9, 0, 7), 5);
+    assert_eq!(ok(Op::RemIK, 1 << 40, 0, 7), (1 << 40) % 7);
+    for (op, x, y, k) in [
+        (Op::AddI, i64::MAX, 1, 0),
+        (Op::SubI, i64::MIN, 1, 0),
+        (Op::MulI, i64::MAX, 2, 0),
+        (Op::DivI, i64::MIN, -1, 0),
+        (Op::AddIK, i64::MAX, 0, 1),
+        (Op::MulIK, i64::MIN, 0, -1),
+    ] {
+        assert_eq!(ints(op, x, y, k, INT), Err(Bug::Overflow), "{op:?}");
+    }
+    assert_eq!(ints(Op::DivI, 1, 0, 0, INT), Err(Bug::DivZero));
+    assert_eq!(ints(Op::RemI, 1, 0, 0, INT), Err(Bug::DivZero));
+}
+
+#[test]
+fn comparing() {
+    let is = |op, x, y| ints(op, x, y, 0, BOOL).unwrap() == "true";
+    for (x, y) in [(1, 2), (2, 1), (2, 2), (-1, 1), (i64::MIN, i64::MAX)] {
+        assert_eq!(is(Op::EqI, x, y), x == y);
+        assert_eq!(is(Op::LtI, x, y), x < y);
+        assert_eq!(is(Op::LeI, x, y), x <= y);
+    }
+    for (x, y) in [
+        (1.0, 2.0),
+        (2.0, 1.0),
+        (0.0, -0.0),
+        (f64::NAN, f64::NAN),
+        (f64::NAN, 1.0),
+    ] {
+        assert_eq!(nums(Op::EqN, x, y), Ok(u64::from(x == y)));
+        assert_eq!(nums(Op::LtN, x, y), Ok(u64::from(x < y)));
+        assert_eq!(nums(Op::LeN, x, y), Ok(u64::from(x <= y)));
+    }
+    let not = [
+        i(Op::Bool, 1, 0, 0, 1),
+        i(Op::Not, 0, 1, 0, 0),
+        i(Op::Not, 1, 0, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    assert_eq!(one(&[BOOL, BOOL], BOOL, &not).unwrap(), "true");
+}
+
+#[test]
+fn decimals() {
+    let is = |op, x: f64, y: f64| f64::from_bits(nums(op, x, y).unwrap());
+    assert_eq!(is(Op::AddN, 1.5, 2.0), 3.5);
+    assert_eq!(is(Op::SubN, 1.5, 2.0), -0.5);
+    assert_eq!(is(Op::MulN, 1.5, 2.0), 3.0);
+    assert_eq!(is(Op::DivN, 1.0, 0.0), f64::INFINITY);
+    assert_eq!(nums(Op::Floor, -2.5, 0.0), Ok((-3i64).cast_unsigned()));
+    let two63 = 9_223_372_036_854_775_808.0;
+    assert_eq!(nums(Op::Floor, -two63, 0.0), Ok(i64::MIN.cast_unsigned()));
+    for x in [two63, -two63 * 1.5, f64::NAN, f64::INFINITY] {
+        assert_eq!(nums(Op::Floor, x, 0.0), Err(Bug::Overflow));
+    }
+    // 3 * 0.5 = 1.5, then 1.5 * -2.5 + 3
+    let code = [
+        i(Op::Int, 0, 0, 0, 3),
+        i(Op::Num, 1, 0, 0, 0),
+        i(Op::ScaleN, 2, 0, 1, 0),
+        i(Op::Num, 1, 0, 0, 5),
+        i(Op::ToNum, 3, 0, 0, 0),
+        i(Op::MulAddN, 2, 1, 3, 0),
+        i(Op::Ret, 2, 0, 0, 0),
+    ];
+    let right = format!("0x{:016x}", (-0.75f64).to_bits());
+    assert_eq!(one(&[INT, NUM, NUM, NUM], NUM, &code).unwrap(), right);
+    let nan = [i(Op::Num, 0, 0, 0, 1), i(Op::Ret, 0, 0, 0, 0)];
+    assert_eq!(one(&[NUM], NUM, &nan).unwrap(), "nan");
+}
+
+#[test]
+fn jumps() {
+    // Each jump skips the instruction that would set register 2, and one that stays doesn't.
+    let jumps = |ins: Ins| {
+        let code = [
+            i(Op::Int, 0, 0, 0, -1),
+            i(Op::Int, 1, 0, 0, 5),
+            i(Op::Bool, 3, 0, 0, 1),
+            Ins { k: 5, ..ins },
+            i(Op::Int, 2, 0, 0, 1),
+            i(Op::Ret, 2, 0, 0, 0),
+        ];
+        one(&[INT, INT, INT, BOOL, BOOL], INT, &code).unwrap() == "0"
+    };
+    assert!(jumps(i(Op::Jump, 0, 0, 0, 0)));
+    assert!(jumps(i(Op::JumpIf, 3, 0, 0, 0)) && !jumps(i(Op::JumpIf, 4, 0, 0, 0)));
+    assert!(jumps(i(Op::JumpNot, 4, 0, 0, 0)) && !jumps(i(Op::JumpNot, 3, 0, 0, 0)));
+    assert!(jumps(i(Op::JumpLtI, 0, 1, 0, 0)) && !jumps(i(Op::JumpLtI, 1, 1, 0, 0)));
+    assert!(jumps(i(Op::JumpLeI, 1, 1, 0, 0)) && !jumps(i(Op::JumpLeI, 1, 0, 0, 0)));
+    assert!(jumps(i(Op::JumpLtIK, 1, 0, 6, 0)) && !jumps(i(Op::JumpLtIK, 1, 0, 5, 0)));
+    assert!(!jumps(i(Op::JumpLtIK, 1, 0, 0, 0)) && jumps(i(Op::JumpLtIK, 0, 0, 200, 0)));
+}
+
+#[test]
+fn each_step_counts() {
+    let run = |code: &[Ins], steps| {
+        let limits = Limits { steps, ..LIMITS };
+        answer(
+            vec![
+                func(0, Some(INT), &[INT, INT], code),
+                func(0, None, &[], &[i(Op::RetNone, 0, 0, 0, 0)]),
+            ],
+            limits,
+        )
+    };
+    // Goes round 3 times, and the last `Loop` doesn't jump.
+    let looped = [
+        i(Op::Int, 1, 0, 0, 3),
+        i(Op::Loop, 0, 1, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(run(&looped, 3).unwrap(), "3");
+    assert_eq!(run(&looped, 2), Err(Bug::Time));
+    let back = [
+        i(Op::JumpLtIK, 0, 0, 1, 2),
+        i(Op::Ret, 0, 0, 0, 0),
+        i(Op::AddIK, 0, 0, 0, 1),
+        i(Op::Back, 0, 0, 0, 0),
+    ];
+    assert_eq!(run(&back, 1).unwrap(), "1");
+    assert_eq!(run(&back, 0), Err(Bug::Time));
+    let call = [i(Op::Call, 0, 0, 0, 1), i(Op::Ret, 0, 0, 0, 0)];
+    assert_eq!(run(&call, 1).unwrap(), "0");
+    assert_eq!(run(&call, 0), Err(Bug::Time));
+    // The step comes before the number.
+    let large = [
+        i(Op::IntK, 0, 0, 0, 0),
+        i(Op::Loop, 0, 1, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(run(&large, 1), Err(Bug::Overflow));
+    assert_eq!(run(&large, 0), Err(Bug::Time));
+    // Each run has its own steps.
+    let mut vm = vm(
+        vec![func(0, Some(INT), &[INT, INT], &looped)],
+        Limits { steps: 3, ..LIMITS },
+        true,
+    );
+    assert_eq!((vm.run(0, &[]), vm.run(0, &[])), (Ok(Some(3)), Ok(Some(3))));
+}
+
+#[test]
+fn calls() {
+    // 12 inputs and 30 registers, so nothing here fits in what is copied and zeroed without looking.
+    let regs = [INT; 30];
+    let mut code: Vec<Ins> = (0..30)
+        .map(|reg| i(Op::Int, reg, 0, 0, i32::from(reg)))
+        .collect();
+    code.extend([
+        i(Op::Call, 0, 10, 0, 1),
+        i(Op::Call, 0, 10, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ]);
+    let mut sum: Vec<Ins> = (1..30).map(|reg| i(Op::AddI, 0, 0, reg, 0)).collect();
+    // What the first call leaves behind must not be there in the second.
+    sum.extend((1..30).map(|reg| i(Op::Int, reg, 0, 0, 1000)));
+    sum.push(i(Op::Ret, 0, 0, 0, 0));
+    let funcs = vec![
+        func(0, Some(INT), &regs, &code),
+        func(12, Some(INT), &regs, &sum),
+    ];
+    assert_eq!(
+        answer(funcs, LIMITS).unwrap(),
+        (10..22).sum::<i32>().to_string()
+    );
+
+    // A function without a result leaves register 0 as it was.
+    let funcs = vec![
+        func(
+            0,
+            Some(INT),
+            &[INT],
+            &[
+                i(Op::Int, 0, 0, 0, 7),
+                i(Op::Call, 0, 0, 0, 1),
+                i(Op::Ret, 0, 0, 0, 0),
+            ],
+        ),
+        func(
+            1,
+            None,
+            &[INT],
+            &[i(Op::Int, 0, 0, 0, 9), i(Op::RetNone, 0, 0, 0, 0)],
+        ),
+    ];
+    assert_eq!(answer(funcs, LIMITS).unwrap(), "7");
+    assert_eq!(
+        answer(
+            vec![func(0, None, &[], &[i(Op::RetNone, 0, 0, 0, 0)])],
+            LIMITS
+        )
+        .unwrap(),
+        "none"
+    );
+    assert_eq!(
+        answer(
+            vec![func(0, None, &[], &[i(Op::Stop, 0, 0, 0, -3)])],
+            LIMITS
+        ),
+        Err(Bug::Stop(-3))
+    );
+}
+
+#[test]
+fn depth() {
+    // Calls itself as often as register 0 says.
+    let down = func(
+        1,
+        None,
+        &[INT],
+        &[
+            i(Op::JumpLtIK, 0, 0, 1, 3),
+            i(Op::AddIK, 0, 0, 0, -1),
+            i(Op::Call, 0, 0, 0, 0),
+            i(Op::RetNone, 0, 0, 0, 0),
+        ],
+    );
+    let run = |inside, steps, depth| {
+        vm(
+            vec![down.clone()],
+            Limits {
+                steps,
+                depth,
+                ..LIMITS
+            },
+            false,
+        )
+        .run(0, &[inside])
+    };
+    assert_eq!(run(4, 100, 5), Ok(None));
+    assert_eq!(run(5, 100, 5), Err(Bug::Depth));
+    // The step comes before the depth.
+    assert_eq!(run(5, 4, 5), Err(Bug::Time));
+    assert_eq!(run(0, 100, 1), Ok(None));
+    assert_eq!(run(0, 100, 0), Err(Bug::Depth));
+}
+
+#[test]
+fn fib() {
+    let code = [
+        i(Op::JumpLtIK, 0, 0, 2, 6),
+        i(Op::AddIK, 1, 0, 0, -1),
+        i(Op::Call, 1, 1, 0, 0),
+        i(Op::AddIK, 2, 0, 0, -2),
+        i(Op::Call, 2, 2, 0, 0),
+        i(Op::AddI, 0, 1, 2, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let mut vm = vm(vec![func(1, Some(INT), &[INT; 3], &code)], LIMITS, false);
+    assert_eq!(vm.run(0, &[10]), Ok(Some(55)));
+}
+
+#[test]
+fn texts() {
+    let code = |last: Ins| {
+        vec![
+            i(Op::Text, 0, 0, 0, 0),
+            i(Op::Text, 1, 0, 0, 2),
+            i(Op::Join, 2, 0, 1, 0),
+            last,
+            i(Op::Ret, 3, 0, 0, 0),
+        ]
+    };
+    let run = |last: Ins, result| one(&[TEXT, TEXT, TEXT, result], result, &code(last)).unwrap();
+    assert_eq!(
+        run(i(Op::Move, 3, 2, 0, 0), TEXT),
+        "\"61626ec3a9e282acf09f9880\""
+    );
+    assert_eq!(run(i(Op::LenT, 3, 2, 0, 0), INT), "6");
+    assert_eq!(run(i(Op::LenT, 3, 3, 0, 0), INT), "0");
+    // The empty text that was never set, and the one from the module.
+    assert_eq!(run(i(Op::Join, 3, 3, 0, 0), TEXT), "\"6162\"");
+    assert_eq!(run(i(Op::Join, 3, 0, 3, 0), TEXT), "\"6162\"");
+    let same = |x, y| {
+        let code = [
+            i(Op::Text, 0, 0, 0, x),
+            i(Op::Text, 1, 0, 0, y),
+            i(Op::Join, 0, 0, 1, 0),
+            i(Op::Text, 1, 0, 0, 0),
+            i(Op::EqT, 2, 0, 1, 0),
+            i(Op::Ret, 2, 0, 0, 0),
+        ];
+        one(&[TEXT, TEXT, BOOL], BOOL, &code).unwrap()
+    };
+    assert_eq!(same(0, 1), "true");
+    assert_eq!(same(0, 0), "false");
+    let empty = [
+        i(Op::Text, 0, 0, 0, 1),
+        i(Op::EqT, 2, 0, 1, 0),
+        i(Op::Ret, 2, 0, 0, 0),
+    ];
+    assert_eq!(one(&[TEXT, TEXT, BOOL], BOOL, &empty).unwrap(), "true");
+    let min = [
+        i(Op::IntK, 0, 0, 0, 1),
+        i(Op::IntT, 1, 0, 0, 0),
+        i(Op::LenT, 0, 1, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(one(&[INT, TEXT], INT, &min).unwrap(), "20");
+    let short = [
+        i(Op::Int, 0, 0, 0, -12),
+        i(Op::IntT, 1, 0, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    assert_eq!(one(&[INT, TEXT], TEXT, &short).unwrap(), "\"2d3132\"");
+}
+
+/// Puts [1 2 3] in register 0, with register 1 for the numbers.
+fn one_two_three() -> Vec<Ins> {
+    let mut code = vec![i(Op::NewL, 0, 0, 0, 0)];
+    for n in 1..=3 {
+        code.extend([i(Op::Int, 1, 0, 0, n), i(Op::Push, 0, 1, 0, 0)]);
+    }
+    code
+}
+
+fn after_123(regs: &[u16], result: u16, more: &[Ins]) -> Result<String, Bug> {
+    let mut code = one_two_three();
+    let start = code.len() as i32;
+    for ins in more {
+        let jumps = matches!(ins.op, Op::TryL | Op::TryM | Op::JumpNil | Op::Loop);
+        code.push(Ins {
+            k: if jumps { ins.k + start } else { ins.k },
+            ..*ins
+        });
+    }
+    let mut all = vec![INTS, INT];
+    all.extend(regs);
+    one(&all, result, &code)
+}
+
+#[test]
+fn lists() {
+    let run = |more: &[Ins]| after_123(&[INT, INT], INTS, more);
+    assert_eq!(run(&[i(Op::Ret, 0, 0, 0, 0)]).unwrap(), "[1 2 3]");
+    assert_eq!(
+        run(&[
+            i(Op::Int, 2, 0, 0, 1),
+            i(Op::RemoveL, 0, 2, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0)
+        ])
+        .unwrap(),
+        "[1 3]"
+    );
+    assert_eq!(
+        run(&[
+            i(Op::Int, 2, 0, 0, 2),
+            i(Op::SetL, 0, 2, 2, 0),
+            i(Op::Ret, 0, 0, 0, 0)
+        ])
+        .unwrap(),
+        "[1 2 2]"
+    );
+    assert_eq!(
+        run(&[i(Op::NewL, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)]).unwrap(),
+        "[]"
+    );
+    let get = |at, op| {
+        after_123(
+            &[INT, INT],
+            INT,
+            &[
+                i(Op::Int, 2, 0, 0, at),
+                i(Op::Int, 3, 0, 0, 9),
+                i(op, 3, 0, 2, 3),
+                i(Op::Ret, 3, 0, 0, 0),
+            ],
+        )
+    };
+    assert_eq!(
+        (get(0, Op::GetL).unwrap(), get(2, Op::TryL).unwrap()),
+        ("1".into(), "3".into())
+    );
+    assert_eq!(
+        (get(3, Op::TryL).unwrap(), get(-1, Op::TryL).unwrap()),
+        ("9".into(), "9".into())
+    );
+    for at in [3, -1] {
+        assert_eq!(get(at, Op::GetL), Err(Bug::Range));
+        let set = [
+            i(Op::Int, 2, 0, 0, at),
+            i(Op::SetL, 0, 2, 2, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ];
+        assert_eq!(run(&set), Err(Bug::Range));
+        let remove = [
+            i(Op::Int, 2, 0, 0, at),
+            i(Op::RemoveL, 0, 2, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ];
+        assert_eq!(run(&remove), Err(Bug::Range));
+    }
+    // A list that was never set is a good empty one, and nothing done to it stays in the empty list itself.
+    for op in [Op::GetL, Op::SetL, Op::RemoveL] {
+        assert_eq!(
+            one(
+                &[INT, INTS, INT],
+                INT,
+                &[i(op, 1, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)]
+            ),
+            Err(Bug::Range)
+        );
+    }
+    let never = [
+        i(Op::Push, 0, 1, 0, 0),
+        i(Op::LenL, 1, 2, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    assert_eq!(one(&[INTS, INT, INTS], INT, &never).unwrap(), "0");
+}
+
+/// `change` runs with [1 2 3] in 0 and its copy in the register that `share` makes. Neither may see the other change.
+#[test]
+fn every_way_of_sharing_a_list() {
+    // Registers: 0 list, 1 number, 2 list, 3 lists, 4 groups, 5 node, 6 maybe, 7 text, 8 another list, 9 more lists,
+    // 10 more groups, 11 zero
+    let regs = [
+        INTS, LISTS, GROUPS, NODE, MAYBE_INTS, TEXT, INTS, LISTS, GROUPS, INT,
+    ];
+    let r = |op, a, b, c, k| i(op, a, b, c, k);
+    let ways: [&[Ins]; 12] = [
+        &[r(Op::Move, 2, 0, 0, 0)],
+        // Into a list and out of it
+        &[r(Op::Push, 3, 0, 0, 0), r(Op::GetL, 2, 3, 11, 0)],
+        &[r(Op::Push, 3, 0, 0, 0), r(Op::TryL, 2, 3, 11, 9)],
+        &[
+            r(Op::Push, 3, 8, 0, 0),
+            r(Op::SetL, 3, 11, 0, 0),
+            r(Op::GetL, 2, 3, 11, 0),
+        ],
+        // Into a map and out of it
+        &[r(Op::SetM, 4, 7, 0, 0), r(Op::TryM, 2, 4, 7, 9)],
+        // Into a record and out of it
+        &[
+            r(Op::Move, 2, 0, 0, 0),
+            r(Op::New, 5, 2, 0, 0),
+            r(Op::GetF, 2, 5, 0, 0),
+        ],
+        &[
+            r(Op::New, 5, 8, 0, 0),
+            r(Op::SetF, 5, 0, 0, 0),
+            r(Op::GetF, 2, 5, 0, 0),
+        ],
+        // Into an Opt and out of it
+        &[r(Op::Some, 6, 0, 0, 0), r(Op::JumpNil, 2, 6, 0, 9)],
+        // A copy of the list around it
+        &[
+            r(Op::Push, 3, 0, 0, 0),
+            r(Op::Move, 9, 3, 0, 0),
+            r(Op::Push, 9, 8, 0, 0),
+            r(Op::GetL, 2, 9, 11, 0),
+        ],
+        &[
+            r(Op::Push, 3, 0, 0, 0),
+            r(Op::Move, 9, 3, 0, 0),
+            r(Op::Push, 9, 8, 0, 0),
+            r(Op::GetL, 0, 9, 11, 0),
+            r(Op::GetL, 2, 3, 11, 0),
+        ],
+        // A copy of the map around it
+        &[
+            r(Op::SetM, 4, 7, 0, 0),
+            r(Op::Move, 10, 4, 0, 0),
+            r(Op::SetM, 10, 7, 8, 0),
+            r(Op::TryM, 2, 4, 7, 9),
+        ],
+        // A call that gives back a copy of its input
+        &[r(Op::Call, 2, 0, 0, 1)],
+    ];
+    let changes: [(&dyn Fn(u8) -> Ins, &str); 3] = [
+        (&|x| r(Op::Push, x, 11, 0, 0), "[1 2 3 0]"),
+        (&|x| r(Op::SetL, x, 11, 11, 0), "[0 2 3]"),
+        (&|x| r(Op::RemoveL, x, 11, 0, 0), "[2 3]"),
+    ];
+    let same = func(
+        1,
+        Some(INTS),
+        &[INTS, INTS],
+        &[i(Op::Move, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+    );
+    for (n, way) in ways.iter().enumerate() {
+        for (change, changed) in &changes {
+            for (x, y) in [(0, 2), (2, 0)] {
+                let mut code = one_two_three();
+                // The jumps of `TryL`, `TryM` and `JumpNil` aren't taken here.
+                code.extend(way.iter().map(|ins| match ins.op {
+                    Op::TryL | Op::TryM | Op::JumpNil => Ins { k: 20, ..*ins },
+                    _ => *ins,
+                }));
+                code.push(change(x));
+                while code.len() < 20 {
+                    code.push(i(Op::Int, 1, 0, 0, 0));
+                }
+                for (shown, right) in [(x, *changed), (y, "[1 2 3]")] {
+                    let mut code = code.clone();
+                    code.push(i(Op::Ret, shown, 0, 0, 0));
+                    let mut all = vec![INTS, INT];
+                    all.extend(regs);
+                    // `New` takes three fields in a row, so way 5 and 6 need their own places for them.
+                    if n == 5 || n == 6 {
+                        let from = if n == 5 { 2 } else { 8 };
+                        all[from + 1] = GROUPS;
+                        all[from + 2] = MAYBE;
+                    }
+                    let funcs = vec![func(0, Some(INTS), &all, &code), same.clone()];
+                    assert_eq!(
+                        answer(funcs, LIMITS).unwrap(),
+                        right,
+                        "way {n}, change of {x}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn maps() {
+    // Sets the numbers 0 to 29 with their text as key, removes some, then adds one again.
+    let build = [
+        i(Op::Int, 1, 0, 0, 30),
+        i(Op::IntT, 2, 0, 0, 0),
+        i(Op::SetM, 3, 2, 0, 0),
+        i(Op::Loop, 0, 1, 0, 1),
+        i(Op::Move, 4, 3, 0, 0),
+        i(Op::Int, 0, 0, 0, 0),
+        i(Op::Int, 1, 0, 0, 27),
+        i(Op::IntT, 2, 0, 0, 0),
+        i(Op::RemoveM, 3, 2, 0, 0),
+        i(Op::Loop, 0, 1, 0, 7),
+        i(Op::Int, 0, 0, 0, 5),
+        i(Op::IntT, 2, 0, 0, 0),
+        i(Op::SetM, 3, 2, 0, 0),
+        i(Op::Int, 0, 0, 0, 28),
+        i(Op::IntT, 2, 0, 0, 0),
+        i(Op::SetM, 3, 2, 1, 0),
+        i(Op::RemoveM, 3, 5, 0, 0),
+    ];
+    let run = |more: &[Ins], result| {
+        let mut code = build.to_vec();
+        code.extend(more.iter().map(|ins| {
+            if ins.op == Op::TryM {
+                Ins {
+                    k: 17 + ins.k,
+                    ..*ins
+                }
+            } else {
+                *ins
+            }
+        }));
+        one(&[INT, INT, TEXT, COUNTS, COUNTS, TEXT], result, &code)
+    };
+    assert_eq!(
+        run(&[i(Op::Ret, 3, 0, 0, 0)], COUNTS).unwrap(),
+        "{\"3237\":27 \"3238\":27 \"3239\":29 \"35\":5}"
+    );
+    let all: Vec<String> = (0..30)
+        .map(|n: u32| {
+            format!(
+                "\"{}\":{n}",
+                n.to_string()
+                    .bytes()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            )
+        })
+        .collect();
+    assert_eq!(
+        run(&[i(Op::Ret, 4, 0, 0, 0)], COUNTS).unwrap(),
+        format!("{{{}}}", all.join(" "))
+    );
+    assert_eq!(
+        run(&[i(Op::LenM, 0, 3, 0, 0), i(Op::Ret, 0, 0, 0, 0)], INT).unwrap(),
+        "4"
+    );
+    assert_eq!(
+        run(&[i(Op::TryM, 0, 3, 2, 1), i(Op::Ret, 0, 0, 0, 0)], INT).unwrap(),
+        "27"
+    );
+    // The key that isn't there leaves the register alone.
+    assert_eq!(
+        run(&[i(Op::TryM, 0, 3, 5, 1), i(Op::Ret, 0, 0, 0, 0)], INT).unwrap(),
+        "28"
+    );
+    let key = |at| {
+        run(
+            &[
+                i(Op::Int, 0, 0, 0, at),
+                i(Op::KeyM, 2, 3, 0, 0),
+                i(Op::Ret, 2, 0, 0, 0),
+            ],
+            TEXT,
+        )
+    };
+    assert_eq!(key(3).unwrap(), "\"35\"");
+    assert_eq!((key(4), key(-1)), (Err(Bug::Range), Err(Bug::Range)));
+
+    let flags = [
+        i(Op::Bool, 0, 0, 0, 1),
+        i(Op::Int, 1, 0, 0, 4),
+        i(Op::SetM, 2, 0, 1, 0),
+        i(Op::SetM, 2, 3, 1, 0),
+        i(Op::SetM, 2, 0, 4, 0),
+        i(Op::Ret, 2, 0, 0, 0),
+    ];
+    assert_eq!(
+        one(&[BOOL, INT, FLAGS, BOOL, INT], FLAGS, &flags).unwrap(),
+        "{true:0 false:4}"
+    );
+    let new = [
+        i(Op::SetM, 0, 1, 2, 0),
+        i(Op::NewM, 0, 0, 0, 0),
+        i(Op::RemoveM, 0, 1, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(one(&[COUNTS, TEXT, INT], COUNTS, &new).unwrap(), "{}");
+}
+
+#[test]
+fn records() {
+    // Registers: 0 and 1 are the fields, 2 and 3 pairs, 4 a second Int
+    let regs = [INT, NUM, PAIR, PAIR, INT, BOOL];
+    let start = [
+        i(Op::Int, 0, 0, 0, 7),
+        i(Op::Num, 1, 0, 0, 0),
+        i(Op::New, 2, 0, 0, 0),
+    ];
+    let run = |more: &[Ins], result| one(&regs, result, &[&start[..], more].concat());
+    assert_eq!(
+        run(&[i(Op::Ret, 2, 0, 0, 0)], PAIR).unwrap(),
+        "(7 0x3fe0000000000000)"
+    );
+    // Two names for one row, unlike a list.
+    let two = [
+        i(Op::Move, 3, 2, 0, 0),
+        i(Op::SetF, 3, 4, 0, 0),
+        i(Op::GetF, 0, 2, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(run(&two, INT).unwrap(), "0");
+    let eq = |second: Ins| {
+        run(
+            &[second, i(Op::EqR, 5, 2, 3, 0), i(Op::Ret, 5, 0, 0, 0)],
+            BOOL,
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        (eq(i(Op::Move, 3, 2, 0, 0)), eq(i(Op::New, 3, 0, 0, 0))),
+        ("true".into(), "false".into())
+    );
+    // The zero row can be read but not written.
+    assert_eq!(
+        run(&[i(Op::Ret, 3, 0, 0, 0)], PAIR).unwrap(),
+        "(0 0x0000000000000000)"
+    );
+    assert_eq!(
+        run(&[i(Op::GetF, 0, 3, 0, 0), i(Op::Ret, 0, 0, 0, 0)], INT).unwrap(),
+        "0"
+    );
+    assert_eq!(
+        run(&[i(Op::SetF, 3, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)], INT),
+        Err(Bug::NoRecord)
+    );
+    // A node that holds itself.
+    let node = [
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Some, 2, 3, 0, 0),
+        i(Op::SetF, 3, 2, 0, 2),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let shown = "([] {} ([] {} ([] {} ([] {} (..)))))";
+    assert_eq!(
+        one(&[INTS, GROUPS, MAYBE, NODE], NODE, &node).unwrap(),
+        shown
+    );
+}
+
+#[test]
+fn nil() {
+    // A zero value isn't nil once it's in an Opt.
+    for (value, maybe, zero) in [
+        (INTS, MAYBE_INTS, "[]"),
+        (TEXT, MAYBE_TEXT, "\"\""),
+        (NODE, MAYBE, "([] {} nil)"),
+    ] {
+        let some = [
+            i(Op::Some, 0, 1, 0, 0),
+            i(Op::JumpNil, 1, 0, 0, 3),
+            i(Op::Ret, 0, 0, 0, 0),
+            i(Op::Stop, 0, 0, 0, 1),
+        ];
+        assert_eq!(one(&[maybe, value], maybe, &some).unwrap(), zero);
+        let back = [
+            i(Op::Some, 0, 1, 0, 0),
+            i(Op::JumpNil, 1, 0, 0, 3),
+            i(Op::Ret, 1, 0, 0, 0),
+            i(Op::Stop, 0, 0, 0, 1),
+        ];
+        assert_eq!(one(&[maybe, value], value, &back).unwrap(), zero);
+        let nil = [
+            i(Op::Some, 0, 1, 0, 0),
+            i(Op::Nil, 0, 0, 0, 0),
+            i(Op::JumpNil, 1, 0, 0, 4),
+            i(Op::Stop, 0, 0, 0, 1),
+            i(Op::Ret, 0, 0, 0, 0),
+        ];
+        assert_eq!(one(&[maybe, value], maybe, &nil).unwrap(), "nil");
+    }
+}
+
+#[test]
+fn deep_nesting() {
+    // A chain of nodes, which cleanup has to follow to its end. The second number is the depth that comes back.
+    let long = if cfg!(miri) { 100 } else { 200_000 };
+    let code = [
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Some, 2, 3, 0, 0),
+        i(Op::Loop, 4, 5, 0, 0),
+        i(Op::Int, 4, 0, 0, 0),
+        i(Op::JumpNil, 3, 2, 0, 8),
+        i(Op::GetF, 2, 3, 0, 2),
+        i(Op::AddIK, 4, 4, 0, 1),
+        i(Op::Back, 0, 0, 0, 4),
+        i(Op::Ret, 4, 0, 0, 0),
+    ];
+    let mut whole = code.to_vec();
+    whole.insert(0, i(Op::Int, 5, 0, 0, long));
+    for ins in &mut whole[1..] {
+        if matches!(ins.op, Op::Loop | Op::JumpNil | Op::Back) {
+            ins.k += 1;
+        }
+    }
+    let limits = Limits {
+        steps: 1 << 30,
+        depth: 1,
+        bytes: 1 << 30,
+    };
+    let mut vm = vm(
+        vec![func(
+            0,
+            Some(INT),
+            &[INTS, GROUPS, MAYBE, NODE, INT, INT],
+            &whole,
+        )],
+        limits,
+        false,
+    );
+    vm.heap.clean_at(usize::from(!cfg!(miri)) << 20);
+    assert_eq!(vm.run(0, &[]), Ok(Some(long as u64)));
+
+    // A type of lists in lists in lists.
+    let deep = if cfg!(miri) { 100 } else { 60_000u16 };
+    let mut m = Module {
+        types: vec![Type::Int],
+        ..Module::default()
+    };
+    m.types.extend((0..deep).map(Type::List));
+    // Each function puts its input into one more list, because one has too few registers for all types.
+    for ty in 1..deep {
+        let last = ty + 1 == deep;
+        let code = [
+            i(Op::Push, 1, 0, 0, 0),
+            i(Op::Call, 2, 1, 0, i32::from(ty)),
+            i(Op::Ret, if last { 1 } else { 2 }, 0, 0, 0),
+        ];
+        let code = if last {
+            vec![code[0], code[2]]
+        } else {
+            code.to_vec()
+        };
+        m.funcs
+            .push(func(1, Some(deep), &[ty, ty + 1, deep], &code));
+    }
+    let limits = Limits {
+        steps: 1 << 30,
+        depth: u32::from(deep),
+        bytes: 1 << 30,
+    };
+    let mut vm = Vm::new(check(m).unwrap(), limits);
+    let value = vm.run(0, &[0]).unwrap().unwrap();
+    let deep = usize::from(deep);
+    let right = "[".repeat(deep) + &"]".repeat(deep);
+    assert!(vm.show(value, deep as u16) == right);
+    assert_eq!(
+        vm.run(deep - 2, &[0]).map(|value| value.is_some()),
+        Ok(true)
+    );
+}
+
+#[test]
+fn memory_runs_out() {
+    let limits = Limits {
+        bytes: 20_000,
+        ..LIMITS
+    };
+    // Each of these makes more until there is no room, and the same VM still works after it.
+    let grows: [(&[u16], Vec<Ins>); 5] = [
+        (&[INTS, INT], vec![i(Op::Push, 0, 1, 0, 0)]),
+        (
+            &[TEXT, TEXT],
+            vec![
+                i(Op::Text, 1, 0, 0, 0),
+                i(Op::Join, 0, 0, 1, 0),
+                i(Op::Join, 0, 0, 0, 0),
+            ],
+        ),
+        (
+            &[COUNTS, INT, TEXT],
+            vec![
+                i(Op::AddIK, 1, 1, 0, 1),
+                i(Op::IntT, 2, 1, 0, 0),
+                i(Op::SetM, 0, 2, 1, 0),
+            ],
+        ),
+        (
+            &[INTS, GROUPS, MAYBE, NODE],
+            vec![i(Op::New, 3, 0, 0, 0), i(Op::Some, 2, 3, 0, 0)],
+        ),
+        (
+            &[LISTS, INTS, INT],
+            vec![
+                i(Op::NewL, 1, 0, 0, 0),
+                i(Op::Push, 1, 2, 0, 0),
+                i(Op::Push, 0, 1, 0, 0),
+            ],
+        ),
+    ];
+    for (regs, mut body) in grows {
+        body.push(i(Op::Back, 0, 0, 0, 0));
+        let few = one_two_three()
+            .into_iter()
+            .chain([i(Op::Ret, 0, 0, 0, 0)])
+            .collect::<Vec<_>>();
+        for always in [false, true] {
+            let funcs = vec![
+                func(0, None, regs, &body),
+                func(0, Some(INTS), &[INTS, INT], &few),
+            ];
+            let mut vm = vm(funcs, limits, always);
+            for _ in 0..2 {
+                assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
+                assert!(vm.heap.count() <= limits.bytes);
+            }
+            vm.heap.clean_at(0);
+            let value = vm.run(1, &[]);
+            if let Ok(value) = value {
+                assert_eq!(vm.show(value.unwrap(), INTS), "[1 2 3]");
+            }
+        }
+    }
+    let push = [i(Op::Push, 0, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
+    let none = Limits { bytes: 0, ..LIMITS };
+    assert_eq!(
+        answer(vec![func(0, Some(INTS), &[INTS, INT], &push)], none),
+        Err(Bug::Memory)
+    );
+}
+
+#[test]
+fn garbage_does_not_count() {
+    // Makes far more than the limit, but keeps almost nothing.
+    let code = [
+        i(Op::Int, 1, 0, 0, if cfg!(miri) { 300 } else { 50_000 }),
+        i(Op::IntT, 2, 0, 0, 0),
+        i(Op::NewL, 3, 0, 0, 0),
+        i(Op::Push, 3, 2, 0, 0),
+        i(Op::SetM, 4, 0, 0, 0),
+        i(Op::RemoveM, 4, 0, 0, 0),
+        i(Op::Num, 6, 0, 0, 0),
+        i(Op::Move, 5, 0, 0, 0),
+        i(Op::New, 7, 5, 0, 0),
+        i(Op::Loop, 0, 1, 0, 1),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let regs = [INT, INT, TEXT, TEXTS, 18, INT, NUM, PAIR];
+    let mut m = module(vec![func(0, Some(TEXTS), &regs, &code)]);
+    m.types.push(Type::Map(INT, INT));
+    let limits = Limits {
+        bytes: if cfg!(miri) { 10_000 } else { 100_000 },
+        ..LIMITS
+    };
+    let mut vm = Vm::new(check(m).unwrap(), limits);
+    let value = vm.run(0, &[]).unwrap().unwrap();
+    let last = if cfg!(miri) { "323939" } else { "3439393939" };
+    assert_eq!(vm.show(value, TEXTS), format!("[\"{last}\"]"));
+    vm.heap.count();
+}
+
+#[test]
+fn values_from_an_earlier_run() {
+    let make = one_two_three()
+        .into_iter()
+        .chain([i(Op::Ret, 0, 0, 0, 0)])
+        .collect::<Vec<_>>();
+    let more = [
+        i(Op::Move, 1, 0, 0, 0),
+        i(Op::Push, 1, 2, 0, 0),
+        i(Op::Call, 1, 1, 0, 2),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    // Calls to clean up, with the list of the caller still in use.
+    let keep = [i(Op::Move, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)];
+    let funcs = vec![
+        func(0, Some(INTS), &[INTS, INT], &make),
+        func(1, Some(INTS), &[INTS2, INTS, INT], &more),
+        func(1, Some(INTS), &[INTS, INTS], &keep),
+        func(1, None, &[TEXTS], &[i(Op::RetNone, 0, 0, 0, 0)]),
+    ];
+    let mut vm = vm(funcs, LIMITS, true);
+    let first = vm.run(0, &[]).unwrap().unwrap();
+    let second = vm.run(1, &[first]).unwrap().unwrap();
+    assert_eq!(
+        (vm.show(first, INTS), vm.show(second, INTS)),
+        ("[1 2 3]".into(), "[1 2 3 0]".into())
+    );
+    let third = vm.run(1, &[second]).unwrap().unwrap();
+    assert_eq!(vm.show(third, INTS), "[1 2 3 0 0]");
+    // The first one was in no register any more.
+    assert_eq!(vm.show(first, INTS), "[]");
+    let wrong = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.run(3, &[third])));
+    assert!(wrong.is_err(), "a list of numbers isn't a list of texts");
+}
+
+/// The simplest way to run lists, maps and records: every copy is a real one.
+mod plain {
+    use super::*;
+
+    #[derive(Clone, PartialEq)]
+    pub enum Value {
+        Int(i64),
+        Text(String),
+        List(Vec<Value>),
+        Map(Vec<(Value, Value)>),
+        Node(usize),
+        Opt(Option<Box<Value>>),
+    }
+
+    pub fn zero(ty: u16) -> Value {
+        match ty {
+            INT => Value::Int(0),
+            TEXT => Value::Text(String::new()),
+            INTS | LISTS | NODES => Value::List(Vec::new()),
+            GROUPS | NESTED => Value::Map(Vec::new()),
+            NODE => Value::Node(0),
+            MAYBE | MAYBE_INTS => Value::Opt(None),
+            _ => unreachable!(),
+        }
+    }
+
+    pub fn show(value: &Value, rows: &[[Value; 3]], depth: u32) -> String {
+        let all = |values: &[Value], depth| {
+            values
+                .iter()
+                .map(|v| show(v, rows, depth))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        match value {
+            Value::Int(n) => n.to_string(),
+            Value::Text(text) => format!(
+                "\"{}\"",
+                text.bytes().map(|b| format!("{b:02x}")).collect::<String>()
+            ),
+            Value::List(items) => format!("[{}]", all(items, depth)),
+            Value::Map(items) => {
+                let items = items
+                    .iter()
+                    .map(|(k, v)| format!("{}:{}", show(k, rows, depth), show(v, rows, depth)));
+                format!("{{{}}}", items.collect::<Vec<_>>().join(" "))
+            }
+            Value::Node(_) if depth == 4 => "(..)".into(),
+            Value::Node(row) => format!("({})", all(&rows[*row], depth + 1)),
+            Value::Opt(None) => "nil".into(),
+            Value::Opt(Some(value)) => show(value, rows, depth),
+        }
+    }
+
+    pub fn run(code: &[Ins], regs: &mut [Value], rows: &mut Vec<[Value; 3]>) -> Result<(), Bug> {
+        let mut skip = 0;
+        for (at, ins) in code.iter().enumerate() {
+            if at < skip {
+                continue;
+            }
+            let (a, b, c) = (
+                usize::from(ins.a),
+                regs[usize::from(ins.b)].clone(),
+                regs[usize::from(ins.c)].clone(),
+            );
+            let place = |v: &Value| {
+                if let Value::Int(n) = v {
+                    *n as usize
+                } else {
+                    unreachable!()
+                }
+            };
+            match (ins.op, b) {
+                (Op::Int, _) => regs[a] = Value::Int(i64::from(ins.k)),
+                (Op::Move, b) => regs[a] = b,
+                (Op::IntT, Value::Int(n)) => regs[a] = Value::Text(n.to_string()),
+                (Op::NewL, _) => regs[a] = Value::List(Vec::new()),
+                (Op::NewM, _) => regs[a] = Value::Map(Vec::new()),
+                (Op::Some, b) => regs[a] = Value::Opt(Some(Box::new(b))),
+                (Op::Nil, _) => regs[a] = Value::Opt(None),
+                (Op::JumpNil, Value::Opt(b)) => match b {
+                    Some(value) => regs[a] = *value,
+                    None => skip = ins.k as usize,
+                },
+                (Op::TryL, Value::List(items)) => match items.get(place(&c)) {
+                    Some(value) => regs[a] = value.clone(),
+                    None => skip = ins.k as usize,
+                },
+                (Op::TryM, Value::Map(items)) => match items.iter().find(|(k, _)| *k == c) {
+                    Some((_, value)) => regs[a] = value.clone(),
+                    None => skip = ins.k as usize,
+                },
+                (Op::New, _) => {
+                    let first = usize::from(ins.b);
+                    rows.push([
+                        regs[first].clone(),
+                        regs[first + 1].clone(),
+                        regs[first + 2].clone(),
+                    ]);
+                    regs[a] = Value::Node(rows.len() - 1);
+                }
+                (Op::GetF, Value::Node(row)) => regs[a] = rows[row][ins.k as usize].clone(),
+                (op, b) => match (op, &mut regs[a]) {
+                    (Op::SetF, Value::Node(0)) => return Err(Bug::NoRecord),
+                    (Op::SetF, Value::Node(row)) => rows[*row][ins.k as usize] = b,
+                    (Op::Push, Value::List(items)) => items.push(b),
+                    (Op::SetL, Value::List(items)) => {
+                        *items.get_mut(place(&b)).ok_or(Bug::Range)? = c
+                    }
+                    (Op::RemoveL, Value::List(items)) if place(&b) < items.len() => {
+                        drop(items.remove(place(&b)))
+                    }
+                    (Op::RemoveL, _) => return Err(Bug::Range),
+                    (Op::SetM, Value::Map(items)) => {
+                        match items.iter_mut().find(|(k, _)| *k == b) {
+                            Some((_, value)) => *value = c,
+                            None => items.push((b, c)),
+                        }
+                    }
+                    (Op::RemoveM, Value::Map(items)) => items.retain(|(k, _)| *k != b),
+                    _ => unreachable!(),
+                },
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Random programs that share and change lists, maps and records, against copies that are never shared.
+#[test]
+fn random_programs() {
+    // Two registers of each type. The first three are the fields of a node.
+    const REGS: [u16; 20] = [
+        INTS, GROUPS, MAYBE, INTS, GROUPS, MAYBE, INT, INT, TEXT, TEXT, LISTS, LISTS, NODE, NODE,
+        MAYBE_INTS, MAYBE_INTS, NESTED, NESTED, NODES, NODES,
+    ];
+    let mut seed = 99u64;
+    let mut below = |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as usize % n
+    };
+    let mut good = 0;
+    let programs = if cfg!(miri) { 12 } else { 20_000 };
+    for _ in 0..programs {
+        let mut code = Vec::new();
+        let len = 10 + below(50);
+        while code.len() < len {
+            let mut reg = |tys: &[u16]| loop {
+                let reg = below(REGS.len());
+                if tys.contains(&REGS[reg]) {
+                    return reg as u8;
+                }
+            };
+            let lists = [INTS, LISTS, NODES];
+            let item = |list: u8| match REGS[usize::from(list)] {
+                INTS => [INT],
+                LISTS => [INTS],
+                _ => [NODE],
+            };
+            let maps = [GROUPS, NESTED];
+            let entry = |map: u8| {
+                if REGS[usize::from(map)] == GROUPS {
+                    ([TEXT], [INTS])
+                } else {
+                    ([INT], [LISTS])
+                }
+            };
+            let any = reg(&REGS);
+            let same = reg(&[REGS[usize::from(any)]]);
+            let (list, map, node) = (reg(&lists), reg(&maps), reg(&[NODE]));
+            let (thing, number) = (reg(&item(list)), reg(&[INT]));
+            let (key, value) = (reg(&entry(map).0), reg(&entry(map).1));
+            let maybe = reg(&[MAYBE, MAYBE_INTS]);
+            let inner = reg(if REGS[usize::from(maybe)] == MAYBE {
+                &[NODE]
+            } else {
+                &[INTS]
+            });
+            let text = reg(&[TEXT]);
+            let next = code.len() as i32 + 1;
+            // A jump may skip a few, but never past the end.
+            let to = (next + below(4) as i32).min(len as i32);
+            let field = below(3);
+            let mut reg = |ty: u16| loop {
+                let reg = below(REGS.len());
+                if REGS[reg] == ty {
+                    return reg as u8;
+                }
+            };
+            let part = reg([INTS, GROUPS, MAYBE][field]);
+            code.push(match below(26) {
+                0..3 => i(Op::Int, number, 0, 0, below(4) as i32),
+                3..5 => i(Op::Move, any, same, 0, 0),
+                5 => i(Op::IntT, text, number, 0, 0),
+                6 => i(Op::NewL, list, 0, 0, 0),
+                7 => i(Op::NewM, map, 0, 0, 0),
+                8 => i(Op::Some, maybe, inner, 0, 0),
+                9 => i(Op::Nil, maybe, 0, 0, 0),
+                10 => i(Op::JumpNil, inner, maybe, 0, to),
+                11..13 => i(Op::TryL, thing, list, number, to),
+                13..15 => i(Op::TryM, value, map, key, to),
+                15 => i(Op::New, node, 3 * below(2) as u8, 0, 0),
+                16 => i(Op::GetF, part, node, 0, field as i32),
+                17 => i(Op::SetF, node, part, 0, field as i32),
+                18..22 => i(Op::Push, list, thing, 0, 0),
+                22 if below(3) == 0 => i(Op::SetL, list, number, thing, 0),
+                23 if below(3) == 0 => i(Op::RemoveL, list, number, 0, 0),
+                24 => i(Op::RemoveM, map, key, 0, 0),
+                _ => i(Op::SetM, map, key, value, 0),
+            });
+        }
+        // Everything runs three times over, so that cleanup gets its chances.
+        let mut regs: Vec<_> = REGS.iter().map(|&ty| plain::zero(ty)).collect();
+        let mut rows = vec![[plain::zero(INTS), plain::zero(GROUPS), plain::zero(MAYBE)]];
+        let right = (0..3).try_for_each(|_| plain::run(&code, &mut regs, &mut rows));
+        good += u32::from(right.is_ok());
+        let mut types = REGS.to_vec();
+        types.extend([INT, INT]);
+        let shown = below(REGS.len());
+        code.push(i(Op::Int, 21, 0, 0, 3));
+        code.push(i(Op::Loop, 20, 21, 0, 0));
+        code.push(i(Op::Ret, shown as u8, 0, 0, 0));
+        let ours = answer(vec![func(0, Some(REGS[shown]), &types, &code)], LIMITS);
+        let right = right.map(|()| plain::show(&regs[shown], &rows, 0));
+        assert_eq!(ours, right, "{code:#?}");
+    }
+    assert!(
+        good * 5 > programs,
+        "only {good} of {programs} programs had no bug"
+    );
+}
