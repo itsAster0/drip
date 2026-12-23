@@ -10,7 +10,8 @@ interpreter, the engine and the compiler still have to be built, by this page.
 
 | Part | Holds |
 |---|---|
-| `scopes` | Each kind of scope: its name, the kind around it, and the types of its key. Kind 0 is the app, and isn't in the table |
+| `sources` | Which states and starts are a [source](sources.md) |
+| `scopes` | Each kind of scope: its name, the kind around it, the types of its key, and whether many can be open at once. Kind 0 is the app, and isn't in the table |
 | `states` | Each `state` and `saved`: its kind of scope, name, type as the language has it, and the function for its first values |
 | `effects` | Each effect that is used: its name, the types of its inputs and results |
 | `starts` | Functions that the engine starts, by name: events, `on` and `single fn` |
@@ -86,7 +87,7 @@ states get theirs from the interpreter, the same in every version.
 | `Ask` | Reads `asked`, does the effect, then `answer` and `run` |
 | `Single` | Joins the run of this start and scope when it has the same version and `same` says yes. With no run there: a new task with `begin_single`. Otherwise it waits until that run ends, and looks again. Then `pass` and `run` |
 | `Together` | `begin_part` for each, in order. Then `join` and `run` |
-| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open. When the scope around it is closed, the task is `Stopped` |
+| `Open` | When the scope with this key is open there, `opened` and `run`. That is all it does, too, for a kind with `many`, after making a new one: no other closes. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open. When the scope around it is closed, the task is `Stopped` |
 | `Close` | Closes it and all inside, as below, then `run` |
 | `Undo` | `set` for each note it takes back, by the [rule for undo](live.md#rules), then `run` |
 | `Done` `Stopped` `Bug` | For a bug, `set` for the notes since the last pause. Then what waits for it, then `free` |
@@ -161,6 +162,7 @@ pub struct Code {
     pub kinds: Vec<Kind>,
     pub states: Vec<State>,
     pub starts: Vec<Start>,
+    pub sources: Vec<Source>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -170,6 +172,8 @@ pub struct Kind {
     pub name: u32,
     /// The kind around it. 0 is the app.
     pub parent: u32,
+    /// [`Rest::Open`] of one closes no other. See [`Scope::many`](crate::Scope::many).
+    pub many: bool,
 }
 
 /// Two versions fit when a state with the same kind and name has the same `first` in both. That number stands for the name, the
@@ -195,6 +199,22 @@ pub struct Start {
     /// Equal for equal types of all inputs.
     pub inputs: u32,
     pub after: bool,
+}
+
+/// A `source`: the name of its fetch, and each of its states by [`State::first`]. See [`crate::Source`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Source {
+    /// The kind of scope that it's in. 0 is the app.
+    pub kind: u32,
+    pub fetch: u32,
+    pub value: u32,
+    pub updated: u32,
+    pub old: u32,
+    pub loading: u32,
+    pub fresh: Option<u32>,
+    pub keep: Option<u32>,
+    /// The names of what runs after an answer that was different.
+    pub changed: Vec<u32>,
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
@@ -284,7 +304,8 @@ pub trait Interpreter {
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
+    /// Puts back an old value from a note, or sets what the engine keeps of a source. That is no change, so there is no note of it. Does
+    /// nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
@@ -363,12 +384,10 @@ versions, answers and closed scopes. With cleanup at every chance and with a tin
 
 ## Left out for now
 
-- **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
 - **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
   only has a new field. Its bytes stay until the script sets it.
 - **`private` parts of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
   does, a `saved` with a `private` type anywhere in it doesn't build (E077), so none can get into a file as it is.
-- **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.

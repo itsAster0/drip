@@ -99,6 +99,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             name: "Account".into(),
             parent: 0,
             key: vec![INT],
+            many: false,
         }],
         states: vec![state(0, "12", 0), state(1, "10", shape)],
         effects: effects
@@ -110,6 +111,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             })
             .collect(),
         starts: funcs.iter().enumerate().map(start).collect(),
+        sources: vec![],
         funcs: firsts
             .into_iter()
             .chain(funcs.into_iter().map(|f| f.1))

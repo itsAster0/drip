@@ -40,12 +40,15 @@ def Drip.Func.bytes (f : Func) : ByteArray :=
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 3 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
-    ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key)
+  "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+    ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means ++ flag s.saved
       ++ number 4 s.first.toNat)
     ++ many m.effects (fun e => text e.name ++ ids e.inputs ++ ids e.results)
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after)
+    ++ many m.sources (fun s => number 4 s.fetch.toNat ++ number 4 s.value.toNat ++ number 4 s.updated.toNat
+      ++ number 4 s.old.toNat ++ number 4 s.loading.toNat ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
+      ++ many s.changed (number 4 ·.toNat))
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
     ++ many m.texts text ++ many m.funcs Func.bytes
@@ -579,9 +582,32 @@ def app : Module := {
 def does (code : Array Ins) (pauses := true) (sets := true) : ByteArray :=
   { app with funcs := app.funcs.modify 0 fun f => { f with pauses, sets, code := code.push ret } }.bytes
 
+/-- A source of the app: when, old and loading come after the states of `app`, and the start of its fetch is the last one. -/
+def fetching (change : Source → Source := id) : ByteArray :=
+  let bools (n : Nat) : Func := { results := .replicate n 1, regs := .replicate n 1, code := #[i .Stop] }
+  let time : Func := { results := #[1, 0], regs := #[1, 0], code := #[i .Stop] }
+  { app with
+    funcs := app.funcs ++ #[time, bools 1]
+    states := app.states ++ #[{ name := "updated", first := 5 }, { name := "old", first := 6 }, { name := "loading", first := 6 }]
+    starts := app.starts ++ #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 }]
+    sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }.bytes
+
 def asking : List (String × ByteArray) := [
+  -- Sources
+  ("asks", fetching),
+  ("refused", fetching ({ · with value := 9 })),
+  ("refused", fetching ({ · with value := 1 })),
+  ("refused", fetching ({ · with updated := 3 })),
+  ("refused", fetching ({ · with loading := 2 })),
+  ("refused", fetching ({ · with keep := 3 })),
+  ("refused", fetching ({ · with fetch := 0 })),
+  ("refused", fetching ({ · with changed := #[1] })),
+  -- Opening one of many changes nothing.
+  ("asks", { app with
+    scopes := #[{ name := "Account", parent := 0, key := #[0], many := true }]
+    funcs := app.funcs.modify 0 fun f => { f with sets := false, code := #[i .Int 5, i .Open 4 (k := 1), ret] } }.bytes),
   ("asks", app.bytes),
-  ("refused", "DRIP".toUTF8 ++ number 4 2 ++ app.bytes.extract 8 app.bytes.size),
+  ("refused", "DRIP".toUTF8 ++ number 4 3 ++ app.bytes.extract 8 app.bytes.size),
   -- States: the register, its type, the scope, the table and the flag
   ("asks", does #[i .GetS 0, i .SetS 0]),
   ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),

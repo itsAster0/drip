@@ -1,9 +1,11 @@
 //! A module as bytes, by `docs/module.md`.
 
-use crate::{Effect, Func, Ins, Module, Op, Record, Refused, Scope, ScopeState, Start, Type};
+use crate::{
+    Effect, Func, Ins, Module, Op, Record, Refused, Scope, ScopeState, Source, Start, Type,
+};
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -137,6 +139,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &scope.name);
         u16_out(out, &scope.parent);
         list(out, &scope.key, u16_out);
+        out.push(scope.many.into());
     });
     list(&mut out, &module.states, |out, state| {
         u16_out(out, &state.scope);
@@ -154,6 +157,17 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &start.name);
         u32_out(out, &start.func);
         out.push(start.after.into());
+    });
+    list(&mut out, &module.sources, |out, source| {
+        for at in [source.fetch, source.value, source.updated] {
+            u32_out(out, &at);
+        }
+        u32_out(out, &source.old);
+        u32_out(out, &source.loading);
+        for at in [source.fresh, source.keep] {
+            u32_out(out, &at.map_or(0, |at| at.wrapping_add(1)));
+        }
+        list(out, &source.changed, u32_out);
     });
     list(&mut out, &module.groups, |out, parts| {
         list(out, parts, u32_out);
@@ -214,11 +228,12 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 fields: r.list(2, Reader::u16)?,
             })
         })?,
-        scopes: r.list(10, |r| {
+        scopes: r.list(11, |r| {
             Ok(Scope {
                 name: r.text()?,
                 parent: r.u16()?,
                 key: r.list(2, Reader::u16)?,
+                many: r.bool()?,
             })
         })?,
         states: r.list(15, |r| {
@@ -242,6 +257,18 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 name: r.text()?,
                 func: r.u32()?,
                 after: r.bool()?,
+            })
+        })?,
+        sources: r.list(32, |r| {
+            Ok(Source {
+                fetch: r.u32()?,
+                value: r.u32()?,
+                updated: r.u32()?,
+                old: r.u32()?,
+                loading: r.u32()?,
+                fresh: r.u32()?.checked_sub(1),
+                keep: r.u32()?.checked_sub(1),
+                changed: r.list(4, Reader::u32)?,
             })
         })?,
         groups: r.list(4, |r| r.list(4, Reader::u32))?,
@@ -398,6 +425,7 @@ mod tests {
                 name: "Account".into(),
                 parent: 7,
                 key: vec![3, 0x0102],
+                many: false,
             }],
             states: vec![ScopeState {
                 scope: 1,
@@ -423,6 +451,16 @@ mod tests {
                     after: true,
                 },
             ],
+            sources: vec![Source {
+                fetch: 1,
+                value: 2,
+                updated: 3,
+                old: 4,
+                loading: 0x0102_0304,
+                fresh: None,
+                keep: Some(0),
+                changed: vec![0x0102_0304],
+            }],
             groups: vec![vec![], vec![1, 0x0102_0304]],
             ints: vec![i64::MIN, -1],
             nums: vec![-0.0, f64::INFINITY],
@@ -461,7 +499,7 @@ mod tests {
         }
     }
 
-    /// An empty module: the start and eleven empty lists.
+    /// An empty module: the start and twelve empty lists.
     fn empty() -> Vec<u8> {
         encode(&Module::default())
     }
@@ -494,6 +532,7 @@ mod tests {
                 name: "A".into(),
                 parent: 0x0102,
                 key: vec![3],
+                many: true,
             }],
             states: vec![ScopeState {
                 scope: 0x0102,
@@ -511,6 +550,16 @@ mod tests {
                 name: "t".into(),
                 func: 4,
                 after: true,
+            }],
+            sources: vec![Source {
+                fetch: 1,
+                value: 2,
+                updated: 3,
+                old: 4,
+                loading: 5,
+                fresh: Some(6),
+                keep: None,
+                changed: vec![8],
             }],
             groups: vec![vec![6]],
             ints: vec![-2],
@@ -534,13 +583,15 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x03\0\0\0",
+            b"DRIP\x04\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
-            b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0",
+            b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
             b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x03\0\0\0",
             b"\x01\0\0\0\x01\0\0\0e\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01",
+            b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
+            b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
             b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
@@ -586,7 +637,7 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        for version in [2, 4] {
+        for version in [3, 5] {
             assert_eq!(why(&set(4, &[version, 0, 0, 0])), "the version is unknown");
         }
         assert_eq!(
@@ -603,7 +654,7 @@ mod tests {
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(44, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(48, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -611,7 +662,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(48, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(52, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {
@@ -637,10 +688,10 @@ mod tests {
         assert_eq!(why(&code), "an instruction is unknown");
     }
 
-    /// Each of the eleven lists says it has four billion items. Reserving that would end the test.
+    /// Each of the twelve lists says it has four billion items. Reserving that would end the test.
     #[test]
     fn a_wrong_length_reserves_nothing() {
-        for list in 0..11 {
+        for list in 0..12 {
             let mut bytes = empty();
             let at = 8 + list * 4;
             bytes[at..at + 4].fill(0xff);

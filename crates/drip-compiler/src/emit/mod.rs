@@ -73,6 +73,7 @@ pub fn module(
         states: vec![],
         effects: vec![],
         starts: vec![],
+        sources: vec![],
         groups: vec![],
         ints: consts.ints,
         nums: consts.nums,
@@ -510,6 +511,7 @@ fn used_types(module: &mut Module, types: &Types) {
                 .outer(scope)
                 .map_or(0, |outer| kind(types.kind(outer))),
             key: key.iter().map(|&of| ty(of)).collect(),
+            many: false,
         })
         .collect();
     for state in &mut module.states {

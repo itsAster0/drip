@@ -103,7 +103,7 @@
 //! | Needs | Instructions |
 //! |---|---|
 //! | `pauses` | `Ask`, `Single`, `Together` |
-//! | `sets` | `SetF`, `SetS`, `Open`, `Close`, `Undo`, `Quit` |
+//! | `sets` | `SetF`, `SetS`, `Open` of a kind without [`Scope::many`], `Close`, `Undo`, `Quit` |
 //!
 //! # Asking the engine
 //!
@@ -357,8 +357,8 @@ pub enum Op {
     /// is right inside the app, b is ignored
     Current,
     /// a: Scope(k) = a scope of kind k that is open now. The inputs are the scope around it, unless that is the app, and then
-    /// its key. When one with this key is open there, that is it. Otherwise the one that was open there closes, and all
-    /// states of the new one get their first values
+    /// its key. When one with this key is open there, that is it. Otherwise the one that was open there closes, unless there can be
+    /// [many](Scope::many), and all states of the new one get their first values
     Open,
     /// Closes the scope in a and all inside it. This task still has their states until it waits or ends
     Close,
@@ -427,6 +427,9 @@ pub struct Scope {
     pub parent: u16,
     /// Each is `Int`, `Bool` or `Text`.
     pub key: Vec<u16>,
+    /// Many of this kind can be open at once inside the same one, and `Open` of one closes no other. For a source with inputs, whose
+    /// key they are.
+    pub many: bool,
 }
 
 /// A `state` or `saved`.
@@ -466,6 +469,29 @@ pub struct Start {
     pub after: bool,
 }
 
+/// Which parts of a module are a `source`. All of them belong to one kind of scope. `docs/sources.md` says what the engine does with
+/// each. A number is a place in [`Module::starts`] or [`Module::states`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Source {
+    /// The start that fetches. It takes only the scope, and its first result is a `Bool` that says whether it failed. No other source
+    /// has it.
+    pub fetch: u32,
+    /// The last good answer.
+    pub value: u32,
+    /// `Bool`, `Int`: whether an answer came, and when.
+    pub updated: u32,
+    /// `Bool`
+    pub old: u32,
+    /// `Bool`
+    pub loading: u32,
+    /// `Int`: how many milliseconds an answer counts as fresh.
+    pub fresh: Option<u32>,
+    /// `Int`: after how many milliseconds an answer goes.
+    pub keep: Option<u32>,
+    /// Starts that run after an answer that was different. They take only the scope, and have no results.
+    pub changed: Vec<u32>,
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
     /// A type only names ones before it, except through a record.
@@ -475,6 +501,7 @@ pub struct Module {
     pub states: Vec<ScopeState>,
     pub effects: Vec<Effect>,
     pub starts: Vec<Start>,
+    pub sources: Vec<Source>,
     /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
     pub groups: Vec<Vec<u32>>,
     pub ints: Vec<i64>,

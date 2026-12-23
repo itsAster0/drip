@@ -162,11 +162,13 @@ fn module(funcs: Vec<Func>) -> Module {
                 name: "Account".into(),
                 parent: 0,
                 key: vec![TEXT],
+                many: false,
             },
             Scope {
                 name: "Bus".into(),
                 parent: 0,
                 key: vec![],
+                many: false,
             },
         ],
         states: vec![

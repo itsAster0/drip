@@ -65,6 +65,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             name: "Account".into(),
             parent: 0,
             key: vec![],
+            many: false,
         }],
         states: vec![ScopeState {
             scope: 1,
@@ -79,6 +80,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             func: 1,
             after: false,
         }],
+        sources: vec![],
         groups: vec![],
         ints: vec![],
         nums: vec![],

@@ -86,15 +86,18 @@ def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 3 then failure
+  if (← u32) ≠ 4 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (return { name := ← text, fields := ← list u16 })
-    scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16 })
+    scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16, many := ← flag })
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← flag, first := ← u32 })
     effects := ← list (return { name := ← text, inputs := ← list u16, results := ← list u16 })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag })
+    sources := ← list (return {
+      fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32
+      fresh := ← u32, keep := ← u32, changed := ← list u32 })
     groups := ← list (list u32)
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))

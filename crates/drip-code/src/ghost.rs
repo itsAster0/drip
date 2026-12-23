@@ -724,10 +724,12 @@ fn module() -> Module {
             name: "Account".into(),
             parent: 0,
             key: vec![],
+            many: false,
         }],
         states: vec![state(0, 6), state(1, 7)],
         effects: vec![effect(vec![1, 1], vec![1]), effect(vec![1], vec![3, 1])],
         starts: vec![start(1), start(2), start(3), start(IN_ACCOUNT as u32)],
+        sources: vec![],
         groups: vec![vec![5, 5]],
         funcs: vec![
             func(&[], &[], 0, false),

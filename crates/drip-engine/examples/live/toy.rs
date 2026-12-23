@@ -422,6 +422,7 @@ impl Interpreter for Toy {
             kind,
             name: self.name(&format!("kind {kind}")),
             parent: 0,
+            many: false,
         });
         let kinds = kinds.collect();
         let state = |state: &(u32, u32, u64)| {
@@ -452,6 +453,7 @@ impl Interpreter for Toy {
             kinds,
             states,
             starts: module.funcs.iter().map(start).collect(),
+            sources: vec![],
         };
         self.modules.insert(version, module);
         code

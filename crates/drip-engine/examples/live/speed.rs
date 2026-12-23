@@ -34,6 +34,7 @@ impl Interpreter for Fields {
         };
         Code {
             starts: (NOTHING..=WAITS).map(start).collect(),
+            sources: vec![],
             ..Code::default()
         }
     }

@@ -391,9 +391,9 @@ impl<I: Interpreter> Simple<I> {
             let rest = self.vm.run(number, &mut self.answers);
             match rest {
                 Rest::Open { parent, kind, key } => {
-                    if let Some(old) = self.answers.open(parent, kind)
-                        && old.key == key
-                    {
+                    let mut open = self.answers.scopes.iter();
+                    let same = |it: &&Scope| (it.parent, it.kind, it.key) == (parent, kind, key);
+                    if let Some(old) = open.find(same) {
                         self.vm.opened(number, old.number);
                         continue;
                     }
@@ -408,7 +408,10 @@ impl<I: Interpreter> Simple<I> {
                         self.vm.close(scope);
                         break Rest::Bug;
                     }
-                    if let Some(old) = self.answers.open(parent, kind).map(|it| it.number) {
+                    let kinds = self.versions.iter().flat_map(|it| &it.code.kinds);
+                    let many = kinds.clone().any(|it| it.kind == kind && it.many);
+                    if !many && let Some(old) = self.answers.open(parent, kind).map(|it| it.number)
+                    {
                         self.leave(old, &mut closing);
                     }
                     self.answers.scopes.push(Scope {

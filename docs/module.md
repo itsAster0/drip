@@ -9,13 +9,14 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 3 |
+| Start | `DRIP`, then the version as `u32`, now 4 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16` |
-| `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
+| `scopes` | A list. Each is its `name`, `parent` as `u16`, `key` as a list of `u16`, and `many` as `u8` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as `u8`, and `first` as `u32` |
 | `effects` | A list. Each is its `name`, then `inputs` and `results` as lists of `u16` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` as `u8` |
+| `sources` | A list. Each is `fetch`, `value`, `updated`, `old` and `loading` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |
