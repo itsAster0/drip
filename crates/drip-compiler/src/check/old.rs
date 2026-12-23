@@ -68,6 +68,9 @@ struct Read {
 
 struct Write {
     path: Path,
+    /// As it's written there.
+    field: String,
+    number: bool,
     reads: Vec<Read>,
     file: usize,
     span: Span,
@@ -293,39 +296,23 @@ impl<'t> Follow<'_, '_, 't> {
         if with {
             return;
         }
+        let field = self.c.texts[self.file][to.span.start..to.span.end].to_string();
+        let number = matches!(to.ty.open().0, Type::Int | Type::Num | Type::Duration);
         let old = reads
             .iter()
             .find(|read| read.paused.is_some() && read.from == From::Field(path.clone()));
         if let Some(read) = old {
-            self.warn(to, None, read.clone(), span);
+            self.warn(&field, number, None, read.clone(), span);
         }
-        self.writes.push(Write {
-            path,
-            reads,
-            file: self.file,
-            span,
-        });
+        let file = self.file;
+        self.writes.push(Write { path, field, number, reads, file, span });
     }
 
-    fn warn(&mut self, to: &Expr, through: Option<(String, usize, Span)>, read: Read, span: Span) {
-        if self
-            .shared
-            .warnings
-            .iter()
-            .any(|old| old.file == self.file && old.span == span)
-        {
-            return;
+    fn warn(&mut self, field: &str, number: bool, through: Option<(String, usize, Span)>, read: Read, span: Span) {
+        let (file, field) = (self.file, field.to_string());
+        if !self.shared.warnings.iter().any(|old| old.file == file && old.span == span) {
+            self.shared.warnings.push(Warning { file, span, field, number, through, read });
         }
-        let field = self.c.texts[self.file][to.span.start..to.span.end].to_string();
-        let number = matches!(to.ty.open().0, Type::Int | Type::Num | Type::Duration);
-        self.shared.warnings.push(Warning {
-            file: self.file,
-            span,
-            field,
-            number,
-            through,
-            read,
-        });
     }
 
     /// Another name for the same record, when neither can change.
@@ -691,22 +678,15 @@ impl<'t> Follow<'_, '_, 't> {
                         && read.from == From::Field(path.clone())
                         && !(*inside && read_same(write, read))
                 });
-            if let Some((read, _)) = old
-                && let Some(to) = call.inputs.iter().flatten().next()
-            {
+            if let Some((read, _)) = old {
                 let through = (c.decls[id].name.clone(), write.file, write.span);
-                self.warn_through(to, through, write, read, span);
+                self.warn(&write.field, write.number, Some(through), read, span);
             }
             let reads = here(&write.reads, &paths, &args)
                 .into_iter()
                 .map(|(read, _)| read)
                 .collect();
-            self.writes.push(Write {
-                path,
-                reads,
-                file: write.file,
-                span: write.span,
-            });
+            self.writes.push(Write { path, reads, field: write.field.clone(), ..*write });
         }
         let result = here(&summary.result, &paths, &args)
             .into_iter()
@@ -716,27 +696,6 @@ impl<'t> Follow<'_, '_, 't> {
             self.pause(span, Some(id));
         }
         result
-    }
-
-    fn warn_through(
-        &mut self,
-        to: &Expr,
-        through: (String, usize, Span),
-        write: &Write,
-        read: Read,
-        span: Span,
-    ) {
-        let text = &self.c.texts[write.file][write.span.start..write.span.end];
-        let field = text.split(" = ").next().unwrap_or(text).to_string();
-        self.warn(to, Some(through), read, span);
-        if let Some(warning) = self
-            .shared
-            .warnings
-            .last_mut()
-            .filter(|warning| warning.span == span)
-        {
-            warning.field = field;
-        }
     }
 }
 
