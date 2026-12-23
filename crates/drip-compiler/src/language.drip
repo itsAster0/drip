@@ -318,6 +318,8 @@ pub fn span<T>(name: text, run: () -> T) -> T { run() }
 
 pub fn check(good: bool) { touched += 1 }
 pub fn shows(what: text) -> bool { }
+/// Taps what shows this text, or the closest one to where `by` is shown.
+pub fn press(what: text, by: text = "") { touched += 1 }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }
 
 // Looks and themes.
@@ -334,6 +336,22 @@ pub enum Shadow { Depth(depth: num), None }
 pub enum Align { Start, Center, End, Stretch }
 pub enum Justify { Start, Center, End, Between, Around }
 pub enum Motion { None, Fade, Slide, Grow }
+pub enum Moving { Is(is: num), On(track: Track) }
+
+/// Values at some places of what it runs along. Between two places they are mixed.
+pub type Track { along: Along, points: [int: num], repeat: bool }
+pub enum Along { Time(time: duration), Finger(finger: int), Scroll(scroll: int) }
+
+/// Changes by itself. The points are in percent of the time.
+pub fn steps(time: duration, points: [int: num], repeat: bool = false) -> Moving {
+  Moving.On(Track { along: Along.Time(time), points, repeat })
+}
+/// Changes by a function, which gets a number from 0 to 1. It is worked out at 64 places before it moves.
+pub fn over(time: duration, of: (num) -> num, repeat: bool = false) -> Moving {
+  var points: [int: num] = [:]
+  for at in 0..65 { points[at] = of(at / 64) }
+  return Moving.On(Track { along: Along.Time(time), points, repeat })
+}
 
 type Look {
   pad: Space
@@ -344,7 +362,7 @@ type Look {
   justify: Justify
   fill: Color
   gradient: [Color]
-  opacity: num
+  opacity: Moving
   glass: bool
   blur: num
   corners: Corner
@@ -357,8 +375,10 @@ type Look {
   enter: Motion
   exit: Motion
   transition: duration
-  scale: num
-  move: num
+  scale: Moving
+  move: Moving
+  move_down: Moving
+  rotate: Moving
 }
 /// When a part of a look counts.
 type Whens {
@@ -450,7 +470,7 @@ pub view icon(name: text) { }
 pub view avatar(name: text) { }
 pub view loading() { }
 
-pub view list<T>(items: [T], row: (T) -> view) { }
+pub view list<T>(items: [T], scroll: Scrolled? = nil, row: (T) -> view) { }
 pub view pager<T>(items: [T], body: (T) -> view) { }
 pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) { }
 pub view pick_date(value: date, set: (date) -> nil) { }
@@ -467,6 +487,12 @@ pub view tooltip(about: text, body: view) { }
 pub view tap(run: () -> nil) { }
 pub enum Way { Sideways, Upright }
 pub type Drag { x: num, y: num }
-/// A finger that moves the part around it.
-pub fn drag(way: Way) -> Drag { }
-pub fn end(self: Drag) -> Event<nil> { }
+/// A finger that moves the part around it. When it lets go, the part comes to rest at one of the places in `rest`.
+pub fn drag(way: Way, rest: [num] = []) -> Drag { }
+/// Where it came to rest, or how far it was when there are no such places.
+pub fn end(self: Drag) -> Event<num> { }
+pub fn follow(self: Drag, points: [int: num]) -> Moving { }
+/// How far a list is scrolled.
+pub type Scrolled { }
+pub fn scrolled() -> Scrolled { }
+pub fn follow(self: Scrolled, points: [int: num]) -> Moving { }

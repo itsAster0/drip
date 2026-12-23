@@ -573,7 +573,7 @@ What a `look` can set:
 | Fill | `fill` `gradient` `opacity` `glass` `blur` |
 | Edge | `corners` `border` `shadow` |
 | Text | `ink` `font` `text_align` `lines` |
-| Motion | `enter` `exit` `transition` `scale` |
+| Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
 
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.

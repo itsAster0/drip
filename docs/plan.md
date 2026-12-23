@@ -160,10 +160,11 @@ saving leaves either all of an event's changes or none.
 
 ## 7. Screens, without a phone
 
+- [x] What a screen becomes in a module, and how the engine finds what to run again: [views.md](views.md)
 - [ ] `screen`, `view`, `list`, `page`, `ask`
 - [x] Layout, and rows made only near what can be seen
-- [ ] Looks, themes and behaviours. Motion when a part comes and goes. First decide what of [the proposal for motion](later.md#motion)
-      is in version 1, and how it's written
+- [ ] Looks, themes and behaviours. Motion when a part comes and goes. What of [the proposal for motion](later.md#motion) is in version 1,
+      and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
