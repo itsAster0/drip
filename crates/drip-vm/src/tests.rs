@@ -397,6 +397,31 @@ fn calls() {
     );
 }
 
+/// Small functions have calls of their own for each number of inputs.
+#[test]
+fn unset_registers_are_zero_in_each_call() {
+    for inputs in 0..=4u8 {
+        for more in [1, 7, 8, 9] {
+            let regs = inputs + more;
+            // Adds up all registers, and leaves something in each of them.
+            let mut sum: Vec<Ins> = (1..regs).map(|reg| i(Op::AddI, 0, 0, reg, 0)).collect();
+            sum.extend((1..regs).map(|reg| i(Op::Int, reg, 0, 0, 1000)));
+            sum.push(i(Op::Ret, 0, 0, 0, 0));
+            let mut code: Vec<Ins> = (0..5).map(|reg| i(Op::Int, reg, 0, 0, 1)).collect();
+            code.extend([i(Op::Call, 5, 0, 0, 1), i(Op::Call, 5, 0, 0, 1)]);
+            // The sum of a pair that isn't the input of the call after it.
+            code.extend([i(Op::AddIK, 4, 0, 0, 50), i(Op::Call, 5, 0, 0, 1)]);
+            code.push(i(Op::Ret, 5, 0, 0, 0));
+            // Four inputs take register 3 last, so 4 is in none of them.
+            let funcs = vec![
+                func(0, Some(INT), &[INT; 6], &code),
+                func(inputs, Some(INT), &vec![INT; usize::from(regs)], &sum),
+            ];
+            assert_eq!(answer(funcs, LIMITS), Ok(inputs.to_string()), "{more} more");
+        }
+    }
+}
+
 #[test]
 fn depth() {
     // Calls itself as often as register 0 says.
@@ -1533,7 +1558,16 @@ fn a_slot_without_memory() {
         i(Op::Push, 2, 0, 0, 0),
         i(Op::Ret, 2, 0, 0, 0),
     ]);
-    let funcs = vec![func(0, Some(LISTS), &[INTS, INT, LISTS], &code)];
+    let other = [
+        i(Op::Int, 0, 0, 0, 9),
+        i(Op::Push, 1, 0, 0, 0),
+        i(Op::Push, 2, 1, 0, 0),
+        i(Op::RetNone, 0, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(0, Some(LISTS), &[INTS, INT, LISTS], &code),
+        func(0, None, &[INT, INTS, LISTS], &other),
+    ];
     let module = check(module(funcs)).unwrap();
     // Each limit ends the copying at another place.
     for bytes in (0..1000).step_by(if cfg!(miri) { 100 } else { 8 }) {
@@ -1552,8 +1586,14 @@ fn a_slot_without_memory() {
             assert_eq!(vm.show(value, LISTS), "[[1 2 3] [1 2 3]]");
             assert!(vm.heap.count() <= bytes);
         }
+        let kept = vm.show(vm.slot(slot), LISTS);
+        // What comes next takes the places of the event, and cleans up.
+        vm.heap.clean_at(0);
         let again = vm.run(0, &[]).unwrap().unwrap();
         assert_eq!(vm.show(again, LISTS), "[[1 2 3] [1 2 3]]");
+        vm.run(1, &[]).unwrap();
+        assert_eq!(vm.show(vm.slot(slot), LISTS), kept);
+        assert!(vm.heap.count() <= bytes);
     }
 }
 
@@ -1582,6 +1622,22 @@ fn what_is_shared_is_copied_out_once() {
     let value = vm.run(0, &[]).unwrap().unwrap();
     vm.set_slot(slot, value).unwrap();
     assert!(vm.heap.count() < 20_000);
+
+    // A list of one text of 20 characters, 200 times.
+    let code = [
+        i(Op::Int, 1, 0, 0, 200),
+        i(Op::IntK, 2, 0, 0, 1),
+        i(Op::IntT, 3, 2, 0, 0),
+        i(Op::Push, 4, 3, 0, 0),
+        i(Op::Loop, 0, 1, 0, 3),
+        i(Op::Ret, 4, 0, 0, 0),
+    ];
+    let funcs = vec![func(0, Some(TEXTS), &[INT, INT, INT, TEXT, TEXTS], &code)];
+    let mut vm = Vm::new(check(module(funcs)).unwrap(), limits);
+    let slot = vm.add_slot(TEXTS);
+    let value = vm.run(0, &[]).unwrap().unwrap();
+    vm.set_slot(slot, value).unwrap();
+    assert!(vm.heap.count() < 3_000);
 }
 
 /// How long a cleanup stops the script, with records in a list in a slot that are all still used.
@@ -1625,44 +1681,96 @@ fn cleanup_time() {
     m.types.extend([Type::Record(2), Type::List(18)]);
     m.records
         .push(vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT]);
-    let module = check(m).unwrap();
+    let checked = check(m).unwrap();
     println!("records, texts left over: median and longest of mark, sweep and both, in µs");
     for records in [1_000, 10_000, 100_000] {
-        let limits = Limits {
-            steps: 1 << 40,
-            depth: 10,
-            bytes: 1 << 30,
-            event: 1 << 20,
-        };
-        let mut vm = Vm::new(module.clone(), limits);
+        let mut vm = Vm::new(checked.clone(), CLEANUP);
         let slot = vm.add_slot(19);
         let list = vm.run(0, &[records]).unwrap().unwrap();
         let list = vm.run(2, &[list]).unwrap().unwrap();
         vm.set_slot(slot, list).unwrap();
         for left in [0, records] {
-            let mut times = [const { Vec::new() }; 3];
-            for _ in 0..101 {
-                vm.heap.mark(std::iter::empty());
-                vm.heap.sweep();
-                vm.heap.clean_at(usize::MAX);
+            time_cleanup(&mut vm, &format!("{records:>7} {left:>7}"), |vm| {
                 if left > 0 {
                     vm.run(1, &[vm.slot(slot)]).unwrap();
                 }
-                let start = std::time::Instant::now();
-                vm.heap.mark(std::iter::empty());
-                let marked = start.elapsed();
-                vm.heap.sweep();
-                let both = start.elapsed();
-                for (times, time) in times.iter_mut().zip([marked, both - marked, both]) {
-                    times.push(time.as_micros());
-                }
-            }
-            let shown = times.map(|mut times| {
-                times.sort_unstable();
-                format!("{} {}", times[50], times[100])
             });
-            println!("{records:>7} {left:>7}: {}", shown.join(" | "));
         }
-        vm.heap.count();
     }
+
+    // Records that only lead to one another. Each one to the one before it in the table, and in a mixed order.
+    let back = [
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Some, 2, 3, 0, 0),
+        i(Op::Loop, 5, 4, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let back_regs = [INTS, GROUPS, MAYBE, NODE, INT, INT];
+    let mixed = [
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Push, 6, 3, 0, 0),
+        i(Op::Loop, 5, 4, 0, 0),
+        i(Op::Int, 5, 0, 0, 1),
+        i(Op::GetL, 8, 6, 7, 0),
+        i(Op::Move, 9, 8, 0, 0),
+        i(Op::AddIK, 7, 7, 0, 61_803),
+        i(Op::RemI, 7, 7, 4, 0),
+        i(Op::GetL, 3, 6, 7, 0),
+        i(Op::Some, 2, 3, 0, 0),
+        i(Op::SetF, 9, 2, 0, 2),
+        i(Op::Move, 9, 3, 0, 0),
+        i(Op::Loop, 5, 4, 0, 6),
+        i(Op::Ret, 8, 0, 0, 0),
+    ];
+    let mixed_regs = [INTS, GROUPS, MAYBE, NODE, INT, INT, NODES, INT, NODE, NODE];
+    for (name, regs, code) in [
+        ("chain back", &back_regs[..], &back[..]),
+        ("chain mixed", &mixed_regs[..], &mixed[..]),
+    ] {
+        // The number of records comes in the first register, but the code wants it in 4.
+        let start = func(0, Some(NODE), regs, code);
+        let mut m = module(vec![start]);
+        m.funcs[0].code.insert(0, i(Op::Int, 4, 0, 0, 100_000));
+        for ins in &mut m.funcs[0].code {
+            if ins.op == Op::Loop {
+                ins.k += 1;
+            }
+        }
+        let mut vm = Vm::new(check(m).unwrap(), CLEANUP);
+        let slot = vm.add_slot(NODE);
+        let first = vm.run(0, &[]).unwrap().unwrap();
+        vm.set_slot(slot, first).unwrap();
+        time_cleanup(&mut vm, &format!("{name:>15}"), |_| {});
+    }
+}
+
+const CLEANUP: Limits = Limits {
+    steps: 1 << 40,
+    depth: 10,
+    bytes: 1 << 30,
+    event: 1 << 20,
+};
+
+fn time_cleanup(vm: &mut Vm, name: &str, mut before: impl FnMut(&mut Vm)) {
+    let mut times = [const { Vec::new() }; 3];
+    for _ in 0..101 {
+        vm.heap.mark(std::iter::empty());
+        vm.heap.sweep();
+        vm.heap.clean_at(usize::MAX);
+        before(vm);
+        let start = std::time::Instant::now();
+        vm.heap.mark(std::iter::empty());
+        let marked = start.elapsed();
+        vm.heap.sweep();
+        let both = start.elapsed();
+        for (times, time) in times.iter_mut().zip([marked, both - marked, both]) {
+            times.push(time.as_micros());
+        }
+    }
+    vm.heap.count();
+    let shown = times.map(|mut times| {
+        times.sort_unstable();
+        format!("{:>5} {:>5}", times[50], times[100])
+    });
+    println!("{name}: {}", shown.join(" | "));
 }
