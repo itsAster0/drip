@@ -1,9 +1,11 @@
 use crate::heap::{Heap, Phase, ROW, SOME_ZERO};
 use crate::load::{Do, Step};
 use crate::task::Task;
+use crate::views::tell;
 use crate::world::{Spot, World, caller, way_back};
 use drip_code::Bug;
 use drip_code::border::{APP, Cell, Engine};
+use drip_code::views::open_in;
 
 /// `left` counts calls in its low 30 bits and steps in those above. The first bit of each part stays 0, so that one test
 /// after taking a step and a call finds out if either was used up. A call is 1 and a step is small too, because the
@@ -50,11 +52,11 @@ pub enum Halt {
 /// `world` has the version of the task, and its stack is as long as that wants. The task stands at an instruction whose set
 /// registers hold good values, also in all functions that wait. No other task has something of the event.
 #[inline(never)]
-pub unsafe fn go(
+pub unsafe fn go<E: Engine>(
     heap: &mut Heap,
     world: &mut World,
     task: &mut Task,
-    engine: &mut impl Engine,
+    engine: &mut E,
 ) -> Halt {
     let version = world.version(task.version);
     let of = &world.versions[version];
@@ -261,6 +263,16 @@ pub unsafe fn go(
         macro_rules! text_len {
             ($text:expr) => {
                 heap.texts.get_unchecked($text as usize).len()
+            };
+        }
+
+        // An engine that draws hears of every read. For any other the compiler leaves this out.
+        macro_rules! reads {
+            ($column:expr, $row:expr) => {
+                if E::READS {
+                    let (column, row) = ($column as u32, $row as u32);
+                    engine.reads(Cell::Field { column, row });
+                }
             };
         }
 
@@ -472,6 +484,7 @@ pub unsafe fn go(
                         made!();
                     }
                     Do::GetF => {
+                        reads!((*i).k, b!());
                         let column = heap.columns.get_unchecked((*i).k as usize);
                         a!() = *column.get_unchecked(b!() as usize);
                     }
@@ -517,6 +530,7 @@ pub unsafe fn go(
                         let Some(&row) = list.items.get(c!() as usize) else {
                             break Halt::Bug(Bug::Range);
                         };
+                        reads!((*i).k, row);
                         let column = heap.columns.get_unchecked((*i).k as usize);
                         a!() = *column.get_unchecked(row as usize);
                     }
@@ -524,17 +538,24 @@ pub unsafe fn go(
                     // `Each`, and then the `GetF` that it jumps to.
                     Do::EachF => each!(|item| {
                         i = i.offset((*i).k as isize + 1);
+                        reads!((*i).k, item);
                         let column = heap.columns.get_unchecked((*i).k as usize);
                         a!() = *column.get_unchecked(item as usize);
                     }),
-                    Do::SumI => with_steps!(
-                        list_len!(b!()) / 64,
-                        set_int!(heap.sum_ints(b!(), (*i).k as usize))
-                    ),
-                    Do::SumN => with_steps!(
-                        list_len!(b!()) / 64,
-                        set_num!(heap.sum_nums(b!(), (*i).k as usize))
-                    ),
+                    Do::SumI => {
+                        reads!((*i).k, 0);
+                        with_steps!(
+                            list_len!(b!()) / 64,
+                            set_int!(heap.sum_ints(b!(), (*i).k as usize))
+                        );
+                    }
+                    Do::SumN => {
+                        reads!((*i).k, 0);
+                        with_steps!(
+                            list_len!(b!()) / 64,
+                            set_num!(heap.sum_nums(b!(), (*i).k as usize))
+                        );
+                    }
                     Do::SetL => {
                         let (at, value) = (b!() as usize, c!());
                         let list = heap.lists.get_unchecked_mut(a!() as usize);
@@ -625,6 +646,12 @@ pub unsafe fn go(
                         if !get_state(world, version, (*i).k as usize, scope, row) {
                             break Halt::Gone;
                         }
+                        if E::READS {
+                            let state = world.versions[version].states[(*i).k as usize];
+                            for value in state.first..state.first + u32::from(state.count) {
+                                engine.reads(Cell::State { scope, value });
+                            }
+                        }
                     }
                     Do::SetS => {
                         let scope = if (*i).c == 1 { APP } else { b!() };
@@ -652,11 +679,21 @@ pub unsafe fn go(
                         if !world.is_open(parent) {
                             break Halt::Gone;
                         }
+                        if E::READS {
+                            engine.reads(open_in(parent, (*i).k as u32));
+                        }
                         let scope = engine.current(parent, (*i).k as u32);
                         let right = scope.is_none_or(|it| world.is_scope(it, (*i).k as u16));
                         assert!(right, "the engine gave a scope of another kind");
                         a!() = u64::from(scope.is_some());
                         *r.add(usize::from((*i).a) + 1) = scope.unwrap_or(0);
+                    }
+                    Do::Tell => {
+                        step!();
+                        // Without results, the inputs come after the one register that is kept free for them.
+                        let row = r.add(usize::from((*i).a) + 1);
+                        make!(tell(heap, world, engine, version, (*i).k as usize, row));
+                        made!();
                     }
                     Do::Ask | Do::Single | Do::Together | Do::Open => {
                         step!();

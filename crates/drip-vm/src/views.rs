@@ -1,0 +1,165 @@
+//! For screens: what a run tells the engine, and the values that the engine keeps.
+
+use crate::Vm;
+use crate::heap::{Heap, SOME_ZERO};
+use crate::world::World;
+use drip_code::border::{Engine, Value};
+use drip_code::views::{Draws, Kept, Told};
+use drip_code::{Bug, Type};
+
+/// Gives the engine the inputs of an effect that tells. What it may keep moves out of the arena first. Without memory for that it
+/// has heard nothing, and this can run again.
+///
+/// # Safety
+/// The registers from `row` on hold good values of the types of the inputs, and nothing uses them after this.
+#[inline(never)]
+pub unsafe fn tell(
+    heap: &mut Heap,
+    world: &World,
+    engine: &mut impl Engine,
+    version: usize,
+    effect: usize,
+    row: *mut u64,
+) -> Result<(), Bug> {
+    let of = &world.versions[version];
+    let (starts, types) = (of.starts_too[effect], &of.module.effects[effect].inputs);
+    // SAFETY: the caller promises that these are there.
+    let row = unsafe { std::slice::from_raw_parts_mut(row, types.len()) };
+    for (value, &ty) in row.iter_mut().zip(types) {
+        let ty = of.types[usize::from(ty)];
+        if starts || is_kept(heap, ty) {
+            *value = heap.store(heap.kinds[usize::from(ty)], *value)?;
+        }
+    }
+    let heap = &*heap;
+    let mut inputs = row.iter().zip(types).map(|(&value, &ty)| {
+        let ty = of.types[usize::from(ty)];
+        if starts {
+            Told::Kept(Kept { ty, value })
+        } else {
+            told(heap, ty, value)
+        }
+    });
+    engine.tells(of.effects[effect], &mut inputs);
+    Ok(())
+}
+
+/// Whether the engine can only keep a value of this type, and not look at it.
+fn is_kept(heap: &Heap, ty: u16) -> bool {
+    match heap.types[usize::from(ty)] {
+        Type::Int | Type::Num | Type::Bool | Type::Text => false,
+        Type::Opt(inner) => heap.types[usize::from(inner)] != Type::Text,
+        _ => true,
+    }
+}
+
+fn told(heap: &Heap, ty: u16, value: u64) -> Told<'_> {
+    match heap.types[usize::from(ty)] {
+        Type::Int => Told::Int(value.cast_signed()),
+        Type::Num => Told::Num(f64::from_bits(value)),
+        Type::Bool => Told::Bool(value != 0),
+        Type::Text => Told::Text(heap.str(value)),
+        _ if is_kept(heap, ty) => Told::Kept(Kept { ty, value }),
+        _ if value == 0 => Told::Nil,
+        _ if value == SOME_ZERO => Told::Text(""),
+        _ => Told::Text(heap.str(value)),
+    }
+}
+
+impl Draws for Vm {
+    fn begin_kept(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        kept: &[Kept],
+        inputs: Vec<Value>,
+    ) -> bool {
+        // A value of the engine is good, because `kept` gives it to cleanup. This finds a mistake there.
+        let good = |it: &Kept| self.world.has(&self.heap, it.value, it.ty);
+        assert!(kept.iter().all(good), "not a value that was kept");
+        self.begin_with(task, version, start, scope, kept, inputs)
+    }
+
+    fn alike(&self, one: Kept, other: Kept) -> bool {
+        one.ty == other.ty && self.same_parts(one.ty, one.value, other.value, 0)
+    }
+
+    fn items(&self, list: Kept, each: &mut dyn FnMut(Kept, u64)) {
+        let Type::List(ty) = self.heap.types[usize::from(list.ty)] else {
+            return;
+        };
+        for &value in &self.heap.lists[list.value as usize].items {
+            each(Kept { ty, value }, self.found_by(ty, value));
+        }
+    }
+}
+
+/// Values inside each other that `alike` looks at. Others count as different, and then a view is drawn once more.
+const DEEPEST: usize = 4;
+/// Items of a list that it looks at.
+const MOST_ITEMS: usize = 64;
+
+impl Vm {
+    fn same_parts(&self, ty: u16, one: u64, other: u64, depth: usize) -> bool {
+        if one == other {
+            return true;
+        }
+        if depth == DEEPEST {
+            return false;
+        }
+        match self.heap.types[usize::from(ty)] {
+            Type::Text => self.heap.same_text(one, other),
+            Type::Opt(_) if one == 0 || other == 0 => false,
+            Type::Opt(inner) => {
+                let of = |value| if value == SOME_ZERO { 0 } else { value };
+                self.same_parts(inner, of(one), of(other), depth)
+            }
+            Type::List(item) => {
+                let items = |list: u64| &self.heap.lists[list as usize].items;
+                let (one, other) = (items(one), items(other));
+                let mut both = one.iter().zip(other);
+                one.len() == other.len()
+                    && one.len() <= MOST_ITEMS
+                    && both.all(|(&a, &b)| self.same_parts(item, a, b, depth + 1))
+            }
+            // Nobody can change one that the compiler made, such as a function with what it took along.
+            Type::Record(record) if self.is_hidden(record) => {
+                let (a, b) = (one as usize, other as usize);
+                let mut both = self.fields(record, a).zip(self.fields(record, b));
+                a != 0
+                    && b != 0
+                    && both.all(|((a, ty), (b, _))| self.same_parts(ty, a, b, depth + 1))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether no source has this record: it has no name, or that of a function.
+    fn is_hidden(&self, record: u16) -> bool {
+        let name = self.names.record(record);
+        name.is_empty() || name.starts_with('(')
+    }
+
+    /// A number for a value, the same for equal ones. Two others can have the same by chance, and then their rows go by order.
+    fn found_by(&self, ty: u16, value: u64) -> u64 {
+        // FNV-1a
+        let mix = |hash: u64, bytes: &[u8]| {
+            let mix =
+                |hash: u64, byte: &u8| (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3);
+            bytes.iter().fold(hash, mix)
+        };
+        const START: u64 = 0xcbf2_9ce4_8422_2325;
+        match self.heap.types[usize::from(ty)] {
+            Type::Text => mix(START, self.heap.str(value).as_bytes()),
+            Type::Record(record) if value != 0 && self.is_hidden(record) => {
+                let fields = self.fields(record, value as usize);
+                fields.fold(START, |hash, (value, ty)| {
+                    mix(hash, &self.found_by(ty, value).to_le_bytes())
+                })
+            }
+            _ => value,
+        }
+    }
+}

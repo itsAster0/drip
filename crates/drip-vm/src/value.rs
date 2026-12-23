@@ -144,7 +144,7 @@ impl Vm {
     }
 
     /// The fields of a record, with their types.
-    fn fields(&self, record: u16, row: usize) -> impl Iterator<Item = (u64, u16)> {
+    pub(crate) fn fields(&self, record: u16, row: usize) -> impl Iterator<Item = (u64, u16)> {
         let table = &self.heap.tables[usize::from(record)];
         let columns = self.heap.columns[table.first..][..table.width].iter();
         let types = &self.heap.field_types[table.first..];

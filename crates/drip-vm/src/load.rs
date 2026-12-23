@@ -28,6 +28,8 @@ macro_rules! steps {
             EachF,
             /// `AddIK`, and then the `Call` after it.
             AddCall,
+            /// `Ask` of an effect that tells.
+            Tell,
             /// After the first function.
             End,
         }
@@ -92,6 +94,11 @@ impl Names {
         }
         self.texts.push(text.into());
         number(&mut self.numbers, text.into())
+    }
+
+    /// What a record is called in the module.
+    pub fn record(&self, record: u16) -> &str {
+        &self.texts[self.records[usize::from(record)] as usize]
     }
 }
 
@@ -225,6 +232,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
             .columns
             .push((Kind::Row(heap.record_of[column]), field));
     }
+    world.type_kinds.clone_from(&heap.kinds);
     let (texts, text_bytes) = heap.module_texts(&module.texts);
     let states: Vec<StateAt> = (module.states.iter())
         .map(|state| {
@@ -252,10 +260,11 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         })
         .collect();
     let effects = module.effects.iter();
-    let effects = effects.map(|effect| names.name(&effect.name)).collect();
+    let effects: Vec<u32> = effects.map(|effect| names.name(&effect.name)).collect();
     let starts: Vec<u32> = (module.starts.iter())
         .map(|start| names.name(&start.name))
         .collect();
+    let starts_too = effects.iter().map(|name| starts.contains(name)).collect();
     let told = Code {
         kinds: (scopes[1..].iter().zip(&module.scopes))
             .map(|(&kind, scope)| border::Kind {
@@ -306,6 +315,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         scopes,
         states,
         effects,
+        starts_too,
         starts,
         texts,
         text_bytes,
@@ -525,6 +535,7 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
         Op::GetS | Op::SetS => {
             ins.c = u8::from(version.states[ins.k as usize].kind == 0);
         }
+        Op::Ask if module.effects[ins.k as usize].tells => op = Do::Tell,
         Op::Current => {
             ins.c = u8::from(module.scopes[ins.k as usize - 1].parent == 0);
             ins.k = version.scopes[ins.k as usize].into();

@@ -12,6 +12,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 mod value;
+mod views;
 mod world;
 
 pub use arena::Arena;

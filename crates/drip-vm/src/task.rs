@@ -6,6 +6,7 @@ use crate::run::{Halt, MOST_CALLS, go};
 use crate::world::{Key, Scope, Spot, StateAt, Version, frames, way_back};
 use crate::{Failure, Slot, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Value};
+use drip_code::views::Kept;
 use drip_code::{Bug, Checked, Ins, Op, Type};
 
 /// Where the registers of the first function are in a stack. Before them is room for 8 results, which is the most.
@@ -606,36 +607,7 @@ impl Interpreter for Vm {
         scope: u64,
         inputs: Vec<Value>,
     ) -> bool {
-        let at = self.world.version(version);
-        let of = &self.world.versions[at];
-        let Some(k) = of.starts.iter().position(|&name| name == start) else {
-            return false;
-        };
-        let func = of.module.starts[k].func as usize;
-        let code = &of.module.funcs[func];
-        let types = code.regs[..usize::from(code.inputs)].iter();
-        let types: Vec<u16> = types.map(|&ty| of.types[usize::from(ty)]).collect();
-        let first = usize::from(code.inside);
-        if inputs.len() + first != types.len() {
-            return false;
-        }
-        if code.inside {
-            let Type::Scope(kind) = self.heap.types[usize::from(types[0])] else {
-                unreachable!("the check wants a scope here")
-            };
-            if !self.world.is_open(scope) || !self.world.is_scope(scope, kind) {
-                return false;
-            }
-        }
-        let Some(values) = self.values(&inputs, &types[first..]) else {
-            return false;
-        };
-        let mut task = self.new_task(number, at, func);
-        task.stack[FIRST..][..first].fill(scope);
-        task.stack[FIRST + first..][..values.len()].copy_from_slice(&values);
-        self.keep_inputs(&mut task, &types);
-        self.ready(task);
-        true
+        self.begin_with(number, version, start, scope, &[], inputs)
     }
 
     fn begin_single(&mut self, number: u64, caller: u64) {
@@ -845,6 +817,55 @@ fn has_scope(value: &Value) -> bool {
 }
 
 impl Vm {
+    pub(crate) fn begin_with(
+        &mut self,
+        number: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        kept: &[Kept],
+        inputs: Vec<Value>,
+    ) -> bool {
+        let at = self.world.version(version);
+        let of = &self.world.versions[at];
+        let Some(k) = of.starts.iter().position(|&name| name == start) else {
+            return false;
+        };
+        let func = of.module.starts[k].func as usize;
+        let code = &of.module.funcs[func];
+        let types = code.regs[..usize::from(code.inputs)].iter();
+        let types: Vec<u16> = types.map(|&ty| of.types[usize::from(ty)]).collect();
+        let first = usize::from(code.inside);
+        let after = first + kept.len();
+        let fit = |(it, &ty): (&Kept, &u16)| it.ty == ty;
+        if inputs.len() + after != types.len() || !kept.iter().zip(&types[first..]).all(fit) {
+            return false;
+        }
+        if code.inside {
+            let Type::Scope(kind) = self.heap.types[usize::from(types[0])] else {
+                unreachable!("the check wants a scope here")
+            };
+            if !self.world.is_open(scope) || !self.world.is_scope(scope, kind) {
+                return false;
+            }
+        }
+        let Some(values) = self.values(&inputs, &types[after..]) else {
+            return false;
+        };
+        let mut task = self.new_task(number, at, func);
+        task.stack[FIRST..][..first].fill(scope);
+        for (to, it) in task.stack[FIRST + first..].iter_mut().zip(kept) {
+            // The engine still has it, so nobody may change it in place.
+            self.heap
+                .share(self.heap.kinds[usize::from(it.ty)].code(), it.value);
+            *to = it.value;
+        }
+        task.stack[FIRST + after..][..values.len()].copy_from_slice(&values);
+        self.keep_inputs(&mut task, &types);
+        self.ready(task);
+        true
+    }
+
     fn func(&self, task: &Task) -> &drip_code::Func {
         let version: &Version = &self.world.versions[self.world.version(task.version)];
         &version.module.funcs[task.func]
