@@ -379,9 +379,47 @@ fn waiting_in_a_test_takes_no_time() {
     assert!(
         text.contains("passed: an hour")
             && text.contains("failed: always")
-            && text.contains("It waited 100000 times and still didn't end"),
+            && text.contains("It waited 1000000 times and still didn't end"),
         "{text}"
     );
+}
+
+/// A bug in an event of a test is shown with its line and what called it. An `else undo` outside of one says what to do.
+#[test]
+fn events_of_a_test() {
+    let text = r#"state n = 0
+fn send() -> nil! { wait(1s) }
+fn save() {
+  n += 1
+  send() else undo
+}
+fn last(list: [int]) -> int { list[list.len] }
+test "an undo" {
+  answer(send, fail("no"))
+  check(!event { save() })
+  check(n == 0)
+}
+test "a bug" {
+  let done = event { n = last([1]) }
+}
+test "an undo of its own" {
+  answer(send, fail("no"))
+  save()
+}
+"#;
+    let (_, code, text) = drip("events", &[("a.drip", text)], &["test", "a.drip"]);
+    let want = r#"passed: an undo
+failed: a bug
+a.drip:7:31: There is no item at this place of a list
+  7 | fn last(list: [int]) -> int { list[list.len] }
+    |                               ^^^^^^^^^^^^^^
+  in `last`
+  called at a.drip:14 in `a bug`
+failed: an undo of its own
+An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
+3 tests: 1 passed, 2 failed
+"#;
+    assert_eq!((code, &*text), (1, want));
 }
 
 #[test]

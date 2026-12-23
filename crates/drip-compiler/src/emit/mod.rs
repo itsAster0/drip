@@ -384,7 +384,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             name: start.name.clone(),
             func: func(start.func),
             after: start.after,
-            every: false,
+            every: start.every,
         })
         .collect();
     module.groups = groups

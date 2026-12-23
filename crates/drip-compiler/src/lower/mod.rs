@@ -52,6 +52,8 @@ enum Key {
     First(Hidden),
     /// Runs after an event: what starts a state again, or an `on change`.
     After(Id),
+    /// In a test: does what `event { }` was given.
+    Event,
     /// An `on` of a file or a scope.
     On(Id),
     /// In a test: counts, and gives the answer of the test when there is one.
@@ -76,8 +78,10 @@ pub(crate) enum Hidden {
     Count(Asked),
     /// In a test, the function that answers for something.
     Answer(Asked),
-    /// The time of a test.
-    Clock,
+    /// In a test, how late this answer comes.
+    Late(Asked),
+    /// In a test, the function that `event { }` was given.
+    Event,
 }
 
 /// Something that a test can answer.
@@ -107,6 +111,7 @@ pub(crate) struct Start {
     pub name: String,
     pub func: FuncId,
     pub after: bool,
+    pub every: bool,
 }
 
 /// What the module has besides functions. Only what is used gets into it.
@@ -283,7 +288,7 @@ pub(crate) fn lower<'t>(
                 ids[at].1 = name;
             }
         }
-        others.extend(lower.changes());
+        others.extend(lower.by_itself());
     }
     // Nobody in the app asked for these.
     lower.asked.iter_mut().for_each(|asked| *asked = None);
@@ -291,6 +296,8 @@ pub(crate) fn lower<'t>(
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
     }
+    // Only the engine calls it.
+    others.extend(lower.known.get(&Key::Event));
     lower.types.finish();
     for report in lower.reports.values() {
         if let Some(fields) = lower.types.records.get_mut(usize::from(report.record)) {
@@ -521,6 +528,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::First(state)) => self.first(id, &state),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
+            Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
             Job::Key(Key::Run(decl)) => self.run_body(id, decl),

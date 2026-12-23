@@ -2,11 +2,12 @@
 
 use crate::app::{App, load};
 use crate::count;
-use crate::live::{self, Outcome};
+use crate::live::{self, MadeUp, Outcome, Time};
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Spot, Why, build_to_run, place, show_place};
 use drip_vm::{Failure, Limits};
+use std::time::{Duration, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
 const LIMITS: Limits = Limits {
@@ -35,7 +36,22 @@ fn show_errors(app: &App, errors: &[Error]) {
 }
 
 /// How often a test may wait. Its steps only count up to a pause.
-const PAUSES: usize = 100_000;
+const PAUSES: usize = 1_000_000;
+
+/// The time of this computer, for `drip run`.
+struct Real;
+
+impl Time for Real {
+    fn sleep(&mut self, time: Duration) -> bool {
+        std::thread::sleep(time);
+        true
+    }
+
+    fn now(&self, _: Duration) -> i64 {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        now.map_or(0, |now| now.as_millis() as i64)
+    }
+}
 
 /// How many callers of a bug are shown.
 const CALLERS: usize = 8;
@@ -74,7 +90,8 @@ fn why_not(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Needs(effect) => format!("`{effect}` works only on a phone"),
         Outcome::TooLong => format!("It waited {PAUSES} times and still didn't end"),
-        _ => "It was stopped: by an `else undo`, or because its scope closed".into(),
+        _ => "An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap"
+            .into(),
     }
 }
 
@@ -117,10 +134,7 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match live::run(built.module.clone(), &start, LIMITS, |time| {
-        std::thread::sleep(time);
-        true
-    }) {
+    let results = match live::run(built.module.clone(), &start, LIMITS, &mut Real) {
         Outcome::Gave(results) => results,
         Outcome::Bug(failure) => {
             show_bug(app, &built, &failure);
@@ -181,12 +195,9 @@ pub fn test(files: &[&String]) -> bool {
                 show_errors(app, errors);
                 continue;
             }
-            let mut pauses = 0;
-            // Its time is made up, so nothing has to wait for it.
-            let outcome = live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
-                pauses += 1;
-                pauses < PAUSES
-            });
+            let mut time = MadeUp { left: PAUSES };
+            let start = &built.runs[at].start;
+            let outcome = live::run(built.module.clone(), start, LIMITS, &mut time);
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,

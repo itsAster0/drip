@@ -48,7 +48,13 @@ fn run_with(text: &str, limits: Limits) -> String {
     if let Err(errors) = &built.runs[0].func {
         return shown(errors);
     }
-    match live::run(built.module.clone(), &built.runs[0].start, limits, |_| true) {
+    let mut time = live::MadeUp { left: 1000 };
+    match live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        limits,
+        &mut time,
+    ) {
         Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
         Outcome::Gave(results) => match built.show(main, &results) {
             Ok(text) => text,

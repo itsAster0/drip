@@ -809,6 +809,69 @@ fn after_in_each_scope() {
     app.heard("began 2 0, opened 3, began 4 0, began 5 0, ended 5 done 9, began 6 0, ended 6 done 8, ended 4 done 0, ended 2 done 0");
 }
 
+/// Function 9 waits for its turn and then adds 1 to state 6. It begins with the app and each time it's over, also after a bug.
+#[test]
+fn every_starts_again() {
+    let mut turn = vec![Call(1, 1, 0, false)];
+    turn.extend(COUNT);
+    let with = |code: &[Ins]| {
+        let mut module = module(&[(0, OTHER, INT)], &[(9, code)]);
+        module.every = vec![(0, 9)];
+        module
+    };
+    let mut app = App::new(with(&turn));
+    app.heard("began 2 0, start 3 1 0");
+    app.answer(3, Some(0));
+    app.heard("ended 2 done 0, began 4 0, start 5 1 0");
+    app.holds(APP, OTHER, 1);
+
+    // Another version comes. The one that only waits begins there right away.
+    turn.push(Bug);
+    app.load(with(&turn), RELEASED);
+    app.heard("cancel 5, ended 4 stopped, loaded 6, began 7 6, start 8 1 0");
+    app.answer(8, Some(0));
+    app.heard("ended 7 bug, began 9 6, start 10 1 0");
+    app.holds(APP, OTHER, 1);
+
+    // One that never waits would go on for ever.
+    let mut app = App::new(with(&[Bug]));
+    app.heard("began 2 0, ended 2 bug");
+    app.event(APP, 9, 0);
+    app.heard("began 3 0, ended 3 bug");
+}
+
+/// What it changes counts as for any event, and it ends with its scope.
+#[test]
+fn every_in_a_scope() {
+    let turn = [
+        Call(1, 1, 0, false),
+        Num(1, 5),
+        Write(1, LIKES, 1),
+        Call(1, 1, 0, false),
+    ];
+    let mut module = module(
+        &[(0, LIKES, INT), (0, OTHER, INT)],
+        &[
+            (1, &[Enter(0, ACCOUNT, 1)]),
+            (2, &[Exit(0, ACCOUNT)]),
+            (7, &COUNT),
+            (9, &turn),
+        ],
+    );
+    module.after = vec![(0, 7)];
+    module.every = vec![(ACCOUNT, 9)];
+    let mut app = App::new(module);
+    app.event(APP, 1, 0);
+    app.heard(
+        "began 2 0, opened 3, ended 2 done 0, began 4 0, ended 4 done 0, began 5 0, start 6 1 0",
+    );
+    app.answer(6, Some(0));
+    app.heard("start 7 1 0, began 8 0, ended 8 done 0");
+    app.holds(APP, LIKES, 5);
+    app.event(APP, 2, 0);
+    app.heard("began 9 0, cancel 7, ended 5 stopped, closed 3, ended 9 done 0, began 10 0, ended 10 done 0");
+}
+
 /// `Undo` takes back what the event changed before and after a pause, and what its parts did. Then the event goes on.
 #[test]
 fn undo_goes_on() {

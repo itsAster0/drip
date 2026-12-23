@@ -196,3 +196,161 @@ test "answers" {
   check(b == 7)
   check(calls(load) == 2)
 }
+
+// Time.
+
+state ticks = 0
+state fast = false
+on every(if fast { 10s } else { 1m }) { ticks += 1 }
+scope Watch(key id: int) {
+  state left = 3
+  on every(1s) {
+    left -= 1
+    if left == 0 { Watch.close() }
+  }
+}
+state word = ""
+state sent: [text] = []
+fn send(word: text) -> nil! { wait(1ms) }
+on change(word, after: 300ms) { send(word) else { return } }
+state loud = 0
+state alarms = 0
+on every(5m) {
+  alarms += 1
+  loud += 1
+  send("alarm") else undo
+}
+
+test "every" {
+  Clock.move(59s)
+  check(ticks == 0)
+  Clock.move(1s)
+  check(ticks == 1)
+  Clock.move(10m)
+  check(ticks == 11)
+  wait(30s)
+  fast = true
+  // The next turn is planned already.
+  Clock.move(30s)
+  check(ticks == 12)
+  Clock.move(1m)
+  check(ticks == 18)
+}
+test "every in a scope ends with it" {
+  Clock.move(500ms)
+  let a = Watch.open(1)
+  Clock.move(999ms)
+  check(a.left == 3)
+  Clock.move(1ms)
+  check(a.left == 2)
+  let b = Watch.open(2)
+  Clock.move(2s)
+  check(b.left == 1)
+  check(Watch.current == b)
+  Clock.move(1h)
+  check(Watch.current == nil)
+}
+test "every goes on after an undo" {
+  answer(send, fail("no"))
+  Clock.move(1h)
+  check(alarms == 0)
+  check(calls(send) == 12)
+  answer(send, nil)
+  Clock.move(5m)
+  check(alarms == 1)
+}
+test "after a change" {
+  word = "a"
+  Clock.move(299ms)
+  check(calls(send) == 0)
+  word = "ap"
+  Clock.move(1ms)
+  check(calls(send) == 0)
+  Clock.move(299ms)
+  check(calls(send) == 0)
+  Clock.move(1ms)
+  check(calls(send) == 1)
+  // The block runs too when it changed back meanwhile, once.
+  word = "app"
+  Clock.move(100ms)
+  word = "ap"
+  Clock.move(4m)
+  check(calls(send) == 2)
+}
+
+// Events of their own.
+
+fn like(card: Card) {
+  card.likes += 1
+  send("like") else undo
+}
+
+test "an undone event" {
+  let card = cards[0]
+  answer(send, fail("no"))
+  check(!event { like(card) })
+  check(card.likes == 0)
+  check(calls(send) == 1)
+  answer(send, nil)
+  check(event { like(card) })
+  check(card.likes == 1)
+  check(cards[0].likes == 1)
+}
+test "late answers in another order" {
+  let card = cards[0]
+  answer(send, nil, after: 3s)
+  check(!event { like(card) })
+  answer(send, fail("no"), after: 1s)
+  check(!event { like(card) })
+  check(card.likes == 2)
+  Clock.move(1s)
+  check(card.likes == 1)
+  Clock.move(2s)
+  check(card.likes == 1)
+}
+test "the newest like stays when the first one fails" {
+  let card = cards[0]
+  answer(send, fail("no"), after: 1s)
+  event { like(card) }
+  answer(send, nil, after: 1s)
+  event { like(card) }
+  Clock.move(1s)
+  check(card.likes == 2)
+}
+test "events in a loop and each other" {
+  let card = cards[0]
+  for i in 0..3 {
+    event {
+      card.likes += i
+      check(event { card.likes += 10 })
+    }
+  }
+  check(card.likes == 3 + 30)
+}
+test "an event in a scope that closes" {
+  let a = Account.open("me")
+  check(!event {
+    a.name = "you"
+    Account.close()
+    wait(1ms)
+    runs = 100
+  })
+  check(runs == 0)
+  check(Account.current == nil)
+}
+fn save_all(run: () -> nil) { run() }
+test "an event that only starts" {
+  let done = event { save_all(() => { wait(5s)  runs = 1 }) }
+  check(!done)
+  check(runs == 0)
+  Clock.move(5s)
+  check(runs == 1)
+}
+test "a clock with an answer" {
+  let start = Clock.now()
+  wait(1s)
+  check(Clock.now() - start == 1s)
+  answer(Clock.now, start)
+  check(Clock.now() == start)
+  check(calls(Clock.now) == 3)
+}

@@ -32,6 +32,10 @@ pub use show::Why;
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";
 
+/// The effect of a test by which the engine starts an event of its own, and the name of its start. It waits until nothing goes on
+/// any more without time going by, and gives whether that event came to its end.
+pub const EVENT: &str = "event";
+
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {
     pub file: tree::File,

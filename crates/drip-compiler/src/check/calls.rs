@@ -92,7 +92,17 @@ impl<'a> Checker<'a> {
                     );
                     wrong(span)
                 }
-                Some(Found::Decl(id)) => self.call_decl(id, None, args, block, hint, span, of.span),
+                Some(Found::Decl(id)) => {
+                    if id == self.known.own_event && !self.ctx.test {
+                        self.error(
+                            "E081",
+                            span,
+                            "`event` works only in a `test`",
+                            "call the function as it is. A tap and an `on` are events already",
+                        );
+                    }
+                    self.call_decl(id, None, args, block, hint, span, of.span)
+                }
                 Some(Found::Local(id)) => {
                     let value = self.local(id, of.span);
                     self.call_value(value, args, block, span)
@@ -1557,12 +1567,17 @@ impl<'a> Checker<'a> {
     }
 
     fn answer(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let is_after = |arg: &tree::Arg| arg.name.as_ref().is_some_and(|name| name.text == "after");
+        let (args, after) = match args {
+            [args @ .., last] if is_after(last) => (args, Some(last)),
+            _ => (args, None),
+        };
         let [what, with] = args else {
             self.error(
                 "E020",
                 span,
                 "`answer` takes what is asked and the answer to give",
-                "write `answer(Http.get, page)`, or `answer(Http.get, fail(\"why\"))`",
+                "write `answer(Http.get, page)`, or `answer(Http.get, fail(\"why\"), after: 2s)`",
             );
             return wrong(span);
         };
@@ -1621,9 +1636,13 @@ impl<'a> Checker<'a> {
             Type::OrError(..) if value.ty == result => value,
             _ => self.fit(value, &of, Role::Other(&role)),
         };
+        let after = after.map(|arg| {
+            let role = Role::Input("after", "answer");
+            self.value(&arg.value, &Type::Duration, role)
+        });
         call(
             Target::Answer,
-            simple(Type::Nil, vec![Some(subject), Some(value)]),
+            simple(Type::Nil, vec![Some(subject), Some(value), after]),
             None,
             span,
         )

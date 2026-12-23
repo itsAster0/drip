@@ -165,12 +165,14 @@ struct Version {
     starts: Vec<Start>,
     /// Those with `after`, in the order of the module
     after: Vec<Start>,
+    every: Vec<Start>,
     kinds: Vec<u32>,
 }
 
 impl Version {
     fn new(number: u64, mut code: Code) -> Self {
         let after = code.starts.iter().copied().filter(|s| s.after).collect();
+        let every = code.starts.iter().copied().filter(|s| s.every).collect();
         code.states.sort_unstable_by_key(|s| (s.kind, s.name));
         code.starts.sort_unstable_by_key(|s| s.name);
         Version {
@@ -178,6 +180,7 @@ impl Version {
             states: code.states,
             starts: code.starts,
             after,
+            every,
             kinds: code.kinds.iter().map(|k| k.kind).collect(),
         }
     }
@@ -249,7 +252,7 @@ pub struct Live<I> {
     scopes: Scopes,
     /// Those that wait, in the order in which they began to.
     tasks: Vec<Task>,
-    /// Events that wait for an `on` that still runs, oldest first.
+    /// Events that wait for an `on` that still runs, oldest first. Starts with `every` begin from here too.
     queue: Vec<Event>,
     /// The scope and name of each start with `after` that has to run.
     after: Vec<(u64, u32)>,
@@ -281,6 +284,8 @@ impl<I: Interpreter> Live<I> {
         if !live.open_states(APP, 0, 0, 0) {
             out.say(Out::BadFirst);
         }
+        live.repeat(APP, 0);
+        live.settle(out);
         live
     }
 
@@ -396,7 +401,12 @@ impl<I: Interpreter> Live<I> {
         let code = self.vm.load(number, module);
         let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
-        let full = self.versions.len() == 2 && self.versions.iter().all(|v| self.needs(v.number));
+        // One that waits for its next turn starts again in the new version, maybe with another time.
+        let needs = |v: &Version| {
+            let mut tasks = self.tasks.iter().filter(|t| t.version == v.number);
+            tasks.any(|t| !self.is_idle(t))
+        };
+        let full = self.versions.len() == 2 && self.versions.iter().all(needs);
         if !(now || fits && !full) {
             self.vm.unload(number);
             out.say(Out::Later);
@@ -404,7 +414,9 @@ impl<I: Interpreter> Live<I> {
         }
         self.next += 1;
         let oldest = self.versions[self.versions.len() - 1].number;
-        self.stop(out, |_, t| !fits || full && t.version == oldest);
+        self.stop(out, |live, t| {
+            !fits || full && t.version == oldest || live.is_idle(t)
+        });
         // They run in the new code. If the type of their input changed, they are dropped.
         let old = &self.versions[0];
         let same = |start: u32| new.start(start).is_some() && new.start(start) == old.start(start);
@@ -417,6 +429,10 @@ impl<I: Interpreter> Live<I> {
         let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
+        }
+        let open: Vec<(u64, u32)> = self.scopes().collect();
+        for (scope, kind) in open {
+            self.repeat(scope, kind);
         }
         if let Some(store) = &mut self.store {
             for scope in &self.scopes.0 {
@@ -516,6 +532,18 @@ impl<I: Interpreter> Live<I> {
     /// The task is in this scope, or in one inside it.
     fn sees(&self, t: &Task, scope: u64) -> bool {
         t.inside.iter().any(|&s| self.scopes.is_in(s, scope))
+    }
+
+    /// It waits for its next turn.
+    fn is_idle(&self, t: &Task) -> bool {
+        t.job == Job::On && t.part == 1 && matches!(t.wait, Wait::Call(_)) && self.repeats(t)
+    }
+
+    /// The task is one that starts again when it's over.
+    fn repeats(&self, t: &Task) -> bool {
+        let mut versions = self.versions.iter();
+        let version = versions.find(|v| v.number == t.version);
+        version.is_some_and(|v| v.every.iter().any(|s| s.name == t.start))
     }
 
     /// Some task of this version waits.
@@ -739,6 +767,22 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    /// Begins all starts with `every` in this scope, but those that are there already.
+    fn repeat(&mut self, scope: u64, kind: u32) {
+        for start in self.versions[0].every.iter().filter(|s| s.kind == kind) {
+            let queued = |e: &Event| e.scope == scope && e.start == start.name;
+            if !self.tasks.iter().any(|t| t.is(Job::On, scope, start.name))
+                && !self.queue.iter().any(queued)
+            {
+                self.queue.push(Event {
+                    scope,
+                    start: start.name,
+                    inputs: Vec::new(),
+                });
+            }
+        }
+    }
+
     /// Calls a `single fn`. Only a run of the same version with the same inputs can be joined.
     fn single(&mut self, out: &mut impl Outside, task: Task, scope: u64, start: u32) {
         let mut tasks = std::iter::once(&task).chain(&self.tasks);
@@ -795,6 +839,18 @@ impl<I: Interpreter> Live<I> {
             End::Bug => task.part,
             _ => u32::MAX,
         };
+        // One that never waited would go on for ever at once.
+        if task.job == Job::On
+            && task.part > 0
+            && self.scopes.is_open(task.scope)
+            && self.repeats(&task)
+        {
+            self.queue.push(Event {
+                scope: task.scope,
+                start: task.start,
+                inputs: Vec::new(),
+            });
+        }
         self.back(&mut task, from);
         // The nearest one that is still there. When a part is cancelled, its own parts may go after it.
         let place = |&outer: &u64| self.tasks.iter().position(|t| t.number == outer);
@@ -945,6 +1001,7 @@ impl<I: Interpreter> Live<I> {
         }
         self.scopes.add(number, parent, kind, key);
         out.say(Out::Opened { scope: number });
+        self.repeat(number, kind);
         Some(number)
     }
 
@@ -976,6 +1033,7 @@ impl<I: Interpreter> Live<I> {
         }
         self.scopes.add(number, parent, kind, key);
         out.say(Out::Opened { scope: number });
+        self.repeat(number, kind);
         self.changed = true;
         self.vm.opened(task, number);
         Ok(())
