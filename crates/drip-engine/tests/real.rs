@@ -88,6 +88,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
         name: (*name).into(),
         func: at as u32 + 2,
         after: false,
+        every: false,
     };
     Module {
         types: vec![Type::Int, Type::Bool, Type::Record(0), Type::Scope(1)],

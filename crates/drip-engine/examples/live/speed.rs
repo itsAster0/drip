@@ -31,6 +31,7 @@ impl Interpreter for Fields {
             kind: 0,
             inputs: 0,
             after: false,
+            every: false,
         };
         Code {
             starts: (NOTHING..=WAITS).map(start).collect(),

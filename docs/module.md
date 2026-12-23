@@ -15,7 +15,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as `u8`, and `first` as `u32` |
 | `effects` | A list. Each is its `name`, then `inputs` and `results` as lists of `u16` |
-| `starts` | A list. Each is its `name`, `func` as `u32`, and `after` as `u8` |
+| `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8` |
 | `groups` | A list of lists of `u32` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |

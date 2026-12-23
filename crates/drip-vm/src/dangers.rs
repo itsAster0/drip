@@ -125,6 +125,7 @@ fn module(funcs: Vec<Func>) -> Module {
         name: at.to_string(),
         func: at as u32 + 4,
         after: false,
+        every: false,
     });
     let starts = starts.collect();
     all.extend(funcs);

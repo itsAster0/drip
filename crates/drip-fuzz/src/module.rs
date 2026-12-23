@@ -129,6 +129,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             name: format!("start {func}"),
             func: func as u32,
             after: false,
+            every: false,
         })
         .collect();
     let last = tasks as u32 - 1;

@@ -291,6 +291,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                     kind: kind.into(),
                     inputs: self::number(&mut names.inputs, inputs),
                     after: start.after,
+                    every: start.every,
                 }
             })
             .collect(),

@@ -472,6 +472,7 @@ mod tests {
                 name: "reads".into(),
                 func: READS as u32,
                 after: false,
+                every: false,
             }],
             groups: vec![vec![7]],
             records: vec![record(vec![1, 0])],

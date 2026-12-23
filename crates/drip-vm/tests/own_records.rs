@@ -78,6 +78,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             name: "event".into(),
             func: 1,
             after: false,
+            every: false,
         }],
         groups: vec![],
         ints: vec![],

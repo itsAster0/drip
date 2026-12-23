@@ -712,6 +712,7 @@ fn module() -> Module {
         name: func.to_string(),
         func,
         after: false,
+        every: false,
     };
     let effect = |inputs, results| Effect {
         name: String::new(),

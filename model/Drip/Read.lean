@@ -94,7 +94,7 @@ def module : Read Module := do
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← flag, first := ← u32 })
     effects := ← list (return { name := ← text, inputs := ← list u16, results := ← list u16 })
-    starts := ← list (return { name := ← text, func := ← u32, after := ← flag })
+    starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })
     groups := ← list (list u32)
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))

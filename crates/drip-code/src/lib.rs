@@ -464,6 +464,9 @@ pub struct Start {
     /// It runs after each event that changed something, once for each open scope of its kind. Then it takes only the scope, or
     /// nothing for the app, and has no results.
     pub after: bool,
+    /// It runs for as long as its scope is open: when that opens, and again each time it's over. It has to wait for something first,
+    /// or it stays over. It takes and gives the same as with `after`, and is never both.
+    pub every: bool,
 }
 
 #[derive(Clone, PartialEq, Debug, Default)]
