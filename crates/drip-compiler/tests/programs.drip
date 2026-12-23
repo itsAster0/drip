@@ -794,7 +794,7 @@ fn main() -> [bool] { ["a" < "b", "b" < "a", "a" < "ab", "a" <= "a", "a" > "é",
 fn main() -> [text] { ["b", "é", "ab", "Z", "a"].sort() }
 
 // = ["ab", "b"]
-fn main() -> [text?] { let names = ["b", "ab"]  return [names.min(), names.max()] }
+fn main() -> [text] { let names = ["b", "ab"]  return [names.min() ?? "", names.max() ?? ""] }
 
 // = [[9, 1, 2], [1, 9, 2], [1, 2, 9]]
 fn main() -> [[int]] {

@@ -279,8 +279,55 @@ fn run_says_what_went_wrong() {
     let (_, code, text) = drip("run-wrong", &files, &["run", "fails.drip"]);
     assert_eq!((code, &*text), (1, "It failed: No signal\n"));
     let (_, code, text) = drip("run-wrong", &files, &["run", "breaks.drip"]);
-    let want = "There is no item at this place of a list\n";
+    let want = "\
+breaks.drip:1:41: There is no item at this place of a list
+  1 | fn main() -> int { let xs = [1]  return xs[1] }
+    |                                         ^^^^^
+  in `main`
+";
     assert_eq!((code, &*text), (1, want));
+}
+
+/// `deep` stays a call, and `half` is built into it.
+#[test]
+fn a_bug_shows_its_callers() {
+    let deep = "\
+fn main() -> int {
+  return deep(3)
+}
+fn deep(n: int) -> int {
+  if n > 0 { return deep(n - 1) }
+  return half(n)
+}
+fn half(n: int) -> int { div(1, n) }
+";
+    let forever = "fn main() -> int { again(1) }\nfn again(n: int) -> int { again(n + 1) + 1 }\n";
+    let files = [("deep.drip", deep), ("forever.drip", forever)];
+    let (_, code, text) = drip("run-callers", &files, &["run", "deep.drip"]);
+    let want = "\
+deep.drip:8:26: Something was divided by zero
+  8 | fn half(n: int) -> int { div(1, n) }
+    |                          ^^^^^^^^^
+  in `half`
+  called at deep.drip:6 in `deep`
+  called at deep.drip:5 in `deep`
+  called at deep.drip:5 in `deep`
+  called at deep.drip:5 in `deep`
+  called at deep.drip:2 in `main`
+";
+    assert_eq!((code, &*text), (1, want));
+    let (_, code, text) = drip("run-callers", &files, &["run", "forever.drip"]);
+    assert_eq!(code, 1);
+    assert!(
+        text.contains(": Too many functions called each other\n"),
+        "{text}"
+    );
+    assert_eq!(
+        text.matches("  called at forever.drip:2 in `again`\n")
+            .count(),
+        8
+    );
+    assert!(text.ends_with("  ..\n"), "{text}");
 }
 
 #[test]
@@ -305,7 +352,11 @@ sums.drip:29:3: This is false
   29 |   check(names.has("b"))
      |   ^^^^^^^^^^^^^^^^^^^^^
 failed: breaks
-There is no item at this place of a list
+sums.drip:5:28: There is no item at this place of a list
+  5 | fn broken(n: int) -> int { [1][n] }
+    |                            ^^^^^^
+  in `broken`
+  called at sums.drip:32 in `breaks`
 failed: ends with an error
 sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
