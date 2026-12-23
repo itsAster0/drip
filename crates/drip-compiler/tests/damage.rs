@@ -4,6 +4,8 @@ use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, at, build_to_run, check, fix};
 use drip_vm::Limits;
 
+// How a run ends doesn't matter here.
+#[expect(dead_code)]
 #[path = "../../drip/src/live.rs"]
 mod live;
 
@@ -27,6 +29,7 @@ fn samples() -> Vec<&'static str> {
     assert!(samples.len() > 200);
     samples.push(include_str!("../../../docs/examples/attendance.drip"));
     samples.push(include_str!("../../../docs/examples/signin.drip"));
+    samples.push(include_str!("events.drip"));
     samples
 }
 
