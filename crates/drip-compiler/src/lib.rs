@@ -31,6 +31,8 @@ pub use show::Why;
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";
+/// The effect by which a test tells the engine what time it is now.
+pub const TIME: &str = "time";
 
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {

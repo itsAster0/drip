@@ -331,7 +331,18 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
         all
     };
     // A first value comes after those that it reads.
-    let states = after_needs(&used(&[Op::GetS, Op::SetS]), |at| {
+    let mut states = used(&[Op::GetS, Op::SetS]);
+    // The engine needs all of a source.
+    let mut sources: Vec<usize> = states
+        .iter()
+        .filter_map(|&at| tables.states[at].source)
+        .collect();
+    sources.sort_unstable();
+    sources.dedup();
+    states.extend(sources.iter().flat_map(|&at| tables.sources[at].states()));
+    states.sort_unstable();
+    states.dedup();
+    let states = after_needs(&states, |at| {
         reads(tables.states[at].first)
     });
     let effects = used(&[Op::Ask]);
@@ -385,6 +396,28 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             name: start.name.clone(),
             func: func(start.func),
             after: start.after,
+        })
+        .collect();
+    let place = |all: &[usize], at: usize| {
+        let place = all.iter().position(|&it| it == at);
+        place.expect("a source goes along with all of its parts") as u32
+    };
+    module.sources = sources
+        .iter()
+        .map(|&at| &tables.sources[at])
+        .map(|source| drip_code::Source {
+            fetch: place(&starts, source.fetch),
+            value: place(&states, source.value),
+            updated: place(&states, source.updated),
+            old: place(&states, source.old),
+            loading: place(&states, source.loading),
+            fresh: source.fresh.map(|at| place(&states, at)),
+            keep: source.keep.map(|at| place(&states, at)),
+            changed: source
+                .changed
+                .iter()
+                .map(|&at| place(&starts, at))
+                .collect(),
         })
         .collect();
     module.groups = groups
@@ -511,7 +544,7 @@ fn used_types(module: &mut Module, types: &Types) {
                 .outer(scope)
                 .map_or(0, |outer| kind(types.kind(outer))),
             key: key.iter().map(|&of| ty(of)).collect(),
-            many: false,
+            many: types.is_many(scope),
         })
         .collect();
     for state in &mut module.states {

@@ -80,6 +80,9 @@ impl<'t> Lower<'t> {
         if let Some(given) = self.language_effect(id, call, span) {
             return given;
         }
+        if let Some(given) = self.source_call(id, call) {
+            return given;
+        }
         if function.kind == FnKind::Word {
             return not_yet(self, "A `word fn`".into());
         }
@@ -217,7 +220,7 @@ impl<'t> Lower<'t> {
     }
 
     /// The type of the field that is marked with `key`.
-    fn key_type(&self, ty: &Type) -> Option<Type> {
+    pub(super) fn key_type(&self, ty: &Type) -> Option<Type> {
         let Type::Named(id, of) = ty else {
             return None;
         };
@@ -282,6 +285,18 @@ impl<'t> Lower<'t> {
                 let (ty, fields) = &row.fields[at];
                 let types = self.slots(ty);
                 self.fields(slots[0], fields, &types)
+            }
+            ("copy_of", Some(Type::Named(id, of))) => {
+                let row = self.types.row(*id, of);
+                self.report_type();
+                let mut all = vec![];
+                for (ty, places) in &row.fields {
+                    let types = self.slots(ty);
+                    all.extend(self.fields(slots[0], places, &types));
+                }
+                let raw = self.raw(Raw::Record(row.record));
+                let places = (0..all.len() as u16).collect();
+                vec![self.fresh(What::New(places), raw, all)]
             }
             _ => {
                 self.cannot(self.f.place.span, format!("`{name}` can't run yet"), "");

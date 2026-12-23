@@ -531,10 +531,14 @@ impl Select<'_> {
                 ..Low::new(Op::Close, place)
             },
             What::Undo => Low::new(Op::Undo, place),
-            What::Open(_) | What::Ask(_) | What::Single(_) | What::Together(_) => {
+            What::Open(_)
+            | What::Place(_)
+            | What::Ask(_)
+            | What::Single(_)
+            | What::Together(_) => {
                 let (op, k) = match (step.what.table(), &step.what) {
                     (Some((op, at)), _) => (op, at as i32),
-                    (None, What::Open(kind)) => (Op::Open, i32::from(*kind)),
+                    (None, What::Open(kind) | What::Place(kind)) => (Op::Open, i32::from(*kind)),
                     _ => unreachable!("only these are here"),
                 };
                 Low {

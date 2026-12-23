@@ -246,7 +246,7 @@ impl<'t> Types<'t> {
                 }
                 // What it takes can still change while it's being worked out.
                 DeclKind::Enum { .. } => return self.enum_slots(*id, of),
-                DeclKind::Scope { .. } => {
+                DeclKind::Scope { .. } | DeclKind::Source { .. } => {
                     let kind = self.scope(*id);
                     [self.number(Raw::Scope(kind))].into()
                 }
@@ -295,8 +295,15 @@ impl<'t> Types<'t> {
     pub fn outer(&self, id: Id) -> Option<Id> {
         match self.app.decls[id].kind {
             DeclKind::Scope { within, .. } => within,
+            // The scope of one set of inputs is inside the one of the source.
+            DeclKind::Source { .. } => self.app.decls[id].scope,
             _ => None,
         }
+    }
+
+    /// A source has one for each set of its inputs.
+    pub fn is_many(&self, id: Id) -> bool {
+        matches!(self.app.decls[id].kind, DeclKind::Source { .. })
     }
 
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
@@ -426,7 +433,7 @@ impl<'t> Types<'t> {
     }
 
     /// What a record of the source is called in the module.
-    fn name_of(&self, id: Id, of: &Rc<[Type]>) -> String {
+    pub fn name_of(&self, id: Id, of: &Rc<[Type]>) -> String {
         let DeclKind::Record { fields, .. } = &self.app.decls[id].kind else {
             return self.means(&Type::Named(id, of.clone()), &mut vec![]);
         };
@@ -626,7 +633,9 @@ impl<'t> Types<'t> {
         }
         for scope in self.scopes.clone() {
             let app = self.app;
-            let DeclKind::Scope { inputs, .. } = &app.decls[scope].kind else {
+            let (DeclKind::Scope { inputs, .. } | DeclKind::Source { inputs, .. }) =
+                &app.decls[scope].kind
+            else {
                 continue;
             };
             let key = inputs.iter().map(|input| {

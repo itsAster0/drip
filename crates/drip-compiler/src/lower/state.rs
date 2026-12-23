@@ -21,6 +21,7 @@ impl<'t> Lower<'t> {
                     func
                 }
                 Event::Value(value) if self.changing(value).is_some() => self.after_start(id).1,
+                event if self.listens(event).is_some() => self.changed_start(id).1,
                 // It says so when it's made.
                 _ => self.function(Key::On(id)),
             },
@@ -105,7 +106,7 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
-    fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
+    pub(super) fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
         if let Some(&at) = self.start_at.get(&func) {
             return at;
         }
@@ -144,7 +145,7 @@ impl<'t> Lower<'t> {
     }
 
     /// Nothing in the source names an `on`, so its place among the others of its file does.
-    fn on_name(&self, id: Id) -> String {
+    pub(super) fn on_name(&self, id: Id) -> String {
         let decl = &self.app.decls[id];
         let same = |it: &&Decl| it.file == decl.file && matches!(it.kind, DeclKind::On(_));
         let before = self.app.decls[..id].iter().filter(same).count();
@@ -174,7 +175,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    fn start_decl(&mut self, id: FuncId, decl: Id, locals: &'t [Local]) {
+    pub(super) fn start_decl(&mut self, id: FuncId, decl: Id, locals: &'t [Local]) {
         let own = &self.app.decls[decl];
         let code = Code {
             file: own.file,
@@ -317,12 +318,14 @@ impl<'t> Lower<'t> {
                     .map_or(Type::Nil, |value| value.ty.clone()),
                 _ => Type::Nil,
             },
+            Hidden::Source(id, own) => self.source_state(*id, *own).0,
+            Hidden::Changes(on) => self.changes_type(*on),
             Hidden::Count(_) | Hidden::Clock => Type::Int,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
         }
     }
 
-    fn state(&mut self, state: &Hidden) -> usize {
+    pub(super) fn state(&mut self, state: &Hidden) -> usize {
         // Whoever uses a state also needs these.
         let first = self.function(Key::First(state.clone()));
         let (name, scope) = match state {
@@ -337,9 +340,22 @@ impl<'t> Lower<'t> {
             Hidden::Count(asked) => (format!("calls of {}", self.asked_name(asked)), None),
             Hidden::Answer(asked) => (format!("answer for {}", self.asked_name(asked)), None),
             Hidden::Clock => ("clock".into(), None),
+            Hidden::Changes(on) => {
+                let name = format!("{} changes", self.on_name(*on));
+                (name, self.app.decls[*on].scope)
+            }
+            Hidden::Source(id, own) => {
+                let (_, name, scope, _) = self.source_state(*id, *own);
+                (name, scope)
+            }
         };
         let mut saved = false;
-        let mut after = None;
+        let (mut after, mut source) = (None, None);
+        if let Hidden::Source(id, own) = state {
+            saved = self.source_state(*id, *own).3;
+            after = self.age_start(*id, *own);
+            source = Some(self.source(*id));
+        }
         if let Hidden::Own(id) = state
             && let DeclKind::State {
                 saved: own,
@@ -356,7 +372,10 @@ impl<'t> Lower<'t> {
         if let Some(scope) = scope {
             self.types.scope(scope);
         }
-        let means = self.types.means(&self.state_type(state), &mut vec![]);
+        let means = match state {
+            Hidden::Source(id, own) => self.source_means(*id, *own),
+            _ => self.types.means(&self.state_type(state), &mut vec![]),
+        };
         self.tables.states.push(State {
             name,
             means,
@@ -364,6 +383,7 @@ impl<'t> Lower<'t> {
             saved,
             first,
             after,
+            source,
         });
         let at = self.tables.states.len() - 1;
         self.state_at.insert(state.clone(), at);
@@ -375,9 +395,13 @@ impl<'t> Lower<'t> {
         let app = self.app;
         let ty = self.types.stored(&self.state_type(state));
         match state {
-            Hidden::Own(decl) | Hidden::Last(decl) => self.start_decl(id, *decl, &[]),
+            Hidden::Source(decl, own) => return self.source_first(id, *decl, *own),
+            Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
+                self.start_decl(id, *decl, &[]);
+            }
             _ => self.start_own(id),
         }
+        self.f.first = true;
         self.gives(&ty);
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
@@ -391,7 +415,7 @@ impl<'t> Lower<'t> {
     }
 
     /// The slot of the scope that a declaration belongs to.
-    fn scope_of(&mut self, decl: Id, given: Option<&'t Expr>) -> Option<Slot> {
+    pub(super) fn scope_of(&mut self, decl: Id, given: Option<&'t Expr>) -> Option<Slot> {
         let scope = self.app.decls[decl].scope?;
         Some(self.scope_slot(scope, given))
     }
@@ -557,13 +581,6 @@ impl<'t> Lower<'t> {
                 (vec![], Type::Nil)
             }
             ScopeCall::Open => {
-                if let Some(Some(filled)) = call.inputs.get(inputs.len()) {
-                    self.cannot(
-                        filled.span,
-                        "Filling in the sources of a scope can't run yet",
-                        "",
-                    );
-                }
                 let kind = self.types.scope(id);
                 let mut from = vec![];
                 if let Some(outer) = self.types.outer(id) {
@@ -573,23 +590,38 @@ impl<'t> Lower<'t> {
                 let given = &call.inputs[..call.inputs.len().min(inputs.len())];
                 let given = self.given(id, inputs, given, &types, &[].into());
                 for (slots, input) in given.iter().zip(inputs.iter()) {
-                    let key = self.key(slots);
-                    let raw = self.types.raw[usize::from(self.f.func.slots[key])];
-                    if slots.is_empty() || !matches!(raw, Raw::Int | Raw::Bool | Raw::Text) {
-                        self.cannot(
-                            input.span,
-                            format!("`{}` can't tell two scopes apart", input.name),
-                            "use an `int`, a `text` or a plain `enum`",
-                        );
-                    }
-                    from.push(key);
+                    from.push(self.scope_key(slots, input));
                 }
                 let ty = Type::named(id, &[]);
                 let out = self.new_slots(&ty);
                 self.step(What::Open(kind), out.clone(), from);
+                if let Some(Some(filled)) = call.inputs.get(inputs.len()) {
+                    // The block is a function in the scope that was just opened.
+                    let around = self.f.code.scope.replace((id, out[0]));
+                    let block = self.expr(filled);
+                    self.f.code.scope = around;
+                    let ty = self.ty(&filled.ty);
+                    let at = self.types.function(&ty);
+                    let apply = self.function(Key::Apply(at));
+                    self.call_function(apply, block, &Type::Nil);
+                }
                 (out, ty)
             }
         }
+    }
+
+    /// An input as a part of the key of a scope.
+    pub(super) fn scope_key(&mut self, slots: &[Slot], input: &Input) -> Slot {
+        let key = self.key(slots);
+        let raw = self.types.raw[usize::from(self.f.func.slots[key])];
+        if slots.len() != 1 || !matches!(raw, Raw::Int | Raw::Bool | Raw::Text) {
+            self.cannot(
+                input.span,
+                format!("`{}` can't tell two scopes apart", input.name),
+                "use an `int`, a `text` or a plain `enum`",
+            );
+        }
+        key
     }
 
     // Effects.
@@ -601,7 +633,7 @@ impl<'t> Lower<'t> {
         format!("{}.{}", self.types.path(id), calls[at].name)
     }
 
-    fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
+    pub(super) fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
         match &self.app.decls[id].kind {
             DeclKind::Effect { calls, .. } => match &calls[at].kind {
                 EffectKind::Call { inputs, result } => (inputs, result),
@@ -868,7 +900,11 @@ impl<'t> Lower<'t> {
                 _ => None,
             },
             _ => {
-                self.cannot(span, "Sources can't run yet", "");
+                self.cannot(
+                    span,
+                    "How often a source was asked can't run yet",
+                    "count the function that it calls",
+                );
                 None
             }
         }
@@ -883,6 +919,10 @@ impl<'t> Lower<'t> {
 
     /// `answer(what, with)`. The answer is always kept as a function.
     pub(super) fn answer_with(&mut self, call: &'t Call, span: Span) {
+        let of = call.inputs.first().and_then(Option::as_ref);
+        if of.is_some_and(|of| matches!(of.kind, ExprKind::Source { .. })) {
+            return self.answer_source(call, span);
+        }
         let Some(asked) = self.asked(call, span) else {
             return;
         };
@@ -964,6 +1004,7 @@ impl<'t> Lower<'t> {
                 }
                 "Clock.move" => {
                     self.add_to(&Hidden::Clock, inputs[0]);
+                    self.tell_time();
                     self.give(vec![]);
                 }
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
@@ -980,6 +1021,7 @@ impl<'t> Lower<'t> {
                 self.begin(yes);
                 let left = self.act(Op::SubI, Raw::Int, &[until, now]);
                 self.add_to(&Hidden::Clock, left);
+                self.tell_time();
                 self.end(End::Jump(no));
                 self.begin(no);
                 self.give(vec![]);
@@ -996,6 +1038,12 @@ impl<'t> Lower<'t> {
                 self.give(slots);
             }
         }
+    }
+
+    /// The engine has a clock of its own, which has to go on with the one of the test.
+    fn tell_time(&mut self) {
+        let now = self.read_state(&Hidden::Clock, None);
+        self.ask(crate::TIME.into(), now, &Type::Nil);
     }
 
     pub(super) fn is_single(&self, id: Id) -> bool {

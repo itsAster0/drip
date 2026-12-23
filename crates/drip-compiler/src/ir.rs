@@ -105,6 +105,8 @@ pub enum What {
     /// Whether a scope of this kind is open in the one in `from`, and which.
     Current(u16),
     Open(u16),
+    /// The scope of this kind for one set of inputs of a source, which is made when it isn't there. Nobody sees that.
+    Place(u16),
     Close,
     Ask(usize),
     Single(usize),

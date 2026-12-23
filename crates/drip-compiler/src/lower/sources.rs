@@ -1,0 +1,1087 @@
+//! Sources: their states, what fetches them, and how a new answer goes into the old one. `docs/sources.md` says it in words.
+
+use super::*;
+use crate::check::walk::{Part, in_block, in_expr};
+
+/// Which state of a source it is.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Own {
+    Value,
+    Updated,
+    Old,
+    Loading,
+    Error,
+    Fresh,
+    Keep,
+}
+
+/// A source of the module, by the places of its states and starts in the other tables.
+pub(crate) struct Source {
+    pub fetch: usize,
+    pub value: usize,
+    pub updated: usize,
+    pub old: usize,
+    pub loading: usize,
+    pub error: usize,
+    pub fresh: Option<usize>,
+    pub keep: Option<usize>,
+    pub changed: Vec<usize>,
+}
+
+impl Source {
+    pub fn states(&self) -> impl Iterator<Item = usize> {
+        let all = [
+            self.value,
+            self.updated,
+            self.old,
+            self.loading,
+            self.error,
+        ];
+        all.into_iter().chain(self.fresh).chain(self.keep)
+    }
+}
+
+/// Which fields of which records a fetch gives.
+#[derive(Default)]
+pub(super) struct Given {
+    /// Those that some `Course { .. }` names, or that are set. A record without an entry is made by somebody else.
+    fields: HashMap<Id, HashSet<usize>>,
+    /// Records that come whole, out of a plugin.
+    whole: HashSet<Id>,
+    seen: HashSet<Id>,
+}
+
+/// What a source is, out of its declaration.
+struct Parts<'t> {
+    saved: bool,
+    inputs: &'t [Input],
+    ty: &'t Type,
+    fetch: &'t Body,
+    fresh: Option<&'t Body>,
+    keep: Option<&'t Body>,
+}
+
+impl<'t> Lower<'t> {
+    fn source_parts(&self, id: Id) -> Parts<'t> {
+        let DeclKind::Source {
+            saved,
+            inputs,
+            ty,
+            fetch,
+            fresh_for,
+            keep_for,
+        } = &self.app.decls[id].kind
+        else {
+            unreachable!("only a source is asked for like this");
+        };
+        Parts {
+            saved: *saved,
+            inputs,
+            ty,
+            fetch,
+            fresh: fresh_for.as_ref(),
+            keep: keep_for.as_ref(),
+        }
+    }
+
+    // The states and starts of a source.
+
+    /// Whoever uses one state of a source needs all of it, because the engine fetches it.
+    fn source(&mut self, id: Id) -> usize {
+        let fetch = self.function(Key::Fetch(id));
+        if let Some(&at) = self.source_at.get(&id) {
+            return at;
+        }
+        let at = self.tables.sources.len();
+        self.source_at.insert(id, at);
+        let name = format!("fetch {}", self.types.path(id));
+        self.tables.sources.push(Source {
+            fetch: self.start_of(fetch, name, false),
+            value: 0,
+            updated: 0,
+            old: 0,
+            loading: 0,
+            error: 0,
+            fresh: None,
+            keep: None,
+            changed: vec![],
+        });
+        let parts = self.source_parts(id);
+        let mut state = |own| self.state(&Hidden::Source(id, own));
+        let all = [Own::Value, Own::Updated, Own::Old, Own::Loading, Own::Error].map(&mut state);
+        let fresh = parts.fresh.map(|_| state(Own::Fresh));
+        let keep = parts.keep.map(|_| state(Own::Keep));
+        let listeners = self.listeners(id).into_iter();
+        let changed = listeners.map(|on| self.changed_start(on).0).collect();
+        let source = &mut self.tables.sources[at];
+        [
+            source.value,
+            source.updated,
+            source.old,
+            source.loading,
+            source.error,
+        ] = all;
+        (source.fresh, source.keep, source.changed) = (fresh, keep, changed);
+        at
+    }
+
+    /// The type of a state, its name, the scope that it's in, and whether it's saved.
+    pub(super) fn source_state(&self, id: Id, own: Own) -> (Type, String, Option<Id>, bool) {
+        let parts = self.source_parts(id);
+        let (name, ty) = match own {
+            Own::Value => ("", self.value_type(id)),
+            // When the type of the value changes, the time doesn't count any more either.
+            Own::Updated => (" updated", Type::maybe(Type::Int)),
+            Own::Old => (" old", Type::Bool),
+            Own::Loading => (" loading", Type::Bool),
+            Own::Error => (
+                " error",
+                Type::maybe(Type::named(self.types.error, &[])),
+            ),
+            Own::Fresh => (" fresh", Type::Int),
+            Own::Keep => (" keep", Type::Int),
+        };
+        let kept = matches!(own, Own::Value | Own::Updated | Own::Old);
+        let name = format!("{}{name}", self.types.path(id));
+        (ty, name, self.source_scope(id), parts.saved && kept)
+    }
+
+    /// Everything about the value counts for its time too, or an old time would make an empty value look fresh.
+    pub(super) fn source_means(&self, id: Id, own: Own) -> String {
+        let (ty, ..) = self.source_state(id, own);
+        let means = self.types.means(&ty, &mut vec![]);
+        if own != Own::Updated {
+            return means;
+        }
+        format!("{means} of {}", self.whole_type(&self.value_type(id)))
+    }
+
+    /// A type with the fields of all records in it.
+    fn whole_type(&self, ty: &Type) -> String {
+        let mut records = vec![];
+        self.records_in(ty, &mut |id, of| {
+            let one = (id, of.clone());
+            let new = !records.contains(&one);
+            if new {
+                records.push(one);
+            }
+            new
+        });
+        let mut text = self.types.means(ty, &mut vec![]);
+        for (id, of) in &records {
+            text += &format!(", {}", self.types.name_of(*id, of));
+        }
+        text
+    }
+
+    /// What `value` holds. A list and a map are never `nil`.
+    fn value_type(&self, id: Id) -> Type {
+        let ty = self.types.stored(self.source_parts(id).ty);
+        match ty {
+            Type::List(_) | Type::Map(..) => ty,
+            _ => Type::maybe(ty),
+        }
+    }
+
+    /// The scope of the states of a source. With inputs, each set of them has one of its own.
+    fn source_scope(&self, id: Id) -> Option<Id> {
+        if self.source_parts(id).inputs.is_empty() {
+            self.app.decls[id].scope
+        } else {
+            Some(id)
+        }
+    }
+
+    /// Starts a function in the scope of a source, with its inputs as the first locals.
+    fn start_source(&mut self, id: FuncId, source: Id, body: &'t Body) {
+        let decl = &self.app.decls[source];
+        let code = Code {
+            file: decl.file,
+            owner: source,
+            of: [].into(),
+            locals: &body.locals,
+            slots: HashMap::new(),
+            scope: None,
+        };
+        self.start(id, code, decl.span);
+        self.runs_in(self.source_scope(source));
+        for (at, input) in self.source_parts(source).inputs.iter().enumerate() {
+            let slots = self.scope_input(source, at, None, &self.types.stored(&input.ty));
+            self.f.code.slots.insert(at, slots);
+        }
+    }
+
+    fn body_value(&mut self, body: &'t Body, want: &Type) -> Vec<Slot> {
+        match &body.block.value {
+            Some(value) => self.expr_as(value, want),
+            None => self.zeros(want),
+        }
+    }
+
+    /// The first value of one of the states.
+    pub(super) fn source_first(&mut self, id: FuncId, source: Id, own: Own) {
+        let parts = self.source_parts(source);
+        let age = match own {
+            Own::Fresh => parts.fresh,
+            Own::Keep => parts.keep,
+            _ => None,
+        };
+        self.start_source(id, source, age.unwrap_or(parts.fetch));
+        let ty = self.types.stored(&self.source_state(source, own).0);
+        self.gives(&ty);
+        let slots = match age {
+            Some(age) => self.body_value(age, &ty),
+            None => self.zeros(&ty),
+        };
+        self.give(slots);
+    }
+
+    /// What sets `fresh for` or `keep for` again, unless it's always the same.
+    pub(super) fn age_start(&mut self, source: Id, own: Own) -> Option<usize> {
+        let parts = self.source_parts(source);
+        let (body, name) = match own {
+            Own::Fresh => (parts.fresh?, "fresh"),
+            Own::Keep => (parts.keep?, "keep"),
+            _ => return None,
+        };
+        let value = body.block.value.as_ref()?;
+        if matches!(value.kind, ExprKind::Duration(_)) {
+            return None;
+        }
+        let func = self.function(Key::Age(source, own));
+        let name = format!("{} {name}", self.types.path(source));
+        Some(self.start_of(func, name, true))
+    }
+
+    pub(super) fn age(&mut self, id: FuncId, source: Id, own: Own) {
+        let parts = self.source_parts(source);
+        let body = if own == Own::Fresh {
+            parts.fresh
+        } else {
+            parts.keep
+        };
+        self.start_source(id, source, body.expect("it was just there"));
+        self.gives(&Type::Nil);
+        let new = self.body_value(body.expect("it was just there"), &Type::Int);
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let state = Hidden::Source(source, own);
+        let old = self.state_in(&state, scope);
+        let same = self.same(&new, &Type::Int, &old, &Type::Int);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: same,
+            yes,
+            no,
+        });
+        self.begin(no);
+        self.write_state(&state, scope, new);
+        self.jump(yes);
+        self.begin(yes);
+        self.give(vec![]);
+    }
+
+    // What the language says about a source.
+
+    /// The scope with the states of a source, for these inputs.
+    fn source_place(&mut self, value: &'t Expr) -> Option<(Id, Option<Slot>)> {
+        let ExprKind::Source { of, scope, inputs } = &value.kind else {
+            self.cannot(
+                value.span,
+                "A source as a value can't run yet",
+                "name the source itself here",
+            );
+            return None;
+        };
+        let id = *of;
+        let parts = self.source_parts(id);
+        if parts.inputs.is_empty() {
+            return Some((id, self.scope_of(id, scope.as_deref())));
+        }
+        if self.f.first {
+            self.cannot(
+                value.span,
+                "A first value can't use a source with inputs yet",
+                "",
+            );
+        }
+        let kind = self.types.scope(id);
+        let mut from = vec![];
+        from.extend(self.scope_of(id, scope.as_deref()));
+        let types = self.input_types(id, parts.inputs, &[].into());
+        let given = self.given(id, parts.inputs, inputs, &types, &[].into());
+        for (slots, input) in given.iter().zip(parts.inputs) {
+            from.push(self.scope_key(slots, input));
+        }
+        let ty = self.raw(Raw::Scope(kind));
+        Some((id, Some(self.fresh(What::Place(kind), ty, from))))
+    }
+
+    /// `courses.value` and the others, by the place of the field in `Source`.
+    pub(super) fn source_field(&mut self, value: &'t Expr, field: usize) -> Option<Vec<Slot>> {
+        let (id, scope) = self.source_place(value)?;
+        let own = [Own::Value, Own::Loading, Own::Error, Own::Updated, Own::Old][field];
+        Some(self.state_in(&Hidden::Source(id, own), scope))
+    }
+
+    /// `courses.value` as something that can be set.
+    pub(super) fn source_spot(&mut self, value: &'t Expr) -> Option<(Hidden, Option<Slot>)> {
+        let (id, scope) = self.source_place(value)?;
+        Some((Hidden::Source(id, Own::Value), scope))
+    }
+
+    /// `refresh`, `expire` and `get`. Nothing for any other function.
+    pub(super) fn source_call(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
+        let Some(Some(of)) = call.inputs.first() else {
+            return None;
+        };
+        let Type::Named(kind, _) = &of.ty else {
+            return None;
+        };
+        let source = self.names["Source"].contains(kind);
+        let name = ["refresh", "expire", "get"]
+            .into_iter()
+            .find(|name| source && self.is_language(id, name))?;
+        let Some((source, scope)) = self.source_place(of) else {
+            return Some((vec![], Type::Never));
+        };
+        if name == "get" {
+            return Some(self.source_get(source, scope));
+        }
+        let own = if name == "refresh" {
+            Own::Loading
+        } else {
+            Own::Old
+        };
+        let yes = self.bool(true);
+        self.write_state(&Hidden::Source(source, own), scope, vec![yes]);
+        Some((vec![], Type::Nil))
+    }
+
+    fn source_get(&mut self, id: Id, scope: Option<Slot>) -> (Vec<Slot>, Type) {
+        let ty = self.types.stored(self.source_parts(id).ty);
+        let kept = self.value_type(id);
+        let result = Type::OrError(ty.clone().into(), self.types.error);
+        let slots = self.joined(&result, |lower, out, done| {
+            let fetch = lower.block();
+            let test = |lower: &mut Self, slot, good: bool| {
+                let next = lower.block();
+                let (yes, no) = if good { (next, fetch) } else { (fetch, next) };
+                lower.end(End::If {
+                    test: slot,
+                    yes,
+                    no,
+                });
+                lower.begin(next);
+            };
+            let old = lower.state_in(&Hidden::Source(id, Own::Old), scope)[0];
+            test(lower, old, false);
+            let updated = lower.state_in(&Hidden::Source(id, Own::Updated), scope);
+            let (there, by_hand) = (lower.block(), lower.block());
+            lower.end(End::If {
+                test: updated[0],
+                yes: there,
+                no: by_hand,
+            });
+            lower.begin(by_hand);
+            let zero = lower.int(0);
+            let never = lower.act(Op::EqI, Raw::Bool, &[updated[1], zero]);
+            lower.end(End::If {
+                test: never,
+                yes: fetch,
+                no: there,
+            });
+            lower.begin(there);
+            let value = lower.state_in(&Hidden::Source(id, Own::Value), scope);
+            let value = if kept == ty {
+                value
+            } else {
+                let there = lower.block();
+                let inner = lower.is_there(&value, &kept, there, fetch);
+                lower.begin(there);
+                lower.inside(value, &kept, &ty, inner)
+            };
+            let value = lower.adapt(value, &ty, &result);
+            lower.copy_all(&value, out);
+            lower.jump(done);
+
+            lower.begin(fetch);
+            let at = lower.source(id);
+            let start = lower.tables.sources[at].fetch;
+            let from = scope.into_iter().collect();
+            let given = lower.gives_all(What::Single(start), from, &result);
+            lower.copy_all(&given, out);
+            lower.jump(done);
+        });
+        (slots, result)
+    }
+
+    /// `answer(courses, ..)`: the value by hand. The engine never fetches it after that.
+    pub(super) fn answer_source(&mut self, call: &'t Call, span: Span) {
+        let [Some(of), Some(with), ..] = &*call.inputs else {
+            return self.own_mistake(span, "an answer without a value");
+        };
+        if let ExprKind::Source { inputs, .. } = &of.kind
+            && !inputs.is_empty()
+        {
+            return self.cannot(
+                of.span,
+                "An answer for a source with inputs can't run yet",
+                "give the answer for the function that it calls",
+            );
+        }
+        let Some((id, scope)) = self.source_place(of) else {
+            return;
+        };
+        let ty = self.types.stored(self.source_parts(id).ty);
+        let error = self.types.error;
+        let result = Type::OrError(ty.clone().into(), error);
+        let own = self.ty(&with.ty);
+        let given = if let Type::Fn(_, gives) = &own
+            && !matches!(ty, Type::Fn(..))
+        {
+            let value = self.expr(with);
+            let at = self.types.function(&own);
+            let apply = self.function(Key::Apply(at));
+            let slots = self.call_function(apply, value, gives);
+            self.adapt(slots, gives, &result)
+        } else {
+            // `fail` ends only the function that gives the answer.
+            let (func, takes) = self.alone(with, &result);
+            self.call_function(func, takes, &result)
+        };
+        let (failed, why, value) = self.parts(given, error);
+        let (yes, no, done) = (self.block(), self.block(), self.block());
+        self.end(End::If {
+            test: failed,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        self.write_error(id, scope, Some(why));
+        self.jump(done);
+        self.begin(no);
+        let value = self.adapt(value, &ty, &self.value_type(id));
+        self.write_state(&Hidden::Source(id, Own::Value), scope, value);
+        self.write_error(id, scope, None);
+        self.jump(done);
+        self.begin(done);
+        let (no, one) = (self.bool(false), self.int(1));
+        self.write_state(&Hidden::Source(id, Own::Updated), scope, vec![no, one]);
+        self.write_state(&Hidden::Source(id, Own::Old), scope, vec![no]);
+    }
+
+    fn write_error(&mut self, id: Id, scope: Option<Slot>, why: Option<Vec<Slot>>) {
+        let ty = Type::maybe(Type::named(self.types.error, &[]));
+        let slots = match why {
+            Some(why) => self.some(why, &ty),
+            None => self.zeros(&ty),
+        };
+        self.write_state(&Hidden::Source(id, Own::Error), scope, slots);
+    }
+
+    // Changes.
+
+    /// The source that `on courses.changed` is about.
+    pub(super) fn listens(&self, event: &'t Event) -> Option<&'t Expr> {
+        let Event::Value(Expr {
+            kind: ExprKind::Call(call),
+            ..
+        }) = event
+        else {
+            return None;
+        };
+        let Target::Decl(id) = call.to else {
+            return None;
+        };
+        let of = call.inputs.first()?.as_ref();
+        of.filter(|_| self.is_language(id, "changed"))
+    }
+
+    /// Every `on` that hears of the changes of this source. Only one in the same scope can.
+    fn listeners(&self, source: Id) -> Vec<Id> {
+        let decls = &self.app.decls;
+        let hears = |on: &Decl| {
+            let DeclKind::On(On { event, .. }) = &on.kind else {
+                return false;
+            };
+            let of = self.listens(event).map(|of| &of.kind);
+            matches!(of, Some(ExprKind::Source { of, inputs, .. }) if *of == source && inputs.is_empty())
+                && on.scope == decls[source].scope
+        };
+        (0..decls.len()).filter(|&id| hears(&decls[id])).collect()
+    }
+
+    /// The type of the changes that wait for an `on`.
+    pub(super) fn changes_type(&self, on: Id) -> Type {
+        let DeclKind::On(On { event, .. }) = &self.app.decls[on].kind else {
+            return Type::Nil;
+        };
+        let Some(Type::Named(_, of)) = self.listens(event).map(|of| &of.ty) else {
+            return Type::Nil;
+        };
+        match &of[0] {
+            Type::List(of) => {
+                Type::list(Type::named(self.names["Change"][0], &[(**of).clone()]))
+            }
+            _ => Type::Nil,
+        }
+    }
+
+    pub(super) fn changed_start(&mut self, on: Id) -> (usize, FuncId) {
+        let func = self.function(Key::Changed(on));
+        let name = format!("{} changed", self.on_name(on));
+        (self.start_of(func, name, false), func)
+    }
+
+    /// Takes the changes that wait, and gives them to the `on`.
+    pub(super) fn changed(&mut self, id: FuncId, decl: Id) {
+        let app = self.app;
+        let DeclKind::On(on) = &app.decls[decl].kind else {
+            unreachable!("only an `on` hears of changes");
+        };
+        self.start_decl(id, decl, &on.body.locals);
+        self.gives(&Type::Nil);
+        let of = self.listens(&on.event).expect("it says so");
+        let hears = match &of.kind {
+            ExprKind::Source { of, .. } => self.listeners(*of).contains(&decl),
+            _ => false,
+        };
+        if !hears {
+            return self.cannot(
+                of.span,
+                "Changes of a source with inputs, or of one in another scope, can't be heard yet",
+                "write the `on` next to a source without inputs",
+            );
+        }
+        let pending = Hidden::Changes(decl);
+        let ty = self.types.stored(&self.changes_type(decl));
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let all = self.state_in(&pending, scope);
+        let zero = self.int(0);
+        let len = self.act(Op::LenL, Raw::Int, &all);
+        let none = self.act(Op::EqI, Raw::Bool, &[len, zero]);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: none,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        self.give(vec![]);
+        self.begin(no);
+        let empty = self.zeros(&ty);
+        self.write_state(&pending, scope, empty);
+        let named = on.body.locals.first();
+        if named.is_some_and(|it| it.kind == LocalKind::Input) {
+            self.f.code.slots.insert(0, all);
+        }
+        self.body(&on.body.block);
+    }
+
+    // Fetching.
+
+    /// Fetches, and puts the answer into the last one. Gives the value too, for `get()`.
+    pub(super) fn fetch(&mut self, id: FuncId, decl: Id) {
+        let parts = self.source_parts(decl);
+        self.start_source(id, decl, parts.fetch);
+        let ty = self.types.stored(parts.ty);
+        let error = self.types.error;
+        self.gives(&Type::OrError(ty.clone().into(), error));
+        let gives = parts.fetch.block.value.as_ref().map(|value| &value.ty);
+        let kind = match gives {
+            Some(Type::OrError(_, kind)) => *kind,
+            _ => error,
+        };
+        let given = self.body_value(parts.fetch, &Type::OrError(ty.clone().into(), kind));
+        let (failed, why, new) = self.parts(given, kind);
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: failed,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        let why = self.passed(why, kind, error, Pass::Plain);
+        self.fetch_failed(decl, scope, why);
+        self.begin(no);
+
+        let value = Hidden::Source(decl, Own::Value);
+        let kept = self.value_type(decl);
+        let old = self.state_in(&value, scope);
+        let new = match &ty {
+            Type::List(of) if self.keyed(of).is_some() => {
+                let ons = self.listeners(decl);
+                let tell = if ons.is_empty() {
+                    self.bool(false)
+                } else {
+                    // The first answer isn't a change.
+                    self.state_in(&Hidden::Source(decl, Own::Updated), scope)[0]
+                };
+                let merged = self.merged(decl, of, old[0], new[0], tell);
+                let zero = self.int(0);
+                let good = self.act(Op::LtI, Raw::Bool, &[merged.twice, zero]);
+                let (yes, no) = (self.block(), self.block());
+                self.end(End::If {
+                    test: good,
+                    yes,
+                    no,
+                });
+                self.begin(no);
+                let why = self.twice(of, merged.twice);
+                self.fetch_failed(decl, scope, why);
+                self.begin(yes);
+                for on in ons {
+                    let pending = Hidden::Changes(on);
+                    let before = self.state_in(&pending, scope);
+                    let list = self.types.stored(&self.changes_type(on));
+                    let Type::List(change) = &list else {
+                        continue;
+                    };
+                    let both = [before, vec![merged.changes]].concat();
+                    let all = self.call_language("both", &[(**change).clone()], both, &list);
+                    self.write_state(&pending, scope, all);
+                }
+                vec![merged.all]
+            }
+            _ => {
+                let new = self.adapt(new, &ty, &kept);
+                self.merge(decl, &kept, &old, &new).1
+            }
+        };
+        self.write_state(&value, scope, new.clone());
+        self.write_error(decl, scope, None);
+        let new = if kept == ty {
+            new
+        } else {
+            let (there, missing) = (self.block(), self.block());
+            let inner = self.is_there(&new, &kept, there, missing);
+            self.begin(missing);
+            self.stop("A value that was there is `nil`");
+            self.begin(there);
+            self.inside(new, &kept, &ty, inner)
+        };
+        let result = self.f.result.clone();
+        let slots = self.adapt(new, &ty, &result);
+        self.give(slots);
+    }
+
+    fn fetch_failed(&mut self, decl: Id, scope: Option<Slot>, why: Vec<Slot>) {
+        self.write_error(decl, scope, Some(why.clone()));
+        let mut slots = vec![self.bool(true)];
+        slots.extend(why);
+        slots.extend(self.zeros(&self.types.stored(self.source_parts(decl).ty)));
+        self.give(slots);
+    }
+
+    /// The error for two records with the same key. It doesn't say the key, because that can be private.
+    fn twice(&mut self, of: &Type, at: Slot) -> Vec<Slot> {
+        let name = match of {
+            Type::Named(id, _) => self.app.decls[*id].name.clone(),
+            _ => String::new(),
+        };
+        let one = self.int(1);
+        let number = self.act(Op::AddI, Raw::Int, &[at, one]);
+        let number = self.act(Op::IntT, Raw::Text, &[number]);
+        let before = self.text_of(&format!("In the answer, `{name}` number "));
+        let after = self.text_of(" has the same key as one before it");
+        let text = self.act(Op::Join, Raw::Text, &[before, number]);
+        let text = self.act(Op::Join, Raw::Text, &[text, after]);
+        self.failed_with(text)
+    }
+
+    // Merging.
+
+    /// The type of the key of a record that has one.
+    fn keyed(&self, ty: &Type) -> Option<Type> {
+        self.key_type(ty)
+    }
+
+    fn merged(&mut self, source: Id, of: &Type, old: Slot, new: Slot, tell: Slot) -> Merged {
+        let key = self.keyed(of).expect("it has one");
+        let put = Type::Fn([of.clone(), of.clone()].into(), Type::Bool.into());
+        let func = self.function(Key::Put(source, of.clone()));
+        let called = format!("put {} {}", self.types.path(source), self.types.means(of, &mut vec![]));
+        let put = self.closure(func, &put, vec![], called);
+        let mut slots = vec![old, new];
+        slots.extend(self.zeros(&key));
+        slots.extend([tell, put]);
+        let result = Type::named(self.names["Merged"][0], &[of.clone()]);
+        let merged = self.call_language("merged", &[of.clone(), key], slots, &result)[0];
+        let Type::Named(id, types) = &result else {
+            unreachable!("it was just made");
+        };
+        let row = self.types.row(*id, types);
+        self.report_type();
+        let parts: Vec<Slot> = (row.fields.iter())
+            .flat_map(|(ty, places)| {
+                let types = self.slots(ty);
+                self.fields(merged, places, &types)
+            })
+            .collect();
+        let [all, changed, twice, changes] = parts[..] else {
+            unreachable!("`Merged` has four fields");
+        };
+        Merged {
+            all,
+            changed,
+            twice,
+            changes,
+        }
+    }
+
+    /// The value to keep out of an old and a new one, and whether they differ. What has a key and was there gets the new fields.
+    fn merge(&mut self, source: Id, ty: &Type, old: &[Slot], new: &[Slot]) -> (Slot, Vec<Slot>) {
+        if let Type::List(of) = ty
+            && self.keyed(of).is_some()
+        {
+            let tell = self.bool(false);
+            let merged = self.merged(source, of, old[0], new[0], tell);
+            return (merged.changed, vec![merged.all]);
+        }
+        // Whether they differ, and then the value.
+        let changed = self.raw(Raw::Bool);
+        let changed = self.slot(changed);
+        let out = self.new_slots(ty);
+        let done = self.block();
+        let take = |lower: &mut Self, differ: bool, slots: &[Slot]| {
+            let differ = lower.bool(differ);
+            lower.copy(differ, changed);
+            for (&from, &to) in slots.iter().zip(&out) {
+                lower.step(What::Copy, Some(to), vec![from]);
+            }
+            lower.jump(done);
+        };
+        match ty {
+            Type::Named(..) if self.keyed(ty).is_some() => {
+                let key = self.keyed(ty).expect("it has one");
+                let (a, b) = (self.key_of(old[0], ty), self.key_of(new[0], ty));
+                let same = self.same(&a, &key, &b, &key);
+                let (yes, no) = (self.block(), self.block());
+                self.end(End::If {
+                    test: same,
+                    yes,
+                    no,
+                });
+                self.begin(no);
+                take(self, true, new);
+                self.begin(yes);
+                let func = self.function(Key::Put(source, ty.clone()));
+                let differ = self.call_function(func, vec![old[0], new[0]], &Type::Bool)[0];
+                self.step(What::Copy, Some(changed), vec![differ]);
+                self.step(What::Copy, Some(out[0]), vec![old[0]]);
+                self.jump(done);
+            }
+            Type::Maybe(of) if self.merges(of) => {
+                let (one, none) = (self.block(), self.block());
+                let a = self.is_there(old, ty, one, none);
+                self.begin(none);
+                // There was nothing. It's the same when there still is nothing, and either way the new one is right.
+                let (some, still) = (self.block(), self.block());
+                self.is_there(new, ty, some, still);
+                self.begin(some);
+                take(self, true, new);
+                self.begin(still);
+                take(self, false, new);
+                self.begin(one);
+                let (two, gone) = (self.block(), self.block());
+                let b = self.is_there(new, ty, two, gone);
+                self.begin(gone);
+                take(self, true, new);
+                self.begin(two);
+                let (differ, slots) = self.merge(source, of, &a, &b);
+                let slots = self.some(slots, ty);
+                self.step(What::Copy, Some(changed), vec![differ]);
+                for (&from, &to) in slots.iter().zip(&out) {
+                    self.step(What::Copy, Some(to), vec![from]);
+                }
+                self.jump(done);
+            }
+            _ => {
+                let same = self.alike(ty, old, new);
+                let (yes, no) = (self.block(), self.block());
+                self.end(End::If {
+                    test: same,
+                    yes,
+                    no,
+                });
+                self.begin(yes);
+                take(self, false, old);
+                self.begin(no);
+                take(self, true, new);
+            }
+        }
+        self.begin(done);
+        self.f.taken.insert(changed);
+        self.f.taken.extend(&out);
+        (changed, out)
+    }
+
+    /// Whether something in a value of this type keeps its place.
+    fn merges(&self, ty: &Type) -> bool {
+        match ty {
+            Type::List(of) | Type::Maybe(of) => self.merges(of),
+            _ => self.keyed(ty).is_some(),
+        }
+    }
+
+    fn key_of(&mut self, record: Slot, ty: &Type) -> Vec<Slot> {
+        let Type::Named(id, of) = ty else {
+            unreachable!("only a record has a key");
+        };
+        let DeclKind::Record { key: Some(at), .. } = self.app.decls[*id].kind else {
+            unreachable!("it has one");
+        };
+        let row = self.types.row(*id, of);
+        self.report_type();
+        let (ty, places) = &row.fields[at];
+        let types = self.slots(ty);
+        self.fields(record, places, &types)
+    }
+
+    /// Puts the fields of a new record into the one that was there, and says whether one was different.
+    ///
+    /// Each one is set, also to what it was. So an `else undo` that comes later doesn't take back what the server said.
+    pub(super) fn put_fields(&mut self, source: Id, ty: &Type) {
+        self.gives(&Type::Bool);
+        let (old, new) = (self.input(ty)[0], self.input(ty)[0]);
+        let Type::Named(id, of) = ty else {
+            unreachable!("only records are merged");
+        };
+        // A fetch can give the record that is there already.
+        let same = self.act(Op::EqR, Raw::Bool, &[old, new]);
+        let (yes, no) = (self.block(), self.block());
+        self.end(End::If {
+            test: same,
+            yes,
+            no,
+        });
+        self.begin(yes);
+        let none = self.bool(false);
+        self.give(vec![none]);
+        self.begin(no);
+        let row = self.types.row(*id, of);
+        self.report_type();
+        let given = self.given_by(source);
+        let DeclKind::Record { key, .. } = &self.app.decls[*id].kind else {
+            unreachable!("only records are merged");
+        };
+        let any = self.bool(false);
+        self.f.taken.insert(any);
+        for (at, (ty, places)) in row.fields.iter().enumerate() {
+            let given = given.whole.contains(id)
+                || given.fields.get(id).is_none_or(|it| it.contains(&at));
+            if *key == Some(at) || !given {
+                continue;
+            }
+            let types = self.slots(ty);
+            let a = self.fields(old, places, &types);
+            let b = self.fields(new, places, &types);
+            let (differ, slots) = self.merge(source, ty, &a, &b);
+            for (slot, place) in slots.into_iter().zip(places) {
+                self.step(What::Set(*place), None, vec![old, slot]);
+            }
+            let (yes, next) = (self.block(), self.block());
+            self.end(End::If {
+                test: differ,
+                yes,
+                no: next,
+            });
+            self.begin(yes);
+            let one = self.bool(true);
+            self.step(What::Copy, Some(any), vec![one]);
+            self.jump(next);
+            self.begin(next);
+        }
+        self.give(vec![any]);
+    }
+
+    /// Whether two values are the same down to the last field, also in records.
+    pub(super) fn alike(&mut self, ty: &Type, a: &[Slot], b: &[Slot]) -> Slot {
+        let mut holds = matches!(ty, Type::Fn(..));
+        self.records_in(ty, &mut |_, _| {
+            holds = true;
+            false
+        });
+        if !holds {
+            return self.same(a, ty, b, ty);
+        }
+        if let Type::Fn(..) = ty {
+            // Nobody can compare two functions.
+            return self.bool(false);
+        }
+        let id = self.function(Key::Alike(ty.clone()));
+        self.call_function(id, [a, b].concat(), &Type::Bool)[0]
+    }
+
+    pub(super) fn alike_body(&mut self, ty: &Type) {
+        self.gives(&Type::Bool);
+        let (a, b) = (self.input(ty), self.input(ty));
+        let of_items = |lower: &mut Self, name: &str, of: &[Type], item: &Type| {
+            let by = Type::Fn([item.clone(), item.clone()].into(), Type::Bool.into());
+            let func = lower.function(Key::Alike(item.clone()));
+            let called = format!("alike {}", lower.types.means(item, &mut vec![]));
+            let by = lower.closure(func, &by, vec![], called);
+            let slots = [&a[..], &b[..], &[by]].concat();
+            let same = lower.call_language(name, of, slots, &Type::Bool);
+            lower.give(same);
+        };
+        match ty {
+            Type::List(of) => of_items(self, "alike_list", &[(**of).clone()], of),
+            Type::Map(key, of) => {
+                let types = [(**key).clone(), (**of).clone()];
+                of_items(self, "alike_map", &types, of);
+            }
+            Type::Named(id, of) if matches!(self.app.decls[*id].kind, DeclKind::Record { .. }) => {
+                let same = self.act(Op::EqR, Raw::Bool, &[a[0], b[0]]);
+                let (yes, no) = (self.block(), self.block());
+                self.end(End::If {
+                    test: same,
+                    yes,
+                    no,
+                });
+                self.begin(yes);
+                self.answer(true);
+                self.begin(no);
+                let row = self.types.row(*id, of);
+                self.report_type();
+                for (ty, places) in &row.fields {
+                    let types = self.slots(ty);
+                    let a = self.fields(a[0], places, &types);
+                    let b = self.fields(b[0], places, &types);
+                    self.need_same(ty, &a, &b, true);
+                }
+                self.answer(true);
+            }
+            Type::Fn(..) => self.answer(false),
+            // A list of these can ask for one without a record in it.
+            Type::Maybe(_) | Type::Named(..) => self.same_body(ty, &a, &b, true),
+            _ => {
+                let same = self.same(&a, ty, &b, ty);
+                self.give(vec![same]);
+            }
+        }
+    }
+
+    /// Calls `each` for the records in a type, also those inside of others for as long as it says so.
+    fn records_in(&self, ty: &Type, each: &mut dyn FnMut(Id, &Rc<[Type]>) -> bool) {
+        self.records_at(ty, each, &mut vec![]);
+    }
+
+    fn records_at(
+        &self,
+        ty: &Type,
+        each: &mut dyn FnMut(Id, &Rc<[Type]>) -> bool,
+        inside: &mut Vec<Type>,
+    ) {
+        match ty {
+            Type::List(of) | Type::Maybe(of) | Type::Private(of) => {
+                self.records_at(of, each, inside);
+            }
+            Type::OrError(of, kind) => {
+                self.records_at(of, each, inside);
+                self.records_at(&Type::named(*kind, &[]), each, inside);
+            }
+            Type::Map(key, of) => {
+                self.records_at(key, each, inside);
+                self.records_at(of, each, inside);
+            }
+            Type::Named(id, of) => {
+                if inside.contains(ty) {
+                    return;
+                }
+                inside.push(ty.clone());
+                let filled = |ty: &Type| self.types.stored(&ty.fill(*id, of));
+                match &self.app.decls[*id].kind {
+                    DeclKind::Record { fields, .. } if each(*id, of) => {
+                        for field in fields.iter() {
+                            self.records_at(&filled(&field.ty), each, inside);
+                        }
+                    }
+                    DeclKind::Enum { cases, .. } => {
+                        for (_, ty) in cases.iter().flat_map(|case| &case.values) {
+                            self.records_at(&filled(ty), each, inside);
+                        }
+                    }
+                    _ => {}
+                }
+                inside.pop();
+            }
+            _ => {}
+        }
+    }
+
+    // Which fields the answer gives.
+
+    fn given_by(&mut self, source: Id) -> Rc<Given> {
+        if let Some(given) = self.given.get(&source) {
+            return given.clone();
+        }
+        let mut given = Given::default();
+        let fetch = &self.source_parts(source).fetch.block;
+        self.gives_in(Part::Block(fetch), &mut given);
+        let given = Rc::new(given);
+        self.given.insert(source, given.clone());
+        given
+    }
+
+    fn gives_in(&self, part: Part<'t>, given: &mut Given) {
+        match part {
+            Part::Block(block) => {
+                for statement in &block.statements {
+                    if let StmtKind::Set { to, .. } = &statement.kind
+                        && let ExprKind::Field(of, at) = &to.kind
+                        && let Type::Named(id, _) = of.ty.open().0
+                    {
+                        given.fields.entry(*id).or_default().insert(*at);
+                    }
+                }
+                in_block(block, &mut |part| self.gives_in(part, given));
+            }
+            Part::Expr(value) => {
+                if let (ExprKind::Record { fields, .. }, Type::Named(id, _)) =
+                    (&value.kind, value.ty.open().0)
+                {
+                    let own = given.fields.entry(*id).or_default();
+                    own.extend(fields.iter().map(|(at, _)| *at));
+                }
+                let target = match &value.kind {
+                    ExprKind::Call(call) => Some(&call.to),
+                    ExprKind::Fn(target) => Some(target),
+                    _ => None,
+                };
+                match target {
+                    Some(Target::Decl(id)) => self.gives_from(*id, given),
+                    Some(Target::Effect(id, at)) => {
+                        let (_, result) = self.effect_parts(*id, *at);
+                        self.records_in(&self.types.stored(result), &mut |id, _| {
+                            given.whole.insert(id)
+                        });
+                    }
+                    _ => {}
+                }
+                in_expr(value, &mut |part| self.gives_in(part, given));
+            }
+        }
+    }
+
+    fn gives_from(&self, id: Id, given: &mut Given) {
+        if self.app.decls[id].file == self.language || !given.seen.insert(id) {
+            return;
+        }
+        if let DeclKind::Fn(function) = &self.app.decls[id].kind {
+            let defaults = function.inputs.iter().filter_map(|it| it.default.get());
+            for body in defaults.chain(&function.body) {
+                self.gives_in(Part::Block(&body.block), given);
+            }
+        }
+    }
+}
+
+struct Merged {
+    all: Slot,
+    changed: Slot,
+    /// The place of a record whose key was there before, or less than 0.
+    twice: Slot,
+    changes: Slot,
+}

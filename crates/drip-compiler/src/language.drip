@@ -59,6 +59,80 @@ pub fn get<T>(self: Source<T>) -> T! {
 /// Runs after a new answer differs from the last.
 pub fn changed<T>(self: Source<[T]>) -> Event<[Change<T>]> { }
 
+// What became of a list after a new answer. `twice` is the place of a record whose key was there before, or -1.
+type Merged<T> { all: [T], changed: bool, twice: int, changes: [Change<T>] }
+
+// Puts a new answer into the old list. A record that was there stays, and `put` gives it the new fields and says whether one of
+// them was different. `like` only says which type the key has. Without `tell`, `changes` stays empty.
+fn merged<T, K: Key>(old: [T], new: [T], like: K, tell: bool, put: (T, T) -> bool) -> Merged<T> {
+  // Most answers have the same records in the same order.
+  var same = 0
+  while same < min(old.len, new.len) && key_of(old[same], like) == key_of(new[same], like) { same += 1 }
+  var keys: [K: bool] = [:]
+  if same < new.len {
+    for item, i in new {
+      let key = key_of(item, like)
+      if keys.has(key) { return Merged { all: new, changed: true, twice: i, changes: [] } }
+      keys[key] = true
+    }
+  }
+  var changes: [Change<T>] = []
+  var changed = same < old.len || same < new.len
+  for i in 0..same {
+    if put_one(old[i], new[i], tell, put) {
+      changed = true
+      if tell { changes.push(.Changed(new[i], old[i])) }
+    }
+  }
+  if same == old.len && same == new.len { return Merged { all: old, changed, twice: -1, changes } }
+
+  var left: [K: T] = [:]
+  for i in same..old.len { left[key_of(old[i], like)] = old[i] }
+  var all = old.slice(0, same)
+  for i in same..new.len {
+    if let before = left[key_of(new[i], like)] {
+      if put_one(before, new[i], tell, put) && tell { changes.push(.Changed(new[i], before)) }
+      all.push(before)
+    } else {
+      all.push(new[i])
+      if tell { changes.push(.Added(new[i])) }
+    }
+  }
+  if tell {
+    for key, item in left {
+      if !keys.has(key) { changes.push(.Removed(item)) }
+    }
+  }
+  return Merged { all, changed, twice: -1, changes }
+}
+// The first changes that an `on` hasn't seen yet, and then more.
+fn both<T>(all: [T], more: [T]) -> [T] {
+  if all.len == 0 { return more }
+  var out = all
+  for one in more { out.push(one) }
+  return out
+}
+// A new record with the same fields.
+fn copy_of<T>(of: T) -> T { }
+fn alike_list<T>(a: [T], b: [T], by: (T, T) -> bool) -> bool {
+  if a.len != b.len { return false }
+  for item, i in a {
+    if !by(item, b[i]) { return false }
+  }
+  return true
+}
+fn alike_map<K: Key, V>(a: [K: V], b: [K: V], by: (V, V) -> bool) -> bool {
+  if a.len != b.len { return false }
+  var at = 0
+  for key, value in a {
+    if key != key_at(b, at) { return false }
+    let other = b[key] else { return false }
+    if !by(value, other) { return false }
+    at += 1
+  }
+  return true
+}
+
 // Numbers.
 
 // The smallest numbers without a part after the point begin here.
