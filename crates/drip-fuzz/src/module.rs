@@ -330,7 +330,8 @@ struct Body<'a> {
 
 impl<'a> Body<'a> {
     fn new(rng: &'a mut Rng, m: &'a Module, sigs: &'a [Sig], me: usize, asks: bool) -> Self {
-        let left = 6 + rng.below(25);
+        // Most of the time in Miri goes to making and checking the module.
+        let left = 6 + rng.below(if cfg!(miri) { 4 } else { 25 });
         let mut body = Body {
             rng,
             m,

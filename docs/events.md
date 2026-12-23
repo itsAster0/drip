@@ -333,6 +333,7 @@ pub trait Interpreter {
 | A scope of an older version is used | A kind has the same number only when its name, the kinds around it and its key are the same |
 | An answer has the wrong type | The interpreter compares each value down to the last item, before it changes anything |
 | Cleanup misses what a waiting task uses | It starts from the stacks of all tasks until `free`, those that are done too. The last function counts by `Checked::states` at its instruction, with the inputs in their row. Its callers count by `Checked::waiting` |
+| Cleanup misses what a run began with | `same` compares it when the registers have something else by then. So it's kept until `free`, also while the run runs |
 | Cleanup misses an old value | It starts from `notes`: the row of each field, and each old value |
 | A list changes that a note, a state or another task still has | Each list in a state, field, item, note, or given to another task has the mark, and a list with the mark is copied before a change |
 | What a pause leaves in the arena | It moves out at each pause, before anything else runs |
@@ -340,6 +341,9 @@ pub trait Interpreter {
 
 A random check in drip-code runs accepted modules in several tasks, with scopes, notes and shared runs, and looks at each of these
 that concerns registers and marks.
+
+drip-vm has a test for each row in `dangers.rs`. The random apps of drip-fuzz run on the real interpreter with a simple engine, two
+versions, answers and closed scopes. With cleanup at every chance and with a tiny arena they give the same.
 
 ## Left out for now
 
