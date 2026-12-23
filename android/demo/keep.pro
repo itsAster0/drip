@@ -1,4 +1,10 @@
 -keep class drip.demo.DemoActivity { <init>(); }
+# Rust finds these by their names.
+-keep class drip.engine.Engine {
+  native <methods>;
+  private void present(java.nio.ByteBuffer);
+  private java.nio.ByteBuffer measure(java.nio.ByteBuffer);
+}
 -repackageclasses
 -allowaccessmodification
 -dontwarn org.jetbrains.annotations.**

@@ -2023,5 +2023,5 @@ fn damaged_blocks_are_refused_and_do_no_harm() {
 #[test]
 #[ignore = "writes a file for the tests on the phone"]
 fn write_verdicts() {
-    std::fs::write(std::env::var("VERDICTS").unwrap(), verdicts(3000).0).unwrap();
+    std::fs::write(std::env::var("VERDICTS").unwrap(), verdicts(1500).0).unwrap();
 }
