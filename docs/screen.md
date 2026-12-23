@@ -1,7 +1,7 @@
 # Engine and renderer
 
 The bytes between the engine and a renderer. The engine decides what is on the screen and where. The renderer draws it and
-says what the user did. This is a draft until [step 7 and 9](plan.md) use both sides together.
+says what the user did. Both sides use it, but only for screens made in Rust. It is a draft until [step 7](plan.md) draws views.
 
 ## Rules
 
