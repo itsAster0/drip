@@ -231,6 +231,7 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
 - **What we give:** the interface and small examples, such as `http_android`. It would use Android's `HttpEngine` on
   Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
 - Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
+- Ideas for plugins once the language is done are in [later.md](later.md#plugins-after-the-language).
 
 ### What a plugin needs from the phone
 

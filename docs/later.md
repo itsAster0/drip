@@ -29,3 +29,49 @@ later breaks no code.
 - **Calls that have to arrive** may run more than once with the same `call.id`. The other side has to ignore repeats.
   Before building them, decide what happens on a conflict, and to waiting calls when the user signs out.
 - **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.
+
+## Plugins after the language
+
+Ideas from thinking through VIT-AP Mate in Drip. **None is built before the language is done**, and none changes the steps in
+the [plan](plan.md). Each is a plugin or app code through the public interface. If one needs a private way in, the interface is
+wrong. The code here is only an example of how it could look.
+
+| Nr | Idea | In Mate | Already there | Still needs |
+|---|---|---|---|---|
+| 1 | Another semester on one screen | Grades shows last semester, and the reminders stay on the active one | [Sources](spec.md#sources) with inputs, in a [scope](spec.md#scopes) for the account | Nothing new: a pattern and a test |
+| 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | A plugin that wakes the app at a moment |
+| 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
+| 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
+| 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
+| 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | "Rules on records" [above](#after-version-1) | Those rules, and `bind`, an [open question](plan.md#decisions-still-needed) |
+| 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
+| 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
+| 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |
+| 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Links from a screen's inputs, and a check of the account when one is opened |
+| 11 | Gestures that work together | A week that is swiped while attendance is fetched | [Behaviours](spec.md#behaviours), and the renderer moves what a finger holds | A pager in the renderer's contract that says where it came to rest |
+| 12 | Many reads with a limit | Wrapped, or the attendance history of ten courses | [`together`](spec.md#several-things-at-once), scopes that cancel | A function in the library, in Drip alone |
+
+What each has to get right:
+
+1. A slow answer for one semester never replaces another. Looking at a semester starts no reminders and no notifications.
+2. A pure function takes the schedule, a moment and the campus time zone. It gives what to show and when that changes next. After
+   a late wake, a new clock or a holiday it goes to the right answer and doesn't replay what was missed.
+3. It goes on after the app closes, and picks up where it stopped if the server allows that. Cancelling removes the half file.
+4. Several screens share one connection, and it ends with the last of them. After connecting again it asks for the whole state
+   before it takes changes. A late one from an old connection is dropped. Events where each counts are kept apart from states
+   where only the last one does.
+5. The first answer, another order or an old semester are no news. The same change makes one entry, also after a crash.
+6. A field that is hidden isn't checked or sent. What is sent is what the review showed, checked once more.
+7. There are three answers: confirmed, rejected and **not known**. It's written down before it is sent. After "not known", the app
+   looks at the server's list and never sends again by itself. If it can't tell, the student sees that and decides. One empty
+   list doesn't mean that it was rejected.
+8. A build error names a part that a widget can't show. The widget and the app use the same function for what comes next.
+9. The picture gets only the data chosen for it, so nothing hidden is in it or in what a screen reader reads. A `private` value
+   can't be in one.
+10. A link holds no name or number of a student that others could read. If it is for another account, it says so and shows nothing
+    of either.
+11. The finger wins: new data doesn't move the page back. A tap on another day during a swipe wins over the swipe. If the day is
+    gone, it goes to the nearest.
+12. It gives what worked and what didn't. Trying again reads only what failed. It's for reads: a write goes through number 7.
+
+Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
