@@ -10,5 +10,6 @@ Drip. The results are in [the design](../docs/design.md#speed).
 | `native.blood` | The same in Blood, with columns, joined steps and 256 numbers at a time |
 | `raw.blood` | Blood with raw pointers |
 | `native.luau` | The same work in Luau |
+| `run` | Drip's own interpreter against Luau and plain Rust, in one table. The programs are in [drip-trials](../crates/drip-trials) |
 
 They ran on 23 December 2026 with Rust 1.97.1, Zig 0.17.1 and its Clang 22.1.8, Blood 0.0.19 and Luau 0.751.
