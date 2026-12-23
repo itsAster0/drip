@@ -25,7 +25,7 @@ Programs are written by hand as instructions. There is no source yet.
 
 - [x] A workspace with Rust 1.100.1 and one command that runs every check
 - [x] An arena for each event
-- [ ] The arena measured on Android
+- [x] The arena measured on Android
 - [ ] The instructions for numbers, jumps, calls, text, lists, maps and records
 - [ ] The check
 - [ ] The model in Lean: the instructions, the check and a simple interpreter
@@ -68,12 +68,19 @@ more, and damaged source never crashes it.
 
 - [ ] Working out types, `T?`, `T!`, kinds of errors, functions for any type
 - [ ] What may pause or change state, followed through every call
+- [ ] A warning when a value read before a possible pause is written back to the same field after it. It follows
+      expressions, branches, loops, helpers, functions passed in and plugin calls, and other names for the same record
+      where that is certain. It costs nothing while running
 - [ ] Private values
 - [ ] Fields that only their own file can set
 - [ ] An error message for each rule in the spec, with a way to fix it
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
+
+The warning about old values has tests for both sides. It warns for a pause inside a helper and for one that only happens in
+a branch. It stays quiet for a value read again after the pause, another field, an input that can't change, and a copy
+that is kept on purpose and not written back.
 
 Then **someone who hasn't seen Drip** gets ten broken programs and only the messages. If they can't fix eight, the messages
 come first.
@@ -96,10 +103,11 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
-- [ ] `saved`, written once for each event
+- [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
-[Getting old](spec.md#getting-old) has a test that moves the clock, and stopping the program at any point while
+[Getting old](spec.md#getting-old) has a test that moves the clock, a late answer for the search "app" never replaces the
+results for "apple", and stopping the program at any point while
 saving leaves either all of an event's changes or none.
 
 ## 7. Screens, without a phone
@@ -116,7 +124,8 @@ only, and a new theme runs no script.
 
 - [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
 - [ ] Work on columns and 256 numbers at a time
-- [ ] The profiler: time for each line of a script
+- [ ] The profiler: time for each line of a script, and for a tap which views were drawn again, layout time, memory made,
+      and why a source was fetched
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
 off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a
@@ -138,6 +147,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] Words, behaviours and design systems from plugins
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
 - [ ] The list of what an app build can do, `has` and `needs`
+- [ ] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
+- [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
+- [ ] `drip release`, which decides between over the air and the store
 - [ ] Signed releases, downloading only what changed, going back
 
 **Done when**
@@ -146,6 +158,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - one release runs on an app build with a new native plugin and on one without it, and each gets the version that fits
 - a release that uses something without `else` doesn't build, and one made for the wrong build is refused by the phone
 - a bad release goes back by itself
+- using the camera without its permission doesn't build, and the message shows the line to add
+- `drip release` picks the right way for a change in Drip code, in a native half and in a permission
+- an update with a new permission is refused by the build and by the phone
 
 ## 11. A real screen
 
@@ -164,5 +179,6 @@ size and lines of code. **That table decides which of the two goes on.**
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
 | How a fetched record says that a field was left out | 6 | |
+| Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |

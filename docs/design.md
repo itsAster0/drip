@@ -103,8 +103,15 @@ took about twice as long, and the arena was still 2.7 and 4.6 times faster:
 | Reading a page of 600 KB with 20,000 words | 517 µs | 97 µs | 41,000, then 8 |
 
 **The gain isn't from fewer system calls.** Both made almost none once warm: 3 in 1,000 taps against 0. It comes from less
-bookkeeping. Android has another allocator, so this has to be measured there too. The program is
-[examples/arena.rs](../crates/drip-vm/examples/arena.rs).
+bookkeeping. The program is [examples/arena.rs](../crates/drip-vm/examples/arena.rs).
+
+The same on Android 14, with Android's allocator, best of 3 rounds. This was an emulator on a cloud machine: it shows which
+is faster, not how fast a phone is.
+
+| Event on Android | System | Arena | Faster | System calls, system and arena |
+|---|---|---|---|---|
+| A tap | 28.7 µs | 3.9 µs | 7.4 times | None for either once warm |
+| Reading a page | 1.8 ms | 0.68 ms | 2.7 times | 20 and 8 for each page |
 
 Rust 1.100 made this simple: `Vec` and `Box` can use our arena, without a crate from outside. A full arena is an error
 that the interpreter turns into a bug at that line.
@@ -224,6 +231,67 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
   Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
 - Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
 
+### What a plugin needs from the phone
+
+Each plugin has a `plugin.drip` that says so. The form isn't final:
+
+```
+name: "camera"
+version: "1.2.0"
+android {
+  permission: "android.permission.CAMERA" for Camera.photo, Camera.scan
+  min: 24
+}
+```
+
+`drip build` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after
+Android has merged all the libraries into it.
+
+| Found | Result |
+|---|---|
+| A used feature lacks its permission | The build fails, names the script's line and shows the line to add. `drip fix` adds it |
+| A permission that nothing uses | A warning, because the store asks about it |
+| The app supports older Android versions than the plugin | The build fails, unless the code checks `has` first |
+
+- A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
+- The same will hold for `Info.plist` on iPhone.
+
+### Asking the user
+
+Being in the manifest isn't enough for the camera and the like: the user has to allow it. The engine asks at the first use, so
+`Camera.scan()` just works. A no is the error `.Denied`, which the code already has to handle.
+
+An app can show a screen of its own around Android's question. It's a normal screen that answers yes or no, from the app or
+from a plugin:
+
+```
+// app.drip
+permissions: WhyWeAsk
+reasons { Camera.scan: "To read the QR code on your ID card" }
+
+// Any file
+pub screen WhyWeAsk(want: Permission) -> bool {
+  text(want.reason, .title)
+  if want.blocked {
+    button("Open settings") { Permission.open_settings() }
+  } else {
+    button("Continue", .main) { back(true) }
+  }
+  button("Not now") { back(false) }
+}
+```
+
+1. The script calls `Camera.scan()`. If it's allowed already, it runs at once.
+2. Otherwise `WhyWeAsk` opens. "Not now" gives `.Denied`, and Android's own question isn't used up.
+3. "Continue" shows Android's question. **Nobody can restyle or skip that one.**
+4. Once Android no longer asks, because the user said no before, `want.blocked` is true and only the settings help.
+
+- Without `permissions`, only Android's question is shown.
+- `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
+  such as on a welcome screen.
+- Tests answer it: `answer(Permission.ask, false)`.
+- If new web addresses ever need a yes from the user, they can use the same screen.
+
 ## Updates
 
 - A release is a set of modules, each named by what it contains. A phone downloads those it lacks and swaps all at once.
@@ -235,13 +303,29 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
 ### When a plugin adds native code
 
 Every app build that goes to the store saves a **list of what it can do**: each instruction, effect, part and event, with its
-types. Later releases are built against the lists of all app builds still in use.
+types, and the permissions in its manifest. Later releases are built against the lists of all app builds still in use.
 
 | Change | Way to the phone |
 |---|---|
 | Drip code, looks, themes, or a plugin that is only Drip | Over the air, to every build |
 | A plugin with a new native half | A new app build. Older ones don't have it |
 | Code that uses it | Over the air, to every build. Each gets the version that fits |
+
+**Nobody has to work out which one it is.** `drip release` compares the app with the last store build:
+
+| What changed since then | `drip release` does |
+|---|---|
+| Only Drip code, also inside plugins | Sends it over the air. The app's build number stays |
+| A native half, a permission, the engine, or a new plugin that has one of these | Says which plugin it was, raises the build number and makes the app for the store |
+| Both | Sends what older builds can run, and makes the app for the store |
+
+A native half with a repaired bug but the same functions also needs the store. Until then, both builds get the same updates.
+A plugin's own version follows the same rule: `drip plugin check` compares it with its last release and says whether its
+native half changed, and whether an app that uses it would break.
+
+**A new Android permission always needs the store.** A new web address in `needs` may come over the air, and `drip release`
+lists it so that nobody adds one by accident. The risk: somebody with the update key could send data anywhere. This can
+become stricter later, by asking the user or needing the store.
 
 An example. Build 41 is in use, and the app gets a scanner:
 

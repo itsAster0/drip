@@ -16,8 +16,10 @@
 //! Jumps go forward, except [`Op::Back`] and [`Op::Loop`]. Those two and [`Op::Call`] each use up one step, also
 //! when a `Loop` doesn't jump. When no step is left, the next one that needs one is [`Bug::Time`].
 
+mod bytes;
 mod check;
 
+pub use bytes::{OPS, decode, encode};
 pub use check::{Checked, Refused, check};
 
 /// What a register, field, item or key holds.
