@@ -26,22 +26,103 @@ theorem Reached.run (h : Reached e) (steps : List Step) : Reached (e.run steps) 
 
 /-! ## Answers -/
 
-theorem nobody_waits {e : Engine} (h : ∀ t ∈ e.control.tasks, t.wait ≠ .call c) (a : Option Int) :
+/-! ## Starts with `after` -/
+
+theorem act_task {k : Control} (hr : k.running = some t) (hi : k.fetch t = some i) (m : Mem) :
+    act k m .go = (exec { k with running := none } m t i).tidy := by
+  unfold act
+  split
+  · next x hx =>
+    cases hr.symm.trans hx
+    simp only [ite_true, hi]
+  · next hx => cases hr.symm.trans hx
+
+theorem act_after {k : Control} (hr : k.running = none) (hn : k.nextAfter = some a) (m : Mem) :
+    act k m .go = ({ k with due := k.due.erase a } : Control).start a.1 a.2 (.on a.2) (.num 0) := by
+  unfold act
+  split
+  · next x hx => cases hr.symm.trans hx
+  · split
+    · next hx => cases hn.symm.trans hx; rfl
+    · next hx => cases hn.symm.trans hx
+
+/-- **While an `after` has to run and can, nothing else happens**: every other step is refused, apart from cleanup. -/
+theorem act_waits {k : Control} (hr : k.running = none) (hn : k.nextAfter = some a) (m : Mem) (hs : s ≠ .go) :
+    act k m s = { control := k, outs := [.refused] } := by
+  unfold act
+  split
+  · next x hx => cases hr.symm.trans hx
+  · split
+    · rw [ite_eq_right hs]
+    · next hx => cases hn.symm.trans hx
+
+/-- What has to run belongs to an open scope and the newest version, and while nothing runs, no change waits to be seen. -/
+def Dues (k : Control) : Prop := (∀ a ∈ k.due, a ∈ k.afters) ∧ (k.running = none → k.changed = false)
+
+theorem notice_dues (p : Plan) (k : Control) (m : Mem) (s : Step) : Dues (p.notice k m s).control := by
+  refine ⟨fun a ha => ?_, fun hr => ?_⟩
+  · show a ∈ p.control.afters
+    rcases List.mem_append.mp ha with ha | ha
+    · simpa using (List.mem_filter.mp ha).2
+    · split at ha <;> split at ha <;> first | exact (List.mem_filter.mp ha).1 | cases ha
+  · have : p.control.running = none := hr
+    simp [Plan.notice, this]
+
+theorem step_dues {e : Engine} (h : Dues e.control) (s : Step) : Dues (e.step s).1.control := by
+  cases s with
+  | move i j =>
+    simp only [Engine.step]
+    split
+    · refine ⟨h.1, fun hr => h.2 ?_⟩
+      cases hk : e.control.running <;> simp [Control.move, hk] at hr ⊢
+    · exact h
+  | cut n => simp only [Engine.step]; split <;> exact h
+  | _ => exact notice_dues _ _ _ _
+
+theorem Reached.dues (h : Reached e) : Dues e.control := by
+  obtain ⟨m, steps, rfl⟩ := h
+  have hd : Dues (Engine.begin m).control := by simp [Dues, Engine.begin]
+  generalize Engine.begin m = e at *
+  induction steps generalizing e with
+  | nil => exact hd
+  | cons s rest ih => exact ih _ (step_dues hd s)
+
+theorem nobody_waits {e : Engine} (hd : Dues e.control) (h : ∀ t ∈ e.control.tasks, t.wait ≠ .call c) (a : Option Int) :
     (e.step (.answer c a)).1 = e := by
   have hf : e.control.tasks.find? (·.wait = .call c) = none := by
     rw [List.find?_eq_none]
     intro t ht
     simpa using h t ht
-  simp only [Engine.step, plan]
-  split
-  · simp
-  · simp only [Control.outside, hf, List.foldl_nil]
+  have acts : e.control.acts (.answer c a) = none := by
+    unfold Control.acts
+    split
+    · simp
+    · split
+      · rfl
+      · exact hf
+  have still : ∃ outs, act e.control e.mem (.answer c a) = { control := e.control, outs } := by
+    unfold act
+    split
+    · exact ⟨_, rfl⟩
+    · split
+      · exact ⟨_, rfl⟩
+      · exact ⟨[.dropped c], by simp only [Control.outside, hf]⟩
+  obtain ⟨outs, still⟩ := still
+  have due : e.control.due.filter e.control.afters.contains = e.control.due :=
+    List.filter_eq_self.mpr fun a ha => by simpa using hd.1 a ha
+  obtain ⟨k, m⟩ := e
+  simp only [Engine.step, plan, still, Plan.notice, acts, List.foldl_nil, Nat.sub_self, List.range_zero, List.map_nil,
+    List.append_nil, ite_self]
+  simp only at due hd
+  cases hr : k.running with
+  | none => have := hd.2 hr; cases k; simp_all
+  | some t => cases k; simp_all
 
 /-- **Once nobody waits for a call, its answer changes nothing, now or ever after.** That is so after the first answer,
 after a scope closed, and for a run that was stopped. -/
 theorem late_answer (h : Reached e) (used : c < e.control.next) (nobody : ∀ t ∈ e.control.tasks, t.wait ≠ .call c)
     (steps : List Step) (a : Option Int) : ((e.run steps).step (.answer c a)).1 = e.run steps := by
-  apply nobody_waits
+  apply nobody_waits (h.run steps).dues
   intro t ht hw
   rcases (h.after steps).calls t ht c hw with ⟨x, hx, hxw, _⟩ | hc
   · exact nobody x hx hxw
@@ -57,7 +138,7 @@ theorem one_waits (h : Good k) (ha : a ∈ k.tasks) (hb : b ∈ k.tasks) (hwa : 
 theorem closed_answer (h : Reached e) (ht : t ∈ e.control.tasks) (hw : t.wait = .call c) (hn : n ∈ t.scopes)
     (steps : List Step) (closed : (e.run steps).control.isLive n = false) (a : Option Int) :
     ((e.run steps).step (.answer c a)).1 = e.run steps := by
-  apply nobody_waits
+  apply nobody_waits (h.run steps).dues
   intro t' ht' hw'
   rcases (h.after steps).calls t' ht' c hw' with ⟨x, hx, hxw, hs⟩ | hc
   · have := one_waits h.good.1 ht hx hw hxw
@@ -99,10 +180,11 @@ theorem resume_tasks (k : Control) (t : Task) (a : Answer) :
   | bug => exact over _ _ _
 
 /-- After an answer that came through, nobody waits for that call. So with `late_answer`, a second one changes nothing. -/
-theorem answered (h : Reached e) (idle : e.control.running = none) (a : Option Int) :
+theorem answered (h : Reached e) (idle : e.control.running = none) (first : e.control.nextAfter = none) (a : Option Int) :
     ∀ t ∈ (e.step (.answer c a)).1.control.tasks, t.wait ≠ .call c := by
   intro t' ht' hw'
-  simp only [Engine.step, plan, idle, Control.outside] at ht'
+  have ht' : t' ∈ (act e.control e.mem (.answer c a)).control.tasks := ht'
+  simp only [act, idle, first, Control.outside] at ht'
   split at ht'
   · next t hf =>
     have ht := List.mem_of_find?_eq_some hf
@@ -203,23 +285,26 @@ theorem parts_are_over (h : Reached e) (hr : e.control.running = some t) : ∀ x
 
 /-- An operation of this task, one of `all`: it changes only what the task may change. What parts changed is passed on inside
 an event. -/
-def Op.isOf (all : List Task) (t : Task) : Op → Prop
+def Op.isOf (next : Nat) (all : List Task) (t : Task) : Op → Prop
   | .write task _ c _ => task = t.id ∧ ∀ scope name, c = .slot scope name → scope ∈ t.scopes
-  | .back task _ => task = t.id
+  | .back task _ => ∃ x ∈ all, x.id = task ∧ x.scopes = t.scopes
+  -- Only a new scope gets first values.
+  | .first scope _ _ => next ≤ scope
   | .give task to _ => to ≠ t.id ∧ ∃ x ∈ all, ∃ y ∈ all, x.id = task ∧ y.id = to ∧ y.scopes = x.scopes
   | .keep _ => False
   | _ => True
 
-theorem Op.isOf.mono {op : Op} (h : op.isOf a t) (hs : ∀ x ∈ a, x ∈ b) : op.isOf b t := by
+theorem Op.isOf.mono {op : Op} (h : op.isOf n a t) (hs : ∀ x ∈ a, x ∈ b) : op.isOf n b t := by
   cases op with
+  | back => obtain ⟨x, hx, h⟩ := h; exact ⟨x, hs x hx, h⟩
   | give =>
     obtain ⟨hn, x, hx, y, hy, h⟩ := h
     exact ⟨hn, x, hs x hx, y, hs y hy, h⟩
   | _ => exact h
 
-/-- The notes of a task are about its own scopes. -/
-def NotesOf (t : Task) (m : Mem) : Prop :=
-  ∀ n ∈ m.notes, n.task = t.id → ∀ scope name, n.cell = .slot scope name → scope ∈ t.scopes
+/-- The notes of each task are about its own scopes. -/
+def NotesOf (all : List Task) (m : Mem) : Prop :=
+  ∀ n ∈ m.notes, ∀ x ∈ all, x.id = n.task → ∀ scope name, n.cell = .slot scope name → scope ∈ x.scopes
 
 theorem relink_mem {taken : Note → Bool} {notes : List Note} (h : n ∈ relink taken notes) :
     ∃ x ∈ notes, x.task = n.task ∧ x.cell = n.cell := by
@@ -265,6 +350,9 @@ theorem act_notes {P : Nat → Cell → Prop} {m : Mem} {op : Op} (h : ∀ n ∈
     · next he => exact ho _ (he ▸ h x hx)
     · exact h x hx
   | keep q => exact h n (List.mem_filter.mp hn).1
+  | first scope name v =>
+    simp only [Mem.act] at hn
+    split at hn <;> exact h n hn
 
 theorem acts_notes {P : Nat → Cell → Prop} {m : Mem} {ops : List Op} (h : ∀ n ∈ m.notes, P n.task n.cell)
     (ho : ∀ op ∈ ops, op.keeps P) : ∀ n ∈ (ops.foldl Mem.act m).notes, P n.task n.cell := by
@@ -273,8 +361,9 @@ theorem acts_notes {P : Nat → Cell → Prop} {m : Mem} {ops : List Op} (h : �
   | cons op ops ih => exact ih (act_notes h (ho op (by simp))) fun op hop => ho op (by simp [hop])
 
 /-- What a task does leaves the state of other scopes alone. -/
-theorem act_other {m : Mem} {op : Op} (hn : NotesOf t m) (ho : op.isOf all t) (other : scope ∉ t.scopes) :
-    look (.slot scope name) (m.act op).cells = look (.slot scope name) m.cells ∧ NotesOf t (m.act op) := by
+theorem act_other {m : Mem} {op : Op} (one : ∀ x ∈ all, ∀ y ∈ all, x.id = Task.id y → x = y) (self : ∀ x ∈ all, x.id = Task.id t → x = t)
+    (hn : NotesOf all m) (ho : op.isOf next all t) (old : scope < next) (other : scope ∉ t.scopes) :
+    look (.slot scope name) (m.act op).cells = look (.slot scope name) m.cells ∧ NotesOf all (m.act op) := by
   constructor
   · cases op with
     | write task part c v =>
@@ -287,33 +376,65 @@ theorem act_other {m : Mem} {op : Op} (hn : NotesOf t m) (ho : op.isOf all t) (o
       simp only [Mem.act, look_back]
       refine under_not fun n hm ht hc => ?_
       simp only [Bool.and_eq_true, decide_eq_true_eq] at ht
-      exact other (hn n hm (ht.1.trans ho) scope name hc)
+      obtain ⟨x, hx, hxt, hs⟩ := ho
+      exact other (hs ▸ hn n hm x hx (hxt.trans ht.1.symm) scope name hc)
     | settle task => rfl
     | give task to part => rfl
     | keep q => exact ho.elim
-  · refine act_notes (P := fun task c => task = t.id → ∀ s x, c = .slot s x → s ∈ t.scopes) hn ?_
+    | first s x v =>
+      simp only [Mem.act]
+      split
+      · rfl
+      · rw [look_put, ite_eq_right]
+        intro hc
+        cases hc
+        exact absurd ho (Nat.not_le_of_lt old)
+  · refine act_notes (P := fun task c => ∀ x ∈ all, x.id = task → ∀ s n, c = .slot s n → s ∈ x.scopes) hn ?_
     cases op with
-    | write task part c v => exact fun _ => ho.2
-    | give task to part => exact fun _ _ he => absurd he ho.1
+    | write task part c v => exact fun x hx he => self x hx (he.trans ho.1) ▸ ho.2
+    | give task to part =>
+      obtain ⟨_, x, hx, y, hy, hxt, hyt, hs⟩ := ho
+      intro c hc z hz he
+      rw [one z hz y hy (he.trans hyt.symm), hs]
+      exact hc x hx hxt
     | _ => trivial
 
-theorem acts_other {m : Mem} {ops : List Op} (hn : NotesOf t m) (ho : ∀ op ∈ ops, op.isOf all t) (other : scope ∉ t.scopes) :
+theorem acts_other {m : Mem} {ops : List Op} (one : ∀ x ∈ all, ∀ y ∈ all, x.id = Task.id y → x = y)
+    (self : ∀ x ∈ all, x.id = Task.id t → x = t) (hn : NotesOf all m) (ho : ∀ op ∈ ops, op.isOf next all t) (old : scope < next)
+    (other : scope ∉ t.scopes) :
     look (.slot scope name) (ops.foldl Mem.act m).cells = look (.slot scope name) m.cells := by
   induction ops generalizing m with
   | nil => rfl
   | cons op ops ih =>
-    have := act_other (name := name) hn (ho op (by simp)) other
+    have := act_other (name := name) one self hn (ho op (by simp)) old other
     exact (ih this.2 fun op h => ho op (by simp [h])).trans this.1
 
+/-- All tasks of one event are in the same scopes. -/
+theorem same_scopes {k : Control} {t x : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (h : Nested k.tasks n) (hr : Runs k.tasks n t)
+    (hx : x ∈ k.tasks) (he : x.root = t.root) : x.scopes = t.scopes := by
+  have hall := hr.whole.resolve_right fun hno => hno x hx he
+  have top (y : Task) : y.root = y.id ∧ y.outers = [] ∨ y.root ∈ y.outers := by
+    unfold Task.root
+    cases hl : y.outers.getLast? with
+    | none => exact .inl ⟨rfl, List.getLast?_eq_none_iff.mp hl⟩
+    | some i => exact .inr (List.mem_of_getLast? hl)
+  rcases top x with ⟨hxr, _⟩ | hxr <;> rcases top t with ⟨htr, _⟩ | htr
+  · exact absurd (hxr.symm.trans (he.trans htr)) (hid x hx)
+  · exact (hr.around x hx (hxr ▸ he ▸ htr)).2.2.1
+  · obtain ⟨y, hy, hi⟩ := h.there x hx _ hxr
+    exact absurd (hi.trans (he.trans htr)) (hid y hy)
+  · obtain ⟨y, hy, hi⟩ := h.there x hx _ hxr
+    exact (h.around x hx y hy (hi ▸ hxr)).2.2.1.symm.trans (hr.around y hy (hi ▸ he ▸ htr)).2.2.1
+
 theorem stop_ops (k : Control) (which : Task → Bool) (all : List Task) (t : Task) :
-    ∀ op ∈ (k.stop which).ops, op.isOf all t := by
+    ∀ op ∈ (k.stop which).ops, op.isOf nx all t := by
   intro op h
   obtain ⟨x, _, rfl⟩ := List.mem_map.mp h
   trivial
 
 theorem over_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (h : Nested k.tasks n) (hr : Runs k.tasks n t) (a : Answer)
-    {ops : List Op} (ho : ∀ op ∈ ops, op.isOf (t :: k.tasks) t) (out : Out) :
-    ∀ op ∈ (k.over t a ops out).ops, op.isOf (t :: k.tasks) t := by
+    {ops : List Op} (ho : ∀ op ∈ ops, op.isOf nx (t :: k.tasks) t) (out : Out) :
+    ∀ op ∈ (k.over t a ops out).ops, op.isOf nx (t :: k.tasks) t := by
   unfold Control.over
   split
   · next o hout =>
@@ -336,44 +457,69 @@ theorem over_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
     · exact ho op hop
     · rw [List.mem_singleton.mp hop]; trivial
 
-theorem stopped_ops (k : Control) (t : Task) (all : List Task) (t' : Task) : ∀ op ∈ (endStopped k t).ops, op.isOf all t' := by
+theorem stopped_ops (k : Control) (t : Task) (all : List Task) (t' : Task) : ∀ op ∈ (endStopped k t).ops, op.isOf nx all t' := by
   intro op h
   rcases List.mem_cons.mp h with rfl | h
   · trivial
   · exact stop_ops _ _ _ _ op h
 
 theorem pause_ops (k : Control) (t : Task) (outs : List Out) (all : List Task) (t' : Task) :
-    ∀ op ∈ (pause k t outs).ops, op.isOf all t' := by
+    ∀ op ∈ (pause k t outs).ops, op.isOf nx all t' := by
   unfold pause
   split
   · simp
   · exact stopped_ops _ _ _ _
 
+theorem back_ops (t : Task) (part : Nat) (l : List Task) : ∀ op ∈ [Op.back t.id part], op.isOf nx (t :: l) t := by
+  intro op hop
+  rw [List.mem_singleton.mp hop]
+  exact ⟨t, List.mem_cons_self, rfl, rfl⟩
+
+theorem first_ops (m : Module) (which : Nat → Nat → Bool) (scope kind : Nat) :
+    ∀ op ∈ m.first which scope kind, ∃ name n, op = .first scope name n := by
+  intro op hop
+  obtain ⟨x, _, rfl⟩ := List.mem_map.mp hop
+  exact ⟨_, _, rfl⟩
+
+theorem backs_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (h : Nested k.tasks n) (hr : Runs k.tasks n t) :
+    ∀ op ∈ k.backs t, op.isOf nx (t :: k.tasks) t := by
+  intro op hop
+  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hop
+  rcases List.mem_cons.mp hx with rfl | hx
+  · exact ⟨x, List.mem_cons_self, rfl, rfl⟩
+  · have hx := List.mem_filter.mp hx
+    exact ⟨x, List.mem_cons_of_mem _ hx.1, rfl, same_scopes hid h hr hx.1 (by simpa using hx.2)⟩
+
 theorem resume_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (h : Nested k.tasks n) (hr : Runs k.tasks n t) (a : Answer) :
-    ∀ op ∈ (resume k t a).ops, op.isOf (t :: k.tasks) t := by
+    ∀ op ∈ (resume k t a).ops, op.isOf nx (t :: k.tasks) t := by
   cases a with
   | ok => simp [resume]
   | failed =>
     simp only [resume]
     split
-    · exact over_ops hid h hr _ (by simp [Op.isOf]) _
+    · exact over_ops hid h hr _ (backs_ops hid h hr) _
     · simp
-  | undone => exact over_ops hid h hr _ (by simp [Op.isOf]) _
-  | bug => exact over_ops hid h hr _ (by simp [Op.isOf]) _
+  | undone => exact over_ops hid h hr _ (backs_ops hid h hr) _
+  | bug => exact over_ops hid h hr _ (back_ops _ _ _) _
 
 theorem open_ops (k : Control) (chain : List Nat) (kind key : Nat) (all : List Task) (t : Task) :
-    ∀ op ∈ (k.openScope chain kind key).ops, op.isOf all t := by
+    ∀ op ∈ (k.openScope chain kind key).ops, op.isOf k.next all t := by
   unfold Control.openScope
   split
   · simp
   · split
     · simp
-    · exact stop_ops _ _ _ t
+    · intro op hop
+      rcases List.mem_append.mp hop with hop | hop
+      · exact stop_ops _ _ _ t op hop
+      · obtain ⟨c, _, hop⟩ := List.mem_flatMap.mp hop
+        obtain ⟨name, n, rfl⟩ := first_ops _ _ _ _ op hop
+        exact Nat.le_refl _
 
 theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (h : Nested k.tasks n) (hr : Runs k.tasks n t) (m : Mem) (i : Ins) :
-    ∀ op ∈ (exec k m t i).ops, op.isOf (t :: k.tasks) t := by
-  have over (a : Answer) {ops : List Op} (ho : ∀ op ∈ ops, op.isOf (t :: k.tasks) t) (out : Out) := over_ops hid h hr a ho out
-  have bug : ∀ op ∈ (endBug k t).ops, op.isOf (t :: k.tasks) t := over _ (by simp [Op.isOf]) _
+    ∀ op ∈ (exec k m t i).ops, op.isOf k.next (t :: k.tasks) t := by
+  have over (a : Answer) {ops : List Op} (ho : ∀ op ∈ ops, op.isOf k.next (t :: k.tasks) t) (out : Out) := over_ops hid h hr a ho out
+  have bug : ∀ op ∈ (endBug k t).ops, op.isOf k.next (t :: k.tasks) t := over _ (back_ops _ _ _) _
   cases i with
   | num => simp [exec]
   | add => simp only [exec]; split <;> first | exact bug | simp
@@ -409,8 +555,20 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
     · split
       · exact stopped_ops _ _ _ t
       · exact pause_ops _ _ _ _ t
-  | enter => exact open_ops _ _ _ _ _ t
+  | enter up kind key =>
+    simp only [exec]
+    split
+    · exact stopped_ops _ _ _ t
+    · split
+      · exact over_ops (k := { k with next := k.next + 1 }) hid h hr _ (back_ops _ _ _) _
+      · exact open_ops _ _ _ _ _ t
   | exit => exact stop_ops _ _ _ t
+  | undo => exact backs_ops hid h hr
+  | quit =>
+    simp only [exec]
+    split
+    · exact over _ (backs_ops hid h hr) _
+    · exact stopped_ops _ _ _ t
   | done a =>
     refine over _ ?_ _
     split
@@ -422,10 +580,10 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
   | bug => exact bug
 
 /-- What a plan does is done by the task, and then state that no version knows any more may go. -/
-def Plan.isOf (p : Plan) (all : List Task) (t : Task) : Prop :=
-  ∃ ops, (∀ op ∈ ops, op.isOf all t) ∧ (p.ops = ops ∨ p.ops = ops ++ [.keep p.control.declared])
+def Plan.isOf (p : Plan) (next : Nat) (all : List Task) (t : Task) : Prop :=
+  ∃ ops, (∀ op ∈ ops, op.isOf next all t) ∧ (p.ops = ops ∨ p.ops = ops ++ [.keep p.control.declared])
 
-theorem tidy_isOf {p : Plan} (h : ∀ op ∈ p.ops, op.isOf all t) : p.tidy.isOf all t := by
+theorem tidy_isOf {p : Plan} (h : ∀ op ∈ p.ops, op.isOf nx all t) : p.tidy.isOf nx all t := by
   unfold Plan.tidy
   split
   · exact ⟨_, h, .inl rfl⟩
@@ -440,24 +598,24 @@ theorem start_ops (k : Control) (scope fn : Nat) (job : Job) (input : Val) : (k.
 /-- A task that isn't there. It stands for steps in which none goes on. -/
 def nobody (id : Nat) : Task := { id, job := .event, scopes := [], ver := 0, fn := 0, regs := [] }
 
-theorem plan_isOf (hg : Good k) (hn : Nest k) (m : Mem) (s : Step) (hs : ∀ new now, s ≠ .load new now) (id : Nat) :
-    (plan k m s).isOf k.all ((k.acts s).getD (nobody id)) := by
-  have none {t : Task} {outs : List Out} : Plan.isOf { control := k, outs } k.all t := ⟨[], by simp, .inl rfl⟩
+theorem act_isOf (hg : Good k) (hn : Nest k) (m : Mem) (s : Step) (hs : ∀ new now, s ≠ .load new now) (id : Nat) :
+    (act k m s).isOf k.next k.all ((k.acts s).getD (nobody id)) := by
+  have none {t : Task} {outs : List Out} : Plan.isOf { control := k, outs } k.next k.all t := ⟨[], by simp, .inl rfl⟩
   have goes {t : Task} (ht : t ∈ k.tasks) (hr : k.running = .none) (hw : t.wait ≠ .parts) (a : Answer) :
-      (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy.isOf k.all t := by
+      (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy.isOf k.next k.all t := by
     have h1 := taken_good hg hr ht
     have h2 := taken_nest hn.waits ht hw
     refine tidy_isOf fun op hop => (resume_ops (ids h1.1.tasks) h2.1 h2.2 a op hop).mono fun x hx => ?_
     rcases List.mem_cons.mp hx with rfl | hx
     · exact List.mem_append.mpr (.inr ht)
     · exact List.mem_append.mpr (.inr (List.mem_filter.mp hx).1)
-  unfold plan
+  unfold act
   split
   · next t hr =>
     split
     · next h =>
       subst h
-      simp only [Control.acts, hr, Option.getD_some]
+      simp only [Control.acts, hr, ite_true, Option.getD_some]
       split
       · have hk : ({ k with running := .none } : Control).with t = k := by cases k; cases hr; rfl
         refine tidy_isOf fun op hop => (exec_ops (k := { k with running := .none }) (ids (show Good _ from hk ▸ hg).tasks) hn.waits (hn.runs t hr) m _ op hop).mono fun x hx => ?_
@@ -465,50 +623,63 @@ theorem plan_isOf (hg : Good k) (hn : Nest k) (m : Mem) (s : Step) (hs : ∀ new
       · exact none
     · exact none
   · next hr =>
-    cases s with
-    | event => exact ⟨[], by simp, .inl (start_ops ..)⟩
-    | wake id =>
-      simp only [Control.outside, Control.acts]
-      split
-      · next hf =>
+    split
+    · split
+      · exact ⟨[], by simp, .inl (start_ops ..)⟩
+      · exact none
+    · next hd =>
+      cases s with
+      | event => exact ⟨[], by simp, .inl (start_ops ..)⟩
+      | wake id =>
+        simp only [Control.outside, Control.acts, hr, hd]
         split
-        · next hw =>
-          simp only [hf, Option.getD_some]
+        · next t hf =>
+          split
+          · next hw =>
+            simp only [hf, Option.isSome_none, Bool.false_eq_true, ite_false, Option.filter_some, Task.ready, hw, ite_true, Option.getD_some]
+            exact goes (List.mem_of_find?_eq_some hf) hr (by simp [hw]) _
+          · exact none
+        · exact none
+      | answer call a =>
+        simp only [Control.outside, Control.acts, hr, hd]
+        split
+        · next hf =>
+          have hw := List.find?_some hf
+          simp only [decide_eq_true_eq] at hw
+          simp only [hf, Option.isSome_none, Bool.false_eq_true, ite_false, Option.getD_some]
           exact goes (List.mem_of_find?_eq_some hf) hr (by simp [hw]) _
         · exact none
-      · exact none
-    | answer call a =>
-      simp only [Control.outside, Control.acts]
-      split
-      · next hf =>
-        have hw := List.find?_some hf
-        simp only [decide_eq_true_eq] at hw
-        simp only [hf, Option.getD_some]
-        exact goes (List.mem_of_find?_eq_some hf) hr (by simp [hw]) _
-      · exact none
-    | refresh scope name =>
-      simp only [Control.outside]
-      split
-      · split
-        · exact none
-        · refine tidy_isOf ?_
-          simp only [Plan.andThen, start_ops, List.append_nil]
-          exact stop_ops _ _ _ _
-      · exact ⟨[], by simp, .inl (start_ops ..)⟩
-    | leave scope name => exact tidy_isOf ((leave_ops k scope name).1 ▸ stop_ops _ _ _ _)
-    | entry scope kind key shown => exact ⟨[], by simp, .inl (entry_tasks k scope kind key shown).2.2.2.2⟩
-    | forget => exact tidy_isOf (stop_ops _ _ _ _)
-    | load new now => exact absurd rfl (hs new now)
-    | go => exact none
-    | move => exact none
-    | cut => exact none
+      | refresh scope name =>
+        simp only [Control.outside]
+        split
+        · split
+          · exact none
+          · refine tidy_isOf ?_
+            simp only [Plan.andThen, start_ops, List.append_nil]
+            exact stop_ops _ _ _ _
+        · exact ⟨[], by simp, .inl (start_ops ..)⟩
+      | leave scope name => exact tidy_isOf ((leave_ops k scope name).1 ▸ stop_ops _ _ _ _)
+      | entry scope kind key shown => exact ⟨[], by simp, .inl (entry_tasks k scope kind key shown).2.2.2.2⟩
+      | forget => exact tidy_isOf (stop_ops _ _ _ _)
+      | load new now => exact absurd rfl (hs new now)
+      | go => exact none
+      | move => exact none
+      | cut => exact none
+
+theorem plan_isOf (hg : Good k) (hn : Nest k) (m : Mem) (s : Step) (hs : ∀ new now, s ≠ .load new now) (id : Nat) :
+    (plan k m s).isOf k.next k.all ((k.acts s).getD (nobody id)) := act_isOf hg hn m s hs id
 
 theorem acts_mem {k : Control} (h : k.acts s = some t) : t ∈ k.all := by
-  cases s with
-  | go => exact List.mem_append.mpr (.inl (by simp only [Control.acts] at h; simp [h]))
-  | wake id => exact List.mem_append.mpr (.inr (List.mem_of_find?_eq_some h))
-  | answer call a => exact List.mem_append.mpr (.inr (List.mem_of_find?_eq_some h))
-  | _ => cases h
+  unfold Control.acts at h
+  split at h
+  · next hr => split at h <;> simp_all [Control.all]
+  · split at h
+    · cases h
+    · refine List.mem_append.mpr (.inr ?_)
+      split at h
+      · exact List.mem_of_find?_eq_some (Option.filter_eq_some_iff.mp h).1
+      · exact List.mem_of_find?_eq_some h
+      · cases h
 
 /-- The notes of every task are about its own scopes. -/
 def NotesGood (e : Engine) : Prop := ∀ n ∈ e.mem.notes, n.task < e.control.next ∧
@@ -533,7 +704,11 @@ theorem load_keeps (k : Control) (new : Module) (now : Bool) (P : Nat → Cell �
     rcases List.mem_append.mp hop with hop | hop
     · obtain ⟨x, _, rfl⟩ := List.mem_map.mp hop
       trivial
-    · rw [List.mem_singleton.mp hop]; trivial
+    · rcases List.mem_cons.mp hop with rfl | hop
+      · trivial
+      · obtain ⟨c, _, hop⟩ := List.mem_flatMap.mp hop
+        obtain ⟨name, n, rfl⟩ := first_ops _ _ _ _ op hop
+        trivial
 
 theorem step_notes {e : Engine} (hg : Good e.control) (ht : Tidy e.control) (hnest : Nest e.control) (h : NotesGood e) (s : Step) :
     NotesGood (e.step s).1 := by
@@ -556,7 +731,7 @@ theorem step_notes {e : Engine} (hg : Good e.control) (ht : Tidy e.control) (hne
     have keeps : ∀ op ∈ (plan e.control e.mem s).ops, op.keeps P := by
       by_cases hs : ∀ new now, s ≠ .load new now
       · intro op hop
-        have is (id : Nat) : op.isOf e.control.all ((e.control.acts s).getD (nobody id)) ∨ op.keeps P := by
+        have is (id : Nat) : op.isOf e.control.next e.control.all ((e.control.acts s).getD (nobody id)) ∨ op.keeps P := by
           obtain ⟨ops, ho, hp⟩ := plan_isOf hg hnest e.mem s hs id
           rcases hp with hp | hp
           · exact .inl (ho op (hp ▸ hop))
@@ -591,10 +766,13 @@ theorem step_notes {e : Engine} (hg : Good e.control) (ht : Tidy e.control) (hne
         | _ => trivial
       · simp only [Classical.not_forall, Classical.not_not] at hs
         obtain ⟨new, now, rfl⟩ := hs
-        unfold plan
+        show ∀ op ∈ (act e.control e.mem (.load new now)).ops, op.keeps P
+        unfold act
         split
         · simp
-        · exact load_keeps _ _ _ _
+        · split
+          · simp
+          · exact load_keeps _ _ _ _
     intro n hn
     rw [hstep] at hn
     have := acts_notes (P := P) h keeps n hn
@@ -616,11 +794,25 @@ theorem step_notes {e : Engine} (hg : Good e.control) (ht : Tidy e.control) (hne
     exact old (fun _ _ => Iff.rfl) (h n hn).1 (h n hn).2
   | _ => exact planned rfl
 
+/-- First values leave no notes. -/
+theorem first_notes {ops : List Op} (h : ∀ op ∈ ops, ∃ scope name n, op = .first scope name n) (m : Mem) :
+    (ops.foldl Mem.act m).notes = m.notes := by
+  induction ops generalizing m with
+  | nil => rfl
+  | cons op ops ih =>
+    obtain ⟨scope, name, n, rfl⟩ := h op (by simp)
+    rw [List.foldl_cons, ih fun op hop => h op (by simp [hop])]
+    simp only [Mem.act]
+    split <;> rfl
+
+theorem begin_notes (m : Module) : (Engine.begin m).mem.notes = [] :=
+  first_notes (fun op hop => ⟨1, first_ops _ _ _ _ op hop⟩) {}
+
 theorem Reached.notes (h : Reached e) : NotesGood e := by
   obtain ⟨m, steps, rfl⟩ := h
   have h := begin_good m
   have hnest := begin_nest m
-  have hn : NotesGood (Engine.begin m) := by simp [NotesGood, Engine.begin]
+  have hn : NotesGood (Engine.begin m) := by simp [NotesGood, begin_notes]
   generalize Engine.begin m = e at *
   induction steps generalizing e with
   | nil => exact hn
@@ -631,7 +823,7 @@ theorem Reached.notes (h : Reached e) : NotesGood e := by
 /-- **A step changes state only in the scopes of the task that goes on in it.** Elsewhere a value stays, or its scope or
 the last version that knew it is gone. A new version may also start state again, which `load` says itself. -/
 theorem changes_own (h : Reached e) (s : Step) (load : ∀ new now, s ≠ .load new now) (moves : ∀ i j, s ≠ .move i j)
-    (other : ∀ t, e.control.acts s = some t → scope ∉ t.scopes) :
+    (old : scope < e.control.next) (other : ∀ t, e.control.acts s = some t → scope ∉ t.scopes) :
     look (.slot scope name) (e.step s).1.mem.cells = look (.slot scope name) e.mem.cells ∨
       (e.step s).1.control.declared scope name = false ∧ look (.slot scope name) (e.step s).1.mem.cells = .num 0 := by
   have planned (hm : (e.step s).1.mem = (plan e.control e.mem s).ops.foldl Mem.act e.mem)
@@ -640,20 +832,24 @@ theorem changes_own (h : Reached e) (s : Step) (load : ∀ new now, s ≠ .load 
       (e.step s).1.control.declared scope name = false ∧ look (.slot scope name) (e.step s).1.mem.cells = .num 0 := by
     rw [hm, hc]
     obtain ⟨ops, ho, hp⟩ := plan_isOf h.good.1 h.nest e.mem s load e.control.next
-    have notes : NotesOf ((e.control.acts s).getD (nobody e.control.next)) e.mem := by
-      intro n hn ht
+    have notes : NotesOf e.control.all e.mem := fun n hn => (h.notes n hn).2
+    have one : ∀ x ∈ e.control.all, ∀ y ∈ e.control.all, x.id = y.id → x = y := fun x hx y hy he =>
+      Classical.byContradiction fun hne => (apart_of_mem h.good.1.tasks.apart hx hy hne).1 he
+    have self : ∀ x ∈ e.control.all, x.id = ((e.control.acts s).getD (nobody e.control.next)).id →
+        x = (e.control.acts s).getD (nobody e.control.next) := by
+      intro x hx he
       cases ha : e.control.acts s with
       | none =>
-        simp only [ha, Option.getD_none, nobody] at ht
-        exact absurd (h.notes n hn).1 (by omega)
+        simp only [ha, Option.getD_none, nobody] at he
+        exact absurd (h.good.1.tasks.known x hx).1 (by omega)
       | some t =>
-        simp only [ha, Option.getD_some] at ht ⊢
-        exact (h.notes n hn).2 t (acts_mem ha) ht.symm
+        simp only [ha, Option.getD_some] at he ⊢
+        exact one x hx t (acts_mem ha) he
     have free : scope ∉ ((e.control.acts s).getD (nobody e.control.next)).scopes := by
       cases ha : e.control.acts s with
       | none => simp [nobody]
       | some t => exact other t ha
-    have same := acts_other (name := name) notes ho free
+    have same := acts_other (name := name) one self notes ho old free
     rcases hp with hp | hp
     · exact .inl (hp ▸ same)
     · rw [hp, List.foldl_append]
