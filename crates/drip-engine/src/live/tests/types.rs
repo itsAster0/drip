@@ -5,7 +5,8 @@ use super::{func, ins};
 use crate::saved::tests::pretend::Rng;
 use drip_code::border::{Interpreter, Row, Value};
 use drip_code::{
-    Case, Checked, Field, Func, Is, Module, Op, Part, Record, ScopeState, Shape, Start, Type, check,
+    Case, Checked, Effect, Field, Func, Is, Module, Op, Part, Record, ScopeState, Shape, Start,
+    Type, check,
 };
 use std::collections::HashMap;
 
@@ -111,7 +112,9 @@ impl Program {
             enums.push(OneEnum { name, cases, held });
         }
         let mut new = Program {
-            records: ["Item", "Page", "Note"].map(|name| (name, Vec::new())).into(),
+            records: ["Item", "Page", "Note"]
+                .map(|name| (name, Vec::new()))
+                .into(),
             enums,
             root: any_type(rng, 3, 0),
             first: Tree {
@@ -149,13 +152,27 @@ impl Program {
         fields.insert(at, OneField { name, ty, default });
     }
 
+    /// The type of its state as the language has it.
+    pub fn means(&self) -> String {
+        let records = self.records.iter().map(|(name, fields)| {
+            let fields = fields.iter().map(|field| (field.name, &field.ty));
+            (name, fields.collect::<Vec<_>>())
+        });
+        let enums = self.enums.iter().map(|one| (one.name, &one.cases));
+        let (records, enums): (Vec<_>, Vec<_>) = (records.collect(), enums.collect());
+        format!("{:?} {records:?} {enums:?}", self.root)
+    }
+
     /// The next release. Most changes are allowed.
     pub fn changed(&self, rng: &mut Rng) -> Self {
         let mut new = self.clone();
         for _ in 0..1 + rng.below(3) {
             let record = rng.below(3);
             let fields = &mut new.records[record].1;
-            let (a, b) = (rng.below(fields.len().max(1)), rng.below(fields.len().max(1)));
+            let (a, b) = (
+                rng.below(fields.len().max(1)),
+                rng.below(fields.len().max(1)),
+            );
             let one = &mut new.enums[rng.below(3)];
             match rng.below(40) {
                 0..12 => new.add_field(record, rng),
@@ -168,7 +185,9 @@ impl Program {
                 }
                 35 => new.records[record].0 = "Other",
                 36 => one.cases[1].0 = "other",
-                37 => one.cases.push(("last", Vec::new())),
+                37 if one.cases.last().is_some_and(|case| case.0 != "last") => {
+                    one.cases.push(("last", Vec::new()));
+                }
                 38 => one.cases[1].1.push(Ty::Int),
                 39 => one.name = "Other",
                 _ => {}
@@ -244,7 +263,10 @@ impl Program {
             }
             Ty::Maybe(of) => {
                 let there = count > 0;
-                Val::Maybe(there.then(|| Box::new(self.value(of, rng, deep + 1, nodes, share))))
+                let value = there.then(|| self.value(of, rng, deep + 1, nodes, share));
+                // The language never puts the record that nobody may write there.
+                let value = value.filter(|value| *value != Val::Record(None));
+                Val::Maybe(value.map(Box::new))
             }
             Ty::Record(record) => {
                 let known: Vec<usize> = (0..nodes.len())
@@ -313,9 +335,9 @@ impl Judge<'_> {
         }
         self.seen.push(both);
         match (old, new) {
-            (Ty::List(a), Ty::List(b)) | (Ty::Map(a), Ty::Map(b)) | (Ty::Maybe(a), Ty::Maybe(b)) => {
-                self.fits(a, b)
-            }
+            (Ty::List(a), Ty::List(b))
+            | (Ty::Map(a), Ty::Map(b))
+            | (Ty::Maybe(a), Ty::Maybe(b)) => self.fits(a, b),
             (Ty::Record(a), Ty::Record(b)) => {
                 let (old, new) = (&self.old.records[*a], &self.new.records[*b]);
                 old.0 == new.0
@@ -331,9 +353,7 @@ impl Judge<'_> {
                     && old.cases.len() == new.cases.len()
                     && cases.all(|(a, b)| {
                         let mut values = a.1.iter().zip(&b.1);
-                        a.0 == b.0
-                            && a.1.len() == b.1.len()
-                            && values.all(|(a, b)| self.fits(a, b))
+                        a.0 == b.0 && a.1.len() == b.1.len() && values.all(|(a, b)| self.fits(a, b))
                     })
             }
             _ => old == new,
@@ -347,7 +367,11 @@ impl Judge<'_> {
             }
             (Val::Map(items), Ty::Map(a), Ty::Map(b)) => {
                 let items = items.iter();
-                Val::Map(items.map(|(k, item)| (*k, self.value(item, a, b))).collect())
+                Val::Map(
+                    items
+                        .map(|(k, item)| (*k, self.value(item, a, b)))
+                        .collect(),
+                )
             }
             (Val::Maybe(Some(value)), Ty::Maybe(a), Ty::Maybe(b)) => {
                 Val::Maybe(Some(Box::new(self.value(value, a, b))))
@@ -414,8 +438,37 @@ fn moved(value: &Val, by: usize) -> Val {
 pub fn show(program: &Program, tree: &Tree) -> String {
     let mut out = String::new();
     let mut seen = Vec::new();
-    show_value(program, tree, &tree.root, &program.root, &mut seen, &mut out);
+    show_value(
+        program,
+        tree,
+        &tree.root,
+        &program.root,
+        &mut seen,
+        &mut out,
+    );
     out
+}
+
+/// How many records something leads to.
+pub fn records(tree: &Tree) -> usize {
+    fn find(tree: &Tree, value: &Val, seen: &mut Vec<usize>) {
+        match value {
+            Val::List(items) | Val::Case(_, items) => {
+                items.iter().for_each(|item| find(tree, item, seen));
+            }
+            Val::Map(items) => items.iter().for_each(|(_, item)| find(tree, item, seen)),
+            Val::Maybe(Some(value)) => find(tree, value, seen),
+            Val::Record(Some(node)) if !seen.contains(node) => {
+                seen.push(*node);
+                let fields = tree.nodes[*node].fields.iter();
+                fields.for_each(|value| find(tree, value, seen));
+            }
+            _ => {}
+        }
+    }
+    let mut seen = Vec::new();
+    find(tree, &tree.root, &mut seen);
+    seen.len()
 }
 
 fn show_value(
@@ -451,7 +504,10 @@ fn show_value(
             *out += &format!("#{}", place.unwrap_or(seen.len()));
             if place.is_none() {
                 seen.push(*node);
-                for (field, value) in program.records[*record].1.iter().zip(&tree.nodes[*node].fields)
+                for (field, value) in program.records[*record]
+                    .1
+                    .iter()
+                    .zip(&tree.nodes[*node].fields)
                 {
                     *out += &format!(" {}: ", field.name);
                     show_value(program, tree, value, &field.ty, seen, out);
@@ -480,13 +536,15 @@ const NUM: u16 = 1;
 const BOOL: u16 = 2;
 const TEXT: u16 = 3;
 
+/// The slots of an enum, and for each of its cases where the slots of each value are.
+type Layout = (Vec<u16>, Vec<Vec<Vec<u8>>>);
+
 /// Makes the module of a program. The records of the program are the first ones of the module.
 pub struct Maker<'a> {
     program: &'a Program,
     module: Module,
     shapes: Vec<(Ty, u16)>,
-    /// The slots of each enum, and where the values of each case are.
-    enums: Vec<Option<(Vec<u16>, Vec<Vec<Vec<u8>>>)>>,
+    enums: Vec<Option<Layout>>,
 }
 
 impl<'a> Maker<'a> {
@@ -531,7 +589,9 @@ impl<'a> Maker<'a> {
         if let [one] = slots[..] {
             return one;
         }
-        let known = self.module.records[4..].iter().position(|r| r.fields == slots);
+        let known = self.module.records[4..]
+            .iter()
+            .position(|r| r.fields == slots);
         let record = known.map_or(self.module.records.len(), |at| at + 4);
         if known.is_none() {
             self.module.records.push(Record {
@@ -605,7 +665,7 @@ impl<'a> Maker<'a> {
     }
 
     /// Cases share slots of the same type, so the ones of a value can be apart.
-    fn layout(&mut self, one: usize) -> (Vec<u16>, Vec<Vec<Vec<u8>>>) {
+    fn layout(&mut self, one: usize) -> Layout {
         if let Some(known) = &self.enums[one] {
             return known.clone();
         }
@@ -620,7 +680,8 @@ impl<'a> Maker<'a> {
             for ty in values {
                 let mut own = Vec::new();
                 for slot in self.slots(ty) {
-                    let free = (0..slots.len()).find(|at| slots[*at] == slot && !taken.contains(at));
+                    let free =
+                        (0..slots.len()).find(|at| slots[*at] == slot && !taken.contains(at));
                     let at = free.unwrap_or(slots.len());
                     if free.is_none() {
                         slots.push(slot);
@@ -707,11 +768,10 @@ impl<'a> Maker<'a> {
     }
 }
 
-/// The release, with an event `set` that makes this value, and then puts these fields in those nodes. Nothing when it's too large
-/// for a module.
+/// The release, with an event `set` that makes this value, waits for an answer, and then puts these fields in those nodes. Nothing
+/// when it's too large for a module.
 pub fn make(
     program: &Program,
-    means: &str,
     set: &Tree,
     after: &Tree,
     changes: &[(usize, usize)],
@@ -722,6 +782,12 @@ pub fn make(
     let slots = maker.slots(&program.root);
     let mut writer = Writes::new(&mut maker);
     writer.nodes(set);
+    let row = writer.row(&slots);
+    writer.value(&program.root, &set.root, &span(row, slots.len()));
+    writer.op(Op::SetS, row, 0, 0);
+    let last = writer.regs.len();
+    writer.regs.push(INT);
+    writer.op(Op::Ask, last, 0, 0);
     for &(node, field) in changes {
         let fields = &program.records[set.nodes[node].record].1;
         let before = fields[..field].iter();
@@ -736,9 +802,6 @@ pub fn make(
             writer.op(Op::SetF, node, row + at, place);
         }
     }
-    let row = writer.row(&slots);
-    writer.value(&program.root, &set.root, &span(row, slots.len()));
-    writer.op(Op::SetS, row, 0, 0);
     writer.ends(Op::Ret, 0, 0);
     let (regs, code) = (writer.regs, writer.code);
     let mut module = maker.module;
@@ -747,11 +810,19 @@ pub fn make(
         func: module.funcs.len() as u32,
         after: false,
     }];
-    module.funcs.push(func(0, &[], &regs, &code));
+    module.funcs.push(Func {
+        pauses: true,
+        ..func(0, &[], &regs, &code)
+    });
+    module.effects = vec![Effect {
+        name: "wait".into(),
+        inputs: Vec::new(),
+        results: Vec::new(),
+    }];
     module.states = vec![ScopeState {
         scope: 0,
         name: "it".into(),
-        means: means.into(),
+        means: program.means(),
         saved: Some(root),
         first,
     }];
@@ -999,7 +1070,14 @@ impl<I: Interpreter> Reads<'_, I> {
             (Ty::Maybe(_), Value::Bool(false)) if values.len() > 1 => self.out.push('-'),
             (Ty::Maybe(of), _) => {
                 self.out.push('?');
-                self.value(of, if values.len() > 1 { &values[1..] } else { values });
+                self.value(
+                    of,
+                    if values.len() > 1 {
+                        &values[1..]
+                    } else {
+                        values
+                    },
+                );
             }
             (Ty::Record(record), Value::Row(row)) => {
                 let place = self.seen.iter().position(|known| known == row);

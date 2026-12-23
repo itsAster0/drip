@@ -8,6 +8,8 @@ mod notes;
 mod scopes;
 mod shape;
 mod store;
+#[cfg(test)]
+mod tests;
 
 use crate::saved::{self, Saved};
 use drip_code::Checked;
