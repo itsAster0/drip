@@ -75,7 +75,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 
 ## Rules for running
 
-**Numbers.** Scopes, tasks and versions get theirs from the engine, from 1 and never twice. The app is scope 1. Names, kinds and
+**Numbers.** Scopes, tasks and versions get theirs from the engine, never twice. The app is scope 1, and its first version is 0. Only a
+number that `begin` or `load` got and that didn't stay, because of `false` or "later", is used again. Names, kinds and
 states get theirs from the interpreter, the same in every version.
 
 **A task** has a stack of its own. `run` runs it until something of `Rest` comes up:
@@ -85,7 +86,7 @@ states get theirs from the interpreter, the same in every version.
 | `Ask` | Reads `asked`, does the effect, then `answer` and `run` |
 | `Single` | Joins the run of this start and scope when it has the same version and `same` says yes. With no run there: a new task with `begin_single`. Otherwise it waits until that run ends, and looks again. Then `pass` and `run` |
 | `Together` | `begin_part` for each, in order. Then `join` and `run` |
-| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open |
+| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open. When the scope around it is closed, the task is `Stopped` |
 | `Close` | Closes it and all inside, as below, then `run` |
 | `Undo` | `set` for each note it takes back, by the [rule for undo](live.md#rules), then `run` |
 | `Done` `Stopped` `Bug` | For a bug, `set` for the notes since the last pause. Then what waits for it, then `free` |
@@ -110,7 +111,9 @@ a record made since the last pause. So `Undo` doesn't change the fields of such 
 
 **After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
 in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
-at once in a scope. When it still runs, it runs once more after that. What these change starts none again. A task that waits is only
+at once in a scope. When it still runs, it runs once more after that. What these change starts none again, also in a `single fn`
+or a part that they start, or two of them could go on for ever. Opening or closing a scope is a change. So is taking back what was
+changed before the last pause, because an `after` has already seen it. A task that waits is only
 answered after them.
 
 **A new version** comes between runs. In this order:
@@ -121,7 +124,7 @@ answered after them.
 4. `fill`.
 5. Only then start or answer something.
 
-At the start of the app: `load`, then `open` for scope 1.
+At the start of the app: `load`, then `open` for scope 1. When that gives `false`, the app goes on, and what has no value is zero.
 
 **When something from outside doesn't fit** its types, `begin` and `answer` give `false`. An event is dropped then. An answer ends the
 task as by a bug.
