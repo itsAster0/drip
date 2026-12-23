@@ -13,7 +13,7 @@ mod signs;
 mod statements;
 mod types;
 mod values;
-mod walk;
+pub(crate) mod walk;
 
 use crate::error::{Edit, Error, Note, Span};
 use crate::tree;

@@ -1,7 +1,10 @@
 //! Random changes to the code in the documents, and random source.
 
+use crate::Source;
+use crate::check::walk::{Part, each_expr};
 use crate::format::{WIDTH, write};
 use crate::read::read;
+use crate::typed::*;
 use crate::words::{Kind, split};
 
 struct Random(u64);
@@ -356,4 +359,140 @@ fn deep_source_does_not_use_up_the_stack() {
 #[test]
 fn the_language_has_no_mistakes() {
     assert_eq!(crate::check::check_language(), "");
+}
+
+/// The bodies of a declaration that have an effect on the app. Inputs and ages are values like any other.
+fn bodies(kind: &DeclKind) -> Vec<&Body> {
+    match kind {
+        DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) | DeclKind::Behavior(it) => {
+            let defaults = it.inputs.iter().filter_map(|input| input.default.get());
+            defaults.chain(&it.body).collect()
+        }
+        DeclKind::Let(value) | DeclKind::State { value, .. } | DeclKind::Word(value) => {
+            vec![&value.body]
+        }
+        DeclKind::Source {
+            fetch,
+            fresh_for,
+            keep_for,
+            ..
+        } => [fetch]
+            .into_iter()
+            .chain(fresh_for)
+            .chain(keep_for)
+            .collect(),
+        DeclKind::On(on) => vec![&on.body],
+        DeclKind::Test(body) => vec![body],
+        _ => vec![],
+    }
+}
+
+/// What the comment in `typed.rs` promises to the next step.
+#[test]
+fn a_good_tree_is_whole() {
+    let source = |name, text, plugin| Source { name, text, plugin };
+    let others = [
+        source("http", include_str!("../tests/plugins/http.drip"), true),
+        source("alerts", include_str!("../tests/plugins/alerts.drip"), true),
+        source("push", include_str!("../tests/plugins/push.drip"), true),
+        source("camera", include_str!("../tests/plugins/camera.drip"), true),
+        source(
+            "captcha",
+            include_str!("../tests/plugins/captcha.drip"),
+            true,
+        ),
+        source(
+            "background",
+            include_str!("../tests/plugins/background.drip"),
+            true,
+        ),
+        source("bus", include_str!("../tests/plugins/bus.drip"), false),
+        source("vtop", include_str!("../tests/plugins/vtop.drip"), false),
+        source(
+            "vtop_pages",
+            include_str!("../tests/plugins/vtop_pages.drip"),
+            false,
+        ),
+    ];
+    let rules = include_str!("../tests/rules.txt");
+    let mut programs: Vec<&str> = rules
+        .split("--- good\n")
+        .skip(1)
+        .map(|rule| rule.split("--- bad\n").next().unwrap())
+        .filter(|good| !good.contains(">>> "))
+        .collect();
+    programs.push(include_str!("../../../docs/examples/attendance.drip"));
+    programs.push(include_str!("../../../docs/examples/signin.drip"));
+    let (mut values, mut inputs) = (0, 0);
+    for text in programs {
+        let mut sources = others.to_vec();
+        sources.push(source("app", text, false));
+        let Some(app) = crate::check(&sources).app else {
+            panic!("this has a mistake:\n{text}");
+        };
+        for decl in &app.decls {
+            for body in bodies(&decl.kind) {
+                for local in &body.locals {
+                    assert!(!unknown(&local.ty), "{} in:\n{text}", local.name);
+                }
+                each_expr(Part::Block(&body.block), &mut |value| {
+                    values += 1;
+                    let wrong = matches!(value.kind, ExprKind::Wrong) || unknown(&value.ty);
+                    assert!(
+                        !wrong,
+                        "{:?} {:?} in {}:\n{text}",
+                        value.span, value.ty, decl.name
+                    );
+                    let ExprKind::Call(call) = &value.kind else {
+                        return;
+                    };
+                    let Target::Decl(id) = call.to else { return };
+                    let (DeclKind::Fn(to) | DeclKind::View(to) | DeclKind::Screen(to)) =
+                        &app.decls[id].kind
+                    else {
+                        return;
+                    };
+                    assert_eq!(
+                        call.inputs.len(),
+                        to.inputs.len(),
+                        "{} in:\n{text}",
+                        app.decls[id].name
+                    );
+                    for (given, input) in call.inputs.iter().zip(to.inputs.iter()) {
+                        let Some(given) = given else {
+                            assert!(input.has_default, "{} in:\n{text}", input.name);
+                            continue;
+                        };
+                        // Functions can do less than what is asked for, and `private` is nothing while running.
+                        let want = input.ty.fill(id, &call.of);
+                        if matches!(given.ty.open().0, Type::Never | Type::Fn(..) | Type::View)
+                            || matches!(want.open().0, Type::Fn(..) | Type::View)
+                        {
+                            continue;
+                        }
+                        // The key of a `T`, which the language's file can't say in another way.
+                        if app.decls[id].name == "find" && input.name == "key" {
+                            continue;
+                        }
+                        inputs += 1;
+                        assert_eq!(
+                            given.ty.open().0,
+                            want.open().0,
+                            "{} of {} in:\n{text}",
+                            input.name,
+                            app.decls[id].name
+                        );
+                    }
+                });
+            }
+        }
+    }
+    assert!(
+        values > 5000 && inputs > 500,
+        "only {values} values and {inputs} inputs"
+    );
+}
+
+fn unknown(ty: &Type) -> bool {
+    ty.any(&mut |ty| matches!(ty, Type::Wrong | Type::Open(_)))
 }

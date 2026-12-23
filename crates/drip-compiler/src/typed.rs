@@ -19,9 +19,14 @@
 //!   `together` or to `answer`, or is the whole body of a function. A handler with a block always leaves.
 //! - **Matches** cover every case or have an arm for the rest. Small functions that are kept in a record, a list or a state
 //!   neither pause nor change state, and neither does anything that draws.
-//! - **Bodies that are empty** in the file of the language are work for the engine.
+//! - **Bodies that are empty** in the file of the language are work for the engine. `find(key)` takes the key of a `T`, though it
+//!   says `T` there.
 //!
-//! Not checked here: an `enum` that holds itself, the address in `needs`, and whether an engine has a feature.
+//! Worth knowing: a call of an input that is a function says nothing in `does`, because only its callers know. Each effect counts
+//! as a pause, also the clock. [`Decl::scope`] is worked out for functions without `pub` that use the names of a scope.
+//!
+//! Not checked here: an `enum` that holds itself, the address in `needs`, whether an engine has a feature, whether two plugins do
+//! the same effect, and whether the scope of a screen is open where it's opened.
 
 use crate::error::Span;
 use crate::tree::{Binary, FnKind, Unary};
