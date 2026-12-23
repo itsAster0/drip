@@ -8,6 +8,7 @@ later breaks no code.
 |---|---|---|
 | Rules on records, and forms made from them | `rule back > leave, "Come back after you leave"` with `form(Outing)` | A screen with a real form |
 | Changing the type of saved values | `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }` | A second release that needs it. Until then, a new name |
+| Tools: a language server, replaying events, looking into the network, screens and themes | | The language standing still for a while |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
@@ -23,4 +24,5 @@ later breaks no code.
   to the first field that its rule names.
 - **Saved values:** the old value stays until the new release has started well, so going back finds it.
 - **Calls that have to arrive** may run more than once with the same `call.id`. The other side has to ignore repeats.
+  Before building them, decide what happens on a conflict, and to waiting calls when the user signs out.
 - **Workers** get copies, so two threads never share a record. A bug in one also stops the event that called it.

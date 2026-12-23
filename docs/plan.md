@@ -96,7 +96,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
-- [ ] `saved`, written once for each event
+- [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
 [Getting old](spec.md#getting-old) has a test that moves the clock, and stopping the program at any point while
@@ -116,7 +116,8 @@ only, and a new theme runs no script.
 
 - [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
 - [ ] Work on columns and 256 numbers at a time
-- [ ] The profiler: time for each line of a script
+- [ ] The profiler: time for each line of a script, and for a tap which views were drawn again, layout time, memory made,
+      and why a source was fetched
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
 off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a
@@ -164,5 +165,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
 | How a fetched record says that a field was left out | 6 | |
+| May an update over the air use a new web address or phone feature that the store build didn't list? | 10 | Only after the user is asked, or with a new store build. Never silently |
+| Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |
