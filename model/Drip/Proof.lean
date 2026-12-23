@@ -1,4 +1,4 @@
-import Drip.Run
+import Drip.World
 
 /-! A module that passes the check never reaches `End.wrong`, and each register that the check says is set holds a value of its
 type.
@@ -8,73 +8,61 @@ depends on how the check found the states, only on its last test that they fit (
 
 namespace Drip
 
-variable {m : Module} {last : Array UInt16} {s : State} {f : Func} {st : States}
+variable {m : Module} {last : Last} {s : State} {f : Func} {st : States}
 
 /-! ## What is true of a good state -/
 
-/-- The value has the type. A row counts by the record it was made for. -/
-inductive Has (m : Module) (rows : Array Row) : Value → Ty → Prop where
-  | int : Has m rows (.int n) .int
-  | num : Has m rows (.num x) .num
-  | bool : Has m rows (.bool b) .bool
-  | text : Has m rows (.text t) .text
-  | list : (∀ item, m.ty t = some item → ∀ x ∈ xs, Has m rows x item) → Has m rows (.list xs) (.list t)
-  | map : (∀ key, m.ty k = some key → ∀ x ∈ xs, Has m rows x.1.value key) →
-      (∀ value, m.ty v = some value → ∀ x ∈ xs, Has m rows x.2 value) → Has m rows (.map xs) (.map k v)
-  | zeroRow : Has m rows (.record 0) (.record r)
-  | row : rows[n]? = some row → row.record = r → Has m rows (.record (n + 1)) (.record r)
-  | nil : Has m rows .nil (.opt t)
-  | some : (∀ value, m.ty t = some value → Has m rows x value) → Has m rows (.some x) (.opt t)
-
-/-- The fields of a row: as many as there are types, and each of its type. -/
-def Fields (m : Module) (rows : Array Row) (types : Array UInt16) (values : Array Value) : Prop :=
-  types.size = values.size ∧
-  ∀ (j : Nat) t type v, types[j]? = some t → m.ty t = some type → values[j]? = some v → Has m rows v type
+/-- What a task promised when it began, and the world as it was at some time since then -/
+structure Last where
+  results : Array UInt16
+  since : World
 
 /-- Registers: each one that is set holds a value of its type. -/
-def Regs (m : Module) (rows : Array Row) (f : Func) (st : States) (values : Array Value) : Prop :=
+def Regs (m : Module) (w : World) (f : Func) (st : States) (values : Array Value) : Prop :=
   f.regs.size = values.size ∧
-  ∀ (j : Nat) type v, stateOf st j ≠ .unset → m.reg f j = some type → values[j]? = some v → Has m rows v type
-
-def RowsGood (m : Module) (rows : Array Row) : Prop :=
-  ∀ (n : Nat) (row : Row), rows[n]? = some row →
-    ∃ types, m.records[row.record.toNat]? = some types ∧ Fields m rows types row.fields
-
-/-- As many values as types, and each of its type. -/
-def Results (m : Module) (rows : Array Row) (types : Array UInt16) (values : Array Value) : Prop :=
-  values.size = types.size ∧
-  ∀ (j : Nat) v, values[j]? = some v → ∃ type, types[j]?.bind m.ty = some type ∧ Has m rows v type
+  ∀ (j : Nat) type v, stateOf st j ≠ .unset → m.reg f j = some type → values[j]? = some v → Has m w v type
 
 /-- The functions that wait. `results` are those of the function above them, and `last` those of function 0. The results come
 to a place where they have the right types, and the states after the call fit what the check knows there. -/
-def StackGood (m : Module) (rows : Array Row) (last : Array UInt16) : Array UInt16 → List Frame → Prop
-  | results, [] => results = last
-  | results, w :: rest =>
-    m.checkFunc w.func = true ∧ w.regs.size < w.func.regs.size ∧
-    m.checkSpan w.func w.regs.size results results.size = true ∧
-    (∃ st, fits (m.known w.func) (w.pc + 1) (callState st w.regs.size results.size) = true ∧
-      ∀ (j : Nat) type v, stateOf st j ≠ .unset → m.reg w.func j = some type → w.regs[j]? = some v → Has m rows v type) ∧
-    StackGood m rows last w.func.results rest
+def StackGood (m : Module) (w : World) (last : Last) : Array UInt16 → List Frame → Prop
+  | results, [] => results = last.results
+  | results, f :: rest =>
+    m.checkFunc f.func = true ∧ f.regs.size < f.func.regs.size ∧
+    m.checkSpan f.func f.regs.size results results.size = true ∧
+    (∃ st, fits (m.known f.func) (f.pc + 1) (callState st f.regs.size results.size) = true ∧
+      ∀ (j : Nat) type v, stateOf st j ≠ .unset → m.reg f.func j = some type → f.regs[j]? = some v → Has m w v type) ∧
+    StackGood m w last f.func.results rest
 
 /-- All but the place in the code: the registers have the states `st`. -/
-structure Fine (m : Module) (last : Array UInt16) (st : States) (s : State) : Prop where
+structure Fine (m : Module) (last : Last) (st : States) (s : State) : Prop where
   func : m.checkFunc s.func = true
-  regs : Regs m s.rows s.func st s.regs
-  stack : StackGood m s.rows last s.func.results s.stack
-  rows : RowsGood m s.rows
+  regs : Regs m s.world s.func st s.regs
+  stack : StackGood m s.world last s.func.results s.stack
+  world : WorldGood s.world
+  places : PlacesGood m s.world s.places
+  grows : Grows last.since s.world
 
 /-- The registers have the states that the check knows at this instruction. -/
-def Good (m : Module) (last : Array UInt16) (s : State) : Prop :=
+def Good (m : Module) (last : Last) (s : State) : Prop :=
   ∃ st, (m.known s.func)[s.pc]? = some (some st) ∧ Fine m last st s
 
-/-- Never `wrong`, and the results have the types that function 0 promised. -/
-def EndGood (m : Module) (last : Array UInt16) : End → Prop
+/-- What a task asks for is there, and its inputs have the right types. -/
+def Asking (m : Module) (s : State) : Rest → Prop
+  | .asks op k inputs => ∃ i row, s.func.code[s.pc]? = some i ∧ i.op = op ∧ i.at = k ∧ m.row i = some row ∧
+      Fit m s.world row.inputs inputs
+  | .close n => ∃ x, s.world.scopes[n]? = some x ∧ x.path ≠ []
+  | .undo => True
+
+/-- Never `wrong`, and the results have the types that the first function promised. One that waits is good, so that it can go
+on. -/
+def EndGood (m : Module) (last : Last) : End → Prop
   | .wrong => False
-  | .bug _ => True
-  | .done results rows => Results m rows last results
+  | .bug _ | .stopped => True
+  | .done results w => WorldGood w ∧ Grows last.since w ∧ Results m w last.results results
+  | .rest what s => Good m last s ∧ Asking m s what
 
 /-- Either `P` holds for the result, or it ends in a good way. -/
-def Ok (m : Module) (last : Array UInt16) (x : Run α) (P : α → Prop) : Prop :=
+def Ok (m : Module) (last : Last) (x : Run α) (P : α → Prop) : Prop :=
   match x with
   | .ok a => P a
   | .error e => EndGood m last e
@@ -115,32 +103,13 @@ theorem Ok.each {g : α → Run β} : ∀ {xs : List α},
     rw [List.mapM_cons]
     exact (h x (.head _)).bind fun _ _ => (Ok.each fun y hy => h y (.tail _ hy)).bind fun _ _ => trivial
 
-/-! ## Rows only grow -/
+/-! ## Changes by others -/
 
-def Grows (rows rows' : Array Row) : Prop :=
-  ∀ (n : Nat) (row : Row), rows[n]? = some row → ∃ row' : Row, rows'[n]? = some row' ∧ row'.record = row.record
-
-theorem Has.grow (g : Grows rows rows') (h : Has m rows v type) : Has m rows' v type := by
-  induction h with
-  | int => exact .int
-  | num => exact .num
-  | bool => exact .bool
-  | text => exact .text
-  | list _ ih => exact .list ih
-  | map _ _ ihk ihv => exact .map ihk ihv
-  | zeroRow => exact .zeroRow
-  | row h hr => obtain ⟨row', h', hr'⟩ := g _ _ h; exact .row h' (hr'.trans hr)
-  | nil => exact .nil
-  | some _ ih => exact .some ih
-
-theorem Fields.grow (g : Grows rows rows') (h : Fields m rows types values) : Fields m rows' types values :=
-  ⟨h.1, fun j t type v ht hty hv => (h.2 j t type v ht hty hv).grow g⟩
-
-theorem Regs.grow (g : Grows rows rows') (h : Regs m rows f st values) : Regs m rows' f st values :=
+theorem Regs.grow (g : Grows w w') (h : Regs m w f st values) : Regs m w' f st values :=
   ⟨h.1, fun j type v hs ht hv => (h.2 j type v hs ht hv).grow g⟩
 
-theorem StackGood.grow (g : Grows rows rows') :
-    ∀ {results stack}, StackGood m rows last results stack → StackGood m rows' last results stack
+theorem StackGood.grow (g : Grows w w') :
+    ∀ {results stack}, StackGood m w last results stack → StackGood m w' last results stack
   | _, [], h => h
   | _, _ :: _, ⟨hf, ha, hs, ⟨st, hk, hr⟩, rest⟩ =>
     ⟨hf, ha, hs, ⟨st, hk, fun j type v hj ht hv => (hr j type v hj ht hv).grow g⟩, StackGood.grow g rest⟩
@@ -186,20 +155,12 @@ theorem callState_after {st : States} {a count j : Nat} (hj : a + count ≤ j) :
 
 /-! ## Registers -/
 
-theorem all_true : ∀ {n : Nat} {p : (i : Nat) → i < n → Bool}, Nat.all n p = true → ∀ i h, p i h = true
-  | 0, _, _, _, h => absurd h (Nat.not_lt_zero _)
-  | n + 1, p, hp, i, h => by
-    rw [Nat.all, Bool.and_eq_true] at hp
-    rcases Nat.lt_succ_iff_lt_or_eq.mp h with h' | h'
-    · exact all_true hp.1 i h'
-    · subst h'; exact hp.2
-
 theorem reg_some (h : m.reg f r = some type) : ∃ t, f.regs[r]? = some t ∧ m.ty t = some type := by
   simpa [Module.reg, Option.bind_eq_some_iff] using h
 
 /-- Of each instruction that is known, the states that it leaves fit what is known where it leads. -/
-theorem fits_regs (h : fits known k new = true) (hr : Regs m rows f new values) :
-    ∃ old, known[k]? = some (some old) ∧ Regs m rows f old values := by
+theorem fits_regs (h : fits known k new = true) (hr : Regs m w f new values) :
+    ∃ old, known[k]? = some (some old) ∧ Regs m w f old values := by
   unfold fits at h
   split at h
   · next old hk =>
@@ -213,16 +174,16 @@ theorem fits_regs (h : fits known k new = true) (hr : Regs m rows f new values) 
     · simp [stateOf, Array.getD, hj]
   · cases h
 
-theorem Regs.get (h : Regs m rows f st values) (hs : isSet st r = true) (hr : m.reg f r = some type) :
-    ∃ v, values[r]? = some v ∧ Has m rows v type := by
+theorem Regs.get (h : Regs m w f st values) (hs : isSet st r = true) (hr : m.reg f r = some type) :
+    ∃ v, values[r]? = some v ∧ Has m w v type := by
   obtain ⟨t, ht, _⟩ := reg_some hr
   have hlt : r < values.size := h.1 ▸ (Array.getElem?_eq_some_iff.mp ht).1
   exact ⟨values[r], Array.getElem?_eq_getElem hlt, h.2 r type _ (isSet_iff.mp hs) hr (Array.getElem?_eq_getElem hlt)⟩
 
 /-- A register gets a value of its type, or holds nothing. -/
-theorem Regs.set (h : Regs m rows f st values)
-    (hv : new = .unset ∨ ∀ type, m.reg f r = some type → Has m rows v type) :
-    Regs m rows f (setState st r new) (values.setIfInBounds r v) := by
+theorem Regs.set (h : Regs m w f st values)
+    (hv : new = .unset ∨ ∀ type, m.reg f r = some type → Has m w v type) :
+    Regs m w f (setState st r new) (values.setIfInBounds r v) := by
   refine ⟨by simpa using h.1, fun j type w hs ht hw => ?_⟩
   rw [Array.getElem?_setIfInBounds] at hw
   split at hw
@@ -240,8 +201,8 @@ theorem Regs.set (h : Regs m rows f st values)
   · next hne => exact h.2 j type w (setState_other hne hs) ht hw
 
 /-- A register that stays as it is for the check gets another value of its type. -/
-theorem Regs.update (h : Regs m rows f st values) (hv : ∀ type, m.reg f r = some type → Has m rows v type) :
-    Regs m rows f st (values.setIfInBounds r v) := by
+theorem Regs.update (h : Regs m w f st values) (hv : ∀ type, m.reg f r = some type → Has m w v type) :
+    Regs m w f st (values.setIfInBounds r v) := by
   refine ⟨by simpa using h.1, fun j type w hs ht hw => ?_⟩
   rw [Array.getElem?_setIfInBounds] at hw
   split at hw
@@ -252,12 +213,12 @@ theorem Regs.update (h : Regs m rows f st values) (hv : ∀ type, m.reg f r = so
     · cases hw
   · exact h.2 j type w hs ht hw
 
-theorem Has.isThere (h : Has m rows v type) : v.isThere = true := by cases h <;> rfl
+theorem Has.isThere (h : Has m w v type) : v.isThere = true := by cases h <;> rfl
 
 namespace Fine
 
 theorem get (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some type) :
-    Ok m last (s.get r) fun v => Has m s.rows v type := by
+    Ok m last (s.get r) fun v => Has m s.world v type := by
   obtain ⟨v, hv, ht⟩ := g.regs.get hs h
   simpa [State.get, hv, Ok, ht.isThere] using ht
 
@@ -282,34 +243,68 @@ theorem text (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.
   cases ht; simp [State.text, hv, Ok]
 
 theorem record (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some (.record k)) :
-    Ok m last (s.record r) fun row => Has m s.rows (.record row) (.record k) := by
+    Ok m last (s.record r) fun row => Has m s.world (.record row) (.record k) := by
   obtain ⟨v, hv, ht⟩ := g.regs.get hs h
   cases ht <;> simp only [State.record, hv, Ok]
   · exact .zeroRow
   · next h e => exact .row h e
 
 theorem list (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some (.list t)) :
-    Ok m last (s.list r) fun xs => Has m s.rows (.list xs) (.list t) := by
+    Ok m last (s.list r) fun xs => Has m s.world (.list xs) (.list t) := by
   obtain ⟨v, hv, ht⟩ := g.regs.get hs h
   cases ht; next h => simpa only [State.list, hv, Ok] using .list h
 
 theorem map (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some (.map k v)) :
-    Ok m last (s.map r) fun xs => Has m s.rows (.map xs) (.map k v) := by
+    Ok m last (s.map r) fun xs => Has m s.world (.map xs) (.map k v) := by
   obtain ⟨v, hv, ht⟩ := g.regs.get hs h
   cases ht; next hk hv' => simpa only [State.map, hv, Ok] using .map hk hv'
 
 theorem key (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some type)
-    (hk : type.isKey = true) : Ok m last (s.key r) fun k => Has m s.rows k.value type := by
+    (hk : type.isKey = true) : Ok m last (s.key r) fun k => Has m s.world k.value type := by
   obtain ⟨v, hv, ht⟩ := g.regs.get hs h
   cases ht <;> simp [Ty.isKey] at hk <;> simp [State.key, hv, Ok, Value.key?, Key.value] <;> constructor
 
+theorem scope (g : Fine m last st s) (hs : isSet st r.toNat = true) (h : m.reg s.func r.toNat = some (.scope k)) :
+    Ok m last (s.scope r) fun n => Has m s.world (.scope n) (.scope k) := by
+  obtain ⟨v, hv, ht⟩ := g.regs.get hs h
+  cases ht <;> simp only [State.scope, hv, Ok]
+  · exact .noScope
+  · next h hp => exact .scope h hp
+
+/-- A scope that is used has the kind that its type says. -/
+theorem use (g : Fine m last st s) (h : Has m s.world (.scope n) (.scope k)) :
+    Ok m last (s.use n) fun x => s.world.scopes[n]? = some x ∧ m.path k.toNat = some x.path := by
+  cases h with
+  | noScope => simp only [State.use, g.world.zero, ite_true]; trivial
+  | scope hn hp =>
+    simp only [State.use, hn]
+    split
+    · trivial
+    · exact ⟨rfl, hp⟩
+
+theorem useIn (g : Fine m last st s) (hs : kind = 0 ∨ isSet st r.toNat = true) (h : m.ofKind s.func r kind = true) :
+    Ok m last (s.useIn kind r) fun x => s.world.scopes[x.1]? = some x.2 ∧ m.path kind.toNat = some x.2.path := by
+  unfold State.useIn
+  by_cases e : kind = 0
+  · obtain ⟨x, hx, hp⟩ := g.world.app
+    subst e
+    have h : Ok m last (s.use 1) fun x => s.world.scopes[1]? = some x ∧ m.path 0 = some x.path := by
+      simp only [State.use, hx]
+      split
+      · trivial
+      · exact ⟨rfl, by rw [hp, Module.path]; rfl⟩
+    exact h.bind fun x hx => hx
+  · simp only [e, ite_false]
+    simp only [Module.ofKind, e, decide_false, Bool.false_or, beq_iff_eq] at h
+    exact (g.scope (hs.resolve_left e) h).bind fun n hn => (g.use hn).bind fun x hx => hx
+
 theorem pair (g : Fine m last st s) (sb : isSet st b.toNat = true) (sc : isSet st c.toNat = true)
-    (hb : m.reg s.func b.toNat = some .int ∨ m.reg s.func b.toNat = some .bool)
+    (hb : m.reg s.func b.toNat = some .int ∨ m.reg s.func b.toNat = some .bool ∨ ∃ k, m.reg s.func b.toNat = some (.scope k))
     (hc : m.reg s.func b.toNat = m.reg s.func c.toNat) : Ok m last (s.pair b c) fun _ => True := by
-  rcases hb with hb | hb <;>
+  rcases hb with hb | hb | ⟨k, hb⟩ <;>
   · obtain ⟨v, hv, ht⟩ := g.regs.get sb hb
     obtain ⟨w, hw, hu⟩ := g.regs.get sc (hc ▸ hb)
-    cases ht; cases hu; simp [State.pair, hv, hw, Ok]
+    cases ht <;> cases hu <;> simp [State.pair, hv, hw, Ok]
 
 end Fine
 
@@ -320,29 +315,38 @@ theorem span_each (h : m.checkSpan f b types count = true) (j : Nat) (hj : j < c
   obtain ⟨type, ht⟩ := Option.isSome_iff_exists.mp h.1
   exact ⟨type, ht, h.2 ▸ ht⟩
 
+theorem row_each {types : Array (Option Ty)} (h : m.checkRow f b types = true) (j : Nat) (hj : j < types.size) :
+    ∃ type, m.reg f (b + j) = some type ∧ types[j]? = some (some type) := by
+  have h := all_true h j hj
+  simp only [Bool.and_eq_true, beq_iff_eq] at h
+  obtain ⟨type, ht⟩ := Option.isSome_iff_exists.mp h.1
+  exact ⟨type, ht, by rw [← h.2, ht]⟩
+
 theorem reg_lt (h : m.reg f r = some type) : r < f.regs.size := by
   obtain ⟨t, ht, _⟩ := reg_some h
   exact (Array.getElem?_eq_some_iff.mp ht).1
 
 namespace Fine
 
-theorem span (g : Fine m last st s) (h : m.checkSpan s.func b types count = true)
+/-- `Q` is what the check says about the types of these registers. -/
+theorem spanOf {Q : Nat → Ty → Prop} (g : Fine m last st s)
+    (h : ∀ j, j < count → ∃ type, m.reg s.func (b + j) = some type ∧ Q j type)
     (hs : ∀ j, j < count → isSet st (b + j) = true) :
     Ok m last (s.span b count) fun xs => xs.size = count ∧ ∀ (j : Nat) v, xs[j]? = some v →
-      ∃ type, types[j]?.bind m.ty = some type ∧ Has m s.rows v type := by
+      ∃ type, Q j type ∧ Has m s.world v type := by
   have size : (s.regs.extract b (b + count)).size = count := by
     rw [Array.size_extract]
     cases count with
     | zero => omega
     | succ n =>
-      obtain ⟨_, ht, _⟩ := span_each h n (Nat.lt_succ_self n)
+      obtain ⟨_, ht, _⟩ := h n (Nat.lt_succ_self n)
       have := g.regs.1 ▸ reg_lt ht
       omega
   have each : ∀ (j : Nat) v, (s.regs.extract b (b + count))[j]? = some v →
-      ∃ type, types[j]?.bind m.ty = some type ∧ Has m s.rows v type := by
+      ∃ type, Q j type ∧ Has m s.world v type := by
     intro j v hv
     have hj : j < count := size ▸ (Array.getElem?_eq_some_iff.mp hv).1
-    obtain ⟨type, ht, hty⟩ := span_each h j hj
+    obtain ⟨type, ht, hty⟩ := h j hj
     obtain ⟨w, hw, h⟩ := g.regs.get (hs j hj) ht
     rw [Array.getElem?_extract] at hv
     split at hv
@@ -358,58 +362,96 @@ theorem span (g : Fine m last st s) (h : m.checkSpan s.func b types count = true
   rw [ite_eq_left ⟨size, there⟩]
   exact ⟨size, each⟩
 
+theorem span (g : Fine m last st s) (h : m.checkSpan s.func b types count = true)
+    (hs : ∀ j, j < count → isSet st (b + j) = true) :
+    Ok m last (s.span b count) fun xs => xs.size = count ∧ ∀ (j : Nat) v, xs[j]? = some v →
+      ∃ type, types[j]?.bind m.ty = some type ∧ Has m s.world v type := g.spanOf (span_each h) hs
+
+theorem spanRow (g : Fine m last st s) (h : m.checkRow s.func b types = true)
+    (hs : ∀ j, j < types.size → isSet st (b + j) = true) :
+    Ok m last (s.span b types.size) (Fit m s.world types) := g.spanOf (row_each h) hs
+
 /-! ## Going on -/
 
 theorem steps (g : Fine m last st s) (n : Nat) : Fine m last st { s with steps := n } :=
-  ⟨g.func, g.regs, g.stack, g.rows⟩
+  ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩
 
 /-- Goes on at a place where the check knows no more than what is true. -/
 theorem goOn (g : Fine m last st s) (hk : fits (m.known s.func) s.pc st = true) : Good m last s := by
   obtain ⟨old, hk, hr⟩ := fits_regs hk g.regs
-  exact ⟨old, hk, g.func, hr, g.stack, g.rows⟩
+  exact ⟨old, hk, g.func, hr, g.stack, g.world, g.places, g.grows⟩
 
 theorem next (g : Fine m last st s) (hk : fits (m.known s.func) (s.pc + 1) st = true) :
     Ok m last s.next (Good m last) :=
-  goOn (s := { s with pc := s.pc + 1 }) ⟨g.func, g.regs, g.stack, g.rows⟩ hk
+  goOn (s := { s with pc := s.pc + 1 }) ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩ hk
 
 theorem jump (g : Fine m last st s) (hk : fits (m.known s.func) i.at st = true) :
     Ok m last (s.jump i) (Good m last) :=
-  goOn (s := { s with pc := i.at }) ⟨g.func, g.regs, g.stack, g.rows⟩ hk
+  goOn (s := { s with pc := i.at }) ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩ hk
 
 /-- What `State.put` leaves. -/
 theorem putThen {a : UInt8} (g : Fine m last st s) (h : m.reg s.func a.toNat = some type) :
     Ok m last (s.put a v) (· = { s with regs := s.regs.setIfInBounds a.toNat v, pc := s.pc + 1 }) := by
   simp only [State.put, g.regs.1 ▸ reg_lt h, ite_true, Ok]
 
-theorem set {a : UInt8} (g : Fine m last st s) (h : m.reg s.func a.toNat = some type) (hv : Has m s.rows v type) (pc : Nat) :
+theorem set {a : UInt8} (g : Fine m last st s) (h : m.reg s.func a.toNat = some type) (hv : Has m s.world v type) (pc : Nat) :
     Fine m last (setState st a.toNat new) { s with regs := s.regs.setIfInBounds a.toNat v, pc } :=
-  ⟨g.func, g.regs.set (.inr fun type' h' => by rw [h] at h'; cases h'; exact hv), g.stack, g.rows⟩
+  ⟨g.func, g.regs.set (.inr fun type' h' => by rw [h] at h'; cases h'; exact hv), g.stack, g.world, g.places, g.grows⟩
 
-theorem update {a : UInt8} (g : Fine m last st s) (h : m.reg s.func a.toNat = some type) (hv : Has m s.rows v type) (pc : Nat) :
+theorem update {a : UInt8} (g : Fine m last st s) (h : m.reg s.func a.toNat = some type) (hv : Has m s.world v type) (pc : Nat) :
     Fine m last st { s with regs := s.regs.setIfInBounds a.toNat v, pc } :=
-  ⟨g.func, g.regs.update fun type' h' => by rw [h] at h'; cases h'; exact hv, g.stack, g.rows⟩
+  ⟨g.func, g.regs.update fun type' h' => by rw [h] at h'; cases h'; exact hv, g.stack, g.world, g.places, g.grows⟩
 
 theorem clear (g : Fine m last st s) (a : UInt8) : Fine m last (setState st a.toNat .unset) (s.clear a) :=
-  ⟨g.func, g.regs.set (.inl rfl), g.stack, g.rows⟩
+  ⟨g.func, g.regs.set (.inl rfl), g.stack, g.world, g.places, g.grows⟩
 
 /-- `put` as the last thing that an instruction does. -/
 theorem put {a : UInt8} (g : Fine m last st s) (hk : fits (m.known s.func) (s.pc + 1) (setState st a.toNat new) = true)
-    (h : m.reg s.func a.toNat = some type) (hv : Has m s.rows v type) : Ok m last (s.put a v) (Good m last) := by
+    (h : m.reg s.func a.toNat = some type) (hv : Has m s.world v type) : Ok m last (s.put a v) (Good m last) := by
   simp only [State.put, g.regs.1 ▸ reg_lt h, ite_true, Ok]
   exact (g.set h hv _).goOn hk
 
-theorem leave (g : Fine m last st s) (h : Results m s.rows s.func.results results) :
+/-- Several registers from `a` on get values of their types. -/
+theorem putRow (g : Fine m last st s) (hk : fits (m.known s.func) (s.pc + 1) (rowState st a values.size) = true)
+    (hsize : a + values.size ≤ s.func.regs.size)
+    (hv : ∀ (j : Nat) v, values[j]? = some v → ∃ type, m.reg s.func (a + j) = some type ∧ Has m s.world v type) :
+    Ok m last (s.putRow a values) (Good m last) := by
+  simp only [State.putRow, g.regs.1 ▸ hsize, ite_true, Ok]
+  refine goOn (st := rowState st a values.size) ⟨g.func, ⟨by simpa using g.regs.1, fun j type v hj ht hv' => ?_⟩, g.stack,
+    g.world, g.places, g.grows⟩ hk
+  simp only [Array.getElem?_mapIdx, Option.map_eq_some_iff] at hv'
+  obtain ⟨old, ho, e⟩ := hv'
+  by_cases h1 : a ≤ j ∧ j < a + values.size
+  · have hlt : j - a < values.size := by omega
+    obtain ⟨type', ht', h⟩ := hv (j - a) _ (Array.getElem?_eq_getElem hlt)
+    rw [show a + (j - a) = j by omega] at ht'
+    dsimp only at ht
+    rw [ht] at ht'; cases ht'
+    simp only [h1.1, ite_true, Array.getD_eq_getD_getElem?, Array.getElem?_eq_getElem hlt, Option.getD_some] at e
+    exact e ▸ h
+  · have : old = v := by
+      split at e
+      · rwa [Array.getD_eq_getD_getElem?, Array.getElem?_eq_none (by omega)] at e
+      · exact e
+    subst this
+    refine g.regs.2 j type old (fun e => hj ?_) ht ho
+    simp only [stateOf, rowState, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx] at e ⊢
+    cases hx : st[j]? with
+    | none => rfl
+    | some x => simp only [hx, Option.getD_some] at e; subst e; simp [h1]
+
+theorem leave (g : Fine m last st s) (h : Results m s.world s.func.results results) :
     Ok m last (s.leave results) (Good m last) := by
   have hs := g.stack
   unfold State.leave
   split
   · next e =>
     rw [e] at hs
-    exact (show s.func.results = last from hs) ▸ h
+    exact ⟨g.world, g.grows, (show s.func.results = last.results from hs) ▸ h⟩
   · next w rest e =>
     rw [e] at hs
     obtain ⟨hf, ha, hspan, ⟨st, hk, hr⟩, hrest⟩ := hs
-    refine goOn (st := callState st w.regs.size s.func.results.size) ⟨hf, ⟨?_, fun j type v hj ht hv => ?_⟩, hrest, g.rows⟩ hk
+    refine goOn (st := callState st w.regs.size s.func.results.size) ⟨hf, ⟨?_, fun j type v hj ht hv => ?_⟩, hrest, g.world, g.places, g.grows⟩ hk
     · have : w.regs.size + results.size ≤ w.func.regs.size := by
         rw [h.1]
         cases hc : s.func.results.size with
@@ -442,9 +484,7 @@ theorem clear_put {a : UInt8} : (s.clear a).put a v = s.put a v := by
 
 theorem types_good (hm : m.check = true) {t : UInt16} (h : m.ty t = some type) :
     m.checkType t.toNat type = true := by
-  simp only [Module.check, Bool.and_eq_true] at hm
-  obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp h
-  exact e ▸ all_true hm.1.1 _ hlt
+  exact (tables_good hm).types h
 
 theorem func_good (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) : m.checkFunc f = true := by
   simp only [Module.check, Bool.and_eq_true, Array.all_eq_true] at hm
@@ -453,7 +493,7 @@ theorem func_good (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) : m
 
 theorem func_regs (h : m.checkFunc f = true) : f.regs.size ≤ 256 ∧ f.inputs.toNat ≤ f.regs.size := by
   simp only [Module.checkFunc, Module.checkShape, Bool.and_eq_true, decide_eq_true_eq] at h
-  exact ⟨h.1.1.1.1.1.1.1.1.1, h.1.1.1.1.1.2⟩
+  exact ⟨h.1.1.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2⟩
 
 theorem func_entry (h : m.checkFunc f = true) : fits (m.known f) 0 f.entry = true := by
   simp only [Module.checkFunc, Module.checkKnown, Bool.and_eq_true] at h
@@ -480,11 +520,14 @@ theorem leads_two : Leads known (some [(k, new), (k', new')]) ↔ fits known k n
 
 /-- What is true of an instruction that the check knows the states of. -/
 theorem func_ins (h : m.checkFunc f = true) (hk : (m.known f)[pc]? = some (some st)) :
-    ∃ i, f.code[pc]? = some i ∧ m.checkIns f pc i = true ∧ Leads (m.known f) (m.ways f pc i st) := by
+    ∃ i, f.code[pc]? = some i ∧ m.checkIns f pc i = true ∧ (!f.inside || i.keeps) = true ∧
+      Leads (m.known f) (m.waysOn f pc i st) := by
   simp only [Module.checkFunc, Module.checkKnown, Bool.and_eq_true, beq_iff_eq] at h
   obtain ⟨⟨_, hi⟩, ⟨hsize, _⟩, hw⟩ := h
   have hlt : pc < f.code.size := hsize ▸ (Array.getElem?_eq_some_iff.mp hk).1
   refine ⟨f.code[pc], Array.getElem?_eq_getElem hlt, all_true hi pc hlt, ?_⟩
+  rw [← leads_if]
+  change Leads _ (m.ways f pc f.code[pc] st)
   have hw := all_true hw pc hlt
   simp only [Array.getD_eq_getD_getElem?, hk, Option.getD_some] at hw
   split at hw
@@ -508,7 +551,7 @@ theorem item_some (h : m.itemOf t = some type) : ∃ item, t = some (.list item)
   · exact ⟨_, rfl, h⟩
   · cases h
 
-theorem record_some (h : m.recordOf t = some (r, types)) : t = some (.record r) ∧ m.records[r.toNat]? = some types := by
+theorem record_some (h : m.recordOf t = some (r, types)) : t = some (.record r) ∧ m.fieldsOf r = some types := by
   unfold Module.recordOf at h
   split at h
   · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
@@ -521,23 +564,6 @@ theorem field_some (h : m.fieldOf t k = some type) :
   simp only [Module.fieldOf, Option.bind_eq_some_iff] at h
   obtain ⟨⟨r, types⟩, hr, u, hu, hty⟩ := h
   exact ⟨r, types, u, hr, hu, hty⟩
-
-theorem zero_has {t : UInt16} (h : m.ty t = some type) : Has m rows (m.zero t) type := by
-  simp only [Module.zero, h, Option.map_some, Option.getD_some]
-  cases type <;> simp only [Ty.zero] <;> constructor <;> simp
-
-theorem Fields.set (h : Fields m rows types values)
-    (hv : ∀ t type, types[r]? = some t → m.ty t = some type → Has m rows v type) :
-    Fields m rows types (values.setIfInBounds r v) := by
-  refine ⟨by simpa using h.1, fun j t type w ht hty hw => ?_⟩
-  rw [Array.getElem?_setIfInBounds] at hw
-  split at hw
-  · next e =>
-    subst e
-    split at hw
-    · cases hw; exact hv t type ht hty
-    · cases hw
-  · exact h.2 j t type w ht hty hw
 
 /-! ## One step -/
 
@@ -565,11 +591,6 @@ theorem mem_erase {xs : Array α} {k : Nat} (h : x ∈ xs.eraseIdxIfInBounds k) 
   · exact Array.mem_of_mem_eraseIdx h
   · exact h
 
-theorem GrowsPush {row : Row} : Grows rows (rows.push row) := by
-  intro n old h
-  obtain ⟨hlt, e⟩ := Array.getElem?_eq_some_iff.mp h
-  exact ⟨old, by rw [Array.getElem?_push_lt hlt, e], rfl⟩
-
 theorem mem_insert {xs : Array α} {k : Nat} (h : x ∈ xs.insertIdxIfInBounds k v) : x ∈ xs ∨ x = v := by
   unfold Array.insertIdxIfInBounds at h
   split at h
@@ -578,88 +599,54 @@ theorem mem_insert {xs : Array α} {k : Nat} (h : x ∈ xs.insertIdxIfInBounds k
     · exact .inl h
   · exact .inl h
 
-/-- What `New` does to the rows. -/
-theorem Fine.push (g : Fine m last st s) {r : UInt16} {types : Array UInt16} (hr : m.records[r.toNat]? = some types)
-    (hf : Fields m s.rows types fields) :
-    Fine m last st { s with rows := s.rows.push { record := r, fields } } := by
-  refine ⟨g.func, g.regs.grow GrowsPush, g.stack.grow GrowsPush, fun n row h => ?_⟩
-  dsimp only at h
-  rw [Array.getElem?_push] at h
-  split at h
-  · cases h; exact ⟨types, hr, hf.grow GrowsPush⟩
-  · obtain ⟨types', hr', hf'⟩ := g.rows n row h
-    exact ⟨types', hr', hf'.grow GrowsPush⟩
-
-/-- What `SetF` does to the rows. -/
-theorem Fine.setField (g : Fine m last st s) {r : UInt16} {n k : Nat}
-    (hrow : ∃ row, s.rows[n]? = some row ∧ row.record = r)
-    (hv : ∀ types t type, m.records[r.toNat]? = some types → types[k]? = some t → m.ty t = some type →
-      Has m s.rows v type) :
-    Fine m last st { s with rows := s.rows.modify n fun row => { row with fields := row.fields.setIfInBounds k v } } := by
-  have grows : Grows s.rows (s.rows.modify n fun row => { row with fields := row.fields.setIfInBounds k v }) := by
-    intro j row h
-    by_cases e : n = j
-    · exact ⟨{ row with fields := row.fields.setIfInBounds k v }, by simp [Array.getElem?_modify, e, h], rfl⟩
-    · exact ⟨row, by simp [Array.getElem?_modify, e, h], rfl⟩
-  refine ⟨g.func, g.regs.grow grows, g.stack.grow grows, fun j row h => ?_⟩
-  dsimp only at h
-  rw [Array.getElem?_modify] at h
-  split at h
-  · next e =>
-    subst e
-    obtain ⟨old, hold, hrec⟩ := hrow
-    simp only [hold, Option.map_some, Option.some.injEq] at h
-    subst h
-    obtain ⟨types, hr, hf⟩ := g.rows _ _ hold
-    exact ⟨types, hr, (hf.set fun t type ht hty => hv types t type (hrec ▸ hr) ht hty).grow grows⟩
-  · obtain ⟨types, hr, hf⟩ := g.rows j row h
-    exact ⟨types, hr, hf.grow grows⟩
+/-- What the other tasks and the engine do leaves a task good. -/
+theorem Fine.grow (g : Fine m last st s) (gr : Grows s.world w) (hw : WorldGood w) : Fine m last st { s with world := w } :=
+  ⟨g.func, g.regs.grow gr, g.stack.grow gr, hw, g.places.grow gr, g.grows.trans gr⟩
 
 /-- A field of a record, also of the zero row. -/
 theorem Fine.field (g : Fine m last st s) {r : UInt16} {types : Array UInt16} {t : UInt16}
-    (hr : m.records[r.toNat]? = some types) (ht : types[k]? = some t) (hty : m.ty t = some type)
-    (hx : Has m s.rows x (.record r)) : Ok m last (m.field s types k x) fun v => Has m s.rows v type := by
+    (hr : m.fieldsOf r = some types) (ht : types[k]? = some t) (hty : m.ty t = some type)
+    (hx : Has m s.world x (.record r)) : Ok m last (m.field s types k x) fun v => Has m s.world v type := by
   cases hx with
   | zeroRow =>
     refine (Ok.need ht).bind fun _ e => ?_
     subst e
     exact zero_has hty
-  | @row n row _ hn hrec =>
-    obtain ⟨types', hr', hf⟩ := g.rows n row hn
-    rw [hrec, hr] at hr'; cases hr'
-    have hlt := hf.1 ▸ (Array.getElem?_eq_some_iff.mp ht).1
+  | @row n row _ hn hs =>
+    obtain ⟨_, types', hr', hf⟩ := g.world.rows n row hn
+    obtain ⟨u, type', hu, hty', hs⟩ := same_field hs hr' hr ht hty
+    have hlt := hf.1 ▸ (Array.getElem?_eq_some_iff.mp hu).1
     have hv := Array.getElem?_eq_getElem hlt
     simp only [Module.field, hn, Option.bind_some, hv]
-    exact hf.2 _ t type _ ht hty hv
+    exact (hf.2 _ u type' _ hu hty' hv).same hs
 
-theorem list_mem (h : Has m rows (.list xs) (.list t)) (hty : m.ty t = some type) : ∀ x ∈ xs, Has m rows x type := by
+theorem list_mem (h : Has m w (.list xs) (.list t)) (hty : m.ty t = some type) : ∀ x ∈ xs, Has m w x type := by
   cases h; next h => exact h type hty
 
-theorem map_key (h : Has m rows (.map xs) (.map k v)) (hty : m.ty k = some type) :
-    ∀ x ∈ xs, Has m rows x.1.value type := by
+theorem map_key (h : Has m w (.map xs) (.map k v)) (hty : m.ty k = some type) :
+    ∀ x ∈ xs, Has m w x.1.value type := by
   cases h; next h _ => exact h type hty
 
-theorem map_value (h : Has m rows (.map xs) (.map k v)) (hty : m.ty v = some type) :
-    ∀ x ∈ xs, Has m rows x.2 type := by
+theorem map_value (h : Has m w (.map xs) (.map k v)) (hty : m.ty v = some type) :
+    ∀ x ∈ xs, Has m w x.2 type := by
   cases h; next h => exact h type hty
 
 /-- A list whose items all come from good places. -/
-theorem list_has (h : ∀ type, m.ty t = some type → ∀ x ∈ xs, Has m rows x type) : Has m rows (.list xs) (.list t) :=
+theorem list_has (h : ∀ type, m.ty t = some type → ∀ x ∈ xs, Has m w x type) : Has m w (.list xs) (.list t) :=
   .list h
 
 /-- The texts in a list of them -/
-theorem texts_good (h : ∀ x ∈ xs, Has m rows x .text) : Ok m last (textsIn xs) fun _ => True :=
+theorem texts_good (h : ∀ x ∈ xs, Has m w x .text) : Ok m last (textsIn xs) fun _ => True :=
   Ok.each fun x hx => by cases h x (Array.mem_toList_iff.mp hx); trivial
 
 /-- One step from a good state is a good state or a good end. -/
 theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step s) (Good m last) := by
   obtain ⟨st, hknown, g⟩ := g
-  obtain ⟨i, hi, hc, hw⟩ := func_ins g.func hknown
-  clear hknown
+  obtain ⟨i, hi, hc, _, hw⟩ := func_ins g.func hknown
   unfold Module.step
   simp only [hi]
   unfold Module.checkIns at hc
-  unfold Module.ways at hw
+  unfold Module.waysOn at hw
   cases hop : i.op <;> simp only [hop] at hc hw ⊢ <;>
     try simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, bne_iff_ne, decide_eq_true_eq, leads_if, leads_nil, leads_one,
       leads_two] at hc hw
@@ -696,7 +683,14 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
   case MulAddN =>
     exact (g.num hw.1.1.1 hc.1.1).bind fun _ _ => (g.num hw.1.1.2 hc.1.2).bind fun _ _ =>
       (g.num hw.1.2 hc.2).bind fun _ _ => g.put hw.2 hc.1.1 .num
-  case EqI => exact (g.pair hw.1.1 hw.1.2 hc.1.2 hc.2).bind fun _ _ => g.put hw.2 hc.1.1 .bool
+  case EqI =>
+    refine (g.pair hw.1.1 hw.1.2 ?_ hc.2).bind fun _ _ => g.put hw.2 hc.1.1 .bool
+    rcases hc.1.2 with (h | h) | h
+    · exact .inl h
+    · exact .inr (.inl h)
+    · split at h
+      · next h' => exact .inr (.inr ⟨_, h'⟩)
+      · cases h
   case LtI | LeI =>
     exact (g.int hw.1.1 hc.1.2).bind fun _ _ => (g.int hw.1.2 hc.2).bind fun _ _ => g.put hw.2 hc.1.1 .bool
   case EqN | LtN | LeN =>
@@ -772,7 +766,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
     · next f hf =>
       simp only [hf, leads_if, leads_one] at hw
       simp only [Bool.and_eq_true] at hc
-      obtain ⟨⟨ha, hres⟩, hspan⟩ := hc
+      obtain ⟨⟨⟨ha, hres⟩, hspan⟩, _⟩ := hc
       obtain ⟨type, ha⟩ := Option.isSome_iff_exists.mp ha
       refine Ok.useSteps fun n => ?_
       split
@@ -789,7 +783,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
         have hlt := g.regs.1 ▸ reg_lt ha
         have hkept : (s.regs.extract 0 i.a.toNat).size = i.a.toNat := by rw [Array.size_extract]; omega
         refine Fine.goOn (st := f.entry) ⟨hgood, ⟨?_, fun j type v hj ht hv => ?_⟩, ⟨g.func, ?_, ?_, ⟨st, ?_, ?_⟩, g.stack⟩,
-          g.rows⟩ (func_entry hgood)
+          g.world, g.places, g.grows⟩ (func_entry hgood)
         · simp only [fill, Array.size_append, Array.size_replicate]; omega
         · dsimp only at ht hv
           by_cases h1 : j < f.inputs.toNat
@@ -820,18 +814,28 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine (Ok.need hr).bind fun _ e => ?_
       subst e
       refine (g.span hc (all_true hw.1)).bind fun xs ⟨hsize, hxs⟩ => ?_
-      have g := g.push hrec (fields := xs) ⟨hsize.symm, fun j t type v ht hty hv => by
-        obtain ⟨type', hty', h⟩ := hxs j v hv
-        simp only [ht, Option.bind_some, hty, Option.some.injEq] at hty'
-        exact hty' ▸ h⟩
-      refine g.put hw.2 ha ?_
+      have good := g.world.push (row := { mod := m, record := r, fields := xs }) hm hrec ⟨hsize.symm,
+        fun j t type v ht hty hv => by
+          obtain ⟨type', hty', h⟩ := hxs j v hv
+          simp only [ht, Option.bind_some, hty, Option.some.injEq] at hty'
+          exact hty' ▸ h⟩
+      obtain ⟨_, _, ht⟩ := reg_some ha
+      refine (g.grow grows_push good).put hw.2 ha ?_
       simp only [Array.size_push]
-      exact .row (row := { record := r, fields := xs }) (by simp) rfl
+      exact .row (row := { mod := m, record := r, fields := xs }) (by simp [World.push]) (Same.rfl (tables_good hm) ht)
     · cases hc
   case NoRow =>
-    split at hc
-    · next ha => exact g.put hw ha .zeroRow
-    · cases hc
+    split
+    · next ha => exact g.put hw ha .noScope
+    · next ha =>
+      have : ∃ r, m.reg s.func i.a.toNat = some (.record r) := by
+        rcases hc with hc | hc <;> split at hc
+        · next h => exact ⟨_, h⟩
+        · cases hc
+        · next h => exact absurd h (ha _)
+        · cases hc
+      obtain ⟨r, hr⟩ := this
+      exact g.put hw hr .zeroRow
   case GetF =>
     obtain ⟨type, hfield, ha⟩ := is_some hc.2
     obtain ⟨r, types, t, hr, ht, hty⟩ := field_some hfield
@@ -840,19 +844,23 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
     subst e
     exact (g.get hw.1 hb).bind fun x hx => (g.field hrec ht hty hx).bind fun v hv => g.put hw.2 ha hv
   case SetF =>
-    obtain ⟨type, hfield, hb⟩ := is_some hc.2
+    obtain ⟨type, hfield, hb⟩ := is_some hc.1.2
     obtain ⟨r, types, t, hr, ht, hty⟩ := field_some hfield
     obtain ⟨ha, hrec⟩ := record_some hr
     refine (g.get hw.1.2 hb).bind fun v hv => (g.record hw.1.1 ha).bind fun row hrow => ?_
     cases hrow with
     | zeroRow => trivial
-    | @row n row _ hn hr' =>
-      simp only [(Array.getElem?_eq_some_iff.mp hn).1, ite_true]
-      refine (g.setField ⟨row, hn, hr'⟩ fun types' t' type' hrec' ht' hty' => ?_).next hw.2
-      rw [hrec] at hrec'; cases hrec'
-      rw [ht] at ht'; cases ht'
-      rw [hty] at hty'; cases hty'
-      exact hv
+    | @row n row _ hn hs =>
+      obtain ⟨_, types', hr', hf⟩ := g.world.rows n row hn
+      obtain ⟨u, type', hu, hty', hs⟩ := same_field hs hr' hrec ht hty
+      have hlt := hf.1 ▸ (Array.getElem?_eq_some_iff.mp hu).1
+      have hold := Array.getElem?_eq_getElem hlt
+      obtain ⟨good, gr⟩ := setField_good g.world hn hr' hold (v := v) fun t'' type'' h1 h2 => by
+        rw [hu] at h1; cases h1
+        rw [hty'] at h2; cases h2
+        exact hv.same hs.symm
+      simp only [hn, Option.bind_some, hold]
+      exact (g.grow gr good).next hw.2
   case NewL =>
     split at hc
     · next ha => exact g.put hw ha (.list (by simp))
@@ -913,7 +921,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
     subst e
     refine (g.list hw.1 hb).bind fun xs hxs => Ok.useSteps fun n => ?_
     have g := g.steps n
-    have each : ∀ x ∈ xs.toList, Ok m last (m.field { s with steps := n } types i.at x) fun v => Has m s.rows v type :=
+    have each : ∀ x ∈ xs.toList, Ok m last (m.field { s with steps := n } types i.at x) fun v => Has m s.world v type :=
       fun x hx => g.field hrec ht hty (list_mem hxs hu _ (Array.mem_toList_iff.mp hx))
     rcases hc.2 with ha' | ha' <;> rw [ha'] at ha <;> cases ha <;> simp only [ha']
     · refine (Ok.fold fun x hx _ => (each x hx).bind fun v hv => ?_).bind fun _ _ => g.put hw.2 ha' .int
@@ -925,7 +933,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
     obtain ⟨t, ha, hty⟩ := item_some hitem
     refine (g.int hw.1.1.1 hc.2).bind fun _ _ => (g.get hw.1.1.2 hv).bind fun v hv' =>
       (g.list (owned_set hw.1.2) ha).bind fun xs hxs => ?_
-    have new : ∀ ys : Array Value, (∀ x ∈ ys, x ∈ xs ∨ x = v) → Has m s.rows (.list ys) (.list t) := by
+    have new : ∀ ys : Array Value, (∀ x ∈ ys, x ∈ xs ∨ x = v) → Has m s.world (.list ys) (.list t) := by
       refine fun ys h => .list fun type' hty' x hx => ?_
       rcases h x hx with h | h
       · exact list_mem hxs hty' x h
@@ -1001,7 +1009,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine (g.key hw.1.1.1 hb (key_type hm ht hk)).bind fun k' hk' => (g.get hw.1.1.2 hc').bind fun v' hv' =>
         (g.map (owned_set hw.1.2) ha).bind fun xs hxs => ?_
       have new : ∀ ys : Array (Key × Value), (∀ x ∈ ys, x ∈ xs ∨ x = (k', v')) →
-          Has m s.rows (.map ys) (.map k v) := by
+          Has m s.world (.map ys) (.map k v) := by
         refine fun ys h => .map (fun key' hty x hx => ?_) (fun type' hty x hx => ?_)
         · rcases h x hx with h | h
           · exact map_key hxs hty x h
@@ -1068,6 +1076,168 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       (g.steps n).put hw.2 ha (.list fun type hty' x hx => ?_)
     obtain ⟨_, _, e⟩ := Array.mem_map.mp hx
     rw [hty] at hty'; cases hty'; exact e ▸ .text
+  case GetS =>
+    obtain ⟨_, hc⟩ := hc
+    split at hc
+    · next state types hs =>
+      simp only [hs, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨p, old, j, hp, hold, hsame⟩ := g.places _ _ _ hs
+      refine (Ok.need hs).bind fun _ e => ?_
+      subst e
+      refine (g.useIn hw.1 hc.1).bind fun x hx => (Ok.need hp).bind fun _ e => ?_
+      subst e
+      have h := state_read (n := x.1) g.world g.places hs hp (known_state hm hs).2.1
+      simp only [hx.2, ite_true]
+      refine g.putRow (h.1 ▸ hw.2) ?_ fun j v hv => ?_
+      · rw [h.1]
+        cases hn : types.size with
+        | zero => exact absurd hn (Nat.pos_iff_ne_zero.mp (known_state hm hs).2.2)
+        | succ n =>
+          obtain ⟨_, ht, _⟩ := span_each hc.2 n (by omega)
+          have := reg_lt ht
+          omega
+      · obtain ⟨type, ht, hv'⟩ := h.2 j v hv
+        obtain ⟨type', ht', h'⟩ := span_each hc.2 j (h.1 ▸ (Array.getElem?_eq_some_iff.mp hv).1)
+        rw [ht] at h'; cases h'
+        exact ⟨type, ht', hv'⟩
+    · cases hc
+  case SetS =>
+    obtain ⟨⟨_, _⟩, hc⟩ := hc
+    split at hc
+    · next state types hs =>
+      simp only [hs, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      obtain ⟨p, old, j, hp, hold, hsame⟩ := g.places _ _ _ hs
+      refine (Ok.need hs).bind fun _ e => ?_
+      subst e
+      refine (g.useIn hw.1.1 hc.1).bind fun x hx => (Ok.need hp).bind fun _ e => ?_
+      subst e
+      refine (g.span hc.2 (all_true hw.1.2)).bind fun new hnew => ?_
+      have h := state_read (n := x.1) g.world g.places hs hp (known_state hm hs).2.1
+      obtain ⟨good, gr⟩ := setState_good (n := x.1) g.world (state_write g.places hs hp h) (state_write g.places hs hp hnew)
+      simp only [hx.2, ite_true]
+      exact (g.grow gr good).next hw.2
+    · cases hc
+  case KeyS =>
+    obtain ⟨_, hc⟩ := hc
+    split at hc
+    · next k hb =>
+      obtain ⟨type, hkey, ha⟩ := is_some hc
+      obtain ⟨t, hkey, hty⟩ := Option.bind_eq_some_iff.mp hkey
+      obtain ⟨kind, hkind, hkey⟩ := Option.bind_eq_some_iff.mp hkey
+      refine (g.scope hw.1 hb).bind fun n hn => (g.use hn).bind fun x hx => ?_
+      obtain ⟨rest, e, _⟩ := path_kind hkind hx.2
+      obtain ⟨hsize, hall, _⟩ := g.world.scopes n x hx.1 _ _ _ e
+      have hlt : i.at < x.key.size := by rw [hsize, Array.size_map]; exact (Array.getElem?_eq_some_iff.mp hkey).1
+      have hv := Array.getElem?_eq_getElem hlt
+      refine (Ok.need hv).bind fun _ e => ?_
+      subst e
+      obtain ⟨type', ht, hp⟩ := hall _ _ hv
+      rw [Array.getElem?_map, hkey, Option.map_some, hty] at ht; cases ht
+      exact g.put hw.2 ha hp.has
+    · cases hc
+  case Outer =>
+    split at hc
+    · next k hb =>
+      cases hkind : m.kind? k.toNat with
+      | none => simp [hkind] at hc
+      | some kind =>
+      simp only [hkind, Option.any_some] at hc
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      refine (g.scope hw.1 hb).bind fun n hn => (g.use hn).bind fun x hx => ?_
+      obtain ⟨rest, e, hp⟩ := path_kind hkind hx.2
+      obtain ⟨_, _, y, hy, e⟩ := g.world.scopes n x hx.1 _ _ _ e
+      exact g.put hw.2 hc.2 (.scope hy (e ▸ hp))
+    · cases hc
+  case Current =>
+    obtain ⟨⟨_, h16⟩, hc⟩ := hc
+    split at hc
+    · next kind hkind =>
+      simp only [hkind, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true, beq_iff_eq] at hc
+      obtain ⟨path, hp⟩ := path_some (tables_good hm) i.at (.inr (by rw [hkind]; rfl))
+      have h16 : i.at.toUInt16.toNat = i.at := by simp [Nat.toUInt16, Nat.mod_eq_of_lt h16]
+      refine (Ok.need hkind).bind fun _ e => ?_
+      subst e
+      refine (Ok.need hp).bind fun _ e => ?_
+      subst e
+      refine (g.useIn hw.1 hc.1.1).bind fun x _ => g.putRow hw.2 (reg_lt hc.2) fun j v hv => ?_
+      match j with
+      | 0 => cases hv; exact ⟨_, hc.1.2, .bool⟩
+      | 1 =>
+        cases hv
+        refine ⟨_, hc.2, ?_⟩
+        cases hf : (s.world.current x.1 _).bind _ with
+        | none => exact .noScope
+        | some k =>
+          obtain ⟨k', _, hf⟩ := Option.bind_eq_some_iff.mp hf
+          split at hf
+          · next y hy =>
+            split at hf
+            · next e => cases hf; exact .scope hy (by rw [h16, hp, e])
+            · cases hf
+          · cases hf
+      | j + 2 => simp at hv
+    · cases hc
+  case Close =>
+    obtain ⟨hc, _⟩ := hc
+    split at hc
+    · next k ha =>
+      refine (g.scope hw.1 ha).bind fun n hn => (g.use hn).bind fun x hx => ⟨?_, x, hx.1, ?_⟩
+      · exact Fine.goOn (s := { s with pc := s.pc + 1 }) ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩ hw.2
+      · obtain ⟨_, _, ht⟩ := reg_some ha
+        obtain ⟨kind, hkind⟩ := Option.isSome_iff_exists.mp (types_good hm ht)
+        obtain ⟨rest, e, _⟩ := path_kind hkind hx.2
+        rw [e]; simp
+    · cases hc
+  case Undo =>
+    exact ⟨Fine.goOn (s := { s with pc := s.pc + 1 }) ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩ hw, trivial⟩
+  case Quit => trivial
+  case Ask | Single | Together =>
+    obtain ⟨⟨_, hc⟩, _⟩ := hc
+    split at hc
+    · next row hr =>
+      simp only [hr, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      refine Ok.useSteps fun n => (Ok.need hr).bind fun _ e => ?_
+      subst e
+      refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
+      exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+    · cases hc
+  case Open =>
+    obtain ⟨⟨_, hc⟩, _⟩ := hc
+    split at hc
+    · next row hr =>
+      simp only [hr, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      refine Ok.useSteps fun n => (Ok.need hr).bind fun _ e => ?_
+      subst e
+      have hr' := hr
+      simp only [Module.row, hop, Option.map_eq_some_iff] at hr'
+      obtain ⟨kind, hkind, e⟩ := hr'
+      refine (Ok.need hkind).bind fun _ e => ?_
+      subst e
+      refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
+      have asks : EndGood m last (.rest (.asks .Open i.at inputs) { s with steps := n }) :=
+        ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+      split
+      · exact asks
+      · next h0 =>
+        have h1 : 0 < inputs.size := by
+          rw [h.1, ← e]; simp [Kind.outside, h0]; omega
+        obtain ⟨type, ht, hv⟩ := h.2 0 _ (Array.getElem?_eq_getElem h1)
+        rw [← e] at ht
+        simp only [Kind.outside, beq_iff_eq, h0, ite_false, List.getElem?_toArray, Array.getElem?_append, List.size_toArray,
+          List.length_cons, List.length_nil, Nat.zero_lt_succ, ite_true, Nat.zero_add, List.getElem?_cons_zero,
+          Option.some.injEq] at ht
+        subst ht
+        rw [Array.getElem?_eq_getElem h1]
+        generalize inputs[0] = v at hv
+        cases hv with
+        | noScope => exact ((g.steps n).use (Has.noScope (k := 0))).bind fun _ _ => asks
+        | scope h2 h3 => exact ((g.steps n).use (.scope h2 h3)).bind fun _ _ => asks
+    · cases hc
 
 /-! ## A whole run -/
 
@@ -1076,12 +1246,108 @@ def Module.after (m : Module) (s : State) : Nat → Run State
   | 0 => .ok s
   | n + 1 => m.step s >>= (m.after · n)
 
+/-- A new task with inputs of the right types is good. -/
+theorem begin_good (hf : m.checkFunc f = true) (hw : WorldGood w) (hp : PlacesGood m w places)
+    (h : Fit m w (f.takes m) inputs) : Good m ⟨f.results, w⟩ (f.begin inputs steps w places) := by
+  have hsize : inputs.size = f.inputs.toNat := by
+    have := (func_regs hf).2
+    rw [h.1]; simp only [Func.takes, Array.size_map, Array.size_extract]; omega
+  refine Fine.goOn (st := f.entry) ⟨hf, ⟨?_, fun j type v hj ht hv => ?_⟩, rfl, hw, hp, Grows.rfl⟩ (func_entry hf)
+  · have := (func_regs hf).2
+    simp only [Func.begin, fill, Array.size_append, Array.size_replicate]; omega
+  · dsimp only [Func.begin] at ht hv
+    by_cases h1 : j < f.inputs.toNat
+    · simp only [fill, Array.getElem?_append, hsize, h1, ite_true] at hv
+      obtain ⟨type', hty, h⟩ := h.2 j v hv
+      obtain ⟨t, ht', hty'⟩ := reg_some ht
+      simp only [Func.takes, Array.getElem?_map, Array.getElem?_extract] at hty
+      split at hty
+      · rw [Nat.zero_add, ht', Option.map_some, hty'] at hty; cases hty; exact h
+      · cases hty
+    · exact absurd (by
+        simp only [stateOf, Func.entry, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx]
+        cases f.regs[j]? <;> simp [h1]) hj
+
+theorem no_inputs (h0 : f.inputs = 0) : Fit m w (f.takes m) #[] :=
+  ⟨by simp [Func.takes, h0], fun j v hv => by simp at hv⟩
+
 theorem start_good (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h0 : f.inputs = 0) :
-    Good m f.results (m.start f steps) :=
-  have hf := func_good hm h
-  Fine.goOn (st := f.entry) ⟨hf, ⟨by simp [Module.start, fill], fun j type v hj _ _ => absurd (by
-    simp only [stateOf, Func.entry, Array.getD_eq_getD_getElem?, Array.getElem?_mapIdx, h0]
-    cases f.regs[j]? <;> simp) hj⟩, rfl, fun n row h => by simp [Module.start] at h⟩ (func_entry hf)
+    Good m ⟨f.results, (World.load {} m).1⟩ (m.start f steps) :=
+  have ⟨h1, _, h2⟩ := load_good hm new_good
+  begin_good (func_good hm h) h1 h2 (no_inputs h0)
+
+/-- **What a task asked for comes, and it can go on**: any values of the right types. -/
+theorem answer_good (g : Good m last s) (h : s.answer m results = some s')
+    (hr : ∀ i row, s.func.code[s.pc]? = some i → m.row i = some row → Fit m s.world row.results results) : Good m last s' := by
+  obtain ⟨st, hknown, g⟩ := g
+  obtain ⟨i, hi, hc, _, hw⟩ := func_ins g.func hknown
+  simp only [State.answer, hi, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at h
+  obtain ⟨row, hrow, h⟩ := h
+  split at h
+  · cases h
+    have hr := hr i row hi hrow
+    have asks : ((m.reg s.func i.a.toNat).isSome = true ∧ m.checkRow s.func i.a.toNat row.results = true) ∧
+        fits (m.known s.func) (s.pc + 1) (callState st i.a.toNat row.results.size) = true := by
+      cases hop : i.op <;> simp only [Module.row, hop] at hrow <;> try (cases hrow; done)
+      all_goals
+        simp only [Module.checkIns, Module.waysOn, Module.row, hop, hrow, Bool.and_eq_true, leads_if, leads_one] at hc hw
+        exact ⟨⟨hc.1.1.2, hc.1.2.1⟩, hw.2⟩
+    obtain ⟨⟨ha, hres⟩, hk⟩ := asks
+    obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp ha
+    have hlt := g.regs.1 ▸ reg_lt ha
+    have hkept : (s.regs.extract 0 i.a.toNat).size = i.a.toNat := by rw [Array.size_extract]; omega
+    refine Fine.goOn (st := callState st i.a.toNat row.results.size) ⟨g.func, ⟨?_, fun j type v hj ht hv => ?_⟩, g.stack,
+      g.world, g.places, g.grows⟩ hk
+    · have : i.a.toNat + results.size ≤ s.func.regs.size := by
+        rw [hr.1]
+        cases hn : row.results.size with
+        | zero => have := reg_lt ha; omega
+        | succ n =>
+          obtain ⟨_, ht, _⟩ := row_each hres n (by omega)
+          have := reg_lt ht
+          omega
+      have := g.regs.1
+      simp only [fill, Array.size_append, Array.size_replicate, hkept]; omega
+    · dsimp only at ht hv
+      by_cases h1 : j < i.a.toNat
+      · refine g.regs.2 j type v (callState_kept h1 hj) ht ?_
+        simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, Nat.lt_add_right, ite_true,
+          Array.getElem?_extract] at hv
+        split at hv
+        · rwa [Nat.zero_add] at hv
+        · cases hv
+      · by_cases h2 : j < i.a.toNat + results.size
+        · simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, h2, ite_true, ite_false] at hv
+          obtain ⟨type', hty, hv'⟩ := hr.2 _ _ hv
+          obtain ⟨type'', ht', hty'⟩ := row_each hres (j - i.a.toNat) (by have := hr.1; omega)
+          rw [show i.a.toNat + (j - i.a.toNat) = j by omega, ht] at ht'
+          rw [hty] at hty'; cases ht'; cases hty'; exact hv'
+        · exact absurd (callState_after (by have := hr.1; omega)) hj
+  · cases h
+
+/-- What others did in between leaves it good, at any instruction. -/
+theorem Good.grow (g : Good m last s) (gr : Grows s.world w) (hw : WorldGood w) :
+    Good m ⟨last.results, w⟩ { s with world := w } := by
+  obtain ⟨st, hk, g⟩ := g
+  have g := g.grow gr hw
+  refine ⟨st, hk, g.func, g.regs, ?_, g.world, g.places, Grows.rfl⟩
+  have : ∀ {stack results}, StackGood m w last results stack → StackGood m w ⟨last.results, w⟩ results stack := by
+    intro stack
+    induction stack with
+    | nil => exact id
+    | cons f rest ih => exact fun ⟨h1, h2, h3, h4, h5⟩ => ⟨h1, h2, h3, h4, ih h5⟩
+  exact this g.stack
+
+theorem Asking.grow (h : Asking m s what) (gr : Grows s.world w) : Asking m { s with world := w } what := by
+  cases what with
+  | asks op k inputs =>
+    obtain ⟨i, row, h1, h2, h3, h4, h5⟩ := h
+    exact ⟨i, row, h1, h2, h3, h4, h5.grow gr⟩
+  | close n =>
+    obtain ⟨x, hx, h⟩ := h
+    obtain ⟨x', hx', e⟩ := gr.scopes _ _ hx
+    exact ⟨x', hx', e ▸ h⟩
+  | undo => trivial
 
 /-- However many steps a checked module takes, the state is good, or it ended in a good way. -/
 theorem after_good (hm : m.check = true) (g : Good m last s) (n : Nat) : Ok m last (m.after s n) (Good m last) := by
@@ -1093,7 +1359,7 @@ theorem after_good (hm : m.check = true) (g : Good m last s) (n : Nat) : Ok m la
 theorem set_holds (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h0 : f.inputs = 0)
     (ha : m.after (m.start f steps) n = .ok s) :
     ∃ st, (m.known s.func)[s.pc]? = some (some st) ∧ ∀ r type, isSet st r = true → m.reg s.func r = some type →
-      ∃ v, s.regs[r]? = some v ∧ Has m s.rows v type := by
+      ∃ v, s.regs[r]? = some v ∧ Has m s.world v type := by
   have g := after_good hm (start_good (steps := steps) hm h h0) n
   rw [ha] at g
   obtain ⟨st, hk, g⟩ := g
@@ -1113,7 +1379,7 @@ theorem never_wrong (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (
 
 /-- Its results are as many as it promised, and each has the type that was promised. -/
 theorem results_good (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h0 : f.inputs = 0)
-    (hr : m.run (m.start f steps) = some (.done results rows)) : Results m rows f.results results :=
-  run_good hm (start_good hm h h0) hr
+    (hr : m.run (m.start f steps) = some (.done results w)) : Results m w f.results results :=
+  (run_good hm (start_good hm h h0) hr).2.2
 
 end Drip

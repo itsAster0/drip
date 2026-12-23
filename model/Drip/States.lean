@@ -33,6 +33,12 @@ def lendState (st : States) (b : Nat) : RegState :=
   | .owned => .lent b
   | other => other
 
+/-- `count` registers from `a` on are set. -/
+def rowState (st : States) (a count : Nat) : States :=
+  st.mapIdx fun j x => if a ≤ j ∧ j < a + count then .owned else match x with
+    | .lent s => if a ≤ s ∧ s < a + count then .unset else x
+    | _ => x
+
 /-- What a waiting function keeps in a register: `a` and all after it belong to the function that it called. -/
 def keptState (a : Nat) : RegState → RegState
   | .lent s => if a ≤ s then .unset else .lent s

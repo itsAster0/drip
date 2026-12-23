@@ -8,6 +8,13 @@ import Drip
 #print axioms Drip.never_wrong
 #print axioms Drip.set_holds
 #print axioms Drip.results_good
+#print axioms Drip.sameState_right
+#print axioms Drip.load_good
+#print axioms Drip.state_read
+#print axioms Drip.state_write
+#print axioms Drip.answer_good
+#print axioms Drip.move_good
+#print axioms Drip.never_wrong_tasks
 #print axioms Drip.Share.step_same
 #print axioms Drip.Share.unseen
 #print axioms Drip.Share.one_owner

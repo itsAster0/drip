@@ -1,8 +1,11 @@
-import Drip.Check
+import Drip.Same
 import Drip.Num
 import Drip.Text
+import Std.Data.HashMap
 
-/-! The interpreter. It doesn't trust the check: whatever the check should have refused ends in `End.wrong`. -/
+/-! The interpreter. It doesn't trust the check: whatever the check should have refused ends in `End.wrong`.
+
+One run is one task, from its start or its last pause to the next one. What all tasks and versions have together is in `World`. -/
 
 namespace Drip
 
@@ -24,6 +27,8 @@ inductive Value where
   | record (row : Nat)
   | nil
   | some (v : Value)
+  /-- The number that the engine gave it. 0 is no scope, and 1 is the app, which is never a value. -/
+  | scope (n : Nat)
   /-- A register that holds nothing. Reading it is wrong. -/
   | unset
   deriving Inhabited
@@ -44,8 +49,52 @@ def Key.value : Key → Value
   | _ => none
 
 structure Row where
+  /-- The version that made it, because `record` is a place in its table -/
+  mod : Module
   record : UInt16
   fields : Array Value
+
+/-- A scope that the engine opened -/
+structure Scope where
+  path : Path
+  /-- The number of the one around it -/
+  parent : Nat
+  key : Array Value
+  /-- Its states are gone. The number stays known. -/
+  gone : Bool := false
+
+/-- What something held before a change -/
+inductive Note where
+  /-- All values of a state, by its place in `World.known` -/
+  | state (scope place : Nat) (old : Array Value)
+  /-- Field `k` of `rows[row]` -/
+  | field (row k : Nat) (old : Value)
+
+/-- What all tasks have together -/
+structure World where
+  rows : Array Row := #[]
+  /-- Records from here on were made since the last pause, so they need no notes. -/
+  fresh : Nat := 0
+  /-- What each number of a state stands for: the first version that had it, and its place there. Two versions with the same
+  state have one number for it. -/
+  known : Array (Module × Nat) := #[]
+  scopes : Std.HashMap Nat Scope := .insertMany ∅ [(1, { path := [], parent := 0, key := #[] })]
+  /-- The values of each state, by the numbers of its scope and of the state. One that isn't there reads as zero. -/
+  states : Std.HashMap (Nat × Nat) (Array Value) := ∅
+  /-- What the engine says: the open scope of this kind right inside that one. It can be anything. -/
+  current : Nat → Path → Option Nat := fun _ _ => none
+  /-- Newest first -/
+  notes : List Note := []
+
+/-- Puts `new` in a state, with a note of the values that were there. -/
+def World.setState (w : World) (scope place : Nat) (old new : Array Value) : World :=
+  { w with notes := .state scope place old :: w.notes, states := w.states.insert (scope, place) new }
+
+/-- Puts `new` in field `k` of `rows[n]`, with a note of what was there. A record made since the last pause needs none. -/
+def World.setField (w : World) (n k : Nat) (old new : Value) : World :=
+  { w with
+    notes := if n < w.fresh then .field n k old :: w.notes else w.notes
+    rows := w.rows.modify n fun row => { row with fields := row.fields.setIfInBounds k new } }
 
 /-- A function that waits for the one it called. -/
 structure Frame where
@@ -63,11 +112,25 @@ structure State where
   /-- How many functions are inside each other, with this one. -/
   depth : Nat := 1
   steps : Nat
-  rows : Array Row := #[]
+  world : World := {}
+  /-- The number of each state of this version, as a place in `World.known` -/
+  places : Array Nat := #[]
+
+/-- What a task asks of the engine -/
+inductive Rest where
+  /-- `Ask`, `Single`, `Together` or `Open`, with its `k` and inputs. It stands at that instruction until `State.answer`. -/
+  | asks (op : Op) (k : Nat) (inputs : Array Value)
+  /-- Stands after its instruction already, like `undo`. -/
+  | close (scope : Nat)
+  | undo
 
 inductive End where
-  | done (results : Array Value) (rows : Array Row)
+  | done (results : Array Value) (world : World)
   | bug (b : Bug)
+  /-- `Quit`, or the states of a scope that it uses are gone. -/
+  | stopped
+  /-- It can go on once the engine has done this. -/
+  | rest (what : Rest) (s : State)
   /-- A value of another type, or a register, constant or instruction that isn't there. -/
   | wrong
 
@@ -81,6 +144,7 @@ def Ty.zero : Ty → Value
   | .map _ _ => .map #[]
   | .record _ => .record 0
   | .opt _ => .nil
+  | .scope _ => .scope 0
 
 /-- The zero of the type at `t`. The check refuses a `t` that isn't there. -/
 def Module.zero (m : Module) (t : UInt16) : Value := ((m.ty t).map Ty.zero).getD .nil
@@ -131,14 +195,29 @@ namespace State
 @[inline] def map (s : State) (r : UInt8) : Run (Array (Key × Value)) :=
   match s.regs[r.toNat]? with | some (.map xs) => .ok xs | _ => wrong
 
+@[inline] def scope (s : State) (r : UInt8) : Run Nat :=
+  match s.regs[r.toNat]? with | some (.scope n) => .ok n | _ => wrong
+
+/-- A scope whose states are still there. Whatever uses another one ends the task. -/
+@[inline] def use (s : State) (n : Nat) : Run Scope :=
+  match s.world.scopes[n]? with
+  | some x => if x.gone then .error .stopped else .ok x
+  | none => if n = 0 then .error .stopped else wrong
+
+/-- The scope in `r`, or the app when `kind` is 0, with its number -/
+@[inline] def useIn (s : State) (kind : UInt16) (r : UInt8) : Run (Nat × Scope) := do
+  let n ← if kind = 0 then .ok 1 else s.scope r
+  .ok (n, ← s.use n)
+
 @[inline] def key (s : State) (r : UInt8) : Run Key :=
   match s.regs[r.toNat]?.bind Value.key? with | some k => .ok k | none => wrong
 
-/-- `b` and `c` as numbers that are equal when they are. Both are Int or both are Bool. -/
+/-- `b` and `c` as numbers that are equal when they are. Both are Int, Bool or Scope. -/
 @[inline] def pair (s : State) (b c : UInt8) : Run (Int64 × Int64) :=
   match s.regs[b.toNat]?, s.regs[c.toNat]? with
   | some (.int x), some (.int y) => .ok (x, y)
   | some (.bool x), some (.bool y) => .ok (x.toInt64, y.toInt64)
+  | some (.scope x), some (.scope y) => .ok (0, if x = y then 0 else 1)
   | _, _ => wrong
 
 /-- The values of `count` registers from `b` on. With no register, `b` can be anything. -/
@@ -154,6 +233,12 @@ namespace State
 /-- Sets a register and goes to the next instruction. -/
 @[inline] def put (s : State) (r : UInt8) (v : Value) : Run State :=
   if r.toNat < s.regs.size then .ok { s with regs := s.regs.setIfInBounds r.toNat v, pc := s.pc + 1 } else wrong
+
+/-- Sets registers from `a` on and goes to the next instruction. -/
+@[inline] def putRow (s : State) (a : Nat) (values : Array Value) : Run State :=
+  if a + values.size ≤ s.regs.size then
+    .ok { s with pc := s.pc + 1, regs := s.regs.mapIdx fun j v => if a ≤ j then values.getD (j - a) v else v }
+  else wrong
 
 /-- Empties a register: one that is taken, or one that is about to be set, so that its list or map has one owner in Lean
 and changes in place. -/
@@ -171,7 +256,7 @@ def fill (values : Array Value) (size : Nat) : Array Value := values ++ Array.re
 /-- Ends this function and gives the results to the one that called it. They come after what that one kept. -/
 @[inline] def State.leave (s : State) (results : Array Value) : Run State :=
   match s.stack with
-  | [] => .error (.done results s.rows)
+  | [] => .error (.done results s.world)
   | f :: rest => .ok { s with
       func := f.func, pc := f.pc + 1, stack := rest, depth := s.depth - 1
       regs := fill (f.regs ++ results) f.func.regs.size }
@@ -185,12 +270,16 @@ def fill (values : Array Value) (size : Nat) : Array Value := values ++ Array.re
 /-- Field `k` of a record that a list or register holds. Those of the zero row are the zeros of `types`. -/
 @[inline] def Module.field (m : Module) (s : State) (types : Array UInt16) (k : Nat) : Value → Run Value
   | .record 0 => do .ok (m.zero (← need types[k]?))
-  | .record (n + 1) => need (s.rows[n]?.bind (·.fields[k]?))
+  | .record (n + 1) => need (s.world.rows[n]?.bind (·.fields[k]?))
   | _ => wrong
 
 /-- The texts in a list -/
 def textsIn (xs : Array Value) : Run (List String) :=
   xs.toList.mapM fun | .text t => .ok t | _ => wrong
+
+/-- The values of a state. One that isn't there reads as zero. -/
+def Module.values (m : Module) (w : World) (scope place : Nat) (types : Array UInt16) : Array Value :=
+  w.states[(scope, place)]?.getD (types.map m.zero)
 
 /-- At most this many functions inside each other, the first one too. -/
 def maxDepth : Nat := 200
@@ -288,9 +377,11 @@ def maxDepth : Nat := 200
     | .New => do
       let (r, types) ← need (m.recordOf (m.reg s.func i.a.toNat))
       let fields ← s.span i.b.toNat types.size
-      let s := { s with rows := s.rows.push { record := r, fields } }
-      s.put i.a (.record s.rows.size)
-    | .NoRow => s.put i.a (.record 0)
+      let s := { s with world := { s.world with rows := s.world.rows.push { mod := m, record := r, fields } } }
+      s.put i.a (.record s.world.rows.size)
+    | .NoRow => match m.reg s.func i.a.toNat with
+      | some (.scope _) => s.put i.a (.scope 0)
+      | _ => s.put i.a (.record 0)
     | .GetF => do
       let (_, types) ← need (m.recordOf (m.reg s.func i.b.toNat))
       s.put i.a (← m.field s types i.at (← s.get i.b))
@@ -299,10 +390,9 @@ def maxDepth : Nat := 200
       (match ← s.record i.a with
       | 0 => bug .NoRecord
       | n + 1 =>
-        if n < s.rows.size then
-          { s with rows := s.rows.modify n fun row =>
-            { row with fields := row.fields.setIfInBounds i.at v } }.next
-        else wrong)
+        match s.world.rows[n]?.bind (·.fields[i.at]?) with
+        | none => wrong
+        | some old => State.next { s with world := s.world.setField n i.at old v })
 
     | .NewL => s.put i.a (.list #[])
     | .LenL => do s.put i.a (.int (← whole (← s.list i.b).size))
@@ -442,15 +532,88 @@ def maxDepth : Nat := 200
       let s ← s.useSteps (text.utf8ByteSize / 512)
       s.put i.a (.list ((splitText text part).map .text))
 
-/-- Runs until the end. `none` would mean that it never ends, which the steps don't allow, but that isn't proved. -/
+    | .GetS => do
+      let (state, types) ← need (m.stateAt i.at)
+      let (n, x) ← s.useIn state.scope i.b
+      let place ← need s.places[i.at]?
+      if m.path state.scope.toNat = some x.path then s.putRow i.a.toNat (m.values s.world n place types) else wrong
+    | .SetS => do
+      let (state, types) ← need (m.stateAt i.at)
+      let (n, x) ← s.useIn state.scope i.b
+      let place ← need s.places[i.at]?
+      let new ← s.span i.a.toNat types.size
+      if m.path state.scope.toNat = some x.path then
+        State.next { s with world := s.world.setState n place (m.values s.world n place types) new }
+      else wrong
+    | .KeyS => do
+      let x ← s.use (← s.scope i.b)
+      s.put i.a (← need x.key[i.at]?)
+    | .Outer => do
+      let x ← s.use (← s.scope i.b)
+      s.put i.a (.scope x.parent)
+    | .Current => do
+      let kind ← need (m.kind? i.at)
+      let path ← need (m.path i.at)
+      let (n, _) ← s.useIn kind.parent i.b
+      let found := (s.world.current n path).bind fun k => match s.world.scopes[k]? with
+        | some x => if x.path = path then some k else none
+        | none => none
+      s.putRow i.a.toNat #[.bool found.isSome, .scope (found.getD 0)]
+    | .Close => do
+      let n ← s.scope i.a
+      let _ ← s.use n
+      .error (.rest (.close n) { s with pc := s.pc + 1 })
+    | .Undo => .error (.rest .undo { s with pc := s.pc + 1 })
+    | .Quit => .error .stopped
+    | .Ask | .Single | .Together => do
+      let s ← s.useSteps 1
+      let row ← need (m.row i)
+      let inputs ← s.span (i.a.toNat + row.beforeInputs) row.inputs.size
+      .error (.rest (.asks i.op i.at inputs) s)
+    | .Open => do
+      let s ← s.useSteps 1
+      let row ← need (m.row i)
+      let kind ← need (m.kind? i.at)
+      let inputs ← s.span (i.a.toNat + row.beforeInputs) row.inputs.size
+      if kind.parent = 0 then
+        .error (.rest (.asks i.op i.at inputs) s)
+      else match (inputs[0]? : Option Value) with
+        | some (.scope n) => do
+          let _ ← s.use n
+          .error (.rest (.asks i.op i.at inputs) s)
+        | _ => wrong
+
+/-- What it asked for is there: the results come where a call would leave them, and it goes on. `none` when it asked for
+nothing, or for another number of them. -/
+def State.answer (m : Module) (s : State) (results : Array Value) : Option State := do
+  let i ← s.func.code[s.pc]?
+  let row ← m.row i
+  if results.size = row.results.size then
+    some { s with pc := s.pc + 1, regs := fill (s.regs.extract 0 i.a.toNat ++ results) s.regs.size }
+  else none
+
+/-- Runs until the end or a pause. `none` would mean that it never ends, which the steps don't allow, but that isn't proved. -/
 def Module.run (m : Module) (s : State) : Option End :=
   match m.step s with
   | .ok s => m.run s
   | .error e => some e
 partial_fixpoint
 
-/-- A function without inputs, before its first instruction. -/
-def Module.start (_ : Module) (f : Func) (steps : Nat) : State :=
-  { func := f, regs := fill #[] f.regs.size, steps }
+/-- A function with its inputs, before its first instruction -/
+def Func.begin (f : Func) (inputs : Array Value) (steps : Nat) (world : World) (places : Array Nat) : State :=
+  { func := f, regs := fill inputs f.regs.size, steps, world, places }
+
+/-- Gives each state of a version its number: the one that it has already, or a new one. -/
+def World.load (w : World) (m : Module) : World × Array Nat :=
+  let same := w.known.map fun (old, j) => (old, samePairs old m, j)
+  (List.range m.states.size).foldl (init := (w, #[])) fun (w, places) k =>
+    match same.findIdx? fun (old, pairs, j) => sameState old pairs j m k with
+    | some place => (w, places.push place)
+    | none => ({ w with known := w.known.push (m, k) }, places.push w.known.size)
+
+/-- A function without inputs, alone in a new world -/
+def Module.start (m : Module) (f : Func) (steps : Nat) : State :=
+  let (world, places) := World.load {} m
+  f.begin #[] steps world places
 
 end Drip

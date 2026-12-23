@@ -14,6 +14,10 @@ def number (size : Nat) (n : Nat) : ByteArray :=
 def many (xs : Array α) (one : α → ByteArray) : ByteArray :=
   xs.foldl (fun out x => out ++ one x) (number 4 xs.size)
 
+def flag (b : Bool) : ByteArray := number 1 b.toNat
+
+def text (t : String) : ByteArray := many t.toUTF8.data (⟨#[·]⟩)
+
 def Drip.Ty.bytes (t : Ty) : ByteArray :=
   let (case, x, y) : Nat × UInt16 × UInt16 := match t with
     | .int => (0, 0, 0)
@@ -24,19 +28,27 @@ def Drip.Ty.bytes (t : Ty) : ByteArray :=
     | .map k v => (5, k, v)
     | .record r => (6, r, 0)
     | .opt t => (7, t, 0)
+    | .scope kind => (8, kind, 0)
   number 1 case ++ number 2 x.toNat ++ number 2 y.toNat
 
 def Drip.Ins.bytes (i : Ins) : ByteArray :=
   ⟨#[(Op.all.idxOf i.op).toUInt8, i.a, i.b, i.c]⟩ ++ number 4 i.k.toUInt32.toNat
 
 def Drip.Func.bytes (f : Func) : ByteArray :=
-  number 1 f.inputs.toNat ++ many f.lent (fun lent => number 1 lent.toNat) ++ many f.results (number 2 ·.toNat)
+  number 1 f.inputs.toNat ++ flag f.pauses ++ flag f.sets ++ flag f.inside ++ many f.lent flag ++ many f.results (number 2 ·.toNat)
     ++ many f.regs (number 2 ·.toNat) ++ many f.code Ins.bytes
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
-  "DRIP".toUTF8 ++ number 4 2 ++ many m.types Ty.bytes ++ many m.records (many · (number 2 ·.toNat))
+  let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
+  "DRIP".toUTF8 ++ number 4 3 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+    ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key)
+    ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means ++ flag s.saved
+      ++ number 4 s.first.toNat)
+    ++ many m.effects (fun e => text e.name ++ ids e.inputs ++ ids e.results)
+    ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after)
+    ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
-    ++ many m.texts (fun t => many t.toUTF8.data (⟨#[·]⟩)) ++ many m.funcs Func.bytes
+    ++ many m.texts text ++ many m.funcs Func.bytes
 
 /-! ## The modules -/
 
@@ -60,7 +72,7 @@ def types : Array Ty := #[
 
 def base : Module := {
   types
-  records := #[#[0, 3], #[0, 7], #[1]]
+  records := #[{ fields := #[0, 3] }, { fields := #[0, 7] }, { fields := #[1] }]
   ints := #[9223372036854775807, -9223372036854775808]
   nums := #[1.5, -2.5, 0.0, 1e300, 9223372036854775808.0, -0.0, -9223372036854775808.0,
     7.5, 0.1, 1125899906842624.25, 1e21, 5e-7, 123.456, 1e23, 4.35]
@@ -86,6 +98,7 @@ def zero (type r : Nat) : Ins :=
   | .map _ _ => i .NewM r
   | .record _ => i .NoRow r
   | .opt _ => i .Nil r
+  | .scope _ => i .NoRow r
 
 /-- Starts with a zero in each register that isn't an input. The jumps in `code` count from its own start. -/
 def ready (f : Func) : Func :=
@@ -94,7 +107,7 @@ def ready (f : Func) : Func :=
     | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .JumpNil | .TryL | .TryM | .Each =>
       { x with k := x.k + first.size.toInt32 }
     | _ => x
-  { f with code := first ++ f.code.map moved }
+  { f with code := first ++ f.code.map moved, sets := f.sets || f.code.any (·.op == .SetF) }
 
 /-- Function 0 with these registers, which start as zero. -/
 def one (results : Array UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
@@ -170,12 +183,12 @@ def good : Module := { base with funcs := #[{ code := #[ret] }] }
 
 /-- `good` with other types or records. -/
 def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArray :=
-  { good with types, records }.bytes
+  { good with types, records := records.map fun fields => { fields } }.bytes
 
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (32 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (52 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
