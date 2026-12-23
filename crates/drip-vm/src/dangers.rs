@@ -1292,7 +1292,7 @@ fn memory_runs_out_in_a_task() {
 /// Random apps, where all of this is looked at after each step.
 #[test]
 fn random_apps() {
-    let (apps, steps) = if cfg!(miri) { (2, 12) } else { (400, 40) };
+    let (apps, steps) = if cfg!(miri) { (1, 40) } else { (400, 40) };
     for seed in 0..apps {
         let first = check(random_tasks(seed, seed)).unwrap();
         let second = check(moved(random_tasks(seed, seed + 1))).unwrap();
