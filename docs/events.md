@@ -469,7 +469,8 @@ The compiler also has to:
 - **Write a shape for each `saved`**, and for every type in it. Until then it writes `saved: None`, and nothing of a program is kept.
   - `Plain` has the name of the language: `int`, `date`, or the path of a `type` such as `CourseId`. Records and enums have their path
     without inputs, and a type with inputs has one shape for each set of them. Two types never share a name.
-  - Each record type of the module has one `Record` shape, so a type that holds itself leads back to the same number.
+  - Each record type of the language has one `Record` shape, so a type that holds itself leads back to the same number. Two of them
+    can share a record of the module, such as `Box<date>` and `Box<int>`.
   - `slots` are the types of the registers. The check compares them with the parts: `T?` is an `Opt` where that can be, and else a Bool
     before T. An enum has its case first, then for an `error` the `Opt` of its text. `Part::slots` says where each value of a case is.
   - An enum that is kept in a record, and an item of several slots, have no shape for that record. Nobody sees it.
