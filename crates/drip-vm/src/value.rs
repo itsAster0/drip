@@ -34,7 +34,7 @@ impl Vm {
             | (Type::Num, Value::Num(_))
             | (Type::Bool, Value::Bool(_))
             | (Type::Text, Value::Text(_))
-            | (Type::Opt(_), Value::Nil) => true,
+            | (Type::Opt(_) | Type::Record(_), Value::Nil) => true,
             (Type::Opt(inner), value) => self.fits(value, inner, depth),
             (Type::List(item), Value::List(items)) => {
                 items.iter().all(|value| self.fits(value, item, depth + 1))
@@ -62,7 +62,7 @@ impl Vm {
     fn make(&mut self, value: &Value, ty: u16) -> Result<u64, Bug> {
         let kind = self.heap.types[usize::from(ty)];
         Ok(match (kind, value) {
-            (Type::Opt(_), Value::Nil) => 0,
+            (Type::Opt(_) | Type::Record(_), Value::Nil) => 0,
             (Type::Opt(inner), value) => match self.make(value, inner)? {
                 0 => SOME_ZERO,
                 value => value,
@@ -116,7 +116,7 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Int | Type::Num | Type::Bool | Type::Scope(_) => {}
             Type::Text => take(self.heap.texts[at].len() / 8)?,
-            Type::Opt(_) if value == 0 => {}
+            Type::Opt(_) | Type::Record(_) if value == 0 => {}
             Type::Opt(inner) => self.measure(some(value), inner, depth, left)?,
             Type::List(item) => {
                 let items = &self.heap.lists[at].items;
@@ -162,7 +162,7 @@ impl Vm {
             Type::Bool => Value::Bool(value != 0),
             Type::Scope(_) => Value::Scope(value),
             Type::Text => Value::Text(self.heap.str(value).into()),
-            Type::Opt(_) if value == 0 => Value::Nil,
+            Type::Opt(_) | Type::Record(_) if value == 0 => Value::Nil,
             Type::Opt(inner) => self.value(some(value), inner),
             Type::List(item) => {
                 let items = self.heap.lists[at].items.iter();

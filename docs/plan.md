@@ -124,11 +124,11 @@ what to write.
 
 - [x] [The IR](ir.md), and instructions from it
 - [x] The built-in functions for numbers, text, lists and maps
-- [ ] Those that need new instructions: `split`, sorting text, and a `num` or `duration` in a text
+- [x] Those that need new instructions: `split`, sorting text, and a `num` or `duration` in a text
 - [x] Modules that use each other
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
-- [x] Every example in the docs is checked by the tests, and run when it uses no state, effects or screens. `drip docs`
+- [x] Every example in the docs is checked by the tests, and run when it uses no sources or screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   The starters of the four that need no screens, state or effects are made, with hidden tests
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
@@ -140,12 +140,12 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 ## 6. State and events
 
-- [ ] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
+- [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again
-- [ ] Effects, `else`, `else undo`, `together`, `single fn`
+      else is drawn again. Missing are `every`, `after:` and what needs a screen
+- [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
-- [ ] `scope`
+- [ ] `scope`. Missing is `Account.forget`
 - [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
@@ -280,8 +280,8 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 - [x] Calls whose frames lie on each other, several results, lending and taking lists, and where a bug was
 - [x] Lists: one field of an item, a loop in one step, sums, inserting and joining. A limit on copying
 - [x] Text and numbers: a `num` as text, comparing, splitting and cutting
-- [ ] The compiler uses `FindT` and `CutT`, and jumps straight to a `Ret`, which makes `if n < 2 { return n }` faster
-- [ ] Random programs from source with the new functions for text
+- [x] The compiler uses `FindT` and `CutT`, and jumps straight to a `Ret`, which makes `if n < 2 { return n }` faster
+- [x] Random programs from source with the new functions for text
 
 What waits:
 - **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when

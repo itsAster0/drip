@@ -188,6 +188,8 @@ pub struct World {
     pub versions: Vec<Version>,
     /// All but the one that runs.
     pub tasks: Vec<Task>,
+    /// `Task::began` of the one that runs, because it may no longer have its inputs in registers.
+    pub began: Vec<Slot>,
     /// Also those that are closed, because the outside may still have their numbers.
     pub scopes: HashMap<u64, Scope, BuildHasherDefault<NumberHasher>>,
     /// Those of open scopes, and what a task waits to open.
@@ -298,6 +300,7 @@ impl World {
             let scopes = self.scopes.values().flat_map(|scope| &scope.values);
             let keys = self.keys.iter().flat_map(|key| &key.parts);
             let began = self.tasks.iter().flat_map(|task| &task.began);
+            let began = began.chain(&self.began);
             for slot in self.slots.iter().chain(scopes).chain(keys).chain(began) {
                 found(slot.kind, slot.value);
             }

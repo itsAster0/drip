@@ -394,6 +394,65 @@ source stops: [bus.Stop] = bus.fetch_stops()
 fn f(x: int) { if x == 1 { break } }
 --- right
 fn f(xs: [int]) { for x in xs { if x == 1 { break } } }
+=== E047 This would end what others wait for
+`else undo` ends the whole event, also from inside a function that it calls. Several events can wait for one `single fn`, so what it
+calls uses `else fail`, and it says `else undo` itself.
+--- wrong
+use bus
+state trips = 0
+fn load() -> int! {
+  let all = bus.fetch_stops() else undo
+  return all.len
+}
+single fn refresh() -> int! { load() }
+--- right
+use bus
+state trips = 0
+fn load() -> int! {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+single fn refresh() -> int! {
+  trips += 1
+  let count = load() else undo
+  return count
+}
+=== E048 Those that wait wouldn't know
+In a `single fn`, `else undo` takes back its own changes and hands the error to all that wait for it. So it needs a `!` after its
+result, and a kind of error that can hold this one.
+--- wrong
+use bus
+state trips = 0
+single fn refresh() {
+  trips += 1
+  bus.fetch_stops() else undo
+}
+--- right
+use bus
+state trips = 0
+single fn refresh() -> nil! {
+  trips += 1
+  bus.fetch_stops() else undo
+}
+=== E049 It would wait for itself
+A `single fn` never runs twice at once. When it calls itself, also through others, the second call waits for the first, and the first
+for the second.
+--- wrong
+use bus
+single fn refresh() -> int! {
+  let all = bus.fetch_stops() else fail
+  return if all.len == 0 { again() } else { all.len }
+}
+fn again() -> int! { refresh() }
+--- right
+use bus
+single fn refresh() -> int! {
+  while true {
+    let all = bus.fetch_stops() else fail
+    if all.len > 0 { return all.len }
+  }
+  return 0
+}
 === E050 Drawing can't wait
 A screen is drawn many times each second, so nothing in it may pause. Fetched data comes from a `source`, everything else that waits
 belongs in an event. The message shows the calls that lead to the pause.
@@ -464,6 +523,15 @@ state hours = 24
 let day = hours * 60
 --- right
 let day = 24 * 60
+=== E056 A first value needs itself
+When the app starts, each state gets its first value after those that it reads. In a circle none of them can be the first.
+--- wrong
+state seats = free()
+state taken = 40 - seats
+fn free() -> int { 40 - taken }
+--- right
+state seats = 40
+state taken = 40 - seats
 === E060 Only inside its scope
 A scope, such as an account, is open or closed. Its values exist only while it's open, so what uses them says `in Account`.
 --- wrong
@@ -541,6 +609,15 @@ theme Base { view Bar(name: text) { card { text(name) } } }
 --- right
 view Bar(title: text) { text(title) }
 theme Base { view Bar(title: text) { card { text(title) } } }
+=== E077 Something private can't be saved yet
+It belongs in the phone's secure store, which isn't built yet. A file would hold it as it is.
+--- wrong
+type Login { user: text, password: private text }
+saved login: Login? = nil
+--- right
+type Login { user: text, password: private text }
+state login: Login? = nil
+saved user = ""
 === E080 The file doesn't say what it uses
 `needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
 --- wrong
@@ -597,14 +674,13 @@ fn f(password: private text) { log(password) }
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
 === E100 This can't run yet
-The code is right, but a part of the language that it uses isn't built yet, such as state, effects or screens. `drip check`
+The code is right, but a part of the language that it uses isn't built yet, such as screens or sources. `drip check`
 doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
-state count = 1
-fn main() -> int { count + 1 }
+screen Home() { text("Hi") }
+fn main() { go(Home()) }
 --- right
-fn next(count: int) -> int { count + 1 }
-fn main() -> int { next(1) }
+fn main() -> text { "Hi" }
 === E101 This is too large
 A function can have 256 values at once, and a record or an `enum` 256 fields. A function for any type can be used with 1,000 types.
 Split it into smaller ones. In the wrong example each call has a list inside the list of the one before, so the types never end.

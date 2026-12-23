@@ -70,12 +70,34 @@ HERE
 fn example(login: Login) {
 HERE
 }
+test "the kinds of errors" {
+  answer(Http.post, http.Page { body: "", status: 401 })
+  sign_in(Login { user: "a" }) else err {
+    check(err == .WrongPassword)
+    return
+  }
+  check(false)
+}
+test "an error inside" {
+  answer(Http.post, fail(.Offline))
+  sign_in(Login { user: "a" }) else err {
+    check(err == .Other(.Offline))
+    return
+  }
+  check(false)
+}
 === spec.md: fn like(card: Card) {
 use http
 needs Http("a.com")
 type Card { key id: int, likes: int }
 fn like_url(card: Card) -> text { "/like/{card.id}" }
 HERE
+test "a like stays" {
+  let card = Card { id: 1, likes: 3 }
+  answer(Http.post, http.Page { body: "", status: 200 })
+  like(card)
+  check(card.likes == 4)
+}
 === spec.md: source courses: [Course] = fetch_courses()
 type CourseId = new text
 type Course { key id: CourseId }
@@ -266,4 +288,30 @@ test "each one once" {
 test "what it says" {
   check(tell(.Done(3)) == "3 stops" && tell(.Failed("No")) == "No" && tell(.Waiting) == "Loading")
   check(area(2) == 2 && area(2, h: 3) == 6)
+}
+=== errors.md: use http
+test "the kind stays" {
+  answer(Http.get, fail(.Offline))
+  load_stops() else err {
+    check(err == .Offline && offline)
+    return
+  }
+  check(false)
+}
+=== errors.md: enum BuyError {
+test "a kind of its own" {
+  answer(Http.post, http.Page { body: "sold out", status: 200 })
+  buy("a") else err {
+    check(err == .SoldOut && err.message == "There are no tickets left")
+    return
+  }
+  check(false)
+}
+test "an error inside" {
+  answer(Http.post, fail(.TimedOut))
+  buy("a") else err {
+    check(err == .Other(.TimedOut))
+    return
+  }
+  check(false)
 }

@@ -4,6 +4,7 @@ mod app;
 mod explain;
 mod guide;
 mod json;
+mod live;
 mod run;
 
 use app::{App, load};

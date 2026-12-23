@@ -252,9 +252,9 @@ impl Real {
         let first = self.states.iter().rposition(|s| s.0 == kind).unwrap();
         match &self.live.vm.state_values(scope, first as u32).unwrap()[..] {
             [Value::Int(n)] => n.to_string(),
+            // The record that nobody may write
+            [Value::Nil] => "0".into(),
             [Value::Record(fields)] => match fields[..] {
-                // The record that nobody may write. No app here makes one like it.
-                [Value::Int(0), Value::Int(0)] => "0".into(),
                 [Value::Int(a), Value::Int(b)] => format!("({a} {b})"),
                 _ => panic!("two numbers"),
             },

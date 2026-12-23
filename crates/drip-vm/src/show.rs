@@ -10,11 +10,32 @@ enum Part {
 }
 
 impl Vm {
+    /// For tests: all states of the open scopes, by their numbers.
+    #[doc(hidden)]
+    pub fn show_states(&self) -> String {
+        let scopes = self.world.scopes.iter().filter(|(_, scope)| scope.open);
+        let mut scopes: Vec<_> = scopes.collect();
+        scopes.sort_unstable_by_key(|(number, _)| **number);
+        let mut out = String::new();
+        for (number, scope) in scopes {
+            _ = write!(out, "{number}:");
+            for slot in &scope.values {
+                _ = write!(out, " {}", self.show_as(slot.value, slot.ty));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     /// Writes a value as `docs/module.md` says. `ty` is its type in the module of `Vm::new`.
     pub fn show(&self, value: u64, ty: u16) -> String {
+        self.show_as(value, self.ty(ty))
+    }
+
+    fn show_as(&self, value: u64, ty: u16) -> String {
         let mut out = String::new();
         // What still has to be written, last part first. Values can be nested deeper than Rust's own stack allows.
-        let mut parts = vec![Part::Value(value, self.ty(ty), 0)];
+        let mut parts = vec![Part::Value(value, ty, 0)];
         while let Some(part) = parts.pop() {
             match part {
                 Part::Word(word) => out.push_str(word),

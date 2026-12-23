@@ -9,7 +9,7 @@ use super::{Checker, Node};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Act {
@@ -21,9 +21,18 @@ pub(crate) enum Act {
     Read,
     /// Keeps something `saved` in a view.
     Save,
+    /// Ends the whole event with `else undo`.
+    Undo,
 }
 
-const ACTS: [Act; 5] = [Act::Pause, Act::Wait, Act::Change, Act::Read, Act::Save];
+const ACTS: [Act; 6] = [
+    Act::Pause,
+    Act::Wait,
+    Act::Change,
+    Act::Read,
+    Act::Save,
+    Act::Undo,
+];
 
 /// Where something happens, which decides what is allowed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -68,7 +77,7 @@ impl Place {
 
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
-            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait) => false,
+            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
             (_, act) => matches!(act, Act::Pause | Act::Change),
@@ -109,6 +118,10 @@ struct Step {
     file: usize,
     span: Span,
     place: Place,
+    /// The `state` that it uses.
+    state: Option<Id>,
+    /// It runs in a `single fn`, for which others can wait.
+    single: bool,
     /// The calls around it that run it, by their address. The tree doesn't move until they get their answer.
     calls: Vec<usize>,
 }
@@ -132,6 +145,8 @@ struct ScopeNeed {
 struct Unit {
     file: usize,
     steps: Vec<Step>,
+    /// How many of them, from the start, belong to the first value of a state.
+    first: usize,
     needs: Vec<ScopeNeed>,
     /// Inputs that hold functions and are kept in a value, or given to a function that does.
     keeps: Vec<(usize, Option<(Id, usize)>)>,
@@ -177,8 +192,13 @@ struct Scan<'c, 'a, 't> {
     bound: HashMap<LocalId, &'t Expr>,
     calls: Vec<usize>,
     covered: Vec<Id>,
+    /// Inside something that runs in a `single fn`, and inside a function without a name.
+    single: bool,
+    small: bool,
     /// Calls with `else undo`.
     undone: Vec<(usize, usize, Span)>,
+    /// `else undo` in a `single fn` whose error can't be handed on, and whether the function can fail at all.
+    unsaid: Vec<(usize, Span, bool)>,
 }
 
 impl<'t> Scan<'_, '_, 't> {
@@ -200,6 +220,8 @@ impl<'t> Scan<'_, '_, 't> {
             file: self.unit.file,
             span,
             place,
+            state: None,
+            single: self.single,
             calls: if matches!(place, Place::IfKept(..)) {
                 vec![]
             } else {
@@ -237,7 +259,16 @@ impl<'t> Scan<'_, '_, 't> {
     fn handler(&mut self, value: Option<&'t Expr>, handler: &'t Handler, place: Place) {
         match &handler.kind {
             HandlerKind::Block { body, .. } => self.block(body, place),
-            HandlerKind::Undo => {
+            HandlerKind::Undo(pass) => {
+                // A `single fn` itself only takes back its own changes, and hands the error on.
+                if !self.single || self.small {
+                    self.step(Some(Act::Undo), None, handler.span, place);
+                } else if pass.is_none()
+                    && let DeclKind::Fn(function) = &self.c.decls[self.id].kind
+                {
+                    let fails = matches!(function.result, Type::OrError(..));
+                    self.unsaid.push((self.unit.file, handler.span, fails));
+                }
                 if let Some(Expr {
                     kind: ExprKind::Call(call),
                     span,
@@ -379,6 +410,9 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Decl(id, scope) => {
                 if matches!(self.c.nodes[*id], Node::State(_)) {
                     self.step(Some(Act::Read), None, span, place);
+                    if let Some(step) = self.unit.steps.last_mut() {
+                        step.state = Some(*id);
+                    }
                 }
                 if scope.is_none()
                     && self.c.decls[*id].member
@@ -426,7 +460,11 @@ impl<'t> Scan<'_, '_, 't> {
     /// A function that is called, or may be called, at this place.
     fn function(&mut self, value: &'t Expr, place: Place) {
         match &value.kind {
-            ExprKind::Small { body, .. } => self.block(body, place),
+            ExprKind::Small { body, .. } => {
+                let small = std::mem::replace(&mut self.small, true);
+                self.block(body, place);
+                self.small = small;
+            }
             ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
             ExprKind::Fn(Target::Effect(id, _)) => {
                 if self.c.is_waiting(*id) {
@@ -576,7 +614,10 @@ impl<'t> Scan<'_, '_, 't> {
                 self.function(input, Place::Event);
                 self.calls = calls;
             } else {
+                let single = self.single;
+                self.single |= function.kind == FnKind::Single;
                 self.function(input, place);
+                self.single = single;
                 if is_fn {
                     self.function(input, Place::IfKept(id, at));
                 }
@@ -617,6 +658,7 @@ impl<'t> Scan<'_, '_, 't> {
             DeclKind::Let(value) => self.body(&value.body, Place::Let),
             DeclKind::State { value, restart, .. } => {
                 self.body(&value.body, Place::First);
+                self.unit.first = self.unit.steps.len();
                 one(self, restart, Place::First);
             }
             DeclKind::Source {
@@ -644,6 +686,7 @@ impl<'t> Scan<'_, '_, 't> {
             DeclKind::Fn(function) => {
                 self.defaults(&function.inputs);
                 let word = function.kind == FnKind::Word;
+                self.single = function.kind == FnKind::Single;
                 one(
                     self,
                     &function.body,
@@ -714,6 +757,7 @@ fn gives_nothing(ty: &Type) -> bool {
 impl Checker<'_> {
     pub(super) fn what_it_does(&mut self) {
         let mut undone = vec![];
+        let mut unsaid = vec![];
         let mut units = vec![];
         for id in 0..self.decls.len() {
             let mut scan = Scan {
@@ -728,9 +772,13 @@ impl Checker<'_> {
                 calls: vec![],
                 covered: vec![],
                 undone: vec![],
+                unsaid: vec![],
+                single: false,
+                small: false,
             };
             scan.decl(&self.decls[id]);
             undone.extend(scan.undone);
+            unsaid.extend(scan.unsaid);
             units.push(scan.unit);
         }
         self.acts = Acts {
@@ -738,6 +786,8 @@ impl Checker<'_> {
             units,
         };
         self.forbidden();
+        self.undone_for_others(unsaid);
+        self.wait_circles();
         self.scopes_needed();
         let does = self.does_of_calls();
         for (call, file, span) in undone {
@@ -906,6 +956,7 @@ impl Checker<'_> {
                 (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
                 (Act::Read, true) => format!("`{name}` uses the state `{}` here", step.name),
                 (Act::Save, true) => format!("`{name}` keeps a `saved` value here"),
+                (Act::Undo, true) => format!("`{name}` ends the whole event here"),
                 (_, false) => format!("`{name}` calls `{}` here", step.name),
             };
             notes.push(Note {
@@ -1045,6 +1096,139 @@ impl Checker<'_> {
                 self.decls[id].scope = inner;
             }
         }
+    }
+
+    // Undo and circles.
+
+    fn is_single(&self, id: Id) -> bool {
+        matches!(self.nodes[id], Node::Fn(it) if it.kind == FnKind::Single)
+    }
+
+    /// Others can wait for a `single fn`, so it may not end the whole event, and it has to say what went wrong.
+    fn undone_for_others(&mut self, unsaid: Vec<(usize, Span, bool)>) {
+        let mut found = vec![];
+        for unit in &self.acts.units {
+            for step in unit.steps.iter().filter(|step| step.single) {
+                let undoes = step.to.is_some_and(|to| self.does(to, Act::Undo));
+                if undoes || step.act == Some(Act::Undo) {
+                    let notes = step.to.map_or(vec![], |to| self.way_to(to, Act::Undo));
+                    found.push((step.file, step.span, step.name.clone(), step.to, notes));
+                }
+            }
+        }
+        for (file, span, name, to, notes) in found {
+            let message = match to {
+                Some(_) => format!(
+                    "`{name}` can end the whole event with `else undo`, but others can wait for this `single fn`"
+                ),
+                None => "`else undo` ends the whole event here, but others can wait for this `single fn`".into(),
+            };
+            self.error_in(
+                file,
+                "E047",
+                span,
+                message,
+                "write `else fail` there, and `else undo` in the `single fn` itself",
+            )
+            .notes = notes;
+        }
+
+        for (file, span, fails) in unsaid {
+            let (message, fix) = if fails {
+                (
+                    "`else undo` hands the error on to those that wait for this `single fn`, but it's another kind of error",
+                    "give the kind of error a case that holds it, such as `Other(Error)`",
+                )
+            } else {
+                (
+                    "Others can wait for this `single fn`, and `else undo` has no way to tell them that it failed",
+                    "write a `!` after its result, or `-> nil!` when it has none",
+                )
+            };
+            self.error_in(file, "E048", span, message, fix);
+        }
+    }
+
+    /// A `single fn` that waits for itself would wait for ever, and a first value that needs itself is never there.
+    fn wait_circles(&mut self) {
+        let mut found = vec![];
+        for id in 0..self.decls.len() {
+            let name = &self.decls[id].name;
+            if self.is_single(id)
+                && let Some(way) = self.way_back(id, |_, step| step.to)
+            {
+                found.push((
+                    way,
+                    "E049",
+                    format!("`{name}` would wait for itself, because it never runs twice at once"),
+                    "leave out this call, or put what both need into a plain `fn`",
+                ));
+            }
+            if matches!(self.nodes[id], Node::State(_))
+                && let Some(way) = self.way_back(id, |_, step| step.to.or(step.state))
+            {
+                found.push((
+                    way,
+                    "E056",
+                    format!("The first value of `{name}` needs `{name}` itself"),
+                    "start with a plain value, and set it in an event",
+                ));
+            }
+        }
+        // Each circle once, and not for each one that is in it.
+        let mut seen: HashSet<(usize, Span)> = HashSet::new();
+        for (way, code, message, fix) in found {
+            let new = way
+                .iter()
+                .all(|note| !seen.contains(&(note.file, note.span)));
+            seen.extend(way.iter().map(|note| (note.file, note.span)));
+            let mut way = way.into_iter();
+            if let Some(first) = way.next().filter(|_| new) {
+                self.error_in(first.file, code, first.span, message, fix)
+                    .notes = way.collect();
+            }
+        }
+    }
+
+    /// The shortest way from what a declaration does itself back to it.
+    fn way_back(&self, start: Id, next: impl Fn(&Self, &Step) -> Option<Id>) -> Option<Vec<Note>> {
+        let mut from: HashMap<Id, (Id, &Step)> = HashMap::new();
+        let mut now = VecDeque::from([start]);
+        while let Some(id) = now.pop_front() {
+            let unit = &self.acts.units[id];
+            let steps = match self.nodes[id] {
+                Node::State(_) => &unit.steps[..unit.first],
+                _ => &unit.steps[..],
+            };
+            let runs = |step: &&Step| matches!(step.place, Place::Here | Place::First);
+            for step in steps.iter().filter(runs) {
+                let Some(to) = next(self, step) else { continue };
+                if from.contains_key(&to) {
+                    continue;
+                }
+                from.insert(to, (id, step));
+                now.push_back(to);
+                if to != start {
+                    continue;
+                }
+                let (mut way, mut at) = (vec![], start);
+                loop {
+                    let (id, step) = from[&at];
+                    let does = if step.to.is_some() { "calls" } else { "uses" };
+                    way.push(Note {
+                        file: step.file,
+                        span: step.span,
+                        message: format!("`{}` {does} `{}` here", self.decls[id].name, step.name),
+                    });
+                    at = id;
+                    if at == start {
+                        way.reverse();
+                        return Some(way);
+                    }
+                }
+            }
+        }
+        None
     }
 
     // Checks that need to know what a function does.

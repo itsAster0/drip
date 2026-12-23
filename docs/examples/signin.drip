@@ -1,4 +1,4 @@
-// A test of docs/spec.md with a real sign-in. It is checked, and runs once effects and state do.
+// A test of docs/spec.md with a real sign-in. Its test runs. Its screen is only checked until screens run.
 // VIT-AP Mate's sign-in: a captcha, sometimes a code by email, and signing in again when VTOP ends the
 // session. Left out: the `captcha` plugin, and `vtop_pages`, which reads VTOP's pages and has those for the test. Its
 // `Step` is either `.SignedIn(session)` or `.NeedsCode(otp)`.
@@ -17,7 +17,7 @@ enum LoginError {
 let captcha_tries = 5
 
 scope Account(key number: text) {
-  saved login: Login? = nil // the password goes to the secure store
+  state login: Login? = nil // a `saved` with the password needs the secure store, which isn't built yet
   saved rejected = false
   state session: vtop_pages.Session? = nil
 }

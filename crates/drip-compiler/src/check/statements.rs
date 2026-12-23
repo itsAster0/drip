@@ -170,7 +170,7 @@ impl<'a> Checker<'a> {
                 });
                 if saved && let Some(ty) = self.value_types.get(&id).cloned() {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-                    self.within(id, |c| c.can_be_saved(&name, &ty, span));
+                    self.within(id, |c| c.can_be_saved_there(id, &name, &ty, span));
                 }
             }
             Node::Source(it) => self.source_body(id, it, &name),
@@ -300,6 +300,29 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// A `saved` is in a file with the keys of the scopes around it.
+    fn can_be_saved_there(&mut self, id: Id, name: &str, ty: &Type, span: Span) {
+        self.can_be_saved(name, ty, span);
+        let mut around = self.decls[id].scope;
+        while let Some(scope) = around {
+            let DeclKind::Scope { inputs, within } = &self.decls[scope].kind else {
+                return;
+            };
+            around = *within;
+            let keys: Vec<Type> = inputs.iter().map(|input| input.ty.clone()).collect();
+            if keys.iter().any(|ty| self.private_part(ty).is_some()) {
+                let shown = self.path_of(scope);
+                self.error(
+                    "E077",
+                    span,
+                    format!("`{name}` can't be saved yet, because the key of `{shown}` is private"),
+                    "the key would be in the file with it. Use `state`, or a key that isn't private",
+                );
+                return;
+            }
+        }
+    }
+
     fn can_be_saved(&mut self, name: &str, ty: &Type, span: Span) {
         if let Some(part) = self.unsaved_part(ty) {
             self.error(
@@ -307,6 +330,13 @@ impl<'a> Checker<'a> {
                 span,
                 format!("`{name}` can't be saved, because it holds {part}"),
                 "functions and what the engine owns can't be saved. Use `state`, or leave that part out",
+            );
+        } else if let Some(part) = self.private_part(ty) {
+            self.error(
+                "E077",
+                span,
+                format!("`{name}` can't be saved yet, because it holds {part}"),
+                "it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part",
             );
         }
     }
@@ -392,7 +422,7 @@ impl<'a> Checker<'a> {
         let (fresh_for, keep_for) = (age(&it.fresh_for), age(&it.keep_for));
         if it.saved {
             let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
-            self.within(id, |c| c.can_be_saved(name, &ty, span));
+            self.within(id, |c| c.can_be_saved_there(id, name, &ty, span));
         }
         self.decls[id].kind = DeclKind::Source {
             saved: it.saved,
@@ -1213,7 +1243,7 @@ impl<'a> Checker<'a> {
                     );
                 }
                 Handler {
-                    kind: HandlerKind::Undo,
+                    kind: HandlerKind::Undo(Some(Pass::Same)),
                     error: true,
                     span,
                 }
@@ -1419,7 +1449,13 @@ impl<'a> Checker<'a> {
                         "write `else { return }`",
                     );
                 }
-                done(HandlerKind::Undo)
+                // Whether it has to be handed on is only known with the rest of what the function does.
+                let pass = match (&self.ctx.result, error) {
+                    (Some(Type::OrError(_, to)), Some(from)) => self.pass(from, *to),
+                    (Some(Type::Wrong), _) | (_, None) => Some(Pass::Same),
+                    _ => None,
+                };
+                done(HandlerKind::Undo(pass))
             }
             tree::HandlerKind::Block { error: name, body } => {
                 let visible = self.ctx.visible.len();

@@ -122,6 +122,16 @@ fn duration_text(n: int) -> text {
 pub fn ago(when: time?) -> text { }
 pub fn date(self: time, in: Zone) -> date { }
 pub fn split(self: text, at: text) -> [text] { }
+/// The place where `part` first starts.
+pub fn find(self: text, part: text) -> int? {
+  let at = place_in(self, part)
+  return if at < 0 { nil } else { at }
+}
+// -1 when it isn't there.
+fn place_in(all: text, part: text) -> int { }
+pub fn has(self: text, part: text) -> bool { place_in(self, part) >= 0 }
+/// The characters from `from` to before `to`, which all have to be there.
+pub fn slice(self: text, from: int, to: int) -> text { }
 
 // Lists.
 

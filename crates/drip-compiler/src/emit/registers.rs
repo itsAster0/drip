@@ -100,11 +100,11 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
         let block = code.block(block);
         for at in block.clone() {
             let low = &lows[at];
-            if low.op != Op::Call && low.row.len() < 2 {
+            if !low.is_call() && low.row.len() < 2 && low.outs.is_empty() {
                 continue;
             }
             // Something that is needed after a call has to be there before the row, so that the row can start after it.
-            let after = if low.op == Op::Call {
+            let after = if low.is_call() {
                 let crosses = |span: &Span| span.from <= 2 * at && span.to > 2 * at;
                 let slots = live.spans.iter().enumerate();
                 slots
@@ -116,10 +116,7 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
             };
             let mut from = 2 * at;
             let mut moved = vec![];
-            let results = match low.op {
-                Op::Call => low.outs.len().max(1),
-                _ => 0,
-            };
+            let results = low.results();
             for (place, &slot) in low.row.iter().enumerate() {
                 let start = 2 * made[slot] + 1;
                 let own = slot >= func.inputs
@@ -263,7 +260,7 @@ impl Give<'_> {
     /// The first register that a call may take. Everything that is needed after it is before that.
     fn base(&self, at: usize) -> usize {
         let low = &self.code.lows[at];
-        if low.op != Op::Call {
+        if !low.is_call() {
             return 0;
         }
         let crosses = |it: &Use| {

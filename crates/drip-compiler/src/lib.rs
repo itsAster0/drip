@@ -20,7 +20,7 @@ pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
-pub use build::{Built, Line, Run, build};
+pub use build::{Built, Line, Run, build, build_to_run};
 pub use check::{Checked, Source, check};
 pub use docs::{Docs, Offer, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
@@ -28,6 +28,9 @@ pub use fix::fix;
 pub use format::format;
 pub use ir::Place as Spot;
 pub use show::Why;
+
+/// The effect by which a function that was built to run tells what it gave.
+pub const GAVE: &str = "gave";
 
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {

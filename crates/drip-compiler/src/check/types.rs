@@ -259,6 +259,7 @@ impl Checker<'_> {
                     || ability == Ability::Equal && matches!(own, Some(Ability::Key | Ability::Order | Ability::Number))
                     || ability == Ability::Order && own == Some(Ability::Number)
             }
+            (Type::Private(_), Ability::Save) => false,
             (Type::Private(of), _) => inside(of),
             (Type::Fn(..) | Type::View | Type::Look(_), _) => false,
             (Type::Maybe(of) | Type::List(of), Ability::Equal | Ability::Save) => inside(of),
@@ -275,7 +276,9 @@ impl Checker<'_> {
                 // Records are compared by which one it is. Their fields are asked about when they are saved.
                 (_, Ability::Equal) => true,
                 (Node::Record(_) | Node::Enum(_), Ability::Save) => {
-                    !self.is_handle(*id) && self.unsaved_part(ty).is_none()
+                    !self.is_handle(*id)
+                        && self.unsaved_part(ty).is_none()
+                        && self.private_part(ty).is_none()
                 }
                 _ => false,
             },
@@ -295,52 +298,67 @@ impl Checker<'_> {
             || matches!(self.nodes[id], Node::Scope(_))
     }
 
-    /// The part of a type that can't be saved, such as a function in a field, as `field: type`.
+    /// The part of a type that can't be saved, such as a function, and the field that it's in.
     pub fn unsaved_part(&self, ty: &Type) -> Option<String> {
+        self.part_where(ty, &|ty| match ty {
+            Type::Fn(..) | Type::View | Type::Look(_) => Some((self.show(ty), "")),
+            Type::Named(id, _) if self.is_handle(*id) => Some((self.path_of(*id), "")),
+            Type::Generic(..) if !self.has_ability(ty, Ability::Save) => {
+                Some((self.show(ty), ", which can be anything"))
+            }
+            _ => None,
+        })
+    }
+
+    /// The part of a type that is private, and the field that it's in.
+    pub fn private_part(&self, ty: &Type) -> Option<String> {
+        self.part_where(ty, &|ty| {
+            matches!(ty, Type::Private(_)).then(|| (self.show(ty), ""))
+        })
+    }
+
+    /// The first part that `found` knows, by its name, then the field that it's in and what `found` adds.
+    fn part_where(
+        &self,
+        ty: &Type,
+        found: &dyn Fn(&Type) -> Option<(String, &'static str)>,
+    ) -> Option<String> {
         // With a list of its own, because types can hold each other in a long chain. Each one has the field it was found in.
         let mut left = vec![(ty.clone(), None)];
         let mut seen = vec![];
         while let Some((ty, field)) = left.pop() {
-            let found = match &ty {
-                Type::Fn(..) | Type::View | Type::Look(_) => Some(self.show(&ty)),
+            // A theme holds only values and looks, and the spec lets it be saved.
+            if matches!(ty, Type::Named(id, _) if id == self.known.theme) {
+                continue;
+            }
+            if let Some((name, more)) = found(&ty) {
+                let place = field.map_or(String::new(), |field| format!(" in {field}"));
+                return Some(format!("`{name}`{place}{more}"));
+            }
+            match &ty {
                 Type::List(of) | Type::Maybe(of) | Type::Private(of) => {
-                    left.push(((**of).clone(), field.clone()));
-                    None
+                    left.push(((**of).clone(), field));
                 }
                 Type::Map(key, value) => {
                     left.push(((**value).clone(), field.clone()));
-                    left.push(((**key).clone(), field.clone()));
-                    None
+                    left.push(((**key).clone(), field));
                 }
-                // A theme holds only values and looks, and the spec lets it be saved.
-                Type::Named(id, _) if *id == self.known.theme => None,
-                Type::Named(id, _) if self.is_handle(*id) => Some(self.path_of(*id)),
-                Type::Named(id, of) if !seen.contains(id) => {
-                    seen.push(*id);
-                    let path = self.path_of(*id);
-                    let parts = self.parts_of(*id);
-                    let parts = parts
-                        .iter()
-                        .rev()
-                        .map(|(name, ty)| (ty.fill(*id, of), Some(format!("`{path}.{name}`"))));
-                    left.extend(parts);
+                Type::Named(id, of) => {
+                    if !seen.contains(id) {
+                        seen.push(*id);
+                        let path = self.path_of(*id);
+                        let parts = self.parts_of(*id);
+                        let parts = parts
+                            .iter()
+                            .rev()
+                            .map(|(name, ty)| (ty.fill(*id, of), Some(format!("`{path}.{name}`"))));
+                        left.extend(parts);
+                        left.extend(self.inside.get(id).map(|ty| (ty.clone(), field.clone())));
+                    }
+                    // Also those of a type that was there before with others.
                     left.extend(of.iter().rev().map(|ty| (ty.clone(), field.clone())));
-                    None
                 }
-                Type::Generic(..) if !self.has_ability(&ty, Ability::Save) => {
-                    let place = field.map_or(String::new(), |field| format!(" in {field}"));
-                    return Some(format!(
-                        "`{}`{place}, which can be anything",
-                        self.show(&ty)
-                    ));
-                }
-                _ => None,
-            };
-            if let Some(found) = found {
-                return Some(match field {
-                    Some(field) => format!("`{found}` in {field}"),
-                    None => format!("`{found}`"),
-                });
+                _ => {}
             }
         }
         None

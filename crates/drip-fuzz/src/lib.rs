@@ -1,8 +1,10 @@
 //! Random modules for tests. The same seed always gives the same module. It is never in the phone's library.
 
+mod engine;
 mod module;
 
-pub use module::random_module;
+pub use engine::{Seen, Simple};
+pub use module::{moved, random_module, random_tasks};
 
 /// SplitMix64: small, quick, and good enough for tests.
 pub struct Rng(u64);

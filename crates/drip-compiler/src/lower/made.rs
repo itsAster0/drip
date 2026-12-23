@@ -12,6 +12,7 @@ impl<'t> Lower<'t> {
             of: [].into(),
             locals: &[],
             slots: HashMap::new(),
+            scope: None,
         };
         self.start(id, code, Span::default());
         match key {
@@ -203,17 +204,16 @@ pub(crate) fn apply(types: &mut Types, at: usize, cases: &[usize]) -> Func {
     for ty in &inputs {
         slots.extend(&*types.slots(ty));
     }
-    let gives = types.slots(&result);
-    let results = match gives.len() {
-        0..=MOST_RESULTS => gives.to_vec(),
-        _ => vec![types.item(&result)],
-    };
+    let results = types.results(&result);
     let inputs = slots.len();
     let mut func = Func {
         place,
         owner: None,
         sites: vec![],
         inputs,
+        inside: false,
+        pauses: false,
+        sets: false,
         results: results.clone(),
         slots,
         blocks: vec![new_block(place)],

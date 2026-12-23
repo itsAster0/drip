@@ -155,6 +155,9 @@ fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>) -> usize {
             if let What::Call(called) = step.what
                 && let Some(one) = small.get(&called)
                 && one.size <= room
+                // While it waits, the task has to be seen in its scope.
+                && (!(one.func.inside && one.func.pauses)
+                    || func.inside && step.from.first() == Some(&0))
             {
                 room -= one.size;
                 count += 1;
@@ -177,7 +180,8 @@ impl Small {
             for step in &block.steps {
                 size += match &step.what {
                     What::Zero => 0,
-                    What::Call(_) => 1 + step.from.len(),
+                    What::Call(_) | What::Open(_) => 1 + step.from.len(),
+                    what if what.pauses() => 1 + step.from.len(),
                     // Fields that aren't given take a register too.
                     What::New(_) => 1 + fields(func.slots[step.out[0]], types),
                     _ => 1,

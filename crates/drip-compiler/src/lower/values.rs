@@ -139,7 +139,11 @@ impl<'t> Lower<'t> {
     }
 
     /// A value that a choice makes. `make` sets it in each branch and ends in the block that it gets.
-    fn joined(&mut self, ty: &Type, make: impl FnOnce(&mut Self, &[Slot], BlockId)) -> Vec<Slot> {
+    pub(super) fn joined(
+        &mut self,
+        ty: &Type,
+        make: impl FnOnce(&mut Self, &[Slot], BlockId),
+    ) -> Vec<Slot> {
         let slots = self.new_slots(ty);
         let done = self.block();
         make(self, &slots, done);
@@ -174,7 +178,7 @@ impl<'t> Lower<'t> {
                     self.zeros(&ty)
                 }
             },
-            ExprKind::Decl(id, _) => self.decl(*id, value.span, &ty),
+            ExprKind::Decl(id, scope) => self.decl(*id, scope.as_deref(), value.span, &ty),
             ExprKind::Fn(target) => match target {
                 Target::Decl(id) => vec![self.function_value(*id, &value.ty, value.span)],
                 Target::Value(value) => self.expr(value),
@@ -288,8 +292,9 @@ impl<'t> Lower<'t> {
             }
             ExprKind::Has(..) => self.later("Effects", value.span, &ty),
             ExprKind::Look(_) | ExprKind::ThemeValue(..) => self.later("Looks", value.span, &ty),
-            ExprKind::Current(_) | ExprKind::ScopeInput(..) => {
-                self.later("Scopes", value.span, &ty)
+            ExprKind::Current(id) => self.current(*id),
+            ExprKind::ScopeInput(id, at, scope) => {
+                self.scope_input(*id, *at, scope.as_deref(), &ty)
             }
         }
     }
@@ -300,12 +305,14 @@ impl<'t> Lower<'t> {
         self.zeros(ty)
     }
 
-    /// A `let` outside of functions.
-    fn decl(&mut self, id: Id, span: Span, ty: &Type) -> Vec<Slot> {
+    /// A `let` outside of functions, or a state.
+    fn decl(&mut self, id: Id, scope: Option<&'t Expr>, span: Span, ty: &Type) -> Vec<Slot> {
         let decl = &self.app.decls[id];
+        if matches!(decl.kind, DeclKind::State { .. }) {
+            return self.read_state(&Hidden::Own(id), scope);
+        }
         let DeclKind::Let(value) = &decl.kind else {
             let what = match decl.kind {
-                DeclKind::State { .. } => "State",
                 DeclKind::Theme { .. } => "Themes",
                 _ => "Words that make something",
             };
@@ -565,6 +572,7 @@ impl<'t> Lower<'t> {
             of: of.clone(),
             locals: &body.locals,
             slots: HashMap::new(),
+            scope: self.f.code.scope,
         };
         let place = self.f.place;
         self.f.place.file = code.file;
@@ -741,6 +749,7 @@ impl<'t> Lower<'t> {
                     let (a, b) = (self.case_of(left, &cases), self.case_of(right, &cases));
                     return self.act(Op::EqI, Raw::Bool, &[a, b]);
                 }
+                DeclKind::Scope { .. } | DeclKind::Handle(_) => Op::EqI,
                 _ => Op::EqR,
             },
             _ => return self.same_function(l, left, right),

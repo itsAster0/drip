@@ -6,11 +6,12 @@ mod registers;
 mod select;
 
 use crate::ir::{self, FuncId, Place, Slot};
+use crate::lower::Tables;
 use crate::lower::types::Types;
 use drip_code::{Ins, Module, Op, Type as Raw};
 use live::{Live, can_lend};
 use select::{K, Selected};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The tables of constants, each in there once.
 #[derive(Default)]
@@ -62,6 +63,7 @@ pub fn module(
     funcs: Vec<drip_code::Func>,
     at: &HashMap<FuncId, usize>,
     types: &Types,
+    tables: &Tables,
     consts: Consts,
 ) -> Module {
     let mut module = Module {
@@ -82,6 +84,7 @@ pub fn module(
             ins.k = at[&(ins.k as usize)] as i32;
         }
     }
+    used_entries(&mut module, at, types, tables);
     used_types(&mut module, types);
     module
 }
@@ -93,11 +96,11 @@ pub struct Chosen {
     live: Live,
 }
 
-pub fn choose(mut func: ir::Func, types: &Types, consts: &mut Consts) -> Chosen {
+pub fn choose(mut func: ir::Func, types: &Types, tables: &Tables, consts: &mut Consts) -> Chosen {
     order::thread(&mut func);
     order::straighten(&mut func);
     let order = order::order(&mut func);
-    let mut code = select::select(&mut func, &order, types, consts);
+    let mut code = select::select(&mut func, &order, types, tables, consts);
     live::join_copies(&mut func, &mut code, types);
     let live = live::live(&mut func, &code, types);
     Chosen { func, code, live }
@@ -112,11 +115,12 @@ impl Chosen {
         self.func.owner
     }
 
-    /// The functions of the IR that it calls.
-    pub fn calls(&self) -> impl Iterator<Item = FuncId> {
-        self.code.lows.iter().filter_map(|low| match low.k {
-            K::Func(id) => Some(id),
-            _ => None,
+    /// The functions of the IR that it needs: those that it calls, and those of its states and of what it starts.
+    pub fn needs(&self, tables: &Tables) -> impl Iterator<Item = FuncId> {
+        self.code.lows.iter().flat_map(|low| match low.k {
+            K::Func(id) => vec![id],
+            K::Number(at) => tables.funcs(low.op, at as usize),
+            K::Block(_) => vec![],
         })
     }
 
@@ -219,18 +223,18 @@ pub fn finish(
         // The register that the row starts at.
         let row = match (registers.rows.get(&number), &*low.row) {
             (Some((first, moved)), row) => {
-                let results = if low.op == Op::Call {
-                    low.outs.len().max(1)
-                } else {
-                    0
-                };
+                let results = low.results();
                 for (place, &slot) in row.iter().enumerate() {
                     if !moved[place] {
                         continue;
                     }
                     let mut op = it.moved(types, own, number, slot, row);
-                    if let K::Func(called) = low.k
-                        && lent[&called][place]
+                    let lends = match low.k {
+                        K::Func(called) => lent[&called][place],
+                        // Others only read what they get.
+                        _ => low.is_call() && can_lend(&types.raw, it.func.slots[slot]),
+                    };
+                    if lends
                         && op != Op::Take
                         && (own.get(slot) == Some(&true) || of[slot] < *first)
                     {
@@ -246,7 +250,8 @@ pub fn finish(
         };
         match low.op {
             Op::New => ins.b = row,
-            Op::Call | Op::Ret => ins.a = row,
+            Op::CutT => ins.c = row,
+            _ if low.a.is_none() => ins.a = row,
             _ => {}
         }
         match low.k {
@@ -278,9 +283,9 @@ pub fn finish(
         results: it.func.results.clone(),
         regs: registers.types,
         code,
-        pauses: false,
-        sets: true,
-        inside: false,
+        pauses: it.func.pauses,
+        sets: it.func.sets,
+        inside: it.func.inside,
     };
     let sites = it.func.sites.clone();
     Some(Code {
@@ -290,16 +295,156 @@ pub fn finish(
     })
 }
 
-/// Puts in only the types that the code names. They keep their order, so each comes after the ones that it names.
+/// Puts in only the states, effects, starts and groups that the code names, and says which of each it means.
+fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types, tables: &Tables) {
+    let func = |id: FuncId| at[&id] as u32;
+    // Which states each function reads itself, and what it calls.
+    let own: Vec<(Vec<usize>, Vec<usize>)> = module
+        .funcs
+        .iter()
+        .map(|func| {
+            let all = |op| {
+                let same = func.code.iter().filter(move |ins| ins.op == op);
+                same.map(|ins| ins.k as usize).collect()
+            };
+            (all(Op::GetS), all(Op::Call))
+        })
+        .collect();
+    let reads = |id: FuncId| {
+        let (mut seen, mut left, mut states) = (HashSet::new(), vec![at[&id]], vec![]);
+        while let Some(func) = left.pop() {
+            if seen.insert(func) {
+                states.extend(&own[func].0);
+                left.extend(&own[func].1);
+            }
+        }
+        states
+    };
+
+    let used = |ops: &[Op]| {
+        let all = module.funcs.iter().flat_map(|func| &func.code);
+        let all = all.filter(|ins| ops.contains(&ins.op));
+        let mut all: Vec<usize> = all.map(|ins| ins.k as usize).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    };
+    // A first value comes after those that it reads.
+    let states = after_needs(&used(&[Op::GetS, Op::SetS]), |at| {
+        reads(tables.states[at].first)
+    });
+    let effects = used(&[Op::Ask]);
+    let groups = used(&[Op::Together]);
+    // What starts a state again comes after that of the states that it reads. Everything else that runs after an event sees
+    // all of them.
+    let starts: Vec<usize> = (0..tables.starts.len())
+        .filter(|&start| at.contains_key(&tables.starts[start].func))
+        .collect();
+    let again: Vec<usize> = states
+        .iter()
+        .filter_map(|&at| tables.states[at].after)
+        .collect();
+    let again = after_needs(&again, |start| {
+        let states = reads(tables.starts[start].func).into_iter();
+        states.filter_map(|at| tables.states[at].after).collect()
+    });
+    let mut starts: Vec<usize> = starts
+        .into_iter()
+        .filter(|start| !again.contains(start))
+        .collect();
+    let others = starts.iter().filter(|&&start| !tables.starts[start].after);
+    let first = others.count();
+    starts.sort_by_key(|&start| tables.starts[start].after);
+    starts.splice(first..first, again);
+
+    module.states = states
+        .iter()
+        .map(|&at| &tables.states[at])
+        .map(|state| drip_code::ScopeState {
+            scope: state.scope.map_or(0, |scope| types.kind(scope)),
+            name: state.name.clone(),
+            means: state.means.clone(),
+            saved: state.saved,
+            first: func(state.first),
+        })
+        .collect();
+    module.effects = effects
+        .iter()
+        .map(|&at| &tables.effects[at])
+        .map(|effect| drip_code::Effect {
+            name: effect.name.clone(),
+            inputs: effect.inputs.clone(),
+            results: effect.results.clone(),
+        })
+        .collect();
+    module.starts = starts
+        .iter()
+        .map(|&at| &tables.starts[at])
+        .map(|start| drip_code::Start {
+            name: start.name.clone(),
+            func: func(start.func),
+            after: start.after,
+        })
+        .collect();
+    module.groups = groups
+        .iter()
+        .map(|&at| tables.groups[at].iter().map(|&id| func(id)).collect())
+        .collect();
+    for ins in module.funcs.iter_mut().flat_map(|func| &mut func.code) {
+        let all = match ins.op {
+            Op::GetS | Op::SetS => &states,
+            Op::Ask => &effects,
+            Op::Single => &starts,
+            Op::Together => &groups,
+            _ => continue,
+        };
+        let new = all.iter().position(|&at| at == ins.k as usize);
+        ins.k = new.expect("each that is used is there") as i32;
+    }
+}
+
+/// The same ones, each after those that it needs. In a circle, which the checks refuse, one of them comes too early.
+fn after_needs(all: &[usize], needs: impl Fn(usize) -> Vec<usize>) -> Vec<usize> {
+    let (mut seen, mut done) = (HashSet::new(), vec![]);
+    for &one in all {
+        let mut open = vec![(one, false)];
+        while let Some((at, ready)) = open.pop() {
+            if ready {
+                done.push(at);
+            } else if all.contains(&at) && seen.insert(at) {
+                open.push((at, true));
+                open.extend(needs(at).into_iter().map(|at| (at, false)));
+            }
+        }
+    }
+    done
+}
+
+/// Puts in only the types and kinds of scopes that the code names. They keep their order, so each comes after the ones that it
+/// names.
 fn used_types(module: &mut Module, types: &Types) {
     let mut used = vec![false; types.raw.len()];
     let mut records = vec![false; types.records.len()];
+    let mut scopes = vec![false; types.scopes.len() + 1];
     let mut left: Vec<u16> = module
         .funcs
         .iter()
         .flat_map(|func| func.regs.iter().chain(&func.results).copied())
         .collect();
-    while let Some(ty) = left.pop() {
+    for effect in &module.effects {
+        left.extend(effect.inputs.iter().chain(&effect.results));
+    }
+    let mut kinds: Vec<u16> = module.states.iter().map(|state| state.scope).collect();
+    loop {
+        // The kind of a scope also needs the one around it and the types of its key.
+        while let Some(kind) = kinds.pop() {
+            if kind > 0 && !std::mem::replace(&mut scopes[usize::from(kind)], true) {
+                let at = usize::from(kind) - 1;
+                left.extend(&types.keys[at]);
+                kinds.extend(types.outer(types.scopes[at]).map(|outer| types.kind(outer)));
+            }
+        }
+        let Some(ty) = left.pop() else { break };
         if std::mem::replace(&mut used[usize::from(ty)], true) {
             continue;
         }
@@ -310,6 +455,7 @@ fn used_types(module: &mut Module, types: &Types) {
                 records[usize::from(record)] = true;
                 left.extend(&types.records[usize::from(record)]);
             }
+            Raw::Scope(kind) => kinds.push(kind),
             _ => {}
         }
     }
@@ -322,8 +468,11 @@ fn used_types(module: &mut Module, types: &Types) {
             })
             .collect()
     };
-    let (ty_at, record_at) = (new(&used), new(&records));
+    // The app keeps its number.
+    scopes[0] = true;
+    let (ty_at, record_at, scope_at) = (new(&used), new(&records), new(&scopes));
     let ty = |old: u16| ty_at[usize::from(old)];
+    let kind = |old: u16| scope_at[usize::from(old)];
     module.types = types
         .raw
         .iter()
@@ -334,22 +483,51 @@ fn used_types(module: &mut Module, types: &Types) {
             Raw::Opt(of) => Raw::Opt(ty(of)),
             Raw::Map(key, of) => Raw::Map(ty(key), ty(of)),
             Raw::Record(record) => Raw::Record(record_at[usize::from(record)]),
+            Raw::Scope(of) => Raw::Scope(kind(of)),
             same => same,
         })
         .collect();
     module.records = types
         .records
         .iter()
+        .zip(&types.names)
         .zip(&records)
         .filter(|(_, used)| **used)
-        .map(|(fields, _)| drip_code::Record {
-            name: String::new(),
+        .map(|((fields, name), _)| drip_code::Record {
+            name: name.clone(),
             fields: fields.iter().map(|&of| ty(of)).collect(),
         })
         .collect();
+    module.scopes = types
+        .scopes
+        .iter()
+        .zip(&types.keys)
+        .zip(&scopes[1..])
+        .filter(|(_, used)| **used)
+        .map(|((&scope, key), _)| drip_code::Scope {
+            name: types.path(scope),
+            parent: types
+                .outer(scope)
+                .map_or(0, |outer| kind(types.kind(outer))),
+            key: key.iter().map(|&of| ty(of)).collect(),
+        })
+        .collect();
+    for state in &mut module.states {
+        state.scope = kind(state.scope);
+    }
+    for effect in &mut module.effects {
+        for of in effect.inputs.iter_mut().chain(&mut effect.results) {
+            *of = ty(*of);
+        }
+    }
     for func in &mut module.funcs {
         for of in func.regs.iter_mut().chain(&mut func.results) {
             *of = ty(*of);
+        }
+        for ins in &mut func.code {
+            if matches!(ins.op, Op::Open | Op::Current) {
+                ins.k = i32::from(kind(ins.k as u16));
+            }
         }
     }
 }

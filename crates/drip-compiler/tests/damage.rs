@@ -1,8 +1,13 @@
 //! Damaged and random source is refused, but never stops the checker, `fix`, `at` or the build.
 
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, at, build, check, fix};
-use drip_vm::{Limits, Vm};
+use drip_compiler::{Source, at, build_to_run, check, fix};
+use drip_vm::Limits;
+
+// How a run ends doesn't matter here.
+#[expect(dead_code)]
+#[path = "../../drip/src/live.rs"]
+mod live;
 
 struct Random(u64);
 
@@ -24,6 +29,7 @@ fn samples() -> Vec<&'static str> {
     assert!(samples.len() > 200);
     samples.push(include_str!("../../../docs/examples/attendance.drip"));
     samples.push(include_str!("../../../docs/examples/signin.drip"));
+    samples.push(include_str!("events.drip"));
     samples
 }
 
@@ -67,13 +73,13 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
             _ => false,
         })
         .collect();
-    let built = build(app, &wanted).unwrap_or_else(|errors| {
+    let built = build_to_run(app, &wanted).unwrap_or_else(|errors| {
         let errors: String = errors.iter().map(|it| it.show_in(files)).collect();
         panic!("no module: {errors}")
     });
     for run in &built.runs {
         match &run.func {
-            Ok(func) if built.module.funcs[*func].inputs == 0 => {
+            Ok(_) if run.start.starts_with("run ") => {
                 let limits = Limits {
                     steps: 1000,
                     depth: 50,
@@ -82,7 +88,11 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
                     event: 1 << 13,
                 };
                 // A bug is fine, and so is running out of steps.
-                let _ = Vm::new(built.module.clone(), limits).run(*func, &[]);
+                let mut pauses = 0;
+                let _ = live::run(built.module.clone(), &run.start, limits, |_| {
+                    pauses += 1;
+                    pauses < 100
+                });
             }
             Ok(_) => {}
             Err(errors) => {
