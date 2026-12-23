@@ -45,6 +45,13 @@ pub(super) struct Given {
     seen: HashSet<Id>,
 }
 
+impl Given {
+    fn gives(&self, record: Id, field: usize) -> bool {
+        let fields = self.fields.get(&record);
+        self.whole.contains(&record) || fields.is_none_or(|it| it.contains(&field))
+    }
+}
+
 /// What a source is, out of its declaration.
 struct Parts<'t> {
     saved: bool,
@@ -435,11 +442,12 @@ impl<'t> Lower<'t> {
         };
         if let ExprKind::Source { inputs, .. } = &of.kind
             && !inputs.is_empty()
+            && inputs.iter().all(Option::is_none)
         {
             return self.cannot(
                 of.span,
-                "An answer for a source with inputs can't run yet",
-                "give the answer for the function that it calls",
+                "One answer for all inputs of a source can't run yet",
+                "say for which inputs, as in `answer(seats(1), ..)`, or give the answer for the function that it calls",
             );
         }
         let Some((id, scope)) = self.source_place(of) else {
@@ -510,18 +518,95 @@ impl<'t> Lower<'t> {
         of.filter(|_| self.is_language(id, "changed"))
     }
 
-    /// Every `on` that hears of the changes of this source. Only one in the same scope can.
+    /// Every `on` that hears of the changes of this source. It's in the scope of the source, or in one inside of that.
     fn listeners(&self, source: Id) -> Vec<Id> {
         let decls = &self.app.decls;
-        let hears = |on: &Decl| {
-            let DeclKind::On(On { event, .. }) = &on.kind else {
+        let hears = |on: &Id| {
+            let DeclKind::On(On { event, .. }) = &decls[*on].kind else {
                 return false;
             };
             let of = self.listens(event).map(|of| &of.kind);
-            matches!(of, Some(ExprKind::Source { of, inputs, .. }) if *of == source && inputs.is_empty())
-                && on.scope == decls[source].scope
+            let Some(ExprKind::Source {
+                of, scope: None, ..
+            }) = of
+            else {
+                return false;
+            };
+            let mut around = decls[*on].scope;
+            while around != decls[source].scope {
+                let Some(scope) = around else { return false };
+                around = self.types.outer(scope);
+            }
+            *of == source
         };
-        (0..decls.len()).filter(|&id| hears(&decls[id])).collect()
+        (0..decls.len()).filter(hears).collect()
+    }
+
+    /// Whether an `on` is about the inputs that this place has. It gets its own scope and that of the source.
+    pub(super) fn hears(&mut self, id: FuncId, on: Id) {
+        let app = self.app;
+        let DeclKind::On(it) = &app.decls[on].kind else {
+            unreachable!("only an `on` hears of changes");
+        };
+        self.start_decl(id, on, &it.body.locals);
+        self.gives(&Type::Bool);
+        let of = self.listens(&it.event).map(|of| &of.kind);
+        let Some(ExprKind::Source { of, inputs, .. }) = of else {
+            unreachable!("a source has it as a listener");
+        };
+        let place = self.input(&Type::named(*of, &[]))[0];
+        let parts = self.source_parts(*of);
+        let types = self.input_types(*of, parts.inputs, &[].into());
+        let given = self.given(*of, parts.inputs, inputs, &types, &[].into());
+        for (at, (slots, ty)) in given.iter().zip(&types).enumerate() {
+            let own = self.key_in(place, at, ty);
+            self.need_same(ty, slots, &own, false);
+        }
+        self.answer(true);
+    }
+
+    /// Puts the changes of the running fetch where an `on` finds them.
+    fn tell_changes(&mut self, source: Id, on: Id, changes: Slot) {
+        let done = self.block();
+        let own = self.f.code.scope;
+        let scope = self.app.decls[on].scope.map(|want| {
+            let around = own.and_then(|(id, slot)| self.around(slot, id, want));
+            around.unwrap_or_else(|| {
+                // Nobody hears of it when that scope isn't open.
+                let open = self.current(want);
+                let yes = self.block();
+                self.end(End::If {
+                    test: open[0],
+                    yes,
+                    no: done,
+                });
+                self.begin(yes);
+                open[1]
+            })
+        });
+        if !self.source_parts(source).inputs.is_empty() {
+            let hears = self.function(Key::Hears(on));
+            let place = own.map(|(_, slot)| slot);
+            let from = scope.into_iter().chain(place).collect();
+            let test = self.call_function(hears, from, &Type::Bool)[0];
+            let yes = self.block();
+            self.end(End::If {
+                test,
+                yes,
+                no: done,
+            });
+            self.begin(yes);
+        }
+        let pending = Hidden::Changes(on);
+        let list = self.types.stored(&self.changes_type(on));
+        if let Type::List(change) = &list {
+            let before = self.state_in(&pending, scope);
+            let both = [before, vec![changes]].concat();
+            let all = self.call_language("both", &[(**change).clone()], both, &list);
+            self.write_state(&pending, scope, all);
+        }
+        self.jump(done);
+        self.begin(done);
     }
 
     /// The type of the changes that wait for an `on`.
@@ -560,8 +645,8 @@ impl<'t> Lower<'t> {
         if !hears {
             return self.cannot(
                 of.span,
-                "Changes of a source with inputs, or of one in another scope, can't be heard yet",
-                "write the `on` next to a source without inputs",
+                "Changes of a source in a scope that isn't around this can't be heard yet",
+                "write the `on` in the scope of the source, or in one inside of that",
             );
         }
         let pending = Hidden::Changes(decl);
@@ -643,15 +728,7 @@ impl<'t> Lower<'t> {
                 self.fetch_failed(decl, scope, why);
                 self.begin(yes);
                 for on in ons {
-                    let pending = Hidden::Changes(on);
-                    let before = self.state_in(&pending, scope);
-                    let list = self.types.stored(&self.changes_type(on));
-                    let Type::List(change) = &list else {
-                        continue;
-                    };
-                    let both = [before, vec![merged.changes]].concat();
-                    let all = self.call_language("both", &[(**change).clone()], both, &list);
-                    self.write_state(&pending, scope, all);
+                    self.tell_changes(decl, on, merged.changes);
                 }
                 vec![merged.all]
             }
@@ -884,9 +961,7 @@ impl<'t> Lower<'t> {
         let any = self.bool(false);
         self.f.taken.insert(any);
         for (at, (ty, places)) in row.fields.iter().enumerate() {
-            let given =
-                given.whole.contains(id) || given.fields.get(id).is_none_or(|it| it.contains(&at));
-            if *key == Some(at) || !given {
+            if *key == Some(at) || !given.gives(*id, at) {
                 continue;
             }
             let types = self.slots(ty);
@@ -1028,6 +1103,24 @@ impl<'t> Lower<'t> {
 
     // Which fields the answer gives.
 
+    /// Whether merging leaves a field in a value of this type as it is. This goes the same way as `merge`.
+    fn has_own(&self, ty: &Type, given: &Given, seen: &mut Vec<Type>) -> bool {
+        match ty {
+            Type::List(of) | Type::Maybe(of) => self.has_own(of, given, seen),
+            Type::Named(id, of) if self.keyed(ty).is_some() && !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let DeclKind::Record { fields, key, .. } = &self.app.decls[*id].kind else {
+                    unreachable!("only a record has a key");
+                };
+                fields.iter().enumerate().any(|(at, field)| {
+                    let ty = self.types.stored(&field.ty.fill(*id, of));
+                    *key != Some(at) && (!given.gives(*id, at) || self.has_own(&ty, given, seen))
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn given_by(&mut self, source: Id) -> Rc<Given> {
         if let Some(given) = self.given.get(&source) {
             return given.clone();
@@ -1091,6 +1184,29 @@ impl<'t> Lower<'t> {
             }
         }
     }
+}
+
+/// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
+/// of it is fetched again.
+pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
+    let mut lower = Lower::of(app, &|_, _| true);
+    let mut all = vec![];
+    for (id, decl) in app.decls.iter().enumerate() {
+        match &decl.kind {
+            DeclKind::State {
+                saved: true, value, ..
+            } => all.push((id, value.ty.clone())),
+            DeclKind::Source { saved: true, .. } => {
+                let given = lower.given_by(id);
+                let ty = lower.value_named(id);
+                if lower.has_own(&lower.types.stored(&ty), &given, &mut vec![]) {
+                    all.push((id, ty));
+                }
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 struct Merged {

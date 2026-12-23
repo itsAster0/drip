@@ -335,21 +335,28 @@ fn source(m: &Module, source: &Source) -> Rule {
     let starts = |at: u32| {
         let start = m.starts.get(at as usize);
         let start = start.ok_or("a source names an unknown start")?;
-        let f = &m.funcs[start.func as usize];
-        let takes = match kind {
-            0 => f.inputs == 0,
-            _ => f.inside && f.inputs == 1 && m.types[usize::from(f.regs[0])] == Type::Scope(kind),
-        };
-        need(takes, APART)?;
         need(!start.after, "a start of a source runs after events")?;
-        Ok(f)
+        Ok(&m.funcs[start.func as usize])
     };
-    let failed = starts(source.fetch)?.results.first();
+    let fetch = starts(source.fetch)?;
+    let own = match kind {
+        0 => fetch.inputs == 0,
+        _ => {
+            let scope = fetch.regs.first().map(|&t| m.types[usize::from(t)]);
+            fetch.inside && fetch.inputs == 1 && scope == Some(Type::Scope(kind))
+        }
+    };
+    need(own, APART)?;
+    let failed = fetch.results.first();
     let says = failed.is_some_and(|&t| m.types[usize::from(t)] == Type::Bool);
     need(says, "a fetch doesn't say whether it failed")?;
     source.changed.iter().try_for_each(|&at| {
-        let nothing = starts(at)?.results.is_empty();
-        need(nothing, "what runs after a new answer gives something")
+        let f = starts(at)?;
+        let alone = f.inputs == u8::from(f.inside) && f.results.is_empty();
+        need(
+            alone,
+            "what runs after a new answer takes or gives something",
+        )
     })
 }
 
@@ -1708,6 +1715,12 @@ mod tests {
     #[test]
     fn the_parts_of_a_source_fit() {
         assert!(check(with_source()).is_ok());
+        // What runs after an answer can be in another kind of scope, such as the app.
+        let mut m = with_source();
+        let func = m.funcs.len() as u32;
+        m.funcs.push(only(&[], &[]));
+        m.starts[2].func = func;
+        assert!(check(m).is_ok());
         let wrong = |change: fn(&mut Module)| {
             let mut m = with_source();
             change(&mut m);
@@ -1731,11 +1744,16 @@ mod tests {
         );
         let says = "a fetch doesn't say whether it failed";
         assert_eq!(wrong(|m| m.sources[0].fetch = 2), says);
-        let gives = "what runs after a new answer gives something";
+        let gives = "what runs after a new answer takes or gives something";
         assert_eq!(wrong(|m| m.sources[0].changed.push(1)), gives);
+        assert_eq!(wrong(|m| m.funcs.last_mut().unwrap().inside = false), gives);
         let after = "a start of a source runs after events";
         assert_eq!(wrong(|m| m.starts[2].after = true), after);
-        assert_eq!(wrong(|m| m.funcs.last_mut().unwrap().inside = false), APART);
+        let fetch = |m: &mut Module| {
+            let at = m.starts[1].func as usize;
+            m.funcs[at].inside = false;
+        };
+        assert_eq!(wrong(fetch), APART);
         let twice = "two sources have the same fetch";
         assert_eq!(wrong(|m| m.sources.push(m.sources[0].clone())), twice);
     }

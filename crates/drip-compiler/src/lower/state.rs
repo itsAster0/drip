@@ -531,7 +531,7 @@ impl<'t> Lower<'t> {
     }
 
     /// From a scope outwards to one of this kind.
-    fn around(&mut self, mut slot: Slot, mut id: Id, want: Id) -> Option<Slot> {
+    pub(super) fn around(&mut self, mut slot: Slot, mut id: Id, want: Id) -> Option<Slot> {
         let mut steps = vec![];
         while id != want {
             id = self.types.outer(id)?;
@@ -628,6 +628,11 @@ impl<'t> Lower<'t> {
         ty: &Type,
     ) -> Vec<Slot> {
         let scope = self.scope_slot(id, given);
+        self.key_in(scope, at, ty)
+    }
+
+    /// The same of a scope that is there already.
+    pub(super) fn key_in(&mut self, scope: Slot, at: usize, ty: &Type) -> Vec<Slot> {
         let raw = self.slots(ty).first().copied();
         let raw = raw.unwrap_or_else(|| self.raw(Raw::Int));
         let slot = self.fresh(What::Key(at as u16), raw, vec![scope]);

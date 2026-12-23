@@ -66,3 +66,5 @@ on stops.changed { changes =>
 ```
 
 It runs when a new answer differs from the last. The first answer isn't a change.
+
+In a scope, it hears of a source around it for as long as that scope is open. For a source with inputs, name them: `on seats(1).changed { }` hears of these only.

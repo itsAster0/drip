@@ -233,7 +233,7 @@ button("Dark") { dark = !dark }          // nothing else to do
   else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
   have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
-  again. It never clears a plain `saved`.
+  again. It never clears a plain `saved`, and no answer in which the user set something.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.
@@ -242,7 +242,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
-- A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost.
+- A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
+  leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
   hold what an old one saved.
 

@@ -268,6 +268,25 @@ impl Releases {
         Ok(())
     }
 
+    /// The [saved values](List::gone) that nothing on this phone reads any more, for `Live::remove_gone`. One that another release here
+    /// still has isn't among them, because that release can come back. Call it when the first screen is there.
+    pub fn gone(&self) -> BTreeSet<String> {
+        let mut gone = self.running.gone.clone();
+        if gone.is_empty() || self.is_new {
+            return BTreeSet::new();
+        }
+        gone.retain(|name| !self.inside.saved.contains_key(name));
+        for id in self.state.kept() {
+            match self.read_list(id) {
+                Ok(Some((_, list))) => gone.retain(|name| !list.saved.contains_key(name)),
+                // It's damaged, so it never runs again.
+                Ok(None) => {}
+                Err(_) => return BTreeSet::new(),
+            }
+        }
+        gone
+    }
+
     /// How many seconds ago the newest list was made that this phone could take, when it's `now` in seconds since 1970.
     /// Only for telling the user: the phone's clock can be wrong, so nothing is ever refused because of it.
     pub fn age(&self, now: u64) -> u64 {

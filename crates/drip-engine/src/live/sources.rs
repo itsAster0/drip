@@ -3,6 +3,7 @@
 use super::*;
 use drip_code::border::Source;
 use std::rc::Rc;
+use store::Store;
 
 /// How many places for inputs stay when no screen shows them.
 const KEPT: usize = 32;
@@ -159,6 +160,14 @@ impl Sources {
         self.all.iter().position(|it| it.fetch == fetch)
     }
 
+    /// Those on an open screen, as the store knows them.
+    pub fn shown(&self, store: &Store) -> Vec<Vec<u8>> {
+        let shown = self.places.iter().filter(|place| place.seen != Seen::Not);
+        let all = shown
+            .filter_map(|place| store.answer(place.scope, self.all[self.with(place.fetch)?].value));
+        all.collect()
+    }
+
     pub fn has(&self, fetch: u32) -> bool {
         self.with(fetch).is_some()
     }
@@ -286,11 +295,21 @@ impl<I: Interpreter> Live<I> {
             source,
             old: false,
         });
+        self.uses(scope, source);
         self.sources.crowded |= seen == Seen::Not;
     }
 }
 
 impl<I: Interpreter> Live<I> {
+    /// Somebody uses what this source has now. `source` is its place in `Sources::all`.
+    fn uses(&mut self, scope: u64, source: usize) {
+        if let Some(store) = &mut self.store
+            && let Some(answer) = store.answer(scope, self.sources.all[source].value)
+        {
+            store.uses(&answer, self.sources.now);
+        }
+    }
+
     /// One of the scopes for the inputs of a source.
     fn is_many(&self, scope: u64) -> bool {
         let kind = self.scopes.get(scope).map(|it| it.kind);
@@ -349,6 +368,9 @@ impl<I: Interpreter> Live<I> {
                 out.say(Out::Opened { scope: number });
                 self.sources.crowded = true;
                 self.age_all(number, kind);
+                for source in self.sources.of_kind(kind) {
+                    self.uses(number, source);
+                }
                 number
             }
         };
@@ -371,6 +393,15 @@ impl<I: Interpreter> Live<I> {
                 old: false,
             });
         }
+    }
+
+    /// A test or sample data gave the value of a source in this scope. Nothing could bring that back.
+    pub(super) fn is_by_hand(&self, scope: u64, kind: u32) -> bool {
+        let mut all = self.sources.of_kind(kind);
+        all.any(|at| {
+            let held = self.held(scope, &self.sources.all[at]);
+            held.is_some_and(|it| it.updated == Some(None))
+        })
     }
 
     fn held(&self, scope: u64, source: &Source) -> Option<Held> {
@@ -401,7 +432,7 @@ impl<I: Interpreter> Live<I> {
             self.vm.set(cell, new);
             self.views.change(cell);
             if let Some(store) = &mut self.store {
-                store.touch(cell);
+                store.touch(cell, false);
             }
         }
         self.changed = true;
@@ -425,6 +456,9 @@ impl<I: Interpreter> Live<I> {
             let value = states.iter().find(|it| it.first == source.value);
             let count = value.map_or(0, |it| it.count as usize);
             self.keep(scope, source.value, &vec![0; count]);
+            if let Some(store) = &mut self.store {
+                store.emptied(scope, source.value);
+            }
             self.keep(scope, source.updated, &[0, 0]);
             held.updated = None;
         }
@@ -562,13 +596,21 @@ impl<I: Interpreter> Live<I> {
         self.keep(scope, source.updated, &[1, now as u64]);
         self.keep(scope, source.old, &[u64::from(expired)]);
         for &start in &source.changed {
-            // One that still waits takes these changes too.
-            if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
-                self.queue.push(Event {
-                    scope,
-                    start,
-                    inputs: Vec::new(),
-                });
+            let kind = self.versions[0].start(start).map(|it| it.kind);
+            // In a scope that no change is meant for, it finds none and is over.
+            let hears: Vec<u64> = (self.scopes())
+                .filter(|it| Some(it.1) == kind && (it.1 != source.kind || it.0 == scope))
+                .map(|it| it.0)
+                .collect();
+            for scope in hears {
+                // One that still waits takes these changes too.
+                if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
+                    self.queue.push(Event {
+                        scope,
+                        start,
+                        inputs: Vec::new(),
+                    });
+                }
             }
         }
     }
