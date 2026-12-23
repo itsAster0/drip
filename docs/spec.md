@@ -225,7 +225,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 - The name is the key. The file, the scope's `key` and a screen's inputs are part of it, so two never clash.
   In a `list`, a view's `saved` follows the `key` of its item, and doesn't build without one.
 - Everything that one event changes is saved together, or not at all. It's written soon after the event, and
-  at the latest when the app goes to the background.
+  at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
+  events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
 - **Nothing `private` can be saved yet**, also not deep inside of a type or as the key of a scope around it. It belongs in the phone's secure
   store, which isn't built yet, and in a file it could be read as it is. The build says so. Use `state`, or save the rest without it.
@@ -913,7 +914,8 @@ conversions, global names, and hooks that change state when a value changes.
 - Two scopes of the same kind open at once.
 - Widgets and the lock screen: what to show at which time, worked out before.
 - How a plugin's own view, such as a web page, scrolls and clips inside our parts.
-- Animation, drags and sheets. All of them as built-in functions and inputs, without new words.
+- Animation, drags and sheets. All of them as built-in functions and inputs, without new words. The owner's proposal is in
+  [later.md](later.md#motion).
 - Work that a screen repeats on every draw, such as sorting a long list. The compiler could keep the last
   answer of a function that only reads.
 - How a fetched record says that a field was left out, for merging.

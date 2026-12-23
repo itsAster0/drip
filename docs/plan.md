@@ -162,13 +162,14 @@ saving leaves either all of an event's changes or none.
 
 - [ ] `screen`, `view`, `list`, `page`, `ask`
 - [x] Layout, and rows made only near what can be seen
-- [ ] Looks, themes and behaviours. Motion when a part comes and goes
+- [ ] Looks, themes and behaviours. Motion when a part comes and goes. First decide what of [the proposal for motion](later.md#motion)
+      is in version 1, and how it's written
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
       used or dropped. Only while developing
-- [ ] The kit in Drip: button, card, switch, sheet, tabs
+- [ ] The kit in Drip: button, card, switch, sheet, tabs. Headers that stay in a list, and pull to refresh
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -194,8 +195,9 @@ real script is taken out again.
       are shown within 0.4 ms
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
-- [ ] Bytes for a part that follows the finger, for where a tap was, for the end of a motion, and for a screen that follows
-      the back gesture
+- [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
+- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
+      Then links, zoom and the rest
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept
