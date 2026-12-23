@@ -111,6 +111,7 @@ impl Phone {
         let mut said = Said::default();
         let vm = Vm::empty(LIMITS);
         let mut live = Live::new(vm, built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
         live.deliver(&mut said, &Window::begins()).unwrap();
         let start = live.vm.name(&built.runs[0].start);
         live.event(&mut said, APP, start, vec![]);
@@ -548,4 +549,154 @@ fn a_screen_opened_by_old_code_shows_the_new_one() {
     phone.draw();
     assert!(phone.has("new Bob 0"), "{}", phone.window.screen);
     assert_eq!(phone.live.versions().count(), 1);
+}
+
+/// The second answer has another number of seats for one course.
+const SOURCE: &str = r#"
+type Course { key id: int, name: text, seats: int }
+state answers = 0
+state broken = false
+fn load() -> [Course]! {
+  wait(1s)
+  if broken { fail("No network") }
+  answers += 1
+  var all: [Course] = []
+  for n in 0..1000 {
+    let seats = if n == 7 { 100 * answers } else { n }
+    all.push(Course { id: n, name: "Course {n}", seats })
+  }
+  return all
+}
+source courses: [Course] = load()
+view CourseRow(course: Course) {
+  state open = false
+  row { text(course.name)  text("{course.seats} seats")  button("More") { open = !open } }
+  if open { text("About {course.name}") }
+}
+screen Courses() {
+  button("Refresh") { courses.refresh() }
+  button("Other") { go(Other()) }
+  button("Break") { broken = !broken }
+  page(courses) { all => list(all) { course => CourseRow(course) } }
+}
+screen Other() { text("Other") }
+fn main() { go(Courses()) }
+"#;
+
+impl Phone {
+    /// The calls of `wait` that nobody answered or cancelled, which are the fetches.
+    fn waits(&self) -> Vec<u64> {
+        let mut all = vec![];
+        for out in &self.said.0 {
+            match out {
+                Out::Start { call, effect, .. } if self.live.vm.text(*effect) == "wait" => {
+                    all.push(*call);
+                }
+                Out::Cancel { call } => all.retain(|it| it != call),
+                _ => {}
+            }
+        }
+        all
+    }
+
+    /// The fetch that runs gets its answer. Gives how many views were drawn.
+    fn answer(&mut self) -> usize {
+        let [call] = self.waits()[..] else {
+            panic!("not one fetch: {:?}", self.waits());
+        };
+        let is = |out: &Out| matches!(out, Out::Start { call: it, .. } if *it == call);
+        self.said.0.retain(|out| !is(out));
+        self.live.answer(&mut self.said, call, vec![]);
+        self.draw()
+    }
+}
+
+#[test]
+fn a_page_shows_its_source() {
+    let mut phone = Phone::new(SOURCE);
+    // Showing it began the fetch, in the same frame.
+    assert!(phone.has("Loading"), "{}", phone.window.screen);
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(!phone.has("Loading"));
+    assert!(phone.has("Course 7") && phone.has("100 seats"));
+    phone.press("More", "Course 7");
+    // It's fresh, so nothing is fetched again.
+    assert_eq!(phone.draw(), 0);
+    assert!(phone.waits().is_empty());
+
+    // The old value stays while it's fetched again, and nothing is drawn for that.
+    assert_eq!(phone.press("Refresh", ""), 0);
+    assert!(phone.has("100 seats"));
+    // Only the row with other seats, although all 1,000 records were written.
+    assert_eq!(phone.answer(), 1);
+    assert!(phone.has("200 seats") && !phone.has("100 seats"));
+    assert!(phone.has("About Course 7"));
+}
+
+#[test]
+fn a_page_says_what_went_wrong() {
+    let text = SOURCE.replace("broken = false", "broken = true");
+    let mut phone = Phone::new(&text);
+    phone.answer();
+    assert!(phone.has("No network") && phone.has("Try again"));
+    assert!(!phone.has("Loading"));
+    phone.press("Try again", "");
+    assert!(phone.has("No network") && phone.has("Loading"));
+    phone.press("Break", "");
+    phone.answer();
+    assert!(phone.has("Course 7") && !phone.has("No network"));
+
+    // With an old value, both are there.
+    phone.press("Break", "");
+    phone.press("Refresh", "");
+    phone.answer();
+    assert!(phone.has("No network") && phone.has("Course 7"));
+}
+
+#[test]
+fn a_source_that_no_open_screen_shows_is_not_fetched() {
+    let mut phone = Phone::new(SOURCE);
+    phone.press("Other", "");
+    // The screen below is still open.
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("100 seats"));
+
+    let instead = SOURCE.replace("go(Other())", "open(Other())");
+    let mut phone = Phone::new(&instead);
+    assert_eq!(phone.waits().len(), 1);
+    phone.press("Other", "");
+    assert!(phone.waits().is_empty());
+}
+
+/// Each row shows a source of its own, and there are more of them than are kept without a screen.
+const SEATS: &str = r#"
+source seats(of: int): int = load(of)
+fn load(of: int) -> int! { wait(1s)  return of * 10 }
+screen Rows() {
+  list([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]) { n =>
+    page(seats(n)) { free => text("{n} has {free}") }
+  }
+}
+fn main() { go(Rows()) }
+"#;
+
+#[test]
+fn each_row_shows_the_source_for_its_inputs() {
+    let mut phone = Phone::new(SEATS);
+    let waits = phone.waits();
+    assert!((33..=50).contains(&waits.len()), "{}", waits.len());
+    phone.said.0.clear();
+    for call in waits {
+        phone.live.answer(&mut phone.said, call, vec![]);
+    }
+    phone.draw();
+    assert!(
+        phone.has("0 has 0") && phone.has("7 has 70"),
+        "{}",
+        phone.window.screen
+    );
 }

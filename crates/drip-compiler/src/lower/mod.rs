@@ -100,6 +100,8 @@ enum Key {
     Calls(Type),
     /// Tells a look or a theme.
     Dress(Id),
+    /// `refresh()` of a source, for the button of a `page`.
+    Again(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -630,6 +632,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Dress(decl)) => {
                 self.start(id, code(decl, [].into(), &[]), app.decls[decl].span);
                 self.dress_body(decl);
+            }
+            Job::Key(Key::Again(source)) => {
+                self.start_own(id);
+                self.again_body(source);
             }
             Job::Key(Key::Calls(ty)) => {
                 self.start_own(id);

@@ -167,7 +167,7 @@ impl<'t> Lower<'t> {
     }
 
     /// What `value` holds. A list and a map are never `nil`.
-    fn value_type(&self, id: Id) -> Type {
+    pub(super) fn value_type(&self, id: Id) -> Type {
         let ty = self.types.stored(self.source_parts(id).ty);
         match ty {
             Type::List(_) | Type::Map(..) => ty,
@@ -278,7 +278,7 @@ impl<'t> Lower<'t> {
     // What the language says about a source.
 
     /// The scope with the states of a source, for these inputs.
-    fn source_place(&mut self, value: &'t Expr) -> Option<(Id, Option<Slot>)> {
+    pub(super) fn source_place(&mut self, value: &'t Expr) -> Option<(Id, Option<Slot>)> {
         let ExprKind::Source { of, scope, inputs } = &value.kind else {
             self.cannot(
                 value.span,
@@ -350,6 +350,15 @@ impl<'t> Lower<'t> {
         let yes = self.bool(true);
         self.write_state(&Hidden::Source(source, own), scope, vec![yes]);
         Some((vec![], Type::Nil))
+    }
+
+    pub(super) fn again_body(&mut self, source: Id) {
+        self.runs_in(self.source_scope(source));
+        self.gives(&Type::Nil);
+        let scope = self.f.code.scope.map(|it| it.1);
+        let yes = self.bool(true);
+        self.write_state(&Hidden::Source(source, Own::Loading), scope, vec![yes]);
+        self.give(vec![]);
     }
 
     fn source_get(&mut self, id: Id, scope: Option<Slot>) -> (Vec<Slot>, Type) {

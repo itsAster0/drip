@@ -562,6 +562,13 @@ pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil
 pub view pick_date(value: date, set: (date) -> nil) { }
 pub view pick_time(value: time, set: (time) -> nil) { }
 pub view page<T>(source: Source<T>, empty: text = "", body: (T) -> view) { }
+// What `page` shows besides its body: before there is an answer, above an old one, and for one with nothing in it.
+view page_waits(failed: Error?, loading: bool, again: () -> nil) {
+  if let err = failed { text(err.message) }
+  if loading || failed == nil { text("Loading") } else { button("Try again") { again() } }
+}
+view page_failed(why: text) { text(why, .small) }
+view page_empty(words: text) { text(words) }
 
 pub view dialog(open: bool, close: () -> nil, body: view) { }
 pub view menu(open: bool, close: () -> nil, body: view) { }

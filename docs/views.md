@@ -83,7 +83,29 @@ with the function and its item.
 - The rows stay as they are when their item and what the function took along are the same.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
-- `page(source) { .. }` is written in Drip, as a `match` on what the source holds. It needs no instruction.
+
+**`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
+
+| There is | It shows |
+|---|---|
+| A value | The body |
+| A value, and the last fetch failed | Why, in small letters, and the body below it. An old answer is worth more than none |
+| An empty list or map, and `empty:` was written | That text |
+| Nothing yet | "Loading" |
+| Nothing, and the fetch failed | Why, and a button "Try again" |
+
+It reads only what it needs for that. So a refresh in the background draws nothing until something is different.
+
+## Which sources a screen shows
+
+**A screen shows a source when one of its views read it.** The engine knows the cells of each view already, so nobody has to say it. After
+each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
+frame.
+
+- **A screen under another one still counts**, because it's open. Its fetch goes on, and `back` finds the answer.
+- A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
+  and 1,000 rows then fetch only for those near what can be seen.
+- **A field that gets what it had is no change.** Merging writes all fields again, so 1,000 courses with one other number draw one row.
 
 ## What a view reads
 
@@ -196,6 +218,8 @@ test "a tap adds one" {
 
 - **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
   by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
+- **`open`, `press` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
+  screen in the next line.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
 
 ## Updates
@@ -210,7 +234,6 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Sources:** `page`.
 - **Parts:** `input`, `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
 - **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
 - **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.

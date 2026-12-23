@@ -255,6 +255,10 @@ impl Hears for Here<'_> {
         self.views.told.add(effect, inputs);
     }
 
+    fn differs(&mut self, cell: Cell) {
+        self.views.change(cell);
+    }
+
     fn held(&self, each: &mut dyn FnMut(Held)) {
         self.views.each_held(each);
     }
@@ -262,7 +266,6 @@ impl Hears for Here<'_> {
 
 impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
-        self.views.change(cell);
         if let Some(task) = &mut self.task {
             let new = (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
             if let Some(store) = &mut self.store

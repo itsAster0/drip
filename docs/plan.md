@@ -163,7 +163,8 @@ saving leaves either all of an event's changes or none.
 
 - [x] What a screen becomes in a module, and how the engine finds what to run again: [views.md](views.md)
 - [x] `screen`, `view`, `list`, `go`, `back`, and tests that open a screen, tap and read it
-- [ ] `page`, `ask`, and [what else is missing](views.md#what-is-still-missing)
+- [x] `page`, and fetching what the open screens show
+- [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
 - [ ] Behaviours. Motion when a part comes and goes. What of [the proposal for motion](later.md#motion) is in version 1,

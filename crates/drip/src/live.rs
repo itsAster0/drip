@@ -75,6 +75,13 @@ fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window) {
     good.expect("the engine and the renderer know the same bytes");
 }
 
+/// What a test asked of its screen, which gets its answer when nothing else is due now.
+enum Asked {
+    Shows(String),
+    Pressed(bool),
+    Drawn,
+}
+
 /// `start` is the name of a start that tells what it gave.
 pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -> Outcome {
     let mut said = Said::default();
@@ -90,6 +97,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
     let mut timers = Timers::default();
     // The calls of `event { }` with the task of each, and whether that came to its end.
     let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
+    let mut asked: HashMap<u64, Asked> = HashMap::new();
     let mut window = Window::default();
     live.deliver(&mut said, &Window::begins())
         .expect("a window has a size");
@@ -128,12 +136,13 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                     }
                     ("screen.drawn", _) => {
                         draw(&mut live, &mut said, &mut window);
-                        live.answer(&mut said, call, vec![]);
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, now);
                     }
                     ("screen.shows", [Value::Text(what)]) => {
                         draw(&mut live, &mut said, &mut window);
-                        let shows = Value::Bool(window.shows(what));
-                        live.answer(&mut said, call, vec![shows]);
+                        asked.insert(call, Asked::Shows(what.clone()));
+                        timers.quiet(call, now);
                     }
                     ("screen.press", [Value::Text(what), Value::Text(by)]) => {
                         draw(&mut live, &mut said, &mut window);
@@ -141,7 +150,8 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         if let Some(tap) = &tap {
                             live.deliver(&mut said, tap).expect("it's there");
                         }
-                        live.answer(&mut said, call, vec![Value::Bool(tap.is_some())]);
+                        asked.insert(call, Asked::Pressed(tap.is_some()));
+                        timers.quiet(call, now);
                     }
                     (EVENT, _) => {
                         let start = live.vm.name(EVENT);
@@ -167,9 +177,19 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         now = now.max(next);
         live.tick(&mut said, time.now(now));
         let call = timers.over(now).expect("it was due next");
-        let results = match events.remove(&call) {
-            Some((_, done)) => vec![Value::Bool(done)],
-            None => vec![],
+        if asked.contains_key(&call) {
+            draw(&mut live, &mut said, &mut window);
+            // What it shows now may have begun something, such as a fetch.
+            if !said.0.is_empty() {
+                timers.quiet(call, now);
+                continue;
+            }
+        }
+        let results = match (events.remove(&call), asked.remove(&call)) {
+            (Some((_, done)), _) => vec![Value::Bool(done)],
+            (_, Some(Asked::Shows(what))) => vec![Value::Bool(window.shows(&what))],
+            (_, Some(Asked::Pressed(good))) => vec![Value::Bool(good)],
+            _ => vec![],
         };
         live.answer(&mut said, call, results);
     }

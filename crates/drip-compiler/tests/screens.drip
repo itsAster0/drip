@@ -182,3 +182,21 @@ test "a screen is not opened after an undo" {
   Clock.move(2s)
   check(shows("0 stops"))
 }
+
+state shown = true
+view Note(words: text) { text(words)  box { text("inside {words}") } }
+screen Hiding() {
+  if shown { Note("first") }
+  Note("second")
+  button("Hide") { shown = !shown }
+}
+
+test "a view that goes takes its parts along" {
+  open(Hiding())
+  check(shows("inside first"))
+  press("Hide")
+  check(!shows("first"))
+  check(shows("inside second"))
+  press("Hide")
+  check(shows("inside first"))
+}

@@ -23,6 +23,10 @@ impl Hears for Drawing<'_> {
         self.0.tells(effect, inputs);
     }
 
+    fn differs(&mut self, cell: Cell) {
+        self.0.differs(cell);
+    }
+
     fn held(&self, each: &mut dyn FnMut(Held)) {
         self.0.held(each);
     }
@@ -91,20 +95,17 @@ impl<I: Interpreter> Live<I> {
                 self.drop_view(out, screen.view);
             }
         }
+        self.views.bury();
     }
 
-    /// A view is gone, with those inside it. Its nodes go from the tree when it's drawn next.
+    /// A view is gone, with those inside it. Whoever calls it lets go of the nodes too, before there are new ones.
     fn drop_view(&mut self, out: &mut impl Outside, v: u32) {
         let view = self.views.all[v as usize].take();
         let view = view.expect("a view goes once");
         self.views.free.push(v);
         self.views.taps.retain(|it| it.1 != v);
-        if view.root != NONE
-            && let Some(tree) = &mut self.views.tree
-        {
-            // A row may be gone already, with the list.
-            let _ = tree.remove(view.root);
-        }
+        let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
+        self.views.dead.extend(nodes);
         for part in view.parts {
             self.drop_inside(out, part);
         }
@@ -141,14 +142,21 @@ impl<I: Interpreter + Draws> Live<I> {
         out: &mut impl Outside,
         measure: &mut dyn Measure,
     ) -> Result<Vec<u8>, Mistake> {
-        // Before drawing takes the tree, because screens that close leave it.
-        self.find_screens(out);
-        let mut tree = self.views.tree.take().expect("no frame is inside another");
-        let good = self.draw(out, &mut tree, measure);
-        let colors = self.views.looks.colors();
-        tree.set_colors(colors);
+        let mut good = Ok(());
+        for _ in 0..ROUNDS {
+            // Before drawing takes the tree, because screens that close leave it.
+            self.find_screens(out);
+            let mut tree = self.views.tree.take().expect("no frame is inside another");
+            good = self.draw(out, &mut tree, measure);
+            self.views.tree = Some(tree);
+            // A fetch that begins now is on the screen in the same frame.
+            if good.is_err() || !self.show_sources(out) {
+                break;
+            }
+        }
+        let tree = self.views.tree.as_mut().expect("drawing gave it back");
+        tree.set_colors(self.views.looks.colors());
         let bytes = good.and_then(|()| tree.present(measure));
-        self.views.tree = Some(tree);
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
         }
@@ -219,6 +227,27 @@ impl<I: Interpreter + Draws> Live<I> {
         self.settle(out);
     }
 
+    /// Tells the sources which of them the open screens show, and says whether that changed something to draw. A screen shows a source when
+    /// one of its views read it.
+    fn show_sources(&mut self, out: &mut impl Outside) -> bool {
+        if !self.sources.any() {
+            return false;
+        }
+        let mut shown = std::mem::take(&mut self.views.shown);
+        shown.clear();
+        for at in 0..self.views.screens.len() {
+            self.views
+                .each_read(self.views.screens[at].view, &mut |cell| {
+                    shown.extend(self.sources.of_cell(cell));
+                });
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        self.show_only(out, &shown);
+        self.views.shown = shown;
+        !self.views.changed.is_empty()
+    }
+
     fn draw(
         &mut self,
         out: &mut impl Outside,
@@ -285,6 +314,7 @@ impl<I: Interpreter + Draws> Live<I> {
             } else {
                 self.views.screens.remove(at);
                 self.drop_view(out, view);
+                self.views.bury();
             }
         }
         if had > 0 && self.views.screens.is_empty() {
@@ -578,6 +608,7 @@ impl<I: Interpreter + Draws> Live<I> {
         for (from, to) in gone.drain(..) {
             for part in &old[from as usize..to as usize] {
                 self.drop_inside(out, *part);
+                self.views.bury_in(tree);
                 // What was inside another one that is gone went with it.
                 let _ = tree.remove(part.node);
             }
@@ -655,6 +686,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         for view in gone {
             self.drop_view(out, view);
+            self.views.bury_in(tree);
         }
         for view in moved {
             self.views.sleep(tree, view);
@@ -708,6 +740,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let view = rows.view(row);
             if view != NONE && !rows.is_made(row) && !self.views.sleep(tree, view) {
                 self.drop_view(out, view);
+                self.views.bury_in(tree);
                 let rows = self.views.lists[at as usize].as_mut();
                 rows.expect("its rows").set_view(row, NONE);
             }

@@ -1,5 +1,6 @@
 //! Screens, views and what they draw, looks and themes. `docs/views.md` says what each becomes.
 
+use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
@@ -190,6 +191,9 @@ impl<'t> Lower<'t> {
     /// A part that the engine draws.
     fn own_part(&mut self, id: Id, function: &'t Function, call: &'t Call, span: Span) {
         let name = &*self.app.decls[id].name;
+        if name == "page" {
+            return self.page(call, span);
+        }
         if !PARTS.contains(&name) {
             return self.cannot(span, format!("`{name}` can't run yet"), "");
         }
@@ -254,6 +258,122 @@ impl<'t> Lower<'t> {
             _ => {}
         }
         self.tell("draw.end", vec![], vec![]);
+    }
+
+    /// `page(source) { value => .. }` is a choice right here: its body when there is something, and otherwise one of the views that the
+    /// language has for this. It reads no more than that needs, because all that it reads draws it again.
+    fn page(&mut self, call: &'t Call, span: Span) {
+        let [Some(of), words, Some(body)] = &*call.inputs else {
+            return self.own_mistake(span, "a page without a source");
+        };
+        let site = self.site(span);
+        let Some((source, scope)) = self.source_place(of) else {
+            return;
+        };
+        let state = |own| Hidden::Source(source, own);
+        let kept = self.value_type(source);
+        let ty = match &body.ty {
+            Type::Fn(inputs, _) => self.ty(&inputs[0]),
+            _ => return self.own_mistake(span, "a page whose body isn't a function"),
+        };
+        let (full, hollow, waits, done) = (self.block(), self.block(), self.block(), self.block());
+        let value = self.state_in(&state(Own::Value), scope);
+        let value = match &kept {
+            Type::Maybe(_) => {
+                let inner = self.is_there(&value, &kept, full, hollow);
+                self.begin(hollow);
+                self.jump(waits);
+                self.begin(full);
+                self.inside(value, &kept, &ty, inner)
+            }
+            _ => {
+                let op = match &kept {
+                    Type::Map(..) => Op::LenM,
+                    _ => Op::LenL,
+                };
+                let (len, zero) = (self.act(op, Raw::Int, &value), self.int(0));
+                let test = self.act(Op::EqI, Raw::Bool, &[len, zero]);
+                self.end(End::If {
+                    test,
+                    yes: hollow,
+                    no: full,
+                });
+                // An empty answer isn't the same as none.
+                self.begin(hollow);
+                let updated = self.state_in(&state(Own::Updated), scope);
+                let (by_hand, answered) = (self.block(), self.block());
+                self.end(End::If {
+                    test: updated[0],
+                    yes: answered,
+                    no: by_hand,
+                });
+                self.begin(by_hand);
+                let zero = self.int(0);
+                let never = self.act(Op::EqI, Raw::Bool, &[updated[1], zero]);
+                self.end(End::If {
+                    test: never,
+                    yes: waits,
+                    no: answered,
+                });
+                self.begin(answered);
+                match words {
+                    Some(words) => {
+                        let words = self.expr_as(words, &Type::Text);
+                        self.page_view("page_empty", site, words);
+                        self.jump(done);
+                    }
+                    None => self.jump(full),
+                }
+                self.begin(full);
+                value
+            }
+        };
+        let error = Type::maybe(Type::named(self.types.error, &[]));
+        let failed = self.state_in(&state(Own::Error), scope);
+        let (bad, good) = (self.block(), self.block());
+        let why = self.is_there(&failed, &error, bad, good);
+        self.begin(bad);
+        let why = self.message(why, self.types.error);
+        self.page_view("page_failed", site, vec![why]);
+        self.jump(good);
+        self.begin(good);
+        match &body.kind {
+            ExprKind::Small { inputs, body } => {
+                if let [Some(local)] = &**inputs {
+                    self.bind(*local, value);
+                }
+                self.statements(body);
+                if let Some(value) = &body.value {
+                    self.expr(value);
+                }
+            }
+            _ => {
+                let mut from = self.expr(body);
+                from.extend(value);
+                let at = self.types.function(&self.ty(&body.ty));
+                let apply = self.function(Key::Apply(at));
+                self.call_function(apply, from, &Type::Nil);
+            }
+        }
+        self.jump(done);
+
+        self.begin(waits);
+        let mut from = self.state_in(&state(Own::Error), scope);
+        from.extend(self.state_in(&state(Own::Loading), scope));
+        let again = self.function(Key::Again(source));
+        let called = format!("again {}", self.types.path(source));
+        let nothing = Type::Fn([].into(), Type::Nil.into());
+        from.push(self.closure(again, &nothing, scope.into_iter().collect(), called));
+        self.page_view("page_waits", site, from);
+        self.jump(done);
+        self.begin(done);
+    }
+
+    fn page_view(&mut self, name: &str, site: Slot, with: Vec<Slot>) {
+        let id = self.names[name][0];
+        let (func, name) = self.view_start(id, &[].into());
+        let from = std::iter::once(site).chain(with).collect();
+        self.tell(name, from, vec![func]);
     }
 
     // Looks.

@@ -186,10 +186,13 @@ pub struct Views {
     left: bool,
     /// How often a view was drawn.
     pub drawn: usize,
+    /// The nodes of views that are gone.
+    dead: Vec<Id>,
     // These only keep their room.
     fresh: Vec<Part>,
     kids: Vec<Id>,
     passed: Vec<Held>,
+    shown: Vec<(u64, u32)>,
     /// The new holders that are open, and which of the old parts are still to come in each.
     open: Vec<(u32, u32, u32)>,
     gone: Vec<(u32, u32)>,
@@ -216,9 +219,11 @@ impl Views {
             busy: Vec::new(),
             left: false,
             drawn: 0,
+            dead: Vec::new(),
             fresh: Vec::new(),
             kids: Vec::new(),
             passed: Vec::new(),
+            shown: Vec::new(),
             open: Vec::new(),
             gone: Vec::new(),
         }
@@ -233,6 +238,36 @@ impl Views {
     pub(super) fn change(&mut self, cell: Cell) {
         if !self.screens.is_empty() {
             self.changed.push((cell, self.drawing));
+        }
+    }
+
+    /// Takes the nodes of views that are gone out of the tree. Between frames.
+    fn bury(&mut self) {
+        let mut tree = self.tree.take().expect("it's there between frames");
+        self.bury_in(&mut tree);
+        self.tree = Some(tree);
+    }
+
+    fn bury_in(&mut self, tree: &mut Tree) {
+        for node in self.dead.drain(..) {
+            // One that was inside another one went with it.
+            let _ = tree.remove(node);
+        }
+    }
+
+    /// What this view and those inside it read. A row that is far from what can be seen isn't there.
+    fn each_read(&self, v: u32, each: &mut dyn FnMut(Cell)) {
+        let view = self.view(v);
+        view.reads.iter().copied().for_each(&mut *each);
+        for part in view.parts.iter().filter(|it| it.of != NONE) {
+            if part.means == Means::View {
+                self.each_read(part.of, each);
+            } else if part.means == Means::List {
+                let rows = self.rows(part.of);
+                for row in (0..rows.len()).filter(|&row| rows.is_made(row)) {
+                    self.each_read(rows.view(row), each);
+                }
+            }
         }
     }
 
