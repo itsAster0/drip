@@ -441,6 +441,10 @@ fn used_types(module: &mut Module, types: &Types) {
     }
     left.extend(module.shapes.iter().flat_map(|shape| &shape.slots));
     let mut kinds: Vec<u16> = module.states.iter().map(|state| state.scope).collect();
+    // The others leave a scope in a register.
+    let code = module.funcs.iter().flat_map(|func| &func.code);
+    let forgets = code.filter(|ins| ins.op == Op::Forget);
+    kinds.extend(forgets.map(|ins| ins.k as u16));
     loop {
         // The kind of a scope also needs the one around it and the types of its key.
         while let Some(kind) = kinds.pop() {
@@ -536,7 +540,7 @@ fn used_types(module: &mut Module, types: &Types) {
             *of = ty(*of);
         }
         for ins in &mut func.code {
-            if matches!(ins.op, Op::Open | Op::Current) {
+            if matches!(ins.op, Op::Open | Op::Forget | Op::Current) {
                 ins.k = i32::from(kind(ins.k as u16));
             }
         }

@@ -19,14 +19,23 @@ impl Shapes {
         while let Some(&shape) = all.get(at) {
             at += 1;
             let mut shape = self.all[usize::from(shape)].clone();
-            all.extend(inside(&mut shape.is).into_iter().filter(|of| seen.insert(**of)).map(|of| *of));
+            all.extend(
+                inside(&mut shape.is)
+                    .into_iter()
+                    .filter(|of| seen.insert(**of))
+                    .map(|of| *of),
+            );
         }
         all
     }
 
     /// Other functions take the place of these.
     pub fn rename(&mut self, new: &HashMap<FuncId, FuncId>) {
-        for default in self.all.iter_mut().flat_map(|shape| defaults(&mut shape.is)) {
+        for default in self
+            .all
+            .iter_mut()
+            .flat_map(|shape| defaults(&mut shape.is))
+        {
             if let Some(&copy) = new.get(&(*default as FuncId)) {
                 *default = copy as u32;
             }
@@ -70,7 +79,8 @@ impl<'t> Lower<'t> {
         let root = self.shape(ty, false, &mut left);
         while let Some((at, ty, key)) = left.pop() {
             if too_many_parts(&ty) {
-                self.types.cannot = Some("A type in here needs itself for a new type each time".into());
+                self.types.cannot =
+                    Some("A type in here needs itself for a new type each time".into());
                 break;
             }
             let is = self.what_it_is(&ty, key, &mut left);
@@ -119,9 +129,7 @@ impl<'t> Lower<'t> {
         let app = self.app;
         match &self.types.core(ty).clone() {
             Type::List(of) => Is::List(self.shape(of, false, left)),
-            Type::Map(key, of) => {
-                Is::Map(self.shape(key, true, left), self.shape(of, false, left))
-            }
+            Type::Map(key, of) => Is::Map(self.shape(key, true, left), self.shape(of, false, left)),
             Type::Maybe(of) => Is::Maybe(self.shape(of, false, left)),
             Type::Named(id, of) => match &app.decls[*id].kind {
                 DeclKind::Record { fields, .. } => {

@@ -146,7 +146,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
       else is drawn again. Missing is what needs a screen
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
-- [ ] `scope`. Missing is `Account.forget`
+- [x] `scope`
 - [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them

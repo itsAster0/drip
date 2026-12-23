@@ -611,7 +611,9 @@ impl<'t> Lower<'t> {
         };
         match what {
             ScopeCall::Forget => {
-                self.cannot(span, "`forget` can't run yet", "");
+                let kind = self.types.scope(id);
+                let from = self.scope_key(id, inputs, call);
+                self.step(What::Forget(kind), None, from);
                 (vec![], Type::Nil)
             }
             ScopeCall::Close => {
@@ -637,31 +639,37 @@ impl<'t> Lower<'t> {
                     );
                 }
                 let kind = self.types.scope(id);
-                let mut from = vec![];
-                if let Some(outer) = self.types.outer(id) {
-                    from.push(self.scope_slot(outer, None));
-                }
-                let types = self.input_types(id, inputs, &[].into());
-                let given = &call.inputs[..call.inputs.len().min(inputs.len())];
-                let given = self.given(id, inputs, given, &types, &[].into());
-                for (slots, input) in given.iter().zip(inputs.iter()) {
-                    let key = self.key(slots);
-                    let raw = self.types.raw[usize::from(self.f.func.slots[key])];
-                    if slots.is_empty() || !matches!(raw, Raw::Int | Raw::Bool | Raw::Text) {
-                        self.cannot(
-                            input.span,
-                            format!("`{}` can't tell two scopes apart", input.name),
-                            "use an `int`, a `text` or a plain `enum`",
-                        );
-                    }
-                    from.push(key);
-                }
+                let from = self.scope_key(id, inputs, call);
                 let ty = Type::named(id, &[]);
                 let out = self.new_slots(&ty);
                 self.step(What::Open(kind), out.clone(), from);
                 (out, ty)
             }
         }
+    }
+
+    /// The scope around, when there is one, and the parts of the key that a call gives.
+    fn scope_key(&mut self, id: Id, inputs: &'t [Input], call: &'t Call) -> Vec<Slot> {
+        let mut from = vec![];
+        if let Some(outer) = self.types.outer(id) {
+            from.push(self.scope_slot(outer, None));
+        }
+        let types = self.input_types(id, inputs, &[].into());
+        let given = &call.inputs[..call.inputs.len().min(inputs.len())];
+        let given = self.given(id, inputs, given, &types, &[].into());
+        for (slots, input) in given.iter().zip(inputs.iter()) {
+            let key = self.key(slots);
+            let raw = self.types.raw[usize::from(self.f.func.slots[key])];
+            if slots.is_empty() || !matches!(raw, Raw::Int | Raw::Bool | Raw::Text) {
+                self.cannot(
+                    input.span,
+                    format!("`{}` can't tell two scopes apart", input.name),
+                    "use an `int`, a `text` or a plain `enum`",
+                );
+            }
+            from.push(key);
+        }
+        from
     }
 
     // Effects.

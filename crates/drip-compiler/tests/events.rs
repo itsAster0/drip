@@ -148,7 +148,9 @@ fn text(module: &Module) -> String {
                 Op::GetS | Op::SetS => format!(" {:?} {}", ins.op, module.states[k].name),
                 Op::Ask => format!(" Ask {}", module.effects[k].name),
                 Op::Single => format!(" Single {}", module.starts[k].name),
-                Op::Open | Op::Current => format!(" {:?} {}", ins.op, kind(ins.k as u16)),
+                Op::Open | Op::Forget | Op::Current => {
+                    format!(" {:?} {}", ins.op, kind(ins.k as u16))
+                }
                 Op::Call | Op::Together => format!(" {:?} {k}", ins.op),
                 Op::Ret => format!(" Ret {}", func.results.len()),
                 Op::Move | Op::Take | Op::Int | Op::Bool | Op::Text | Op::NoRow | Op::Nil => {

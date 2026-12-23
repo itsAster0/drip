@@ -55,7 +55,7 @@ impl Low {
     pub fn is_call(&self) -> bool {
         matches!(
             self.op,
-            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget
         )
     }
 
@@ -531,10 +531,15 @@ impl Select<'_> {
                 ..Low::new(Op::Close, place)
             },
             What::Undo => Low::new(Op::Undo, place),
-            What::Open(_) | What::Ask(_) | What::Single(_) | What::Together(_) => {
+            What::Open(_)
+            | What::Forget(_)
+            | What::Ask(_)
+            | What::Single(_)
+            | What::Together(_) => {
                 let (op, k) = match (step.what.table(), &step.what) {
                     (Some((op, at)), _) => (op, at as i32),
                     (None, What::Open(kind)) => (Op::Open, i32::from(*kind)),
+                    (None, What::Forget(kind)) => (Op::Forget, i32::from(*kind)),
                     _ => unreachable!("only these are here"),
                 };
                 Low {

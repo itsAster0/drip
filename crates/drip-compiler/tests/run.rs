@@ -109,10 +109,6 @@ fn the_same_source_gives_the_same_module() {
 fn what_can_not_run_yet_says_so() {
     let programs = [
         (
-            "scope A(key n: int) { }\nfn main() { A.forget(1) }",
-            "`forget` can't run yet",
-        ),
-        (
             "source all: [int] = load()\nfn load() -> [int]! {\n  wait(1s)\n  return []\n}\nfn main() { all.refresh() }",
             "can't run yet",
         ),

@@ -105,6 +105,8 @@ pub enum What {
     /// Whether a scope of this kind is open in the one in `from`, and which.
     Current(u16),
     Open(u16),
+    /// Removes what is saved for the scope with the key in `from`, which is as for `Open`.
+    Forget(u16),
     Close,
     Ask(usize),
     Single(usize),
@@ -136,7 +138,12 @@ impl What {
     pub fn sets(&self) -> bool {
         matches!(
             self,
-            What::Set(_) | What::SetState(_) | What::Open(_) | What::Close | What::Undo
+            What::Set(_)
+                | What::SetState(_)
+                | What::Open(_)
+                | What::Forget(_)
+                | What::Close
+                | What::Undo
         )
     }
 }
