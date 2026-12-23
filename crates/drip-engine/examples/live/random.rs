@@ -136,6 +136,7 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
                 Ins::Peek(n, up, kind, 1 + rng.below(3) as u64, kind * 100 + 30)
             }
             110..=112 => Ins::Undo,
+            113 if exit_after_undo(&code) => continue,
             113 => Ins::Quit,
             _ => {
                 let later: Vec<u32> = PARTS.into_iter().filter(|&p| p > name).collect();
@@ -163,6 +164,26 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         rng.pick(&RECORDS)
     }));
     code
+}
+
+/// Since an `Undo` it only closed scopes, or tried to. When none was open, the engine says `undone` at a `Quit` here and otherwise
+/// `stopped`. The model can't tell from the code, and only that word would differ.
+fn exit_after_undo(code: &[Ins]) -> bool {
+    let mut exits = false;
+    for ins in code.iter().rev() {
+        match ins {
+            Ins::Undo => return exits,
+            Ins::Exit(..) => exits = true,
+            Ins::Num(..)
+            | Ins::Add(..)
+            | Ins::Read(..)
+            | Ins::Peek(..)
+            | Ins::Make(_)
+            | Ins::Get(..) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The first version, or the next one with a few changes.
