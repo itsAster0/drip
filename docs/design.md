@@ -65,12 +65,13 @@ An instruction is 8 bytes: what to do, three registers, and a 32-bit constant or
 
 **A register has one type for a whole function.** This makes three things simple:
 
-- The check reads a function once, from start to end. Jumps need no comparing of what each path left behind.
+- The types of a function are checked in one go. Jumps need no comparing of the types that each path left behind.
 - The phone works out by itself which registers point to memory. It doesn't trust the compiler for that.
 - A JIT can later start from the instructions.
 
-**Every register starts as zero, and zero is a good value of every type.** So a register that was never set can't break
-memory, and the check needn't follow every path to find one. The compiler reports that mistake.
+**Only a register that is set can be read.** The check follows the state of each one along every path: not set, owned, or lent
+from another. So nothing has to start as zero, a call copies no inputs, and a list goes into a function without a mark that
+would make the next change copy it. Cleanup asks the check which registers are set.
 
 The check refuses a module with a wrong type, a jump to a wrong place, or a function, field or effect that this engine
 doesn't have. All instructions are in [drip-code](../crates/drip-code/src/lib.rs). After it, the interpreter skips those checks. It still checks
