@@ -35,11 +35,52 @@ pub fn add_own(list: &mut List, kind: Kind, name: String) {
     list.features.insert(Feature { kind, name }, look);
 }
 
-/// Adds a `saved` with its type.
+/// Adds a `saved` with its type. Its name has all that the phone finds the value by.
 pub fn add_saved(list: &mut List, app: &App, id: Id) {
-    if let DeclKind::State { value, .. } = &app.decls[id].kind {
+    if let DeclKind::State {
+        saved: true, value, ..
+    } = &app.decls[id].kind
+    {
         let ty = ty(list, app, &value.ty);
-        list.saved.insert(app.path(id), ty);
+        list.saved.insert(saved_name(app, id), ty);
+    }
+}
+
+/// Every `saved` in the source, also those that this release doesn't use.
+pub fn all_saved(app: &App) -> List {
+    let mut list = List::default();
+    for id in 0..app.decls.len() {
+        add_saved(&mut list, app, id);
+    }
+    list
+}
+
+/// `main.pins in main.Account(text)`
+fn saved_name(app: &App, id: Id) -> String {
+    let mut name = app.path(id);
+    let mut around = app.decls[id].scope;
+    while let Some(scope) = around {
+        let DeclKind::Scope { inputs, within } = &app.decls[scope].kind else {
+            break;
+        };
+        let keys: Vec<&str> = inputs.iter().map(|it| key_of(app, &it.ty)).collect();
+        name += &format!(" in {}({})", app.path(scope), keys.join(", "));
+        around = *within;
+    }
+    name
+}
+
+/// What the key of a scope is in the files. Another `new text` is the same there.
+fn key_of(app: &App, of: &typed::Type) -> &'static str {
+    match of {
+        typed::Type::Private(of) => key_of(app, of),
+        typed::Type::Text => "text",
+        typed::Type::Bool => "bool",
+        typed::Type::Named(id, _) => match &app.decls[*id].kind {
+            DeclKind::New(of) => key_of(app, of),
+            _ => "int",
+        },
+        _ => "int",
     }
 }
 

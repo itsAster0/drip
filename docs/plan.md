@@ -150,9 +150,10 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
-- [ ] `saved` itself, and which fetched answers go first when the limit is near
+- [x] `saved` itself
+- [ ] Which fetched answers go first when the limit is near
 - [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
-- [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
+- [x] A saved name that is gone, or has moved to another file, stops `drip release` and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
 [Getting old](spec.md#getting-old) has a test that moves the clock, a late answer for the search "app" never replaces the
@@ -266,7 +267,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | One [change of the instructions](#the-change-of-the-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
-| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
+| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. `was weekly`, to take the old value along, is still open. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | |
