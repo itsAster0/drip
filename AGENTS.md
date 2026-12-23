@@ -30,4 +30,5 @@ Use a Boat sandbox for builds, tests and long jobs, not this computer.
 
 - Every check: `boat run --no-env --push . -- 'PATH=$HOME/.cargo/bin:$PATH ./check'`. Any other job works the same way.
   It makes a machine, runs, and deletes it.
+- After a change to the instructions: `model/check`. It needs elan, so it isn't part of `./check`.
 - `boat --help` shows the rest. Pass GitHub access only to a machine that has to commit.

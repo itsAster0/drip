@@ -28,7 +28,7 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] The arena measured on Android
 - [x] The instructions for numbers, jumps, calls, text, lists, maps and records
 - [x] The check, and random and damaged modules for tests
-- [ ] The model in Lean: the instructions, the check and a simple interpreter
+- [x] The model in Lean: the instructions, the check and a simple interpreter
 - [ ] The fast interpreter, with limits on time, memory and depth
 - [ ] Memory that lasts: tables, the shared mark on lists, cleanup
 - [ ] The trials from [trials](../trials), run against Luau on the same machine
