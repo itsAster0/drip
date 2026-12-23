@@ -60,7 +60,8 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.effects (fun e => text e.name ++ flag e.tells ++ ids e.inputs ++ ids e.results)
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after ++ flag s.every)
     ++ many m.sources (fun s => number 4 s.fetch.toNat ++ number 4 s.value.toNat ++ number 4 s.updated.toNat
-      ++ number 4 s.old.toNat ++ number 4 s.loading.toNat ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
+      ++ number 4 s.old.toNat ++ number 4 s.loading.toNat ++ number 4 s.error.toNat
+      ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
       ++ many s.changed (number 4 ·.toNat))
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
@@ -595,6 +596,12 @@ def app : Module := {
 def does (code : Array Ins) (pauses := true) (sets := true) : ByteArray :=
   { app with funcs := app.funcs.modify 0 fun f => { f with pauses, sets, code := code.push ret } }.bytes
 
+/-- The same with an effect that tells, in a function that may not pause -/
+def telling (code : Array Ins) (results : Array UInt16 := #[]) : ByteArray :=
+  { app with
+    effects := #[{ name := "show", tells := true, inputs := #[0], results }]
+    funcs := app.funcs.modify 0 fun f => { f with pauses := false, sets := false, code := code.push ret } }.bytes
+
 /-- A source of the app: when, old and loading come after the states of `app`, and the start of its fetch is the last one. -/
 def fetching (change : Source → Source := id) : ByteArray :=
   let bools (n : Nat) : Func := { results := .replicate n 1, regs := .replicate n 1, code := #[i .Stop] }
@@ -670,6 +677,9 @@ def asking : List (String × ByteArray) := [
   ("refused", fetching ({ · with updated := 3 })),
   ("refused", fetching ({ · with loading := 2 })),
   ("refused", fetching ({ · with keep := 3 })),
+  ("asks", fetching ({ · with error := 3 })),
+  ("refused", fetching ({ · with error := 1 })),
+  ("refused", fetching ({ · with error := 9 })),
   ("refused", fetching ({ · with fetch := 0 })),
   ("refused", fetching ({ · with changed := #[1] })),
   -- Opening one of many changes nothing.
@@ -694,6 +704,11 @@ def asking : List (String × ByteArray) := [
   ("refused", does #[i .Int 1, i .Ask 0, i .Move 0 1]),
   ("refused", does #[i .Int 1, i .Ask 0 (k := 1)]),
   ("refused", does #[i .Int 1, i .Ask 0] (pauses := false)),
+  -- An effect that tells is no pause, and gives nothing.
+  ("asks", telling #[i .Int 1, i .Ask 0]),
+  ("refused", telling #[i .Ask 0]),
+  ("refused", telling #[i .Int 1, i .Ask 0, i .Move 0 1]),
+  ("refused", telling #[i .Int 1, i .Ask 0] #[0]),
   ("asks", does #[i .Single 0]),
   ("refused", does #[i .Single 2]),
   ("refused", does #[i .Single 0] (pauses := false)),

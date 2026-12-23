@@ -128,11 +128,23 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 .map(|_| rng.below(any) as u16)
                 .collect()
         };
+        let (mut inputs, results): (Vec<u16>, _) = (some(4), some(4));
+        let tells = rng.percent(40);
+        if tells {
+            // The engine can look at numbers and texts, and only keeps the rest.
+            inputs.retain(|_| rng.percent(60));
+            inputs.extend((0..rng.below(3)).map(|_| rng.below(4) as u16));
+        }
         m.effects.push(Effect {
-            name: format!("effect {at}"),
-            tells: false,
-            inputs: some(4),
-            results: some(4),
+            // As a view, whose name is that of its start too
+            name: if tells && rng.percent(20) {
+                "start 0".into()
+            } else {
+                format!("effect {at}")
+            },
+            tells,
+            inputs,
+            results: if tells { vec![] } else { results },
         });
     }
     m.starts = (0..tasks)
@@ -180,7 +192,8 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             updated: first,
             old: first + 1,
             loading: first + 2,
-            error: 0,
+            // Of any type
+            error: inside.unwrap_or(0).into(),
             fresh: rng.percent(50).then_some(first + 3),
             keep: rng.percent(50).then_some(first + 3),
             changed: changed.clone(),
@@ -1455,6 +1468,11 @@ impl<'a> Body<'a> {
         // It changes nothing, so the check takes it everywhere. For a first value it ends like a bug.
         if first && self.m.scopes[usize::from(TERM) - 1].many && self.rng.percent(1) {
             return self.ask(Op::Open, TERM.into());
+        }
+        // What only tells may be in a first value too.
+        if first && self.rng.percent(10) {
+            let tells = self.m.effects.iter().position(|effect| effect.tells);
+            return tells.into_iter().for_each(|k| self.ask(Op::Ask, k));
         }
         match self.rng.below(if first { 40 } else { 100 }) {
             0..22 => {

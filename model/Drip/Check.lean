@@ -450,6 +450,7 @@ def Module.checkSource (m : Module) (s : Source) : Bool :=
         (if value.scope == 0 then f.inputs == 0
          else f.inside && f.inputs == 1 && m.reg f 0 == some (.scope value.scope))
     holds s.updated.toNat #[.bool, .int] && holds s.old.toNat #[.bool] && holds s.loading.toNat #[.bool] &&
+    (m.states[s.error.toNat]?).any (·.scope == value.scope) &&
     time s.fresh && time s.keep && start s.fetch (fun f => (f.results[0]?.bind m.ty) == some .bool) &&
     s.changed.all fun k => start k (·.results.size == 0)
 

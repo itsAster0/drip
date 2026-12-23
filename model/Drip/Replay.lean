@@ -196,11 +196,38 @@ partial def last (m : Module) (s : State) : World :=
   | .ok s => last m s
   | .error _ => s.world
 
+/-- What the engine hears at this instruction. It can look at numbers and texts, and only keeps the rest. When a start has the
+name of the effect, it keeps everything for that one. -/
+def heard (m : Module) (s : State) : Option String := do
+  let i ← s.func.code[s.pc]?
+  if i.op ≠ .Ask then none
+  let effect ← m.effects[i.at]?
+  if !effect.tells then none
+  let keeps := m.starts.any (·.name == effect.name)
+  let inputs := s.regs.extract (i.a.toNat + 1) (i.a.toNat + 1 + effect.inputs.size)
+  let shown := (effect.inputs.zip inputs).map fun (ty, v) =>
+    let looks := match m.ty ty with
+      | some .int | some .num | some .bool | some .text => true
+      | some (.opt t) => m.ty t == some .text
+      | _ => false
+    if looks && !keeps then outward m s.world (m.ty ty) v else "held"
+  return s!"tells {effect.name} {" ".intercalate shown.toList}"
+
+instance : Inhabited End := ⟨.stopped⟩
+
+/-- As `Module.run`, with what the engine heard -/
+partial def listen (m : Module) (s : State) (lines : Array String) : End × Array String :=
+  let line := heard m s
+  match m.step s with
+  | .ok s => listen m s (match line with | some line => lines.push line | none => lines)
+  | .error e => (e, lines)
+
 /-- Until the end or a pause, with the changes that it made -/
 def go (m : Module) (part : Nat) (current : Nat → Path → Option Nat) (s : State) : Do End := do
   let w ← modifyGet fun a => (a.world, { a with world := {} })
   let s := { s with world := { w with part, current, notes := [] } }
-  let some e := m.run s | fail "no end"
+  let (e, lines) := listen m s #[]
+  for line in lines do say line
   let w := match e with
     | .done _ w => w
     | .rest _ s => s.world

@@ -655,6 +655,64 @@ theorem list_has (h : ∀ type, m.ty t = some type → ∀ x ∈ xs, Has m w x t
 theorem texts_good (h : ∀ x ∈ xs, Has m w x .text) : Ok m last (textsIn xs) fun _ => True :=
   Ok.each fun x hx => by cases h x (Array.mem_toList_iff.mp hx); trivial
 
+/-- **What a task asked for comes, and it can go on**: any values of the right types. -/
+theorem answer_good (g : Good m last s) (h : s.answer m results = some s')
+    (hr : ∀ i row, s.func.code[s.pc]? = some i → m.row i = some row → Fit m s.world row.results results) : Good m last s' := by
+  obtain ⟨st, hknown, g⟩ := g
+  obtain ⟨i, hi, hc, _, hw⟩ := func_ins g.func hknown
+  simp only [State.answer, hi, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at h
+  obtain ⟨row, hrow, h⟩ := h
+  split at h
+  · cases h
+    have hr := hr i row hi hrow
+    have asks : ((m.reg s.func i.a.toNat).isSome = true ∧ m.checkRow s.func i.a.toNat row.results = true) ∧
+        fits (m.known s.func) (s.pc + 1) (callState st i.a.toNat row.results.size) = true := by
+      cases hop : i.op <;> simp only [Module.row, hop] at hrow <;> try (cases hrow; done)
+      all_goals
+        simp only [Module.checkIns, Module.waysOn, Module.row, hop, hrow, Bool.and_eq_true, leads_if, leads_one] at hc hw
+        exact ⟨⟨hc.1.1.2, hc.1.2.1⟩, hw.2⟩
+    obtain ⟨⟨ha, hres⟩, hk⟩ := asks
+    obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp ha
+    have hlt := g.regs.1 ▸ reg_lt ha
+    have hkept : (s.regs.extract 0 i.a.toNat).size = i.a.toNat := by rw [Array.size_extract]; omega
+    refine Fine.goOn (st := callState st i.a.toNat row.results.size) ⟨g.func, ⟨?_, fun j type v hj ht hv => ?_⟩, g.stack,
+      g.world, g.places, g.grows⟩ hk
+    · have : i.a.toNat + results.size ≤ s.func.regs.size := by
+        rw [hr.1]
+        cases hn : row.results.size with
+        | zero => have := reg_lt ha; omega
+        | succ n =>
+          obtain ⟨_, ht, _⟩ := row_each hres n (by omega)
+          have := reg_lt ht
+          omega
+      have := g.regs.1
+      simp only [fill, Array.size_append, Array.size_replicate, hkept]; omega
+    · dsimp only at ht hv
+      by_cases h1 : j < i.a.toNat
+      · refine g.regs.2 j type v (callState_kept h1 hj) ht ?_
+        simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, Nat.lt_add_right, ite_true,
+          Array.getElem?_extract] at hv
+        split at hv
+        · rwa [Nat.zero_add] at hv
+        · cases hv
+      · by_cases h2 : j < i.a.toNat + results.size
+        · simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, h2, ite_true, ite_false] at hv
+          obtain ⟨type', hty, hv'⟩ := hr.2 _ _ hv
+          obtain ⟨type'', ht', hty'⟩ := row_each hres (j - i.a.toNat) (by have := hr.1; omega)
+          rw [show i.a.toNat + (j - i.a.toNat) = j by omega, ht] at ht'
+          rw [hty] at hty'; cases ht'; cases hty'; exact hv'
+        · exact absurd (callState_after (by have := hr.1; omega)) hj
+  · cases h
+
+/-- An effect that tells gives nothing. -/
+theorem tells_nothing {k : Nat} {e : Effect} (hm : m.check = true) (h : (m.effects[k]?).any (·.tells) = true) (hr : m.effects[k]? = some e) :
+    e.results.size = 0 := by
+  simp only [Module.check, Module.checkTables, Bool.and_eq_true] at hm
+  have := Array.all_eq_true_iff_forall_mem.mp hm.1.2.1.1.1.2 _ (Array.mem_of_getElem? hr)
+  simp only [hr, Option.any_some] at h
+  simp only [Bool.and_eq_true] at this
+  simpa [h] using this.2
+
 /-- One step from a good state is a good state or a good end. -/
 theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step s) (Good m last) := by
   obtain ⟨st, hknown, g⟩ := g
@@ -1219,7 +1277,23 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine Ok.useSteps fun n => (Ok.need hr).bind fun _ e => ?_
       subst e
       refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
-      exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+      split
+      · next ht =>
+        have ask : i.op = .Ask := by first | exact hop | simp at ht
+        have ht := (Bool.and_eq_true _ _ ▸ ht).2
+        have hr' := hr
+        simp only [Module.row, ask, Option.map_eq_some_iff] at hr'
+        obtain ⟨e, he, rfl⟩ := hr'
+        have h0 := tells_nothing hm ht he
+        have ha : ∃ s', State.answer m { s with steps := n } #[] = some s' := by
+          simp [State.answer, hi, hr, h0]
+        obtain ⟨s', ha⟩ := ha
+        rw [ha]
+        refine answer_good (last := last) (s := { s with steps := n }) ⟨st, hknown, g.steps n⟩ ha fun i' row' h1 h2 => ?_
+        cases hi.symm.trans h1
+        cases hr.symm.trans h2
+        exact ⟨by simp [h0], fun j v hv => by simp at hv⟩
+      · exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
     · cases hc
   case Single =>
     obtain ⟨⟨_, hc⟩, _⟩ := hc
@@ -1326,55 +1400,6 @@ theorem start_good (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h
     Good m ⟨f.results, (World.load {} m).1⟩ (m.start f steps) :=
   have ⟨h1, _, h2⟩ := load_good hm new_good
   begin_good (func_good hm h) h1 h2 (no_inputs h0)
-
-/-- **What a task asked for comes, and it can go on**: any values of the right types. -/
-theorem answer_good (g : Good m last s) (h : s.answer m results = some s')
-    (hr : ∀ i row, s.func.code[s.pc]? = some i → m.row i = some row → Fit m s.world row.results results) : Good m last s' := by
-  obtain ⟨st, hknown, g⟩ := g
-  obtain ⟨i, hi, hc, _, hw⟩ := func_ins g.func hknown
-  simp only [State.answer, hi, Option.bind_eq_bind, Option.bind_some, Option.bind_eq_some_iff] at h
-  obtain ⟨row, hrow, h⟩ := h
-  split at h
-  · cases h
-    have hr := hr i row hi hrow
-    have asks : ((m.reg s.func i.a.toNat).isSome = true ∧ m.checkRow s.func i.a.toNat row.results = true) ∧
-        fits (m.known s.func) (s.pc + 1) (callState st i.a.toNat row.results.size) = true := by
-      cases hop : i.op <;> simp only [Module.row, hop] at hrow <;> try (cases hrow; done)
-      all_goals
-        simp only [Module.checkIns, Module.waysOn, Module.row, hop, hrow, Bool.and_eq_true, leads_if, leads_one] at hc hw
-        exact ⟨⟨hc.1.1.2, hc.1.2.1⟩, hw.2⟩
-    obtain ⟨⟨ha, hres⟩, hk⟩ := asks
-    obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp ha
-    have hlt := g.regs.1 ▸ reg_lt ha
-    have hkept : (s.regs.extract 0 i.a.toNat).size = i.a.toNat := by rw [Array.size_extract]; omega
-    refine Fine.goOn (st := callState st i.a.toNat row.results.size) ⟨g.func, ⟨?_, fun j type v hj ht hv => ?_⟩, g.stack,
-      g.world, g.places, g.grows⟩ hk
-    · have : i.a.toNat + results.size ≤ s.func.regs.size := by
-        rw [hr.1]
-        cases hn : row.results.size with
-        | zero => have := reg_lt ha; omega
-        | succ n =>
-          obtain ⟨_, ht, _⟩ := row_each hres n (by omega)
-          have := reg_lt ht
-          omega
-      have := g.regs.1
-      simp only [fill, Array.size_append, Array.size_replicate, hkept]; omega
-    · dsimp only at ht hv
-      by_cases h1 : j < i.a.toNat
-      · refine g.regs.2 j type v (callState_kept h1 hj) ht ?_
-        simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, Nat.lt_add_right, ite_true,
-          Array.getElem?_extract] at hv
-        split at hv
-        · rwa [Nat.zero_add] at hv
-        · cases hv
-      · by_cases h2 : j < i.a.toNat + results.size
-        · simp only [fill, Array.getElem?_append, Array.size_append, hkept, h1, h2, ite_true, ite_false] at hv
-          obtain ⟨type', hty, hv'⟩ := hr.2 _ _ hv
-          obtain ⟨type'', ht', hty'⟩ := row_each hres (j - i.a.toNat) (by have := hr.1; omega)
-          rw [show i.a.toNat + (j - i.a.toNat) = j by omega, ht] at ht'
-          rw [hty] at hty'; cases ht'; cases hty'; exact hv'
-        · exact absurd (callState_after (by have := hr.1; omega)) hj
-  · cases h
 
 /-- What others did in between leaves it good, at any instruction. -/
 theorem Good.grow (g : Good m last s) (gr : Grows s.world w) (hw : WorldGood w) :

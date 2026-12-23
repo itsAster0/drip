@@ -2,6 +2,7 @@
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
+use drip_code::views::{Hears, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};
@@ -28,9 +29,23 @@ struct Listener<'a, E> {
     changes: &'a mut Vec<(Cell, u64)>,
     /// Each answer of `current`: around, kind, scope
     currents: RefCell<Vec<[u64; 3]>>,
+    /// What it told, as an effect and its inputs
+    told: Vec<(u32, Vec<String>)>,
 }
 
-impl<E: Engine> drip_code::views::Hears for Listener<'_, E> {}
+impl<E: Engine> Hears for Listener<'_, E> {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+        let inputs = inputs.map(|input| match input {
+            Told::Nil => text(&Value::Nil),
+            Told::Int(n) => text(&Value::Int(n)),
+            Told::Num(x) => text(&Value::Num(x)),
+            Told::Bool(b) => text(&Value::Bool(b)),
+            Told::Text(it) => text(&Value::Text(it.into())),
+            Told::Held(_) => "held".into(),
+        });
+        self.told.push((effect, inputs.collect()));
+    }
+}
 
 impl<E: Engine> Engine for Listener<'_, E> {
     fn changes(&mut self, cell: Cell, old: u64) {
@@ -122,9 +137,14 @@ impl Recorder {
             engine: &mut any,
             changes: &mut self.changes,
             currents: RefCell::default(),
+            told: vec![],
         };
         let gave = run(&mut self.vm, &mut listener);
-        let currents = listener.currents.into_inner();
+        let (currents, told) = (listener.currents.into_inner(), listener.told);
+        for (effect, inputs) in told {
+            let line = format!("tells {} {}", self.vm.text(effect), inputs.join(" "));
+            self.show(line);
+        }
         self.number(currents.len() as u64);
         currents
             .iter()
@@ -161,7 +181,7 @@ impl<E: Engine> Any for E {
     }
 }
 
-impl drip_code::views::Hears for &mut dyn Any {}
+impl Hears for &mut dyn Any {}
 
 impl Engine for &mut dyn Any {
     fn changes(&mut self, cell: Cell, old: u64) {

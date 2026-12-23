@@ -147,7 +147,7 @@ structure Shape where
 
 structure Effect where
   name : String := ""
-  /-- Asking for it is no pause. The proof lets others run there all the same, which is more than can happen. -/
+  /-- Asking for it is no pause: the engine hears of it, and the run goes on. -/
   tells : Bool := false
   inputs : Array UInt16 := #[]
   results : Array UInt16 := #[]
@@ -168,6 +168,7 @@ structure Source where
   updated : UInt32 := 0
   old : UInt32 := 0
   loading : UInt32 := 0
+  error : UInt32 := 0
   /-- 0 is none, and n is place n - 1. So is it in `keep`. -/
   fresh : UInt32 := 0
   keep : UInt32 := 0

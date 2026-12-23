@@ -112,7 +112,7 @@ def module : Read Module := do
     effects := ← list (return { name := ← text, tells := ← flag, inputs := ← list u16, results := ← list u16 })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })
     sources := ← list (return {
-      fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32
+      fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32, error := ← u32
       fresh := ← u32, keep := ← u32, changed := ← list u32 })
     groups := ← list (list u32)
     ints := ← list (return (← u64).toInt64)

@@ -128,5 +128,6 @@ Each app has its length in bytes before it. A call is its number, then `u32`s:
 
 Answers of `current` are their number, then for each the scope around, the kind, and the scope or 0. Values are their number, then each with
 its case in `Value` as a byte before it. Both sides print the same lines: what the call gave, and after each run how it ended, how many
-changes there were so far, and all states. After `forget` stands the key. The steps of an event also count what was copied, which the
+changes there were so far, and all states. What a run or a first value tells comes before that, a line for each: `tells`, the effect and its
+inputs, with `held` for one that the engine can only keep. After `forget` stands the key. The steps of an event also count what was copied, which the
 model doesn't know, so it only looks whether they can be right. An app that needs too much memory is left out.

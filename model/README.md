@@ -35,6 +35,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
   is set, and each field, item and key, holds a value of its type (`set_holds`).
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
+- An `Ask` of an effect that tells is no pause here either: the run goes on in the same step.
 
 ## Proved, for tasks that wait and for several versions
 
@@ -75,6 +76,8 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 
 - What the engine does by `every`, `Forget` and the times of a source. `Live` would need a clock and a phone that keeps values, and each
   proof about state would have to know them. [Live swap](../docs/live.md) lists all that it lacks.
+- What an engine with screens does: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
+  and gives to a new task is any input of the right type for the proof, so `never_wrong_tasks` holds for it.
 - Anything about shapes: the check has them, but not what the engine reads and writes by them.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
