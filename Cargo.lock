@@ -26,6 +26,15 @@ name = "drip-fuzz"
 version = "0.0.0"
 dependencies = [
  "drip-code",
+ "drip-vm",
+]
+
+[[package]]
+name = "drip-trials"
+version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-vm",
 ]
 
 [[package]]

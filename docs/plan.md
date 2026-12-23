@@ -29,9 +29,10 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] The instructions for numbers, jumps, calls, text, lists, maps and records
 - [x] The check, and random and damaged modules for tests
 - [x] The model in Lean: the instructions, the check and a simple interpreter
-- [ ] The fast interpreter, with limits on time, memory and depth
-- [ ] Memory that lasts: tables, the shared mark on lists, cleanup
-- [ ] The trials from [trials](../trials), run against Luau on the same machine
+- [x] The fast interpreter, with limits on time, memory and depth
+- [x] Memory that lasts: tables, the shared mark on lists, cleanup
+- [x] The trials from [trials](../trials), run against Luau on the same machine
+- [ ] The arena in the interpreter, and values that stay between runs
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
@@ -39,6 +40,19 @@ Programs are written by hand as instructions. There is no source yet.
 - 1,000,000 random programs that pass the check give the same answer in Rust and in the model
 - a warm tap makes no call to the system's allocator
 - 1,000,000 damaged modules are refused or run safely
+
+So far, on three cloud machines with AMD processors, in µs. Every answer was the same:
+
+| Trial | Drip | Luau interpreter | Luau native code | Rust | Against Luau's interpreter | Against Rust |
+|---|---|---|---|---|---|---|
+| Calls | 3,208 to 3,747 | 8,229 to 8,734 | 6,198 to 7,100 | 414 to 509 | 0.38 to 0.43 | **6.3 to 9.1** |
+| Whole numbers | 3,128 to 3,873 | 5,436 to 5,725 | 2,634 to 2,955 | 856 to 1,134 | 0.57 to 0.68 | 2.8 to 4.3 |
+| Sorting | 1,119 to 1,251 | 1,724 to 1,836 | 675 to 749 | 105 to 160 | 0.65 to 0.68 | 7.0 to 10.9 |
+| Decimals | 3,943 to 4,397 | 5,651 to 6,222 | 3,234 to 3,713 | 1,296 to 1,499 | 0.64 to 0.76 | 2.6 to 3.4 |
+| One field of 10,000 records | 42 to 51 | 48 to 69 | 34 to 38 | 1.3 to 1.5 | 0.60 to 0.94 | 32 to 34 |
+
+Not reached yet: calls take more than 6 times as long as Rust, and a text made in an event still asks the system for memory.
+The programs with the same answer in Rust and in the model are 2,000,000 by now, a quarter of them damaged.
 
 ## 2. Live swap
 
@@ -199,6 +213,11 @@ size and lines of code. **That table decides which of the two goes on.**
 | Lists and maps as values. This is new since the first draft | 1 | Yes. A change to a list can't surprise code elsewhere, and `==` works on them |
 | Only a type's own file can set its fields. Also new | 4 | Yes |
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
+| `if course != nil { course.name }`: after a test, the compiler knows that it's there | 4 | Yes for a `let` and an input. Not for a field or a state, because something else may change it. `if let` is there for those |
+| When does a second call of a `single fn` join the first? Records are the same only when they are the same record, and one can change during a pause | 4 | Only without inputs, or when all of them are plain values such as `int`, `text` and ids. With anything else it waits its turn and then runs. Never across a scope |
+| The order in which things happen | 4 | Written down in the spec: from left to right, each input once, `&&` `\|\|` `??` stop early, `sort` keeps the order of equal ones, a `for` goes over the list as it was at the start. Every improvement has to keep it |
+| More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three. A case with an `if` doesn't count as covered |
+| Inputs that have to be named, for ones that are easily swapped | 4 | Try it: two neighbours of the same type get a warning when they aren't named |
 | The name | A public release | Drip until then |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
