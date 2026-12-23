@@ -513,6 +513,91 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     );
 }
 
+const COURSES: &str = "use http
+needs Http(\"a.com\")
+type Course { key id: int, name: text, pinned: bool = false }
+saved source courses: [Course] = fetch_all()
+saved source marks(course: int): [Course] = fetch_all()
+saved source names: [text] = fetch_names()
+fn fetch_names() -> [text]! {
+  let one = Http.get(\"/\") else fail
+  return [one]
+}
+fn fetch_all() -> [Course]! {
+  let one = Http.get(\"/\") else fail
+  return [Course { id: 1, name: one }]
+}
+fn main() {
+  courses.refresh()
+  marks(1).refresh()
+  names.refresh()
+  for course in courses.value { course.pinned = true }
+}
+";
+
+/// No fetch gives `pinned`, so nothing could bring it back.
+#[test]
+fn what_the_app_set_in_a_source_stops_the_release_too() {
+    let project = Project::new("own");
+    let change = |changes: &[(&str, &str)]| {
+        let all = changes.iter().fold(COURSES.to_string(), |text, (a, b)| {
+            assert!(text.contains(a), "{a}");
+            text.replace(a, b)
+        });
+        project.write("app.drip", &all);
+    };
+    change(&[]);
+    project.release();
+    let saved = project.build(1).saved;
+    let names: Vec<&str> = saved.keys().map(|it| &**it).collect();
+    assert_eq!(names, ["app.courses", "app.marks in app.marks(int)"]);
+
+    let gone = |name: &str, new: Option<&str>| {
+        let same = new.map(|new| {
+            format!("  `{new}` is new and has the same type. If it is the old one, give it the name, file and scope that it had\n")
+        });
+        format!(
+            "saved `{name}` is gone, so people lose what they have in it. In release 1 it was `[app.Course]`\n{}  \
+             Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}\n",
+            same.unwrap_or_default()
+        )
+    };
+    let renamed = [("courses", "lessons")];
+    change(&renamed);
+    let why = gone("app.courses", Some("app.lessons"));
+    assert_eq!(project.refused(), why);
+    // Not on the phone any more.
+    change(&[("saved source courses", "source courses")]);
+    assert_eq!(project.refused(), gone("app.courses", None));
+    // Other inputs are other places.
+    change(&[
+        ("marks(course: int)", "marks(course: text)"),
+        ("marks(1)", "marks(\"1\")"),
+    ]);
+    let why = gone(names[1], Some("app.marks in app.marks(text)"));
+    assert_eq!(project.refused(), why);
+    // Then the old value can't be read, and with it goes what is pinned.
+    change(&[("name: text", "name: [text]"), ("name: one", "name: [one]")]);
+    let why = project.refused();
+    let line = "saved app.courses: app.Course.name has another type, unlike in release 1. Give the new value a new name";
+    assert!(why.contains(line), "{why}");
+
+    // One in which all is fetched changes freely, and a field that is gone needs no word anywhere.
+    change(&[
+        ("names", "titles"),
+        (": [text]", ": [int]"),
+        ("-> [text]!", "-> [int]!"),
+        ("[one]", "[one.len]"),
+    ]);
+    project.release();
+    change(&[(", pinned: bool = false", ""), ("course.pinned = true", "")]);
+    project.release();
+
+    change(&renamed);
+    project.write("release/gone", "app.courses\n");
+    project.release();
+}
+
 #[test]
 fn a_bug_on_a_phone_leads_to_its_line() {
     let project = Project::new("lines");

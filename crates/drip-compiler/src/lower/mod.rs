@@ -13,6 +13,7 @@ pub(crate) mod types;
 mod values;
 
 pub(crate) use made::apply;
+pub(crate) use sources::saved;
 use sources::{Given, Own, Source};
 
 use crate::error::{Error, Span};

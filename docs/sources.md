@@ -74,8 +74,9 @@ a time.
 the first screen, isn't loading, and is as old as it is. [kept.rs](../crates/drip-compiler/tests/kept.rs) tests it.
 
 - **When the type changed** so that the value doesn't fit, it counts as never fetched, whatever its time says.
-- **`drip release` doesn't compare its type or its name** with older releases, because it can be fetched again. What the app itself set
-  in a field is lost then.
+- **`drip release` compares its type and its name** with older releases only when a field in it [belongs to the
+  app](#fields-that-the-answer-leaves-out), because nothing brings that back. Then the rules are those of [any
+  `saved`](release.md#on-the-computer). Every other source can change freely.
 
 ## Merging
 

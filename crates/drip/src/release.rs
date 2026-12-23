@@ -2,11 +2,11 @@
 //! build can do, and keeps the files: `docs/release.md` says which.
 
 use crate::app::{self, load};
-use crate::lists::{add_own, add_part, add_saved, all_saved};
+use crate::lists::{add_own, add_part, add_saved, all_sources};
 use crate::run::checked;
 use drip_code::encode;
 use drip_compiler::typed::{App, DeclKind, From, Id};
-use drip_compiler::{Spot, build_for, show_place};
+use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, lost, plan};
 use std::cell::RefCell;
@@ -75,7 +75,12 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
         scripts.compile(can, who).map(|it| it.0)
     })?;
     let old = kept.builds.iter().map(|build| &build.app.list);
-    let lost = lost(&all_saved(&typed), old.chain(&kept.sent), &kept.gone);
+    let mut in_source = List::default();
+    add_saved(&mut in_source, &typed, &saved(&typed));
+    // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
+    let mut may_go = kept.gone.clone();
+    may_go.extend(all_sources(&typed));
+    let lost = lost(&in_source, old.chain(&kept.sent), &may_go);
     if !lost.is_empty() {
         return Err(lost);
     }
@@ -422,9 +427,7 @@ impl<'a> Scripts<'a> {
                 });
             }
         }
-        for id in built.saved() {
-            add_saved(&mut list, self.typed, id);
-        }
+        add_saved(&mut list, self.typed, &built.saved());
         let module = encode(&built.module);
         let lines = built.lines(&shown).encode();
         self.lines.borrow_mut().insert(sha256(&module), lines);

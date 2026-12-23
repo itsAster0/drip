@@ -45,6 +45,13 @@ pub(super) struct Given {
     seen: HashSet<Id>,
 }
 
+impl Given {
+    fn gives(&self, record: Id, field: usize) -> bool {
+        let fields = self.fields.get(&record);
+        self.whole.contains(&record) || fields.is_none_or(|it| it.contains(&field))
+    }
+}
+
 /// What a source is, out of its declaration.
 struct Parts<'t> {
     saved: bool,
@@ -875,9 +882,7 @@ impl<'t> Lower<'t> {
         let any = self.bool(false);
         self.f.taken.insert(any);
         for (at, (ty, places)) in row.fields.iter().enumerate() {
-            let given =
-                given.whole.contains(id) || given.fields.get(id).is_none_or(|it| it.contains(&at));
-            if *key == Some(at) || !given {
+            if *key == Some(at) || !given.gives(*id, at) {
                 continue;
             }
             let types = self.slots(ty);
@@ -1019,6 +1024,24 @@ impl<'t> Lower<'t> {
 
     // Which fields the answer gives.
 
+    /// Whether merging leaves a field in a value of this type as it is. This goes the same way as `merge`.
+    fn has_own(&self, ty: &Type, given: &Given, seen: &mut Vec<Type>) -> bool {
+        match ty {
+            Type::List(of) | Type::Maybe(of) => self.has_own(of, given, seen),
+            Type::Named(id, of) if self.keyed(ty).is_some() && !seen.contains(ty) => {
+                seen.push(ty.clone());
+                let DeclKind::Record { fields, key, .. } = &self.app.decls[*id].kind else {
+                    unreachable!("only a record has a key");
+                };
+                fields.iter().enumerate().any(|(at, field)| {
+                    let ty = self.types.stored(&field.ty.fill(*id, of));
+                    *key != Some(at) && (!given.gives(*id, at) || self.has_own(&ty, given, seen))
+                })
+            }
+            _ => false,
+        }
+    }
+
     fn given_by(&mut self, source: Id) -> Rc<Given> {
         if let Some(given) = self.given.get(&source) {
             return given.clone();
@@ -1082,6 +1105,29 @@ impl<'t> Lower<'t> {
             }
         }
     }
+}
+
+/// Every `saved` whose loss somebody would notice, with its type. A source is one when the app has a field of its own in it: the rest
+/// of it is fetched again.
+pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
+    let mut lower = Lower::of(app, &|_, _| true);
+    let mut all = vec![];
+    for (id, decl) in app.decls.iter().enumerate() {
+        match &decl.kind {
+            DeclKind::State {
+                saved: true, value, ..
+            } => all.push((id, value.ty.clone())),
+            DeclKind::Source { saved: true, .. } => {
+                let given = lower.given_by(id);
+                let ty = lower.value_named(id);
+                if lower.has_own(&lower.types.stored(&ty), &given, &mut vec![]) {
+                    all.push((id, ty));
+                }
+            }
+            _ => {}
+        }
+    }
+    all
 }
 
 struct Merged {

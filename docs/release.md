@@ -180,7 +180,10 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
   Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
 ```
 
-  - A `saved source` can go or change, because it's fetched again.
+  - A `saved source` counts too when no fetch gives one of its fields, such as `pinned`: what the app set there can't be fetched. One in
+    which every field is fetched can go or change. One with inputs has them in its name: `app.marks in app.marks(int)`.
+  - When the last such field goes, or a fetch gives it from now on, that needs no word. It's the same as a field that goes from any `saved`,
+    and whoever writes it changes just that field. To lose it because another field changed is what nobody would notice.
   - A `saved` that is still in the source, but isn't used by this release or this build, isn't gone.
   - One in a scope has the scopes and the types of their keys in its name: `app.pins in app.Account(text)`. So moving it to another
     scope, or giving that another key, counts as well.
