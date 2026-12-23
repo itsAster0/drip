@@ -556,13 +556,92 @@ def tests : Array (String × ByteArray) := #[
     i .JumpIf 1 (k := 3), i .Lend 2 0, i .Jump (k := 4), i .Move 2 0, i .LenL 3 2, ret]),
   ("refused", input #[true] #[5, 3] #[i .Text 1, i .RemoveM 0 1, ret])]
 
+/-! ## Tasks and states
+
+`drip-model` doesn't run these: `asks` says that the check takes them. -/
+
+/-- Registers: two numbers, two Bools, an account and a number, which is where `Open` wants its key -/
+def app : Module := {
+  types := #[.int, .bool, .scope 1, .list 0]
+  scopes := #[{ name := "Account", parent := 0, key := #[0] }]
+  states := #[{ scope := 0, name := "count", first := 1 }, { scope := 1, name := "likes", first := 2 }]
+  effects := #[{ name := "get", inputs := #[0], results := #[0] }]
+  starts := #[{ name := "page", func := 3 }]
+  groups := #[#[4, 4]]
+  funcs := #[
+    { regs := #[0, 0, 1, 1, 2, 0], pauses := true, sets := true, code := #[i .Quit] },
+    { results := #[0], regs := #[0], code := #[i .Int 0, ret] },
+    { inputs := 1, lent := #[false], results := #[0], regs := #[2, 0], code := #[i .Int 1, ret 1] },
+    { results := #[0], regs := #[0], pauses := true, code := #[i .Int 0, ret] },
+    { results := #[1], regs := #[1], code := #[i .Bool 0, ret] }] }
+
+/-- Function 0 does this, and then ends. -/
+def does (code : Array Ins) (pauses := true) (sets := true) : ByteArray :=
+  { app with funcs := app.funcs.modify 0 fun f => { f with pauses, sets, code := code.push ret } }.bytes
+
+def asking : List (String × ByteArray) := [
+  ("asks", app.bytes),
+  ("refused", "DRIP".toUTF8 ++ number 4 2 ++ app.bytes.extract 8 app.bytes.size),
+  -- States: the register, its type, the scope, the table and the flag
+  ("asks", does #[i .GetS 0, i .SetS 0]),
+  ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),
+  ("refused", does #[i .SetS 0]),
+  ("refused", does #[i .GetS 2]),
+  ("refused", does #[i .GetS 0 (k := 2)]),
+  ("refused", does #[i .GetS 0 4 (k := 1)]),
+  ("asks", does #[i .NoRow 4, i .GetS 0 4 (k := 1)]),
+  ("refused", does #[i .Int 1, i .GetS 0 1 (k := 1)]),
+  ("refused", does #[i .GetS 0, i .SetS 0] (sets := false)),
+  -- Asking takes its inputs, gives its results, and unsets what is after them
+  ("asks", does #[i .Int 1, i .Ask 0, i .Move 1 0]),
+  ("refused", does #[i .Ask 0]),
+  ("refused", does #[i .Int 1, i .Ask 0, i .Move 0 1]),
+  ("refused", does #[i .Int 1, i .Ask 0 (k := 1)]),
+  ("refused", does #[i .Int 1, i .Ask 0] (pauses := false)),
+  ("asks", does #[i .Single 0]),
+  ("refused", does #[i .Single 2]),
+  ("refused", does #[i .Single 0] (pauses := false)),
+  ("refused", does #[i .Call 0 (k := 3)] (pauses := false)),
+  ("asks", does #[i .Together 2, i .JumpIf 3 (k := 2)]),
+  ("refused", does #[i .Together 1]),
+  -- Scopes
+  ("asks", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 0 4]),
+  ("refused", does #[i .Open 4 (k := 1)]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 2 4]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 0 4 (k := 1)]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1)] (sets := false)),
+  ("asks", does #[i .Current 3 (k := 1), i .Close 4]),
+  ("refused", does #[i .Current 2 (k := 1)]),
+  ("refused", does #[i .Close 4]),
+  ("refused", does #[i .NoRow 4, i .Outer 4 4]),
+  -- What takes back or ends the event
+  ("asks", does #[i .Undo]),
+  ("refused", does #[i .Undo] (sets := false)),
+  ("refused", does #[i .Quit] (sets := false)),
+  -- The tables
+  ("refused", { app with scopes := #[{ name := "Account", parent := 1, key := #[0] }] }.bytes),
+  ("refused", { app with scopes := #[{ name := "Account", parent := 0, key := #[3] }] }.bytes),
+  ("refused", { app with states := app.states.push { scope := 0, name := "count", first := 1 } }.bytes),
+  ("asks", { app with states := app.states.push { scope := 1, name := "count", first := 2 } }.bytes),
+  ("refused", { app with states := #[{ scope := 1, name := "likes", first := 1 }] }.bytes),
+  ("refused", { app with states := #[{ scope := 0, name := "count", first := 3 }] }.bytes),
+  ("refused", { app with starts := app.starts ++ app.starts }.bytes),
+  ("refused", { app with starts := #[{ name := "page", func := 3, after := true }] }.bytes),
+  ("asks", { app with starts := #[{ name := "page", func := 0, after := true }] }.bytes),
+  ("refused", { app with groups := #[#[]] }.bytes),
+  ("refused", { app with groups := #[#[1]] }.bytes),
+  -- The scope that a function is inside of stays in its first register.
+  ("refused", { app with funcs := app.funcs.modify 0 ({ · with inside := true }) }.bytes),
+  ("asks", { app with funcs := app.funcs.modify 2 ({ · with inside := true }) }.bytes),
+  ("refused", { app with funcs := app.funcs.modify 2 ({ · with inside := true, code := #[i .NoRow 0, i .Int 1, ret 1] }) }.bytes)]
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["bytes"] =>
     let output ← IO.getStdout
-    for (_, bytes) in tests do output.write (number 4 bytes.size ++ bytes)
+    for (_, bytes) in tests ++ asking do output.write (number 4 bytes.size ++ bytes)
     return 0
   | ["lines"] =>
-    for (line, _) in tests do IO.println line
+    for (line, _) in tests ++ asking do IO.println line
     return 0
   | _ => IO.eprintln "drip-tests bytes, or drip-tests lines"; return 2
