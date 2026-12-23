@@ -4,7 +4,7 @@ use crate::load::Func;
 use drip_code::{Bug, Ins, Op};
 
 /// Copied and zeroed for every call without looking at how many are needed.
-const INPUTS: usize = 4;
+const INPUTS: usize = 2;
 const ZEROS: usize = 8;
 const _: () = assert!(INPUTS <= crate::load::SPARE && ZEROS <= crate::load::SPARE);
 
@@ -244,8 +244,9 @@ impl Vm {
                         let from = r.add(usize::from((*i).b));
                         r = r.add(usize::from((*i).c) + 1);
                         let inputs = usize::from(to.inputs);
-                        let few = from.cast::<[u64; INPUTS]>().read();
-                        r.cast::<[u64; INPUTS]>().write(few);
+                        // One by one: a wide read of registers that were just written waits for those writes.
+                        *r = *from;
+                        *r.add(1) = *from.add(1);
                         if inputs > INPUTS {
                             r.copy_from_nonoverlapping(from, inputs);
                         }
