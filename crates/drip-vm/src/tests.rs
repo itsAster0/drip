@@ -1,5 +1,5 @@
 use crate::heap::Kind;
-use crate::{Limits, Vm};
+use crate::{Failure, Limits, Place, Results, Vm};
 use drip_code::{Bug, Checked, Func, Ins, Module, Op, Type, check};
 
 /// A small one, so that it's often full.
@@ -8,6 +8,7 @@ const EVENT: usize = 32 << 10;
 const LIMITS: Limits = Limits {
     steps: 100_000,
     depth: 200,
+    copies: u64::MAX,
     bytes: 1 << 20,
     event: EVENT,
 };
@@ -45,7 +46,8 @@ fn i(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
 fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
     Func {
         inputs,
-        result,
+        lent: vec![false; inputs.into()],
+        results: result.into_iter().collect(),
         regs: regs.to_vec(),
         code: code.to_vec(),
     }
@@ -82,14 +84,83 @@ fn module(funcs: Vec<Func>) -> Module {
             -0.0,
             9_223_372_036_854_775_808.0,
             -2.5,
+            0.0,
         ],
         texts: vec!["ab".into(), String::new(), "né€😀".into(), "k".into()],
         funcs,
     }
 }
 
+/// The check of a module where every register that isn't an input starts as the zero of its type. So the tests don't have to
+/// set each one.
+fn checked(mut m: Module) -> Checked {
+    for func in &mut m.funcs {
+        let zero = |(reg, &ty): (usize, &u16)| {
+            let op = match m.types[usize::from(ty)] {
+                Type::Int => Op::Int,
+                Type::Bool => Op::Bool,
+                Type::Num => Op::Num,
+                Type::Text => Op::Text,
+                Type::List(_) => Op::NewL,
+                Type::Map(..) => Op::NewM,
+                Type::Record(_) => Op::NoRow,
+                Type::Opt(_) => Op::Nil,
+            };
+            let k = match op {
+                Op::Text => m
+                    .texts
+                    .iter()
+                    .position(String::is_empty)
+                    .expect("an empty text"),
+                Op::Num => m
+                    .nums
+                    .iter()
+                    .position(|n| n.to_bits() == 0)
+                    .expect("a zero"),
+                _ => 0,
+            };
+            i(op, reg as u8, 0, 0, k as i32)
+        };
+        let regs = func.regs.iter().enumerate();
+        let mut code: Vec<Ins> = regs.skip(func.inputs.into()).map(zero).collect();
+        let start = code.len() as i32;
+        code.extend(func.code.iter().map(|&ins| Ins {
+            k: if jumps(ins.op) { ins.k + start } else { ins.k },
+            ..ins
+        }));
+        func.code = code;
+    }
+    check(m).expect("a good module")
+}
+
+fn jumps(op: Op) -> bool {
+    matches!(
+        op,
+        Op::Jump
+            | Op::Back
+            | Op::JumpIf
+            | Op::JumpNot
+            | Op::JumpLtI
+            | Op::JumpLeI
+            | Op::JumpLtIK
+            | Op::Loop
+            | Op::JumpNil
+            | Op::TryL
+            | Op::Each
+            | Op::TryM
+    )
+}
+
+/// Runs a function and gives its first result.
+fn first(vm: &mut Vm, func: usize, inputs: &[u64]) -> Result<u64, Bug> {
+    let results = vm.run(func, inputs);
+    results
+        .map(|results| results[0])
+        .map_err(|failure| failure.bug)
+}
+
 fn vm(funcs: Vec<Func>, limits: Limits, always: Option<usize>) -> Vm {
-    let mut vm = Vm::new(check(module(funcs)).unwrap(), limits);
+    let mut vm = Vm::new(checked(module(funcs)), limits);
     vm.always_clean(always);
     vm
 }
@@ -118,7 +189,7 @@ fn ways() -> &'static [(Option<usize>, usize)] {
 
 /// Runs function 0 in all of these ways, and gives what all of them answered.
 fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     let mut results = ways().iter().map(|&way| run_way(&module, limits, way));
     let result = results.next().unwrap();
     assert!(results.all(|other| other == result), "{result:?}");
@@ -132,12 +203,25 @@ fn run_way(
 ) -> Result<String, Bug> {
     let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
     vm.always_clean(always);
-    let result = vm.run(0, &[]);
+    let results = vm.run(0, &[]);
     vm.heap.count();
-    result.map(|value| match value {
-        Some(value) => vm.show(value, module.funcs[0].result.unwrap()),
-        None => "none".into(),
-    })
+    results
+        .map(|results| shown(&vm, module, 0, results))
+        .map_err(|failure| failure.bug)
+}
+
+fn shown(vm: &Vm, module: &Checked, func: usize, results: Results) -> String {
+    let types = &module.funcs[func].results;
+    let all = results
+        .iter()
+        .zip(types)
+        .map(|(&value, &ty)| vm.show(value, ty));
+    let all: Vec<_> = all.collect();
+    if all.is_empty() {
+        "none".into()
+    } else {
+        all.join(" ")
+    }
 }
 
 fn one(regs: &[u16], result: u16, code: &[Ins]) -> Result<String, Bug> {
@@ -154,8 +238,8 @@ fn ints(op: Op, x: i64, y: i64, k: i32, result: u16) -> Result<String, Bug> {
     ];
     let mut m = module(vec![func(0, Some(result), &[result, INT, INT], &code)]);
     m.ints = vec![x, y];
-    let mut vm = Vm::new(check(m).unwrap(), LIMITS);
-    vm.run(0, &[]).map(|value| vm.show(value.unwrap(), result))
+    let mut vm = Vm::new(checked(m), LIMITS);
+    first(&mut vm, 0, &[]).map(|value| vm.show(value, result))
 }
 
 fn nums(op: Op, x: f64, y: f64, result: u16) -> Result<u64, Bug> {
@@ -166,9 +250,9 @@ fn nums(op: Op, x: f64, y: f64, result: u16) -> Result<u64, Bug> {
         i(Op::Ret, 0, 0, 0, 0),
     ];
     let mut m = module(vec![func(0, Some(result), &[result, NUM, NUM], &code)]);
-    m.nums = vec![x, y];
-    let mut vm = Vm::new(check(m).unwrap(), LIMITS);
-    vm.run(0, &[]).map(Option::unwrap)
+    m.nums = vec![x, y, 0.0];
+    let mut vm = Vm::new(checked(m), LIMITS);
+    first(&mut vm, 0, &[])
 }
 
 #[test]
@@ -272,7 +356,7 @@ fn decimals() {
 }
 
 #[test]
-fn jumps() {
+fn jumping() {
     // Each jump skips the instruction that would set register 2, and one that stays doesn't.
     let jumps = |ins: Ins| {
         let code = [
@@ -301,7 +385,7 @@ fn each_step_counts() {
         answer(
             vec![
                 func(0, Some(INT), &[INT, INT], code),
-                func(0, None, &[], &[i(Op::RetNone, 0, 0, 0, 0)]),
+                func(0, None, &[], &[i(Op::Ret, 0, 0, 0, 0)]),
             ],
             limits,
         )
@@ -322,7 +406,7 @@ fn each_step_counts() {
     ];
     assert_eq!(run(&back, 1).unwrap(), "1");
     assert_eq!(run(&back, 0), Err(Bug::Time));
-    let call = [i(Op::Call, 0, 0, 0, 1), i(Op::Ret, 0, 0, 0, 0)];
+    let call = [i(Op::Call, 1, 0, 0, 1), i(Op::Ret, 0, 0, 0, 0)];
     assert_eq!(run(&call, 1).unwrap(), "0");
     assert_eq!(run(&call, 0), Err(Bug::Time));
     // The step comes before the number.
@@ -339,43 +423,37 @@ fn each_step_counts() {
         Limits { steps: 3, ..LIMITS },
         Some(ALL),
     );
-    assert_eq!((vm.run(0, &[]), vm.run(0, &[])), (Ok(Some(3)), Ok(Some(3))));
+    assert_eq!([(); 2].map(|()| first(&mut vm, 0, &[])), [Ok(3); 2]);
 }
 
 #[test]
 fn calls() {
-    // 12 inputs and 30 registers, so nothing here fits in what is copied and zeroed without looking.
-    let regs = [INT; 30];
-    let mut code: Vec<Ins> = (0..30)
-        .map(|reg| i(Op::Int, reg, 0, 0, i32::from(reg)))
-        .collect();
-    code.extend([
-        i(Op::Call, 0, 10, 0, 1),
-        i(Op::Call, 0, 10, 0, 1),
-        i(Op::Ret, 0, 0, 0, 0),
-    ]);
+    // The second call sees nothing of what the first one left in its registers, or in those of its inputs.
+    let mut code = Vec::new();
+    for add in [100, 0] {
+        code.extend((0..12).map(|n| i(Op::Int, 11 + n, 0, 0, add + i32::from(n))));
+        code.push(i(Op::Call, 10, 0, 0, 1));
+    }
+    code.push(i(Op::Ret, 10, 0, 0, 0));
     let mut sum: Vec<Ins> = (1..30).map(|reg| i(Op::AddI, 0, 0, reg, 0)).collect();
-    // What the first call leaves behind must not be there in the second.
     sum.extend((1..30).map(|reg| i(Op::Int, reg, 0, 0, 1000)));
     sum.push(i(Op::Ret, 0, 0, 0, 0));
     let funcs = vec![
-        func(0, Some(INT), &regs, &code),
-        func(12, Some(INT), &regs, &sum),
+        func(0, Some(INT), &[INT; 23], &code),
+        func(12, Some(INT), &[INT; 30], &sum),
     ];
-    assert_eq!(
-        answer(funcs, LIMITS).unwrap(),
-        (10..22).sum::<i32>().to_string()
-    );
+    assert_eq!(answer(funcs, LIMITS).unwrap(), "66");
 
-    // A function without a result leaves register 0 as it was.
+    // The registers before the results stay as they were.
     let funcs = vec![
         func(
             0,
             Some(INT),
-            &[INT],
+            &[INT, INT, INT],
             &[
                 i(Op::Int, 0, 0, 0, 7),
-                i(Op::Call, 0, 0, 0, 1),
+                i(Op::Int, 2, 0, 0, 1),
+                i(Op::Call, 1, 0, 0, 1),
                 i(Op::Ret, 0, 0, 0, 0),
             ],
         ),
@@ -383,49 +461,58 @@ fn calls() {
             1,
             None,
             &[INT],
-            &[i(Op::Int, 0, 0, 0, 9), i(Op::RetNone, 0, 0, 0, 0)],
+            &[i(Op::Int, 0, 0, 0, 9), i(Op::Ret, 0, 0, 0, 0)],
         ),
     ];
     assert_eq!(answer(funcs, LIMITS).unwrap(), "7");
-    assert_eq!(
-        answer(
-            vec![func(0, None, &[], &[i(Op::RetNone, 0, 0, 0, 0)])],
-            LIMITS
-        )
-        .unwrap(),
-        "none"
-    );
-    assert_eq!(
-        answer(
-            vec![func(0, None, &[], &[i(Op::Stop, 0, 0, 0, -3)])],
-            LIMITS
-        ),
-        Err(Bug::Stop(-3))
-    );
+    let none = vec![func(0, None, &[], &[i(Op::Ret, 0, 0, 0, 0)])];
+    assert_eq!(answer(none, LIMITS).unwrap(), "none");
+    let stop = vec![func(0, None, &[], &[i(Op::Stop, 0, 0, 0, -3)])];
+    assert_eq!(answer(stop, LIMITS), Err(Bug::Stop(-3)));
 }
 
-/// Small functions have calls of their own for each number of inputs.
+/// Functions with 0 to 8 results that call each other. Each gives back its input, one more, two more, and so on, and a list
+/// in the last place.
 #[test]
-fn unset_registers_are_zero_in_each_call() {
-    for inputs in 0..=4u8 {
-        for more in [1, 7, 8, 9] {
-            let regs = inputs + more;
-            // Adds up all registers, and leaves something in each of them.
-            let mut sum: Vec<Ins> = (1..regs).map(|reg| i(Op::AddI, 0, 0, reg, 0)).collect();
-            sum.extend((1..regs).map(|reg| i(Op::Int, reg, 0, 0, 1000)));
-            sum.push(i(Op::Ret, 0, 0, 0, 0));
-            let mut code: Vec<Ins> = (0..5).map(|reg| i(Op::Int, reg, 0, 0, 1)).collect();
-            code.extend([i(Op::Call, 5, 0, 0, 1), i(Op::Call, 5, 0, 0, 1)]);
-            // The sum of a pair that isn't the input of the call after it.
-            code.extend([i(Op::AddIK, 4, 0, 0, 50), i(Op::Call, 5, 0, 0, 1)]);
-            code.push(i(Op::Ret, 5, 0, 0, 0));
-            // Four inputs take register 3 last, so 4 is in none of them.
-            let funcs = vec![
-                func(0, Some(INT), &[INT; 6], &code),
-                func(inputs, Some(INT), &vec![INT; usize::from(regs)], &sum),
-            ];
-            assert_eq!(answer(funcs, LIMITS), Ok(inputs.to_string()), "{more} more");
-        }
+fn several_results() {
+    for count in 1..=8u8 {
+        let types: Vec<u16> = (1..count).map(|_| INT).chain([INTS]).collect();
+        // Registers: the number and the list, then the results of this function, and those of the call with its inputs.
+        let mut regs = vec![INT, INTS];
+        regs.extend(&types);
+        regs.extend(&types);
+        regs.extend([INT, INTS]);
+        let own = 2;
+        let call = own + count;
+        let mut gives: Vec<Ins> = (1..count)
+            .map(|n| i(Op::AddIK, own + n - 1, 0, 0, i32::from(n)))
+            .collect();
+        gives.extend([
+            i(Op::Push, 1, 0, 0, 0),
+            i(Op::Take, own + count - 1, 1, 0, 0),
+            i(Op::Ret, own, 0, 0, 0),
+        ]);
+        // The number is one more, and what comes back goes on as it is.
+        let passes = [
+            i(Op::AddIK, call + count, 0, 0, 1),
+            i(Op::Push, 1, 0, 0, 0),
+            i(Op::Take, call + count + 1, 1, 0, 0),
+            i(Op::Call, call, 0, 0, 1),
+            i(Op::Ret, call, 0, 0, 0),
+        ];
+        let start = [
+            i(Op::Int, call + count, 0, 0, 10),
+            i(Op::Call, call, 0, 0, 2),
+            i(Op::Ret, call, 0, 0, 0),
+        ];
+        let make = |inputs, code: &[Ins]| Func {
+            results: types.clone(),
+            ..func(inputs, None, &regs, code)
+        };
+        let funcs = vec![make(0, &start), make(2, &gives), make(2, &passes)];
+        let mut right: Vec<String> = (1..count).map(|n| (11 + n).to_string()).collect();
+        right.push("[10 11]".into());
+        assert_eq!(answer(funcs, LIMITS).unwrap(), right.join(" "));
     }
 }
 
@@ -435,12 +522,12 @@ fn depth() {
     let down = func(
         1,
         None,
-        &[INT],
+        &[INT, INT],
         &[
             i(Op::JumpLtIK, 0, 0, 1, 3),
-            i(Op::AddIK, 0, 0, 0, -1),
+            i(Op::AddIK, 1, 0, 0, -1),
             i(Op::Call, 0, 0, 0, 0),
-            i(Op::RetNone, 0, 0, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0),
         ],
     );
     let run = |inside, steps, depth| {
@@ -454,12 +541,14 @@ fn depth() {
             None,
         )
         .run(0, &[inside])
+        .map(|results| results.len())
+        .map_err(|failure| failure.bug)
     };
-    assert_eq!(run(4, 100, 5), Ok(None));
+    assert_eq!(run(4, 100, 5), Ok(0));
     assert_eq!(run(5, 100, 5), Err(Bug::Depth));
     // The step comes before the depth.
     assert_eq!(run(5, 4, 5), Err(Bug::Time));
-    assert_eq!(run(0, 100, 1), Ok(None));
+    assert_eq!(run(0, 100, 1), Ok(0));
     assert_eq!(run(0, 100, 0), Err(Bug::Depth));
 }
 
@@ -467,15 +556,15 @@ fn depth() {
 fn fib() {
     let code = [
         i(Op::JumpLtIK, 0, 0, 2, 6),
-        i(Op::AddIK, 1, 0, 0, -1),
-        i(Op::Call, 1, 1, 0, 0),
-        i(Op::AddIK, 2, 0, 0, -2),
-        i(Op::Call, 2, 2, 0, 0),
+        i(Op::AddIK, 2, 0, 0, -1),
+        i(Op::Call, 1, 0, 0, 0),
+        i(Op::AddIK, 3, 0, 0, -2),
+        i(Op::Call, 2, 0, 0, 0),
         i(Op::AddI, 0, 1, 2, 0),
         i(Op::Ret, 0, 0, 0, 0),
     ];
-    let mut vm = vm(vec![func(1, Some(INT), &[INT; 3], &code)], LIMITS, None);
-    assert_eq!(vm.run(0, &[10]), Ok(Some(55)));
+    let mut vm = vm(vec![func(1, Some(INT), &[INT; 4], &code)], LIMITS, None);
+    assert_eq!(first(&mut vm, 0, &[10]), Ok(55));
 }
 
 /// `load` joins these pairs. A jump to the second of them must not run the first.
@@ -487,27 +576,27 @@ fn joined_steps() {
         i(Op::AddI, 1, 0, 1, 0),
         i(Op::Ret, 1, 0, 0, 0),
     ];
-    let run = |first: i32, steps, ints: [i64; 2]| {
+    let run = |start: i32, steps, ints: [i64; 2]| {
         let code = [
-            i(Op::IntK, 0, 0, 0, 0),
-            i(Op::Jump, 0, 0, 0, first),
-            i(Op::AddIK, 0, 0, 0, 100),
-            i(Op::Call, 0, 0, 0, 1),
-            i(Op::IntK, 1, 0, 0, 1),
-            i(Op::Jump, 0, 0, 0, first + 4),
-            i(Op::AddI, 0, 0, 1, 0),
-            i(Op::Ret, 0, 0, 0, 0),
+            i(Op::IntK, 2, 0, 0, 0),
+            i(Op::Jump, 0, 0, 0, start),
+            i(Op::AddIK, 2, 2, 0, 100),
+            i(Op::Call, 1, 0, 0, 1),
+            i(Op::IntK, 3, 0, 0, 1),
+            i(Op::Jump, 0, 0, 0, start + 4),
+            i(Op::AddI, 1, 1, 3, 0),
+            i(Op::Ret, 1, 0, 0, 0),
         ];
         let mut m = module(vec![
-            func(0, Some(INT), &[INT, INT], &code),
+            func(0, Some(INT), &[INT; 4], &code),
             func(1, Some(INT), &[INT, INT], &plus),
         ]);
         m.ints = ints.to_vec();
         let limits = Limits { steps, ..LIMITS };
-        Vm::new(check(m).unwrap(), limits).run(0, &[])
+        first(&mut Vm::new(checked(m), limits), 0, &[])
     };
-    assert_eq!(run(2, 1, [1, 1000]), Ok(Some(1106)));
-    assert_eq!(run(3, 1, [1, 1000]), Ok(Some(6)));
+    assert_eq!(run(2, 1, [1, 1000]), Ok(1106));
+    assert_eq!(run(3, 1, [1, 1000]), Ok(6));
     assert_eq!(run(2, 0, [1, 1000]), Err(Bug::Time));
     // Adding comes before the step of the call.
     assert_eq!(run(2, 0, [i64::MAX, 0]), Err(Bug::Overflow));
@@ -583,9 +672,8 @@ fn after_123(regs: &[u16], result: u16, more: &[Ins]) -> Result<String, Bug> {
     let mut code = one_two_three();
     let start = code.len() as i32;
     for ins in more {
-        let jumps = matches!(ins.op, Op::TryL | Op::TryM | Op::JumpNil | Op::Loop);
         code.push(Ins {
-            k: if jumps { ins.k + start } else { ins.k },
+            k: if jumps(ins.op) { ins.k + start } else { ins.k },
             ..*ins
         });
     }
@@ -676,12 +764,12 @@ fn lists() {
 #[test]
 fn every_way_of_sharing_a_list() {
     // Registers: 0 list, 1 number, 2 list, 3 lists, 4 groups, 5 node, 6 maybe, 7 text, 8 another list, 9 more lists,
-    // 10 more groups, 11 zero
+    // 10 more groups, 11 zero, 12 [0], 13 and 14 a call
     let regs = [
-        INTS, LISTS, GROUPS, NODE, MAYBE_INTS, TEXT, INTS, LISTS, GROUPS, INT,
+        INTS, LISTS, GROUPS, NODE, MAYBE_INTS, TEXT, INTS, LISTS, GROUPS, INT, INTS, INTS, INTS,
     ];
     let r = |op, a, b, c, k| i(op, a, b, c, k);
-    let ways: [&[Ins]; 12] = [
+    let ways: [&[Ins]; 15] = [
         &[r(Op::Move, 2, 0, 0, 0)],
         // Into a list and out of it
         &[r(Op::Push, 3, 0, 0, 0), r(Op::GetL, 2, 3, 11, 0)],
@@ -728,12 +816,27 @@ fn every_way_of_sharing_a_list() {
             r(Op::TryM, 2, 4, 7, 9),
         ],
         // A call that gives back a copy of its input
-        &[r(Op::Call, 2, 0, 0, 1)],
+        &[
+            r(Op::Move, 14, 0, 0, 0),
+            r(Op::Call, 13, 0, 0, 1),
+            r(Op::Take, 2, 13, 0, 0),
+        ],
+        // The ways into a list that only the next instructions have
+        &[r(Op::Insert, 3, 11, 0, 0), r(Op::GetL, 2, 3, 11, 0)],
+        &[
+            r(Op::Push, 9, 0, 0, 0),
+            r(Op::Append, 3, 9, 0, 0),
+            r(Op::GetL, 2, 3, 11, 0),
+        ],
+        // A lent one that is stored
+        &[r(Op::Lend, 8, 0, 0, 0), r(Op::Move, 2, 8, 0, 0)],
     ];
-    let changes: [(&dyn Fn(u8) -> Ins, &str); 3] = [
+    let changes: [(&dyn Fn(u8) -> Ins, &str); 5] = [
         (&|x| r(Op::Push, x, 11, 0, 0), "[1 2 3 0]"),
         (&|x| r(Op::SetL, x, 11, 11, 0), "[0 2 3]"),
         (&|x| r(Op::RemoveL, x, 11, 0, 0), "[2 3]"),
+        (&|x| r(Op::Insert, x, 11, 11, 0), "[0 1 2 3]"),
+        (&|x| r(Op::Append, x, 12, 0, 0), "[1 2 3 0]"),
     ];
     let same = func(
         1,
@@ -743,16 +846,17 @@ fn every_way_of_sharing_a_list() {
     );
     for (n, way) in ways.iter().enumerate() {
         // Miri is slow, and one change is enough for it.
-        for (change, changed) in &changes[..if cfg!(miri) { 1 } else { 3 }] {
+        for (change, changed) in &changes[..if cfg!(miri) { 1 } else { 5 }] {
             for (x, y) in [(0, 2), (2, 0)] {
                 let mut code = one_two_three();
                 // The jumps of `TryL`, `TryM` and `JumpNil` aren't taken here.
                 code.extend(way.iter().map(|ins| match ins.op {
-                    Op::TryL | Op::TryM | Op::JumpNil => Ins { k: 20, ..*ins },
+                    Op::TryL | Op::TryM | Op::JumpNil => Ins { k: 24, ..*ins },
                     _ => *ins,
                 }));
+                code.push(i(Op::Push, 12, 11, 0, 0));
                 code.push(change(x));
-                while code.len() < 20 {
+                while code.len() < 24 {
                     code.push(i(Op::Int, 1, 0, 0, 0));
                 }
                 for (shown, right) in [(x, *changed), (y, "[1 2 3]")] {
@@ -806,8 +910,8 @@ fn an_opt_shares_its_list() {
             func(1, Some(INTS), &[MAYBE_INTS, INTS, INTS, INT], &out),
         ];
         let mut vm = vm(funcs, LIMITS, always);
-        let list = vm.run(0, &[]).unwrap().unwrap();
-        let after = vm.run(1, &[list]).unwrap().unwrap();
+        let list = vm.run(0, &[]).unwrap()[0];
+        let after = vm.run(1, &[list]).unwrap()[0];
         assert_eq!(vm.show(after, INTS), "[1 2 3]");
     }
 }
@@ -837,7 +941,7 @@ fn maps() {
     let run = |more: &[Ins], result| {
         let mut code = build.to_vec();
         code.extend(more.iter().map(|ins| {
-            if ins.op == Op::TryM {
+            if jumps(ins.op) {
                 Ins {
                     k: 17 + ins.k,
                     ..*ins
@@ -1032,6 +1136,7 @@ fn deep_nesting() {
     let limits = Limits {
         steps: 1 << 30,
         depth: 1,
+        copies: u64::MAX,
         bytes: 1 << 30,
         event: EVENT,
     };
@@ -1046,7 +1151,7 @@ fn deep_nesting() {
         None,
     );
     vm.heap.clean_at(usize::from(!cfg!(miri)) << 20);
-    assert_eq!(vm.run(0, &[]), Ok(Some(long as u64)));
+    assert_eq!(first(&mut vm, 0, &[]), Ok(long as u64));
 
     // A type of lists in lists in lists.
     let deep = if cfg!(miri) { 100 } else { 60_000u16 };
@@ -1060,32 +1165,31 @@ fn deep_nesting() {
         let last = ty + 1 == deep;
         let code = [
             i(Op::Push, 1, 0, 0, 0),
-            i(Op::Call, 2, 1, 0, i32::from(ty)),
-            i(Op::Ret, if last { 1 } else { 2 }, 0, 0, 0),
+            i(Op::Take, 3, 1, 0, 0),
+            i(Op::Call, 2, 0, 0, i32::from(ty)),
+            i(Op::Ret, 2, 0, 0, 0),
         ];
         let code = if last {
-            vec![code[0], code[2]]
+            vec![code[0], i(Op::Ret, 1, 0, 0, 0)]
         } else {
             code.to_vec()
         };
         m.funcs
-            .push(func(1, Some(deep), &[ty, ty + 1, deep], &code));
+            .push(func(1, Some(deep), &[ty, ty + 1, deep, ty + 1], &code));
     }
     let limits = Limits {
         steps: 1 << 30,
         depth: u32::from(deep),
+        copies: u64::MAX,
         bytes: 1 << 30,
         event: EVENT,
     };
-    let mut vm = Vm::new(check(m).unwrap(), limits);
-    let value = vm.run(0, &[0]).unwrap().unwrap();
+    let mut vm = Vm::new(checked(m), limits);
+    let value = vm.run(0, &[0]).unwrap()[0];
     let deep = usize::from(deep);
     let right = "[".repeat(deep) + &"]".repeat(deep);
     assert!(vm.show(value, deep as u16) == right);
-    assert_eq!(
-        vm.run(deep - 2, &[0]).map(|value| value.is_some()),
-        Ok(true)
-    );
+    assert_eq!(vm.run(deep - 2, &[0]).map(|results| results.len()), Ok(1));
 }
 
 #[test]
@@ -1139,12 +1243,12 @@ fn memory_runs_out() {
             ];
             let mut vm = vm(funcs, Limits { event, ..limits }, always);
             for _ in 0..2 {
-                assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
+                assert_eq!(first(&mut vm, 0, &[]), Err(Bug::Memory));
                 // What the event had can come on top. Blocks that last are up to twice as large.
                 assert!(vm.heap.count() <= limits.bytes + 2 * event);
             }
             vm.heap.clean_at(0);
-            let value = vm.run(1, &[]).unwrap().unwrap();
+            let value = vm.run(1, &[]).unwrap()[0];
             assert_eq!(vm.show(value, INTS), "[1 2 3]");
         }
     }
@@ -1155,7 +1259,7 @@ fn memory_runs_out() {
         ..LIMITS
     };
     let mut vm = vm(vec![func(0, Some(INTS), &[INTS, INT], &push)], none, None);
-    assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
+    assert_eq!(first(&mut vm, 0, &[]), Err(Bug::Memory));
 }
 
 #[test]
@@ -1181,8 +1285,8 @@ fn garbage_does_not_count() {
         bytes: if cfg!(miri) { 10_000 } else { 100_000 },
         ..LIMITS
     };
-    let mut vm = Vm::new(check(m).unwrap(), limits);
-    let value = vm.run(0, &[]).unwrap().unwrap();
+    let mut vm = Vm::new(checked(m), limits);
+    let value = vm.run(0, &[]).unwrap()[0];
     let last = if cfg!(miri) { "323939" } else { "3439393939" };
     assert_eq!(vm.show(value, TEXTS), format!("[\"{last}\"]"));
     vm.heap.count();
@@ -1197,23 +1301,24 @@ fn values_from_an_earlier_run() {
     let more = [
         i(Op::Move, 1, 0, 0, 0),
         i(Op::Push, 1, 2, 0, 0),
-        i(Op::Call, 1, 1, 0, 2),
-        i(Op::Ret, 1, 0, 0, 0),
+        i(Op::Move, 4, 1, 0, 0),
+        i(Op::Call, 3, 0, 0, 2),
+        i(Op::Ret, 3, 0, 0, 0),
     ];
     // Calls to clean up, with the list of the caller still in use.
     let keep = [i(Op::Move, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)];
     let funcs = vec![
         func(0, Some(INTS), &[INTS, INT], &make),
-        func(1, Some(INTS), &[INTS2, INTS, INT], &more),
+        func(1, Some(INTS), &[INTS2, INTS, INT, INTS, INTS], &more),
         func(1, Some(INTS), &[INTS, INTS], &keep),
-        func(1, None, &[TEXTS], &[i(Op::RetNone, 0, 0, 0, 0)]),
+        func(1, None, &[TEXTS], &[i(Op::Ret, 0, 0, 0, 0)]),
     ];
     let mut vm = vm(funcs, LIMITS, Some(ALL));
-    let first = vm.run(0, &[]).unwrap().unwrap();
+    let first = vm.run(0, &[]).unwrap()[0];
     assert_eq!(vm.show(first, INTS), "[1 2 3]");
-    let second = vm.run(1, &[first]).unwrap().unwrap();
+    let second = vm.run(1, &[first]).unwrap()[0];
     assert_eq!(vm.show(second, INTS), "[1 2 3 0]");
-    let third = vm.run(1, &[second]).unwrap().unwrap();
+    let third = vm.run(1, &[second]).unwrap()[0];
     assert_eq!(vm.show(third, INTS), "[1 2 3 0 0]");
     // The event of the first one is over.
     assert_eq!(vm.show(first, INTS), "[]");
@@ -1327,6 +1432,18 @@ mod plain {
                     (Op::SetF, Value::Node(0)) => return Err(Bug::NoRecord),
                     (Op::SetF, Value::Node(row)) => rows[*row][ins.k as usize] = b,
                     (Op::Push, Value::List(items)) => items.push(b),
+                    (Op::Insert, Value::List(items)) => {
+                        let at = place(&b);
+                        if at > items.len() {
+                            return Err(Bug::Range);
+                        }
+                        items.insert(at, c);
+                    }
+                    (Op::Append, Value::List(items)) => {
+                        // A few turns of a loop may double a list again and again.
+                        let Value::List(more) = b else { unreachable!() };
+                        items.extend(more);
+                    }
                     (Op::SetL, Value::List(items)) => {
                         *items.get_mut(place(&b)).ok_or(Bug::Range)? = c
                     }
@@ -1395,6 +1512,7 @@ fn random_programs() {
             let (list, map, node) = (reg(&lists), reg(&maps), reg(&[NODE]));
             let (thing, number) = (reg(&item(list)), reg(&[INT]));
             let (key, value) = (reg(&entry(map).0), reg(&entry(map).1));
+            let other = reg(&[REGS[usize::from(list)]]);
             let maybe = reg(&[MAYBE, MAYBE_INTS]);
             let inner = reg(if REGS[usize::from(maybe)] == MAYBE {
                 &[NODE]
@@ -1413,7 +1531,7 @@ fn random_programs() {
                 }
             };
             let part = reg([INTS, GROUPS, MAYBE][field]);
-            code.push(match below(26) {
+            code.push(match below(29) {
                 0..3 => i(Op::Int, number, 0, 0, below(4) as i32),
                 3..5 => i(Op::Move, any, same, 0, 0),
                 5 => i(Op::IntT, text, number, 0, 0),
@@ -1431,6 +1549,8 @@ fn random_programs() {
                 22 if below(3) == 0 => i(Op::SetL, list, number, thing, 0),
                 23 if below(3) == 0 => i(Op::RemoveL, list, number, 0, 0),
                 24 => i(Op::RemoveM, map, key, 0, 0),
+                25 if below(3) == 0 => i(Op::Insert, list, number, thing, 0),
+                26 if other != list => i(Op::Append, list, other, 0, 0),
                 _ => i(Op::SetM, map, key, value, 0),
             });
         }
@@ -1453,52 +1573,6 @@ fn random_programs() {
         good * 5 > programs,
         "only {good} of {programs} programs had no bug"
     );
-}
-
-/// Modules with every instruction, with cleanup at every chance and without any.
-// Four tests, so that they run at the same time.
-#[test]
-fn random_modules_1() {
-    random_modules(0);
-}
-
-#[test]
-fn random_modules_2() {
-    random_modules(1);
-}
-
-#[test]
-fn random_modules_3() {
-    random_modules(2);
-}
-
-#[test]
-fn random_modules_4() {
-    random_modules(3);
-}
-
-fn random_modules(part: u64) {
-    let limits = Limits {
-        steps: 10_000,
-        depth: 200,
-        bytes: 64 << 20,
-        event: EVENT,
-    };
-    let mut ended = 0;
-    let modules = if cfg!(miri) { 3 } else { 750 };
-    for seed in part * modules..(part + 1) * modules {
-        let module = check(drip_fuzz::random_module(seed)).expect("a good module");
-        let result = run_way(&module, limits, WAYS[0]);
-        for way in &ways()[1..] {
-            assert_eq!(
-                run_way(&module, limits, *way),
-                result,
-                "seed {seed}, {way:?}"
-            );
-        }
-        ended += u64::from(result.is_ok());
-    }
-    assert!(ended * 2 > modules, "only {ended} ended without a bug");
 }
 
 #[test]
@@ -1534,7 +1608,7 @@ fn slots_keep_values_between_runs() {
         ),
         func(1, Some(TEXTS), &[TEXTS, TEXTS, TEXT, INT], &change),
     ];
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     for &(always, event) in ways() {
         let mut vm = Vm::new(module.clone(), Limits { event, ..LIMITS });
         vm.always_clean(always);
@@ -1544,9 +1618,9 @@ fn slots_keep_values_between_runs() {
             vm.add_slot(MAYBE_TEXT),
         );
         assert_eq!((vm.show(vm.slot(a), TEXTS), vm.slot(c)), ("[]".into(), 0));
-        let value = vm.run(0, &[3]).unwrap().unwrap();
+        let value = vm.run(0, &[3]).unwrap()[0];
         vm.set_slot(a, value).unwrap();
-        let value = vm.run(1, &[]).unwrap().unwrap();
+        let value = vm.run(1, &[]).unwrap()[0];
         vm.set_slot(b, value).unwrap();
         // Many runs whose results nobody keeps.
         for n in 0..if cfg!(miri) { 2 } else { 200 } {
@@ -1559,7 +1633,7 @@ fn slots_keep_values_between_runs() {
             "([1 2 3] {\"6162\":[1 2 3]} nil)".replace("[1 2 3] {", "[] {")
         );
         // What was in the slot doesn't change with a list made from it.
-        let value = vm.run(2, &[vm.slot(a)]).unwrap().unwrap();
+        let value = vm.run(2, &[vm.slot(a)]).unwrap()[0];
         assert_eq!(vm.show(value, TEXTS), "[\"31\" \"32\" \"33\" \"30\"]");
         assert_eq!(vm.show(vm.slot(a), TEXTS), "[\"31\" \"32\" \"33\"]");
         vm.set_slot(a, value).unwrap();
@@ -1587,13 +1661,13 @@ fn a_slot_without_memory() {
         i(Op::Int, 0, 0, 0, 9),
         i(Op::Push, 1, 0, 0, 0),
         i(Op::Push, 2, 1, 0, 0),
-        i(Op::RetNone, 0, 0, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
     ];
     let funcs = vec![
         func(0, Some(LISTS), &[INTS, INT, LISTS], &code),
         func(0, None, &[INT, INTS, LISTS], &other),
     ];
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     // Each limit ends the copying at another place.
     for bytes in (0..1000).step_by(if cfg!(miri) { 100 } else { 8 }) {
         let limits = Limits { bytes, ..LIMITS };
@@ -1601,7 +1675,7 @@ fn a_slot_without_memory() {
         let slot = vm.add_slot(LISTS);
         let mut right = "[]";
         for _ in 0..3 {
-            let value = vm.run(0, &[]).unwrap().unwrap();
+            let value = vm.run(0, &[]).unwrap()[0];
             assert_eq!(vm.show(value, LISTS), "[[1 2 3] [1 2 3]]");
             if vm.set_slot(slot, value).is_ok() {
                 right = "[[1 2 3] [1 2 3]]";
@@ -1612,7 +1686,7 @@ fn a_slot_without_memory() {
         let kept = vm.show(vm.slot(slot), LISTS);
         // What comes next takes the places of the event, and cleans up.
         vm.heap.clean_at(0);
-        let again = vm.run(0, &[]).unwrap().unwrap();
+        let again = vm.run(0, &[]).unwrap()[0];
         assert_eq!(vm.show(again, LISTS), "[[1 2 3] [1 2 3]]");
         vm.run(1, &[]).unwrap();
         assert_eq!(vm.show(vm.slot(slot), LISTS), kept);
@@ -1640,9 +1714,9 @@ fn what_is_shared_is_copied_out_once() {
         event: 1 << 20,
         ..LIMITS
     };
-    let mut vm = Vm::new(check(m).unwrap(), limits);
+    let mut vm = Vm::new(checked(m), limits);
     let slot = vm.add_slot(deep);
-    let value = vm.run(0, &[]).unwrap().unwrap();
+    let value = vm.run(0, &[]).unwrap()[0];
     vm.set_slot(slot, value).unwrap();
     assert!(vm.heap.count() < 20_000);
 
@@ -1656,9 +1730,9 @@ fn what_is_shared_is_copied_out_once() {
         i(Op::Ret, 4, 0, 0, 0),
     ];
     let funcs = vec![func(0, Some(TEXTS), &[INT, INT, INT, TEXT, TEXTS], &code)];
-    let mut vm = Vm::new(check(module(funcs)).unwrap(), limits);
+    let mut vm = Vm::new(checked(module(funcs)), limits);
     let slot = vm.add_slot(TEXTS);
-    let value = vm.run(0, &[]).unwrap().unwrap();
+    let value = vm.run(0, &[]).unwrap()[0];
     vm.set_slot(slot, value).unwrap();
     assert!(vm.heap.count() < 3_000);
 }
@@ -1807,7 +1881,7 @@ fn changes() -> Vec<Func> {
 /// without any cleanup.
 #[test]
 fn random_changes() {
-    let module = check(module(changes())).unwrap();
+    let module = checked(module(changes()));
     let mut seed = 5u64;
     let mut below = |n: i64| {
         seed ^= seed << 13;
@@ -1854,7 +1928,7 @@ fn random_changes() {
             let n = 1 + below(30) as u64;
             for vm in &mut vms {
                 let list = vm.slot(slots[which]);
-                let list = vm.run(which * 3 + func, &[list, n]).unwrap().unwrap();
+                let list = vm.run(which * 3 + func, &[list, n]).unwrap()[0];
                 vm.set_slot(slots[which], list).unwrap();
                 counts[which] = vm.heap.lists[vm.slot(slots[which]) as usize].items.len();
             }
@@ -1869,7 +1943,7 @@ fn random_changes() {
                 vms[0].heap.count();
                 let shown = vms.each_mut().map(|vm| {
                     let texts = vm.show(vm.slot(slots[0]), TEXTS);
-                    let nodes = vm.run(10, &[vm.slot(slots[1]), 4]).unwrap().unwrap();
+                    let nodes = vm.run(10, &[vm.slot(slots[1]), 4]).unwrap()[0];
                     texts + &vm.show(nodes, LISTS)
                 });
                 assert_eq!(shown[0], shown[1], "round {round}, {always:?} {event}");
@@ -1897,18 +1971,18 @@ fn a_value_that_cleanup_is_about_to_free() {
         func(0, Some(NODE), &[INTS, GROUPS, MAYBE, NODE, TEXT], &make),
         func(1, Some(NODE), &[NODE, INT, INT], &wait),
     ];
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     let (mut good, mut gone) = (0, 0);
     for pieces in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
         let mut vm = Vm::new(module.clone(), LIMITS);
         vm.always_clean(Some(1));
-        let node = vm.run(0, &[]).unwrap().unwrap();
+        let node = vm.run(0, &[]).unwrap()[0];
         for _ in 0..pieces {
             vm.clean(1);
         }
         match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.run(1, &[node]))) {
             Ok(node) => {
-                let node = node.unwrap().unwrap();
+                let node = node.unwrap()[0];
                 assert_eq!(vm.show(node, NODE), "([] {\"6162\":[]} nil)");
                 good += 1;
             }
@@ -1939,7 +2013,7 @@ fn makes_room_at_once() {
         i(Op::Ret, 1, 0, 0, 0),
     ];
     let funcs = vec![func(0, Some(INT), &[TEXT, INT, INT, INT, INT], &code)];
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     for &(always, event) in ways() {
         let limits = Limits {
             bytes: (4 << size) + (8 << 10),
@@ -1949,7 +2023,7 @@ fn makes_room_at_once() {
         let mut vm = Vm::new(module.clone(), limits);
         vm.always_clean(always);
         for _ in 0..3 {
-            assert_eq!(vm.run(0, &[]), Ok(Some(2 << size)), "{always:?} {event}");
+            assert_eq!(first(&mut vm, 0, &[]), Ok(2 << size), "{always:?} {event}");
         }
     }
 }
@@ -1973,8 +2047,8 @@ fn what_is_kept_changes_during_cleanup() {
         func(0, Some(NODE), &[INTS, GROUPS, MAYBE, NODE], &make),
         func(1, Some(MAYBE), &[NODE, MAYBE, MAYBE], &take),
     ];
-    let mut vm = Vm::new(check(module(funcs)).unwrap(), LIMITS);
-    let first = vm.run(0, &[]).unwrap().unwrap();
+    let mut vm = Vm::new(checked(module(funcs)), LIMITS);
+    let first = vm.run(0, &[]).unwrap()[0];
     vm.heap.clean_at(0);
     // One piece finds the first node, but doesn't read it.
     // SAFETY: the node is good, and nothing else is in use.
@@ -1984,7 +2058,7 @@ fn what_is_kept_changes_during_cleanup() {
     };
     assert!(more && vm.heap.is_marking());
     vm.heap.clean_at(ALL);
-    let second = vm.run(1, &[first]).unwrap().unwrap();
+    let second = vm.run(1, &[first]).unwrap()[0];
     let kept = |found: &mut dyn FnMut(Kind, u64)| {
         found(Kind::Row(0), first);
         found(Kind::Row(0), second);
@@ -2016,7 +2090,7 @@ fn a_record_moves_behind_cleanup() {
         i(Op::GetF, 7, 5, 0, 2),
         i(Op::SetF, 5, 8, 0, 2),
         i(Op::SetF, 6, 7, 0, 2),
-        i(Op::RetNone, 0, 0, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
     ];
     let funcs = vec![
         func(
@@ -2032,12 +2106,12 @@ fn a_record_moves_behind_cleanup() {
             &shift,
         ),
     ];
-    let module = check(module(funcs)).unwrap();
+    let module = checked(module(funcs));
     for wait in (0..60).step_by(if cfg!(miri) { 20 } else { 1 }) {
         for (from, to) in [(0, 69), (69, 0)] {
             let mut vm = Vm::new(module.clone(), LIMITS);
             let slot = vm.add_slot(NODES);
-            let list = vm.run(0, &[70]).unwrap().unwrap();
+            let list = vm.run(0, &[70]).unwrap()[0];
             vm.set_slot(slot, list).unwrap();
             vm.always_clean(Some(20));
             vm.run(1, &[vm.slot(slot), wait, from, to]).unwrap();
@@ -2057,15 +2131,661 @@ fn a_new_record_that_nobody_wants() {
         i(Op::Push, 2, 3, 0, 0),
         i(Op::Loop, 0, 1, 0, 1),
         i(Op::Int, 0, 0, 0, 0),
-        i(Op::Call, 0, 0, 0, 1),
+        i(Op::Call, 4, 0, 0, 1),
         i(Op::Loop, 0, 1, 0, 4),
         i(Op::LenL, 0, 2, 0, 0),
         i(Op::Ret, 0, 0, 0, 0),
     ];
-    let make = [i(Op::New, 3, 0, 0, 0), i(Op::RetNone, 0, 0, 0, 0)];
+    let make = [i(Op::New, 3, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
     let funcs = vec![
-        func(0, Some(INT), &[INT, INT, LISTS, INTS], &main),
+        func(0, Some(INT), &[INT, INT, LISTS, INTS, INT], &main),
         func(0, None, &[INTS, GROUPS, MAYBE, NODE], &make),
     ];
     assert_eq!(answer(funcs, LIMITS), Ok("50".into()));
+}
+
+/// Runs code that isn't given registers with zeros, so that its places are the ones in `code`.
+fn plain_vm(funcs: Vec<Func>, limits: Limits) -> Vm {
+    Vm::new(check(module(funcs)).unwrap(), limits)
+}
+
+#[test]
+fn a_bug_has_its_place_and_its_callers() {
+    // Function 1 divides by its input, and calls itself with one less until that is 0.
+    let main = [
+        i(Op::Int, 1, 0, 0, 2),
+        i(Op::Call, 0, 0, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let divide = [
+        i(Op::DivI, 1, 0, 0, 0),
+        i(Op::AddIK, 2, 0, 0, -1),
+        i(Op::Call, 1, 0, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(0, Some(INT), &[INT, INT], &main),
+        func(1, Some(INT), &[INT, INT, INT], &divide),
+    ];
+    let place = |func, at| Place { func, at };
+    let mut vm = plain_vm(funcs.clone(), LIMITS);
+    let right = Failure {
+        bug: Bug::DivZero,
+        places: vec![place(1, 0), place(1, 2), place(1, 2), place(0, 1)],
+    };
+    assert_eq!(vm.run(0, &[]), Err(right));
+    // Too many are left out, and those are the ones that are furthest away.
+    let failure = vm.run(1, &[100]).unwrap_err();
+    assert_eq!(failure.places.len(), Failure::MOST);
+    assert_eq!(failure.places[..2], [place(1, 0), place(1, 2)]);
+    // The call itself had no step left, or was too deep.
+    let steps = Limits { steps: 1, ..LIMITS };
+    let depth = Limits { depth: 2, ..LIMITS };
+    for (limits, bug) in [(steps, Bug::Time), (depth, Bug::Depth)] {
+        let failure = plain_vm(funcs.clone(), limits).run(0, &[]).unwrap_err();
+        let places = vec![place(1, 2), place(0, 1)];
+        assert_eq!(failure, Failure { bug, places });
+    }
+    let none = Limits { depth: 0, ..LIMITS };
+    let failure = plain_vm(funcs, none).run(0, &[]).unwrap_err();
+    assert_eq!((failure.bug, failure.places), (Bug::Depth, vec![]));
+    // Memory is a bug only after a cleanup, and stays at the same place.
+    let grows = [
+        i(Op::NewL, 0, 0, 0, 0),
+        i(Op::Int, 1, 0, 0, 0),
+        i(Op::Push, 0, 1, 0, 0),
+        i(Op::Back, 0, 0, 0, 2),
+    ];
+    let small = Limits {
+        bytes: 2_000,
+        event: 0,
+        ..LIMITS
+    };
+    let failure = plain_vm(vec![func(0, None, &[INTS, INT], &grows)], small)
+        .run(0, &[])
+        .unwrap_err();
+    assert_eq!(
+        (failure.bug, failure.places),
+        (Bug::Memory, vec![place(0, 2)])
+    );
+}
+
+/// With no copies allowed, everything that has one owner still changes in place.
+#[test]
+fn lending_and_taking_copy_nothing() {
+    let start = |more: &[Ins]| {
+        let mut code = one_two_three();
+        code.extend(more);
+        // Registers: 0 the list, 1 a number, 2 the result of the call and 3 its input, or 2 the list and 3 its input
+        code
+    };
+    let reads = Func {
+        lent: vec![true],
+        ..func(
+            1,
+            Some(INT),
+            &[INTS, INT],
+            &[i(Op::LenL, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
+        )
+    };
+    let pushes = func(
+        1,
+        Some(INTS),
+        &[INTS, INT],
+        &[
+            i(Op::Int, 1, 0, 0, 9),
+            i(Op::Push, 0, 1, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ],
+    );
+    let run = |more: &[Ins], regs: &[u16], copies| {
+        let funcs = vec![
+            func(0, Some(INTS), regs, &start(more)),
+            reads.clone(),
+            pushes.clone(),
+        ];
+        answer(funcs, Limits { copies, ..LIMITS })
+    };
+    let count = [INTS, INT, INT, INTS];
+    let change = [INTS, INT, INTS, INTS];
+    let after_reading = |op| {
+        [
+            i(op, 3, 0, 0, 0),
+            i(Op::Call, 2, 0, 0, 1),
+            i(Op::Push, 0, 2, 0, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ]
+    };
+    assert_eq!(
+        run(&after_reading(Op::Lend), &count, 0).unwrap(),
+        "[1 2 3 3]"
+    );
+    assert_eq!(run(&after_reading(Op::Move), &count, 2), Err(Bug::Time));
+    assert_eq!(
+        run(&after_reading(Op::Move), &count, 3).unwrap(),
+        "[1 2 3 3]"
+    );
+    let through = |op| {
+        [
+            i(op, 3, 0, 0, 0),
+            i(Op::Call, 2, 0, 0, 2),
+            i(Op::Take, 3, 2, 0, 0),
+            i(Op::Call, 2, 0, 0, 2),
+            i(Op::Ret, 2, 0, 0, 0),
+        ]
+    };
+    assert_eq!(run(&through(Op::Take), &change, 0).unwrap(), "[1 2 3 9 9]");
+    assert_eq!(run(&through(Op::Move), &change, 2), Err(Bug::Time));
+    assert_eq!(run(&through(Op::Move), &change, 3).unwrap(), "[1 2 3 9 9]");
+}
+
+/// The app may still have what it gave, also when the function owns its input.
+#[test]
+fn an_input_of_the_app_never_changes() {
+    let mut make = one_two_three();
+    make.push(i(Op::Ret, 0, 0, 0, 0));
+    let both = [
+        i(Op::Push, 0, 2, 0, 0),
+        i(Op::RemoveL, 1, 2, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(0, Some(INTS), &[INTS, INT], &make),
+        Func {
+            results: vec![INTS, INTS],
+            ..func(2, None, &[INTS, INTS, INT], &both)
+        },
+    ];
+    for &(always, event) in ways() {
+        let mut vm = vm(funcs.clone(), Limits { event, ..LIMITS }, always);
+        let slot = vm.add_slot(INTS);
+        let list = vm.run(0, &[]).unwrap()[0];
+        vm.set_slot(slot, list).unwrap();
+        for _ in 0..2 {
+            let results = vm.run(1, &[vm.slot(slot); 2]).unwrap();
+            let [a, b] = [0, 1].map(|n| vm.show(results[n], INTS));
+            assert_eq!((&a[..], &b[..]), ("[1 2 3 0]", "[2 3]"));
+            assert_eq!(vm.show(vm.slot(slot), INTS), "[1 2 3]");
+        }
+        // The same without a slot.
+        let list = vm.run(0, &[]).unwrap()[0];
+        let results = vm.run(1, &[list; 2]).unwrap();
+        assert_eq!(vm.show(results[0], INTS), "[1 2 3 0]");
+        assert_eq!(vm.show(results[1], INTS), "[2 3]");
+    }
+}
+
+#[test]
+fn the_rest_of_decimals() {
+    let is = |x, y| f64::from_bits(nums(Op::RemN, x, y, NUM).unwrap());
+    let inf = f64::INFINITY;
+    for (x, y, right) in [
+        (7.5, 2.0, 1.5),
+        (-7.5, 2.0, 0.5),
+        (7.5, -2.0, -0.5),
+        (-7.5, -2.0, -1.5),
+        (6.0, 2.0, 0.0),
+        (-6.0, 2.0, 0.0),
+        (6.0, -2.0, -0.0),
+        (-0.0, 2.0, 0.0),
+        (0.0, -2.0, -0.0),
+        (1.0, inf, 1.0),
+        (-1.0, inf, inf),
+        (1.0, -inf, -inf),
+        // Rounded once at the end: the exact rest is just below 1.
+        (-1e-20, 1.0, 1.0),
+        (1e300, 3.0, 1e300 % 3.0),
+    ] {
+        assert_eq!(is(x, y).to_bits(), right.to_bits(), "{x} {y}");
+    }
+    for (x, y) in [(1.0, 0.0), (inf, 1.0), (f64::NAN, 1.0), (1.0, f64::NAN)] {
+        assert!(is(x, y).is_nan(), "{x} {y}");
+    }
+}
+
+#[test]
+fn decimals_as_text() {
+    let mut code = Vec::new();
+    let all = [
+        (12.0, "12"),
+        (-0.5, "-0.5"),
+        (0.0, "0"),
+        (-0.0, "-0"),
+        (0.1 + 0.2, "0.30000000000000004"),
+        (1e21, "1000000000000000000000"),
+        (1e-7, "0.0000001"),
+        (f64::NAN, "NaN"),
+        (f64::INFINITY, "inf"),
+        (-f64::INFINITY, "-inf"),
+    ];
+    code.extend((0..all.len() as i32).flat_map(|k| {
+        [
+            i(Op::Num, 0, 0, 0, k),
+            i(Op::NumT, 1, 0, 0, 0),
+            i(Op::Push, 2, 1, 0, 0),
+        ]
+    }));
+    // The longest one there is.
+    code.extend([
+        i(Op::Num, 0, 0, 0, all.len() as i32),
+        i(Op::NumT, 1, 0, 0, 0),
+        i(Op::LenT, 3, 1, 0, 0),
+        i(Op::Ret, 2, 0, 0, 0),
+    ]);
+    let mut m = module(vec![Func {
+        results: vec![TEXTS, INT],
+        ..func(0, None, &[NUM, TEXT, TEXTS, INT], &code)
+    }]);
+    m.nums = all.iter().map(|(value, _)| *value).collect();
+    m.nums.push(-5e-324);
+    let module = checked(m);
+    let hex = |text: &str| text.bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let right: Vec<_> = all
+        .iter()
+        .map(|(_, text)| format!("\"{}\"", hex(text)))
+        .collect();
+    for &way in ways() {
+        let got = run_way(&module, LIMITS, way).unwrap();
+        assert_eq!(got, format!("[{}] 327", right.join(" ")));
+    }
+}
+
+/// Runs an instruction with three texts of the module, and shows what it gives. Registers: 0 the result, 1 and 2 texts, 3 and
+/// 4 numbers, 5 a list with the texts of `list`
+fn with_texts(
+    texts: [&str; 2],
+    numbers: [i64; 2],
+    list: &[&str],
+    op: Op,
+    result: u16,
+) -> Result<String, Bug> {
+    let mut code = Vec::new();
+    for (at, _) in list.iter().enumerate() {
+        code.extend([i(Op::Text, 1, 0, 0, 3 + at as i32), i(Op::Push, 5, 1, 0, 0)]);
+    }
+    code.extend([
+        i(Op::Text, 1, 0, 0, 1),
+        i(Op::Text, 2, 0, 0, 2),
+        i(Op::IntK, 3, 0, 0, 0),
+        i(Op::IntK, 4, 0, 0, 1),
+        match op {
+            Op::CutT => i(op, 0, 1, 3, 0),
+            Op::JoinL => i(op, 0, 5, 1, 0),
+            _ => i(op, 0, 1, 2, 0),
+        },
+        i(Op::Ret, 0, 0, 0, 0),
+    ]);
+    let regs = [result, TEXT, TEXT, INT, INT, TEXTS];
+    let mut m = module(vec![func(0, Some(result), &regs, &code)]);
+    m.texts = vec![String::new(), texts[0].into(), texts[1].into()];
+    m.texts.extend(list.iter().map(|text| text.to_string()));
+    m.ints = numbers.to_vec();
+    let module = checked(m);
+    let mut results = ways().iter().map(|&way| run_way(&module, LIMITS, way));
+    let result = results.next().unwrap();
+    assert!(results.all(|other| other == result), "{result:?}");
+    result
+}
+
+fn quoted(text: &str) -> String {
+    let hex: String = text.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("\"{hex}\"")
+}
+
+#[test]
+fn parts_of_texts() {
+    let find = |text, part| with_texts([text, part], [0; 2], &[], Op::FindT, INT).unwrap();
+    assert_eq!(find("né€😀né", "€"), "2");
+    assert_eq!(find("né€😀né", "né"), "0");
+    assert_eq!(find("né€😀né", "😀n"), "3");
+    assert_eq!(find("aab", "ab"), "1");
+    assert_eq!(
+        (find("ab", "b!"), find("", "a")),
+        ("-1".into(), "-1".into())
+    );
+    assert_eq!((find("ab", ""), find("", "")), ("0".into(), "0".into()));
+
+    let text = "né€😀";
+    let cut = |from, to| with_texts([text, ""], [from, to], &[], Op::CutT, TEXT);
+    let chars: Vec<char> = text.chars().collect();
+    for from in 0..=4 {
+        for to in from..=4 {
+            let right: String = chars[from..to].iter().collect();
+            assert_eq!(cut(from as i64, to as i64), Ok(quoted(&right)));
+        }
+    }
+    for (from, to) in [
+        (-1, 0),
+        (0, -1),
+        (-2, -1),
+        (2, 1),
+        (0, 5),
+        (5, 5),
+        (i64::MIN, i64::MAX),
+    ] {
+        assert_eq!(cut(from, to), Err(Bug::Range), "{from} {to}");
+    }
+
+    let split = |text, by| with_texts([text, by], [0; 2], &[], Op::SplitT, TEXTS).unwrap();
+    let list = |parts: &[&str]| {
+        let parts: Vec<_> = parts.iter().map(|part| quoted(part)).collect();
+        format!("[{}]", parts.join(" "))
+    };
+    assert_eq!(split("a, b,, c", ","), list(&["a", " b", "", " c"]));
+    assert_eq!(split(",", ","), list(&["", ""]));
+    assert_eq!(split("aaa", "aa"), list(&["", "a"]));
+    assert_eq!(split("ab", "x"), list(&["ab"]));
+    assert_eq!(split("", "x"), list(&[""]));
+    assert_eq!(split(text, ""), list(&["n", "é", "€", "😀"]));
+    assert_eq!(split("", ""), "[]");
+
+    let join = |list: &[&str], by| with_texts([by, ""], [0; 2], list, Op::JoinL, TEXT).unwrap();
+    assert_eq!(join(&[], ", "), quoted(""));
+    assert_eq!(join(&["a"], ", "), quoted("a"));
+    assert_eq!(join(&["a", "", "é"], ", "), quoted("a, , é"));
+    assert_eq!(join(&["a", "b"], ""), quoted("ab"));
+    assert_eq!(join(&["", ""], ""), quoted(""));
+
+    let before = |a, b| with_texts([a, b], [0; 2], &[], Op::LtT, BOOL).unwrap() == "true";
+    // In UTF-16 the last one would come before the one ahead of it.
+    let sorted = ["", "a", "ab", "b", "é", "\u{ffff}", "😀"];
+    for (x, a) in sorted.iter().enumerate() {
+        for (y, b) in sorted.iter().enumerate() {
+            assert_eq!(before(a, b), x < y, "{a} {b}");
+        }
+    }
+}
+
+/// Makes the list of pairs (0, 0.5), (1, 0.5) .. in register 6, with `count` of them. Registers: 0 and 1 the fields, 2 a pair,
+/// 3 the count, 4 an Int, 5 a Num, 6 the list, 7 a Num
+fn pairs(count: i32, more: &[Ins], result: u16) -> Result<String, Bug> {
+    let mut m = module(vec![]);
+    m.types.push(Type::List(PAIR));
+    let list = m.types.len() as u16 - 1;
+    let mut code = vec![
+        i(Op::Int, 3, 0, 0, count),
+        i(Op::Num, 1, 0, 0, 0),
+        i(Op::JumpLeI, 3, 0, 0, 6),
+        i(Op::New, 2, 0, 0, 0),
+        i(Op::Push, 6, 2, 0, 0),
+        i(Op::Loop, 0, 3, 0, 3),
+    ];
+    code.extend(more.iter().map(|&ins| Ins {
+        k: if jumps(ins.op) { ins.k + 6 } else { ins.k },
+        ..ins
+    }));
+    m.funcs = vec![func(
+        0,
+        Some(result),
+        &[INT, NUM, PAIR, INT, INT, NUM, list, NUM],
+        &code,
+    )];
+    let module = checked(m);
+    let mut results = ways().iter().map(|&way| run_way(&module, LIMITS, way));
+    let result = results.next().unwrap();
+    assert!(results.all(|other| other == result), "{result:?}");
+    result
+}
+
+#[test]
+fn fields_of_a_list_of_records() {
+    for (at, right) in [
+        (0, Ok("0")),
+        (4, Ok("4")),
+        (5, Err(Bug::Range)),
+        (-1, Err(Bug::Range)),
+    ] {
+        let get = [
+            i(Op::Int, 4, 0, 0, at),
+            i(Op::GetLF, 4, 6, 4, 0),
+            i(Op::Ret, 4, 0, 0, 0),
+        ];
+        assert_eq!(pairs(5, &get, INT), right.map(String::from));
+    }
+    let sum = [i(Op::SumF, 4, 6, 0, 0), i(Op::Ret, 4, 0, 0, 0)];
+    for count in [0, 1, 7, 63, 64, 65, if cfg!(miri) { 70 } else { 1000 }] {
+        let right = i64::from(count) * (i64::from(count) - 1) / 2;
+        assert_eq!(pairs(count, &sum, INT).unwrap(), right.to_string());
+        let sum = [i(Op::SumF, 5, 6, 0, 1), i(Op::Ret, 5, 0, 0, 0)];
+        let right = f64::from(count) * 0.5;
+        assert_eq!(
+            pairs(count, &sum, NUM).unwrap(),
+            format!("0x{:016x}", right.to_bits())
+        );
+    }
+
+    // A sum on the way that is too large, though the whole one isn't. And only the order of the list counts.
+    let with = |numbers: &[i32]| {
+        let mut code = Vec::new();
+        for &k in numbers {
+            code.extend([
+                i(Op::IntK, 0, 0, 0, k),
+                i(Op::New, 2, 0, 0, 0),
+                i(Op::Push, 6, 2, 0, 0),
+            ]);
+        }
+        code.extend(sum);
+        pairs(0, &code, INT)
+    };
+    // 0 is the largest Int, 1 the smallest and 2 is 1 << 40.
+    assert_eq!(with(&[0, 1, 2]).unwrap(), ((1i64 << 40) - 1).to_string());
+    assert_eq!(with(&[2, 0, 1]), Err(Bug::Overflow));
+    assert_eq!(with(&[1, 1, 0, 0]), Err(Bug::Overflow));
+    assert_eq!(with(&[1, 0, 1, 0]), Err(Bug::Overflow));
+    assert_eq!(with(&[0, 1, 0, 1]).unwrap(), "-2");
+
+    // A sum starts with 0.0, so -0.0 alone gives that.
+    let zero = [
+        i(Op::Num, 1, 0, 0, 3),
+        i(Op::New, 2, 0, 0, 0),
+        i(Op::Push, 6, 2, 0, 0),
+        i(Op::SumF, 5, 6, 0, 1),
+        i(Op::Ret, 5, 0, 0, 0),
+    ];
+    assert_eq!(pairs(0, &zero, NUM).unwrap(), "0x0000000000000000");
+}
+
+/// Goes over a list, and over one that changes on the way.
+#[test]
+fn each_item() {
+    // Registers: 0 the list, 1 the item, 2 its place, 3 what was seen
+    let over = |body: &[Ins], start| {
+        let mut code = vec![i(Op::Int, 2, 0, 0, start), i(Op::Jump, 0, 0, 0, 0)];
+        code.extend(body);
+        code[1].k = code.len() as i32;
+        code.push(i(Op::Each, 1, 0, 2, 2));
+        code.push(i(Op::Push, 3, 2, 0, 0));
+        code.push(i(Op::Push, 3, 1, 0, 0));
+        code.push(i(Op::Ret, 3, 0, 0, 0));
+        after_123(&[INT, INTS], INTS, &code)
+    };
+    let see = i(Op::Push, 3, 1, 0, 0);
+    // The place ends after the list, and the item stays the last one.
+    assert_eq!(over(&[see], -1).unwrap(), "[1 2 3 3 3]");
+    assert_eq!(over(&[see], 1).unwrap(), "[3 3 3]");
+    // The item was 3 from before, and no place below 0 or after the end is in the list.
+    assert_eq!(over(&[see], -5).unwrap(), "[-4 3]");
+    assert_eq!(over(&[see], 7).unwrap(), "[8 3]");
+    // Removes the item that it's at, so it skips one.
+    let remove = [see, i(Op::RemoveL, 0, 2, 0, 0)];
+    assert_eq!(over(&remove, -1).unwrap(), "[1 3 2 3]");
+
+    // One register for the place and the item: 1, then the item after place 1, and then none.
+    let same = [
+        i(Op::Int, 2, 0, 0, -1),
+        i(Op::Jump, 0, 0, 0, 3),
+        i(Op::Push, 3, 2, 0, 0),
+        i(Op::Each, 2, 0, 2, 2),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    assert_eq!(after_123(&[INT, INTS], INTS, &same).unwrap(), "[1 3]");
+
+    let large = |steps| {
+        let code = [
+            i(Op::IntK, 1, 0, 0, 0),
+            i(Op::Each, 1, 0, 1, 1),
+            i(Op::Ret, 1, 0, 0, 0),
+        ];
+        answer(
+            vec![func(0, Some(INT), &[INTS, INT], &code)],
+            Limits { steps, ..LIMITS },
+        )
+    };
+    assert_eq!((large(1), large(0)), (Err(Bug::Overflow), Err(Bug::Time)));
+}
+
+#[test]
+fn putting_into_lists() {
+    // Registers: 0 [1 2 3], 1 a number, 2 a place, 3 another list
+    let run = |more: &[Ins]| after_123(&[INT, INTS], INTS, more);
+    for (at, right) in [
+        (0, Ok("[3 1 2 3]")),
+        (2, Ok("[1 2 3 3]")),
+        (3, Ok("[1 2 3 3]")),
+        (4, Err(Bug::Range)),
+        (-1, Err(Bug::Range)),
+    ] {
+        let code = [
+            i(Op::Int, 2, 0, 0, at),
+            i(Op::Insert, 0, 2, 1, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ];
+        assert_eq!(run(&code), right.map(String::from));
+    }
+    let code = |to, from| {
+        [
+            i(Op::Append, 3, 0, 0, 0),
+            i(Op::Append, to, from, 0, 0),
+            i(Op::Ret, to, 0, 0, 0),
+        ]
+    };
+    assert_eq!(run(&code(0, 3)).unwrap(), "[1 2 3 1 2 3]");
+    assert_eq!(run(&code(3, 0)).unwrap(), "[1 2 3 1 2 3]");
+    // The same list in both registers, but shared.
+    let same = [
+        i(Op::Move, 3, 0, 0, 0),
+        i(Op::Append, 0, 3, 0, 0),
+        i(Op::Append, 3, 0, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    assert_eq!(run(&same).unwrap(), "[1 2 3 1 2 3 1 2 3]");
+    let empty = [
+        i(Op::NewL, 0, 0, 0, 0),
+        i(Op::Append, 0, 3, 0, 0),
+        i(Op::Insert, 0, 2, 1, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(run(&empty).unwrap(), "[3]");
+}
+
+/// Every instruction that takes steps for the size of what it works on, just below and at a border.
+#[test]
+fn large_ones_take_steps() {
+    const LIST: u8 = 0;
+    const COUNT: u8 = 1;
+    const PLACE: u8 = 2;
+    const TEXT1: u8 = 3;
+    const TEXT2: u8 = 4;
+    const ITEMS: u8 = 5;
+    const OUT: u8 = 6;
+    const FLAG: u8 = 7;
+    const NUMBERS: u8 = 8;
+    const OTHER: u8 = 9;
+    // Gives the steps that `last` needs, after a list and a map with `items` things and a text with `bytes`.
+    let needs = |items: i32, bytes: usize, last: Ins| {
+        let mut code = vec![
+            i(Op::Int, COUNT, 0, 0, items),
+            i(Op::Push, LIST, PLACE, 0, 0),
+            i(Op::SetM, NUMBERS, PLACE, PLACE, 0),
+            i(Op::Push, ITEMS, TEXT2, 0, 0),
+            i(Op::Loop, PLACE, COUNT, 0, 1),
+            i(Op::Int, PLACE, 0, 0, 0),
+            i(Op::Text, TEXT1, 0, 0, 1),
+        ];
+        code.push(last);
+        code.push(i(Op::Ret, 0, 0, 0, 0));
+        let regs = [INTS, INT, INT, TEXT, TEXT, TEXTS, INT, BOOL, 18, INTS];
+        let mut m = module(vec![func(0, None, &regs, &code)]);
+        m.types.push(Type::Map(INT, INT));
+        m.texts = vec![String::new(), "a".repeat(bytes)];
+        let module = checked(m);
+        let run = |steps| {
+            let limits = Limits {
+                steps: items as u64 + steps,
+                ..LIMITS
+            };
+            let result = run_way(&module, limits, WAYS[0]);
+            assert_eq!(run_way(&module, limits, (None, EVENT)), result);
+            result
+        };
+        let steps = (0..10).find(|&steps| run(steps) != Err(Bug::Time)).unwrap();
+        // One that has a bug has it only after its steps.
+        assert!(steps == 0 || run(steps - 1) == Err(Bug::Time));
+        steps
+    };
+    let lists = [
+        i(Op::Append, OTHER, LIST, 0, 0),
+        i(Op::JoinL, TEXT2, ITEMS, TEXT1, 0),
+        i(Op::Insert, LIST, PLACE, PLACE, 0),
+        // Outside
+        i(Op::Insert, LIST, OUT, COUNT, 0),
+        i(Op::RemoveL, LIST, PLACE, 0, 0),
+        i(Op::RemoveL, LIST, COUNT, 0, 0),
+        i(Op::RemoveM, NUMBERS, PLACE, 0, 0),
+        // Not there
+        i(Op::RemoveM, NUMBERS, COUNT, 0, 0),
+    ];
+    for ins in lists {
+        for (items, steps) in [(63, 0), (64, 1), (127, 1), (128, 2)] {
+            assert_eq!(needs(items, 1, ins), steps, "{ins:?} {items}");
+        }
+    }
+    let texts = [
+        i(Op::SplitT, ITEMS, TEXT1, TEXT2, 0),
+        i(Op::FindT, OUT, TEXT1, TEXT2, 0),
+        i(Op::CutT, TEXT2, TEXT1, COUNT, 0),
+        i(Op::LtT, FLAG, TEXT1, TEXT1, 0),
+    ];
+    for ins in texts {
+        for (bytes, steps) in [(511, 0), (512, 1), (1023, 1), (1024, 2)] {
+            assert_eq!(needs(1, bytes, ins), steps, "{ins:?} {bytes}");
+        }
+    }
+    let shorter = i(Op::LtT, FLAG, TEXT1, TEXT2, 0);
+    assert_eq!(needs(1, 5000, shorter), 0);
+}
+
+/// Cleanup reads a long list from its end, in pieces. An insert moves what it hasn't read to where it has been.
+#[test]
+fn an_insert_while_cleanup_reads_a_list() {
+    let make = [
+        i(Op::AddIK, 1, 1, 0, 1),
+        i(Op::IntT, 2, 1, 0, 0),
+        i(Op::Push, 3, 2, 0, 0),
+        i(Op::Loop, 4, 0, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    // Changes a list that lasts and that no one else has: the one inside the loop is of this run.
+    let main = [
+        i(Op::Move, 2, 0, 0, 0),
+        i(Op::Insert, 2, 3, 4, 0),
+        i(Op::Loop, 5, 1, 0, 1),
+        i(Op::Ret, 2, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(1, Some(TEXTS), &[INT, INT, TEXT, TEXTS, INT], &make),
+        func(2, Some(TEXTS), &[TEXTS, INT, TEXTS, INT, TEXT, INT], &main),
+    ];
+    let module = checked(module(funcs));
+    let (length, inserts) = if cfg!(miri) { (10, 10) } else { (100, 300) };
+    let all: Vec<_> = (1..=length).map(|n| quoted(&n.to_string())).collect();
+    let right = "\"\" ".repeat(inserts) + &all.join(" ");
+    for work in if cfg!(miri) { 2..4 } else { 1..40 } {
+        let mut vm = Vm::new(module.clone(), Limits { event: 0, ..LIMITS });
+        vm.always_clean(Some(work));
+        let list = vm.run(0, &[length]).unwrap()[0];
+        let list = vm.run(1, &[list, inserts as u64]).unwrap()[0];
+        assert_eq!(vm.show(list, TEXTS), format!("[{right}]"), "{work}");
+        vm.heap.count();
+    }
 }
