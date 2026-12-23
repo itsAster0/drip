@@ -1,0 +1,120 @@
+# Sources in a module
+
+How a [`source`](spec.md#sources) becomes part of [the module](module.md), what the [engine](live.md) does with it, and what
+merging costs. **No new instruction:** a source is states, one function that fetches, and an entry that says which is which.
+
+**The script fetches and merges. The engine decides when, and knows the time.**
+
+## New in a module
+
+| Part | Holds |
+|---|---|
+| `sources` | One entry for each source, with the numbers of the start and the states below |
+| `Scope.many` | Of this kind, many can be open at once. A source with inputs has one, and its key is the inputs |
+
+| In an entry | Types | |
+|---|---|---|
+| `fetch` | Takes only its scope. Gives a `T!` | Fetches, merges, and sets `value` and `error` |
+| `value` | Any | An empty list or map at first, or a `T?` |
+| `updated` | Bool, Int | A `time?`. The engine sets it |
+| `old` | Bool | `is_old`. `expire()` sets it, and so does the engine |
+| `loading` | Bool | `refresh()` sets it, and so does the engine |
+| `fresh` `keep` | Int | How many milliseconds, when the source has them |
+| `changed` | Starts | Each `on x.changed`, which takes only the scope |
+
+All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`. `error` is a state too, but only
+the script uses it, so the entry doesn't name it.
+
+`check` looks at the types and scopes of an entry. That makes it safe: the engine writes only a Bool, an Int, and zero, which is a
+value of every type.
+
+## What the language becomes
+
+| In the language | In the module |
+|---|---|
+| `x.value`, `.error`, `.updated`, `.is_old`, `.loading` | `GetS` |
+| `seats(bus)` | `Open` of its kind. It finds the place for these inputs or makes it, closes no other, and counts as no change. So code that draws may do it too |
+| `x.refresh()` | `loading = true`. When the event pauses or ends, the engine starts the fetch, or lets the one that runs go on |
+| `x.expire()` | `old = true` |
+| `x.get()` | The value when there is one that isn't old. Otherwise `Single` of `fetch`, which joins one that runs |
+| `answer(x, value)` | Sets `value`, and `updated` to `false, 1`. That says that it was given by hand: it's never old and never fetched |
+| `fresh for`, `keep for` | A state. When it's worked out, a start with `after` sets it again |
+| `on x.changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them |
+
+**Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
+anything else. It needs no instruction and no pause.
+
+## What the engine does
+
+It learns the time from `tick`, which the app calls before everything else that comes from outside, and when `next_tick` asks for
+it. It learns from `look` whether a screen shows a source, and from `online` that the network is back.
+
+- **`loading` is always the truth.** After each event it's true exactly when a fetch runs, also after a bug, a cancel or
+  a new version.
+- **Old** is what was expired, what is older than `fresh`, and what came from the future, because the clock was set back. Without
+  `fresh`, everything is that wasn't fetched since the app opened. What was never fetched isn't old: there is nothing yet.
+- **It fetches** what is shown and is old or was never fetched, and what `refresh()` asked for. Nothing else.
+- **After a failure** it waits 2 seconds, then twice as long each time, up to 5 minutes. The network coming back, or showing it again,
+  ends the wait. `refresh()` never waits.
+- **When no screen shows it any more**, the fetch is cancelled, unless a `get()` waits for it. The state stays.
+- **After a good fetch** it sets `updated`, and `old` to false. When the script said `expire()` while the fetch ran, it stays old and
+  is fetched again: the answer may be from before the change.
+- **Older than `keep`:** `value`, `updated` and `old` become zero, also on the phone. That happens at a `tick`, shown or not, and when a
+  scope opens.
+- **Places for inputs** that nobody shows go when there are more than 32, those left longest ago first. A `saved` one is still on the
+  phone.
+- **What the engine sets can't be undone.** A note about such a cell is dropped, as for any later change.
+
+A late answer can't replace a newer one. `search("app")` and `search("apple")` have places of their own, and one place has one fetch at
+a time.
+
+## Merging
+
+`fetch` ends with these steps, in one run, so that nobody sees half of an answer:
+
+1. Two records with the same key in the answer: that is an error, and the old value stays.
+2. As long as the new list has the same keys in the same order, they are compared by place. What is left is looked up in a map by key.
+3. A record that was there keeps its place in memory, and gets the new fields. A new one is used as it came. One that is gone leaves
+   the list.
+4. The same keys in the same order: the list itself stays too.
+
+What happens to a field depends on its type:
+
+| Type | |
+|---|---|
+| A record with a `key`, or a list of them | Merged the same way. In a list inside a record, two with the same key aren't an error: the new list replaces the old one |
+| Everything else | Compared down to the last item. When it's the same, the old one stays |
+
+**A field that is the same is still written, with its old value.** For the screen nothing changed, because the bits are the same. But
+it counts as a change for `else undo`: when a tap changed a field and the server now says the same, a tap that fails later must not
+take back what the server said.
+
+**`x.changed`** gets `.Changed(old, new)` for a record of which a field was different, `.Added` and `.Removed`. `new` is the record in the
+list. `old` is a copy, made only when somebody listens. A new order alone is no change. The first answer isn't one either. When the
+last `on` still runs, the changes wait and come together.
+
+### Fields that the answer leaves out
+
+The compiler looks at each `Course { .. }` that the fetch can reach. **A field with a default that none of them gives belongs to the app.**
+Merging doesn't touch it. When one gives it, all do: one that leaves it out means its default.
+
+- This costs nothing while it runs, needs no room in a record, and saved values stay as they are.
+- When a plugin makes the whole record, it gives every field.
+- The other way was a Bool for each such field that says whether it was given. It is exact also when only some answers have
+  the field, but a script couldn't see why, and each record would be larger.
+
+### What it costs
+
+Measured numbers follow with the code. The plan: one pass over the list for the same keys in the same order, about ten
+instructions for a record and four for each field. A map by key only for the rest.
+
+## Left out for now
+
+- `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
+- A source inside of a view.
+- `on x.changed` in another scope than the source, and for one with inputs.
+- `answer(..)` for one with inputs, and a source as a value, such as `let s = seats(bus)`.
+- A first value that uses a source with inputs.
+- **After a bug in a fetch** `error` stays `nil`, because only the script can make an error. The engine tries again like after a failure.
+- Fetching what the user asked for first. Everything starts at once now, and the order belongs to what sends requests.
+- `keep for` in a scope that is closed: the value goes from the phone when that scope opens again.
