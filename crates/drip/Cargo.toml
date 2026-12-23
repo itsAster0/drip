@@ -9,4 +9,6 @@ publish.workspace = true
 unsafe_code = "forbid"
 
 [dependencies]
+drip-code = { path = "../drip-code" }
 drip-compiler = { path = "../drip-compiler" }
+drip-vm = { path = "../drip-vm" }

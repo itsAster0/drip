@@ -83,8 +83,8 @@ impl<'t> Lower<'t> {
                     });
                 }
                 let raw = self.item(ty);
-                let one = self.new(What::Do(Op::GetL), raw, vec![list, *at]);
-                self.from_item(one, ty)
+                let one = self.fresh(What::Do(Op::GetL), raw, vec![list, *at]);
+                self.all_slots(one, ty)
             }
         }
     }
@@ -94,14 +94,14 @@ impl<'t> Lower<'t> {
         match spot {
             Spot::Var(slots) => change(self, slots[0]),
             Spot::Field { record, fields } => {
-                let one = self.new(What::Get(fields[0]), raw, vec![*record]);
+                let one = self.fresh(What::Get(fields[0]), raw, vec![*record]);
                 change(self, one);
                 self.step(What::Set(fields[0]), None, vec![*record, one]);
             }
             Spot::Item { of, at, .. } => {
                 let outer = self.raw(Raw::List(raw));
                 self.change_at(of, outer, &mut |lower, list| {
-                    let one = lower.new(What::Do(Op::GetL), raw, vec![list, *at]);
+                    let one = lower.fresh(What::Do(Op::GetL), raw, vec![list, *at]);
                     change(lower, one);
                     lower.step(What::Change(Op::SetL), Some(list), vec![list, *at, one]);
                 });
@@ -129,7 +129,7 @@ impl<'t> Lower<'t> {
                 }
             }
             Spot::Item { of, at, map } => {
-                let item = self.to_item(slots);
+                let item = self.one_slot(slots);
                 let op = if *map { Op::SetM } else { Op::SetL };
                 let raw = self.holder(*at, *map, ty);
                 self.change_at(of, raw, &mut |lower, list| {
@@ -202,7 +202,7 @@ impl<'t> Lower<'t> {
         let name = &*self.app.decls[id].name;
         match (name, &ty) {
             ("push", _) => {
-                let item = self.to_item(given.concat());
+                let item = self.one_slot(given.concat());
                 self.change_at(&spot, raw, &mut |lower, list| {
                     lower.step(What::Change(Op::Push), Some(list), vec![list, item]);
                 });
@@ -233,11 +233,11 @@ impl<'t> Lower<'t> {
     fn whole(&mut self, spot: &Spot, raw: u16) -> Slot {
         match spot {
             Spot::Var(slots) => slots[0],
-            Spot::Field { record, fields } => self.new(What::Get(fields[0]), raw, vec![*record]),
+            Spot::Field { record, fields } => self.fresh(What::Get(fields[0]), raw, vec![*record]),
             Spot::Item { of, at, .. } => {
                 let outer = self.raw(Raw::List(raw));
                 let list = self.whole(of, outer);
-                self.new(What::Do(Op::GetL), raw, vec![list, *at])
+                self.fresh(What::Do(Op::GetL), raw, vec![list, *at])
             }
         }
     }

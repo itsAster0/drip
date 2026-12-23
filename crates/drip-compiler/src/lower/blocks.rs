@@ -119,7 +119,7 @@ impl<'t> Lower<'t> {
             };
             let mine = if copy {
                 let ty = self.f.func.slots[slot];
-                self.new(What::Copy, ty, vec![slot])
+                self.fresh(What::Copy, ty, vec![slot])
             } else {
                 slot
             };
@@ -454,7 +454,7 @@ impl<'t> Lower<'t> {
     /// Counts from one number up to another one. `start` begins each round and gives the rest of it.
     fn count(&mut self, from: Slot, to: Slot, start: impl FnOnce(&mut Self, Slot) -> &'t Block) {
         let int = self.raw(Raw::Int);
-        let at = self.new(What::Copy, int, vec![from]);
+        let at = self.fresh(What::Copy, int, vec![from]);
         self.f.taken.insert(at);
         let (again, next, done) = (self.block(), self.block(), self.block());
         let test = self.act(Op::LtI, Raw::Bool, &[at, to]);
@@ -481,7 +481,7 @@ impl<'t> Lower<'t> {
     fn count_down(&mut self, from: Slot, to: Slot, name: Option<LocalId>, body: &'t Block) {
         let int = self.raw(Raw::Int);
         let to = self.fixed(vec![to])[0];
-        let at = self.new(What::Copy, int, vec![from]);
+        let at = self.fresh(What::Copy, int, vec![from]);
         self.f.taken.insert(at);
         let (head, start, done) = (self.block(), self.block(), self.block());
         self.jump(head);
@@ -514,8 +514,8 @@ impl<'t> Lower<'t> {
         self.count(start, len, |lower, at| {
             if let Some(local) = item {
                 let ty = lower.item(of);
-                let one = lower.new(What::Do(Op::GetL), ty, vec![all, at]);
-                let value = lower.from_item(one, of);
+                let one = lower.fresh(What::Do(Op::GetL), ty, vec![all, at]);
+                let value = lower.all_slots(one, of);
                 lower.bind(local, value);
             }
             lower.numbers(place, at);
@@ -535,7 +535,7 @@ impl<'t> Lower<'t> {
         let len = self.act(Op::LenM, Raw::Int, &[all]);
         self.count(start, len, |lower, at| {
             let ty = lower.slots(key)[0];
-            let one = lower.new(What::Do(Op::KeyM), ty, vec![all, at]);
+            let one = lower.fresh(What::Do(Op::KeyM), ty, vec![all, at]);
             if let Some(local) = value {
                 let found = lower.find(Op::TryM, all, one, of, |lower| {
                     lower.stop("A key of a map had no value");
@@ -543,7 +543,7 @@ impl<'t> Lower<'t> {
                 lower.bind(local, found);
             }
             if let Some(local) = name {
-                let slots = lower.from_key(one, key);
+                let slots = lower.key_slots(one, key);
                 lower.bind(local, slots);
             }
             body
@@ -573,7 +573,7 @@ impl<'t> Lower<'t> {
         self.begin(not);
         missing(self);
         self.begin(there);
-        self.from_item(value, ty)
+        self.all_slots(value, ty)
     }
 
     // Failing.
@@ -743,7 +743,7 @@ impl<'t> Lower<'t> {
 
     fn zeros_of_test(&mut self) -> Slot {
         let ty = self.f.func.result.expect("a test always gives a report");
-        self.new(What::Do(Op::Nil), ty, vec![])
+        self.fresh(What::Do(Op::Nil), ty, vec![])
     }
 
     fn report(&mut self) -> Option<&mut Report> {
@@ -777,9 +777,9 @@ impl<'t> Lower<'t> {
         let mut from = vec![self.int(number)];
         from.extend(values);
         let ty = self.raw(Raw::Record(record));
-        let one = self.new(What::New(fields), ty, from);
+        let one = self.fresh(What::New(fields), ty, from);
         let ty = self.f.func.result.expect("a test always gives a report");
-        let some = self.new(What::Do(Op::Some), ty, vec![one]);
+        let some = self.fresh(What::Do(Op::Some), ty, vec![one]);
         self.end(End::Give(Some(some)));
     }
 

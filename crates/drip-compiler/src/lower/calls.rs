@@ -179,8 +179,8 @@ impl<'t> Lower<'t> {
             ("key_at", Some(Type::Map(key, _))) => {
                 let raw = self.slots(key).first().copied();
                 let raw = raw.unwrap_or_else(|| self.raw(Raw::Int));
-                let one = self.new(What::Do(Op::KeyM), raw, slots);
-                self.from_key(one, key)
+                let one = self.fresh(What::Do(Op::KeyM), raw, slots);
+                self.key_slots(one, key)
             }
             ("key_of", Some(Type::Named(id, of))) => {
                 let row = self.types.row(*id, of);
@@ -246,7 +246,7 @@ impl<'t> Lower<'t> {
         let mut slots = vec![self.int(number as i64)];
         slots.extend(takes);
         let raw = self.raw(Raw::Record(record));
-        self.new(What::New(fields), raw, slots)
+        self.fresh(What::New(fields), raw, slots)
     }
 
     pub(super) fn small(

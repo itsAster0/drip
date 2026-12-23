@@ -48,7 +48,7 @@ impl<'t> Lower<'t> {
             .map(|slot| {
                 if self.f.changing.contains(&slot) {
                     let ty = self.f.func.slots[slot];
-                    self.new(What::Copy, ty, vec![slot])
+                    self.fresh(What::Copy, ty, vec![slot])
                 } else {
                     slot
                 }
@@ -131,7 +131,7 @@ impl<'t> Lower<'t> {
     pub(super) fn some(&mut self, slots: Vec<Slot>, ty: &Type) -> Vec<Slot> {
         let types = self.slots(ty);
         if matches!(self.types.raw[usize::from(types[0])], Raw::Opt(_)) {
-            return vec![self.new(What::Do(Op::Some), types[0], slots)];
+            return vec![self.fresh(What::Do(Op::Some), types[0], slots)];
         }
         let mut all = vec![self.bool(true)];
         all.extend(slots);
@@ -168,7 +168,7 @@ impl<'t> Lower<'t> {
                 Some(slots) => slots.clone(),
                 None => {
                     // Something that can't run yet should have set it, and that has its own error.
-                    if self.errors.get(&self.f.id).is_none() {
+                    if !self.errors.contains_key(&self.f.id) {
                         self.own_mistake(value.span, "a name without a value");
                     }
                     self.zeros(&ty)
@@ -213,27 +213,27 @@ impl<'t> Lower<'t> {
             }
             ExprKind::List(values) => {
                 let types = self.slots(&ty);
-                let list = self.new(What::Do(Op::NewL), types[0], vec![]);
+                let list = self.fresh(What::Do(Op::NewL), types[0], vec![]);
                 let Type::List(of) = &ty else {
                     return vec![list];
                 };
                 for value in values {
                     let slots = self.expr_as(value, of);
-                    let item = self.to_item(slots);
+                    let item = self.one_slot(slots);
                     self.step(What::Change(Op::Push), Some(list), vec![list, item]);
                 }
                 vec![list]
             }
             ExprKind::Map(entries) => {
                 let types = self.slots(&ty);
-                let map = self.new(What::Do(Op::NewM), types[0], vec![]);
+                let map = self.fresh(What::Do(Op::NewM), types[0], vec![]);
                 let Type::Map(key, of) = &ty else {
                     return vec![map];
                 };
                 for (name, value) in entries {
                     let both = self.operands(&[(name, key), (value, of)]);
                     let [name, value] = <[_; 2]>::try_from(both).expect("two went in");
-                    let item = self.to_item(value);
+                    let item = self.one_slot(value);
                     let name = self.key(&name);
                     self.step(What::Change(Op::SetM), Some(map), vec![map, name, item]);
                 }
@@ -467,8 +467,8 @@ impl<'t> Lower<'t> {
             Type::List(item) => {
                 let both = self.operands(&[(of, &ty), (at, &Type::Int)]);
                 let raw = self.item(item);
-                let one = self.new(What::Do(Op::GetL), raw, vec![both[0][0], both[1][0]]);
-                self.from_item(one, item)
+                let one = self.fresh(What::Do(Op::GetL), raw, vec![both[0][0], both[1][0]]);
+                self.all_slots(one, item)
             }
             Type::Map(key, item) => {
                 let both = self.operands(&[(of, &ty), (at, key)]);
@@ -546,7 +546,7 @@ impl<'t> Lower<'t> {
         }
         let raw = self.raw(Raw::Record(row.record));
         let fields = (0..slots.len() as u16).collect();
-        vec![self.new(What::New(fields), raw, slots)]
+        vec![self.fresh(What::New(fields), raw, slots)]
     }
 
     /// The default of an input or a field, which knows only the names outside of functions.
@@ -776,7 +776,7 @@ impl<'t> Lower<'t> {
         };
         let ty = self.raw(Raw::Record(record));
         let all = (0..slots.len() as u16).collect();
-        vec![self.new(What::New(all), ty, slots)]
+        vec![self.fresh(What::New(all), ty, slots)]
     }
 
     /// Which case it is.
@@ -833,7 +833,7 @@ impl<'t> Lower<'t> {
     pub(super) fn with_message(&mut self, slots: Vec<Slot>, kind: Id, message: Slot) -> Vec<Slot> {
         let cases = self.types.cases(kind, &[].into());
         let mut slots = self.opened(&slots, &cases);
-        slots[1] = self.new(What::Do(Op::Some), cases.slots[1], vec![message]);
+        slots[1] = self.fresh(What::Do(Op::Some), cases.slots[1], vec![message]);
         self.closed(slots, &cases)
     }
 
@@ -845,7 +845,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    pub(super) fn from_key(&mut self, slot: Slot, key: &Type) -> Vec<Slot> {
+    pub(super) fn key_slots(&mut self, slot: Slot, key: &Type) -> Vec<Slot> {
         let mut slots = self.zeros(key);
         if let Some(first) = slots.first_mut() {
             *first = slot;

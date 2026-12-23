@@ -166,9 +166,8 @@ fn used_types(module: &mut Module, types: &Types) {
             Raw::List(of) | Raw::Opt(of) => left.push(of),
             Raw::Map(key, of) => left.extend([key, of]),
             Raw::Record(record) => {
-                if !std::mem::replace(&mut records[usize::from(record)], true) {
-                    left.extend(&types.records[usize::from(record)]);
-                }
+                records[usize::from(record)] = true;
+                left.extend(&types.records[usize::from(record)]);
             }
             _ => {}
         }

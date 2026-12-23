@@ -502,7 +502,7 @@ impl<'t> Lower<'t> {
     }
 
     /// A step that gives one new value.
-    fn new(&mut self, what: What, ty: u16, from: Vec<Slot>) -> Slot {
+    fn fresh(&mut self, what: What, ty: u16, from: Vec<Slot>) -> Slot {
         let out = self.slot(ty);
         self.step(what, Some(out), from);
         out
@@ -510,27 +510,27 @@ impl<'t> Lower<'t> {
 
     fn act(&mut self, op: Op, ty: Raw, from: &[Slot]) -> Slot {
         let ty = self.raw(ty);
-        self.new(What::Do(op), ty, from.to_vec())
+        self.fresh(What::Do(op), ty, from.to_vec())
     }
 
     fn int(&mut self, value: i64) -> Slot {
         let ty = self.raw(Raw::Int);
-        self.new(What::Int(value), ty, vec![])
+        self.fresh(What::Int(value), ty, vec![])
     }
 
     fn num(&mut self, value: f64) -> Slot {
         let ty = self.raw(Raw::Num);
-        self.new(What::Num(value), ty, vec![])
+        self.fresh(What::Num(value), ty, vec![])
     }
 
     fn bool(&mut self, value: bool) -> Slot {
         let ty = self.raw(Raw::Bool);
-        self.new(What::Bool(value), ty, vec![])
+        self.fresh(What::Bool(value), ty, vec![])
     }
 
     fn text_of(&mut self, text: &str) -> Slot {
         let ty = self.raw(Raw::Text);
-        self.new(What::Text(text.into()), ty, vec![])
+        self.fresh(What::Text(text.into()), ty, vec![])
     }
 
     /// The zero of a type of the module. There is one slot for each in a function.
@@ -617,7 +617,7 @@ impl<'t> Lower<'t> {
         let types: Vec<u16> = slots.iter().map(|&slot| self.f.func.slots[slot]).collect();
         let record = self.types.tuple(&types);
         let ty = self.raw(Raw::Record(record));
-        self.new(What::New((0..types.len() as u16).collect()), ty, slots)
+        self.fresh(What::New((0..types.len() as u16).collect()), ty, slots)
     }
 
     /// Some fields of a record.
@@ -625,12 +625,12 @@ impl<'t> Lower<'t> {
         fields
             .iter()
             .zip(types)
-            .map(|(&at, &ty)| self.new(What::Get(at), ty, vec![record]))
+            .map(|(&at, &ty)| self.fresh(What::Get(at), ty, vec![record]))
             .collect()
     }
 
     /// A value as the one slot that it takes in a list or a map.
-    fn to_item(&mut self, slots: Vec<Slot>) -> Slot {
+    fn one_slot(&mut self, slots: Vec<Slot>) -> Slot {
         match *slots {
             [] => self.int(0),
             [one] => one,
@@ -638,7 +638,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    fn from_item(&mut self, item: Slot, ty: &Type) -> Vec<Slot> {
+    fn all_slots(&mut self, item: Slot, ty: &Type) -> Vec<Slot> {
         let types = self.slots(ty);
         match *types {
             [] => vec![],
@@ -657,8 +657,8 @@ impl<'t> Lower<'t> {
             return vec![];
         }
         let ty = self.item(result);
-        let given = self.new(What::Call(id), ty, inputs);
-        self.from_item(given, result)
+        let given = self.fresh(What::Call(id), ty, inputs);
+        self.all_slots(given, result)
     }
 
     /// Ends the function with a value of the type that it gives.
@@ -666,12 +666,12 @@ impl<'t> Lower<'t> {
         if slots.is_empty() {
             return self.end(End::Give(None));
         }
-        let mut one = self.to_item(slots);
+        let mut one = self.one_slot(slots);
         let raw = self.types.raw[usize::from(self.f.func.slots[one])];
         // A list in an input can't be given back as it is.
         if one < self.f.func.inputs && matches!(raw, Raw::List(_) | Raw::Map(..)) {
             let ty = self.item(ty);
-            one = self.new(What::Copy, ty, vec![one]);
+            one = self.fresh(What::Copy, ty, vec![one]);
         }
         self.end(End::Give(Some(one)));
     }

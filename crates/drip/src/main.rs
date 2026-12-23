@@ -4,6 +4,7 @@ mod app;
 mod explain;
 mod guide;
 mod json;
+mod run;
 
 use app::{App, load};
 use drip_compiler::{Error, format};
@@ -14,6 +15,8 @@ const USAGE: &str = "\
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
 drip check <files> [--json]                Finds mistakes in files and in those they use
 drip fix <files>                           Makes the changes that have only one right answer
+drip run <file>                            Calls the `main` of a file and prints what it gives
+drip test <files>                          Runs the tests of files
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip explain <code>                        Explains a mistake, such as E013, with an example
 drip guide [topic]                         Explains the language";
@@ -43,6 +46,8 @@ fn main() -> ExitCode {
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag)),
         ("fix", [_, ..]) => Some(fix(&rest)),
+        ("run", [file]) => Some(run::run(file)),
+        ("test", [_, ..]) => Some(run::test(&rest)),
         _ => None,
     };
     match good {
