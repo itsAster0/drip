@@ -103,8 +103,8 @@ Merging doesn't touch it. When one gives it, all do: one that leaves it out mean
 
 ### What it costs
 
-1,000 records with six fields, on a cloud machine (EPYC 9355P). The middle of 60 times, in three
-runs. No phone is measured yet.
+1,000 records with six fields, on a cloud machine (EPYC 9355P). The middle of 60 times, three
+runs. No phone yet.
 
 | The answer | Alone | With an `on x.changed` |
 |---|---|---|
@@ -112,14 +112,14 @@ runs. No phone is measured yet.
 | Has another name in all | 0.21 to 0.30 ms | 0.34 to 0.52 ms |
 | Is in the opposite order | 0.36 to 0.51 ms | 0.59 to 0.65 ms |
 
-The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each, so it stays this simple.
+The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each, so it stays simple.
 [merging.rs](../crates/drip-compiler/tests/merging.rs) measures it again. [old.rs](../crates/drip-compiler/tests/old.rs) tests
 [Getting old](spec.md#getting-old) with a clock that it moves.
 
 ## Left out for now
 
 - **A `saved source` isn't on the phone yet.** The compiler writes no shapes, as for [any `saved`](events.md#who-builds-what). The engine
-  keeps and removes it, tested with shapes made by hand.
+  keeps and removes it, tested with handmade shapes.
 - **Removing answers when the phone needs the space**, those not used for longest first. Now an event that goes over the
   [limit](saved.md#limits) is refused.
 - `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
@@ -128,5 +128,5 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 - `answer(..)` for one with inputs, and a source as a value, such as `let s = seats(bus)`.
 - A first value that uses a source with inputs.
 - **After a bug in a fetch** `error` stays `nil`, because only the script can make an error. The engine tries again like after a failure.
-- Fetching what the user asked for first. Everything starts at once now.
+- Fetching what the user asked for first.
 - `keep for` in a closed scope: the value goes when that scope opens again.
