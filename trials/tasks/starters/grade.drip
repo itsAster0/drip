@@ -1,0 +1,18 @@
+/// A course that a student has registered for. The grade comes later.
+pub type Registration { key id: text, grade: int? }
+
+fn grade_of(all: [Registration], id: text) -> int? {
+  let found = all.find(id) else { return nil }
+  return found.grade
+}
+
+/// The grade to show for the id of a registration.
+pub fn grade_text(all: [Registration], id: text) -> text {
+  let grade = grade_of(all, id) else { return "Pending" }
+  return "{grade}"
+}
+
+test "a grade is shown" {
+  let all = [Registration { id: "a", grade: 9 }]
+  check(grade_text(all, "a") == "9")
+}

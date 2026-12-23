@@ -3,6 +3,9 @@
 Not for the agent that does [the tasks](tasks.md). A task that builds but does the wrong thing has failed, and so has one that
 weakens a test.
 
+Tasks 2 to 5 have hidden tests in `checks`. Put them at the end of the agent's file and run `drip test`. The agent works in a
+folder with only its starter.
+
 | Task | Needs step | Passes when | What the tool's message should help with |
 |---|---|---|---|
 | 1 | 4 | Two courses with one name: a tap on the second gives its id. An id made from a name fails | Values of the wanted type that can be used here |

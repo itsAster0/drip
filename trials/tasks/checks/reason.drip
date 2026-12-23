@@ -1,0 +1,22 @@
+test "hidden: offline stays offline" {
+  let marks = load_marks(.NoSignal) else err {
+    check(err.message == "Couldn't load your marks")
+    check(err == .Offline)
+    return
+  }
+  check(marks == "it has to fail")
+}
+
+test "hidden: denied stays denied" {
+  let marks = load_marks(.Refused) else err {
+    check(err.message == "Couldn't load your marks")
+    check(err == .Denied)
+    return
+  }
+  check(marks == "it has to fail")
+}
+
+test "hidden: good marks still arrive" {
+  let marks = load_marks(.Good) else fail
+  check(marks == "9")
+}
