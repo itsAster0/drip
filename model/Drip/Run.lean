@@ -133,12 +133,17 @@ namespace State
 @[inline] def key (s : State) (r : UInt8) : Run Key :=
   match s.regs[r.toNat]?.bind Value.key? with | some k => .ok k | none => wrong
 
-/-- `b` and `c` as numbers that compare the same. Both are Int or both are Bool. -/
+/-- `b` and `c` as numbers that are equal when they are. Both are Int or both are Bool. -/
 @[inline] def pair (s : State) (b c : UInt8) : Run (Int64 × Int64) :=
   match s.regs[b.toNat]?, s.regs[c.toNat]? with
   | some (.int x), some (.int y) => .ok (x, y)
   | some (.bool x), some (.bool y) => .ok (x.toInt64, y.toInt64)
   | _, _ => wrong
+
+/-- The values of `count` registers from `b` on. With no register, `b` can be anything. -/
+@[inline] def span (s : State) (b : UInt8) (count : Nat) : Run (Array Value) :=
+  let values := s.regs.extract b.toNat (b.toNat + count)
+  if values.size = count then .ok values else wrong
 
 /-- Goes to the next instruction. -/
 @[inline] def next (s : State) : Run State := .ok { s with pc := s.pc + 1 }
@@ -212,8 +217,8 @@ def maxDepth : Nat := 200
       s.put i.a (.num (product + (← s.num i.c)))
 
     | .EqI => do let (x, y) ← s.pair i.b i.c; s.put i.a (.bool (x == y))
-    | .LtI => do let (x, y) ← s.pair i.b i.c; s.put i.a (.bool (x < y))
-    | .LeI => do let (x, y) ← s.pair i.b i.c; s.put i.a (.bool (x ≤ y))
+    | .LtI => do s.put i.a (.bool ((← s.int i.b) < (← s.int i.c)))
+    | .LeI => do s.put i.a (.bool ((← s.int i.b) ≤ (← s.int i.c)))
     | .EqN => do s.put i.a (.bool ((← s.num i.b) == (← s.num i.c)))
     | .LtN => do s.put i.a (.bool ((← s.num i.b) < (← s.num i.c)))
     | .LeN => do s.put i.a (.bool ((← s.num i.b) ≤ (← s.num i.c)))
@@ -247,24 +252,20 @@ def maxDepth : Nat := 200
       if maxDepth ≤ s.depth then bug .Depth
       else
         let g ← need m.funcs[i.at]?
-        if s.regs.size < i.b.toNat + g.inputs.toNat then wrong
-        else
-          let regs := g.regs.mapIdx fun j t =>
-            if j < g.inputs.toNat then s.regs.getD (i.b.toNat + j) .nil else m.zero t
-          .ok { s with
-            func := g, pc := 0, regs, depth := s.depth + 1
-            stack := { func := s.func, pc := s.pc, a := i.a, regs := s.regs } :: s.stack }
+        let inputs ← s.span i.b g.inputs.toNat
+        .ok { s with
+          func := g, pc := 0, depth := s.depth + 1
+          regs := g.regs.mapIdx fun j t => if j < inputs.size then inputs.getD j .nil else m.zero t
+          stack := { func := s.func, pc := s.pc, a := i.a, regs := s.regs } :: s.stack }
     | .Ret => do s.leave (some (← s.get i.a))
     | .RetNone => s.leave none
     | .Stop => bug (.Stop i.k)
 
     | .New => do
       let (r, types) ← need (m.recordOf s.func i.a)
-      if s.regs.size < i.b.toNat + types.size then wrong
-      else
-        let fields := s.regs.extract i.b.toNat (i.b.toNat + types.size)
-        let s := { s with rows := s.rows.push { record := r, fields } }
-        s.put i.a (.record s.rows.size)
+      let fields ← s.span i.b types.size
+      let s := { s with rows := s.rows.push { record := r, fields } }
+      s.put i.a (.record s.rows.size)
     | .GetF => do
       (match ← s.record i.b with
       | 0 => do

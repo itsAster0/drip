@@ -1,6 +1,9 @@
 import Drip.Code
 
-/-! The check. It reads each function once, from start to end. -/
+/-! The check. It reads each function once, from start to end.
+
+Two types are the same when their entries in `types` are equal, so a list of 3 isn't a list of 5, whatever 3 and 5 are.
+What an instruction doesn't use can be anything, except `a` of a `Call` without a result, which is 0. -/
 
 namespace Drip
 
@@ -58,7 +61,8 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .ToNum => a == some .num && b == some .int
   | .Floor => a == some .int && b == some .num
   | .ScaleN => a == some .num && b == some .int && c == some .num
-  | .EqI | .LtI | .LeI => a == some .bool && (b == some .int || b == some .bool) && b == c
+  | .EqI => a == some .bool && (b == some .int || b == some .bool) && b == c
+  | .LtI | .LeI => a == some .bool && b == some .int && c == some .int
   | .EqN | .LtN | .LeN => a == some .bool && b == some .num && c == some .num
   | .EqT => a == some .bool && b == some .text && c == some .text
   | .EqR => a == some .bool && (b matches some (.record _)) && b == c
@@ -135,9 +139,8 @@ def Module.checkFunc (m : Module) (f : Func) : Bool :=
   0 < f.code.size && Nat.all f.code.size fun pc _ => m.checkIns f pc f.code[pc]
 
 def Module.check (m : Module) : Bool :=
-  m.records.size ≤ 256 &&
   Nat.all m.types.size (fun place _ => m.checkType place m.types[place]) &&
-  m.records.all (fun fields => fields.all fun t => (m.ty t).isSome) &&
+  m.records.all (fun fields => fields.size ≤ 256 && fields.all fun t => (m.ty t).isSome) &&
   m.funcs.all m.checkFunc
 
 end Drip

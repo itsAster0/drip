@@ -52,7 +52,8 @@ def types : Array Ty := #[
   .list 4,      -- 10
   .map 0 4,     -- 11
   .map 2 1,     -- 12
-  .list 6]      -- 13
+  .list 6,      -- 13
+  .opt 4]       -- 14
 
 def base : Module := {
   types
@@ -157,7 +158,7 @@ def tests : Array (String × ByteArray) := #[
   ("true", one (some 2) #[2, 1, 1] #[i .Num 1 (k := 5), i .EqN 0 1 2, ret 0]),
   ("false", one (some 2) #[2, 1] #[i .DivN 1 1 1, i .EqN 0 1 1, ret 0]),
   ("false", one (some 2) #[2, 1] #[i .DivN 1 1 1, i .LeN 0 1 1, ret 0]),
-  ("true", one (some 2) #[2, 2] #[i .Bool 1 (k := 1), i .LtI 0 0 1, ret 0]),
+  ("false", one (some 2) #[2, 2] #[i .Bool 1 (k := 1), i .EqI 0 0 1, ret 0]),
   ("true", one (some 2) #[2, 0, 0] #[i .Int 1 (k := -1), i .LtI 0 1 2, ret 0]),
   ("true", one (some 2) #[2, 3, 3, 3] #[
     i .Text 1 (k := 1), i .Text 2 (k := 1), i .Join 1 1 3, i .EqT 0 1 2, ret 0]),
@@ -186,6 +187,8 @@ def tests : Array (String × ByteArray) := #[
   ("[[] [0]]", two
     { result := some 10, regs := #[4, 4, 10], code := #[i .Call 1 0 (k := 1), i .Push 2 0, i .Push 2 1, ret 2] }
     { inputs := 1, result := some 4, regs := #[4, 4, 0], code := #[i .Move 1 0, i .Push 1 2, ret 1] }),
+  -- Without inputs, `b` can be anything
+  ("none", two { code := #[i .Call 0 255 (k := 1), i .RetNone] } { code := #[i .RetNone] }),
   -- nil
   ("nil", one (some 8) #[8] #[ret 0]),
   ("\"\"", one (some 8) #[8, 3] #[i .Some 0 1, ret 0]),
@@ -262,8 +265,9 @@ def tests : Array (String × ByteArray) := #[
   ("refused", shaped #[.record 0]),
   ("none", shaped #[.record 0] #[#[0]]),
   ("refused", shaped #[.int] #[#[1]]),
-  ("none", shaped #[] (.replicate 256 #[])),
-  ("refused", shaped #[] (.replicate 257 #[])),
+  ("none", shaped #[] (.replicate 257 #[])),
+  ("none", shaped #[.int] #[.replicate 256 0]),
+  ("refused", shaped #[.int] #[.replicate 257 0]),
   -- Functions
   ("refused", base.bytes),
   ("refused", { base with funcs := #[{ inputs := 1, regs := #[0], code := #[i .RetNone] }] }.bytes),
@@ -271,8 +275,8 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one none #[] #[]),
   ("refused", one none #[0] #[i .Int 0]),
   ("refused", one none #[0, 0] #[i .RetNone, i .Loop 0 1]),
-  ("refused", one none #[14] #[i .RetNone]),
-  ("refused", one (some 14) #[] #[i .Stop]),
+  ("refused", one none #[99] #[i .RetNone]),
+  ("refused", one (some 99) #[] #[i .Stop]),
   ("none", one none (.replicate 256 0) #[i .Int 255, i .RetNone]),
   ("refused", one none (.replicate 257 0) #[i .RetNone]),
   ("refused", one (some 0) #[0] #[i .RetNone]),
@@ -286,6 +290,12 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one none #[0] #[i .IntK 0 (k := -1), i .RetNone]),
   ("refused", one none #[0] #[i .RemIK 0 0 (k := 0), i .RetNone]),
   ("refused", one none #[0, 1] #[i .Move 0 1, i .RetNone]),
+  ("refused", one none #[2, 2, 2] #[i .LtI 0 1 2, i .RetNone]),
+  -- Two entries that are equal are one type, but a list of the first isn't a list of the second
+  ("0", { types := #[.int, .int], funcs := #[
+    { result := some 0, regs := #[0, 1], code := #[i .Move 0 1, ret 0] }] : Module }.bytes),
+  ("refused", { types := #[.int, .int, .list 0, .list 1], funcs := #[
+    { regs := #[2, 3], code := #[i .Move 0 1, i .RetNone] }] : Module }.bytes),
   ("refused", one none #[2, 0, 2] #[i .EqI 0 1 2, i .RetNone]),
   ("refused", one none #[2, 6, 7] #[i .EqR 0 1 2, i .RetNone]),
   ("refused", one none #[] #[i .Jump (k := 0), i .RetNone]),
@@ -298,7 +308,8 @@ def tests : Array (String × ByteArray) := #[
     { inputs := 2, regs := #[0, 0], code := #[i .RetNone] }),
   ("refused", one none #[6, 0, 0] #[i .New 0 1, i .RetNone]),
   ("refused", one none #[6, 0] #[i .GetF 1 0 (k := 2), i .RetNone]),
-  -- A list in an input can't be given back or changed
+  -- A list in an input can't be given back or changed, but one in an Opt can be given back
+  ("none", two { code := #[i .RetNone] } { inputs := 1, result := some 14, regs := #[14], code := #[ret 0] }),
   ("refused", two { code := #[i .RetNone] } { inputs := 1, result := some 4, regs := #[4], code := #[ret 0] }),
   ("refused", two { code := #[i .RetNone] } { inputs := 1, regs := #[4, 0], code := #[i .Push 0 1, i .RetNone] }),
   ("refused", two { code := #[i .RetNone] } { inputs := 1, regs := #[5, 3], code := #[i .RemoveM 0 1, i .RetNone] })]
