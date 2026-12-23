@@ -36,6 +36,10 @@ impl<'t> Lower<'t> {
                 let Type::Named(id, types) = &ty else {
                     return None;
                 };
+                if self.names["Source"].contains(id) {
+                    let (state, scope) = self.source_spot(of)?;
+                    return Some(Spot::State(state, scope));
+                }
                 let slots = self.expr(of);
                 let record = *keep(self, slots).first()?;
                 let row = self.types.row(*id, types);

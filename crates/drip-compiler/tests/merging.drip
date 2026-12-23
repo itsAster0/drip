@@ -1,0 +1,32 @@
+// A list of 1,000 records that `tests/merging.rs` measures.
+use net
+
+type Course { key id: int, name: text, room: text, attended: int, held: int, percent: num }
+
+source courses: [Course] = fetch_courses()
+
+state next: [Course] = []
+state heard = 0
+
+// The records are ready when the answer comes, so the time is only that of merging.
+fn fetch_courses() -> [Course]! {
+  Net.get("courses")
+  return next
+}
+
+fn fill(name: text, every: int, back: bool, first: int) {
+  var all: [Course] = []
+  for i in 0..1000 {
+    let id = first + if back { 999 - i } else { i }
+    let own = if i % every == 0 { name } else { "Course" }
+    all.push(Course { id, name: "{own} {id}", room: "Room {id % 40}", attended: 9, held: 10, percent: 90.0 })
+  }
+  next = all
+}
+fn fill_same() { fill("Course", 1, false, 0) }
+fn fill_few() { fill("Other", 100, false, 0) }
+fn fill_all() { fill("Other", 1, false, 0) }
+fn fill_back() { fill("Course", 1, true, 0) }
+fn fill_new() { fill("Course", 1, false, 5000) }
+fn refresh() { courses.refresh() }
+fn see_len() -> text { "{courses.value.len} {heard}" }

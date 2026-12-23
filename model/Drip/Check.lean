@@ -231,7 +231,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .Ask | .Single | .Together | .Open => 0 ≤ i.k && a.isSome && (match m.row i with
     | some row => m.checkRow f i.a.toNat row.results && m.checkRow f (i.a.toNat + row.beforeInputs) row.inputs
     | none => false) && (match i.op with
-    | .Open => i.at < 65536 && f.sets
+    | .Open => i.at < 65536 && (f.sets || (m.kind? i.at).any (·.many))
     | .Single => f.pauses && (m.startFunc i.at).all f.mayAll
     | .Together => f.pauses && (m.groupFuncs i.at).all (·.all f.mayAll)
     | _ => f.pauses || (m.effects[i.at]?).any (·.tells))
@@ -376,6 +376,20 @@ def Module.checkState (m : Module) (state : ScopeState) : Bool :=
     !f.pauses && !f.sets && f.results.size != 0 &&
     (if state.scope = 0 then f.inputs == 0 else f.inputs == 1 && m.reg f 0 == some (.scope state.scope))
 
+/-- The engine sets the states of a source itself, so they have to hold what it puts there. -/
+def Module.checkSource (m : Module) (s : Source) : Bool :=
+  (m.states[s.value.toNat]?).any fun value =>
+    let holds (k : Nat) (types : Array Ty) : Bool := (m.states[k]?).any fun state =>
+      state.scope == value.scope && (m.funcs[state.first.toNat]?).any fun f => f.results.map m.ty == types.map some
+    let time (k : UInt32) : Bool := k == 0 || holds (k.toNat - 1) #[.int]
+    let start (k : UInt32) (ok : Func → Bool) : Bool := (m.starts[k.toNat]?).any fun s =>
+      !s.after && (m.funcs[s.func.toNat]?).any fun f => ok f &&
+        (if value.scope == 0 then f.inputs == 0
+         else f.inside && f.inputs == 1 && m.reg f 0 == some (.scope value.scope))
+    holds s.updated.toNat #[.bool, .int] && holds s.old.toNat #[.bool] && holds s.loading.toNat #[.bool] &&
+    time s.fresh && time s.keep && start s.fetch (fun f => (f.results[0]?.bind m.ty) == some .bool) &&
+    s.changed.all fun k => start k (·.results.size == 0)
+
 def Module.checkTables (m : Module) : Bool :=
   Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
     m.scopes[place].key.all fun t => (m.ty t).any Ty.isKey) &&
@@ -386,7 +400,7 @@ def Module.checkTables (m : Module) : Bool :=
     e.results.size ≤ 8 && (!e.tells || e.results.size == 0)) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
     !(s.after && s.every) && (!(s.after || s.every) || f.inputs.toNat == f.inside.toNat && f.results.size == 0)) &&
-  apart (m.starts.map (·.name)) &&
+  (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch))) &&
   m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
     (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool)
 

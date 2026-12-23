@@ -1,5 +1,5 @@
 //! The orders of docs/live.md on the real interpreter: 2,160 of a fetch and 2,880 of an event with two parts, with the same trace
-//! as the made-up steps. Not the ones of sources with inputs, because those aren't in a module yet.
+//! as the made-up steps. Sources with inputs have tests in `drip-compiler/tests/old.rs`.
 
 #![allow(dead_code, reason = "the example uses more of these")]
 
@@ -122,6 +122,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             name: "Account".into(),
             parent: 0,
             key: vec![INT],
+            many: false,
         }],
         shapes: shapes(shape),
         states: vec![state(0, "12", 0), state(1, "10", shape)],
@@ -135,6 +136,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             })
             .collect(),
         starts: funcs.iter().enumerate().map(start).collect(),
+        sources: vec![],
         funcs: firsts
             .into_iter()
             .chain(funcs.into_iter().map(|f| f.1))

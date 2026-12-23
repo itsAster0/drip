@@ -1,4 +1,6 @@
-use drip_code::{Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Start, State, Type};
+use drip_code::{
+    Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Source, Start, State, Type,
+};
 
 use crate::Rng;
 
@@ -60,6 +62,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         name: name.into(),
         parent,
         key,
+        many: false,
     };
     m.scopes = vec![
         scope("Account", 0, vec![TEXT]),
@@ -134,6 +137,41 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             every: false,
         })
         .collect();
+    // This engine doesn't fetch, but the bytes and the check know sources.
+    if sigs[tasks - 1].inputs.is_empty() {
+        let first = m.states.len() as u32;
+        for (at, results) in [vec![BOOL, INT], vec![BOOL], vec![BOOL]]
+            .into_iter()
+            .enumerate()
+        {
+            m.states.push(ScopeState {
+                scope: 0,
+                name: format!("source {at}"),
+                means: String::new(),
+                saved: None,
+                private: false,
+                first: sigs.len() as u32,
+            });
+            sigs.push(Sig {
+                inputs: vec![],
+                lent: vec![],
+                results,
+                inside: None,
+                first: true,
+            });
+        }
+        m.sources.push(Source {
+            fetch: tasks as u32 - 1,
+            value: 0,
+            updated: first,
+            old: first + 1,
+            loading: first + 2,
+            fresh: None,
+            keep: None,
+            changed: vec![],
+        });
+    }
+    m.scopes[1].many = rng.percent(30);
     let last = tasks as u32 - 1;
     m.groups = vec![vec![last, last - 1], vec![last - 1], vec![last, last, last]];
 

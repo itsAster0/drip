@@ -352,14 +352,25 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let mut task = self.task(Job::Event, version, scope, start);
         let mut used = 0;
-        let here = Here {
-            scopes: &self.scopes,
-            notes: &mut self.notes,
-            store: &mut self.store,
-            views: &mut self.views,
-            task: Some(&mut task),
+        let rest = loop {
+            let here = Here {
+                scopes: &self.scopes,
+                notes: &mut self.notes,
+                store: &mut self.store,
+                views: &mut self.views,
+                sources: None,
+                task: Some(&mut task),
+            };
+            match self.vm.run(number, &mut used, &mut Drawing(here)) {
+                // The place of a source for its inputs. The check lets nothing else open here.
+                Rest::Open { parent, kind, key } => {
+                    if let Err(end) = self.open(out, number, parent, kind, key) {
+                        break end;
+                    }
+                }
+                rest => break rest,
+            }
         };
-        let rest = self.vm.run(number, &mut used, &mut Drawing(here));
         if rest == Rest::Done {
             self.notes.settle(task.notes);
             self.vm.free(number);

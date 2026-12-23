@@ -80,8 +80,8 @@ pub struct Names {
     types: HashMap<Type, u16>,
     /// The name of each record. `Heap` has the types of its fields.
     records: Vec<u32>,
-    /// By the kind around it, its name and its key.
-    kinds: HashMap<(u16, u32, Vec<Type>), u32>,
+    /// By the kind around it, its name, its key and `Scope::many`.
+    kinds: HashMap<(u16, u32, Vec<Type>, bool), u32>,
     /// By the kind of its scope, its name, `ScopeState::means` and its types.
     states: HashMap<(u16, u32, u32, Vec<u16>), u32>,
     /// By the types of all inputs of a start.
@@ -272,6 +272,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                 kind: kind.into(),
                 name: names.name(&scope.name),
                 parent: world.kinds[usize::from(kind)].parent.into(),
+                many: scope.many,
             })
             .collect(),
         states: (module.states.iter().zip(&states))
@@ -297,6 +298,26 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                     inputs: self::number(&mut names.inputs, inputs),
                     after: start.after,
                     every: start.every,
+                }
+            })
+            .collect(),
+        sources: (module.sources.iter())
+            .map(|source| {
+                let first = |at: u32| states[at as usize].first;
+                border::Source {
+                    kind: states[source.value as usize].kind.into(),
+                    fetch: starts[source.fetch as usize],
+                    value: first(source.value),
+                    updated: first(source.updated),
+                    old: first(source.old),
+                    loading: first(source.loading),
+                    fresh: source.fresh.map(first),
+                    keep: source.keep.map(first),
+                    changed: source
+                        .changed
+                        .iter()
+                        .map(|&at| starts[at as usize])
+                        .collect(),
                 }
             })
             .collect(),
@@ -334,7 +355,7 @@ fn scope_kinds(names: &mut Names, world: &mut World, module: &Checked) -> Vec<u1
     for scope in &module.scopes {
         let parent = scopes[usize::from(scope.parent)];
         let key = scope.key.iter().map(|&ty| module.types[usize::from(ty)]);
-        let what = (parent, names.name(&scope.name), key.collect());
+        let what = (parent, names.name(&scope.name), key.collect(), scope.many);
         // The app has no name, and is number 0.
         let kind = number(&mut names.kinds, what) + 1;
         if kind as usize == world.kinds.len() {

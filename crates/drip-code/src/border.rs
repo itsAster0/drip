@@ -28,6 +28,7 @@ pub struct Code {
     /// In the order of the module, which says more about each `saved`.
     pub states: Vec<State>,
     pub starts: Vec<Start>,
+    pub sources: Vec<Source>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -37,6 +38,8 @@ pub struct Kind {
     pub name: u32,
     /// The kind around it. 0 is the app.
     pub parent: u32,
+    /// [`Rest::Open`] of one closes no other. See [`Scope::many`](crate::Scope::many).
+    pub many: bool,
 }
 
 /// Two versions fit when a state with the same kind and name has the same `first` in both. That number stands for the name, the
@@ -60,6 +63,22 @@ pub struct Start {
     pub inputs: u32,
     pub after: bool,
     pub every: bool,
+}
+
+/// A `source`: the name of its fetch, and each of its states by [`State::first`]. See [`crate::Source`].
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Source {
+    /// The kind of scope that it's in. 0 is the app.
+    pub kind: u32,
+    pub fetch: u32,
+    pub value: u32,
+    pub updated: u32,
+    pub old: u32,
+    pub loading: u32,
+    pub fresh: Option<u32>,
+    pub keep: Option<u32>,
+    /// The names of what runs after an answer that was different.
+    pub changed: Vec<u32>,
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
@@ -174,7 +193,8 @@ pub trait Interpreter {
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
+    /// Puts back an old value from a note, or sets what the engine keeps of a source. That is no change, so there is no note of it. Does
+    /// nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
