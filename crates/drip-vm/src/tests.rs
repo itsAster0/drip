@@ -193,21 +193,19 @@ fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
     let mut results = ways().iter().map(|&way| run_way(&module, limits, way));
     let result = results.next().unwrap();
     assert!(results.all(|other| other == result), "{result:?}");
-    result
+    result.map_err(|failure| failure.bug)
 }
 
 fn run_way(
     module: &Checked,
     limits: Limits,
     (always, event): (Option<usize>, usize),
-) -> Result<String, Bug> {
+) -> Result<String, Failure> {
     let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
     vm.always_clean(always);
     let results = vm.run(0, &[]);
     vm.heap.count();
-    results
-        .map(|results| shown(&vm, module, 0, results))
-        .map_err(|failure| failure.bug)
+    results.map(|results| shown(&vm, module, 0, results))
 }
 
 fn shown(vm: &Vm, module: &Checked, func: usize, results: Results) -> String {
@@ -1112,7 +1110,7 @@ fn nil() {
 }
 
 #[test]
-fn deep_nesting() {
+fn a_long_chain_of_records() {
     // A chain of nodes, which cleanup has to follow to its end. The second number is the depth that comes back.
     let long = if cfg!(miri) { 100 } else { 200_000 };
     let code = [
@@ -1152,7 +1150,10 @@ fn deep_nesting() {
     );
     vm.heap.clean_at(usize::from(!cfg!(miri)) << 20);
     assert_eq!(first(&mut vm, 0, &[]), Ok(long as u64));
+}
 
+#[test]
+fn lists_deep_in_lists() {
     // A type of lists in lists in lists.
     let deep = if cfg!(miri) { 100 } else { 60_000u16 };
     let mut m = Module {
@@ -1182,7 +1183,8 @@ fn deep_nesting() {
         depth: u32::from(deep),
         copies: u64::MAX,
         bytes: 1 << 30,
-        event: EVENT,
+        // Each cleanup goes through all running functions, so this one has room for more than 16 lists.
+        event: 256 << 10,
     };
     let mut vm = Vm::new(checked(m), limits);
     let value = vm.run(0, &[0]).unwrap()[0];
@@ -1573,6 +1575,47 @@ fn random_programs() {
         good * 5 > programs,
         "only {good} of {programs} programs had no bug"
     );
+}
+
+/// Random modules, which all have to do the same however cleanup runs. In parts, because each test runs by itself.
+#[test]
+fn random_modules_1() {
+    random_modules(0);
+}
+
+#[test]
+fn random_modules_2() {
+    random_modules(1);
+}
+
+#[test]
+fn random_modules_3() {
+    random_modules(2);
+}
+
+#[test]
+fn random_modules_4() {
+    random_modules(3);
+}
+
+fn random_modules(part: u64) {
+    let limits = Limits {
+        steps: 10_000,
+        bytes: 64 << 20,
+        ..LIMITS
+    };
+    let mut ended = 0;
+    let modules = if cfg!(miri) { 3 } else { 750 };
+    for seed in part * modules..(part + 1) * modules {
+        let module = check(drip_fuzz::random_module(seed)).expect("a good module");
+        let result = run_way(&module, limits, WAYS[0]);
+        for way in &ways()[1..] {
+            let other = run_way(&module, limits, *way);
+            assert_eq!(other, result, "seed {seed}, {way:?}");
+        }
+        ended += u64::from(result.is_ok());
+    }
+    assert!(ended * 2 > modules, "only {ended} ended without a bug");
 }
 
 #[test]
@@ -2424,7 +2467,7 @@ fn with_texts(
     let mut results = ways().iter().map(|&way| run_way(&module, LIMITS, way));
     let result = results.next().unwrap();
     assert!(results.all(|other| other == result), "{result:?}");
-    result
+    result.map_err(|failure| failure.bug)
 }
 
 fn quoted(text: &str) -> String {
@@ -2524,7 +2567,7 @@ fn pairs(count: i32, more: &[Ins], result: u16) -> Result<String, Bug> {
     let mut results = ways().iter().map(|&way| run_way(&module, LIMITS, way));
     let result = results.next().unwrap();
     assert!(results.all(|other| other == result), "{result:?}");
-    result
+    result.map_err(|failure| failure.bug)
 }
 
 #[test]
@@ -2716,7 +2759,7 @@ fn large_ones_take_steps() {
             };
             let result = run_way(&module, limits, WAYS[0]);
             assert_eq!(run_way(&module, limits, (None, EVENT)), result);
-            result
+            result.map_err(|failure| failure.bug)
         };
         let steps = (0..10).find(|&steps| run(steps) != Err(Bug::Time)).unwrap();
         // One that has a bug has it only after its steps.
