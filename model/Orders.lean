@@ -2,7 +2,7 @@ import Drip.Live.Cases
 
 /-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, prints a trace for each and
 fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
-each of the simpler rules for undo. The form of a trace is in `docs/live.md`. -/
+each of the simpler rules for undo. `drip-live run` runs apps from standard input. The form of a trace is in `docs/live.md`. -/
 
 open Drip.Live
 
@@ -238,7 +238,106 @@ def printRules : IO UInt32 := do
     IO.println s!"{name}: {", ".intercalate (broken.map (·.text))} | {value (r.result broken)}, not {value (ours broken)}"
   return 0
 
+/-! ## Apps and steps from outside
+
+`drip-live run` reads one app with its steps from each line of the input: numbers only, as `write_module` and `run` in
+`crates/drip-engine/examples/live/random.rs` write them. It prints a line for each step. -/
+
+abbrev Read := StateM (List Int)
+
+def next : Read Int := modifyGet fun | [] => (0, []) | n :: rest => (n, rest)
+def nat : Read Nat := return (← next).toNat
+def yes : Read Bool := return (← next) = 1
+def many (one : Read α) : Read (List α) := do (List.range (← nat)).mapM fun _ => one
+
+def readIns : Read Ins := do
+  match ← nat with
+  | 0 => return .num (← nat) (← next)
+  | 1 => return .add (← nat) (← nat) (← next)
+  | 2 => return .read (← nat) (← nat) (← nat)
+  | 3 => return .write (← nat) (← nat) (← nat)
+  | 4 => return .make (← nat)
+  | 5 => return .get (← nat) (← nat) (← nat)
+  | 6 => return .set (← nat) (← nat) (← nat)
+  | 7 => return .call (← nat) (← nat) (← nat) (← yes)
+  | 8 => return .single (← nat) (← nat) (← nat) (← nat) (← yes)
+  | 9 => return .enter (← nat) (← nat) (← nat)
+  | 10 => return .exit (← nat) (← nat)
+  | 11 => return .done (← nat)
+  | 12 => return .fail
+  | _ => return .bug
+
+def readModule : Read Module :=
+  return { slots := ← many (return ⟨← nat, ← nat, ← nat⟩), funs := ← many (return (← nat, ← many readIns)) }
+
+/-- A step with its name. Cleanup is many steps, which depend on what is there. -/
+def readStep (modules : List Module) : Read (String × (Engine → List Step)) := do
+  match ← nat with
+  | 0 => let s := Step.event (← nat) (← nat) (← next); return ("event", fun _ => [s])
+  | 1 => let s := Step.answer (← nat) (some (← next)); return ("answer", fun _ => [s])
+  | 2 => let s := Step.answer (← nat) none; return ("answer", fun _ => [s])
+  | 3 => let s := Step.refresh (← nat) (← nat); return ("refresh", fun _ => [s])
+  | 4 => let s := Step.leave (← nat) (← nat); return ("leave", fun _ => [s])
+  | 5 => let s := Step.load (modules.getD (← nat) ⟨[], []⟩) (← yes); return ("load", fun _ => [s])
+  | _ => return ("move", Engine.cleanup)
+
+/-- Goes on until every task waits, in the order of `Cases.settled`, but without its limit. -/
+partial def Drip.Live.Engine.settle (e : Engine) (outs : List Out) : Engine × List Out :=
+  let on (s : Step) := let (e, more) := e.step s; e.settle (outs ++ more)
+  if e.control.running.isSome then on .go
+  else match e.control.tasks.find? fun t => match t.wait with | .got _ => true | _ => false with
+    | some t => on (.wake t.id)
+    | none => (e, outs)
+
+def Drip.Live.Engine.deep (e : Engine) : Nat → Val → String
+  | n + 1, .row r => s!"({e.deep n (look (.field r 20) e.mem.cells)} {e.deep n (look (.field r 21) e.mem.cells)})"
+  | _, v => number v.shown
+
+/-- Like `Engine.text`, with all state that a loaded version knows -/
+def Drip.Live.Engine.all (e : Engine) : String :=
+  let k := e.control
+  let state := k.scopes.flatMap fun s =>
+    let names := (k.code.flatMap fun c => (c.2.slots.filter (·.kind = s.kind)).map (·.name)).eraseDups
+    names.map fun n => s!"{s.num}.{n}={e.deep 3 (look (.slot s.num n) e.mem.cells)}"
+  s!"code {orDash (k.code.map (toString ·.1)) " "} | tasks {orDash (k.tasks.map fun t => s!"{t.id}@{t.ver}") " "} | " ++
+    s!"{" ".intercalate state} | {e.mem.rows} rows, {e.mem.notes.length} notes"
+
+def runLine (line : String) : String := Id.run do
+  let ((name, modules, steps), _) := (do
+    let name ← next
+    let modules ← many readModule
+    return (name, modules, ← many (readStep modules)) : Read _).run ((line.splitOn " ").filterMap (·.toInt?))
+  let mut e := Engine.begin (modules.getD 0 ⟨[], []⟩)
+  let mut text := s!"run {name}\n"
+  for (name, steps) in steps do
+    let mut outs := []
+    for s in steps e do
+      let (after, more) := e.step s
+      let (after, more) := after.settle (outs ++ more)
+      e := after
+      outs := more
+    text := text ++ s!"{name}: {orDash (outs.map (·.text)) ", "} | {e.all}\n"
+  return text
+
+/-- 100 apps at a time on each thread -/
+partial def runLines : IO UInt32 := do
+  let input ← IO.getStdin
+  let mut parts := #[]
+  let mut ended := false
+  while !ended do
+    let mut part := #[]
+    while part.size < 100 && !ended do
+      let line ← input.getLine
+      if line.isEmpty then ended := true else part := part.push (line.trimAscii.toString)
+    let lines := part
+    parts := parts.push (Task.spawn fun _ => lines.foldl (fun text line => text ++ runLine line) "")
+  let output ← IO.getStdout
+  for part in parts do output.putStr part.get
+  output.flush
+  return 0
+
 def main : List String → IO UInt32
   | ["orders"] => printOrders
   | ["rules"] => printRules
-  | _ => do IO.eprintln "drip-live orders, or drip-live rules"; return 2
+  | ["run"] => runLines
+  | _ => do IO.eprintln "drip-live orders, drip-live rules, or drip-live run"; return 2

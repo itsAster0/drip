@@ -16,6 +16,9 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Proof](Drip/Proof.lean) | The proof |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
+`./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 2,160 orders, and 100,000 random apps that
+`drip-live run` reads from standard input.
+
 ## Proved, for every instruction
 
 - One step from a good state gives a good state or a good end (`step_good`). In a good state each register, field, item
