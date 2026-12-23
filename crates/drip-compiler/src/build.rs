@@ -385,7 +385,7 @@ impl Built<'_> {
     /// The states of the module that stay on the phone.
     pub fn saved(&self) -> Vec<Id> {
         let states = self.module.states.iter();
-        let names: HashSet<&str> = states.filter(|it| it.saved).map(|it| &*it.name).collect();
+        let names: HashSet<&str> = states.map(|it| &*it.name).collect();
         (0..self.app.decls.len())
             .filter(|&id| matches!(self.app.decls[id].kind, DeclKind::State { saved: true, .. }))
             .filter(|&id| names.contains(&*self.app.path(id)))

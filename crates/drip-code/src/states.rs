@@ -282,7 +282,7 @@ impl<'a> Flow<'a> {
                 }
                 self.after_row(regs, a, f.results.len())?;
             }
-            Op::Ask | Op::Single | Op::Together | Op::Open => {
+            Op::Ask | Op::Single | Op::Together | Op::Open | Op::Forget => {
                 let row = self.m.row(ins).expect("k is right");
                 let first = usize::from(a) + row.before_inputs();
                 read_row(regs, first, row.inputs.len())?;
@@ -460,7 +460,7 @@ mod tests {
                 scope: 1,
                 name: "seen".into(),
                 means: "".into(),
-                saved: false,
+                saved: None,
                 first: 6,
             }],
             effects: vec![Effect {

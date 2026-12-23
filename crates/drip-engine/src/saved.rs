@@ -40,6 +40,8 @@ pub enum Error {
     ValueTooLarge(usize),
     /// All values would take this many bytes, more than [`MAX_STORE`].
     StoreTooLarge(usize),
+    /// A value has more lists, maps and enums inside each other than `Value::DEEPEST`.
+    TooDeep,
     /// Everything waits for [`Saved::let_go`].
     Held,
     /// `StorageFull` when the phone has no space left.
@@ -66,6 +68,11 @@ impl fmt::Display for Error {
             Error::StoreTooLarge(size) => write!(
                 f,
                 "the saved values take {size} bytes together, and {MAX_STORE} is the most"
+            ),
+            Error::TooDeep => write!(
+                f,
+                "a saved value has more than {} lists, maps or enums inside each other",
+                drip_code::border::Value::DEEPEST
             ),
             Error::Held => write!(
                 f,
@@ -159,9 +166,15 @@ impl Saved {
         self.values.get(key).map(|value| &**value)
     }
 
+    /// Every key that starts with `prefix`, with its value. End the prefix so that `1` doesn't also mean `12`.
+    pub fn under(&self, prefix: &[u8]) -> impl Iterator<Item = (&Bytes, &Bytes)> {
+        self.values.under(prefix)
+    }
+
     /// Takes everything that one event changed. After an error, which is always about a size, nothing has changed. This
-    /// doesn't wait for the disk; what goes wrong there is in [`Saved::trouble`].
-    pub fn write(&mut self, changes: Changes) -> Result<(), Error> {
+    /// doesn't wait for the disk; what goes wrong there is in [`Saved::trouble`]. With `forget`, new files are written, so that
+    /// nothing of what these changes remove stays in the old ones. It's gone from the disk after a `flush` that went well.
+    pub fn write(&mut self, changes: Changes, forget: bool) -> Result<(), Error> {
         for (key, change) in &changes {
             let size = change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
             if size > MAX_VALUE {
@@ -174,20 +187,10 @@ impl Saved {
         }
         self.give(Batch {
             changes,
+            forget,
             ..Batch::default()
         });
         Ok(())
-    }
-
-    /// Removes every key that starts with `prefix`, and writes new files so that nothing of them stays in there either.
-    /// They are gone from the disk after a `flush` that went well. End the prefix so that `1` doesn't also mean `12`.
-    pub fn forget(&mut self, prefix: &[u8]) {
-        let changes = self.values.without_prefix(prefix);
-        self.give(Batch {
-            changes,
-            forget: true,
-            ..Batch::default()
-        });
     }
 
     /// Removes every value that can be fetched again. It frees space first and needs none for that, so it also works when

@@ -5,9 +5,9 @@
 mod toy;
 
 use drip_code::border::Value;
-use drip_engine::live::APP;
+use drip_engine::live::{APP, Out};
 use drip_engine::saved::Saved;
-use toy::{App, Ins, Ins::*, Module};
+use toy::{App, CARD, Ins, Ins::*, Module};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
 const ACCOUNT: u32 = 1;
@@ -921,7 +921,11 @@ fn saved_comes_back() {
     app.holds(account(&app), OTHER, 7);
     drop(app);
 
-    folder.start(version(TEXT)).holds(APP, LIKES, 0);
+    let mut other = folder.start(version(TEXT));
+    other.holds(APP, LIKES, 0);
+    let state = LIKES;
+    assert_eq!(other.said(), [Out::NoFit { scope: APP, state }]);
+    drop(other);
     let mut app = folder.start(version(INT));
     app.holds(APP, LIKES, 5);
     app.event(APP, 1, 6);
@@ -972,7 +976,7 @@ fn saved_records() {
     let make = [Make(1), Set(1, 20, 0), Write(0, LIKES, 1)];
     let change = [Read(1, 0, LIKES), Set(1, 21, 0)];
     let version = |states: &[_]| module(states, &[(1, &make), (2, &change)]);
-    let both = [(0, LIKES, INT), (0, OTHER, INT)];
+    let both = [(0, LIKES, CARD), (0, OTHER, INT)];
     let mut app = folder.start(version(&both));
     app.event(APP, 1, 4);
     app.event(APP, 2, 5);

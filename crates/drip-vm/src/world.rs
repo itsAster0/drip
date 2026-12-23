@@ -334,6 +334,7 @@ impl World {
                     found(field, old);
                 }
             });
+            engine.rows(&mut |row| found(Kind::Row(row.record as u16), row.row.into()));
         }
     }
 }

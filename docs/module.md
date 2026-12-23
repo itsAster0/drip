@@ -9,11 +9,12 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 3 |
+| Start | `DRIP`, then the version as `u32`, now 4 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16` |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
-| `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as `u8`, and `first` as `u32` |
+| `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, and `first` as `u32` |
+| `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
 | `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), then `inputs` and `results` as lists of `u16` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` as `u8` |
 | `groups` | A list of lists of `u32` |
@@ -21,6 +22,14 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `nums` | A list of the 64 bits of each |
 | `texts` | A list of texts |
 | `funcs` | A list. Each has the parts below |
+
+| Case of a shape | Bytes |
+|---|---|
+| `Plain` 0 | The name |
+| `List` 1, `Maybe` 3 | `u16` |
+| `Map` 2 | Two `u16` |
+| `Record` 4 | The name, and `fields` as a list. Each is its `name`, `shape` as `u16`, and `default` as 0 or as 1 and a `u32` |
+| `Enum` 5 | The name, `error` as `u8`, and `cases` as a list. Each is its `name`, and `values` as a list. Each of those is its `shape` as `u16`, and `slots` as a list of `u8` |
 
 | Part of a function | Bytes |
 |---|---|
@@ -58,7 +67,7 @@ A module has no version for an effect. What the effect looks like is its version
 | Maps | `NewM` 65, `LenM` 66, `TryM` 67, `SetM` 68, `RemoveM` 69, `KeyM` 70, |
 | Text | `Join` 71, `JoinL` 72, `LenT` 73, `IntT` 74, `NumT` 75, `FindT` 76, `CutT` 77, `SplitT` 78, |
 | Scopes and states | `GetS` 79, `SetS` 80, `KeyS` 81, `Outer` 82, `Current` 83, `Open` 84, `Close` 85, |
-| Asking the engine | `Ask` 86, `Single` 87, `Together` 88, `Undo` 89, `Quit` 90, |
+| Asking the engine | `Ask` 86, `Single` 87, `Together` 88, `Undo` 89, `Quit` 90, `Forget` 91, |
 
 ## Rules of the check
 

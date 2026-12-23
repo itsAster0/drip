@@ -1042,7 +1042,7 @@ fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64)
         fetched: false,
     };
     let change = [(b"by"[..].into(), Some(value))];
-    saved.write(change.into()).unwrap();
+    saved.write(change.into(), false).unwrap();
     assert_eq!(read(&saved), number);
     if shows && releases.shown().is_ok() {
         saved.let_go();

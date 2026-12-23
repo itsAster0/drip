@@ -147,9 +147,11 @@ impl Engine for Notes {
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<drip_code::border::Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&drip_code::border::Kept> {
         None
     }
+
+    fn rows(&self, _: &mut dyn FnMut(drip_code::border::Row)) {}
 
     fn notes(&self, each: &mut dyn FnMut(border::Cell, u64)) {
         self.0.iter().for_each(|&(cell, old)| each(cell, old));
@@ -182,7 +184,7 @@ fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
         scope: 0,
         name: "rows".into(),
         means: String::new(),
-        saved: false,
+        saved: None,
         first: 1,
     });
     module.starts.push(Start {
@@ -205,7 +207,10 @@ fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
         let (calls, began) = (CALLS.get(), Instant::now());
         for task in 1..=u64::from(n) {
             assert!(vm.begin(task, 1, start, APP, Vec::new()));
-            assert_eq!(Interpreter::run(&mut vm, task, &mut notes), Rest::Done);
+            assert_eq!(
+                Interpreter::run(&mut vm, task, &mut 0, &mut notes),
+                Rest::Done
+            );
             vm.free(task);
             notes.0.clear();
         }

@@ -1,6 +1,6 @@
 //! `drip release` from the scripts to a phone that takes the update. The keys are made here, and the server is a folder.
 
-use drip_engine::release::{Download, Error, List, Name, Next, Releases, sha256};
+use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -146,6 +146,8 @@ fn only_what_needs_the_store_goes_there() {
     let build = project.build(1);
     let module = project.read(&format!("release/app/files/{}", build.files[0].name));
     assert_eq!(sha256(&module), build.files[0].name);
+    let saved: Vec<_> = build.saved.iter().collect();
+    assert_eq!(saved, [(&"app.found".to_string(), &Type::Text)]);
     assert_eq!(
         project.release(),
         "Nothing has changed since the last release\n"

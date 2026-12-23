@@ -33,9 +33,11 @@ impl Engine for Notes {
         open.find(|it| (it.0, it.1) == (parent, kind))
             .map(|it| it.2)
     }
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<drip_code::border::Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&drip_code::border::Kept> {
         None
     }
+
+    fn rows(&self, _: &mut dyn FnMut(drip_code::border::Row)) {}
 
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         self.notes.iter().for_each(|&(cell, old)| each(cell, old));
@@ -88,7 +90,7 @@ fn module(funcs: Vec<Func>) -> Module {
         scope,
         name: name.into(),
         means: String::new(),
-        saved: false,
+        saved: None,
         first,
     };
     let list = |n: i32| {
@@ -233,7 +235,7 @@ impl App {
     }
 
     fn run(&mut self, task: u64) -> Rest {
-        let rest = Interpreter::run(&mut self.vm, task, &mut self.notes);
+        let rest = Interpreter::run(&mut self.vm, task, &mut 0, &mut self.notes);
         self.look();
         rest
     }
@@ -259,7 +261,7 @@ impl App {
         let make = Value::List(texts);
         for _ in 0..3 {
             let make = std::slice::from_ref(&make);
-            self.vm.values(make, &[self.lists]).unwrap();
+            self.vm.values(make.to_vec(), &[self.lists]).unwrap();
         }
     }
 
@@ -1278,7 +1280,7 @@ fn memory_runs_out_in_a_task() {
     let bug = loop {
         let task = waiting.len() as u64 + 1;
         assert!(vm.begin(task, 1, start, APP, vec![]));
-        match Interpreter::run(&mut vm, task, &mut notes) {
+        match Interpreter::run(&mut vm, task, &mut 0, &mut notes) {
             Rest::Bug => break vm.failure().unwrap().1.bug,
             _ => waiting.push(task),
         }
@@ -1289,7 +1291,10 @@ fn memory_runs_out_in_a_task() {
     // The others go on.
     for task in waiting {
         assert!(vm.answer(task, vec![]));
-        assert_eq!(Interpreter::run(&mut vm, task, &mut notes), Rest::Done);
+        assert_eq!(
+            Interpreter::run(&mut vm, task, &mut 0, &mut notes),
+            Rest::Done
+        );
     }
 }
 

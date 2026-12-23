@@ -92,8 +92,8 @@ exception: a record from which the newer one dropped a field that has no default
 - Its bytes stay on the disk until the script sets that value. A repaired release still finds them.
 - Every other value is read as usual. Putting an old copy of the files back would lose what the user did since.
 
-The files keep every key, whoever asks. The check of a value against its type belongs to `saved` in the engine, which isn't
-there yet.
+The files keep every key, whoever asks. The engine compares a value with its type: see
+[what a `saved` looks like](saved.md#what-a-saved-looks-like).
 
 ### The two keys
 

@@ -1,10 +1,13 @@
 //! A module as bytes, by `docs/module.md`.
 
-use crate::{Effect, Func, Ins, Module, Op, Record, Refused, Scope, ScopeState, Start, Type};
+use crate::{
+    Case, Effect, Field, Func, Ins, Is, Module, Op, Part, Record, Refused, Scope, ScopeState,
+    Shape, Start, Type,
+};
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -99,6 +102,7 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::Together,
     Op::Undo,
     Op::Quit,
+    Op::Forget,
 ];
 
 const _: () = {
@@ -143,8 +147,51 @@ pub fn encode(module: &Module) -> Vec<u8> {
         u16_out(out, &state.scope);
         text(out, &state.name);
         text(out, &state.means);
-        out.push(state.saved.into());
+        maybe(out, state.saved.as_ref(), u16_out);
         u32_out(out, &state.first);
+    });
+    list(&mut out, &module.shapes, |out, shape| {
+        list(out, &shape.slots, u16_out);
+        match &shape.is {
+            Is::Plain(name) => {
+                out.push(0);
+                text(out, name);
+            }
+            Is::List(item) => {
+                out.push(1);
+                u16_out(out, item);
+            }
+            Is::Map(key, value) => {
+                out.push(2);
+                u16_out(out, key);
+                u16_out(out, value);
+            }
+            Is::Maybe(of) => {
+                out.push(3);
+                u16_out(out, of);
+            }
+            Is::Record { name, fields } => {
+                out.push(4);
+                text(out, name);
+                list(out, fields, |out, field| {
+                    text(out, &field.name);
+                    u16_out(out, &field.shape);
+                    maybe(out, field.default.as_ref(), u32_out);
+                });
+            }
+            Is::Enum { name, error, cases } => {
+                out.push(5);
+                text(out, name);
+                out.push(u8::from(*error));
+                list(out, cases, |out, case| {
+                    text(out, &case.name);
+                    list(out, &case.values, |out, part| {
+                        u16_out(out, &part.shape);
+                        list(out, &part.slots, |out, slot| out.push(*slot));
+                    });
+                });
+            }
+        }
     });
     list(&mut out, &module.effects, |out, effect| {
         text(out, &effect.name);
@@ -184,6 +231,13 @@ fn u16_out(out: &mut Vec<u8>, n: &u16) {
 
 fn u32_out(out: &mut Vec<u8>, n: &u32) {
     out.extend(n.to_le_bytes());
+}
+
+fn maybe<T>(out: &mut Vec<u8>, value: Option<&T>, write: impl Fn(&mut Vec<u8>, &T)) {
+    out.push(value.is_some().into());
+    if let Some(value) = value {
+        write(out, value);
+    }
 }
 
 fn text(out: &mut Vec<u8>, text: &str) {
@@ -227,8 +281,14 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 scope: r.u16()?,
                 name: r.text()?,
                 means: r.text()?,
-                saved: r.bool()?,
+                saved: r.maybe(Reader::u16)?,
                 first: r.u32()?,
+            })
+        })?,
+        shapes: r.list(7, |r| {
+            Ok(Shape {
+                slots: r.list(2, Reader::u16)?,
+                is: r.is()?,
             })
         })?,
         effects: r.list(12, |r| {
@@ -350,6 +410,49 @@ impl Reader<'_> {
         })
     }
 
+    fn is(&mut self) -> Result<Is, Refused> {
+        Ok(match self.take()? {
+            [0] => Is::Plain(self.text()?),
+            [1] => Is::List(self.u16()?),
+            [2] => Is::Map(self.u16()?, self.u16()?),
+            [3] => Is::Maybe(self.u16()?),
+            [4] => Is::Record {
+                name: self.text()?,
+                fields: self.list(7, |r| {
+                    Ok(Field {
+                        name: r.text()?,
+                        shape: r.u16()?,
+                        default: r.maybe(Self::u32)?,
+                    })
+                })?,
+            },
+            [5] => Is::Enum {
+                name: self.text()?,
+                error: self.bool()?,
+                cases: self.list(8, |r| {
+                    Ok(Case {
+                        name: r.text()?,
+                        values: r.list(6, |r| {
+                            Ok(Part {
+                                shape: r.u16()?,
+                                slots: r.list(1, |r| r.take().map(|[slot]| slot))?,
+                            })
+                        })?,
+                    })
+                })?,
+            },
+            _ => return Err(self.refused("a shape is unknown")),
+        })
+    }
+
+    fn maybe<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> Result<T, Refused>,
+    ) -> Result<Option<T>, Refused> {
+        let there = self.bool()?;
+        there.then(|| read(self)).transpose()
+    }
+
     fn bool(&mut self) -> Result<bool, Refused> {
         match self.take()? {
             [0] => Ok(false),
@@ -404,9 +507,10 @@ mod tests {
                 scope: 1,
                 name: "login".into(),
                 means: "Login?".into(),
-                saved: true,
+                saved: Some(0x0102),
                 first: 0x0102_0304,
             }],
+            shapes: shapes(),
             effects: vec![Effect {
                 name: "http.get".into(),
                 inputs: vec![3],
@@ -462,7 +566,47 @@ mod tests {
         }
     }
 
-    /// An empty module: the start and eleven empty lists.
+    /// One of each kind.
+    fn shapes() -> Vec<Shape> {
+        let shape = |slots: &[u16], is| Shape {
+            slots: slots.to_vec(),
+            is,
+        };
+        let field = |name: &str, shape, default| Field {
+            name: name.into(),
+            shape,
+            default,
+        };
+        vec![
+            shape(&[4], Is::Plain("int".into())),
+            shape(&[], Is::List(5)),
+            shape(&[], Is::Map(5, 6)),
+            shape(&[], Is::Maybe(5)),
+            shape(
+                &[],
+                Is::Record {
+                    name: "R".into(),
+                    fields: vec![field("a", 5, None), field("b", 6, Some(7))],
+                },
+            ),
+            shape(
+                &[],
+                Is::Enum {
+                    name: "E".into(),
+                    error: true,
+                    cases: vec![Case {
+                        name: "C".into(),
+                        values: vec![Part {
+                            shape: 5,
+                            slots: vec![2, 3],
+                        }],
+                    }],
+                },
+            ),
+        ]
+    }
+
+    /// An empty module: the start and twelve empty lists.
     fn empty() -> Vec<u8> {
         encode(&Module::default())
     }
@@ -500,9 +644,10 @@ mod tests {
                 scope: 0x0102,
                 name: "s".into(),
                 means: "m".into(),
-                saved: true,
+                saved: Some(0x0102),
                 first: 3,
             }],
+            shapes: shapes(),
             effects: vec![Effect {
                 name: "e".into(),
                 inputs: vec![1],
@@ -535,11 +680,21 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x03\0\0\0",
+            b"DRIP\x04\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0",
-            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x03\0\0\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x03\0\0\0",
+            b"\x06\0\0\0",
+            b"\x01\0\0\0\x04\0\x00\x03\0\0\0int",
+            b"\0\0\0\0\x01\x05\0",
+            b"\0\0\0\0\x02\x05\0\x06\0",
+            b"\0\0\0\0\x03\x05\0",
+            b"\0\0\0\0\x04\x01\0\0\0R\x02\0\0\0",
+            b"\x01\0\0\0a\x05\0\0",
+            b"\x01\0\0\0b\x06\0\x01\x07\0\0\0",
+            b"\0\0\0\0\x05\x01\0\0\0E\x01\x01\0\0\0",
+            b"\x01\0\0\0C\x01\0\0\0\x05\0\x02\0\0\0\x02\x03",
             b"\x01\0\0\0\x01\0\0\0e\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
@@ -587,7 +742,7 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        for version in [2, 4] {
+        for version in [3, 5] {
             assert_eq!(why(&set(4, &[version, 0, 0, 0])), "the version is unknown");
         }
         assert_eq!(
@@ -604,7 +759,7 @@ mod tests {
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(44, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(48, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -612,7 +767,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(48, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(52, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {
@@ -638,10 +793,10 @@ mod tests {
         assert_eq!(why(&code), "an instruction is unknown");
     }
 
-    /// Each of the eleven lists says it has four billion items. Reserving that would end the test.
+    /// Each of the twelve lists says it has four billion items. Reserving that would end the test.
     #[test]
     fn a_wrong_length_reserves_nothing() {
-        for list in 0..11 {
+        for list in 0..12 {
             let mut bytes = empty();
             let at = 8 + list * 4;
             bytes[at..at + 4].fill(0xff);

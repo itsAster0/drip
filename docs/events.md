@@ -11,7 +11,8 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | Part | Holds |
 |---|---|
 | `scopes` | Each kind of scope: its name, the kind around it, and the types of its key. Kind 0 is the app, and isn't in the table |
-| `states` | Each `state` and `saved`: its kind of scope, name, type as the language has it, and the function for its first values |
+| `states` | Each `state` and `saved`: its kind of scope, name, type as the language has it, and the function for its first values. For a `saved` also its shape |
+| `shapes` | The types of what is saved, with the names of fields and cases, and the function for each field's default |
 | `effects` | Each effect that is used: its name, the types of its inputs and results |
 | `starts` | Functions that the engine starts, by name: events, `on` and `single fn` |
 | `groups` | The functions of each `together` |
@@ -22,6 +23,7 @@ interpreter, the engine and the compiler still have to be built, by this page.
 | `GetS` `SetS` | Read or set all values of a state, in the scope that a register holds |
 | `KeyS` `Outer` `Current` | A part of the key of a scope, the scope around it, the one that is open inside it |
 | `Open` `Close` | Open or close a scope. No pause |
+| `Forget` | Removes all that is saved for one key of a scope, which may be closed. No pause |
 | `Ask` | An effect. Pauses |
 | `Single` `Together` | A `single fn`, or several functions at once. Pauses |
 | `Undo` | Everything this task changed goes back, and it goes on |
@@ -46,6 +48,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `account.page(path)` | `Call`, with the account as the first input |
 | `Account.open(number)` | `Open`. The function goes on in the scope it was in. The account is only a value for it |
 | `Account.close()` | `Current`, then `Close` when there is one |
+| `Account.forget(number)` | `Forget`, with the inputs of `Open` |
 | `Account.current` | `Current`: a Bool and the scope |
 | `Http.get(url) else ..` | `Ask`, with the results of a `T!`. The clock, random numbers, `wait` and `ask(OtpSheet(otp))` are effects too |
 | `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
@@ -88,6 +91,7 @@ states get theirs from the interpreter, the same in every version.
 | `Together` | `begin_part` for each, in order. Then `join` and `run` |
 | `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open. When the scope around it is closed, the task is `Stopped` |
 | `Close` | Closes it and all inside, as below, then `run` |
+| `Forget` | Removes what is saved under this key, closes the scope if it's open, then `run`. When the scope around it is closed, the task is `Stopped` |
 | `Undo` | `set` for each note it takes back, by the [rule for undo](live.md#rules), then `run` |
 | `Done` `Stopped` `Bug` | For a bug, `set` for the notes since the last pause. Then what waits for it, then `free` |
 
@@ -106,6 +110,17 @@ After `close`, whatever uses that scope is `Stopped`, also a `Single` in it.
 code looks at the first Bool of every part before it uses a value of any. A `Bug` or `Stopped`
 in one ends them all. A bug takes back what its own part changed since that part's last pause, and `Undo` in a part what all of
 them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
+
+**Steps.** A task has `Limits.steps` until its next pause, and its whole event has as many until it waits for something from outside.
+Without the second rule, a loop around a `single fn` or `together` would hold up the app for ever. The engine keeps one count for each
+event and gives it to `run`, which ends the task with `Bug::Time` when it's used up.
+
+- All parts of a `together` share the count of their event. That of a `single fn` is added to each event that waited for its result.
+- Each `run` counts as 1,000 steps more, and 100 for each task that waits, because that is about what it costs the engine.
+- **Every call from outside sets all counts back to 0.** The engine works until everything waits, so a task that is still there has waited
+  for something outside. A loop that asks the network each time goes on for as long as it likes.
+
+First values count for themselves.
 
 **Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
 a record that the task made itself since its last pause. So `Undo` doesn't change the fields of such a record. One that a first value made
@@ -131,6 +146,18 @@ At the start of the app: `load`, then `open` for scope 1. When that gives `false
 **Saved values.** After each call from outside, all that it changed in a `saved` goes to [the files](saved.md) together. So an event
 that waits is saved in parts, one for each pause, as a bug takes them back. A later `else undo` is saved too. The key of a value is made
 of the names and keys of the scopes around it, and its own name. A first value isn't saved before something changes it.
+
+Each record in a `saved` has an entry of its own in the files, so a change of a field writes only that record. Next to the value is
+[its shape](saved.md#what-a-saved-looks-like). A release with another shape reads it by the names of the fields:
+
+| Change | What happens |
+|---|---|
+| A new field with a default | Each record that lacks it gets what its default function gives |
+| A field that is gone, or fields in another order | Nothing else |
+| Anything else, or a default with a bug | `Out::NoFit`. The state gets its first value, and the old bytes stay until the script sets it |
+
+It works in both directions, so an older release can come back. The first change after such an update writes the whole value anew, in the
+new shape. What `Forget` removes doesn't come back with `Undo`. What the event saves there after it counts.
 
 **When something from outside doesn't fit** its types, `begin` and `answer` give `false`. An event is dropped then. An answer ends the
 task as by a bug.
@@ -159,6 +186,7 @@ pub enum Cell {
 pub struct Code {
     /// All kinds of scopes but the app.
     pub kinds: Vec<Kind>,
+    /// In the order of the module, which says more about each `saved`.
     pub states: Vec<State>,
     pub starts: Vec<Start>,
 }
@@ -182,9 +210,6 @@ pub struct State {
     /// Its values are `first`, `first + 1`, .., as many as `count`.
     pub first: u32,
     pub count: u32,
-    pub saved: bool,
-    /// For a `saved`: a name whose text says all that `first` stands for. It's the same text in every release that can read the value.
-    pub means: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -212,6 +237,25 @@ pub enum Value {
     /// Its fields.
     Record(Vec<Value>),
     Scope(u64),
+    /// A record that stays where it is. Only [`Interpreter::state_values`] and [`Interpreter::row_values`] give it.
+    Row(Row),
+    /// The record at this place in [`Kept::rows`], and only there.
+    Kept(u32),
+}
+
+/// A record in the interpreter.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Row {
+    pub record: u32,
+    pub row: u32,
+}
+
+/// What the phone kept for a `saved`. A record can be in it several times, and lead to itself.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Kept {
+    pub values: Vec<Value>,
+    /// The fields of each record.
+    pub rows: Vec<Vec<Value>>,
 }
 
 impl Value {
@@ -234,6 +278,8 @@ pub enum Rest {
     Open { parent: u64, kind: u32, key: u64 },
     /// Closes a scope. No pause. The next `run` goes on.
     Close { scope: u64 },
+    /// Forgets what is saved for this key, which may be open or not. No pause. The next `run` goes on.
+    Forget { parent: u64, kind: u32, key: u64 },
     /// Takes back all that this task changed. No pause. The next `run` goes on.
     Undo,
 
@@ -253,7 +299,10 @@ pub trait Engine {
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it
     /// when nothing is there or it doesn't have the types.
-    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    fn saved(&self, scope: u64, first: u32) -> Option<&Kept>;
+    /// Every record that the engine knows as part of a `saved`. Cleanup starts from them too, so that no other record gets the row of
+    /// one before the engine heard that it's gone.
+    fn rows(&self, each: &mut dyn FnMut(Row));
     /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
@@ -289,10 +338,18 @@ pub trait Interpreter {
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
 
-    /// The values behind the key of a scope.
+    /// The values behind the key of a scope. Of one for `Forget` only until the next `run`.
     fn key_values(&self, key: u64) -> Vec<Value>;
-    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    /// All values of a state. A record in them is a [`Value::Row`], or `Nil` for the one that nobody may write. Nothing when lists and
+    /// maps are more than [`Value::DEEPEST`] inside each other.
     fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    /// The same for the fields of a record.
+    fn row_values(&self, row: Row) -> Option<Vec<Value>>;
+    /// The record that a column belongs to.
+    fn record(&self, column: u32) -> u32;
+    /// Runs the function that gives a field its value when it's left out, a [`Field::default`](crate::Field::default) of this
+    /// version. Nothing after a bug. Each record in it is a new one.
+    fn default_value(&mut self, version: u64, func: u32, engine: &mut impl Engine) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
@@ -309,8 +366,9 @@ pub trait Interpreter {
     fn begin_single(&mut self, task: u64, caller: u64);
     /// A new task for one of the functions of the `Together` that `caller` waits at, counted from 0.
     fn begin_part(&mut self, task: u64, caller: u64, part: u32);
-    /// Runs the task until something of [`Rest`] comes up.
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest;
+    /// Runs the task until something of [`Rest`] comes up. `used` counts the steps of its whole event since something came from outside.
+    /// This adds its own, and ends with `Bug::Time` when they are more than an event may take.
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest;
     /// The scopes that its functions are inside of right now.
     fn inside(&self, task: u64) -> Vec<u64>;
     fn free(&mut self, task: u64);
@@ -364,12 +422,10 @@ versions, answers and closed scopes. With cleanup at every chance and with a tin
 ## Left out for now
 
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
-- **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
-  only has a new field. Its bytes stay until the script sets it.
 - **`private` parts of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
   does, a `saved` with a `private` type anywhere in it doesn't build (E077), so none can get into a file as it is.
 - **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
-- `after: 300ms`, `every`, `Account.forget`.
+- `after: 300ms`, `every`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
 
@@ -385,13 +441,25 @@ The compiler also has to:
 
 - Sort first values so that each comes after those it reads. A circle doesn't build.
 - Write `means` and the names of records with everything that an old value depends on, down to the cases of each `enum`.
+- **Write a shape for each `saved`**, and for every type in it. Until then it writes `saved: None`, and nothing of a program is kept.
+  - `Plain` has the name of the language: `int`, `date`, or the path of a `type` such as `CourseId`. Records and enums have their path
+    without inputs, and a type with inputs has one shape for each set of them. Two types never share a name.
+  - Each record type of the module has one `Record` shape, so a type that holds itself leads back to the same number.
+  - `slots` are the types of the registers. The check compares them with the parts: `T?` is an `Opt` where that can be, and else a Bool
+    before T. An enum has its case first, then for an `error` the `Opt` of its text. `Part::slots` says where each value of a case is.
+  - An enum that is kept in a record, and an item of several slots, have no shape for that record. Nobody sees it.
+  - `Field::default` is a function without inputs that gives the default of the field. It's there for every field that has one, and it
+    may not pause or set state. It may read constants of the module.
+  - `T!`, a function, a scope or a `private` type in a `saved` doesn't build.
+- Turn `Account.forget(..)` into `Forget`.
 - Refuse `else undo` in a function that a `single fn` can call, and in a `single fn` that gives no `T!`. Refuse a `single fn` that can
   wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
 
 ## What the model added
 
-`model/README.md` says what is proved, and [live](live.md) has the rules of the engine.
+`model/README.md` says what is proved, and [live](live.md) has the rules of the engine. Version 4 of the bytes, with `shapes` and
+`Forget`, isn't in the model yet, and neither is the count of steps for a whole event.
 
 | File | |
 |---|---|
