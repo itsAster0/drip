@@ -369,6 +369,131 @@ fn part_stops_its_own_event() {
     assert_eq!(app.live.tasks().count(), 0);
 }
 
+// Sources with inputs
+
+/// The kind of scope that holds the seats of one bus, and the source in it.
+const BUS: u32 = 2;
+const SEATS: u32 = 7;
+
+/// Function 1 opens an account and 2 closes it. Function 3 copies the seats of bus 5 to state 5 of the app.
+fn seats() -> App {
+    let fetch = [Call(1, 7, 0, false), Done(1)];
+    let copy = [Peek(1, 0, BUS, 5, SEATS), Write(0, 5, 1), Done(1)];
+    App::new(module(
+        &[(0, 5, INT), (BUS, SEATS, INT)],
+        &[
+            (1, &[Enter(0, ACCOUNT, 1)]),
+            (2, &[Exit(0, ACCOUNT)]),
+            (3, &copy),
+            (SEATS, &fetch),
+        ],
+    ))
+}
+
+impl App {
+    /// A screen shows the seats of this bus. Gives the number of their scope.
+    fn show(&mut self, scope: u64, bus: i64) -> u64 {
+        let place = self.source(scope, BUS, bus, true).expect("it's open");
+        self.refresh(place, SEATS);
+        place
+    }
+}
+
+/// Two buses are on the screen, and the answers come in the other order.
+#[test]
+fn inputs_apart() {
+    let mut app = seats();
+    assert_eq!((app.show(APP, 5), app.show(APP, 6)), (2, 5));
+    app.heard("opened 2, began 3 0, start 4 7 5, opened 5, began 6 0, start 7 7 6");
+    app.answer(7, Some(60));
+    app.answer(4, Some(50));
+    app.holds(2, SEATS, 50);
+    app.holds(5, SEATS, 60);
+    app.event(APP, 3, 0);
+    app.holds(APP, 5, 50);
+}
+
+/// Bus 5 leaves the screen. Only its own fetch is cancelled.
+#[test]
+fn input_leaves() {
+    let mut app = seats();
+    app.show(APP, 5);
+    app.show(APP, 6);
+    app.said();
+    app.leave(2, SEATS);
+    app.answer(7, Some(60));
+    app.heard("cancel 4, ended 3 stopped, ended 6 done 60");
+}
+
+/// Bus 5 leaves the screen and comes back. Its answer is there again, unless it was forgotten.
+#[test]
+fn input_kept() {
+    for (kept, place, value) in [(1, 2, 50), (0, 6, 0)] {
+        let mut app = seats();
+        app.show(APP, 5);
+        app.answer(4, Some(50));
+        app.leave(2, SEATS);
+        app.forget(kept);
+        assert_eq!(app.source(APP, BUS, 5, true), Some(place));
+        app.holds(place, SEATS, value);
+    }
+}
+
+/// The ones that left last are kept, not the ones that came last.
+#[test]
+fn input_order() {
+    let mut app = seats();
+    for bus in [5, 6, 7] {
+        app.source(APP, BUS, bus, true);
+    }
+    for place in [4, 2, 3] {
+        app.leave(place, SEATS);
+    }
+    app.said();
+    app.forget(1);
+    app.heard("closed 2, closed 4");
+}
+
+/// An event asks for bus 5, and no screen shows it. It isn't forgotten before the answer is there.
+#[test]
+fn input_busy() {
+    let mut app = seats();
+    app.source(APP, BUS, 5, false);
+    app.refresh(2, SEATS);
+    app.said();
+    app.forget(0);
+    app.answer(4, Some(50));
+    app.heard("ended 3 done 50");
+    app.forget(0);
+    app.heard("closed 2");
+}
+
+/// Bus 5 is forgotten and shown again. The answer to the first fetch comes now.
+#[test]
+fn input_late() {
+    let mut app = seats();
+    app.show(APP, 5);
+    app.leave(2, SEATS);
+    app.forget(0);
+    app.source(APP, BUS, 5, true);
+    app.said();
+    app.answer(4, Some(50));
+    app.heard("dropped 4");
+    app.holds(6, SEATS, 0);
+}
+
+/// The seats belong to an account here. They go with it, and none can be shown there any more.
+#[test]
+fn inputs_close() {
+    let mut app = seats();
+    app.event(APP, 1, 0);
+    app.show(3, 5);
+    app.said();
+    app.event(APP, 2, 0);
+    app.heard("began 7 0, cancel 6, ended 5 stopped, closed 3, closed 4, ended 7 done 0");
+    assert_eq!(app.source(3, BUS, 5, true), None);
+}
+
 /// An event closes its own account and goes on. It still sees the state until it waits. Then it's stopped, and its call
 /// isn't made.
 #[test]

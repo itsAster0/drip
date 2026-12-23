@@ -1,7 +1,7 @@
 import Drip.Live.Cases
 
-/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, prints a trace for each and
-fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
+/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, of an event with two parts, and of
+a source with inputs. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
 each of the simpler rules for undo. `drip-live run` runs apps from standard input. The form of a trace is in `docs/live.md`. -/
 
 open Drip.Live
@@ -290,9 +290,132 @@ def orderSplit (way : Way) (acts : List Turn) : List String × List String := Id
   if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
   return (lines, wrong)
 
+/-! ## Sources with inputs
+
+The account has a source with one input. A screen shows it for 5 and for 6, and `back` shows 5 once more. -/
+
+inductive Show where
+  | five | six | answers | leave5 | leave6 | ends | back
+  deriving DecidableEq
+
+def Show.name : Show → String
+  | .five => "five" | .six => "six" | .answers => "answers" | .leave5 => "leave5" | .leave6 => "leave6" | .ends => "ends" | .back => "back"
+
+/-- What `ends` does: forgets all that nobody shows, or all but one, or closes the account -/
+inductive Ends where
+  | none | one | close
+  deriving DecidableEq
+
+def Ends.name : Ends → String
+  | .none => "none" | .one => "one" | .close => "close"
+
+def seats : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨1, 10, 0⟩, ⟨2, 10, 0⟩]
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (10, [.call 1 7 0 false, .done 1])] }
+
+/-- One set of inputs, worked out without scopes or tasks -/
+structure Seats where
+  kept : Bool := false
+  shown : Bool := false
+  /-- Which request is on its way, counted from 1 -/
+  asked : Option Nat := none
+  count : Nat := 0
+  value : Int := 0
+  /-- When it left -/
+  since : Nat := 0
+
+def Seats.show (s : Seats) : Seats :=
+  let s := if s.kept then s else { s with kept := true, value := 0 }
+  match s.asked with
+  | some _ => { s with shown := true }
+  | none => { s with shown := true, count := s.count + 1, asked := some (s.count + 1) }
+
+def Seats.answer (s : Seats) (key : Int) : Seats := match s.asked with
+  | some n => { s with asked := none, value := key * 100 + n }
+  | none => s
+
+def Seats.leave (s : Seats) (now : Nat) : Seats := if s.shown then { s with shown := false, asked := none, since := now } else s
+
+def Seats.gone (s : Seats) : Seats := { s with kept := false, shown := false, asked := none }
+
+structure RightSeats where
+  opened : Bool := true
+  five : Seats := {}
+  six : Seats := {}
+
+def RightSeats.does (r : RightSeats) (how : Ends) (now : Nat) : Show → RightSeats
+  | .five | .back => if r.opened then { r with five := r.five.show } else r
+  | .six => if r.opened then { r with six := r.six.show } else r
+  | .answers => { r with five := r.five.answer 5, six := r.six.answer 6 }
+  | .leave5 => { r with five := r.five.leave now }
+  | .leave6 => { r with six := r.six.leave now }
+  | .ends =>
+    let away (s : Seats) := s.kept && !s.shown
+    let both := away r.five && away r.six
+    let goes (s other : Seats) := away s && (how = .none || both && s.since < other.since)
+    if how = .close then { opened := false, five := r.five.gone, six := r.six.gone }
+    else { r with
+      five := if goes r.five r.six then r.five.gone else r.five
+      six := if goes r.six r.five then r.six.gone else r.six }
+
+def Drip.Live.Engine.seats (e : Engine) (key : Nat) : Option Scope :=
+  e.control.scopes.find? fun s => s.live && s.kind = 2 && s.key = key
+
+def RightSeats.isIn (r : RightSeats) (e : Engine) : Bool :=
+  let one (s : Seats) (key : Nat) := match e.seats key with
+    | some x => s.kept && look (.slot x.num 10) e.mem.cells = .num s.value
+    | none => !s.kept
+  one r.five 5 && one r.six 6 && e.account.isSome = r.opened &&
+  e.control.scopes.length = 1 + r.opened.toNat + r.five.kept.toNat + r.six.kept.toNat &&
+  e.control.tasks.length = r.five.asked.toList.length + r.six.asked.toList.length
+
+def orderSeats (how : Ends) (shows : List Show) : List String × List String := Id.run do
+  let mut w : World := { engine := Cases.after seats [.event 1 1 0] }
+  let account := (w.engine.account.map (·.num)).getD 0
+  let mut right : RightSeats := {}
+  -- Each call with its answer: the input, and how many there were for it
+  let mut calls : List (Nat × Int) := []
+  let mut lines := [s!"{how.name}: {" ".intercalate (shows.map (·.name))}"]
+  let mut wrong := []
+  let mut now := 0
+  let answers (calls : List (Nat × Int)) := calls.reverse.map fun (call, a) => Step.answer call (some a)
+  for s in shows do
+    let e := w.engine
+    let show_ (key : Nat) := [Step.entry account 2 key true, .refresh (((e.seats key).map (·.num)).getD e.control.next) 10]
+    let leave (key : Nat) := (e.seats key).toList.map fun x => Step.leave x.num 10
+    let steps := match s with
+      | .five | .back => show_ 5
+      | .six => show_ 6
+      | .answers => answers calls
+      | .leave5 => leave 5
+      | .leave6 => leave 6
+      | .ends => match how with | .none => [.forget 0] | .one => [.forget 1] | .close => [.event 1 2 0]
+    now := now + 1
+    right := right.does how now s
+    let (next, outs, line) := w.does s.name steps
+    w := next
+    lines := lines ++ [line]
+    for o in outs do if let .start call _ (some key) := o then
+      calls := calls ++ [(call, key * 100 + 1 + (calls.filter (·.2 / 100 = key)).length)]
+    if !right.isIn w.engine then wrong := wrong ++ [s!"{s.name} gives the wrong state"]
+  -- All answers come again.
+  let (last, _, line) := w.does "rest" (answers calls)
+  lines := lines ++ [line]
+  if !(right.does how now .answers).isIn last.engine then wrong := wrong ++ ["the end is wrong"]
+  if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
+  return (lines, wrong)
+
 def printOrders : IO UInt32 := do
   let mut bad := 0
   let mut count := 0
+  for how in [Ends.none, .one, .close] do
+    for shows in orders 7 [Show.five, .six, .answers, .leave5, .leave6, .ends, .back] do
+      let (lines, wrong) := orderSeats how shows
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{how.name}: {" ".intercalate (shows.map (·.name))}: {w}"
+        bad := bad + 1
   for way in [Way.good, .fails, .undone, .inside] do
     for acts in orders 6 [Turn.start, .first, .second, .load, .close, .other] do
       let (lines, wrong) := orderSplit way acts
@@ -365,6 +488,7 @@ def readIns : Read Ins := do
   | 10 => return .exit (← nat) (← nat)
   | 11 => return .done (← nat)
   | 12 => return .fail
+  | 15 => return .peek (← nat) (← nat) (← nat) (← nat) (← nat)
   | 14 => return .together (← nat) (← many (return (← nat, ← nat))) (← yes)
   | _ => return .bug
 
@@ -380,6 +504,8 @@ def readStep (modules : List Module) : Read (String × (Engine → List Step)) :
   | 3 => let s := Step.refresh (← nat) (← nat); return ("refresh", fun _ => [s])
   | 4 => let s := Step.leave (← nat) (← nat); return ("leave", fun _ => [s])
   | 5 => let s := Step.load (modules.getD (← nat) ⟨[], []⟩) (← yes); return ("load", fun _ => [s])
+  | 7 => let s := Step.entry (← nat) (← nat) (← nat) (← yes); return ("source", fun _ => [s])
+  | 8 => let s := Step.forget (← nat); return ("forget", fun _ => [s])
   | _ => return ("move", Engine.cleanup)
 
 /-- Goes on until every task waits, in the order of `Cases.settled`, but without its limit. -/

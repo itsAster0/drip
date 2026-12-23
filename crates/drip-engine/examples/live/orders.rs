@@ -1,7 +1,7 @@
-//! Every order of the six steps in "Done when" of step 2 in docs/plan.md. The app and the steps are those of
-//! `model/Orders.lean`, which also says what is right.
+//! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, and a source with
+//! inputs. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
-use crate::toy::{App, Ins, Module, said_text};
+use crate::toy::{App, Ins, Module, number, said_text};
 use drip_engine::live::Out;
 use std::io::{self, Write};
 
@@ -157,6 +157,72 @@ fn order_split(out: &mut impl Write, way: &str, steps: &[&str]) -> io::Result<()
     line(out, "rest", &said, &app)
 }
 
+/// A source with one input in the account. As `seats` in the model
+fn seats() -> Module {
+    use Ins::*;
+    Module {
+        states: vec![(0, 12, 0), (1, 10, 0), (2, 10, 0)],
+        funcs: vec![
+            (1, vec![Enter(0, 1, 1), Done(0)]),
+            (2, vec![Exit(0, 1), Done(0)]),
+            (10, vec![Call(1, 7, 0, false), Done(1)]),
+        ],
+        input: 0,
+    }
+}
+
+fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> {
+    writeln!(out, "{how}: {}", steps.join(" "))?;
+    let mut app = App::new(seats());
+    app.event(1, 1, 0);
+    app.said();
+    let (account, _) = app.live.scopes().nth(1).expect("the account");
+    // Each call with its answer: the input, and how many there were for it
+    let mut calls: Vec<(u64, i64)> = Vec::new();
+    let answers = |app: &mut App, calls: &[(u64, i64)]| {
+        for &(call, value) in calls.iter().rev() {
+            app.answer(call, Some(value));
+        }
+    };
+    for &step in steps {
+        let key = if step.ends_with('6') || step == "six" {
+            6
+        } else {
+            5
+        };
+        match step {
+            "five" | "six" | "back" => {
+                let scope = app.source(account, 2, key, true);
+                // In a closed account the model asks for a scope that never was.
+                app.refresh(scope.unwrap_or(u64::MAX), 10);
+            }
+            "leave5" | "leave6" => {
+                if let Some(scope) = app.live.find(account, 2, number(key)) {
+                    app.leave(scope, 10);
+                }
+            }
+            "answers" => answers(&mut app, &calls),
+            _ => match how {
+                "none" => app.forget(0),
+                "one" => app.forget(1),
+                _ => app.event(1, 2, 0),
+            },
+        }
+        let said = app.said();
+        for heard in &said {
+            if let Out::Start { call, input, .. } = *heard {
+                let key = input as i64 / 2;
+                let before = calls.iter().filter(|c| c.1 / 100 == key).count() as i64;
+                calls.push((call, key * 100 + 1 + before));
+            }
+        }
+        line(out, step, &said, &app)?;
+    }
+    answers(&mut app, &calls);
+    let said = app.said();
+    line(out, "rest", &said, &app)
+}
+
 fn line(out: &mut impl Write, step: &str, said: &[Out], app: &App) -> io::Result<()> {
     writeln!(out, "{step}: {} | {}", said_text(said), app.text(1))
 }
@@ -180,6 +246,12 @@ fn orders<'a>(
 }
 
 pub fn print(out: &mut impl Write) -> io::Result<()> {
+    let steps = ["five", "six", "answers", "leave5", "leave6", "ends", "back"];
+    for how in ["none", "one", "close"] {
+        orders(&mut Vec::new(), &steps, &mut |steps| {
+            order_seats(out, how, steps)
+        })?;
+    }
     let steps = ["start", "first", "second", "load", "close", "other"];
     for way in ["good", "fails", "undone", "inside"] {
         orders(&mut Vec::new(), &steps, &mut |steps| {

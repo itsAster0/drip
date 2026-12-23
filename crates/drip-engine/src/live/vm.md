@@ -22,4 +22,8 @@
    `With::Parts` or `With::Failed`. `Outside::part` brings each answer when its part ends, which can be long before, so the answer is
    copied to the stack of the task that waits. The inputs of parts are copied to their own stacks. `else undo` in a part ends that
    part as undone, and the engine does the rest.
-10. **Keys of scopes are numbers.** Equal keys have the same one. The text behind it is kept for the names of `saved` values.
+10. **Sources with inputs.** `Live::source` finds or makes the scope for some inputs, and its number goes into `refresh` and `leave`. The
+   fetch starts with the key, so the inputs are found by it. To read `seats(bus).value`, ask `running.live().find(..)`. `None` is the
+   empty value. The compiler gives each such source a kind of its own, and its shape covers the types of its inputs. Call
+   `forget(out, 32)` after a leave, and `forget(out, 0)` when the phone is short of memory.
+11. **Keys of scopes are numbers.** Equal keys have the same one. The text behind it is kept for the names of `saved` values.

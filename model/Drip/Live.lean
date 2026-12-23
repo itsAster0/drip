@@ -498,8 +498,9 @@ def Control.start (k : Control) (scope fn : Nat) (job : Job) (input : Val) : Pla
     else { control := k, outs := [.refused] }
   | _, _ => { control := k, outs := [.refused] }
 
-/-- What a fetch starts with. For a source with inputs, that's the inputs -/
-def Control.keyOf (k : Control) (scope : Nat) : Int := ((k.scopes.find? (·.num = scope)).map (·.key)).getD 0
+/-- What a fetch starts with: the inputs, if the source has some -/
+def Control.keyOf (k : Control) (scope : Nat) : Int :=
+  ((k.scopes.find? fun s => s.num = scope && s.stay ≠ .always).map (·.key)).getD 0
 
 def Task.fetches (scope name : Nat) (t : Task) : Bool := t.job = .source name && t.scopes.head? = some scope
 

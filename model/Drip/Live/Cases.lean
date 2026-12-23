@@ -288,7 +288,7 @@ theorem input_shared : let steps := [.event 1 1 5, .refresh 1 7, .event 1 1 6, .
 /-- Another simpler rule: as with other scopes, the next key closes the one before. Two rows of a list would cancel each other. -/
 def seatsTurns : Module := ⟨[⟨2, 7, 0⟩], [(1, [.enter 0 2 5, .done 0]), (2, [.enter 0 2 6, .done 0]), (7, [.call 1 7 0 false, .done 1])]⟩
 theorem input_closes : seen seatsTurns [.event 1 1 0, .refresh 3 7, .event 1 2 0]
-    = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .start 5 7 (some 5), .began 6 0, .cancel 5,
+    = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .start 5 7 (some 0), .began 6 0, .cancel 5,
       .ended 4 .stopped none, .closed 3, .opened 7, .ended 6 .done (some 0)] := by decide
 
 /-- Bus 5 leaves the screen while it's fetched. Only its own fetch is cancelled. -/

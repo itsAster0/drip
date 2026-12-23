@@ -9,8 +9,9 @@ use std::io::{self, Write};
 
 const STEPS: usize = 50;
 
-/// The kinds of scopes, and the one that each is in. Kind 0 is the app.
-const AROUND: [Option<u32>; 4] = [None, Some(0), Some(1), Some(0)];
+/// The kinds of scopes, and the one that each is in. Kind 0 is the app. The last two are for sources with inputs.
+const AROUND: [Option<u32>; 6] = [None, Some(0), Some(1), Some(0), Some(0), Some(1)];
+const INPUTS: std::ops::Range<u32> = 4..6;
 
 // The names in each kind of scope, after 100 times the kind. Each second state and source holds a record.
 const EVENTS: [u32; 4] = [0, 1, 2, 3];
@@ -50,7 +51,7 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         } else {
             rng.pick(&made)
         };
-        let ins = match rng.below(107) {
+        let ins = match rng.below(110) {
             0..=7 => Ins::Num(n, rng.below(10) as i64),
             8..=17 => Ins::Add(n, rng.pick(&NUMBERS), 1 + rng.below(5) as i64),
             18..=24 => Ins::Read(n, up, there + rng.pick(&[20, 22, 30])),
@@ -122,6 +123,16 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
             96 => Ins::Fail,
             97 => Ins::Bug,
             98..=99 => Ins::Done(if rng.percent(50) { n } else { known }),
+            107..=109 => {
+                let inner: Vec<u32> = INPUTS
+                    .filter(|&k| AROUND[k as usize] == Some(around[up]))
+                    .collect();
+                if inner.is_empty() {
+                    continue;
+                }
+                let kind = rng.pick(&inner);
+                Ins::Peek(n, up, kind, 1 + rng.below(3) as u64, kind * 100 + 30)
+            }
             _ => {
                 let later: Vec<u32> = PARTS.into_iter().filter(|&p| p > name).collect();
                 if later.is_empty() {
@@ -153,7 +164,7 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
 /// The first version, or the next one with a few changes.
 fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
     let mut new = Module::default();
-    for kind in 0..4 {
+    for kind in 0..AROUND.len() as u32 {
         for name in STATES.into_iter().chain(SOURCES) {
             let name = kind * 100 + name;
             let before = old.map(|old| old.states.iter().find(|s| s.1 == name));
@@ -173,7 +184,7 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
         .flat_map(|kind| SINGLES.map(|s| kind * 100 + s))
         .filter(|_| rng.percent(95))
         .collect();
-    for kind in 0..4 {
+    for kind in 0..AROUND.len() as u32 {
         for short in EVENTS
             .into_iter()
             .chain(SINGLES)
@@ -183,6 +194,8 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             let name = kind * 100 + short;
             let exists = match short {
                 10..20 => singles.contains(&name),
+                // They are here only to be fetched, with their parts.
+                0..4 if INPUTS.contains(&kind) => false,
                 30..40 => has(&name),
                 40.. => true,
                 _ => rng.percent(97),
@@ -192,7 +205,9 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             }
             let fits = |code: &&Vec<Ins>| {
                 code.iter().all(|ins| match ins {
-                    Ins::Read(_, _, name) | Ins::Write(_, name, _) => has(name),
+                    Ins::Read(_, _, name)
+                    | Ins::Write(_, name, _)
+                    | Ins::Peek(_, _, _, _, name) => has(name),
                     Ins::Single(_, name, ..) => singles.contains(name),
                     _ => true,
                 })
@@ -230,7 +245,12 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
         // A function runs only in its own kind of scope.
         let kind = scopes.iter().find(|s| s.0 == scope).map_or(kind, |s| s.1);
         let source = kind * 100 + rng.pick(&SOURCES);
-        let (name, step) = match rng.below(100) {
+        let (name, step) = match rng.below(114) {
+            // Nothing else happens in the scope for some inputs.
+            0..=36 if INPUTS.contains(&kind) => {
+                app.refresh(scope, source);
+                ("refresh", format!("3 {scope} {source}"))
+            }
             0..=36 => {
                 let func = kind * 100 + rng.pick(&EVENTS);
                 let input = rng.below(10) as i64;
@@ -266,6 +286,23 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
                 modules.push(new.clone());
                 app.load(new, now);
                 ("load", format!("5 {} {}", modules.len() - 1, u8::from(now)))
+            }
+            100..=109 => {
+                // Each kind of source belongs to one kind of scope, and there's always the app.
+                let inside = |&k: &u32| AROUND[k as usize] == Some(kind);
+                let (scope, kind) = match INPUTS.clone().find(inside) {
+                    Some(inner) => (scope, inner),
+                    None => (APP, INPUTS.start),
+                };
+                let (key, shown) = (1 + rng.below(3) as i64, rng.percent(60));
+                app.source(scope, kind, key, shown);
+                let shown = u8::from(shown);
+                ("source", format!("7 {scope} {kind} {key} {shown}"))
+            }
+            110..=113 => {
+                let kept = rng.below(3);
+                app.forget(kept);
+                ("forget", format!("8 {kept}"))
             }
             _ => {
                 app.cleanup();
@@ -317,6 +354,9 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Num(r, n) => write!(to, " 0 {r} {n}"),
                 Ins::Add(r, a, n) => write!(to, " 1 {r} {a} {n}"),
                 Ins::Read(r, up, name) => write!(to, " 2 {r} {up} {name}"),
+                Ins::Peek(r, up, kind, key, name) => {
+                    write!(to, " 15 {r} {up} {kind} {key} {name}")
+                }
                 Ins::Write(up, name, a) => write!(to, " 3 {up} {name} {a}"),
                 Ins::Make(r) => write!(to, " 4 {r}"),
                 Ins::Get(r, a, name) => write!(to, " 5 {r} {a} {name}"),

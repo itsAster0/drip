@@ -282,6 +282,17 @@ enum Stage {
     Closed,
 }
 
+/// Who keeps a scope.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stay {
+    /// It's open until somebody closes it.
+    Always,
+    /// It holds a source for one set of inputs, and a screen shows it.
+    Shown,
+    /// No screen shows it. The number grows with time.
+    Left(u64),
+}
+
 #[derive(Clone, Copy)]
 struct Scope {
     number: u64,
@@ -290,6 +301,7 @@ struct Scope {
     kind: u32,
     key: u64,
     stage: Stage,
+    stay: Stay,
 }
 
 struct Version {
@@ -326,6 +338,7 @@ impl Live {
                 kind: 0,
                 key: 0,
                 stage: Stage::Open,
+                stay: Stay::Always,
             }],
             tasks: Vec::new(),
             queue: Vec::new(),
@@ -357,7 +370,55 @@ impl Live {
         self.settle(out);
     }
 
-    /// A source is shown, or `refresh()`.
+    /// Finds the place for one set of inputs of a source such as `seats(bus)`, or makes it. It's a scope of its own, for
+    /// [`refresh`](Self::refresh) and [`leave`](Self::leave). Many of a kind can be open, and closing `parent` closes them. `key` is
+    /// the inputs as one number, as for other scopes. `shown` says that a screen shows it now. Without it, an event only asks.
+    pub fn source(
+        &mut self,
+        out: &mut impl Outside,
+        parent: u64,
+        kind: u32,
+        key: u64,
+        shown: bool,
+    ) -> Option<u64> {
+        if !self.is_open(parent) {
+            out.say(Out::Refused);
+            return None;
+        }
+        let (number, new) = match self.find(parent, kind, key) {
+            Some(number) => (number, false),
+            None => (self.add_scope(out, parent, kind, key), true),
+        };
+        if shown {
+            self.keep(number, Stay::Shown);
+        } else if new {
+            self.keep(number, Stay::Left(number));
+        }
+        Some(number)
+    }
+
+    /// Closes the places for inputs that no screen shows and no task needs, apart from the `kept` that were left last.
+    pub fn forget(&mut self, out: &mut impl Outside, kept: usize) {
+        let mut idle = Vec::new();
+        for (at, s) in self.scopes.iter().enumerate() {
+            if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
+                && !self.tasks.iter().any(|t| self.sees(t, s.number))
+            {
+                idle.push((since, at));
+            }
+        }
+        idle.sort_unstable();
+        idle.truncate(idle.len().saturating_sub(kept));
+        for &(_, at) in &idle {
+            self.scopes[at].stage = Stage::Closing;
+        }
+        if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
+            self.close_marked(out, first);
+        }
+        self.settle(out);
+    }
+
+    /// A source is shown, or `refresh()`. One with inputs starts with the key of its scope, any other with 0.
     pub fn refresh(&mut self, out: &mut impl Outside, scope: u64, source: u32) {
         if let Some(t) = self.tasks.iter().find(|t| t.fetches(scope, source)) {
             if t.version == self.versions[0].number {
@@ -366,18 +427,23 @@ impl Live {
             }
             self.stop(out, |_, t| t.fetches(scope, source));
         }
+        let inputs = self.scope(scope).filter(|s| s.stay != Stay::Always);
         let ask = Ask {
             scope,
             func: source,
-            input: 0,
+            input: inputs.map_or(0, |s| s.key),
         };
         self.start(out, Job::Source, ask);
         self.settle(out);
     }
 
-    /// No screen shows the source any more.
+    /// No screen shows the source any more. What it holds stays. For one with inputs that's until [`forget`](Self::forget).
     pub fn leave(&mut self, out: &mut impl Outside, scope: u64, source: u32) {
         self.stop(out, |_, t| t.fetches(scope, source));
+        if self.scope(scope).is_some_and(|s| s.stay == Stay::Shown) {
+            let since = self.number();
+            self.keep(scope, Stay::Left(since));
+        }
         self.settle(out);
     }
 
@@ -470,6 +536,14 @@ impl Live {
         self.around(scope).map(|s| (s.kind, s.key))
     }
 
+    /// The place for these inputs of a source, if it's kept. An event that reads `seats(bus).value` looks here, and finds the empty
+    /// value when there is none.
+    pub fn find(&self, parent: u64, kind: u32, key: u64) -> Option<u64> {
+        let fits =
+            |s: &&Scope| s.stage == Stage::Open && (s.parent, s.kind, s.key) == (parent, kind, key);
+        self.scopes.iter().find(fits).map(|s| s.number)
+    }
+
     fn scope(&self, number: u64) -> Option<&Scope> {
         let at = self.scopes.binary_search_by_key(&number, |s| s.number);
         at.ok().map(|at| &self.scopes[at])
@@ -499,6 +573,11 @@ impl Live {
         self.is_live(task.scope)
             && task.inside.iter().all(|&s| self.is_live(s))
             && task.outers.iter().all(there)
+    }
+
+    /// The task is in this scope, or in one inside it.
+    fn sees(&self, t: &Task, scope: u64) -> bool {
+        self.is_in(t.scope, scope) || t.inside.iter().any(|&s| self.is_in(s, scope))
     }
 
     /// Some task of this version waits.
@@ -783,6 +862,12 @@ impl Live {
 
 /// Scopes and versions.
 impl Live {
+    fn keep(&mut self, scope: u64, stay: Stay) {
+        if let Ok(at) = self.scopes.binary_search_by_key(&scope, |s| s.number) {
+            self.scopes[at].stay = stay;
+        }
+    }
+
     fn add_scope(&mut self, out: &mut impl Outside, parent: u64, kind: u32, key: u64) -> u64 {
         let number = self.number();
         self.scopes.push(Scope {
@@ -791,6 +876,7 @@ impl Live {
             kind,
             key,
             stage: Stage::Open,
+            stay: Stay::Always,
         });
         out.say(Out::Opened { scope: number });
         number
@@ -805,11 +891,16 @@ impl Live {
     /// Closes a scope with everything inside it, and stops what waits there. Its state stays for the running task.
     fn close(&mut self, out: &mut impl Outside, at: usize) {
         self.scopes[at].stage = Stage::Closing;
+        self.close_marked(out, at);
+    }
+
+    /// Closes what is `Closing`, of which this is the first.
+    fn close_marked(&mut self, out: &mut impl Outside, at: usize) {
         for at in at + 1..self.scopes.len() {
             let Scope { parent, stage, .. } = self.scopes[at];
             if !self.is_live(parent) {
                 self.scopes[at].stage = match stage {
-                    Stage::Open => Stage::Closing,
+                    Stage::Open | Stage::Closing => Stage::Closing,
                     _ => Stage::Closed,
                 };
             }
@@ -841,12 +932,9 @@ impl Live {
                 stage,
                 ..
             } = self.scopes[at];
-            let sees = |t: &Task| {
-                self.is_in(t.scope, number) || t.inside.iter().any(|&s| self.is_in(s, number))
-            };
             let stays = match stage {
                 Stage::Open => true,
-                Stage::Left => self.tasks.iter().any(sees),
+                Stage::Left => self.tasks.iter().any(|t| self.sees(t, number)),
                 Stage::Closing | Stage::Closed => false,
             };
             if stays {

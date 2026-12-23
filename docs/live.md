@@ -111,6 +111,10 @@ It also runs all 720 orders of these steps for an event with two parts: it start
 account closes, and another event writes the same state. The second answer is good, fails (`fails`), or is undone around the parts
 (`undone`) or in its part (`inside`). All 2,880 are right.
 
+And it runs all 5,040 orders of seven steps for a source with one input: a screen shows it for 5 and for 6, both answers come, each
+leaves, 5 comes back, and one step ends some. That one forgets all that nobody shows (`none`), or all but one (`one`), or closes the account
+(`close`). All 15,120 are right.
+
 Each trace is a line with its order, then one for each step:
 
 `switch: began 8 7, cancel 6, ended 5 stopped, closed 4 | code 7 | tasks - | 1.12=(9 0) 9.10=0`

@@ -20,6 +20,8 @@ pub enum Ins {
     Read(usize, usize, u32),
     /// up, name of the state, a
     Write(usize, u32, usize),
+    /// r, up, kind, key, name: state of the source with these inputs right inside that scope, or 0
+    Peek(usize, usize, u32, u64, u32),
     /// r = a new record
     Make(usize),
     /// r = a.field
@@ -138,6 +140,10 @@ impl Phone {
                 Ins::Read(r, up, name) => {
                     let scope = task.scope(up);
                     regs[r] = self.get(Cell::State { scope, name });
+                }
+                Ins::Peek(r, up, kind, key, name) => {
+                    let found = task.live().find(task.scope(up), kind, number(key as i64));
+                    regs[r] = found.map_or(0, |scope| self.get(Cell::State { scope, name }));
                 }
                 Ins::Write(up, name, a) => {
                     let scope = task.scope(up);
@@ -287,6 +293,15 @@ impl App {
 
     pub fn leave(&mut self, scope: u64, source: u32) {
         self.live.leave(&mut self.phone, scope, source);
+    }
+
+    pub fn source(&mut self, scope: u64, kind: u32, key: i64, shown: bool) -> Option<u64> {
+        self.live
+            .source(&mut self.phone, scope, kind, number(key), shown)
+    }
+
+    pub fn forget(&mut self, kept: usize) {
+        self.live.forget(&mut self.phone, kept);
     }
 
     pub fn load(&mut self, module: Module, now: bool) {
