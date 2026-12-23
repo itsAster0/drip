@@ -1,0 +1,315 @@
+//! Random apps and random steps. Every number in a step is chosen while the app runs, so that most steps hit something
+//! that is there. The apps follow the rules that the compiler and the check will enforce: a function belongs to one kind of
+//! scope, and only names what exists there.
+
+use crate::toy::{App, Ins, Module, said_text};
+use drip_engine::live::{APP, Out, Root};
+use drip_fuzz::Rng;
+use std::io::{self, Write};
+
+const STEPS: usize = 50;
+
+/// The kinds of scopes, and the one that each is in. Kind 0 is the app.
+const AROUND: [Option<u32>; 4] = [None, Some(0), Some(1), Some(0)];
+
+// The names in each kind of scope, after 100 times the kind. Each second state and source holds a record.
+const EVENTS: [u32; 4] = [0, 1, 2, 3];
+const SINGLES: [u32; 2] = [10, 11];
+const STATES: [u32; 4] = [20, 21, 22, 23];
+const SOURCES: [u32; 2] = [30, 31];
+
+const NUMBERS: [usize; 4] = [0, 1, 2, 3];
+const RECORDS: [usize; 3] = [4, 5, 6];
+const NUMBER_FIELD: u32 = 20;
+const RECORD_FIELD: u32 = 21;
+
+fn kinds_around(kind: u32) -> Vec<u32> {
+    std::iter::successors(Some(kind), |&k| AROUND[k as usize]).collect()
+}
+
+fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
+    let around = kinds_around(kind);
+    let mut code = Vec::new();
+    // Without these, an account or a semester would rarely be open.
+    if name == EVENTS[0] || name == EVENTS[1] && kind == 0 {
+        let inner = (1..4).filter(|&k| AROUND[k as usize] == Some(kind));
+        if let Some(inner) = inner.clone().nth(name as usize) {
+            code.push(Ins::Enter(0, inner, 1 + rng.below(2) as u64));
+        }
+    }
+    // Registers that surely hold a record
+    let mut made: Vec<usize> = Vec::new();
+    for _ in 0..1 + rng.below(10) {
+        let up = rng.below(around.len());
+        let there = around[up] * 100;
+        let (n, r) = (rng.pick(&NUMBERS), rng.pick(&RECORDS));
+        let known = if made.is_empty() || rng.percent(3) {
+            r
+        } else {
+            rng.pick(&made)
+        };
+        let ins = match rng.below(100) {
+            0..=7 => Ins::Num(n, rng.below(10) as i64),
+            8..=17 => Ins::Add(n, rng.pick(&NUMBERS), 1 + rng.below(5) as i64),
+            18..=24 => Ins::Read(n, up, there + rng.pick(&[20, 22, 30])),
+            25..=30 => {
+                made.retain(|&m| m != r);
+                if rng.percent(70) {
+                    made.push(r);
+                }
+                Ins::Read(r, up, there + rng.pick(&[21, 23, 31]))
+            }
+            31..=43 => Ins::Write(up, there + rng.pick(&[20, 22, 30]), n),
+            44..=50 => Ins::Write(up, there + rng.pick(&[21, 23, 31]), known),
+            51..=58 => {
+                made.push(r);
+                Ins::Make(r)
+            }
+            59..=71 if made.is_empty() => {
+                made.push(r);
+                Ins::Make(r)
+            }
+            59..=61 => Ins::Get(n, known, NUMBER_FIELD),
+            62..=64 => {
+                made.retain(|&m| m != r);
+                Ins::Get(r, known, RECORD_FIELD)
+            }
+            65..=71 => Ins::Set(known, NUMBER_FIELD, n),
+            72..=75 => Ins::Set(known, RECORD_FIELD, r),
+            76..=87 => {
+                let input = if rng.percent(90) { n } else { known };
+                Ins::Call(
+                    rng.pick(&NUMBERS),
+                    rng.below(3) as u32,
+                    input,
+                    rng.percent(50),
+                )
+            }
+            88..=92 => {
+                let here: Vec<u32> = singles
+                    .iter()
+                    .copied()
+                    .filter(|s| s / 100 == around[up])
+                    .collect();
+                if here.is_empty() {
+                    continue;
+                }
+                let input = if rng.percent(75) { n } else { known };
+                Ins::Single(
+                    rng.pick(&[1, 2, 3, 7]),
+                    rng.pick(&here),
+                    up,
+                    input,
+                    rng.percent(50),
+                )
+            }
+            93..=95 => {
+                let inner: Vec<u32> = (1..4)
+                    .filter(|&k| AROUND[k as usize] == Some(around[up]))
+                    .collect();
+                if inner.is_empty() {
+                    continue;
+                }
+                let kind = rng.pick(&inner);
+                if rng.percent(60) {
+                    Ins::Enter(up, kind, 1 + rng.below(2) as u64)
+                } else {
+                    Ins::Exit(up, kind)
+                }
+            }
+            96 => Ins::Fail,
+            97 => Ins::Bug,
+            _ => Ins::Done(if rng.percent(50) { n } else { known }),
+        };
+        code.push(ins);
+    }
+    code.push(Ins::Done(if rng.percent(60) {
+        1
+    } else {
+        rng.pick(&RECORDS)
+    }));
+    code
+}
+
+/// The first version, or the next one with a few changes.
+fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
+    let mut new = Module::default();
+    for kind in 0..4 {
+        for name in STATES.into_iter().chain(SOURCES) {
+            let name = kind * 100 + name;
+            let before = old.map(|old| old.states.iter().find(|s| s.1 == name));
+            match before {
+                _ if rng.below(1000) < 8 => {}
+                Some(Some(state)) => {
+                    new.states
+                        .push((kind, name, state.2 + u64::from(rng.below(1000) < 10)));
+                }
+                _ => new.states.push((kind, name, 0)),
+            }
+        }
+    }
+    // A function that names state which is gone can't be built. So all of them stay in some version until then.
+    let has = |name: &u32| new.states.iter().any(|s| s.1 == *name);
+    let singles: Vec<u32> = (0..4)
+        .flat_map(|kind| SINGLES.map(|s| kind * 100 + s))
+        .filter(|_| rng.percent(95))
+        .collect();
+    for kind in 0..4 {
+        for short in EVENTS.into_iter().chain(SINGLES).chain(SOURCES) {
+            let name = kind * 100 + short;
+            let exists = match short {
+                10..20 => singles.contains(&name),
+                30.. => has(&name),
+                _ => rng.percent(97),
+            };
+            if !exists {
+                continue;
+            }
+            let fits = |code: &&Vec<Ins>| {
+                code.iter().all(|ins| match ins {
+                    Ins::Read(_, _, name) | Ins::Write(_, name, _) => has(name),
+                    Ins::Single(_, name, ..) => singles.contains(name),
+                    _ => true,
+                })
+            };
+            let same = old.and_then(|old| old.funcs.iter().find(|f| f.0 == name));
+            let same = same.map(|f| &f.1).filter(fits).filter(|_| rng.percent(75));
+            let code = same.cloned().unwrap_or_else(|| {
+                let mut code = function(rng, kind, short, &singles);
+                code.retain(|ins| fits(&&vec![*ins]));
+                code
+            });
+            new.funcs.push((name, code));
+        }
+    }
+    new
+}
+
+/// One app with its steps on one line of `apps`, and one line in `lines` for each step.
+pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Result<()> {
+    let rng = &mut Rng::new(seed);
+    let mut modules = vec![module(rng, None)];
+    let mut steps = Vec::new();
+    let mut app = App::new(modules[0].clone());
+    let mut calls: Vec<u64> = Vec::new();
+    let mut waiting: Vec<u64> = Vec::new();
+    writeln!(lines, "run {seed}")?;
+    for _ in 0..STEPS {
+        let scopes: Vec<(u64, u32)> = app.live.scopes().collect();
+        // Sometimes one that never was, or is closed already
+        let (scope, kind) = if rng.percent(3) {
+            (APP + rng.below(60) as u64, rng.below(4) as u32)
+        } else {
+            rng.pick(&scopes)
+        };
+        // A function runs only in its own kind of scope.
+        let kind = scopes.iter().find(|s| s.0 == scope).map_or(kind, |s| s.1);
+        let source = kind * 100 + rng.pick(&SOURCES);
+        let (name, step) = match rng.below(100) {
+            0..=36 => {
+                let func = kind * 100 + rng.pick(&EVENTS);
+                let input = rng.below(10) as i64;
+                app.event(scope, func, input);
+                ("event", format!("0 {scope} {func} {input}"))
+            }
+            37..=70 => {
+                let call = if waiting.is_empty() || rng.percent(10) {
+                    1 + rng.below(1 + calls.last().map_or(5, |&c| c as usize)) as u64
+                } else {
+                    rng.pick(&waiting)
+                };
+                if rng.percent(35) {
+                    app.answer(call, None);
+                    ("answer", format!("2 {call}"))
+                } else {
+                    let value = rng.below(100) as i64;
+                    app.answer(call, Some(value));
+                    ("answer", format!("1 {call} {value}"))
+                }
+            }
+            71..=80 => {
+                app.refresh(scope, source);
+                ("refresh", format!("3 {scope} {source}"))
+            }
+            81..=83 => {
+                app.leave(scope, source);
+                ("leave", format!("4 {scope} {source}"))
+            }
+            84..=90 => {
+                let new = module(rng, modules.last());
+                let now = rng.percent(40);
+                modules.push(new.clone());
+                app.load(new, now);
+                ("load", format!("5 {} {}", modules.len() - 1, u8::from(now)))
+            }
+            _ => {
+                app.cleanup();
+                ("move", "6".into())
+            }
+        };
+        steps.push(step);
+        let said = app.said();
+        for out in &said {
+            match *out {
+                Out::Start { call, .. } => {
+                    calls.push(call);
+                    waiting.push(call);
+                }
+                Out::Cancel { call } => waiting.retain(|&c| c != call),
+                _ => {}
+            }
+        }
+        if let ("answer", Some(call)) = (name, steps.last().and_then(|s| s.split(' ').nth(1))) {
+            waiting.retain(|c| c.to_string() != call);
+        }
+        let mut notes = 0;
+        app.live
+            .roots(|root| notes += usize::from(matches!(root, Root::Old { .. })));
+        let (said, text, rows) = (said_text(&said), app.text(3), app.rows());
+        writeln!(
+            lines,
+            "{name}: {said} | {text} | {rows} rows, {notes} notes"
+        )?;
+    }
+    write!(apps, "{seed} {}", modules.len())?;
+    for module in &modules {
+        write_module(module, apps)?;
+    }
+    writeln!(apps, " {STEPS} {}", steps.join(" "))
+}
+
+/// Numbers only: how many there are of something, then each of them. An instruction starts with its place in the model's list.
+fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
+    write!(to, " {}", module.states.len())?;
+    for (kind, name, shape) in &module.states {
+        write!(to, " {kind} {name} {shape}")?;
+    }
+    write!(to, " {}", module.funcs.len())?;
+    for (name, code) in &module.funcs {
+        write!(to, " {name} {}", code.len())?;
+        for ins in code {
+            match *ins {
+                Ins::Num(r, n) => write!(to, " 0 {r} {n}"),
+                Ins::Add(r, a, n) => write!(to, " 1 {r} {a} {n}"),
+                Ins::Read(r, up, name) => write!(to, " 2 {r} {up} {name}"),
+                Ins::Write(up, name, a) => write!(to, " 3 {up} {name} {a}"),
+                Ins::Make(r) => write!(to, " 4 {r}"),
+                Ins::Get(r, a, name) => write!(to, " 5 {r} {a} {name}"),
+                Ins::Set(a, name, r) => write!(to, " 6 {a} {name} {r}"),
+                Ins::Call(r, effect, a, undo) => {
+                    write!(to, " 7 {r} {effect} {a} {}", u8::from(undo))
+                }
+                Ins::Single(r, name, up, a, undo) => {
+                    write!(to, " 8 {r} {name} {up} {a} {}", u8::from(undo))
+                }
+                Ins::Enter(up, kind, key) => write!(to, " 9 {up} {kind} {key}"),
+                Ins::Exit(up, kind) => write!(to, " 10 {up} {kind}"),
+                Ins::Done(a) => write!(to, " 11 {a}"),
+                Ins::Fail => write!(to, " 12"),
+                Ins::Bug => write!(to, " 13"),
+                Ins::Into(_) | Ins::Back => unreachable!("not in the model"),
+            }?;
+        }
+    }
+    Ok(())
+}
