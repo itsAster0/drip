@@ -276,7 +276,7 @@ fn accepted_modules_keep_memory_safe() {
         }
     };
     let mut seen = Seen::default();
-    for seed in 1..=2500 {
+    for seed in 1..=4000 {
         let mut random = Random(0x9e37_79b9_7f4a_7c15_u64.wrapping_mul(seed));
         let mut m = Module {
             types: vec![Type::Int, Type::List(0), Type::Opt(1), Type::Bool],
@@ -310,7 +310,18 @@ fn accepted_modules_keep_memory_safe() {
             for _ in 0..=random.below(3) {
                 let f = random.below(4);
                 let at = 1 + random.below(LEN - 2);
-                changed.funcs[f].code[at] = random_ins(&mut random, at);
+                let one = random_ins(&mut random, at);
+                changed.funcs[f].code[at] = one;
+                if one.op == Op::Call && random.below(4) == 0 {
+                    // Lending one input to another is what a call has to be careful with.
+                    let mut input = || one.a + 1 + random.below(3) as u8;
+                    changed.funcs[f].code[at - 1] = Ins {
+                        op: Op::Lend,
+                        a: input(),
+                        b: input(),
+                        ..nothing(0)
+                    };
+                }
             }
             let Ok(checked) = check(changed.clone()) else {
                 continue;
