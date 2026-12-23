@@ -88,3 +88,26 @@ What each has to get right:
     follow from one belong to the plugins for these.
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
+
+## A release manager
+
+An idea for when every step of the [plan](plan.md) is done, also the comparison with Mate. It changes nothing in step 10.
+
+A plugin for the developer's tools adds to `drip release`: a service that hands out releases, which anyone can run on a server of
+their own, and a dashboard for it that can be left out. Mate does something like it for Google Play: it promotes a release, sends it
+to more phones step by step and announces it. That is in `admin/src/components/ReleasesPanel.svelte` and `backend/convex/releases.ts`.
+
+- **It shows** which installed builds can take a release over the air, which need the store and why, and how many phones have each
+  release, with its list of changes.
+- **It does** channels, sending to a part of the phones first, moving a release from one channel to the next, and pausing, also by
+  itself when crashes go up.
+- **Going back** is a new signed release with the last good code. The phone never takes an older number.
+
+What it has to get right:
+
+- It uses the planning and signing of [`drip release`](release.md) and has no rules of its own about what may go which way.
+- The key stays on the developer's computer or in CI. The service only ever gets signed releases, so it can hold one back but not
+  change one.
+- The phone finds, checks and undoes updates in native code without it. So a broken script or a service that is gone can't stop a
+  repair.
+- Nothing of it is in the engine on the phone. Counting phones and crashes is a plugin of its own that an app chooses.
