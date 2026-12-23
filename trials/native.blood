@@ -1,0 +1,336 @@
+/// How close typed instructions on raw 64-bit slots come to compiled Blood.
+namespace bench
+
+const SLOTS: u64 = 16384
+const MASK: u64 = 16383
+
+@derive(Copy, Eq)
+enum Op { ConstI, AddI, AddIK, MulIK, RemIK, JgeIK, JgeI, JleI, Call, Ret, Loop, Get, GetAt, Set, SetAt, Push, Field, ConstN, AddN, MulN, ToNum, EachRow, AddField, SumColumn, JleItems, SwapItems, RemFast, AddRem, MulAddN, ScaleN, BlockRange, BlockRem, BlockSum, BlockScale, BlockSumN }
+/// 8 bytes. `k` is a constant, a place to jump to or a function.
+@derive(Copy)
+struct Ins { op: Op, a: u8 = 0, b: u8 = 0, c: u8 = 0, k: i32 = 0 }
+@derive(Copy)
+struct Back { pc: u32, base: u32 }
+struct Vm { r: [i64; 16384], frames: Vec<Back>, lists: Vec<Vec<i64>>, cols: Vec<Vec<i64>>, nums: Vec<f64>, divs: Vec<Div>, blocks: Vec<[i64; 256]>, len: u64 }
+/// Division by a constant, worked out at build time: a multiply and a shift for 0 to 2^31 - 1.
+@derive(Copy)
+struct Div { d: u64, m: u64, s: u32 }
+fn Div.of(d: u64) -> Div {
+    let l: u32 = 0
+    while (1u64 << l) < d { l += 1 }
+    Div { d, m: ((1u64 << (31 + l)) + d - 1) / d, s: 31 + l }
+}
+@inline(always) @overflow(wrap) fn Div.rem(v: Div, x: i64) -> i64 {
+    let u = x.cast_unsigned()
+    if u < 2147483648 { (u - ((u * v.m) >> v.s) * v.d).cast_signed() } else { x.rem_floor(v.d.cast_signed()) }
+}
+@inline(never) @overflow(wrap) fn rem_block(xs: [i64; 256], mut out: [i64; 256], n: u64, v: Div) {
+    let high: i64 = 0
+    for x in xs { high = high | x }
+    if n == 256 && high.cast_unsigned() < 2147483648 {
+        for i in 0..256u64 { let u = xs[i].cast_unsigned() & 2147483647; out[i] = (u - ((u * v.m) >> v.s) * v.d).cast_signed() }
+    } else { for i in 0..n { out[i & 255] = v.rem(xs[i & 255]) } }
+}
+
+@inline(always) fn at(base: u64, x: u8) -> u64 { (base + x.to_u64()) & MASK }
+@inline(always) fn num(x: i64) -> f64 { std.f64.from_bits(x.cast_unsigned()) }
+@inline(always) fn bits(x: f64) -> i64 { std.f64.to_bits(x).cast_signed() }
+
+@inline(never) fn scale_block(xs: [i64; 256], mut out: [i64; 256], k: f64) { for i in 0..256u64 { out[i] = bits(xs[i].to_f64() * k) } }
+
+fn Vm.run(mut m: Vm, code: [Ins], start: u64) -> Option<i64> {
+    let pc = start
+    let base: u64 = 0
+    let steps: u64 = 0
+    m.frames.clear()
+    loop {
+        let i = code[pc]
+        pc += 1
+        match i.op {
+            .ConstI => m.r[at(base, i.a)] = i.k.to_i64()
+            .ConstN => m.r[at(base, i.a)] = bits(m.nums[i.k.to_u64()])
+            .AddI => {
+                let x = m.r[at(base, i.b)]
+                let y = m.r[at(base, i.c)]
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return .None }
+                m.r[at(base, i.a)] = s
+            }
+            .AddIK => {
+                let x = m.r[at(base, i.b)]
+                let y = i.k.to_i64()
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return .None }
+                m.r[at(base, i.a)] = s
+            }
+            .MulIK => m.r[at(base, i.a)] = m.r[at(base, i.b)] * i.k.to_i64()
+            .RemIK => {
+                let x = m.r[at(base, i.b)]
+                m.r[at(base, i.a)] = if x >= 0 && x <= 4294967295 { (x.to_u32() % i.k.to_u32()).to_i64() } else { x.rem_floor(i.k.to_i64()) }
+            }
+            .AddN => m.r[at(base, i.a)] = bits(num(m.r[at(base, i.b)]) + num(m.r[at(base, i.c)]))
+            .MulN => m.r[at(base, i.a)] = bits(num(m.r[at(base, i.b)]) * num(m.r[at(base, i.c)]))
+            .ToNum => m.r[at(base, i.a)] = bits(m.r[at(base, i.b)].to_f64())
+            .JgeIK => { if m.r[at(base, i.a)] >= i.c.to_i64() { pc = i.k.to_u64() } }
+            .JgeI => { if m.r[at(base, i.a)] >= m.r[at(base, i.b)] { pc = i.k.to_u64() } }
+            .JleI => { if m.r[at(base, i.a)] <= m.r[at(base, i.b)] { pc = i.k.to_u64() } }
+            .Call => {
+                steps += 1
+                m.frames.push(Back { pc: pc.to_u32(), base: base.to_u32() })
+                base += i.b.to_u64()
+                if base > SLOTS - 256 { return .None }
+                pc = i.k.to_u64()
+            }
+            .Ret => {
+                let v = m.r[at(base, i.a)]
+                m.r[base & MASK] = v
+                let .Some(f) = (try m.frames.pop()).ok() else { return .Some(v) }
+                pc = f.pc.to_u64()
+                base = f.base.to_u64()
+            }
+            .Loop => {
+                steps += 1
+                if steps > 100_000_000 { return .None }
+                let n = m.r[at(base, i.a)] + 1
+                m.r[at(base, i.a)] = n
+                if n < m.r[at(base, i.b)] { pc = i.k.to_u64() }
+            }
+            .Get => {
+                let l = m.r[at(base, i.b)].cast_unsigned()
+                let n = m.r[at(base, i.c)].cast_unsigned()
+                if n >= m.lists[l].len() { return .None }
+                m.r[at(base, i.a)] = m.lists[l][n]
+            }
+            .GetAt => {
+                let l = m.r[at(base, i.b)].cast_unsigned()
+                let n = (m.r[at(base, i.c)] + i.k.to_i64()).cast_unsigned()
+                if n >= m.lists[l].len() { return .None }
+                m.r[at(base, i.a)] = m.lists[l][n]
+            }
+            .Set => {
+                let l = m.r[at(base, i.a)].cast_unsigned()
+                let n = m.r[at(base, i.b)].cast_unsigned()
+                if n >= m.lists[l].len() { return .None }
+                m.lists[l][n] = m.r[at(base, i.c)]
+            }
+            .SetAt => {
+                let l = m.r[at(base, i.a)].cast_unsigned()
+                let n = (m.r[at(base, i.b)] + i.k.to_i64()).cast_unsigned()
+                if n >= m.lists[l].len() { return .None }
+                m.lists[l][n] = m.r[at(base, i.c)]
+            }
+            .Push => m.lists[m.r[at(base, i.a)].cast_unsigned()].push(m.r[at(base, i.b)])
+            .RemFast => m.r[at(base, i.a)] = m.divs[i.k.to_u64()].rem(m.r[at(base, i.b)])
+            .AddRem => {
+                let x = m.r[at(base, i.a)]
+                let y = m.divs[i.k.to_u64()].rem(m.r[at(base, i.b)])
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return .None }
+                m.r[at(base, i.a)] = s
+            }
+            // a = a * b + c
+            .MulAddN => m.r[at(base, i.a)] = bits(num(m.r[at(base, i.a)]) * num(m.r[at(base, i.b)]) + num(m.r[at(base, i.c)]))
+            // An int times a decimal
+            .ScaleN => m.r[at(base, i.a)] = bits(m.r[at(base, i.b)].to_f64() * num(m.r[at(base, i.c)]))
+            // The next 256 numbers of a range, or a jump when it is done
+            .BlockRange => {
+                let from = m.r[at(base, i.b)]
+                let left = m.r[at(base, i.c)] - from
+                steps += 256
+                if steps > 100_000_000 { return .None }
+                if left <= 0 { pc = i.k.to_u64() } else {
+                    m.len = if left > 256 { 256 } else { left.to_u64() }
+                    let n = from
+                    for x in mut m.blocks[i.a.to_u64()] { x = n; n = n.wrapping_add(1) }
+                    m.r[at(base, i.b)] = from + m.len.to_i64()
+                }
+            }
+            .BlockRem => {
+                let xs = m.blocks[i.b.to_u64()]
+                rem_block(xs, mut m.blocks[i.a.to_u64()], m.len, m.divs[i.k.to_u64()])
+            }
+            .BlockScale => {
+                let k = num(m.r[at(base, i.c)])
+                let xs = m.blocks[i.b.to_u64()]
+                scale_block(xs, mut m.blocks[i.a.to_u64()], k)
+            }
+            .BlockSum => {
+                let t = m.r[at(base, i.a)]
+                let bad: i64 = 0
+                for x in m.blocks[i.b.to_u64()][0..m.len] { let s = t.wrapping_add(x); bad = bad | ((t ^ s) & (x ^ s)); t = s }
+                if bad < 0 { return .None }
+                m.r[at(base, i.a)] = t
+                pc = i.k.to_u64()
+            }
+            .BlockSumN => {
+                let t = num(m.r[at(base, i.a)])
+                for x in m.blocks[i.b.to_u64()][0..m.len] { t += num(x) }
+                m.r[at(base, i.a)] = bits(t)
+                pc = i.k.to_u64()
+            }
+            // The next item of a list, or a jump when there is none.
+            .EachRow => {
+                steps += 1
+                if steps > 100_000_000 { return .None }
+                let l = m.r[at(base, i.b)].cast_unsigned()
+                let n = m.r[at(base, i.c)].cast_unsigned()
+                if n >= m.lists[l].len() { pc = i.k.to_u64() } else {
+                    m.r[at(base, i.a)] = m.lists[l][n]
+                    m.r[at(base, i.c)] = n.cast_signed() + 1
+                }
+            }
+            .AddField => {
+                let x = m.r[at(base, i.a)]
+                let y = m.cols[i.c.to_u64()][m.r[at(base, i.b)].cast_unsigned()]
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return .None }
+                m.r[at(base, i.a)] = s
+                pc = i.k.to_u64()
+            }
+            .SumColumn => {
+                let t: i64 = 0
+                let col: [i64] = m.cols[i.c.to_u64()]
+                for x in m.lists[m.r[at(base, i.b)].cast_unsigned()] { t += col[x.cast_unsigned()] }
+                m.r[at(base, i.a)] = t
+            }
+            // if xs[j] <= xs[j + 1] jump
+            .JleItems => {
+                let l = m.r[at(base, i.a)].cast_unsigned()
+                let n = m.r[at(base, i.b)].cast_unsigned()
+                let xs: [i64] = m.lists[l]
+                if n >= xs.len() || n + 1 >= xs.len() { return .None }
+                if xs[n] <= xs[n + 1] { pc = i.k.to_u64() }
+            }
+            .SwapItems => {
+                let l = m.r[at(base, i.a)].cast_unsigned()
+                let n = m.r[at(base, i.b)].cast_unsigned()
+                if n + 1 >= m.lists[l].len() { return .None }
+                let x = m.lists[l][n]
+                m.lists[l][n] = m.lists[l][n + 1]
+                m.lists[l][n + 1] = x
+            }
+            .Field => m.r[at(base, i.a)] = m.cols[i.c.to_u64()][m.r[at(base, i.b)].cast_unsigned()]
+        }
+    }
+}
+
+@derive(Copy)
+struct Card { title: i64, body: i64, likes: i64 }
+
+@inline(never) fn fib(n: i64) -> i64 { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+@inline(never) fn sum(n: i64) -> i64 { let t: i64 = 0; for i in 0..n { t += i % 7 }
+    t
+}
+@inline(never) fn sort(mut xs: Vec<i64>) {
+    for i in 0..400i64 { xs.push((i * 7919) % 1009) }
+    for _ in 0..400u64 { for j in 0..399u64 { if xs[j] > xs[j + 1] { let t = xs[j]; xs[j] = xs[j + 1]; xs[j + 1] = t } } }
+}
+@inline(never) fn total(cards: [Card]) -> i64 { let t: i64 = 0; for c in cards { t += c.likes }
+    t
+}
+@inline(never) fn decimals(n: i64) -> f64 { let t = 0.0; for i in 0..n { t = t * 0.999 + i.to_f64() * 0.5 }
+    t
+}
+
+@inline(never) fn dsum(n: i64) -> f64 { let t = 0.0; for i in 0..n { t += i.to_f64() * 0.5 }
+    t
+}
+
+fn mid(mut ns: Vec<u64>) -> f64 { ns.sort(); ns[ns.len() / 2].to_f64() / 1000.0 }
+
+pub fn main() -> u8 { provide { std.sys.Host } { run() } }
+
+fn run() -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let code: Vec<Ins> = [
+        // 0: fib
+        Ins { op: .JgeIK, a: 0, c: 2, k: 2 }, Ins { op: .Ret, a: 0 }
+        Ins { op: .AddIK, a: 1, b: 0, k: -1 }, Ins { op: .Call, b: 1, k: 0 }
+        Ins { op: .AddIK, a: 2, b: 0, k: -2 }, Ins { op: .Call, b: 2, k: 0 }
+        Ins { op: .AddI, a: 1, b: 1, c: 2 }, Ins { op: .Ret, a: 1 }
+        // 8: sum
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }, Ins { op: .JgeI, a: 2, b: 0, k: 14 }
+        Ins { op: .RemIK, a: 3, b: 2, k: 7 }, Ins { op: .AddI, a: 1, b: 1, c: 3 }, Ins { op: .Loop, a: 2, b: 0, k: 11 }
+        Ins { op: .Ret, a: 1 }
+        // 15: sort. 0 list, 1 = 400, 2 = 399, 3 i, 4 j, 5 and 6 items
+        Ins { op: .ConstI, a: 1, k: 400 }, Ins { op: .ConstI, a: 2, k: 399 }, Ins { op: .ConstI, a: 3 }
+        Ins { op: .MulIK, a: 5, b: 3, k: 7919 }, Ins { op: .RemIK, a: 5, b: 5, k: 1009 }, Ins { op: .Push, a: 0, b: 5 }
+        Ins { op: .Loop, a: 3, b: 1, k: 18 }, Ins { op: .ConstI, a: 3 }
+        Ins { op: .ConstI, a: 4 }
+        Ins { op: .Get, a: 5, b: 0, c: 4 }, Ins { op: .GetAt, a: 6, b: 0, c: 4, k: 1 }, Ins { op: .JleI, a: 5, b: 6, k: 29 }
+        Ins { op: .Set, a: 0, b: 4, c: 6 }, Ins { op: .SetAt, a: 0, b: 4, c: 5, k: 1 }
+        Ins { op: .Loop, a: 4, b: 2, k: 24 }, Ins { op: .Loop, a: 3, b: 1, k: 23 }, Ins { op: .Ret, a: 5 }
+        // 32: fields. 0 list, 1 total, 2 i, 3 = count, 4 card, 5 likes
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }, Ins { op: .ConstI, a: 3, k: 10000 }
+        Ins { op: .Get, a: 4, b: 0, c: 2 }, Ins { op: .Field, a: 5, b: 4, c: 2 }, Ins { op: .AddI, a: 1, b: 1, c: 5 }
+        Ins { op: .Loop, a: 2, b: 3, k: 35 }, Ins { op: .Ret, a: 1 }
+        // 40: decimals. 0 n, 1 t, 2 i, 3 one term, 5 = 0.999, 6 = 0.5
+        Ins { op: .ConstN, a: 1, k: 0 }, Ins { op: .ConstI, a: 2 }, Ins { op: .ConstN, a: 5, k: 1 }, Ins { op: .ConstN, a: 6, k: 2 }
+        Ins { op: .ToNum, a: 3, b: 2 }, Ins { op: .MulN, a: 3, b: 3, c: 6 }, Ins { op: .MulN, a: 1, b: 1, c: 5 }
+        Ins { op: .AddN, a: 1, b: 1, c: 3 }, Ins { op: .Loop, a: 2, b: 0, k: 44 }, Ins { op: .Ret, a: 1 }
+        // 50: fields, joined steps
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }
+        Ins { op: .EachRow, a: 4, b: 0, c: 2, k: 54 }, Ins { op: .AddField, a: 1, b: 4, c: 2, k: 52 }, Ins { op: .Ret, a: 1 }
+        // 55: fields, whole column
+        Ins { op: .SumColumn, a: 1, b: 0, c: 2 }, Ins { op: .Ret, a: 1 }
+        // 57: sort, joined steps
+        Ins { op: .ConstI, a: 1, k: 400 }, Ins { op: .ConstI, a: 2, k: 399 }, Ins { op: .ConstI, a: 3 }
+        Ins { op: .MulIK, a: 5, b: 3, k: 7919 }, Ins { op: .RemIK, a: 5, b: 5, k: 1009 }, Ins { op: .Push, a: 0, b: 5 }
+        Ins { op: .Loop, a: 3, b: 1, k: 60 }, Ins { op: .ConstI, a: 3 }
+        Ins { op: .ConstI, a: 4 }
+        Ins { op: .JleItems, a: 0, b: 4, k: 68 }, Ins { op: .SwapItems, a: 0, b: 4 }
+        Ins { op: .Loop, a: 4, b: 2, k: 66 }, Ins { op: .Loop, a: 3, b: 1, k: 65 }, Ins { op: .Ret, a: 5 }
+        // 71: loop, fast %
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }
+        Ins { op: .RemFast, a: 3, b: 2, k: 0 }, Ins { op: .AddI, a: 1, b: 1, c: 3 }, Ins { op: .Loop, a: 2, b: 0, k: 73 }, Ins { op: .Ret, a: 1 }
+        // 77: loop, joined
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }
+        Ins { op: .AddRem, a: 1, b: 2, k: 0 }, Ins { op: .Loop, a: 2, b: 0, k: 79 }, Ins { op: .Ret, a: 1 }
+        // 82: loop, 256 at a time
+        Ins { op: .ConstI, a: 1 }, Ins { op: .ConstI, a: 2 }
+        Ins { op: .BlockRange, a: 0, b: 2, c: 0, k: 87 }, Ins { op: .BlockRem, a: 1, b: 0, k: 0 }, Ins { op: .BlockSum, a: 1, b: 1, k: 84 }
+        Ins { op: .Ret, a: 1 }
+        // 88: decimals, joined
+        Ins { op: .ConstN, a: 1, k: 0 }, Ins { op: .ConstI, a: 2 }, Ins { op: .ConstN, a: 5, k: 1 }, Ins { op: .ConstN, a: 6, k: 2 }
+        Ins { op: .ScaleN, a: 3, b: 2, c: 6 }, Ins { op: .MulAddN, a: 1, b: 5, c: 3 }, Ins { op: .Loop, a: 2, b: 0, k: 92 }, Ins { op: .Ret, a: 1 }
+        // 96: decimal sum, one at a time
+        Ins { op: .ConstN, a: 1, k: 0 }, Ins { op: .ConstI, a: 2 }, Ins { op: .ConstN, a: 6, k: 2 }
+        Ins { op: .ScaleN, a: 3, b: 2, c: 6 }, Ins { op: .AddN, a: 1, b: 1, c: 3 }, Ins { op: .Loop, a: 2, b: 0, k: 99 }, Ins { op: .Ret, a: 1 }
+        // 103: decimal sum, 256 at a time
+        Ins { op: .ConstN, a: 1, k: 0 }, Ins { op: .ConstI, a: 2 }, Ins { op: .ConstN, a: 6, k: 2 }
+        Ins { op: .BlockRange, a: 0, b: 2, c: 0, k: 109 }, Ins { op: .BlockScale, a: 1, b: 0, c: 6 }, Ins { op: .BlockSumN, a: 1, b: 1, k: 106 }
+        Ins { op: .Ret, a: 1 }
+    ]
+    let rows: Vec<i64> = []
+    let ones: Vec<i64> = []
+    let twos: Vec<i64> = []
+    let likes: Vec<i64> = []
+    let cards: Vec<Card> = []
+    for i in 0..10000i64 { rows.push(i); ones.push(1); twos.push(2); likes.push(i); cards.push(Card { title: 1, body: 2, likes: i }) }
+    let m = Vm { r: [0; 16384], frames: [], lists: [[], move rows], cols: [move ones, move twos, move likes], nums: [0.0, 0.999, 0.5], divs: [Div.of(7)], blocks: [[0; 256], [0; 256]], len: 0 }
+    let xs: Vec<i64> = []
+    for (name, at, arg) in [("calls", 0u64, 27i64), ("loop", 8u64, 1000000i64), ("sort", 15u64, 0i64), ("fields", 32u64, 1i64), ("decimals", 40u64, 1000000i64), ("fields joined", 50u64, 1i64), ("fields column", 55u64, 1i64), ("loop fast rem", 71u64, 1000000i64), ("loop joined", 77u64, 1000000i64), ("loop blocks", 82u64, 1000000i64), ("decimals joined", 88u64, 1000000i64), ("dsum", 96u64, 1000000i64), ("dsum blocks", 103u64, 1000000i64)] {
+        let script: Vec<u64> = []
+        let compiled: Vec<u64> = []
+        let got: Option<i64> = .None
+        let want: i64 = 0
+        for _ in 0..101u64 {
+            m.lists[0].clear()
+            m.r[0] = arg
+            let t = std.sys.Clock.now()
+            got = m.run(code, at)
+            script.push(std.sys.Clock.now() - t)
+            xs.clear()
+            let n = arg.black_box()
+            let t = std.sys.Clock.now()
+            want = if name == "calls" { fib(n) } else if name.starts_with("loop") { sum(n) } else if name.starts_with("sort") { sort(mut xs); 0 } else if name.starts_with("fields") { total(cards) } else if name.starts_with("dsum") { bits(dsum(n)) } else { bits(decimals(n)) }
+            want = want.black_box()
+            compiled.push(std.sys.Clock.now() - t)
+        }
+        let .Some(g) = got else { return 5 }
+        if name.starts_with("sort") { for i in 0..400u64 { if m.lists[0][i] != xs[i] { return 6 } } } else if g != want { std.sys.Stdio.eprintln("$name: $g is not $want"); return 7 }
+        let a = mid(mut script)
+        let b = mid(mut compiled)
+        std.sys.Stdio.write_out("$name: script $a us, compiled $b us, ${a / b} times\n") catch { _ => {} }
+    }
+    0
+}

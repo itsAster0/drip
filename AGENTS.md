@@ -1,0 +1,31 @@
+# AGENTS.md
+
+Drip is a small typed language for phone apps, with its engine in Rust. Start with `docs/plan.md`.
+
+## Work
+
+- Do the first step in the plan that isn't ticked. Tick its boxes in the same commit as the work.
+- Stop after each step and show the result of its "Done when". If a check fails, stop and bring the numbers.
+- When documents disagree, the spec wins, then the design, then the plan. Fix the one that is wrong in the same commit.
+- Something that isn't in the plan goes to `docs/later.md`, not into the code.
+
+## Rules
+
+- **A new dependency needs the owner's yes**, also when the design proposes it.
+- **`unsafe` only in `drip-vm` and the Android library**, with a comment that says which check makes it safe.
+- **The phone's library never contains the compiler.**
+- **Hot code:** better instructions first, then plain Rust, SIMD by hand, C, assembly. Measure before and after. The
+  plain Rust version stays, and tests compare the two.
+- **Measure two versions on the same machine.** Cloud machines and the emulator say which is faster, not how fast a
+  phone is.
+- Never use a physical phone. On the emulator, touch only apps built from this repository.
+- No secrets in commits or logs. Signing keys stay in `.keys/`, which git ignores.
+- Docs are plain and short, and don't mention AI tools or models.
+- Conventional Commits, subject under 72 characters, no co-author lines. Push only when asked.
+
+## Machines
+
+Use a Boat sandbox for builds, tests and long jobs, not this computer.
+
+- One job: `boat run --no-env --push . -- <command>`. It makes a machine, runs, and deletes it.
+- `boat --help` shows the rest. Pass GitHub access only to a machine that has to commit.

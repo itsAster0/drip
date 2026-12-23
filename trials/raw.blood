@@ -1,0 +1,125 @@
+/// The same interpreter as c.c, with raw pointers.
+namespace fair
+
+@repr(u8) @derive(Copy, Eq)
+pub enum Op { ConstI, AddI, AddIK, MulIK, RemIK, JgeIK, JgeI, JleI, Call, Ret, Loop, Get, GetAt, Set, SetAt, Push, ConstN, AddN, MulN, ToNum, ScaleN, MulAddN }
+@repr(C) @derive(Copy)
+pub struct Ins { op: Op, a: u8, b: u8, c: u8, k: i32 }
+@repr(C) @derive(Copy)
+pub struct List { p: std.ffi.MutPtr<i64>, len: u64 }
+@repr(C) @derive(Copy)
+pub struct Back { pc: std.ffi.Ptr<Ins>, r: std.ffi.MutPtr<i64> }
+@repr(C) @derive(Copy)
+pub struct Vm { code: std.ffi.Ptr<Ins>, top: std.ffi.MutPtr<i64>, lists: std.ffi.MutPtr<List>, nums: std.ffi.Ptr<f64>, frames: std.ffi.MutPtr<Back>, fp: std.ffi.MutPtr<Back>, steps: u64, out: i64 }
+
+@inline(always) fn num(x: i64) -> f64 { std.f64.from_bits(x.cast_unsigned()) }
+@inline(always) fn bits(x: f64) -> i64 { std.f64.to_bits(x).cast_signed() }
+@inline(always) fn get(r: std.ffi.MutPtr<i64>, n: u8) -> i64 needs { std.Unsafe } { r.read_at(n.to_u64()) }
+@inline(always) fn put(r: std.ffi.MutPtr<i64>, n: u8, x: i64) needs { std.Unsafe } { r.write_at(n.to_u64(), x) }
+
+@export("run_blood")
+pub fn run_blood(m: std.ffi.MutPtr<Vm>, start: u64) -> i32 { provide { std.Unsafe } { go(m, start) } }
+
+@overflow(wrap)
+fn go(m: std.ffi.MutPtr<Vm>, start: u64) -> i32 needs { std.Unsafe } {
+    let v = m.read()
+    let code = v.code
+    let i = code.add(start)
+    let r = std.ffi.MutPtr.from_raw<i64>(v.top.raw() - 16384 * 8)
+    let last = v.top.raw() - 256 * 8
+    let fp = v.frames
+    let steps: u64 = 0
+    loop {
+        let n = i.read()
+        i = i.add(1)
+        match n.op {
+            .ConstI => put(r, n.a, n.k.to_i64())
+            .ConstN => put(r, n.a, bits(v.nums.read_at(n.k.to_u64())))
+            .AddI => {
+                let x = get(r, n.b)
+                let y = get(r, n.c)
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return 0 }
+                put(r, n.a, s)
+            }
+            .AddIK => {
+                let x = get(r, n.b)
+                let y = n.k.to_i64()
+                let s = x.wrapping_add(y)
+                if ((x ^ s) & (y ^ s)) < 0 { return 0 }
+                put(r, n.a, s)
+            }
+            .MulIK => {
+                let .Some(s) = (try get(r, n.b).checked_mul(n.k.to_i64())).ok() else { return 0 }
+                put(r, n.a, s)
+            }
+            .RemIK => {
+                let x = get(r, n.b)
+                put(r, n.a, if x.cast_unsigned() <= 4294967295 { (x.cast_unsigned().to_u32() % n.k.to_u32()).to_i64() } else { x.rem_floor(n.k.to_i64()) })
+            }
+            .AddN => put(r, n.a, bits(num(get(r, n.b)) + num(get(r, n.c))))
+            .MulN => put(r, n.a, bits(num(get(r, n.b)) * num(get(r, n.c))))
+            .ToNum => put(r, n.a, bits(get(r, n.b).to_f64()))
+            .ScaleN => put(r, n.a, bits(get(r, n.b).to_f64() * num(get(r, n.c))))
+            .MulAddN => put(r, n.a, bits(num(get(r, n.a)) * num(get(r, n.b)) + num(get(r, n.c))))
+            .JgeIK => { if get(r, n.a) >= n.c.to_i64() { i = code.add(n.k.to_u64()) } }
+            .JgeI => { if get(r, n.a) >= get(r, n.b) { i = code.add(n.k.to_u64()) } }
+            .JleI => { if get(r, n.a) <= get(r, n.b) { i = code.add(n.k.to_u64()) } }
+            .Call => {
+                steps += 1
+                fp.write(Back { pc: i, r: r })
+                fp = fp.add(1)
+                r = r.add(n.b.to_u64())
+                if r.raw() > last { return 0 }
+                i = code.add(n.k.to_u64())
+            }
+            .Ret => {
+                let x = get(r, n.a)
+                r.write(x)
+                if fp.raw() == v.frames.raw() { v.out = x; m.write(v); return 1 }
+                fp = std.ffi.MutPtr.from_raw<Back>(fp.raw() - 16)
+                let f = fp.read()
+                r = f.r
+                i = f.pc
+            }
+            .Loop => {
+                steps += 1
+                if steps > 100_000_000 { return 0 }
+                let x = get(r, n.a) + 1
+                put(r, n.a, x)
+                if x < get(r, n.b) { i = code.add(n.k.to_u64()) }
+            }
+            .Get => {
+                let l = v.lists.read_at(get(r, n.b).cast_unsigned())
+                let x = get(r, n.c).cast_unsigned()
+                if x >= l.len { return 0 }
+                put(r, n.a, l.p.read_at(x))
+            }
+            .GetAt => {
+                let l = v.lists.read_at(get(r, n.b).cast_unsigned())
+                let x = (get(r, n.c) + n.k.to_i64()).cast_unsigned()
+                if x >= l.len { return 0 }
+                put(r, n.a, l.p.read_at(x))
+            }
+            .Set => {
+                let l = v.lists.read_at(get(r, n.a).cast_unsigned())
+                let x = get(r, n.b).cast_unsigned()
+                if x >= l.len { return 0 }
+                l.p.write_at(x, get(r, n.c))
+            }
+            .SetAt => {
+                let l = v.lists.read_at(get(r, n.a).cast_unsigned())
+                let x = (get(r, n.b) + n.k.to_i64()).cast_unsigned()
+                if x >= l.len { return 0 }
+                l.p.write_at(x, get(r, n.c))
+            }
+            .Push => {
+                let at = get(r, n.a).cast_unsigned()
+                let l = v.lists.read_at(at)
+                l.p.write_at(l.len, get(r, n.b))
+                l.len += 1
+                v.lists.write_at(at, l)
+            }
+        }
+    }
+}

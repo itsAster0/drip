@@ -1,0 +1,152 @@
+# Plan
+
+Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
+it fails, stop and think again**, don't go on.
+
+Status: planned. Nothing is built.
+
+| Step | What | Risk it removes |
+|---|---|---|
+| [1](#1-the-interpreter) | The interpreter | Is it fast enough with memory cleanup? |
+| [2](#2-live-swap) | Live swap | Can code change while requests are running? |
+| [3](#3-reading-source) | Reading source | |
+| [4](#4-types) | Types | Are the errors easy to follow? |
+| [5](#5-from-source-to-running) | From source to running | |
+| [6](#6-state-and-events) | State and events | |
+| [7](#7-screens-without-a-phone) | Screens, without a phone | |
+| [8](#8-speed) | Speed | |
+| [9](#9-android) | Android | Does it feel right on a phone? |
+| [10](#10-plugins-and-updates) | Plugins and updates | |
+| [11](#11-a-real-screen) | A real screen, against Perigee | Is it worth going on? |
+
+## 1. The interpreter
+
+Programs are written by hand as instructions. There is no source yet.
+
+- [ ] A workspace with `drip-code` and `drip-vm`, and one command that runs every check
+- [ ] The instructions for numbers, jumps, calls, text, lists, maps and records
+- [ ] The check, and the slow interpreter for tests
+- [ ] The fast interpreter, with limits on time, memory and depth
+- [ ] Memory: tables, the shared mark on lists, cleanup
+- [ ] The trials from [trials](../trials), run against Luau on the same machine
+
+**Done when**, with cleanup and limits on:
+- none of the five trials is slower than Luau's interpreter. Joined steps are allowed
+- calls and number loops take at most 6 times as long as compiled Rust. The trial without cleanup took about 4
+- 1,000,000 random programs that pass the check give the same answer in both interpreters
+- 1,000,000 damaged modules are refused or run safely
+
+## 2. Live swap
+
+Two versions of one module, written by hand, and a pretend network.
+
+- [ ] Tasks that pause and go on
+- [ ] Scope and run numbers on every call
+- [ ] The notes that `undo` and bugs use
+- [ ] Swapping between events
+
+**Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
+accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account shows up in the
+other, and the old code is gone from memory.
+
+## 3. Reading source
+
+- [ ] Words, line breaks and text with values in it
+- [ ] The tree for everything in the [spec](spec.md)
+- [ ] Errors that show the line and go on to find the next one
+- [ ] `drip fmt`
+
+**Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
+more, and damaged source never crashes it.
+
+## 4. Types
+
+- [ ] Working out types, `T?`, `T!`, kinds of errors, functions for any type
+- [ ] What may pause or change state, followed through every call
+- [ ] Private values
+- [ ] Fields that only their own file can set
+- [ ] An error message for each rule in the spec, with a way to fix it
+
+**Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
+program that builds and one that doesn't.
+
+Then **someone who hasn't seen Drip** gets ten broken programs and only the messages. If they can't fix eight, the messages
+come first.
+
+## 5. From source to running
+
+- [ ] The IR, and instructions from it
+- [ ] The built-in functions for numbers, text, lists and maps
+- [ ] Modules that use each other
+- [ ] `drip check`, `drip run` and `drip test`
+
+**Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, and a file of 1,000 lines is ready to run
+in less than 100 ms after a change.
+
+## 6. State and events
+
+- [ ] `state` and `on`
+- [ ] Effects, `else`, `else undo`, `together`, `single fn`
+- [ ] `source` with merging and `fresh`
+- [ ] `scope`
+- [ ] `saved`, written once for each event
+
+**Done when** the test in [signin.drip](examples/signin.drip) passes, and stopping the program at any point while
+saving leaves either all of an event's changes or none.
+
+## 7. Screens, without a phone
+
+- [ ] `screen`, `view`, `list`, `page`, `ask`
+- [ ] Layout, looks and themes
+- [ ] `measure`, `present` and `deliver`, and the renderer for tests
+- [ ] The kit in Drip: button, card, switch, sheet, tabs
+
+**Done when** a test can open the attendance screen, tap and read what it shows, one changed course sends changes for its row
+only, and a new theme runs no script.
+
+## 8. Speed
+
+- [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
+- [ ] Work on columns and 256 numbers at a time
+- [ ] The profiler: time for each line of a script
+
+**Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
+off and on. One that gains less than 10% in a real script is taken out again.
+
+## 9. Android
+
+- [ ] The thin library, and `box`, `text` and `scroll`
+- [ ] `image`, `canvas`, `input` and `phone`
+- [ ] TalkBack
+- [ ] An edit shows on the emulator with its state kept
+
+**Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
+library for ARM phones is at most 1.5 MB. The size is measured from the first build on.
+
+## 10. Plugins and updates
+
+- [ ] The public plugin interface: `Http`, `Html` and share, with no private ways in
+- [ ] `has`, `needs` and words from plugins
+- [ ] Signed releases, downloading only what changed, going back
+
+**Done when** a plugin outside this repository works like a built-in one, one release runs on two different engines,
+and a bad one goes back by itself.
+
+## 11. A real screen
+
+VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
+compared with the one on Perigee.
+
+**Done when** the app's saved test pages give the same answers, and there is a table with start time, time of a tap, memory,
+size and lines of code. **That table decides which of the two goes on.**
+
+## Decisions still needed
+
+| Question | Before step | Proposal |
+|---|---|---|
+| Lists and maps as values. This is new since the first draft | 1 | Yes. A change to a list can't surprise code elsewhere, and `==` works on them |
+| Only a type's own file can set its fields. Also new | 4 | Yes |
+| The name | A public release | Drip until then |
+| How a fetched record says that a field was left out | 6 | |
+| How much an app may save, and what happens when the phone is full | 6 | |
+| Two scopes of the same kind open at once | 6 | Not in version 1 |

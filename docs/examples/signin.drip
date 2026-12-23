@@ -1,0 +1,137 @@
+// A paper test of docs/spec.md. Nothing can run this yet.
+// VIT-AP Mate's sign-in: a captcha, sometimes a code by email, and signing in again when VTOP ends the
+// session. Left out: `vtop_pages`, which reads VTOP's pages, the `captcha` plugin and the test's pages.
+use captcha
+use vtop_pages
+needs Http("vtop.vitap.ac.in")
+
+type Login { user: text, password: private text }
+type Session { number: text, csrf: private text }
+type Otp { csrf: private text, sent_at: time }
+
+enum Step {
+  SignedIn(session: Session)
+  NeedsCode(otp: Otp)
+}
+
+enum LoginError {
+  WrongPassword "VTOP didn't accept your password"
+  Other(Error)
+}
+
+let captcha_tries = 5
+
+scope Account(key number: text) {
+  saved login: Login? = nil          // the password goes to the secure store
+  saved rejected = false
+  state session: Session? = nil
+}
+
+/// Reads the captcha and sends the password. A wrong captcha gets another try.
+fn try_login(login: Login) -> Step!LoginError {
+  for i in 0..captcha_tries {
+    let landing = Http.get("/vtop/open/page") else fail
+    let start = vtop_pages.landing(landing) else fail
+    let answer = Captcha.read(start.image) else fail
+    let page = Http.post("/vtop/login", form: [
+      "_csrf": start.csrf
+      "username": login.user
+      "password": login.password
+      "captchaStr": answer
+    ]) else fail
+    let step = vtop_pages.after_login(page) else fail
+    if let known = step { return known }
+  }
+  fail("Couldn't sign in to VTOP. Try again")
+}
+
+/// Asks for the code from the email when VTOP wants one.
+fn finish(step: Step) -> Session! {
+  match step {
+    .SignedIn(session) => { return session }
+    .NeedsCode(otp) => {
+      let session = ask(OtpSheet(otp)) else { fail("Enter the code to go on") }
+      return session
+    }
+  }
+}
+
+/// The first sign-in, from the login screen. There is no account yet.
+pub single fn sign_in(login: Login) -> Account! {
+  let step = try_login(login) else fail
+  let session = finish(step) else fail
+  let account = Account.open(session.number)
+  account.login = login
+  account.rejected = false
+  account.session = session
+  return account
+}
+
+/// VTOP ended the session. Every page that notices calls this, and they all share one run.
+single fn sign_in_again() -> nil! in Account {
+  let known = login else { fail("Sign in again to go on") }
+  if rejected { fail("Update your VTOP password") }
+  let step = try_login(known) else err {
+    if err == .WrongPassword { rejected = true }
+    fail(err.message)
+  }
+  session = finish(step) else fail
+}
+
+/// One page of VTOP. Signs in again once when VTOP asks for it, unless another page did so meanwhile.
+pub fn page(path: text) -> text! in Account {
+  let used = session
+  let first = Http.get(path) else fail
+  if !vtop_pages.is_login(first) { return first.body }
+  if session == used { sign_in_again() else fail }
+  let second = Http.get(path) else fail
+  if vtop_pages.is_login(second) { fail("VTOP keeps ending the session. Try again in a moment") }
+  return second.body
+}
+
+fn submit_code(otp: Otp, code: text) -> Session! {
+  let page = Http.post("/vtop/otp", form: ["_csrf": otp.csrf, "otpCode": code]) else fail
+  return vtop_pages.after_code(page)
+}
+
+fn resend(otp: Otp) -> Otp! {
+  let page = Http.post("/vtop/otp/resend", form: ["_csrf": otp.csrf]) else fail
+  return vtop_pages.new_code(page)
+}
+
+/// Stays open after a wrong code, so it gives back the session and not the code.
+screen OtpSheet(first: Otp) -> Session {
+  state otp = first
+  state code = ""
+  state problem: text? = nil
+
+  column(pad: 20, gap: 12) {
+    text("Enter the code from your email", .title)
+    input(value: code, keyboard: .number) { new => code = new }
+    if let why = problem { text(why, .bad) }
+    button("Sign in") {
+      let session = submit_code(otp, code) else err {
+        problem = err.message
+        return
+      }
+      back(session)
+    }
+    button("Send a new code") {
+      otp = resend(otp) else err {
+        problem = err.message
+        return
+      }
+      problem = nil
+    }
+  }
+}
+
+test "two pages share one sign-in" {
+  let account = Account.open("23BCE0001")
+  account.login = Login { user: "a", password: "b" }
+  answer(Http.get, signed_out_then_page)
+  answer(Captcha.read, "ABCDEF")
+  answer(Http.post, signed_in_page)
+  let marks, exams = together(account.page("/marks"), account.page("/exams")) else fail
+  check(calls(Http.post) == 1)
+}

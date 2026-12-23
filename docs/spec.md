@@ -1,0 +1,759 @@
+# The language, version 1 draft
+
+23 December 2026. Nothing here is built. How it will work inside is in [design.md](design.md), the order of work
+in [plan.md](plan.md), and what waits for a second version in [later.md](later.md).
+
+Three rules decide the rest:
+
+1. **One way to do each thing.**
+2. **If it can go wrong, you see it in the code.**
+3. **The build finds the mistake, not the user.**
+
+## A whole screen
+
+```
+use vtop
+needs Http("vtop.vitap.ac.in")
+
+type Course { key id: text, name: text, attended: int, total: int, pinned: bool = false }
+
+saved source courses: [Course] = vtop.fetch_courses()
+
+fn percent(c: Course) -> int {
+  if c.total == 0 { 0 } else { div(c.attended * 100, c.total) }
+}
+
+fn pin(course: Course) {
+  course.pinned = !course.pinned
+  vtop.save_pin(course.id, course.pinned) else undo
+}
+
+view CourseRow(course: Course) {
+  state open = false
+
+  column(pad: 12, gap: 4) {
+    tap { open = !open }
+    row(justify: .between) {
+      text(course.name, bold: course.pinned)
+      text("{percent(course)}%")
+    }
+    if open {
+      text("{course.attended} of {course.total} classes")
+      button(if course.pinned { "Unpin" } else { "Pin" }) { pin(course) }
+    }
+  }
+}
+
+screen Attendance() {
+  column(gap: 12, height: .fill) {
+    if courses.loading { text("Loading") }
+    if let err = courses.error { text(err.message) }
+    list(courses.value) { course => CourseRow(course) }
+    button("Refresh") { courses.refresh() }
+  }
+}
+
+test "an empty course is 0 percent" {
+  check(percent(Course { id: "a", name: "A", attended: 0, total: 0 }) == 0)
+}
+```
+
+## Files
+
+- One file is one module, named after the file. `use vtop` gives `vtop.read_courses()`.
+- Everything is private to its file unless it has `pub`.
+- Modules can't use each other in a circle.
+- A line break ends a statement. A line goes on when it ends with an operator, a comma or an open bracket,
+  or when the next one starts with a dot or `else`.
+- `//` starts a comment. `///` describes the thing below it, and the editor shows it.
+- Values and functions are `lower_case`. Types, views, screens and effects are `Capital`.
+
+## Types
+
+| Type | Holds |
+|---|---|
+| `int` | Whole numbers, 64 bits |
+| `num` | Decimals, 64 bits |
+| `bool` | `true` or `false` |
+| `text` | Text that never changes |
+| `[T]` | A list, counted from 0 |
+| `[K: V]` | A map that keeps its order. Keys are `int`, `text`, a plain `enum`, or a `new` type of these |
+| `T?` | A `T` or `nil` |
+| `T!` | A `T` or an error. Only as the result of a function |
+| `type` | A record with named fields |
+| `enum` | One of several cases, each with its own values |
+| `(A, B) -> C` | A function. See [Functions as values](#functions-as-values) |
+| `type CourseId = new text` | A `text` that can't be mixed up with another `text` |
+| `duration` | A length of time: `300ms` `5s` `2m` `1h` |
+| `time` | A moment |
+| `date` | A day, without a time zone |
+| `private T` | A `T` that stays out of logs, traces and replays |
+| Handles, such as `Image` | Something the engine owns |
+
+Types are written on records, function inputs and results, and values that start empty, such as `[]` or `nil`. The
+compiler works out the rest, so `saved dark = false` is a `bool`. There is no `any`.
+
+- A `T?` can't hold another `T?`, so `int??` doesn't build.
+- An `enum` has at most 256 cases.
+
+### Types of your own from others
+
+`CourseId("AP1")` makes one and `id.raw` gives the text back. Without that, neither can stand in for the
+other. It costs nothing while running. A bare number is never a `duration`, so `wait(300)` doesn't build.
+
+`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
+
+### Numbers
+
+- An `int` becomes a `num` by itself. The other way needs `round`, `floor` or `ceil`.
+- `/` always gives a `num`. `div(a, b)` gives an `int`. `%` takes the sign of the right side.
+- An `int` that gets too large, or `div` by zero, is a bug.
+- `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole` are built in.
+- `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
+
+### Text
+
+- `"Hello {name}"` puts values in. `\{` writes a brace.
+- `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
+- `text.len` counts the characters that a reader sees.
+
+### Lists and maps
+
+**A list or a map is a value, like a number.** After `var ys = xs`, changing `ys` never changes `xs`. Nothing is copied
+until one of them changes.
+
+- `xs[3]` is a bug when it isn't there. `xs.get(3)` gives a `T?`.
+- `m["a"]` always gives a `V?`.
+- `[]` is an empty list and `[:]` an empty map.
+- Only a `var`, a state or a record's field can change: `items.push(x)`. An input can't, so a function that changes a
+  list gives the new one back.
+- `==` compares what is inside, in order.
+- Built in: `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort`
+  `filter` `map` `slice` `join` `reverse`.
+- `cards.sum(.likes)` is short for `cards.sum(c => c.likes)`.
+
+### Records
+
+- `Item { id: 1, name: "Milk" }`. Fields with a default can be left out. Commas can be line breaks.
+- `Item { id, name }` is short for `Item { id: id, name: name }`.
+- A record can be in several places. Changing it in one changes it everywhere.
+- **Only the file that declares a type can set its fields.** Others read them and call that file's functions:
+  `vtop.pin(course)`. So a screen can't change fetched data by accident.
+- `Item { ..old, count: 2 }` makes a changed copy.
+- `key id: text` marks the field that tells records of this type apart. A type has one at most, and it
+  can't change. `courses.find("AP1")` then looks it up directly. See [Sources](#sources).
+- `==` on records asks whether they're the same record. Everything else compares by value.
+
+## Names
+
+| Word | Meaning |
+|---|---|
+| `let` | Never changes. Only the fields of a record it holds still can. Inputs of functions work the same way |
+| `var` | Can be set again. Only inside a function |
+
+A `let` outside a function is worked out at build time.
+
+A name can't hide another one in the same function.
+
+## State
+
+| Word | Lives | Who can change it |
+|---|---|---|
+| `state` in a file | Until the app closes. With `pub`, other files can read it | That file |
+| `state` in a view | While that view is on the screen. In a `list` it follows its item | That view |
+| `saved` | On the phone, after the app closes. See [Saved values](#saved-values) | The file, scope or view that has it |
+| `source` | As `state`, or as `saved` with `saved source` | The fetch, and that file |
+
+- Drawing never changes state. Only events do.
+- Another file can read `pub state` but not set or change it.
+- `state count = 50 for query` starts again at 50 when `query` changes. A field that starts with a saved name
+  is `state name = profile.name for profile.name`.
+
+## Saved values
+
+```
+saved dark = false                       // the whole app
+saved recent: [Search] = []
+
+scope Account(key number: text) {
+  saved pinned: [CourseId] = []          // one for each account
+}
+
+screen Marks() in Account {
+  saved filter = Filter.All              // this screen
+}
+
+button("Dark") { dark = !dark }          // nothing else to do
+```
+
+- **Setting it saves it.** The next time the app opens, it has that value before the first screen is drawn.
+  There is no load, no save, no JSON and no loading state.
+- The name is the key. The file, the scope's `key` and a screen's inputs are part of it, so two never clash.
+  In a `list`, a view's `saved` follows the `key` of its item, and doesn't build without one.
+- Everything that one event changes is saved together, or not at all. It's written soon after the event, and
+  at the latest when the app goes to the background.
+- Only records that changed are written, not the whole list.
+- A field with a `private` type goes to the phone's secure store, also when the rest of its record doesn't.
+- The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
+  again. It never clears a plain `saved`.
+- Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
+  so.
+- `Account.forget("23BCE0001")` removes everything saved for that account.
+
+### When an update changes them
+
+- A new field with a default needs nothing, and neither does a field that is gone.
+- Any other change of a saved type doesn't build. Give the new value a new name.
+- Each release lists what it saves, and the build compares that with every release still in use.
+
+### When the phone closes the app
+
+A phone closes apps in the background to free memory. After that, the open screens, their `state` and how far
+they were scrolled come back too. When the user closes the app, only `saved` stays.
+
+## Choices and loops
+
+```
+if a && !b { } else if c { } else { }
+
+match load {
+  .Failed(why) => show(why)
+  _            => {}
+}
+
+for item in items { }
+for item, i in items { }
+for i in 0..10 { }            // 0 to 9
+for i in down(10, 0) { }      // 9 to 0
+while waiting { }
+```
+
+A condition has to be a `bool`. A `match` has to cover every case.
+
+After `if`, `while`, `for` or `match`, the first `{` always starts the branch. A call there that takes a block needs
+brackets: `if (ready { load() }) { }`.
+
+`if` and `match` give a value when every branch is one expression:
+
+```
+let advice = if must > 0 { "Attend {must}" } else { "Can skip {spare}" }
+```
+
+## Nothing and errors
+
+Both use `else`:
+
+```
+let note = item.note else { return }          // T?
+let page = Http.get(url) else err { return }  // T!
+let name = item.nickname ?? item.name
+if let note = item.note { text(note) }
+```
+
+- `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
+  with `return`, `break`, `continue` or `fail`.
+- `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
+- `let page = Http.get(url) else fail` hands the error to the caller as it is.
+- **An error is expected**, such as no network, and has to be handled.
+- **A bug is a mistake in the code**, such as `xs[99]`. It stops that event, undoes the state it changed
+  since its last pause and reports the line.
+
+### Kinds of errors
+
+An error is an `enum`. A plain `T!` uses the built-in `Error`: `.Offline` `.TimedOut` `.Denied` `.Full` and
+`.Failed(message)`, which is what `fail("why")` makes. A function with reasons of its own names them:
+
+```
+enum LoginError {
+  WrongPassword "VTOP didn't accept your password"
+  CodeExpired "That code has expired"
+  Other(Error)
+}
+
+fn sign_in(login: Login) -> Session!LoginError {
+  let page = Http.post(url) else fail        // becomes Other
+  if is_rejected(page) { fail(.WrongPassword) }
+}
+
+let session = sign_in(login) else err {
+  if err == .WrongPassword { rejected = true }
+  show(err.message)
+  return
+}
+```
+
+- `err.message` always works. A case without a text uses the message of the error inside it.
+- `else fail` passes an error on when the kinds are the same, when the function gives a plain `T!`, or when its
+  `enum` has a case that holds an `Error`. Otherwise it doesn't build.
+- A `match` on an `enum` from the engine or a plugin needs a `_`, because a newer engine can add a case.
+
+### `else undo`
+
+```
+fn like(card: Card) {
+  card.likes += 1
+  Http.post(like_url(card)) else undo
+}
+```
+
+The screen shows the like at once. If the request fails, `undo` reverses what this event did to state and
+ends the event. It only works where an effect can fail.
+
+- Each value goes back only if nothing else changed it since. Otherwise it stays, so a newer answer from the server is
+  never lost.
+- It reverses everything this event changed since it started, also before an earlier pause.
+- It can't take back what was sent to the phone or the network.
+
+## Sources
+
+A `source` is state that is fetched and knows how that went.
+
+```
+source courses: [Course] = vtop.fetch_courses()
+source marks(course: CourseId): [Mark] = vtop.fetch_marks(course)
+saved source profile: Profile = vtop.fetch_profile()
+```
+
+| Part | Meaning |
+|---|---|
+| `courses.value` | The last good answer. An empty list or map at first, and `nil` for any other type |
+| `courses.loading` | A fetch is running |
+| `courses.error` | Why the last fetch failed, or `nil` |
+| `courses.refresh()` | Fetch again. While one is running, this joins it |
+
+- The right side gives a `T!`. It runs when a screen first shows the source, not before.
+- A failure keeps the old value. `saved` also keeps it after the app closes.
+- A source with inputs has one value for each set of inputs: `marks(course.id).value`.
+- When no open screen shows it any more, its fetch is cancelled.
+- **With a `key`, a new answer is merged.** A record with the same key keeps its place in memory and gets
+  the new fields, so views keep their state and only changed rows are drawn. Records that are gone leave
+  the list. The same key twice in one answer is an error.
+- `fresh 6h` after the fetch says how long an answer is good. When it's older, it is fetched again as soon as
+  it's shown, the app comes back or the network does. Without it, that happens once each time the app opens.
+- What the user asked for is fetched first, then what is on the screen, then the rest.
+- `on courses.changed { changes => }` runs after a new answer differs from the last. Each change is
+  `.Added(new)`, `.Removed(old)` or `.Changed(old, new)`, matched by `key`. The first answer isn't a change.
+- A field that the answer leaves out keeps its value. That is how `pinned` can belong to the app alone.
+
+## Scopes
+
+A `scope` holds everything that belongs to one account, one semester or one document.
+
+```
+scope Account(key number: text) {
+  saved source semesters: [Term] = vtop.fetch_semesters()
+}
+
+scope Semester(key term: TermId) in Account {
+  saved source courses: [Course] = vtop.fetch_courses(term) fresh 6h
+}
+
+screen Attendance() in Semester { list(courses.value) { c => CourseRow(c) } }
+```
+
+- `Account.open("23BCE0001")` opens one, gives it back and closes the one before. `Account.close()` closes it
+  and every scope inside it.
+- Closing stops its fetches, its events and every `single fn` in it where they wait, and its screens go away. An
+  answer that comes later is dropped, also when the same account is open again by then. So nothing has to ask whether
+  the same student is still signed in.
+- `saved` values are kept apart by `key`. Opening the same account again finds them.
+- Only code marked `in Account` can use its names. The compiler works this out for functions without `pub`.
+  Elsewhere, `Account.current` gives an `Account?`, and `account.page(path)` calls a function that is
+  `in Account`.
+- `Account.open("demo") { answer(semesters, demo_semesters) }` fills in sources by hand. The screens don't
+  know the difference. Outside tests, `answer` works only there and only for sources.
+
+## Events
+
+A tap is an event, and so is everything that happens outside the screen. `on` handles those:
+
+```
+on App.active { courses.refresh() }
+on App.background { log.flush() }
+on Push.opened { note => go(page_of(note)) }
+on every(1s) { now = Clock.now() }
+on open { wait(350ms)  warm = true }
+on change(next_class, after: 300ms) { LiveNote.show(next_class) }
+```
+
+- At the top of a file, `on` works for as long as the app runs. In a screen or view, it works while that is
+  shown, and what it waits for is cancelled after that.
+- A tap runs to its end, also when its screen has closed. Changes to state that is gone are dropped.
+- `on open` runs once, when the screen or view first shows.
+- **`on change` can't change state.** It only brings something outside in step, such as a notification or
+  the calendar. So one change never sets off a row of others. It runs once after the event, not while
+  drawing.
+- One `on` never runs twice at the same time. What comes in meanwhile waits in order. `every` and `change`
+  keep only the newest.
+- An event may pause by itself, so there is no word for starting work without waiting for it.
+- A plugin says what it sends: `effect Push { on opened: Note }`.
+- Work without a screen is a `job`, from the background plugin. See [Words from plugins](#words-from-plugins).
+
+## Several things at once
+
+```
+let marks, exams = together(vtop.fetch_marks(id), vtop.fetch_exams()) else err { return }
+```
+
+Each part has to give a `T!`. They all start at once, and the first failure cancels the others. This is the
+only place where `let` takes several names.
+
+## Functions
+
+```
+fn area(w: num, h: num = 1.0) -> num { w * h }
+fn first<T>(xs: [T]) -> T? { xs.get(0) }
+
+area(2, h: 3)
+cards.filter(c => c.likes > 0)
+```
+
+- A body with one expression gives its value. A longer body uses `return`.
+- Inputs can be given by name.
+- A small function can read the names around it but can't set them. It can change state.
+
+### Functions as values
+
+- **A function that gets another one takes on what that one does.** `items.map(f)` may pause when `f` may. The compiler
+  works this out for every call and refuses it where pausing or changing state isn't allowed, such as while drawing.
+- A function kept in a record, a list or a state can only work things out. It can't pause or change state.
+- For a `pub fn`, the editor shows whether it may pause or change state. A release of a plugin can't change that
+  without a new major version.
+
+### Functions for any type
+
+```
+fn largest<T>(xs: [T], by: (T) -> num) -> T? { }
+fn unique<T: Key>(xs: [T]) -> [T] { }
+type Page<T> { items: [T], next: text? }
+view Picker<T>(items: [T], row: (T) -> view) { }
+```
+
+A `T` can be kept, passed on and given back. For anything else, the function takes another function, or asks
+for one of four abilities:
+
+| Ability | Allows | Who has it |
+|---|---|---|
+| `Equal` | `==` | Everything except functions, and lists or maps of them |
+| `Order` | `<` and `sort` | Numbers, text, dates and times |
+| `Key` | Being the key of a map | `int`, `text`, plain enums, and `new` types of these |
+| `Save` | Being `saved` | Everything except functions and handles |
+
+Types have these by themselves. Nobody writes them down for a type, and there are no others. The build makes
+one version for each way a value is stored, and only those that are used.
+
+### One run at a time
+
+`single fn sign_in()` never runs twice at once. A second call with the same inputs joins the first and gets
+its answer. A call with other inputs waits. Once started, it goes on when its callers are gone, but not when its
+scope closes.
+
+## Screens and views
+
+- A `screen` is a whole page. A `view` is a part. Both only describe what to show.
+- `go(Detail(item))` opens a screen, and `back()` closes it.
+- A screen can give an answer: `screen PickDay(from: date) -> date { }` closes with `back(day)`.
+  `let day = ask(PickDay(today)) else { return }` opens it and waits. It is `nil` when the user leaves
+  without an answer, or when no screen is open.
+- A button takes no second tap while its event is still running.
+- `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
+- `tap { }` makes the part around it react to a tap.
+- `list(items) { item => .. }` builds only the rows that can be seen.
+- `input(value: name) { new => name = new }` shows a text field.
+- A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
+
+## Built-in parts
+
+A renderer draws only seven basic parts. The rest of the kit is made from them in this language, so it can change
+over the air, and a theme can restyle or rebuild it.
+
+| Basic part | What it does | Android | iPhone, later |
+|---|---|---|---|
+| `box` | Fill, border, corners, shadow, taps, drags | Our own view | `UIView` |
+| `text` | Text with styled pieces | Our own view, `StaticLayout` | `UILabel` |
+| `image` | Pictures | Our own view | `UIImageView` |
+| `canvas` | Lines and shapes | Our own view, `Canvas` | `CALayer` |
+| `input` | Typing | `EditText` | `UITextField`, `UITextView` |
+| `scroll` | Scrolling | Our own view | `UIScrollView` |
+| `phone` | A view that a plugin brings | `FrameLayout` | `UIView` |
+
+| Made from them | Parts |
+|---|---|
+| Layout, done by the engine | `column` `row` `stack` `grid` `space` |
+| `box` and `text` | `card` `divider` `button` `badge` `toggle` `checkbox` `radio` `slider` `choice` `progress` `skeleton` `tabs` `top_bar` `tab_bar` |
+| With `image` or `canvas` | `icon` `avatar` `loading` |
+| With `scroll` | `list` `pager` `select` `pick_date` `pick_time` |
+| Above the screen | `dialog` `menu` `popover` `sheet` `toast` `tooltip` |
+| `phone`, from a plugin | `web` `map` `video` `camera`, and the phone's own date picker for those who want it |
+
+What a `look` can set:
+
+| Group | Values |
+|---|---|
+| Space | `pad` `gap` `width` `height` `align` `justify` |
+| Fill | `fill` `gradient` `opacity` `glass` `blur` |
+| Edge | `corners` `border` `shadow` |
+| Text | `ink` `font` `text_align` `lines` |
+| Motion | `enter` `exit` `transition` `scale` |
+
+- Anything else is a `view` made from these, with its own looks.
+- A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
+- Every part says what it is to a screen reader. A `box` can be told: a switch that is on. A theme can't change that.
+- A plugin's part has a size and a place like any other. The phone draws what's inside it, so looks can only
+  set its space and edge.
+
+## Themes and looks
+
+A view says what is there and how it's arranged. A `look` says how a kind of part appears. A `theme` holds the
+values that looks use. It's the split between HTML, CSS classes and CSS variables, but checked by the build.
+
+```
+// The view: no colours, sizes or corners
+view CourseRow(course: Course) {
+  card {
+    row(justify: .between) {
+      text(course.name, .title)
+      text("{percent(course)}%", if is_low(course) { .bad } else { .good })
+    }
+    button("Pin", .main) { pin(course) }
+  }
+}
+
+// The design system
+theme Base {
+  colors {
+    page: #F7F7F8  card: #FFFFFF  ink: #16181D
+    accent: #2B6CFF  on_accent: #FFFFFF  good: #1B7F4B  bad: #C0322B
+  }
+  dark { page: #0F1115  card: #1A1D24  ink: #F2F3F5 }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 16  button: 12 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true) }
+}
+
+look card { fill: .card  corners: .card  pad: .large  gap: .small }
+look text.title { font: .title }
+look text.good { ink: .good }
+look text.bad { ink: .bad }
+look button.main {
+  fill: .accent
+  ink: .on_accent
+  corners: .button
+  pressed { scale: 0.97 }
+  disabled { opacity: 0.4 }
+}
+```
+
+Another theme starts from one that exists and changes what it wants:
+
+```
+theme Paper from Base {
+  colors { page: #F4ECD8  card: #FBF6E9  ink: #3B2F1E }
+  corners { card: 0  button: 0 }
+  look card { border: 1  shadow: .none }
+  view TabBar(tabs: [Tab], selected: int) { }     // built in another way, with the same inputs
+}
+
+Theme.use(Paper)                                  // the whole app
+themed(Paper) { CourseRow(sample) }               // only this part, such as a preview
+```
+
+A theme can change three things, from small to large: **values**, **looks** and **how a view is built**.
+
+- **Swapping doesn't run the app's code again.** A screen keeps the names of looks, not colours. New colours are
+  only drawn again. New sizes, fonts or spaces are also laid out again. A view that the theme builds itself
+  starts with fresh `state`. Everything else keeps its state.
+- **There is no cascade.** What counts is, in this order: a value written in the view, the look with a name
+  (`button.main`), the plain look (`button`). A theme's own looks come before those outside it. Nothing
+  depends on where in a file a look is, and no look reaches into the parts of another view.
+- **Only text passes down:** `ink` and `font` go to the parts inside, as in CSS.
+- States are `pressed` `focused` `selected` `disabled`. Conditions are `dark` `wide` and `less_motion`.
+- The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
+  that is hard to read on its fill, in every theme, and about looks that nothing uses.
+- A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.
+- A value can be written in a view, such as `pad: 12`. The editor offers the name with the same value.
+- A theme can come over the air or be made by the user: `Base.with(colors: mine, corner_scale: 1.2)` gives a
+  `Theme`, which can be `saved` and shared. It can hold values and looks, but no code.
+- A design system is a plugin with a theme, looks and views. An app can `use` one and change parts of it.
+
+## The phone
+
+- `Http.get(url)` starts with a capital because the script may pause there. Other events go on. State can
+  be different afterwards.
+- A function that may pause can't be called while drawing. The compiler follows this through every call.
+- `needs Http("example.com")` at the top of a file says what the file may use. Anything else is refused.
+- `screen Scanner() needs Camera.scan { }` exists only where that feature does.
+- `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
+  supported engine lacks the feature.
+- Plugins declare effects: `effect Camera { photo() -> Image!  on code: text }`.
+
+### Words from plugins
+
+A plugin can add a word. It's a function that also makes a name:
+
+```
+// In the plugin `background`
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { }
+
+// In the app
+use background
+job CheckForChanges(every: 2h) { sync() }
+
+// The same thing without the word
+let CheckForChanges = background.job("CheckForChanges", every: 2h) { sync() }
+```
+
+- **Every new word has this one shape:** `word Name(inputs) { body }`. A plugin can't change how code is
+  read, so the editor, the formatter and the build understand it without running the plugin.
+- A new variable always starts with `let` or `var`. So `job Something` can't be one, and `let job = 1` still
+  works.
+- Inputs, body and result are checked like any other call. No plugin code changes the app's code.
+- Words work only at the top of a file or in a scope. They run at build time and can't use effects. The
+  result goes into the release, so the phone knows its jobs before a script starts.
+- A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
+  says which. A plugin can't take a word that the language has.
+- When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
+
+## Private values
+
+```
+type Login { user: text, password: private text }
+```
+
+- A `T` fits where a `private T` is asked for, never the other way.
+- **What is made from a private value is private too:** a text, a list, a map or the answer of a comparison. So a form with
+  a password in it is private as a whole.
+- A record isn't private because one field is. Only that field is.
+- It can go to the screen and to an effect that asks for a private value, such as the form of `Http.post`. It can't go
+  to `log`, a `span` name or a plain `T`.
+- An `if` may ask about a private value. What its branches then do isn't followed.
+
+## Tests and tracing
+
+```
+test "shows an error without network" {
+  answer(Http.get, fail("offline"))
+  open(Attendance())
+  check(shows("offline"))
+}
+
+span "read page" { parse(page) }
+```
+
+Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
+the same result.
+
+## How it runs
+
+### No casting
+
+Every type is settled when the app is built. While running, a value is a raw 64-bit slot. The instruction
+already knows what is in it, so nothing asks for a type or converts one.
+
+| Type | In a slot | In a list or a record's column |
+|---|---|---|
+| `int` `time` `duration` | `i64` | `i64` |
+| `num` | The bits of an `f64` | `f64` |
+| `bool`, plain `enum` | A number | One byte, so 256 cases at most |
+| `date` | A number | `i32` |
+| A record | Its row number | `u32` |
+| `text`, lists, maps | A reference | A reference |
+| Handles, such as `Image` | A number and a version | The same |
+| `enum` with values | Which case, then a slot for each value | One column each |
+| A function | Its number and the values it uses | A reference |
+| `T?` of a record or reference | 0 is `nil` | The same |
+| Any other `T?` | A second slot says if it's there | A second column of bits |
+| `T!` | The slots of the value, then one for the error | |
+| `new` and `private` types | As the type inside | As the type inside |
+
+- **`int` to `num` is the only conversion that happens by itself.** The build puts it in, and works it out
+  early for constants.
+- **Values are checked once, on the way in:** fetched data, `saved` data, what a plugin gives back and the
+  instructions of an update. After that, their type is never checked again.
+- Overflow, `div` by zero, the end of a list and the limits on time and memory are always checked.
+
+### Sharing with Rust
+
+`int` is `i64`, `num` is `f64`, `[int]` is `&[i64]`, `[num]` is `&[f64]` and `text` is `&str`. A plugin borrows them
+without a copy. Records are kept in columns, so a function that wants a slice of structs gets a copy. One that takes
+columns doesn't need it.
+
+### Work on whole columns
+
+These run as compiled code over all items at once, not one instruction at a time:
+
+- `sum` `count` `filter` `map` `find` `min` `max`, and the `by:` of `sort`, when their function is **simple**.
+- A `for` loop over a list that only adds up, counts, finds the smallest or largest, or puts items in a new
+  list, when what it does with each item is simple. A range such as `0..n` counts as a list of numbers.
+
+```
+let likes = cards.sum(.likes)                         // yes
+let low = courses.filter(c => percent(c) < 75)        // yes, percent is simple
+for c in courses { if c.pinned { total += c.total } } // yes
+for i in 0..n { total += i % 7 }                      // yes, 256 at a time
+for i in 0..n { t = t * 0.9 + i }                     // no, each step needs the last one
+for c in courses { vtop.save(c) }                     // no, it uses an effect
+```
+
+Simple means that it reads fields, constants and names from outside, and uses numbers, comparisons, `if`,
+`&&`, `||` and other simple functions. It changes nothing, uses no effect and makes no text, list or record.
+
+- **The answer is always the same as one by one.** The right side of `&&` counts only where the left is true.
+  An overflow is still a bug at that line. `num` values are added in order, on every phone.
+- The editor marks a loop over a list that can't work this way and says why.
+
+### Three ways to run
+
+| Way | When |
+|---|---|
+| Interpreter | Everything that comes over the air, and everything while developing |
+| Compiled to Rust | Scripts that ship inside the app, on Android and iPhone. An update of a module replaces it with the interpreted one until the next app release |
+| JIT | Later, on Android only |
+
+All of them give the same answers, stop at the same bugs and have the same limits. Tests run in the
+interpreter and compiled, and both have to agree. Steps that often come together are joined into one
+instruction at build time, which changes speed only.
+
+## Words
+
+16 words can't be used as names:
+
+`let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
+`fail`
+
+24 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+they are ordinary names, so `let key = 1` is fine:
+
+| For | Words |
+|---|---|
+| Files and functions | `use` `pub` `single` |
+| Types | `type` `enum` `key` `private` `new` |
+| State and events | `state` `saved` `source` `fresh` `scope` `on` `undo` |
+| Screens | `screen` `view` `look` `theme` |
+| The phone | `effect` `needs` `has` |
+| Plugins | `word` |
+| Tests | `test` |
+
+A word is in the language only when the compiler has to know about it. The rest are built-in functions,
+which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
+`together` `ask` `page` `check` `span`.
+
+From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
+`||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
+
+## Left out
+
+Classes, inheritance, `async` and `await`, exceptions, macros that change code, new operators, hidden
+conversions, global names, and hooks that change state when a value changes.
+
+## Still open
+
+- How much one app may save, and what happens when the phone is full.
+- Two scopes of the same kind open at once.
+- Widgets and the lock screen: what to show at which time, worked out before.
+- How a plugin's own view, such as a web page, scrolls and clips inside our parts.
+- Animation, drags and sheets. All of them as built-in functions and inputs, without new words.
+- Work that a screen repeats on every draw, such as sorting a long list. The compiler could keep the last
+  answer of a function that only reads.
+- How a fetched record says that a field was left out, for merging.
+- A name for the language. It's called Drip for now.

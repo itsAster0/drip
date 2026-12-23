@@ -1,0 +1,33 @@
+# Drip
+
+A small typed language for phone apps. Screens and logic are written in Drip and can change over the air. The engine is
+Rust, and the first renderer draws with Android's own views.
+
+**This is a plan. Nothing is built yet.**
+
+```
+view CourseRow(course: Course) {
+  card {
+    text(course.name, .title)
+    text("{percent(course)}%", if is_low(course) { .bad } else { .good })
+    button("Pin", .main) { pin(course) }
+  }
+}
+```
+
+Three rules decide the rest:
+
+1. One way to do each thing.
+2. If it can go wrong, you see it in the code.
+3. The build finds the mistake, not the user.
+
+| Read | For |
+|---|---|
+| [docs/spec.md](docs/spec.md) | The language, version 1 |
+| [docs/examples](docs/examples) | Two real screens, on paper |
+| [docs/plan.md](docs/plan.md) | The steps, and when each is done |
+| [docs/design.md](docs/design.md) | How it works inside, and why |
+| [docs/later.md](docs/later.md) | What waits for version 2 |
+| [trials](trials) | The speed trials behind the design |
+
+The idea began in two other experiments: Perigee, which uses Luau, and a lab written in Blood.

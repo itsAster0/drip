@@ -1,0 +1,92 @@
+// A paper test of docs/spec.md. Nothing can run this yet.
+// The rules come from VIT-AP Mate's `attendance_model.luau`: how many classes a student can miss.
+// Reading the page and the plans up to an exam are left out.
+use vtop
+
+let threshold = 75
+
+type Sessions { attended: int, held: int, unposted: int }
+type Standing { safe: bool, can_skip: int, must_attend: int, advice: text }
+
+fn labs(lab: bool, n: int) -> text {
+  if !lab { "" } else if n == 1 { " lab" } else { " labs" }
+}
+
+/// VTOP's percentage can be for fewer classes than its total. Finds the number it was worked out from.
+fn counted_total(attended: int, total: int, reported: num?) -> int {
+  let percent = reported else { return total }
+  if attended < 0 || total <= 0 || !percent.is_whole { return total }
+  for t in down(total + 1, max(attended, 1)) {
+    if div(attended * 100 + t - 1, t) == percent { return t }
+  }
+  return total
+}
+
+/// A lab's two periods count once.
+fn sessions(attended: int, total: int, counted: int, lab: bool) -> Sessions {
+  let unposted = max(0, total - counted)
+  if lab {
+    return Sessions { attended: div(attended, 2), held: div(counted + 1, 2), unposted: div(unposted + 1, 2) }
+  }
+  return Sessions { attended, held: counted, unposted }
+}
+
+fn standing(s: Sessions, reported: num?, lab: bool) -> Standing {
+  let have = 100 * s.attended
+  let need = threshold * s.held
+  let safe = if s.held == 0 { true } else { (reported ?? have / s.held) >= threshold }
+  let can_skip = if safe && s.held > 0 { max(0, div(have - need, threshold)) } else { 0 }
+  let must = if safe { 0 } else { max(1, div(need - have + (100 - threshold) - 1, 100 - threshold)) }
+
+  return Standing {
+    safe
+    can_skip
+    must_attend: must
+    advice: if s.held == 0 { "No classes yet" }
+      else if !safe { "Attend {must}{labs(lab, must)}" }
+      else if can_skip == 0 { "Don't skip" }
+      else { "Can skip {can_skip}{labs(lab, can_skip)}" }
+  }
+}
+
+fn standing_of(c: vtop.Course) -> Standing {
+  let counted = counted_total(c.attended, c.total, c.reported)
+  return standing(sessions(c.attended, c.total, counted, c.is_lab), c.reported, c.is_lab)
+}
+
+view CourseCard(course: vtop.Course) {
+  let now = standing_of(course)
+
+  card {
+    tap { go(vtop.CourseDetail(course)) }
+    text(course.name, .title)
+    text(course.faculty, .small)
+    row(justify: .between) {
+      text("{course.attended} of {course.total}")
+      text(now.advice, if now.safe { .good } else { .bad })
+    }
+  }
+}
+
+screen Attendance() {
+  column(pad: .large, gap: .medium, height: .fill) {
+    page(vtop.courses, empty: "No attendance yet") { courses =>
+      list(courses) { course => CourseCard(course) }
+    }
+    button("Refresh", .main) { vtop.courses.refresh() }
+  }
+}
+
+test "9 of 10 classes leaves 2 to skip" {
+  let now = standing(sessions(9, 10, 10, false), 90.0, false)
+  check(now.can_skip == 2)
+  check(now.advice == "Can skip 2")
+}
+
+test "5 of 10 classes needs 10 more" {
+  check(standing(sessions(5, 10, 10, false), 50.0, false).must_attend == 10)
+}
+
+test "a lab counts two periods as one" {
+  check(sessions(11, 14, 14, true).attended == 5)
+}
