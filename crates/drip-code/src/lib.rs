@@ -106,9 +106,9 @@
 //! # Asking the engine
 //!
 //! `Ask`, `Single`, `Together` and `Open` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
-//! same registers set. But every input has to be `Owned`, because it can outlive the function. While such an instruction waits,
-//! the task stands at it, so [`Checked::states`] there tells what cleanup starts from, with the inputs. `Checked::waiting` is only
-//! for the functions that called this one.
+//! same registers set. An input can also be lent. While such an instruction waits, the task stands at it with its inputs in their
+//! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
+//! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
 
 mod bytes;
 mod check;

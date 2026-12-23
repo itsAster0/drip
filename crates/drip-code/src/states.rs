@@ -242,7 +242,7 @@ impl<'a> Flow<'a> {
                     unreachable!("the types are right")
                 };
                 let fields = self.m.records[usize::from(r)].fields.len();
-                read_row(regs, b, fields)?;
+                read_row(regs, b.into(), fields)?;
                 self.set(regs, a, State::Owned)?;
             }
             Op::GetS | Op::SetS => {
@@ -252,7 +252,7 @@ impl<'a> Flow<'a> {
                 }
                 let values = self.m.holds(state).len();
                 if op == Op::SetS {
-                    read_row(regs, a, values)?;
+                    read_row(regs, a.into(), values)?;
                 } else {
                     for i in 0..values as u8 {
                         self.set(regs, a + i, State::Owned)?;
@@ -285,9 +285,7 @@ impl<'a> Flow<'a> {
             Op::Ask | Op::Single | Op::Together | Op::Open => {
                 let row = self.m.row(ins).expect("k is right");
                 let first = usize::from(a) + row.before_inputs();
-                for i in 0..row.inputs.len() {
-                    own(regs, (first + i) as u8)?;
-                }
+                read_row(regs, first, row.inputs.len())?;
                 self.after_row(regs, a, row.results.len())?;
             }
             Op::Ret => {
@@ -346,8 +344,8 @@ struct Next {
 const NOT_SET: &str = "a register isn't set on every way here";
 const OWN_SCOPE: &str = "a function loses the scope that it's inside of";
 
-fn read_row(regs: &[State], first: u8, len: usize) -> Rule {
-    let row = &regs[usize::from(first)..][..len];
+fn read_row(regs: &[State], first: usize, len: usize) -> Rule {
+    let row = &regs[first..][..len];
     need(!row.contains(&State::Unset), NOT_SET)
 }
 
@@ -894,14 +892,14 @@ mod tests {
         assert_eq!(checked.waiting(0, 2), [State::LentInput, State::Owned]);
     }
 
-    /// What it asks for can outlive the function, so nothing lent goes in. While it waits, the inputs are still in their row.
+    /// While it waits, the inputs are still in their row, so lent ones can go in.
     #[test]
-    fn asking_takes_owned_inputs_and_leaves_only_results() {
+    fn asking_takes_what_is_set_and_leaves_only_results() {
         let new = |a| ins(Op::NewL, a, 0, 0, 0);
         for (op, results) in [(Op::Ask, 1), (Op::Single, 0)] {
             let ask = ins(op, 2, 0, 0, 0);
             for lent in [LENT, OWN] {
-                refuses(&[new(3), ins(Op::Lend, 4, lent, 0, 0), ask], NOT_OWNED);
+                accepts(&[new(3), ins(Op::Lend, 4, lent, 0, 0), ask]);
             }
             let code = [new(3), new(4), new(5), ins(Op::Lend, OWN, 5, 0, 0), ask];
             let checked = check(module(&code)).unwrap();
