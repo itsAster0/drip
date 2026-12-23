@@ -1,6 +1,7 @@
-import Drip.Show
+import Drip.Replay
 
-/-! `drip-model` reads the stream in `docs/module.md` from standard input and prints one line for each module. -/
+/-! `drip-model` reads the stream in `docs/module.md` from standard input and prints one line for each module.
+`drip-model apps` reads the calls of many apps, and prints what they give. -/
 
 /-- Exactly `size` bytes, or fewer when the input ends. -/
 partial def readExactly (input : IO.FS.Stream) (size : Nat) : IO ByteArray := do
@@ -21,19 +22,20 @@ def nextModule (input : IO.FS.Stream) : IO (Option ByteArray) := do
   if bytes.size < size then throw (IO.userError "the input ends inside a module")
   return some bytes
 
-/-- One part of the modules, at most 200, and its lines on their own thread. An error waits in its place, so that the
+/-- One part of the modules, at most `size`, and its lines on their own thread. An error waits in its place, so that the
 lines before it are printed first. -/
-def nextPart (input : IO.FS.Stream) : IO (Task String × Option (Except IO.Error Unit)) := do
+def nextPart (input : IO.FS.Stream) (size : Nat) (each : ByteArray → String) : IO (Task String × Option (Except IO.Error Unit)) := do
   let mut part := #[]
   let mut ended := none
-  for _ in [0:200] do
+  for _ in [0:size] do
     match ← (nextModule input).toBaseIO with
     | .ok (some bytes) => part := part.push bytes
     | .ok none => ended := some (.ok ()); break
     | .error e => ended := some (.error e); break
-  return (Task.spawn fun _ => part.foldl (fun out bytes => (out ++ Drip.line bytes).push '\n') "", ended)
+  return (Task.spawn fun _ => part.foldl (fun out bytes => out ++ each bytes) "", ended)
 
-partial def main : IO Unit := do
+partial def main (args : List String) : IO Unit := do
+  let (size, each) := if args = ["apps"] then (4, Drip.appLines) else (200, fun bytes => (Drip.line bytes).push '\n')
   let input ← IO.getStdin
   let output ← IO.getStdout
   -- A few parts at a time, which keeps memory low.
@@ -41,7 +43,7 @@ partial def main : IO Unit := do
   while ended.isNone do
     let mut parts := #[]
     while ended.isNone && parts.size < 64 do
-      let (part, last) ← nextPart input
+      let (part, last) ← nextPart input size each
       parts := parts.push part
       ended := last
     for part in parts do output.putStr part.get

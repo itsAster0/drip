@@ -53,6 +53,8 @@ structure Row where
   mod : Module
   record : UInt16
   fields : Array Value
+  /-- When it was made, as in `World.part`. Those from outside have 0. -/
+  part : Nat := 0
 
 /-- A scope that the engine opened -/
 structure Scope where
@@ -73,8 +75,9 @@ inductive Note where
 /-- What all tasks have together -/
 structure World where
   rows : Array Row := #[]
-  /-- Records from here on were made since the last pause, so they need no notes. -/
-  fresh : Nat := 0
+  /-- Each time that a task runs from a pause to the next one has its own number. A record that was made in the same one needs
+  no notes. -/
+  part : Nat := 1
   /-- What each number of a state stands for: the first version that had it, and its place there. Two versions with the same
   state have one number for it. -/
   known : Array (Module × Nat) := #[]
@@ -93,7 +96,7 @@ def World.setState (w : World) (scope place : Nat) (old new : Array Value) : Wor
 /-- Puts `new` in field `k` of `rows[n]`, with a note of what was there. A record made since the last pause needs none. -/
 def World.setField (w : World) (n k : Nat) (old new : Value) : World :=
   { w with
-    notes := if n < w.fresh then .field n k old :: w.notes else w.notes
+    notes := if (w.rows[n]?.map (·.part)) = some w.part then w.notes else .field n k old :: w.notes
     rows := w.rows.modify n fun row => { row with fields := row.fields.setIfInBounds k new } }
 
 /-- A function that waits for the one it called. -/
@@ -377,7 +380,7 @@ def maxDepth : Nat := 200
     | .New => do
       let (r, types) ← need (m.recordOf (m.reg s.func i.a.toNat))
       let fields ← s.span i.b.toNat types.size
-      let s := { s with world := { s.world with rows := s.world.rows.push { mod := m, record := r, fields } } }
+      let s := { s with world := { s.world with rows := s.world.rows.push { mod := m, record := r, fields, part := s.world.part } } }
       s.put i.a (.record s.world.rows.size)
     | .NoRow => match m.reg s.func i.a.toNat with
       | some (.scope _) => s.put i.a (.scope 0)
@@ -565,11 +568,23 @@ def maxDepth : Nat := 200
       .error (.rest (.close n) { s with pc := s.pc + 1 })
     | .Undo => .error (.rest .undo { s with pc := s.pc + 1 })
     | .Quit => .error .stopped
-    | .Ask | .Single | .Together => do
+    | .Ask | .Together => do
       let s ← s.useSteps 1
       let row ← need (m.row i)
       let inputs ← s.span (i.a.toNat + row.beforeInputs) row.inputs.size
       .error (.rest (.asks i.op i.at inputs) s)
+    | .Single => do
+      let s ← s.useSteps 1
+      let row ← need (m.row i)
+      let f ← need (m.startFunc i.at)
+      let inputs ← s.span (i.a.toNat + row.beforeInputs) row.inputs.size
+      if !f.inside then
+        .error (.rest (.asks i.op i.at inputs) s)
+      else match (inputs[0]? : Option Value) with
+        | some (.scope n) => do
+          let _ ← s.use n
+          .error (.rest (.asks i.op i.at inputs) s)
+        | _ => wrong
     | .Open => do
       let s ← s.useSteps 1
       let row ← need (m.row i)

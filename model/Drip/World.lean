@@ -376,6 +376,7 @@ theorem setField_good (h : WorldGood w) (hrow : w.rows[n]? = some row) (ht : row
     fun note hn => ?_, g⟩
   simp only [World.setField] at hn
   split at hn
+  · exact .inl hn
   · rcases List.mem_cons.mp hn with e | hn
     · subst e
       refine .inr (NoteGood.grow g ?_)
@@ -388,7 +389,6 @@ theorem setField_good (h : WorldGood w) (hrow : w.rows[n]? = some row) (ht : row
         ((tables_good h1).fields hx _ (by rw [e]; exact Array.mem_of_getElem? hj))
       exact ⟨row, types, _, type, hrow, ht, hj, hty, h3.2 _ _ type _ hj hty hold⟩
     · exact .inl hn
-  · exact .inl hn
 
 /-- What `SetS` does -/
 theorem setState_good (h : WorldGood w) (hold : StateFits w g old) (hnew : StateFits w g new) :

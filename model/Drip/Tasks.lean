@@ -117,10 +117,6 @@ theorem Tasks.Good.set (h : a.Good) (gr : Grows a.world w) (hw : WorldGood w) (h
 theorem Good.places (h : Good m last s) : PlacesGood m s.world s.places := by
   obtain ⟨_, _, h⟩ := h; exact h.places
 
-theorem startFunc_good (hm : m.check = true) (h : m.startFunc k = some f) : m.checkFunc f = true := by
-  obtain ⟨x, _, h⟩ := Option.bind_eq_some_iff.mp h
-  exact func_good hm h
-
 theorem mapM_each {g : α → Option β} : ∀ {xs : List α} {ys : List β}, xs.mapM g = some ys → ∀ y ∈ ys, ∃ x ∈ xs, g x = some y
   | [], ys, h, y, hy => by simp at h; subst h; cases hy
   | x :: xs, ys, h, y, hy => by

@@ -495,6 +495,22 @@ theorem func_regs (h : m.checkFunc f = true) : f.regs.size ≤ 256 ∧ f.inputs.
   simp only [Module.checkFunc, Module.checkShape, Bool.and_eq_true, decide_eq_true_eq] at h
   exact ⟨h.1.1.1.1.1.1.1.1.1.1, h.1.1.1.1.1.1.2⟩
 
+theorem startFunc_good (hm : m.check = true) (h : m.startFunc k = some f) : m.checkFunc f = true := by
+  obtain ⟨x, _, h⟩ := Option.bind_eq_some_iff.mp h
+  exact func_good hm h
+
+/-- One that is inside a scope has it in its first register. -/
+theorem func_inside (h : m.checkFunc f = true) (hi : f.inside = true) :
+    0 < f.inputs.toNat ∧ ∃ k, m.reg f 0 = some (.scope k) := by
+  simp only [Module.checkFunc, Module.checkShape, Bool.and_eq_true] at h
+  have h := h.1.1.2
+  simp only [hi, Bool.not_true, Bool.false_or, Bool.and_eq_true, bne_iff_ne, ne_eq] at h
+  refine ⟨Nat.pos_of_ne_zero fun e => h.1 (UInt8.toNat_inj.mp e), ?_⟩
+  have h := h.2
+  split at h
+  · next k e => exact ⟨k, e⟩
+  · cases h
+
 theorem func_entry (h : m.checkFunc f = true) : fits (m.known f) 0 f.entry = true := by
   simp only [Module.checkFunc, Module.checkKnown, Bool.and_eq_true] at h
   exact h.2.1.2
@@ -814,7 +830,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine (Ok.need hr).bind fun _ e => ?_
       subst e
       refine (g.span hc (all_true hw.1)).bind fun xs ⟨hsize, hxs⟩ => ?_
-      have good := g.world.push (row := { mod := m, record := r, fields := xs }) hm hrec ⟨hsize.symm,
+      have good := g.world.push (row := { mod := m, record := r, fields := xs, part := s.world.part }) hm hrec ⟨hsize.symm,
         fun j t type v ht hty hv => by
           obtain ⟨type', hty', h⟩ := hxs j v hv
           simp only [ht, Option.bind_some, hty, Option.some.injEq] at hty'
@@ -822,7 +838,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       obtain ⟨_, _, ht⟩ := reg_some ha
       refine (g.grow grows_push good).put hw.2 ha ?_
       simp only [Array.size_push]
-      exact .row (row := { mod := m, record := r, fields := xs }) (by simp [World.push]) (Same.rfl (tables_good hm) ht)
+      exact .row (row := { mod := m, record := r, fields := xs, part := s.world.part }) (by simp [World.push]) (Same.rfl (tables_good hm) ht)
     · cases hc
   case NoRow =>
     split
@@ -1194,7 +1210,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
   case Undo =>
     exact ⟨Fine.goOn (s := { s with pc := s.pc + 1 }) ⟨g.func, g.regs, g.stack, g.world, g.places, g.grows⟩ hw, trivial⟩
   case Quit => trivial
-  case Ask | Single | Together =>
+  case Ask | Together =>
     obtain ⟨⟨_, hc⟩, _⟩ := hc
     split at hc
     · next row hr =>
@@ -1204,6 +1220,41 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       subst e
       refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
       exact ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+    · cases hc
+  case Single =>
+    obtain ⟨⟨_, hc⟩, _⟩ := hc
+    split at hc
+    · next row hr =>
+      simp only [hr, leads_if, leads_one] at hw
+      simp only [Bool.and_eq_true] at hc
+      refine Ok.useSteps fun n => (Ok.need hr).bind fun _ e => ?_
+      subst e
+      have hr' := hr
+      simp only [Module.row, hop, Option.map_eq_some_iff] at hr'
+      obtain ⟨f, hf, e⟩ := hr'
+      refine (Ok.need hf).bind fun _ e => ?_
+      subst e
+      refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
+      have asks : EndGood m last (.rest (.asks .Single i.at inputs) { s with steps := n }) :=
+        ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
+      split
+      · exact asks
+      · next h0 =>
+        obtain ⟨h1, k, h2⟩ := func_inside (startFunc_good hm hf) (by simpa using h0)
+        rw [← e] at h
+        have hsize := h.1
+        have hle := (func_regs (startFunc_good hm hf)).2
+        simp only [Func.takes, Array.size_map, Array.size_extract] at hsize
+        obtain ⟨type, ht, hv⟩ := h.2 0 _ (Array.getElem?_eq_getElem (by omega))
+        obtain ⟨t, h3, h4⟩ := reg_some h2
+        simp only [Func.takes, Array.getElem?_map, Array.getElem?_extract] at ht
+        rw [ite_eq_left (by omega), Nat.zero_add, h3, Option.map_some, h4] at ht
+        cases ht
+        rw [Array.getElem?_eq_getElem (by omega)]
+        generalize inputs[0] = v at hv
+        cases hv with
+        | noScope => exact ((g.steps n).use (Has.noScope (k := 0))).bind fun _ _ => asks
+        | scope h2 h3 => exact ((g.steps n).use (.scope h2 h3)).bind fun _ _ => asks
     · cases hc
   case Open =>
     obtain ⟨⟨_, hc⟩, _⟩ := hc
