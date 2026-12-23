@@ -1,7 +1,7 @@
 //! `Undo` leaves the fields of a record alone that the task made itself since its last pause. The first values of a scope that it
 //! opens in between make records too, and these must not hide which ones are its own.
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Rest};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
 use drip_code::{Func, Ins, Module, Op, Record, Scope, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
@@ -16,6 +16,10 @@ impl Engine for Counts {
         None
     }
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+        None
+    }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
 }
 
 #[test]
@@ -70,6 +74,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             saved: None,
             first: 0,
         }],
+        shapes: vec![],
         effects: vec![],
         starts: vec![Start {
             name: "event".into(),

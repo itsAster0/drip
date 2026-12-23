@@ -261,7 +261,7 @@ impl App {
         let make = Value::List(texts);
         for _ in 0..3 {
             let make = std::slice::from_ref(&make);
-            self.vm.values(make, &[self.lists]).unwrap();
+            self.vm.values(make.to_vec(), &[self.lists]).unwrap();
         }
     }
 

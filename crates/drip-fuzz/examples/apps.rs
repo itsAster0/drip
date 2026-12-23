@@ -1,7 +1,7 @@
 //! Random apps for `model/compare`. `apps <count> <seed> <file>` runs each app with a simple engine. It writes every call of the
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
-use drip_code::border::{Cell, Code, Engine, Interpreter, Rest, Value};
+use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};
@@ -42,6 +42,11 @@ impl<E: Engine> Engine for Listener<'_, E> {
             .push([parent, kind.into(), scope.unwrap_or(0)]);
         scope
     }
+    /// The model doesn't know what a phone keeps, so nothing is there.
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+        None
+    }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         self.engine.notes(each);
     }
@@ -100,6 +105,7 @@ impl Recorder {
                 self.calls.push(8);
                 self.number(*scope);
             }
+            Value::Row(_) | Value::Kept(_) => unreachable!("only for saved values"),
         }
     }
 
@@ -160,6 +166,10 @@ impl Engine for &mut dyn Any {
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         (**self).current(parent, kind)
     }
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
+        None
+    }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         (**self).notes(each);
     }
@@ -190,6 +200,7 @@ fn text(value: &Value) -> String {
         }
         Value::Record(fields) => format!("({})", shown(fields)),
         Value::Scope(scope) => scope.to_string(),
+        Value::Row(_) | Value::Kept(_) => unreachable!("only for saved values"),
     }
 }
 
@@ -249,6 +260,26 @@ impl Interpreter for Recorder {
     fn forget(&mut self, scope: u64, first: u32) {
         self.call(6, &[scope, first.into()]);
         self.vm.forget(scope, first);
+    }
+    fn key_values(&self, key: u64) -> Vec<Value> {
+        self.vm.key_values(key)
+    }
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        self.vm.state_values(scope, first)
+    }
+    fn row_values(&self, row: Row) -> Option<Vec<Value>> {
+        self.vm.row_values(row)
+    }
+    fn record(&self, column: u32) -> u32 {
+        self.vm.record(column)
+    }
+    fn default_value(
+        &mut self,
+        version: u64,
+        func: u32,
+        engine: &mut impl Engine,
+    ) -> Option<Vec<Value>> {
+        self.vm.default_value(version, func, engine)
     }
     fn begin(
         &mut self,
