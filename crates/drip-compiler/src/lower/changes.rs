@@ -79,7 +79,7 @@ impl<'t> Lower<'t> {
                 let list = self.whole(of, raw);
                 if *map {
                     return self.find(Op::TryM, list, *at, ty, |lower| {
-                        lower.stop("There is nothing at this key to change");
+                        lower.stop("There is nothing at this key to change. Give it a value with `=` first");
                     });
                 }
                 let raw = self.item(ty);

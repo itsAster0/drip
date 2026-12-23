@@ -474,7 +474,19 @@ fn f() -> Item { Item(id: 1) }
 app:2:18: E021: A record is made with braces, not with `Item( )`
   2 | fn f() -> Item { Item(id: 1) }
     |                  ^^^^^^^^^^^
-  Fix: write `Item { .. }`
+  Fix: write `Item { id: 1 }`
+=== Records: values without a name are shown with the fields they are for
+--- good
+type Item { id: int, name: text }
+fn f() -> Item { Item { id: 1, name: "a" } }
+--- bad
+type Item { id: int, name: text }
+fn f() -> Item { Item(1, "a") }
+--- says
+app:2:18: E021: A record is made with braces, not with `Item( )`
+  2 | fn f() -> Item { Item(1, "a") }
+    |                  ^^^^^^^^^^^^
+  Fix: write `Item { id: 1, name: "a" }`
 === Records: only the file that declares a type can set its fields
 --- good
 use shop
@@ -861,7 +873,7 @@ fn f() -> text! {
 app:4:14: E014: `Http.get` can fail, and nothing handles that
   4 |   let page = Http.get("/")
     |              ^^^^^^^^^^^^^
-  Fix: give it a name with `let x = .. else fail`, or handle it with `else err { }`
+  Fix: write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`
 === Errors: `else` only where something can go wrong
 --- good
 fn f() -> int { 1 }

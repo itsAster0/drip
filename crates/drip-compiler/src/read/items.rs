@@ -140,16 +140,10 @@ impl Reader<'_> {
         if self.kind() != Kind::Name || self.ahead(1) != Kind::Name {
             return Ok(());
         }
-        let word = self.text(self.at).to_string();
-        let ours = match word.as_str() {
-            "function" | "func" | "fun" | "def" => "fn",
-            "class" | "struct" | "record" | "interface" => "type",
-            "import" | "require" | "include" => "use",
-            "const" | "val" | "local" => "let",
-            "component" => "view",
-            _ => return Ok(()),
-        };
-        Err(self.replace(ours))
+        match ours(self.text(self.at)) {
+            Some(ours) => Err(self.replace(ours)),
+            None => Ok(()),
+        }
     }
 
     /// `job CheckForChanges`: a word from a plugin and a name with a capital letter.
@@ -163,11 +157,7 @@ impl Reader<'_> {
             && !capital(self.text(self.at + at))
             && self.ahead(at + 1) == Kind::Name
             && capital(self.text(self.at + at + 1))
-            && (at > 0
-                || !matches!(
-                    self.text(self.at),
-                    "function" | "class" | "struct" | "interface" | "component"
-                ))
+            && (at > 0 || ours(self.text(self.at)).is_none())
     }
 
     fn plugin_word(&mut self) -> Res<ItemKind> {
@@ -390,7 +380,10 @@ impl Reader<'_> {
         if self.eat(Kind::Set) {
             self.join();
             if !self.is("new") {
-                let fix = format!("write `type {} = new text`", name.text);
+                let name = &name.text;
+                let fix = format!(
+                    "write `type {name} = new text` for a text of its own kind, or `type {name} {{ name: text }}` for a record"
+                );
                 return Err(self.error("A type can't be a second name for another type", &fix));
             }
             self.bump();
@@ -399,6 +392,10 @@ impl Reader<'_> {
                 generics,
                 kind: TypeKind::New(self.ty()?),
             }));
+        }
+        if self.kind() == Kind::ParenOpen {
+            let fix = format!("write `type {} {{ name: text }}`", name.text);
+            return Err(self.error("The fields of a type go in `{ }`", &fix));
         }
         if self.kind() != Kind::BraceOpen {
             return Err(self.expected("the fields in `{ }`, or `= new` and a type"));
@@ -537,7 +534,15 @@ impl Reader<'_> {
                 r.name("the name of a view")?,
                 r.generics()?,
                 r.inputs(false)?,
-                r.within()?,
+                match r.kind() {
+                    Kind::Arrow => {
+                        return Err(r.error(
+                            "A `view` gives nothing back",
+                            "leave out the `->`, or write `fn` for something that gives a value",
+                        ));
+                    }
+                    _ => r.within()?,
+                },
             ))
         })?;
         let body = self.block(Place::View, false)?;
@@ -689,4 +694,16 @@ impl Reader<'_> {
             body: self.block(Place::Function, false)?,
         }))
     }
+}
+
+/// The word of this language for one from another.
+fn ours(word: &str) -> Option<&'static str> {
+    Some(match word {
+        "function" | "func" | "fun" | "def" => "fn",
+        "class" | "struct" | "record" | "data" | "interface" => "type",
+        "import" | "require" | "include" => "use",
+        "const" | "val" | "local" => "let",
+        "component" => "view",
+        _ => return None,
+    })
 }

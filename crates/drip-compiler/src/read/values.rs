@@ -599,7 +599,9 @@ impl Reader<'_> {
             while self.words[at].kind == Kind::Name && self.words[at + 1].kind == Kind::Dot {
                 at += 2;
             }
-            let fix = if self.words[at].kind == Kind::Name {
+            let fix = if matches!(self.text(at), "Some" | "None") {
+                "a value that can be `nil` has no cases. Write `if let x = .. { } else { }`".into()
+            } else if self.words[at].kind == Kind::Name {
                 format!("write `.{}`", self.text(at))
             } else {
                 String::new()
@@ -940,6 +942,18 @@ impl Reader<'_> {
                     && self.text(start - 2) == "-" =>
             {
                 return Err(self.error("There is no `--`", "write `-= 1`"));
+            }
+            Kind::BraceOpen if self.ahead(1) == Kind::BraceClose => {
+                return Err(self.error(
+                    "`{ }` isn't a value",
+                    "write `[:]` for an empty map, or `[]` for an empty list",
+                ));
+            }
+            Kind::BraceOpen => {
+                return Err(self.error(
+                    "A value can't start with `{`",
+                    "a map is written `[\"a\": 1]`, and a record has its name before the `{`",
+                ));
             }
             _ => return Err(self.expected("a value")),
         };

@@ -115,9 +115,9 @@ impl<'a> Checker<'a> {
         };
         let fails = matches!(self.ctx.result, Some(Type::OrError(..)));
         let fix = if fails {
-            "give it a name with `let x = .. else fail`, or handle it with `else err { }`"
+            "write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`"
         } else {
-            "give it a name with `let x = .. else err { }`, and say in the block what happens then"
+            "write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then"
         };
         self.error(
             "E014",

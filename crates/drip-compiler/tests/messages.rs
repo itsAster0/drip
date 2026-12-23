@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 72] = [
+const MISTAKES: [(&str, &str, &str); 78] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -37,7 +37,7 @@ const MISTAKES: [(&str, &str, &str); 72] = [
     (
         "fn f() {\n  a();\n  b();\n}",
         "2:6 There is no `;`. The end of the line ends a statement",
-        "leave it out",
+        "leave out every one",
     ),
     (
         "fn f() {\n  let x = a else return\n}",
@@ -108,7 +108,37 @@ const MISTAKES: [(&str, &str, &str); 72] = [
     (
         "type A = text",
         "1:10 A type can't be a second name for another type",
-        "write `type A = new text`",
+        "write `type A = new text` for a text of its own kind, or `type A { name: text }` for a record",
+    ),
+    (
+        "data Course { name: text }",
+        "1:1 There is no `data`",
+        "write `type`",
+    ),
+    (
+        "type Course(name: text)",
+        "1:12 The fields of a type go in `{ }`",
+        "write `type Course { name: text }`",
+    ),
+    (
+        "view Row(a: int) -> int { 1 }",
+        "1:18 A `view` gives nothing back",
+        "leave out the `->`, or write `fn` for something that gives a value",
+    ),
+    (
+        "fn f() {\n  var counts = {}\n}",
+        "2:16 `{ }` isn't a value",
+        "write `[:]` for an empty map, or `[]` for an empty list",
+    ),
+    (
+        "fn f() {\n  var counts = { a: 1 }\n}",
+        "2:16 A value can't start with `{`",
+        "a map is written `[\"a\": 1]`, and a record has its name before the `{`",
+    ),
+    (
+        "fn f() {\n  match a {\n    None => b()\n  }\n}",
+        "3:5 A case starts with a dot or is `_`, but found `None`",
+        "a value that can be `nil` has no cases. Write `if let x = .. { } else { }`",
     ),
     (
         "fn f() {\n  fn g() { }\n}",
