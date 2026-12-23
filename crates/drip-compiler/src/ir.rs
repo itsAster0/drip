@@ -19,6 +19,7 @@ pub struct Place {
     pub span: Span,
 }
 
+#[derive(Clone)]
 pub struct Func {
     /// Where it is in the source.
     pub place: Place,
@@ -31,6 +32,7 @@ pub struct Func {
     pub blocks: Vec<Block>,
 }
 
+#[derive(Clone)]
 pub struct Block {
     pub steps: Vec<Step>,
     pub end: End,
@@ -40,6 +42,7 @@ pub struct Block {
     pub again: bool,
 }
 
+#[derive(Clone)]
 pub struct Step {
     pub what: What,
     pub out: Option<Slot>,
@@ -47,6 +50,7 @@ pub struct Step {
     pub place: Place,
 }
 
+#[derive(Clone)]
 pub enum What {
     Int(i64),
     Num(f64),
@@ -115,6 +119,18 @@ impl End {
             }
             End::Loop { again, done, .. } => vec![again, done],
             End::Give(_) | End::Stop(_) => vec![],
+        }
+    }
+
+    /// The slots that it reads or sets.
+    pub fn slots(&mut self) -> Vec<&mut Slot> {
+        match self {
+            End::Jump(_) | End::Stop(_) | End::Give(None) => vec![],
+            End::If { test, .. } => vec![test],
+            End::Nil { of, value, .. } => vec![of, value],
+            End::Find { of, at, value, .. } => vec![of, at, value],
+            End::Loop { at, to, .. } => vec![at, to],
+            End::Give(Some(value)) => vec![value],
         }
     }
 }
