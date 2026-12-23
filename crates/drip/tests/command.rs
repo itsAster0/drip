@@ -290,6 +290,16 @@ breaks.drip:1:41: There is no item at this place of a list
 
 /// `deep` stays a call, and `half` is built into it.
 #[test]
+fn a_bug_shows_when_something_else_ends_well_after_it() {
+    let script = "state n = 0\non change(n) { check_in([1], n) }\non change(n) { }\n\
+                  fn check_in(all: [int], at: int) { seen = all[at] }\nstate seen = 0\n\
+                  fn main() { n = 5 }\n";
+    let (_, code, text) = drip("bug-first", &[("a.drip", script)], &["run", "a.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("a.drip:4:"), "{text}");
+}
+
+#[test]
 fn a_bug_shows_its_callers() {
     let deep = "\
 fn main() -> int {
