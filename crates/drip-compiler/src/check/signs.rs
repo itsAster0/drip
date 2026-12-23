@@ -40,6 +40,9 @@ impl<'a> Checker<'a> {
             return expr(ExprKind::Unary(with, Box::new(of)), ty, span);
         }
         let of = self.plain(of, hint);
+        if !self.gives_value(&of, "-") {
+            return wrong(span);
+        }
         let ty = self.known(&of.ty);
         match (&of.kind, ty.open().0) {
             (ExprKind::Int(number), _) => expr(ExprKind::Int(number.wrapping_neg()), ty, span),
@@ -94,6 +97,9 @@ impl<'a> Checker<'a> {
                 let role = Role::Other("a range goes over whole numbers, so this has to be");
                 let left = self.value(left, &Type::Int, role);
                 let right = self.value(right, &Type::Int, role);
+                if !self.gives_value(&left, sign(with)) || !self.gives_value(&right, sign(with)) {
+                    return wrong(span);
+                }
                 return self.sign(with, left, right, Type::list(Type::Int), false, span);
             }
             Binary::OrElse => return self.or_else(left, right, hint, span),
@@ -116,6 +122,9 @@ impl<'a> Checker<'a> {
         };
         let private = left.ty.open().1 || right.ty.open().1;
         let (l, r) = (left.ty.open().0.clone(), right.ty.open().0.clone());
+        if !self.gives_value(&left, sign(with)) || !self.gives_value(&right, sign(with)) {
+            return wrong(span);
+        }
         if l.is_wrong() || r.is_wrong() {
             return wrong(span);
         }
@@ -177,6 +186,25 @@ impl<'a> Checker<'a> {
         self.sign(with, left, right, result, private, span)
     }
 
+    /// Reports a side such as `fail("why")`, which leaves before the sign has anything to work on.
+    fn gives_value(&mut self, value: &Expr, sign: &str) -> bool {
+        // What was reported already has the same type.
+        if value.ty != Type::Never || matches!(value.kind, ExprKind::Wrong) {
+            return true;
+        }
+        self.error(
+            "E028",
+            value.span,
+            format!("This leaves without a value, and `{sign}` needs one"),
+            if sign == "??" {
+                "leave where the value gets its name, as in `let n = maybe else { fail(\"why\") }`"
+            } else {
+                "leave before this line, as in `if n < 0 { fail(\"why\") }`, or give a value here"
+            },
+        );
+        false
+    }
+
     fn as_num(&self, value: Expr) -> Expr {
         let (ty, private) = value.ty.open();
         if *ty != Type::Int {
@@ -222,11 +250,20 @@ impl<'a> Checker<'a> {
         };
         let (left, right) = (plain(left), plain(right));
         let (l, r) = (left.ty.clone(), right.ty.clone());
+        // Whether something is `nil` can be told without comparing what is inside.
+        let nil = [&left, &right]
+            .iter()
+            .any(|side| matches!(side.kind, ExprKind::Nil));
         for (ty, side) in [(&l, &left), (&r, &right)] {
-            if !self.has_ability(ty, Ability::Equal) {
+            if !nil && !self.has_ability(ty, Ability::Equal) {
                 let shown = self.show(ty);
-                let fix = if matches!(ty, Type::Generic(..)) {
-                    format!("write `{shown}: Equal` where `{shown}` is declared")
+                let inside = match ty {
+                    Type::Maybe(of) | Type::List(of) => of,
+                    ty => ty,
+                };
+                let fix = if matches!(inside, Type::Generic(..)) {
+                    let name = self.show(inside);
+                    format!("write `{name}: Equal` where `{name}` is declared")
                 } else {
                     String::new()
                 };
@@ -366,6 +403,9 @@ impl<'a> Checker<'a> {
     ) -> Expr {
         let left_hint = hint.map(|ty| Type::maybe(ty.clone()));
         let left = self.plain(left, left_hint.as_ref());
+        if !self.gives_value(&left, "??") {
+            return wrong(span);
+        }
         let ty = self.known(&left.ty);
         let (inner, private) = ty.open();
         let of = match inner {
@@ -393,6 +433,9 @@ impl<'a> Checker<'a> {
             }
         };
         let right = self.plain(right, Some(&of));
+        if !self.gives_value(&right, "??") {
+            return wrong(span);
+        }
         let other = self.known(&right.ty);
         let private = private || other.open().1;
         // `a ?? b ?? 0`: the middle one can be missing too.

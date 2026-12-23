@@ -655,3 +655,14 @@ fn main() -> duration { [500ms, 1500ms].sum() }
 
 // = [true, true, false]
 fn main() -> [bool] { [["a": 1, "b": 2] == ["a": 1, "b": 2], [["a"]] == [["a"]], ["a": 1, "b": 2] == ["b": 2, "a": 1]] }
+
+// = [true, false, false, true, true]
+type Row { n: int }
+fn none<T>(v: T?) -> bool { v == nil }
+fn some<T>(v: T?) -> bool { nil != v }
+fn main() -> [bool] {
+  let no: (() -> int)? = nil
+  let f: (() -> int)? = () => 1
+  return [no == nil, f == nil, none(Row { n: 1 }), some([1]), none(nothing())]
+}
+fn nothing() -> int? { nil }
