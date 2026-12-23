@@ -654,8 +654,8 @@ impl Module {
     /// Whether this type can be in an `Opt`. Any other `T?` has a `Bool` before it.
     fn can_be_nil(&self, t: u16) -> bool {
         matches!(
-            self.types[usize::from(t)],
-            Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_)
+            self.types.get(usize::from(t)),
+            Some(Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_))
         )
     }
 

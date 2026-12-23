@@ -1900,6 +1900,16 @@ mod tests {
         assert_eq!(wrong(|m| fields(m).swap(0, 1)), parts);
         let unknown = Some("a shape has an unknown type");
         assert_eq!(wrong(|m| m.shapes[0].slots[0] = 7), unknown);
+        // Before the check comes to the shape inside
+        let inside = |m: &mut Module| {
+            m.states.clear();
+            m.shapes[0] = Shape {
+                slots: vec![2, 0],
+                is: Is::Maybe(1),
+            };
+            m.shapes[1].slots[0] = 7;
+        };
+        assert_eq!(wrong(inside), parts);
         let none = Some("there is no such shape");
         assert_eq!(wrong(|m| m.shapes[6].is = Is::List(7)), none);
         assert_eq!(wrong(|m| fields(m)[0].shape = 7), none);
