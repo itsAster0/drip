@@ -1,0 +1,198 @@
+// Tests that use state, scopes and effects. Each has to pass.
+type Card { key id: int, likes: int, tags: [text] }
+type Wide { a: int, b: int, c: int }
+enum Shape { Dot, Line(from: int, to: int), Named(name: text, card: Card) }
+state runs = 0
+enum Oops { Gone "It is gone", Odd(n: int) "It is odd", Other(Error) }
+
+state base = 2
+state steps = times(base)
+state later = steps * 10
+state seen: [int] = []
+state shape: Shape = .Line(1, 2)
+state cards: [Card] = [Card { id: 1, likes: 0, tags: [] }]
+state by_name: [text: int] = [:]
+state maybe: int? = nil
+state follows = 100 for base
+state many: (Shape)? = nil
+state doubled = [1, 2, 3].map(n => n * 2)
+
+fn times(n: int) -> int { n * later_factor }
+let later_factor = 3
+on change(base) { note(base) }
+fn note(n: int) { }
+
+scope Account(key id: text) {
+  state name = "none"
+  state count = base * 100
+  state twice = count * 2
+}
+scope Term(key n: int) in Account {
+  state marks: [int] = [count]
+}
+fn total() -> int in Term {
+  var sum = 0
+  each_one(marks, m => { sum_up(m) })
+  for m in marks { sum += m }
+  return sum + count 
+}
+fn each_one(all: [int], run: (int) -> nil) { for x in all { run(x) } }
+fn each_int(all: [int], run: (int) -> int) -> int {
+  var sum = 0
+  for x in all { sum += run(x) }
+  return sum
+}
+fn sum_up(n: int) in Account { count += n }
+fn rename(to: text) in Account { name = to }
+single fn slow(n: int) -> int! in Account {
+  let before = count
+  count = 0
+  let got = Random.int(0, n)
+  return got + before
+}
+single fn failing() -> Wide!Oops in Account {
+  count = -5
+  wait(1ms)
+  odd(count) else undo
+  return Wide { a: 1, b: 2, c: 3 }
+}
+fn odd(n: int) -> nil!Oops {
+  wait(1ms)
+  fail(.Odd(n))
+}
+
+test "first values come in order" {
+  check(steps == 6)
+  check(later == 60)
+  check(doubled == [2, 4, 6])
+}
+test "a list in a state" {
+  seen.push(4)
+  seen.push(5)
+  seen[0] = 9
+  seen[1] += 1
+  check(seen == [9, 6])
+  let old = seen
+  seen.push(1)
+  check(old.len == 2)
+  by_name["a"] = 3
+  by_name["a"] = by_name.get("a") ?? 0 + 1
+  check(by_name.has("a"))
+}
+test "records in a state" {
+  cards[0].likes += 2
+  cards[0].tags.push("x")
+  check(cards[0].likes == 2)
+  check(cards[0].tags == ["x"])
+  shape = .Named("n", cards[0])
+  match shape {
+    .Named(name, card) => {
+      card.likes = 7
+      check(name == "n")
+    }
+    _ => { check(false) }
+  }
+  check(cards[0].likes == 7)
+  many = shape
+  if let one = many { check(one == shape) } else { check(false) }
+  maybe = 4
+  check(maybe == 4)
+}
+test "scopes in scopes" {
+  let a = Account.open("me")
+  check(a.count == 200)
+  check(a.twice == 400)
+  let term = Term.open(3)
+  check(term.marks == [200])
+  term.marks.push(5)
+  check(term.total() == 205 + 405)
+  a.rename("you")
+  check(a.name == "you")
+  let b = Account.open("other")
+  check(b.name == "none")
+  check(Term.current == nil)
+  let again = Account.open("other")
+  check(again == b)
+}
+test "a single fn takes back only its own" {
+  let a = Account.open("me")
+  a.name = "kept"
+  answer(Random.int, 7)
+  let first = a.slow(3)  else err { check(false)  return }
+  check(first == 207)
+  check(a.count == 0)
+  a.count = 9
+  let bad = a.failing() else err {
+    check(err.message == "It is odd")
+    check(err == .Odd(-5))
+    check(a.count == 9)
+    check(a.name == "kept")
+    return
+  }
+  check(false)
+}
+test "a state starts again" {
+  follows = 5
+  base = 3
+  let a = Account.open("me")
+  answer(Random.int, 7)
+  a.slow(1) else fail
+  check(follows == 100)
+}
+test "time" {
+  let start = Clock.now()
+  wait(2s)
+  Clock.move(1m)
+  check(Clock.now() - start == 62s)
+  check(calls(wait) == 1)
+}
+test "in a function in a value" {
+  let a = Account.open("me")
+  let sum = each_int([1, 2], n => { a.count += n  return a.count })
+  check(sum == 201 + 203)
+}
+
+fn load(id: int) -> int! {
+  wait(10ms)
+  if id < 0 { fail("Below zero") }
+  return id * 2
+}
+fn both(a: int, b: int) -> int! {
+  let x, y = together(load(a), load(b)) else fail
+  return x + y
+}
+single fn once(n: int) -> int! {
+  runs += 1
+  let got = load(n) else undo
+  return got
+}
+fn big(n: int) -> int { n * 100 }
+
+test "together" {
+  let sum = both(1, 2) else fail
+  check(sum == 6)
+  let bad = both(1, -2) else err { check(err.message == "Below zero")  return }
+  check(bad == 0)
+}
+test "two callers share one run" {
+  let a, b = together(once(3), once(3)) else fail
+  check(a == 6)
+  check(b == 6)
+  check(runs == 1)
+  let bad = once(-1) else err {
+    check(err.message == "Below zero")
+    check(runs == 1)
+    return
+  }
+  check(false)
+}
+test "answers" {
+  answer(load, big)
+  let a = load(2) else fail
+  check(a == 200)
+  check(calls(load) == 1)
+  answer(load, 7)
+  let b = load(2) else fail
+  check(b == 7)
+  check(calls(load) == 2)
+}
