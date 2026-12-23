@@ -71,6 +71,11 @@ theorem many_notes : let acts := [.write 1 1, .write 2 2, .write 1 3]
     Rule.mine.result (acts ++ [.undo 1]) = .num 0 ∧ ours (acts ++ [.undo 1]) = .num 2 ∧
       ours (acts ++ [.undo 1, .undo 2]) = .num 0 := by decide
 
+/-- A note for the event's first change only isn't enough either. It writes 1, waits, writes 2 and has a bug: back to 1,
+which was there when it waited. -/
+theorem bug_after_pause : look x ((((({} : Mem).act (.write 1 0 x (.num 1))).act (.write 1 1 x (.num 2))).act (.back 1 1))).cells
+    = .num 1 := by decide
+
 /-- What a value was worked out from isn't followed. Two likes with `+= 1`, only the first fails: 2 stays, not 1. -/
 theorem not_followed : ours [.write 1 1, .write 2 2, .undo 1, .done 2] = .num 2 := by decide
 
@@ -131,6 +136,30 @@ theorem third_version :
         .answer 7 (some 1), .load asks false]
       = [.began 2 0, .start 3 0 (some 0), .loaded 4, .began 5 4, .start 6 0 (some 0), .later, .start 7 0 (some 0),
         .start 8 0 (some 0), .ended 2 .done (some 0), .loaded 9] := by decide
+
+/-- State 5 is a source, fetched by the function with its name. -/
+def source : Module := ⟨[⟨0, 5, 0⟩], [(5, [.call 1 0 0 false, .done 1])]⟩
+
+/-- Its screen goes away and comes back. The answer to the first fetch comes last, and changes nothing. -/
+theorem old_fetch : let steps := [.refresh 1 5, .leave 1 5, .refresh 1 5, .answer 5 (some 8), .answer 3 (some 7)]
+    seen source steps = [.began 2 0, .start 3 0 (some 0), .cancel 3, .ended 2 .stopped none, .began 4 0, .start 5 0 (some 0),
+      .ended 4 .done (some 8), .dropped 3] ∧ state (after source steps) 1 5 = .num 8 := by decide
+
+/-- A refresh joins a fetch of the same version. After an update it starts again with the new code. -/
+theorem fetch_again : seen source [.refresh 1 5, .refresh 1 5, .load source false, .refresh 1 5]
+    = [.began 2 0, .start 3 0 (some 0), .joined 2, .loaded 4, .cancel 3, .ended 2 .stopped none, .began 5 4,
+      .start 6 0 (some 0)] := by decide
+
+/-- The new version has no state 5 any more. The old task still writes it, and it goes with the old code. -/
+theorem removed_state : let steps := [.event 1 1 0, .load ⟨[], []⟩ false, .answer 3 (some 7)]
+    let e := after asks steps
+    e.control.declared 1 5 = true ∧ (after asks (steps ++ [.answer 5 (some 8)])).control.declared 1 5 = false := by decide
+
+/-- An event of an account changes state of the app and waits. The account closes. The change stays, though nobody will
+ever know whether the request went through. -/
+def likes : Module := ⟨[⟨0, 5, 0⟩],
+  [(1, [.enter 0 1 1, .done 0]), (2, [.num 1 1, .write 1 5 1, .call 2 0 0 true, .done 0]), (3, [.exit 0 1, .done 0])]⟩
+theorem stopped_stays : state (after likes [.event 1 1 0, .event 3 2 0, .event 1 3 0]) 1 5 = .num 1 := by decide
 
 /-- Function 1 calls `single fn` 2, which asks for something. -/
 def shares : Module := ⟨[], [(1, [.single 1 2 0 0 false, .done 1]), (2, [.call 1 0 0 false, .done 1])]⟩
