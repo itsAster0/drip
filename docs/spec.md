@@ -671,7 +671,8 @@ account.balance = left                   // warning: worked out before the pause
   The message shows the read, the pause and the write, also when the pause is inside another function. Read the value again
   after the pause, or use `account.balance -= 100`.
 - A function that may pause can't be called while drawing. The compiler follows this through every call.
-- `needs Http("example.com")` at the top of a file says what the file may use. Anything else is refused.
+- `needs Http("example.com")` at the top of a file says what the file may use. Anything else is refused. It's always a plain text, and
+  `"*.example.com"` stands for everything that ends with `.example.com`. `Http.get("/marks")` goes to the only address of the file.
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature.
@@ -715,7 +716,8 @@ answer Http
   needs `Http` works with any of them, and an app can bring its own.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
-- What `needs` allows is checked by the engine before a plugin hears of the call.
+- What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
+  `(host: text)`, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code.
 
 ### Words that make a name
