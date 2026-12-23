@@ -74,7 +74,7 @@ shows up in the other, and the old code is gone from memory.
 - [x] The tree for everything in the [spec](spec.md)
 - [x] Errors that show the line and go on to find the next one
 - [x] `drip fmt`
-- [ ] The first page of `drip guide`. Every example in it and in the spec has to be readable
+- [x] `drip guide` with its topics. Every example in it and in the spec has to be readable
 
 **Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
 more, and damaged source never crashes it.
@@ -218,6 +218,12 @@ size and lines of code. **That table decides which of the two goes on.**
 | The order in which things happen | 4 | Written down in the spec: from left to right, each input once, `&&` `\|\|` `??` stop early, `sort` keeps the order of equal ones, a `for` goes over the list as it was at the start. Every improvement has to keep it |
 | More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three. A case with an `if` doesn't count as covered |
 | Inputs that have to be named, for ones that are easily swapped | 4 | Try it: two neighbours of the same type get a warning when they aren't named |
+| What the guide couldn't say, because the spec doesn't: tapping and typing in a test, the inputs of `toggle`, `select` and `toast`, how an app picks its first theme | 7 | |
+| Reading JSON, and splitting a text | 5 | Splitting is built in. JSON is a plugin that fills a record type that the script names |
+| Whether `Http.get` takes a path or a whole address | 10 | A whole address, checked against `needs` |
+| Whether another file can make a record of a type | 4 | Yes, but only its own file can change one |
+| Whether what a source fetches with may change state | 6 | Yes, because signing in again does. It counts as an event of its own |
+| Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The name | A public release | Drip until then |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
