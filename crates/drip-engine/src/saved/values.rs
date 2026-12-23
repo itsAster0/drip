@@ -82,13 +82,12 @@ impl Values {
 
     pub fn without_prefix(&self, prefix: &[u8]) -> Changes {
         let from = (Bound::Included(prefix), Bound::Unbounded);
-        let mut changes = Changes::new();
-        for side in [&self.kept, &self.fetched] {
+        let sides = [&self.kept, &self.fetched].into_iter();
+        let keys = sides.flat_map(|side| {
             let keys = side.map.range::<[u8], _>(from).map(|(key, _)| key);
-            let keys = keys.take_while(|key| key.starts_with(prefix));
-            changes.extend(keys.map(|key| (key.clone(), None)));
-        }
-        changes
+            keys.take_while(|key| key.starts_with(prefix))
+        });
+        keys.map(|key| (key.clone(), None)).collect()
     }
 
     pub fn without_fetched(&self) -> Changes {

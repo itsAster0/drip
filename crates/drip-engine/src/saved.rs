@@ -171,7 +171,11 @@ impl Saved {
     fn give(&mut self, changes: Changes, mark: impl FnOnce(&mut Batch)) {
         self.values.apply(&changes);
         let mut inbox = self.shared.inbox();
-        inbox.batch.changes.extend(changes);
+        if inbox.batch.changes.is_empty() {
+            inbox.batch.changes = changes;
+        } else {
+            inbox.batch.changes.extend(changes);
+        }
         mark(&mut inbox.batch);
         drop(inbox);
         self.shared.work.notify_one();
