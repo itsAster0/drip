@@ -11,5 +11,7 @@ import Drip.Text
 import Drip.Live
 import Drip.Live.Undo
 import Drip.Live.Proof
+import Drip.Live.Parts
+import Drip.Live.Whole
 import Drip.Live.Move
 import Drip.Live.Cases

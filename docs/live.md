@@ -13,6 +13,7 @@ steps: [Live.lean](../model/Drip/Live.lean). Names in `code` below are theorems 
 | State of another shape starts again, and paused tasks finish on the old code | A task waits, `count` becomes a text, the task writes a number into it (`type_waits`) | Such a swap stops all waiting tasks first |
 | State is compared by its shape | No account is open. An old task waits, the new version changes a type in `Account`, the old task opens one (`compare_code`) | Compare the new code with the loaded code |
 | The old code goes after its last task | A task waits, swap, a task waits, swap, and so on: no limit (`third_version`) | At most two versions |
+| `undo` reverses what the event did ([together](spec.md#several-things-at-once) says nothing about parts) | A part sets 2 and ends, then the event fails. If the part's notes went with it, 2 would stay (`part_settles`) | What a part changed belongs to the task around it |
 | A second call of a `single fn` joins the first | It runs in the old version, new code calls it and gets the old type (`single_waits`) | Join only a run of the same version |
 
 ## Rules
@@ -40,8 +41,21 @@ its event, a bug those since the last pause.
 - Notes are one list, newest first: task, part, cell, old value. A part ends at each pause.
 - Before a write, a note is made, unless the newest note for that cell is from the same part of the same task.
 - Taking back a note: if a newer one for the cell exists, that one gets its old value. Otherwise the cell does.
-- When a task ends, its notes go, and all older notes for the same cells with them.
+- When an event ends, its notes go, and all older notes for the same cells with them.
 - An answer from the server counts as a write for each field it brings, also when the value is the same (`same_forgets`).
+
+**Several things at once.** One rule: **an event stays one event, however many parts it has.** For each part of `together`, a task
+starts in the scopes and the version of the one around it. That one waits until all parts are over, and parts can have parts.
+- **All good:** each answer goes to the task around it when its part ends. That task goes on after the last one.
+- **One fails:** the others are cancelled, with their own parts and calls. Then the one around them hears of it (`parts_fail`).
+- **State.** What a part changed belongs to the task around it once the part is over, also if it failed or was cancelled. If the event
+  goes on after `else`, it stays, as after any function that fails. `else undo` takes all of it back (`parts_undo`).
+- **`else undo` in a part** ends the whole event and takes all of it back, as in a function that the event calls. Nothing after `else` around it
+  runs (`undo_in_part`).
+- **A bug in a part** ends the event too. Only what this part changed since its last pause goes back (`bug_in_part`).
+- **Stopping.** A closed scope or a new version stops the event with all parts or none of them. What they changed elsewhere stays (`parts_close`).
+- **A `single fn` that a part calls isn't a part.** It goes on when the part is cancelled, because others may wait for it (`part_shares`). Two
+  parts that call the same one share its run (`parts_join`).
 
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
@@ -57,13 +71,15 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | At most two versions. Between events, the older one has a task. Both give each state the same type | `two_versions` `old_code_is_used` `versions_agree` |
 | Never two fetches of one source, or two runs of one `single fn`, in one scope | `one_run` |
 | The rule for undo | `state_is_history` `undo_leaves_others` |
+| While a part is there, the task around it waits for its parts, in the same scopes and version. When a task goes on, none is left | `waits_for_parts` `parts_are_over` |
+| `else undo` leaves nothing that the event or any of its parts ever wrote. One in a part goes outwards | `undo_is_whole` `undo_goes_out` |
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
 
 ## Not proved, or not in the model
 
 - That the Rust engine does this. The traces below test it.
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
-- Merging lists by `key`, `saved`, `on` with its queue, `together`, `get()`, state of views, and limits on time and memory.
+- Merging lists by `key`, `saved`, `on` with its queue, `get()`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
 - Records belong to no scope. `reads_own` and `changes_own` are about state, not about the fields of records.
 

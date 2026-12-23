@@ -523,6 +523,19 @@ theorem open_with (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
     · rw [ite_eq_right h2, ite_eq_right h2]
       rfl
 
+theorem open_with_ops (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
+    ((k.with t).openScope chain kind key).ops = (k.openScope chain kind key).ops := by
+  have live : (k.with t).isLive = k.isLive := rfl
+  unfold Control.openScope
+  rw [live]
+  by_cases h1 : (!chain.all k.isLive || chain.isEmpty) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+  · rw [ite_eq_right h1, ite_eq_right h1]
+    by_cases h2 : (k.scopes.any fun s => s.live && s.isIn chain kind && s.key = key) = true
+    · rw [ite_eq_left h2, ite_eq_left h2]
+    · rw [ite_eq_right h2, ite_eq_right h2]
+      rfl
+
 /-! ## A step of a task -/
 
 theorem resume_good (h : Good (k.with t)) (a : Answer) :
@@ -561,6 +574,43 @@ theorem split_good (h : Good (k.with t)) (parts : List (Nat × Val)) (place : Na
     simp only [Task.split, List.length_cons, Nat.add_comm rest.length 1, ← Nat.add_assoc]
     exact ⟨hr.1, ha.2.trans hr.2⟩
 
+theorem yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
+
+/-- The new run of a `single fn` that nobody runs -/
+theorem single_adds (h : Good (k.with t)) {v : Val} (hf : (t :: k.tasks).find? (·.runs name (t.scopes.drop up)) = none)
+    (hc : ¬((t.scopes.drop up).isEmpty || !(t.scopes.drop up).all k.isLive ||
+      !(k.code.any fun c => c.1 = t.ver && c.2.funs.any (·.1 = name))) = true) :
+    let new : Task := { id := k.next, job := .single name v, scopes := t.scopes.drop up, ver := t.ver, fn := name
+                        regs := newRegs v, wait := .got (.ok v) }
+    let k' : Control := { k with next := k.next + 1, tasks := k.tasks ++ [new] }
+    Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
+  rw [Bool.or_eq_true, Bool.or_eq_true, not_or, not_or] at hc
+  have hl := List.all_eq_true.mp (yes hc.1.2)
+  obtain ⟨⟨v, m⟩, hc, hv⟩ := List.any_eq_true.mp (yes hc.2)
+  rw [Bool.and_eq_true, decide_eq_true_eq] at hv
+  refine add_good h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl ?_
+  intro x hx _ hk hs
+  have := List.find?_eq_none.mp hf x hx
+  cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
+  exact this hk.symm hs.symm
+
+/-- The parts of the running task -/
+theorem together_adds (h : Good (k.with t)) {parts : List (Nat × Nat)} (f : Nat → Val)
+    (hc : ¬(parts.isEmpty || !(k.code.any fun c => c.1 = t.ver && parts.all fun x => c.2.funs.any (·.1 = x.1))) = true)
+    (hw : k.canWait t = true) :
+    let k' : Control := { k with
+      next := k.next + parts.length, tasks := k.tasks ++ t.split k.next 0 (parts.map fun x => (x.1, f x.2)) }
+    Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
+  rw [Bool.or_eq_true, not_or] at hc
+  obtain ⟨⟨v, m⟩, hm, hv⟩ := List.any_eq_true.mp (yes hc.2)
+  rw [Bool.and_eq_true, decide_eq_true_eq] at hv
+  have hs := split_good h (parts.map fun x => (x.1, f x.2)) 0 t (canWait_live hw)
+    ⟨m, hv.1 ▸ hm, by
+      intro x hx
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact List.all_eq_true.mp hv.2 y hy⟩
+  simpa only [List.length_map] using hs
+
 theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
     Good (exec k m t i).control ∧ After (k.with t) (exec k m t i).control := by
   have go {t' : Task} (hs : Same t t') (hw : t'.wait = t.wait) : Good (k.with t') ∧ After (k.with t) (k.with t') :=
@@ -585,20 +635,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
       split
       · exact over _ _ _
       · next hc =>
-        have yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
-        rw [Bool.or_eq_true, Bool.or_eq_true, not_or, not_or] at hc
-        have hl := List.all_eq_true.mp (yes hc.1.2)
-        obtain ⟨⟨v, m⟩, hc, hv⟩ := List.any_eq_true.mp (yes hc.2)
-        rw [Bool.and_eq_true, decide_eq_true_eq] at hv
-        have ha := add_good
-          (new :=
-            { id := k.next, job := .single name (t.regs.getD a (.num 0)), scopes := t.scopes.drop up, ver := t.ver
-              fn := name, regs := newRegs (t.regs.getD a (.num 0)), wait := .got (.ok (t.regs.getD a (.num 0))) })
-          h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl (by
-            intro x hx _ hk hs
-            have := List.find?_eq_none.mp hf x hx
-            cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
-            exact this hk.symm hs.symm)
+        have ha := single_adds (v := t.regs.getD a (.num 0)) h hf hc
         have hw := wait_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }) ha.1 .rfl
           (by simp) [.began k.next t.ver]
         exact ⟨hw.1, ha.2.trans hw.2⟩
@@ -611,16 +648,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
       · exact stopped_good h
       · next hw =>
         have hw : k.canWait t = true := by simpa using hw
-        rw [Bool.or_eq_true, not_or] at hc
-        have yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
-        obtain ⟨⟨v, m⟩, hm, hv⟩ := List.any_eq_true.mp (yes hc.2)
-        rw [Bool.and_eq_true, decide_eq_true_eq] at hv
-        have hs := split_good h (parts.map fun x => (x.1, t.regs.getD x.2 (.num 0))) 0 t (canWait_live hw)
-          ⟨m, hv.1 ▸ hm, by
-            intro x hx
-            obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-            exact List.all_eq_true.mp hv.2 y hy⟩
-        simp only [List.length_map] at hs
+        have hs := together_adds h (fun a => t.regs.getD a (.num 0)) hc hw
         have hw := wait_good (t' := { t with place := t.place + 1, wait := .parts, into := r, undo := undo }) hs.1 .rfl
           (by simp) ((t.split k.next 0 (parts.map fun x => (x.1, t.regs.getD x.2 (.num 0)))).map fun x => .began x.id t.ver)
         exact ⟨hw.1, hs.2.trans hw.2⟩

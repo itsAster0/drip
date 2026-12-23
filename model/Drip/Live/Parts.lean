@@ -184,6 +184,15 @@ theorem Nested.add (h : Nested tasks n) (ha : Around tasks t) (hall : AllThere t
     · simp only [List.mem_singleton] at hx
       exact ho o (hx ▸ hi)
 
+/-- A new event, or a run of a `single fn` -/
+theorem Nested.event (h : Nested tasks n) (hi : t.id = n) (ho : t.outers = []) : Nested (tasks ++ [t]) (n + 1) := by
+  refine (h.mono (Nat.le_succ _)).add ?_ ?_ ?_ ?_ ?_
+  · intro x _ hi; rw [ho] at hi; cases hi
+  · intro o hi; rw [ho] at hi; cases hi
+  · intro o hi; rw [ho] at hi; cases hi
+  · intro hi; rw [ho] at hi; cases hi
+  · exact fun x hx hi' => Nat.lt_irrefl _ (hi ▸ h.old x hx _ hi')
+
 /-- The parts of a task that already waits for them -/
 theorem Nested.split (h : Nested tasks n) (ht : t ∈ tasks) (hw : t.wait = .parts) (hid : t.id < n) (self : t.id ∉ t.outers)
     (one : ∀ x ∈ tasks, x.id = t.id → x = t)
@@ -237,11 +246,11 @@ theorem Nested.split (h : Nested tasks n) (ht : t ∈ tasks) (hw : t.wait = .par
 
 /-! ## The steps of a task -/
 
-theorem ids (h : Good (k.with t)) : ∀ x ∈ k.tasks, x.id ≠ t.id :=
-  fun x hx he => (List.pairwise_cons.mp h.tasks.apart).1 x hx |>.1 he.symm
+theorem ids (h : TasksGood k.next k.code (t :: k.tasks)) : ∀ x ∈ k.tasks, x.id ≠ t.id :=
+  fun x hx he => (List.pairwise_cons.mp h.apart).1 x hx |>.1 he.symm
 
 /-- Nobody has the running task around it. -/
-theorem no_parts (h : Good (k.with t)) (hn : Nested k.tasks n) : ∀ x ∈ k.tasks, t.id ∉ x.outers := by
+theorem no_parts (h : TasksGood k.next k.code (t :: k.tasks)) (hn : Nested k.tasks n) : ∀ x ∈ k.tasks, t.id ∉ x.outers := by
   intro x hx hi
   obtain ⟨y, hy, he⟩ := hn.there x hx _ hi
   exact ids h y hy he
@@ -258,7 +267,7 @@ theorem outer_some (h : k.outer t = some o) : o ∈ k.tasks ∧ o.id ∈ t.outer
 
 theorem isIn_iff {t : Task} : t.isIn o = true ↔ o ∈ t.outers := by simp [Task.isIn]
 
-theorem hears_other (h : x.id ≠ o) (place : Nat) (left : Bool) (a : Answer) : x.hears o place left a = x := by
+theorem hears_other {x : Task} (h : x.id ≠ o) (place : Nat) (left : Bool) (a : Answer) : x.hears o place left a = x := by
   unfold Task.hears; rw [ite_eq_right h]
 
 theorem over_nested (h : Nested k.tasks n) (t : Task) (a : Answer) (ops : List Op) (out : Out) :
@@ -314,18 +323,20 @@ theorem over_nest (h : Nested k.tasks k.next) (t : Task) (a : Answer) (ops : Lis
 theorem stopped_nest (h : Nested k.tasks k.next) (t : Task) : Nest (endStopped k t).control :=
   ⟨stopped_nested h t, fun x hx => by cases hx⟩
 
-theorem pause_nest (h : Nested k.tasks k.next) (hr : Runs k.tasks k.next t) (hid : ∀ x ∈ k.tasks, x.id ≠ t.id) (outs : List Out) :
-    Nest (pause k t outs).control := by
+theorem pause_nest (h : Nested k.tasks k.next) (hr : Runs k.tasks k.next t) (hid : ∀ x ∈ k.tasks, x.id ≠ t.id)
+    (hp : Placed t t') (outs : List Out) : Nest (pause k t' outs).control := by
+  replace hr := hr.placed hp
+  rw [hp.1] at hid
   unfold pause
   split
   · next hw =>
     have hall := canWait_there hw
     refine ⟨?_, fun x hx => by cases hx⟩
-    refine h.add (t := { t with part := t.part + 1 }) (hr.around.placed .rfl) hall hr.old (not_self hid hall) ?_
+    refine h.add (t := { t' with part := t'.part + 1 }) (hr.around.placed .rfl) hall hr.old (not_self hid hall) ?_
     intro x hx hi
     obtain ⟨y, hy, he⟩ := h.there x hx _ hi
     exact hid y hy he
-  · exact stopped_nest h t
+  · exact stopped_nest h _
 
 theorem go_nest (h : Nested k.tasks k.next) (hr : Runs k.tasks k.next t) (hp : Placed t t') : Nest (k.with t') :=
   ⟨h, fun x hx => by cases hx; exact hr.placed hp⟩
@@ -350,7 +361,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
     Nest (exec k m t i).control := by
   have go {t' : Task} (hp : Placed t t') : Nest (k.with t') := go_nest h hr hp
   have over (a : Answer) (ops : List Op) (out : Out) := over_nest h t a ops out
-  have hid := ids hg
+  have hid := ids hg.tasks
   cases i with
   | num => exact go .rfl
   | add => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
@@ -360,23 +371,19 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
   | get => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | set => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | call =>
-    exact pause_nest (k := { k with next := k.next + 1 }) (h.mono (Nat.le_succ _)) ((hr.mono (Nat.le_succ _)).placed .rfl) hid _
+    refine pause_nest (k := { k with next := k.next + 1 }) (h.mono (Nat.le_succ _)) (hr.mono (Nat.le_succ _)) hid ?_ _
+    exact .rfl
   | single r name up a undo =>
     simp only [exec]
     split
-    · split <;> exact pause_nest h (hr.placed .rfl) hid _
+    · split <;> refine pause_nest h hr hid ?_ _ <;> exact .rfl
     · split
       · exact over _ _ _
-      · refine pause_nest (k := { k with next := k.next + 1, tasks := k.tasks ++ [_] }) ?_ ?_ ?_ _
-        · refine (h.mono (Nat.le_succ _)).add ?_ ?_ ?_ ?_ ?_
-          · intro x _ hi; cases hi
-          · intro o ho; cases ho
-          · intro o ho; cases ho
-          · intro ho; cases ho
-          · exact fun x hx hi => Nat.lt_irrefl _ (h.old x hx _ hi)
+      · refine pause_nest (k := { k with next := k.next + 1, tasks := k.tasks ++ [_] }) (t := t) ?_ ?_ ?_ ?_ _
+        · exact h.event rfl rfl
         · have old := hr.mono (Nat.le_succ k.next)
           have hne : k.next ∉ t.outers := fun hi => Nat.lt_irrefl _ (hr.old _ hi)
-          refine Runs.placed (a := t) ⟨?_, ?_, old.old⟩ .rfl
+          refine ⟨?_, ?_, old.old⟩
           · intro x hx hi
             rcases List.mem_append.mp hx with hx | hx
             · exact hr.around x hx hi
@@ -401,6 +408,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
           · exact hid x hx
           · rw [List.mem_singleton.mp hx]
             exact Nat.ne_of_gt (hg.tasks.known t (by simp [Control.all])).1
+        · exact .rfl
   | together r parts undo =>
     simp only [exec]
     split
@@ -413,7 +421,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
         have hall := canWait_there hw
         let t' : Task := { t with place := t.place + 1, wait := .parts, into := r, undo := undo, part := t.part + 1 }
         have h1 : Nested (k.tasks ++ [t']) k.next :=
-          h.add (hr.around.placed .rfl) hall hr.old (not_self hid hall) (no_parts hg h)
+          h.add (hr.around.placed .rfl) hall hr.old (not_self hid hall) (no_parts (t := t) hg.tasks h)
         have h2 := h1.split (t := t') (t' := t) (by simp) rfl known (not_self hid hall) (by
           intro x hx he
           rcases List.mem_append.mp hx with hx | hx
@@ -447,7 +455,7 @@ theorem tidy_nest {p : Plan} (h : Nest p.control) : Nest p.tidy.control := by
   · exact ⟨h.waits, h.runs⟩
 
 /-- A task that waits for something else than its parts has none, so it can be taken out. -/
-theorem taken_nest (h : Nested k.tasks n) (hg : Good k) (hr : k.running = none) (ht : t ∈ k.tasks) (hw : t.wait ≠ .parts) :
+theorem taken_nest (h : Nested k.tasks n) (ht : t ∈ k.tasks) (hw : t.wait ≠ .parts) :
     Nested (k.tasks.filter (·.id ≠ t.id)) n ∧ Runs (k.tasks.filter (·.id ≠ t.id)) n t := by
   have none : ∀ x ∈ k.tasks, t.id ∉ x.outers := fun x hx hi => hw (h.around x hx t ht hi).1
   constructor
@@ -479,10 +487,10 @@ theorem start_nest (h : Nest k) (scope fn : Nat) (job : Job) (input : Val) : Nes
     · exact h
   · exact h
 
-theorem outside_nest (hg : Good k) (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.outside s).control := by
+theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.outside s).control := by
   have goes {t : Task} (ht : t ∈ k.tasks) (hw : t.wait ≠ .parts) (a : Answer) :
       Nest (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy.control :=
-    have := taken_nest h.waits hg hr ht hw
+    have := taken_nest h.waits ht hw
     tidy_nest (resume_nest this.1 this.2 a)
   have stops (which : Task → Bool) : Nest (k.stop which).control :=
     ⟨stop_nested h.waits which, fun x hx => absurd (hr.symm.trans hx) (by simp)⟩
@@ -536,7 +544,7 @@ theorem plan_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (plan k
         exact tidy_nest (exec_nest (k := { k with running := none }) (hk ▸ hg) h.waits (h.runs t hr) m _)
       · exact h
     · exact h
-  · next hr => exact outside_nest hg h hr s
+  · next hr => exact outside_nest h hr s
 
 theorem move_placed (p : Nat → Nat) (t : Task) : Placed t (t.move p) := .rfl
 
