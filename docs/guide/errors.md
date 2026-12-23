@@ -28,8 +28,8 @@ fn load_stops() -> text! {
 }
 ```
 
-- **Keep the kind:** `else fail`, `fail(err)` and `fail(err, "why")` all do. The last one changes the message. `fail(err.message)` and `fail("why")` make a new
-  error of the kind `.Failed`.
+- **Keep the kind:** `else fail`, `fail(err)` and `fail(err, "why")` all do. The last one changes the message.
+  `fail(err.message)` and `fail("why")` make a new error of the kind `.Failed`.
 - A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`.
 - `else` goes after the value of a `let` or an `=`, or after a call on its own line. Its block leaves with `return`, `break`,
   `continue` or `fail`.
