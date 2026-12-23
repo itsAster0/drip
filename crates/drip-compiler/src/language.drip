@@ -441,6 +441,8 @@ pub look text.bad { ink: .bad }
 // The smaller parts that a part is made of.
 pub look toggle.track { }
 pub look toggle.knob { }
+// Large enough for a finger.
+pub look button { pad: .medium  corners: .button }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
 
 // Parts. The kit is built from the basic ones in step 7. Until then these say only what goes in.

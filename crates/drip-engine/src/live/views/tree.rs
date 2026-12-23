@@ -12,7 +12,7 @@ use drip_code::views::{Told, named, number_of};
 fn inputs(means: Means) -> usize {
     match means {
         Means::Text | Means::Button => 4,
-        Means::Space | Means::Tap => 3,
+        Means::Space | Means::Tap | Means::Themed => 3,
         Means::List => 5,
         _ => 2,
     }
@@ -48,6 +48,7 @@ impl Views {
         match means {
             Means::Holder(kind) => tree.add(kind),
             Means::Card => tree.add(Kind::Box),
+            Means::Themed => tree.add(Kind::Column),
             Means::Text => tree.add_leaf(text()),
             Means::Space => tree.add(Kind::Space),
             Means::Button => {
@@ -149,11 +150,15 @@ impl Views {
         let (mut set, mut pressed) = (own, own);
         looks.fill(&mut set, worn.theme, kind, name, looks.now);
         looks.fill(&mut pressed, worn.theme, kind, name, looks.now | PRESSED);
-        let inside = Worn {
+        let mut inside = Worn {
             theme: worn.theme,
             ink: set.int("ink").unwrap_or(worn.ink),
             font: set.got("font").or(worn.font),
         };
+        if part.means == Means::Themed {
+            // Nothing from the theme around it goes on inside.
+            inside = Worn::of(tale.int(line, 2));
+        }
 
         // A list can't be as tall as its rows.
         let usual = match part.means {
@@ -195,12 +200,14 @@ impl Views {
             };
             let mut node = part.node;
             if part.means == Means::Button {
-                let says = Says {
-                    role: Role::Button,
-                    label: words.text.to_owned(),
-                    ..Says::default()
-                };
-                tree.set_says(node, Some(says)).expect("it's a box");
+                if tree.says(node).is_none_or(|it| it.label != words.text) {
+                    let says = Says {
+                        role: Role::Button,
+                        label: words.text.to_owned(),
+                        ..Says::default()
+                    };
+                    tree.set_says(node, Some(says)).expect("it's a box");
+                }
                 node = tree.kids(node)[0];
             }
             dress_text(tree, node, looks, self.font_scale, &words);
@@ -247,8 +254,7 @@ impl Views {
     pub(super) fn put_parts(&mut self, tree: &mut Tree, v: u32) {
         for at in 0..self.view(v).parts.len() as u32 {
             let part = self.view(v).parts[at as usize];
-            let holds = matches!(part.means, Means::Holder(_) | Means::Card);
-            if holds && part.node != NONE {
+            if part.means.holds() && part.node != NONE {
                 self.put_inside(tree, part.node, v, at + 1, part.end);
             }
         }
@@ -303,7 +309,10 @@ impl Views {
                 continue;
             }
             let rows = self.lists[of as usize].as_mut().expect("its rows");
-            (rows.node, rows.list) = (NONE, None);
+            rows.node = NONE;
+            if let Some(list) = &mut rows.list {
+                list.leave();
+            }
             for row in 0..rows.len() {
                 let view = self.rows(of).view(row);
                 any |= view != NONE && self.sleep(tree, view);

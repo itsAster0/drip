@@ -163,3 +163,22 @@ test "a bug while drawing fails the test" {
   press("Break")
   check(shows("Before"))
 }
+
+fn tried() -> nil! {
+  wait(1s)
+  stops += 1
+  go(Detail("Nothing"))
+  return fail("It is full")
+}
+
+screen Tries() {
+  text("{stops} stops")
+  button("Try") { tried() else undo }
+}
+
+test "a screen is not opened after an undo" {
+  open(Tries())
+  press("Try")
+  Clock.move(2s)
+  check(shows("0 stops"))
+}

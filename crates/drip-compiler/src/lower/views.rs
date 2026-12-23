@@ -5,8 +5,8 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others can't run yet.
-const PARTS: [&str; 10] = [
-    "box", "text", "column", "row", "stack", "card", "space", "button", "list", "tap",
+const PARTS: [&str; 11] = [
+    "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "list", "tap",
 ];
 
 /// What a `state` of a view keeps.
@@ -481,7 +481,7 @@ impl<'t> Lower<'t> {
 
     /// What `go`, `open` and the like do. Nothing for any other function.
     pub(super) fn screen_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
-        let name = ["go", "open", "press", "shows"]
+        let name = ["go", "open", "press", "shows", "use"]
             .into_iter()
             .find(|name| self.is_language(id, name))?;
         let input = |at: usize| call.inputs.get(at)?.as_ref();
@@ -496,6 +496,11 @@ impl<'t> Lower<'t> {
                     // The test goes on when it's drawn.
                     self.ask("screen.drawn".into(), vec![], &Type::Nil);
                 }
+                Some((vec![], Type::Nil))
+            }
+            "use" => {
+                let theme = self.expr(input(0)?);
+                self.tell("theme.use", theme, vec![]);
                 Some((vec![], Type::Nil))
             }
             "press" => {

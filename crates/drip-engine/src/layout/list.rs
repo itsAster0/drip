@@ -58,6 +58,22 @@ impl List {
         })
     }
 
+    /// The tree lost the scroll with its rows. The place and all that is known about the rows stay, for `begin_in`.
+    pub fn leave(&mut self) {
+        self.rows.clear();
+        (self.first, self.before) = (0, 0);
+    }
+
+    /// Goes on in another scroll, which has no children yet. The renderer has to hear of [`place`](Self::place) after `update`.
+    pub fn begin_in(&mut self, scroll: Id) {
+        self.scroll = scroll;
+    }
+
+    /// How far the user has scrolled, from the start.
+    pub fn place(&self) -> i32 {
+        self.at.clamp(0, i64::from(i32::MAX)) as i32
+    }
+
     /// The rows in the tree after `update`.
     pub fn made(&self) -> Range<usize> {
         self.first..self.first + self.rows.len()

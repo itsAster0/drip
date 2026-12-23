@@ -30,6 +30,8 @@ enum Means {
     /// Holds what comes until the next `End` that is left over.
     Holder(layout::Kind),
     Card,
+    /// Another theme counts inside.
+    Themed,
     End,
     Text,
     Space,
@@ -39,10 +41,17 @@ enum Means {
     /// A view of the app, which has a start of the same name.
     View,
     Look(LookKind),
+    Theme,
     Go,
     Open,
     Back,
     Nothing,
+}
+
+impl Means {
+    fn holds(self) -> bool {
+        matches!(self, Means::Holder(_) | Means::Card | Means::Themed)
+    }
 }
 
 fn means(name: &str) -> Means {
@@ -66,6 +75,8 @@ fn means(name: &str) -> Means {
         "theme.font" => Means::Look(LookKind::Font),
         "look" => Means::Look(LookKind::Look),
         "look.set" => Means::Look(LookKind::Set),
+        "theme.use" => Means::Theme,
+        "draw.themed" => Means::Themed,
         "screen.go" => Means::Go,
         "screen.open" => Means::Open,
         "screen.back" => Means::Back,
@@ -96,6 +107,16 @@ struct Worn {
     theme: i64,
     ink: i64,
     font: Option<super::looks::Got>,
+}
+
+impl Worn {
+    fn of(theme: i64) -> Worn {
+        Worn {
+            theme,
+            ink: drip_code::views::named("ink"),
+            font: None,
+        }
+    }
 }
 
 struct View {
@@ -138,6 +159,8 @@ pub struct Views {
     looks: Looks,
     /// The version that `looks` come from.
     dressed: Option<u64>,
+    /// Everything gets its look again before the next frame.
+    dress: bool,
     font_scale: f32,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
@@ -153,6 +176,9 @@ pub struct Views {
     fresh: Vec<Part>,
     kids: Vec<Id>,
     passed: Vec<Held>,
+    /// The new holders that are open, and which of the old parts are still to come in each.
+    open: Vec<(u32, u32, u32)>,
+    gone: Vec<(u32, u32)>,
 }
 
 impl Views {
@@ -169,6 +195,7 @@ impl Views {
             drawing: NONE,
             looks: Looks::default(),
             dressed: None,
+            dress: false,
             font_scale: 1.0,
             meanings: Vec::new(),
             taps: Vec::new(),
@@ -178,6 +205,8 @@ impl Views {
             fresh: Vec::new(),
             kids: Vec::new(),
             passed: Vec::new(),
+            open: Vec::new(),
+            gone: Vec::new(),
         }
     }
 
@@ -253,11 +282,7 @@ impl Views {
             tale: Tale::default(),
             parts: Vec::new(),
             reads: Vec::new(),
-            worn: Worn {
-                theme: 0,
-                ink: drip_code::views::named("ink"),
-                font: None,
-            },
+            worn: Worn::of(0),
             stale: true,
         };
         Some(put(&mut self.all, &mut self.free, view))

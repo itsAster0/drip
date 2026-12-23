@@ -728,6 +728,10 @@ impl Tree {
         Ok(())
     }
 
+    pub fn says(&self, id: Id) -> Option<&Says> {
+        self.paint[self.known(id).ok()?].says.now.as_deref()
+    }
+
     /// Not for the window. Screen readers go straight to what is in it.
     pub fn set_says(&mut self, id: Id, says: Option<Says>) -> Result<(), Refused> {
         let n = self.known(id)?;

@@ -942,6 +942,7 @@ impl App {
             Out::BadFirst => "bad first".into(),
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
+            Out::Leave => "leave".into(),
         };
         or_dash(said.iter().map(text).collect(), ", ")
     }

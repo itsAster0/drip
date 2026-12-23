@@ -12,8 +12,10 @@ pub(super) struct Rows {
     /// The view that told the list.
     pub owner: u32,
     pub node: Id,
-    /// `None` while the list isn't in the tree, and while it makes rows.
+    /// `None` before the first row, and while it makes some.
     pub list: Option<List>,
+    /// It's in another scroll than before, which has to go to the same place.
+    pub moved: bool,
     /// The start that draws a row from the function and an item.
     pub start: u32,
     pub function: Held,
@@ -39,6 +41,7 @@ impl Rows {
             owner,
             node,
             list: None,
+            moved: false,
             start,
             function,
             told,
@@ -69,6 +72,17 @@ impl Rows {
         [self.function, self.told].into_iter().for_each(&mut *each);
         // They are in the list, but a list of small records can be packed in another way one day.
         self.items.iter().copied().for_each(each);
+    }
+
+    /// The scroll that the list is in from now on.
+    pub fn put_in(&mut self, node: Id) {
+        if self.node != node {
+            self.node = node;
+            if let Some(list) = &mut self.list {
+                list.begin_in(node);
+                self.moved = true;
+            }
+        }
     }
 
     /// Gives the list to the layout, when it isn't there yet.

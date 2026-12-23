@@ -150,8 +150,10 @@ impl Phone {
     }
 
     fn scroll(&mut self, to: i32) -> usize {
-        let mut nodes = self.window.screen.nodes.iter();
-        let (id, _) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        let mut nodes = self.window.screen.nodes.iter_mut();
+        let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        // The renderer has moved already when the engine hears of it.
+        node.scrolled[1] = to;
         let mut bytes = vec![4];
         bytes.extend(id.to_le_bytes());
         bytes.extend(0i32.to_le_bytes());
@@ -219,8 +221,226 @@ fn a_row_far_away_keeps_its_state() {
     phone.press("More", "Course 5");
     phone.scroll(10_000);
     assert!(!phone.has("Course 5"));
-    // A few rows further are there already.
-    assert_eq!(phone.scroll(10_010), 0);
+    // Scrolling draws each row once, when it comes near: the row and its view. One is at least as tall as its text.
+    let drawn: usize = (1..=20).map(|step| phone.scroll(10_000 + step * 10)).sum();
+    assert!(drawn <= 2 * (200 / 20), "{drawn}");
     phone.scroll(0);
     assert!(phone.has("About Course 5"));
+}
+
+const LOOKS: &str = r#"
+theme Base {
+  colors { page: #F0F0F0  card: #FFFFFF  ink: #101010  accent: #2B6CFF }
+  dark { page: #000001  ink: #F2F3F5 }
+  space { small: 8  large: 16 }
+  corners { card: 16 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true) }
+}
+theme Night from Base {
+  colors { page: #000010  ink: #EEEEEE }
+}
+theme Paper from Base {
+  colors { card: #FBF6E9 }
+  corners { card: 0 }
+  fonts { title: font("Serif", 30) }
+  look card { border: 1 }
+}
+look card { fill: .card  corners: .card  pad: .large }
+look card.loud { fill: .accent  ink: #FF0000 }
+look text.title { font: .title }
+look button.main { fill: .accent  pressed { scale: 0.5 } }
+view Inside() { text("deep") }
+screen Home() {
+  card {
+    text("Plain")
+    text("Title", .title)
+    Inside()
+  }
+  card(.loud, pad: 2) { text("Loud")  Inside() }
+  themed(Paper) { card { text("Paper", .title) } }
+  button("Night", .main) { Theme.use(Night) }
+  button("Paper") { Theme.use(Paper) }
+}
+fn main() { go(Home()) }
+"#;
+
+/// The one scroll that is there.
+fn scrolled(phone: &Phone) -> i32 {
+    let mut nodes = phone.window.screen.nodes.values();
+    nodes.find(|it| it.scroll.is_some()).unwrap().scrolled[1]
+}
+
+#[test]
+fn back_comes_to_the_same_place() {
+    let text = MANY.replace(
+        "text(\"{course.seats} seats\")",
+        "button(\"Show {course.seats}\") { go(Other()) }",
+    ) + "screen Other() { button(\"Close\") { back() } }";
+    let mut phone = Phone::new(&text);
+    phone.scroll(10_000);
+    let before = phone.window.screen.to_string();
+    let row = before.split("says=\"Show ").nth(20).unwrap();
+    let row = format!("Show {}", row.split('"').next().unwrap());
+    phone.press(&row, "");
+    assert!(!phone.has("Take"));
+    phone.press("Close", "");
+    assert_eq!(phone.window.screen.to_string(), before);
+    assert_eq!(scrolled(&phone), 10_000);
+}
+
+#[test]
+fn a_view_with_a_bug_is_empty() {
+    let mut phone = Phone::new(
+        r#"
+state n = 0
+view Broken() { text("One {[1, 2][n]}") }
+screen Home() {
+  text("Above")
+  Broken()
+  button("More") { n += 1 }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("One 1"));
+    phone.press("More", "");
+    assert!(phone.has("One 2"));
+    let tap = phone.window.press("More", "", |_| None).unwrap();
+    phone.live.deliver(&mut phone.said, &tap).unwrap();
+    let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+    phone.window.apply(&bytes).unwrap();
+    let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+    assert!(phone.said.0.iter().any(bug));
+    assert!(phone.has("Above") && !phone.window.shows("One"));
+}
+
+#[test]
+fn a_view_in_itself_ends() {
+    let phone = Phone::new(
+        r#"
+view Deep(n: int) {
+  text("Level {n}")
+  Deep(n + 1)
+  Deep(n + 2)
+}
+screen Home() { Deep(0) }
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("Level 90"));
+}
+
+#[test]
+fn a_button_takes_no_second_tap() {
+    let mut phone = Phone::new(
+        r#"
+state n = 0
+screen Home() {
+  text("At {n}")
+  button("Wait") {
+    n += 1
+    wait(1s)
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    phone.press("Wait", "");
+    phone.press("Wait", "");
+    assert!(phone.has("At 1"));
+    let call = phone.said.0.iter().find_map(|out| match out {
+        Out::Start { call, effect, .. } if phone.live.vm.text(*effect) == "wait" => Some(*call),
+        _ => None,
+    });
+    phone.live.answer(&mut phone.said, call.unwrap(), vec![]);
+    phone.press("Wait", "");
+    assert!(phone.has("At 2"));
+}
+
+/// The line that shows this text, and the one of the box around it.
+fn lines(phone: &Phone, text: &str) -> (String, String) {
+    let screen = &phone.window.screen;
+    let shown = screen.to_string();
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains(&format!(" {text:?} size")));
+    let at = at.unwrap_or_else(|| panic!("no {text}\n{shown}"));
+    let depth = |line: &str| line.len() - line.trim_start().len();
+    let mut around = lines[..at].iter().rev();
+    let around = around.find(|line| depth(line) < depth(lines[at])).unwrap();
+    // Without the place, and with colours instead of their places in the table.
+    let clean = |line: &str| {
+        let words = line.split_whitespace().skip(3).map(|word| {
+            let place = word.split_once('=').and_then(|(name, place)| {
+                let is_color = ["fill", "color"].contains(&name);
+                let place = place.parse::<usize>().ok().filter(|_| is_color)?;
+                Some(format!("{name}=#{:06x}", screen.colors[place]))
+            });
+            place.unwrap_or_else(|| word.to_owned())
+        });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    (clean(lines[at]), clean(around))
+}
+
+#[test]
+fn a_look_counts_in_its_order() {
+    let phone = Phone::new(LOOKS);
+    let of = |text, line: &str, around: &str| {
+        assert_eq!(lines(&phone, text), (line.to_owned(), around.to_owned()));
+    };
+    let card = "fill=#ffffff corners=16";
+    of("Plain", "\"Plain\" size=16 color=#101010", card);
+    of("Title", "\"Title\" size=20 weight=700 color=#101010", card);
+    // The name comes before the plain look, and `ink` goes down.
+    let red = "\"Loud\" size=16 color=#00ff0000";
+    of("Loud", red, "fill=#2b6cff corners=16");
+    of(
+        "Paper",
+        "\"Paper\" size=30 color=#101010",
+        "fill=#fbf6e9 border=1",
+    );
+    let shown = phone.window.screen.to_string();
+    // Also into another view.
+    let deep: Vec<&str> = shown.lines().filter(|it| it.contains("\"deep\"")).collect();
+    assert!(
+        !deep[0].contains("#00ff0000") && deep[1].contains("#00ff0000"),
+        "{shown}"
+    );
+    let button = shown
+        .lines()
+        .find(|it| it.contains("says=\"Night\""))
+        .unwrap();
+    assert!(button.contains("pressed"), "{shown}");
+}
+
+#[test]
+fn another_theme_runs_no_script() {
+    let mut phone = Phone::new(LOOKS);
+    let nodes = phone.window.screen.to_string();
+    let changes = phone.window.screen.changes;
+    assert_eq!(phone.press("Night", ""), 0);
+    // Only the table of colours, because these are all that this theme changes.
+    assert_eq!(phone.window.screen.changes, changes + 1);
+    assert_eq!(phone.window.screen.to_string(), nodes);
+    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#eeeeee");
+
+    // This one also has other corners, fonts and looks.
+    assert_eq!(phone.press("Paper", "Loud"), 0);
+    let (title, card) = lines(&phone, "Title");
+    assert_eq!(title, "\"Title\" size=30 color=#101010");
+    assert_eq!(card, "fill=#fbf6e9 border=1");
+}
+
+#[test]
+fn dark_only_sends_colors() {
+    let mut phone = Phone::new(LOOKS);
+    let changes = phone.window.screen.changes;
+    (phone.live)
+        .deliver(&mut phone.said, &Window::event(true))
+        .unwrap();
+    assert_eq!(phone.draw(), 0);
+    assert_eq!(phone.window.screen.changes, changes + 1);
+    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#f2f3f5");
 }

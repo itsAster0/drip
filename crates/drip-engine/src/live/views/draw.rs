@@ -67,6 +67,10 @@ impl<I: Interpreter> Live<I> {
                     let screen = self.views.add(start, input, NONE, NONE);
                     self.views.screens.extend(screen);
                 }
+                Means::Theme => {
+                    self.views.looks.theme = told.int(line, 0);
+                    self.views.dress = true;
+                }
                 Means::Back if self.views.screens.len() > 1 => self.close_screens(out, 1),
                 Means::Back => out.say(Out::Leave),
                 _ => {}
@@ -171,17 +175,11 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Window(window)) => {
                 self.views.set_now(window.dark, window.less_motion);
                 self.views.font_scale = window.font_scale;
-                self.dress_all();
+                self.views.dress = true;
             }
             _ => {}
         }
         Ok(())
-    }
-
-    fn dress_all(&mut self) {
-        let mut tree = self.views.tree.take().expect("no frame is inside another");
-        self.views.dress_all(&mut tree);
-        self.views.tree = Some(tree);
     }
 
     /// Calls what a button or a `tap` has. It takes no second tap while that runs.
@@ -223,6 +221,9 @@ impl<I: Interpreter + Draws> Live<I> {
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
         self.learn_looks(out);
+        if std::mem::take(&mut self.views.dress) {
+            self.views.dress_all(tree);
+        }
         let Some((&top, others)) = self.views.screens.split_last() else {
             return Ok(());
         };
@@ -275,6 +276,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         self.views.told.clear();
         self.views.looks.choose();
+        self.views.dress = true;
     }
 
     /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
@@ -434,9 +436,9 @@ impl<I: Interpreter + Draws> Live<I> {
     fn compare(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32) {
         let mut fresh = std::mem::take(&mut self.views.fresh);
         let old = std::mem::take(&mut self.views.view_mut(v).parts);
-        // The new holders that are open, and which of the old parts are still to come in each.
-        let mut open = vec![(NONE, 0, old.len() as u32)];
-        let mut gone = Vec::new();
+        let mut open = std::mem::take(&mut self.views.open);
+        let mut gone = std::mem::take(&mut self.views.gone);
+        open.push((NONE, 0, old.len() as u32));
         for line in 0..self.views.told.len() as u32 {
             let effect = self.views.told.effect(line as usize);
             let means = self.views.means(&self.vm, effect);
@@ -451,7 +453,12 @@ impl<I: Interpreter + Draws> Live<I> {
                     }
                     continue;
                 }
-                Means::Look(_) | Means::Go | Means::Open | Means::Back | Means::Nothing => continue,
+                Means::Look(_)
+                | Means::Theme
+                | Means::Go
+                | Means::Open
+                | Means::Back
+                | Means::Nothing => continue,
                 _ => {}
             }
             let site = self.views.told.site(line as usize);
@@ -487,23 +494,24 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.told_view(v, &mut part, effect);
             }
             fresh.push(part);
-            if matches!(means, Means::Holder(_) | Means::Card) {
+            if means.holds() {
                 open.push((at, inside.0, inside.1));
             }
         }
-        for (holder, from, to) in open {
+        for (holder, from, to) in open.drain(..) {
             if holder != NONE {
                 fresh[holder as usize].end = fresh.len() as u32;
             }
             gone.push((from, to));
         }
-        for (from, to) in gone {
+        for (from, to) in gone.drain(..) {
             for part in &old[from as usize..to as usize] {
                 self.drop_inside(out, *part);
                 // What was inside another one that is gone went with it.
                 let _ = tree.remove(part.node);
             }
         }
+        (self.views.open, self.views.gone) = (open, gone);
         let mut told = std::mem::take(&mut self.views.told);
         let view = self.views.view_mut(v);
         std::mem::swap(&mut told, &mut view.tale);
@@ -556,7 +564,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let of = self.views.view(v).parts[at].of;
         let rows = self.views.lists[of as usize].as_mut().expect("its rows");
-        rows.node = part.node;
+        rows.put_in(part.node);
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
@@ -616,6 +624,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
         let good = list.update(tree, &mut make, measure);
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
+        if std::mem::take(&mut rows.moved) {
+            let to = [0, list.place()];
+            tree.scroll_to(rows.node, to, false).expect("it's a scroll");
+        }
         rows.list = Some(list);
         for row in 0..rows.len() {
             let rows = self.views.rows(at);
