@@ -6,6 +6,7 @@
 
 mod notes;
 mod scopes;
+mod sources;
 mod store;
 
 use crate::saved::{self, Saved};
@@ -14,6 +15,7 @@ pub use drip_code::border::APP;
 use drip_code::border::{Cell, Code, Engine, Interpreter, Rest, Start, State, Value};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
+use sources::Sources;
 use store::Store;
 
 /// What the engine tells the app.
@@ -166,6 +168,8 @@ struct Version {
     /// Those with `after`, in the order of the module
     after: Vec<Start>,
     kinds: Vec<u32>,
+    /// Those of which many are open at once
+    many: Vec<u32>,
 }
 
 impl Version {
@@ -179,6 +183,9 @@ impl Version {
             starts: code.starts,
             after,
             kinds: code.kinds.iter().map(|k| k.kind).collect(),
+            many: (code.kinds.iter().filter(|k| k.many))
+                .map(|k| k.kind)
+                .collect(),
         }
     }
 
@@ -212,6 +219,8 @@ struct Here<'a> {
     scopes: &'a Scopes,
     notes: &'a mut Notes,
     store: &'a mut Option<Store>,
+    /// Nothing for first values and cleanup.
+    sources: Option<&'a mut Sources>,
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
 }
@@ -222,6 +231,9 @@ impl Engine for Here<'_> {
             (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
             if let Some(store) = &mut self.store {
                 store.touch(cell);
+            }
+            if let Some(sources) = &mut self.sources {
+                sources.touch(cell);
             }
         }
     }
@@ -257,6 +269,7 @@ pub struct Live<I> {
     changed: bool,
     notes: Notes,
     store: Option<Store>,
+    sources: Sources,
 }
 
 /// What happens from outside.
@@ -274,9 +287,11 @@ impl<I: Interpreter> Live<I> {
             changed: false,
             notes: Notes::new(),
             store: saved.map(Store::new),
+            sources: Sources::new(),
         };
         let code = live.vm.load(0, module);
         live.learn(&code);
+        live.sources.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(APP, 0, 0, 0) {
             out.say(Out::BadFirst);
@@ -345,6 +360,11 @@ impl<I: Interpreter> Live<I> {
 
     /// Closes the places for inputs that no screen shows and no task needs, apart from the `kept` that were left last.
     pub fn forget(&mut self, out: &mut impl Outside, kept: usize) {
+        self.close_idle(out, kept);
+        self.settle(out);
+    }
+
+    fn close_idle(&mut self, out: &mut impl Outside, kept: usize) {
         let mut idle = Vec::new();
         for (at, s) in self.scopes.0.iter().enumerate() {
             if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
@@ -361,7 +381,6 @@ impl<I: Interpreter> Live<I> {
         if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
             self.close_marked(out, first);
         }
-        self.settle(out);
     }
 
     /// A source is shown, or `refresh()`. One with inputs finds them in the key of its scope.
@@ -380,7 +399,9 @@ impl<I: Interpreter> Live<I> {
 
     /// No screen shows the source any more. What it holds stays. For one with inputs that's until [`forget`](Self::forget).
     pub fn leave(&mut self, out: &mut impl Outside, scope: u64, source: u32) {
-        self.stop(out, |_, t| t.is(Job::Source, scope, source));
+        self.stop(out, |live, t| {
+            t.is(Job::Source, scope, source) && !live.is_waited_for(t.number)
+        });
         if (self.scopes.get(scope)).is_some_and(|s| s.stay == Stay::Shown) {
             let since = self.number();
             self.scopes.keep(scope, Stay::Left(since));
@@ -414,6 +435,7 @@ impl<I: Interpreter> Live<I> {
         out.say(Out::Loaded { version: number });
         self.tidy(out);
         self.learn(&code);
+        self.sources.learn(&code);
         let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
@@ -423,6 +445,7 @@ impl<I: Interpreter> Live<I> {
                 store.opened(scope.number, &self.vm);
             }
         }
+        self.fetch_again(out);
         self.settle(out);
     }
 
@@ -475,6 +498,7 @@ fn here<'a>(scopes: &'a Scopes, notes: &'a mut Notes, store: &'a mut Option<Stor
         scopes,
         notes,
         store,
+        sources: None,
         task: None,
     }
 }
@@ -617,6 +641,7 @@ impl<I: Interpreter> Live<I> {
                 scopes: &self.scopes,
                 notes: &mut self.notes,
                 store: &mut self.store,
+                sources: Some(&mut self.sources),
                 task: Some(task),
             };
             let rest = self.vm.run(number, &mut here);
@@ -651,6 +676,7 @@ impl<I: Interpreter> Live<I> {
 
     fn back(&mut self, task: &mut Task, from: u32) {
         let (vm, changed, store) = (&mut self.vm, &mut self.changed, &mut self.store);
+        let sources = &mut self.sources;
         // Others may have seen what it changed before its last pause.
         let took = |part| *changed |= part < task.part && !task.quiet;
         self.notes.back(&mut task.notes, from, took, |cell, old| {
@@ -658,6 +684,7 @@ impl<I: Interpreter> Live<I> {
             if let Some(store) = store {
                 store.touch(cell);
             }
+            sources.touch(cell);
         });
     }
 
@@ -715,7 +742,7 @@ impl<I: Interpreter> Live<I> {
             } else if let Some(at) = self.queue.iter().position(|e| !busy(e.scope, e.start)) {
                 let event = self.queue.remove(at);
                 self.start(out, Job::On, false, event.scope, event.start, event.inputs);
-            } else {
+            } else if !self.look_after(out) {
                 break;
             }
         }
@@ -741,8 +768,11 @@ impl<I: Interpreter> Live<I> {
 
     /// Calls a `single fn`. Only a run of the same version with the same inputs can be joined.
     fn single(&mut self, out: &mut impl Outside, task: Task, scope: u64, start: u32) {
+        // `get()` of a source is a fetch like any other.
+        let fetches = self.sources.has(start);
+        let job = if fetches { Job::Source } else { Job::Single };
         let mut tasks = std::iter::once(&task).chain(&self.tasks);
-        let run = tasks.find(|t| t.is(Job::Single, scope, start)).map(|t| {
+        let run = tasks.find(|t| t.is(job, scope, start)).map(|t| {
             let same = t.version == task.version && self.vm.same(t.number, task.number);
             (t.number, same)
         });
@@ -758,12 +788,15 @@ impl<I: Interpreter> Live<I> {
             None if !self.scopes.is_live(scope) => self.end(out, task, End::Bug),
             None => {
                 let version = task.version;
-                let mut run = self.task(Job::Single, version, scope, start);
+                let mut run = self.task(job, version, scope, start);
                 let number = run.number;
                 self.vm.begin_single(number, task.number);
-                run.quiet = task.quiet;
+                run.quiet = task.quiet && !fetches;
                 run.inside = self.vm.inside(number);
                 self.tasks.push(run);
+                if fetches {
+                    self.touch_fetch(scope, start);
+                }
                 // As in the model, the run also begins when its caller can't wait for it, and then nobody hears of it.
                 if self.pause(out, task, Wait::Run(number)) {
                     out.say(Out::Began {
@@ -806,6 +839,9 @@ impl<I: Interpreter> Live<I> {
                 (self.notes).give(task.notes, &mut to.notes, to.number, to.part - 1);
             }
             None => self.notes.settle(task.notes),
+        }
+        if task.job == Job::Source {
+            self.fetched(&task, end);
         }
         for t in &mut self.tasks {
             match t.wait {
@@ -945,6 +981,7 @@ impl<I: Interpreter> Live<I> {
         }
         self.scopes.add(number, parent, kind, key);
         out.say(Out::Opened { scope: number });
+        self.age_all(number, kind);
         Some(number)
     }
 
@@ -960,6 +997,11 @@ impl<I: Interpreter> Live<I> {
     ) -> Result<(), Rest> {
         if !self.scopes.is_open(parent) {
             return Err(Rest::Stopped);
+        }
+        if self.versions.iter().any(|v| v.many.contains(&kind)) {
+            let number = self.open_many(out, parent, kind, key).ok_or(Rest::Bug)?;
+            self.vm.opened(task, number);
+            return Ok(());
         }
         let old = self.scopes.current(parent, kind).copied();
         if let Some(old) = old.filter(|old| old.key == key) {
@@ -977,6 +1019,7 @@ impl<I: Interpreter> Live<I> {
         self.scopes.add(number, parent, kind, key);
         out.say(Out::Opened { scope: number });
         self.changed = true;
+        self.age_all(number, kind);
         self.vm.opened(task, number);
         Ok(())
     }

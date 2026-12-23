@@ -87,7 +87,7 @@ impl<'t> Lower<'t> {
     // The states and starts of a source.
 
     /// Whoever uses one state of a source needs all of it, because the engine fetches it.
-    fn source(&mut self, id: Id) -> usize {
+    pub(super) fn source(&mut self, id: Id) -> usize {
         let fetch = self.function(Key::Fetch(id));
         if let Some(&at) = self.source_at.get(&id) {
             return at;
@@ -95,8 +95,9 @@ impl<'t> Lower<'t> {
         let at = self.tables.sources.len();
         self.source_at.insert(id, at);
         let name = format!("fetch {}", self.types.path(id));
+        let fetch = self.start_of(fetch, name, false);
         self.tables.sources.push(Source {
-            fetch: self.start_of(fetch, name, false),
+            fetch,
             value: 0,
             updated: 0,
             old: 0,
@@ -227,6 +228,7 @@ impl<'t> Lower<'t> {
             _ => None,
         };
         self.start_source(id, source, age.unwrap_or(parts.fetch));
+        self.f.first = true;
         let ty = self.types.stored(&self.source_state(source, own).0);
         self.gives(&ty);
         let slots = match age {

@@ -191,7 +191,7 @@ def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArra
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (52 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (56 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
@@ -588,8 +588,8 @@ def fetching (change : Source → Source := id) : ByteArray :=
   let time : Func := { results := #[1, 0], regs := #[1, 0], code := #[i .Stop] }
   { app with
     funcs := app.funcs ++ #[time, bools 1]
-    states := app.states ++ #[{ name := "updated", first := 5 }, { name := "old", first := 6 }, { name := "loading", first := 6 }]
-    starts := app.starts ++ #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 }]
+    states := app.states.append #[{ name := "updated", first := 5 }, { name := "old", first := 6 }, { name := "loading", first := 6 }]
+    starts := app.starts.append #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 }]
     sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }.bytes
 
 def asking : List (String × ByteArray) := [

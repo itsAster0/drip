@@ -1,0 +1,496 @@
+//! When a source is fetched, and when it's old. The script fetches and merges, and `docs/sources.md` says who does what.
+
+use super::*;
+use drip_code::border::Source;
+use std::rc::Rc;
+
+/// How many places for inputs stay when no screen shows them.
+const KEPT: usize = 32;
+/// How long it waits after the first failure. Each one after it waits twice as long, up to `LONGEST`.
+const FIRST: i64 = 2_000;
+const LONGEST: i64 = 5 * 60_000;
+/// `fresh for` less than this would fetch without an end.
+const FRESHEST: i64 = 1_000;
+
+/// What the engine knows of a source in one scope, next to what its states say.
+struct Place {
+    scope: u64,
+    fetch: u32,
+    /// A screen shows it.
+    shown: bool,
+    /// It was fetched since the app opened.
+    fetched: bool,
+    /// `expire()` came while it was fetched, so the answer may be from before that.
+    expired: bool,
+    /// How often in a row it didn't work out.
+    tries: u32,
+    /// It isn't fetched before that by itself.
+    again: i64,
+}
+
+/// A state of a source that was set, so somebody has to look at it.
+#[derive(Clone, Copy, PartialEq)]
+struct Touch {
+    scope: u64,
+    source: usize,
+    /// It was `old`.
+    old: bool,
+}
+
+pub(super) struct Sources {
+    /// Those of the newest version.
+    all: Vec<Rc<Source>>,
+    /// The number of each state that can change what the engine does, in order, with its source and whether it's `old`.
+    watched: Vec<(u32, usize, bool)>,
+    places: Vec<Place>,
+    touched: Vec<Touch>,
+    /// Milliseconds since 1970, as of the last `tick`.
+    now: i64,
+    /// Nothing gets old before that.
+    due: i64,
+    /// There can be more places than are kept.
+    crowded: bool,
+}
+
+impl Sources {
+    pub fn new() -> Self {
+        Sources {
+            all: Vec::new(),
+            watched: Vec::new(),
+            places: Vec::new(),
+            touched: Vec::new(),
+            now: 0,
+            due: i64::MIN,
+            crowded: false,
+        }
+    }
+
+    pub fn learn(&mut self, code: &Code) {
+        self.all = code.sources.iter().cloned().map(Rc::new).collect();
+        self.watched.clear();
+        for (at, source) in self.all.iter().enumerate() {
+            let others = [source.updated, source.loading].into_iter();
+            let others = others.chain(source.fresh).chain(source.keep);
+            self.watched.extend(others.map(|state| (state, at, false)));
+            self.watched.push((source.old, at, true));
+        }
+        self.watched.sort_unstable();
+        self.touched.clear();
+        let all = &self.all;
+        self.places
+            .retain(|place| all.iter().any(|it| it.fetch == place.fetch));
+    }
+
+    /// The script is about to set this cell, or something puts it back.
+    pub fn touch(&mut self, cell: Cell) {
+        let Cell::State { scope, value } = cell else {
+            return;
+        };
+        let at = self.watched.binary_search_by_key(&value, |it| it.0);
+        if let Ok(at) = at {
+            let (_, source, old) = self.watched[at];
+            self.look_at(Touch { scope, source, old });
+        }
+    }
+
+    fn look_at(&mut self, touch: Touch) {
+        if !self.touched.contains(&touch) {
+            self.touched.push(touch);
+        }
+    }
+
+    fn of_kind(&self, kind: u32) -> impl Iterator<Item = usize> + use<> {
+        let of = |(at, source): (usize, &Rc<Source>)| (source.kind == kind).then_some(at);
+        let all: Vec<usize> = self.all.iter().enumerate().filter_map(of).collect();
+        all.into_iter()
+    }
+
+    /// The place in `all` of the source with this fetch.
+    fn with(&self, fetch: u32) -> Option<usize> {
+        self.all.iter().position(|it| it.fetch == fetch)
+    }
+
+    pub fn has(&self, fetch: u32) -> bool {
+        self.with(fetch).is_some()
+    }
+
+    fn place(&mut self, scope: u64, fetch: u32) -> &mut Place {
+        let is = |place: &Place| (place.scope, place.fetch) == (scope, fetch);
+        let at = self.places.iter().position(is).unwrap_or_else(|| {
+            self.places.push(Place {
+                scope,
+                fetch,
+                shown: false,
+                fetched: false,
+                expired: false,
+                tries: 0,
+                again: i64::MIN,
+            });
+            self.places.len() - 1
+        });
+        &mut self.places[at]
+    }
+}
+
+/// The states of a source in one scope.
+struct Held {
+    /// `None`: never fetched. `Some(None)`: a test gave the value by hand.
+    updated: Option<Option<i64>>,
+    old: bool,
+    loading: bool,
+    fresh: Option<i64>,
+    keep: Option<i64>,
+}
+
+fn wait(tries: u32) -> i64 {
+    (FIRST << tries.saturating_sub(1).min(20)).min(LONGEST)
+}
+
+/// What the app says about sources.
+impl<I: Interpreter> Live<I> {
+    /// What time it is, in milliseconds since 1970. The app says so before everything else that comes from outside, and at
+    /// [`next_tick`](Self::next_tick).
+    pub fn tick(&mut self, out: &mut impl Outside, now: i64) {
+        let sources = &mut self.sources;
+        let back = now < sources.now;
+        sources.now = now;
+        if back || now >= sources.due {
+            sources.due = i64::MAX;
+            self.touch_sources();
+            self.settle(out);
+        }
+    }
+
+    /// When something gets old, or is tried again.
+    pub fn next_tick(&self) -> Option<i64> {
+        Some(self.sources.due).filter(|&due| due != i64::MAX)
+    }
+
+    /// The network is back, so nothing waits after a failure any more.
+    pub fn online(&mut self, out: &mut impl Outside) {
+        for place in &mut self.sources.places {
+            (place.tries, place.again) = (0, i64::MIN);
+        }
+        self.touch_sources();
+        self.settle(out);
+    }
+
+    /// Whether any screen shows this source now. `fetch` is the name of its start.
+    pub fn look(&mut self, out: &mut impl Outside, scope: u64, fetch: u32, shown: bool) {
+        let Some(source) = self.sources.with(fetch) else {
+            out.say(Out::Refused);
+            return;
+        };
+        if !self.scopes.is_open(scope) {
+            out.say(Out::Refused);
+            return;
+        }
+        let place = self.sources.place(scope, fetch);
+        place.shown = shown;
+        (place.tries, place.again) = (0, i64::MIN);
+        self.sources.look_at(Touch {
+            scope,
+            source,
+            old: false,
+        });
+        if shown {
+            if self.is_many(scope) {
+                self.scopes.keep(scope, Stay::Shown);
+            }
+            self.settle(out);
+        } else {
+            self.sources.crowded = true;
+            self.leave(out, scope, fetch);
+        }
+    }
+}
+
+impl<I: Interpreter> Live<I> {
+    /// One of the scopes for the inputs of a source.
+    fn is_many(&self, scope: u64) -> bool {
+        let kind = self.scopes.get(scope).map(|it| it.kind);
+        kind.is_some_and(|kind| self.versions[0].many.contains(&kind))
+    }
+
+    pub(super) fn touch_sources(&mut self) {
+        for scope in self.scopes.open() {
+            for source in self.sources.of_kind(scope.kind) {
+                self.sources.look_at(Touch {
+                    scope: scope.number,
+                    source,
+                    old: false,
+                });
+            }
+        }
+    }
+
+    /// Somebody else began the fetch.
+    pub(super) fn touch_fetch(&mut self, scope: u64, fetch: u32) {
+        if let Some(source) = self.sources.with(fetch) {
+            self.sources.look_at(Touch {
+                scope,
+                source,
+                old: false,
+            });
+        }
+    }
+
+    /// Something waits for this task to end.
+    pub(super) fn is_waited_for(&self, task: u64) -> bool {
+        let waits = |t: &Task| matches!(t.wait, Wait::Run(run) if run == task);
+        self.tasks.iter().any(waits)
+    }
+
+    /// The scope for these inputs, for the running task.
+    pub(super) fn open_many(
+        &mut self,
+        out: &mut impl Outside,
+        parent: u64,
+        kind: u32,
+        key: u64,
+    ) -> Option<u64> {
+        let number = match self.find(parent, kind, key) {
+            Some(number) => number,
+            None => {
+                let number = self.number();
+                if !self.open_states(number, parent, kind, key) {
+                    self.vm.close(number);
+                    return None;
+                }
+                self.scopes.add(number, parent, kind, key);
+                out.say(Out::Opened { scope: number });
+                self.sources.crowded = true;
+                self.age_all(number, kind);
+                number
+            }
+        };
+        // Whoever uses it again needs it longer than others.
+        if (self.scopes.get(number)).is_some_and(|it| it.stay != Stay::Shown) {
+            let since = self.number();
+            self.scopes.keep(number, Stay::Left(since));
+        }
+        Some(number)
+    }
+
+    /// A scope opened, maybe with values from the phone. The script can use them right away, so they have the right age.
+    pub(super) fn age_all(&mut self, scope: u64, kind: u32) {
+        for at in self.sources.of_kind(kind) {
+            let source = self.sources.all[at].clone();
+            self.age(scope, &source);
+            self.sources.look_at(Touch {
+                scope,
+                source: at,
+                old: false,
+            });
+        }
+    }
+
+    fn held(&self, scope: u64, source: &Source) -> Option<Held> {
+        let read = |state: u32| self.vm.state_values(scope, state);
+        let bool = |state: u32| Some(read(state)?.first() == Some(&Value::Bool(true)));
+        let int = |state: Option<u32>| match read(state?)?.first() {
+            Some(&Value::Int(n)) => Some(n),
+            _ => None,
+        };
+        Some(Held {
+            updated: match read(source.updated)?[..] {
+                [Value::Bool(true), Value::Int(at)] => Some(Some(at)),
+                [_, Value::Int(0)] => None,
+                _ => Some(None),
+            },
+            old: bool(source.old)?,
+            loading: bool(source.loading)?,
+            fresh: int(source.fresh),
+            keep: int(source.keep),
+        })
+    }
+
+    /// Sets what the engine keeps of a source. Nobody can take that back.
+    fn keep(&mut self, scope: u64, first: u32, values: &[u64]) {
+        for (value, &new) in (first..).zip(values) {
+            let cell = Cell::State { scope, value };
+            self.notes.forget(cell);
+            self.vm.set(cell, new);
+            if let Some(store) = &mut self.store {
+                store.touch(cell);
+            }
+        }
+        self.changed = true;
+    }
+
+    /// Lets go of what is older than `keep`, and says which is old.
+    fn age(&mut self, scope: u64, source: &Source) -> Option<Held> {
+        let mut held = self.held(scope, source)?;
+        let now = self.sources.now;
+        if let (Some(Some(at)), Some(keep)) = (held.updated, held.keep)
+            && now >= at.saturating_add(keep)
+        {
+            let states = &self.versions[0].states;
+            let value = states.iter().find(|it| it.first == source.value);
+            let count = value.map_or(0, |it| it.count as usize);
+            self.keep(scope, source.value, &vec![0; count]);
+            self.keep(scope, source.updated, &[0, 0]);
+            held.updated = None;
+        }
+        let old = match held.updated {
+            // There is nothing yet that could be old.
+            None | Some(None) => false,
+            Some(Some(at)) => {
+                let late = match held.fresh {
+                    Some(fresh) => now >= at.saturating_add(fresh.max(FRESHEST)),
+                    None => !self.sources.place(scope, source.fetch).fetched,
+                };
+                held.old || late || at > now
+            }
+        };
+        if old != held.old {
+            self.keep(scope, source.old, &[u64::from(old)]);
+            held.old = old;
+        }
+        Some(held)
+    }
+
+    /// Looks at a source that something happened to. Gives `false` when there is none.
+    pub(super) fn look_after(&mut self, out: &mut impl Outside) -> bool {
+        if self.sources.touched.is_empty() {
+            if !std::mem::take(&mut self.sources.crowded) {
+                return false;
+            }
+            self.close_idle(out, KEPT);
+            let scopes = &self.scopes;
+            (self.sources.places).retain(|place| scopes.is_open(place.scope));
+            return true;
+        }
+        let Touch {
+            scope,
+            source,
+            old: expired,
+        } = self.sources.touched.remove(0);
+        if !self.scopes.is_open(scope) {
+            return true;
+        }
+        let source = self.sources.all[source].clone();
+        // What `age` says about nothing isn't what the script said.
+        let said = expired && self.held(scope, &source).is_some_and(|held| held.old);
+        let Some(held) = self.age(scope, &source) else {
+            return true;
+        };
+        let fetch = source.fetch;
+        let is = |t: &Task| t.is(Job::Source, scope, fetch);
+        let mut run = self.tasks.iter().find(|t| is(t)).map(|t| t.number);
+        if held.updated == Some(None) {
+            // It stays what the test said.
+            if run.is_some_and(|run| !self.is_waited_for(run)) {
+                self.stop(out, |_, t| is(t));
+                run = None;
+            }
+            if held.loading != run.is_some() {
+                self.keep(scope, source.loading, &[u64::from(run.is_some())]);
+            }
+            return true;
+        }
+        let now = self.sources.now;
+        let place = self.sources.place(scope, fetch);
+        if expired && run.is_some() {
+            place.expired = said;
+        }
+        let wants = place.shown && (held.updated.is_none() || held.old);
+        let waits = now < place.again;
+        let again = place.again;
+        if run.is_some() {
+            if !held.loading {
+                self.keep(scope, source.loading, &[1]);
+            }
+        } else if held.loading || wants && !waits {
+            if !held.loading {
+                self.keep(scope, source.loading, &[1]);
+            }
+            self.sources.place(scope, fetch).expired = false;
+            self.start(out, Job::Source, false, scope, fetch, Vec::new());
+        } else if wants {
+            self.sources.due = self.sources.due.min(again);
+        }
+        if let Some(Some(at)) = held.updated {
+            let fresh = held.fresh.filter(|_| !held.old);
+            let times = [fresh.map(|it| it.max(FRESHEST)), held.keep];
+            for time in times.into_iter().flatten() {
+                self.sources.due = self.sources.due.min(at.saturating_add(time));
+            }
+        }
+        true
+    }
+
+    /// The fetch of a source is over. Its results are still there.
+    pub(super) fn fetched(&mut self, task: &Task, end: End) {
+        let (scope, fetch) = (task.scope, task.start);
+        let Some(at) = self.sources.with(fetch) else {
+            return;
+        };
+        if !self.scopes.is_open(scope) {
+            return;
+        }
+        let source = self.sources.all[at].clone();
+        self.keep(scope, source.loading, &[0]);
+        self.sources.look_at(Touch {
+            scope,
+            source: at,
+            old: false,
+        });
+        self.sources.crowded = true;
+        let now = self.sources.now;
+        let good = end == End::Done && !self.vm.failed(task.number);
+        // An old version can have another type for the value. Then this one has nothing yet.
+        let mut versions = self.versions.iter();
+        let version = versions.find(|it| it.number == task.version);
+        let same = version.is_some_and(|it| it.states.iter().any(|s| s.first == source.value));
+        let place = self.sources.place(scope, fetch);
+        if end == End::Stopped || good && !same {
+            return;
+        }
+        if !good {
+            place.tries += 1;
+            place.again = now.saturating_add(wait(place.tries));
+            return;
+        }
+        place.fetched = true;
+        let expired = std::mem::take(&mut place.expired);
+        if expired {
+            // The first time it's fetched again right away. A fetch that always does this must not go on without an end.
+            place.tries += 1;
+            if place.tries > 1 {
+                place.again = now.saturating_add(wait(place.tries - 1));
+            }
+        } else {
+            (place.tries, place.again) = (0, i64::MIN);
+        }
+        self.keep(scope, source.updated, &[1, now as u64]);
+        self.keep(scope, source.old, &[u64::from(expired)]);
+        for &start in &source.changed {
+            // One that still waits takes these changes too.
+            if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
+                self.queue.push(Event {
+                    scope,
+                    start,
+                    inputs: Vec::new(),
+                });
+            }
+        }
+    }
+
+    /// After a new version: a fetch of the old code begins again in the new one, unless somebody waits for it.
+    pub(super) fn fetch_again(&mut self, out: &mut impl Outside) {
+        let run = |t: &&Task| t.job == Job::Source && self.sources.has(t.start);
+        let runs = self.tasks.iter().filter(run);
+        let runs: Vec<(u64, u64, u32)> = runs
+            .filter(|t| !self.is_waited_for(t.number))
+            .map(|t| (t.number, t.scope, t.start))
+            .collect();
+        for (number, scope, fetch) in runs {
+            self.stop(out, |_, t| t.number == number);
+            let at = self.sources.with(fetch).expect("it was just there");
+            let loading = self.sources.all[at].loading;
+            self.keep(scope, loading, &[1]);
+        }
+        self.touch_sources();
+    }
+}
