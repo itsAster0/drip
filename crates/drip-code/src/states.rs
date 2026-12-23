@@ -1,0 +1,973 @@
+//! Follows the states of registers through a function. The rules are in the documentation of this crate.
+
+use std::collections::BTreeSet;
+
+use crate::check::{Rule, need};
+use crate::{Func, Ins, Module, Op, Type};
+
+/// What is known about a register at an instruction.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum State {
+    /// Nothing may read it. Its bits mean nothing.
+    Unset,
+    /// The same list or map as in this register, without the mark.
+    Lent(u8),
+    /// The same list or map as an input that the caller may still hold, without the mark.
+    LentInput,
+    /// Nobody else has it without the mark.
+    Owned,
+}
+
+const NOT_OWNED: &str = "a lent list or map is changed, taken or given away";
+
+/// The states where ways meet, for one function whose types, constants and jumps are right.
+///
+/// Two states that differ give `Unset`, which then stays. So a place is gone through again only after one of its registers
+/// became `Unset`: at most 257 times. Each round goes from the first place to the last, and what a loop's end leaves waits for
+/// the next round. So normal code takes about two rounds, and one more for each loop around another.
+pub(crate) struct Flow<'a> {
+    m: &'a Module,
+    f: &'a Func,
+    /// Only the first instruction and those that something jumps to have an entry, once a way leads there.
+    starts: Vec<Option<Vec<State>>>,
+}
+
+impl<'a> Flow<'a> {
+    /// Or the instruction that breaks a rule, and which one.
+    pub fn new(m: &'a Module, f: &'a Func) -> Result<Flow<'a>, (usize, &'static str)> {
+        let mut target = vec![false; f.code.len()];
+        for ins in &f.code {
+            if let Some(k) = jump(ins) {
+                target[k] = true;
+            }
+        }
+        let mut entry = vec![State::Unset; f.regs.len()];
+        for (state, lent) in entry.iter_mut().zip(&f.lent) {
+            *state = if *lent {
+                State::LentInput
+            } else {
+                State::Owned
+            };
+        }
+        let mut flow = Flow {
+            m,
+            f,
+            starts: vec![None; f.code.len()],
+        };
+        let mut todo = BTreeSet::new();
+        flow.meet(0, &entry, &mut todo);
+        let mut after = 0;
+        while let Some(&from) = todo.range(after..).next().or(todo.first()) {
+            todo.remove(&from);
+            after = from + 1;
+            let mut regs = flow.starts[from].clone().expect("a way leads here");
+            for (at, target) in target.iter().enumerate().skip(from) {
+                if at != from && *target {
+                    flow.meet(at, &regs, &mut todo);
+                    break;
+                }
+                let next = flow.step(at, &mut regs).map_err(|why| (at, why))?;
+                if let Some((k, there)) = next.jump {
+                    flow.meet(k, there.as_ref().unwrap_or(&regs), &mut todo);
+                }
+                if !next.goes_on {
+                    break;
+                }
+            }
+        }
+        Ok(flow)
+    }
+
+    /// One more way leads to `at`, with these states.
+    fn meet(&mut self, at: usize, regs: &[State], todo: &mut BTreeSet<usize>) {
+        let Some(old) = &mut self.starts[at] else {
+            self.starts[at] = Some(regs.to_vec());
+            todo.insert(at);
+            return;
+        };
+        let mut changed = false;
+        for (old, new) in old.iter_mut().zip(regs) {
+            if *old != *new && *old != State::Unset {
+                *old = State::Unset;
+                changed = true;
+            }
+        }
+        if changed {
+            todo.insert(at);
+        }
+    }
+
+    /// The states before the instruction `at`. All are `Unset` when no way leads there.
+    pub fn before(&self, at: usize) -> Vec<State> {
+        let nothing = || vec![State::Unset; self.f.regs.len()];
+        // Without an entry in between, only going on leads from there to `at`.
+        let Some(from) = (0..=at).rev().find(|&i| self.starts[i].is_some()) else {
+            return nothing();
+        };
+        let mut regs = self.starts[from].clone().expect("it was just found");
+        for i in from..at {
+            let next = self.step(i, &mut regs).expect("the function was accepted");
+            if !next.goes_on {
+                return nothing();
+            }
+        }
+        regs
+    }
+
+    /// Checks what the instruction needs, and changes `regs` to what it leaves for the one after it.
+    fn step(&self, at: usize, regs: &mut [State]) -> Rule<Next> {
+        let ins = self.f.code[at];
+        let Ins { op, a, b, c, k } = ins;
+        let mut there = None;
+        match op {
+            Op::Jump | Op::Back | Op::Stop => {}
+            Op::JumpIf | Op::JumpNot | Op::JumpLtIK => read(regs, &[a])?,
+            // `Loop` also sets a, but an Int that is set stays `Owned`.
+            Op::JumpLtI | Op::JumpLeI | Op::Loop | Op::SetF => read(regs, &[a, b])?,
+
+            Op::Int
+            | Op::IntK
+            | Op::Num
+            | Op::Bool
+            | Op::Text
+            | Op::Nil
+            | Op::NoRow
+            | Op::NewL
+            | Op::NewM => self.set(regs, a, State::Owned),
+            Op::Move
+            | Op::AddIK
+            | Op::MulIK
+            | Op::RemIK
+            | Op::ToNum
+            | Op::Floor
+            | Op::Not
+            | Op::Some
+            | Op::GetF
+            | Op::LenL
+            | Op::SumF
+            | Op::LenM
+            | Op::LenT
+            | Op::IntT
+            | Op::NumT => {
+                read(regs, &[b])?;
+                self.set(regs, a, State::Owned);
+            }
+            Op::AddI
+            | Op::SubI
+            | Op::MulI
+            | Op::DivI
+            | Op::RemI
+            | Op::AddN
+            | Op::SubN
+            | Op::MulN
+            | Op::DivN
+            | Op::RemN
+            | Op::ScaleN
+            | Op::EqI
+            | Op::LtI
+            | Op::LeI
+            | Op::EqN
+            | Op::LtN
+            | Op::LeN
+            | Op::EqT
+            | Op::LtT
+            | Op::EqR
+            | Op::GetL
+            | Op::GetLF
+            | Op::KeyM
+            | Op::Join
+            | Op::JoinL
+            | Op::FindT
+            | Op::SplitT => {
+                read(regs, &[b, c])?;
+                self.set(regs, a, State::Owned);
+            }
+            Op::MulAddN => read(regs, &[a, b, c])?,
+            Op::CutT => {
+                read(regs, &[b, c, c + 1])?;
+                self.set(regs, a, State::Owned);
+            }
+
+            // These set a only on one of the two ways.
+            Op::JumpNil | Op::TryL | Op::TryM => {
+                read(regs, &[b])?;
+                if op != Op::JumpNil {
+                    read(regs, &[c])?;
+                }
+                there = Some(regs.to_vec());
+                self.set(regs, a, State::Owned);
+            }
+            Op::Each => {
+                read(regs, &[b, c])?;
+                let mut item = regs.to_vec();
+                self.set(&mut item, a, State::Owned);
+                there = Some(item);
+            }
+
+            Op::Push | Op::RemoveL | Op::RemoveM => {
+                read(regs, &[b])?;
+                self.change(regs, a)?;
+            }
+            Op::SetL | Op::SetM | Op::Insert => {
+                read(regs, &[b, c])?;
+                self.change(regs, a)?;
+            }
+            Op::Append => {
+                read(regs, &[b])?;
+                let apart = a != b && regs[usize::from(b)] != State::Lent(a);
+                need(apart, "a list is put at the end of itself")?;
+                self.change(regs, a)?;
+            }
+
+            Op::Take => {
+                need(a != b, "a register is taken into itself")?;
+                own(regs, b)?;
+                self.set(regs, b, State::Unset);
+                self.set(regs, a, State::Owned);
+            }
+            Op::Lend => {
+                read(regs, &[b])?;
+                let from = match regs[usize::from(b)] {
+                    State::Owned => State::Lent(b),
+                    lent => lent,
+                };
+                need(from != State::Lent(a), "a register is lent from itself")?;
+                self.set(regs, a, from);
+            }
+
+            Op::New => {
+                let Type::Record(r) = self.ty(a) else {
+                    unreachable!("the types are right")
+                };
+                for i in 0..self.m.records[usize::from(r)].len() {
+                    need(regs[usize::from(b) + i] != State::Unset, NOT_SET)?;
+                }
+                self.set(regs, a, State::Owned);
+            }
+            Op::Call => {
+                let f = &self.m.funcs[k as usize];
+                let first = usize::from(a) + f.before_inputs();
+                for (state, lent) in regs[first..].iter().zip(&f.lent) {
+                    match state {
+                        State::Unset => return Err(NOT_SET),
+                        State::Owned => {}
+                        State::Lent(s) if *lent => {
+                            need(*s < a, "an input is lent from a register of the call")?;
+                        }
+                        State::LentInput if *lent => {}
+                        State::Lent(_) | State::LentInput => return Err(NOT_OWNED),
+                    }
+                }
+                give_away(regs, a);
+                regs[usize::from(a)..][..f.results.len()].fill(State::Owned);
+            }
+            Op::Ret => {
+                for i in 0..self.f.results.len() as u8 {
+                    own(regs, a + i)?;
+                }
+            }
+        }
+        Ok(Next {
+            jump: jump(&ins).map(|k| (k, there)),
+            goes_on: !matches!(op, Op::Jump | Op::Back | Op::Ret | Op::Stop),
+        })
+    }
+
+    fn ty(&self, r: u8) -> Type {
+        self.m.types[usize::from(self.f.regs[usize::from(r)])]
+    }
+
+    fn set(&self, regs: &mut [State], r: u8, new: State) {
+        // Nothing is ever lent from a register of another type.
+        if self.m.can_lend(self.ty(r)) {
+            for state in regs.iter_mut().filter(|state| **state == State::Lent(r)) {
+                *state = State::Unset;
+            }
+        }
+        regs[usize::from(r)] = new;
+    }
+
+    fn change(&self, regs: &mut [State], r: u8) -> Rule {
+        own(regs, r)?;
+        self.set(regs, r, State::Owned);
+        Ok(())
+    }
+}
+
+/// Where an instruction leads.
+struct Next {
+    /// The place, and the states there when they aren't the same as for the next instruction.
+    jump: Option<(usize, Option<Vec<State>>)>,
+    goes_on: bool,
+}
+
+const NOT_SET: &str = "a register isn't set on every way here";
+
+fn read(regs: &[State], which: &[u8]) -> Rule {
+    let set = |r: &u8| regs[usize::from(*r)] != State::Unset;
+    need(which.iter().all(set), NOT_SET)
+}
+
+fn own(regs: &[State], r: u8) -> Rule {
+    read(regs, &[r])?;
+    need(regs[usize::from(r)] == State::Owned, NOT_OWNED)
+}
+
+/// `a` and all after it belong to a called function now, which may change what others were lent from them.
+pub(crate) fn give_away(regs: &mut [State], a: u8) {
+    regs[usize::from(a)..].fill(State::Unset);
+    for state in &mut regs[..usize::from(a)] {
+        if matches!(state, State::Lent(s) if *s >= a) {
+            *state = State::Unset;
+        }
+    }
+}
+
+fn jump(ins: &Ins) -> Option<usize> {
+    let jumps = matches!(
+        ins.op,
+        Op::Jump
+            | Op::Back
+            | Op::JumpIf
+            | Op::JumpNot
+            | Op::JumpLtI
+            | Op::JumpLeI
+            | Op::JumpLtIK
+            | Op::Loop
+            | Op::JumpNil
+            | Op::TryL
+            | Op::Each
+            | Op::TryM
+    );
+    jumps.then_some(ins.k as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::check;
+
+    const NOT_LENDABLE: &str = "an input is lent from a register of the call";
+
+    fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
+        Ins { op, a, b, c, k }
+    }
+
+    // Registers of function 0. 0 to 5 are lists of Int. 0 is lent to it, 1 it owns.
+    const LENT: u8 = 0;
+    const OWN: u8 = 1;
+    const INT: u8 = 6;
+    const BOOL: u8 = 7;
+    const OPT: u8 = 8;
+    const LISTS: u8 = 9;
+    const MAP: u8 = 10;
+    const REC: u8 = 11;
+    /// A Text and an Int.
+    const TEXT: u8 = 12;
+    const NUM: u8 = 14;
+
+    // Functions that take two lists.
+    const READS: i32 = 1;
+    const FIRST_LENT: i32 = 2;
+    const SECOND_LENT: i32 = 3;
+    const OWNS: i32 = 4;
+    /// It takes nothing and gives two lists.
+    const GIVES: i32 = 5;
+
+    fn module(code: &[Ins]) -> Module {
+        let two = |lent: [bool; 2]| Func {
+            inputs: 2,
+            lent: lent.to_vec(),
+            results: vec![],
+            regs: vec![1, 1],
+            code: vec![ins(Op::Ret, 0, 0, 0, 0)],
+        };
+        let mut code = code.to_vec();
+        code.push(ins(Op::Stop, 0, 0, 0, 0));
+        Module {
+            types: vec![
+                Type::Int,
+                Type::List(0),
+                Type::Bool,
+                Type::Opt(1),
+                Type::List(1),
+                Type::Map(0, 1),
+                Type::Record(0),
+                Type::Text,
+                Type::Num,
+            ],
+            records: vec![vec![1, 0]],
+            nums: vec![0.5],
+            texts: vec!["a".into()],
+            funcs: vec![
+                Func {
+                    inputs: 2,
+                    lent: vec![true, false],
+                    results: vec![1],
+                    regs: vec![1, 1, 1, 1, 1, 1, 0, 2, 3, 4, 5, 6, 7, 0, 8],
+                    code,
+                },
+                two([true, true]),
+                two([true, false]),
+                two([false, true]),
+                two([false, false]),
+                Func {
+                    inputs: 0,
+                    lent: vec![],
+                    results: vec![1, 1],
+                    regs: vec![],
+                    code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                },
+            ],
+            ..Module::default()
+        }
+    }
+
+    fn accepts(code: &[Ins]) {
+        assert_eq!(check(module(code)).err(), None, "{code:?}");
+    }
+
+    /// The last instruction of `code` is refused for this, and without it `code` is fine.
+    fn refuses(code: &[Ins], why: &str) {
+        accepts(&code[..code.len() - 1]);
+        let refused = check(module(code)).expect_err("it was accepted");
+        assert_eq!((refused.at, refused.why), (code.len() - 1, why), "{code:?}");
+    }
+
+    /// The states of function 0 after `code`.
+    fn after(code: &[Ins]) -> Vec<State> {
+        check(module(code)).unwrap().states(0, code.len())
+    }
+
+    #[test]
+    fn inputs_start_as_they_were_given() {
+        let mut want = vec![State::Unset; 15];
+        want[0] = State::LentInput;
+        want[1] = State::Owned;
+        assert_eq!(after(&[]), want);
+    }
+
+    /// Every operand of every op that reads it, with all the others set.
+    #[test]
+    fn nothing_unset_is_read() {
+        let set = [
+            ins(Op::NewL, 2, 0, 0, 0),
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::Bool, BOOL, 0, 0, 0),
+            ins(Op::Nil, OPT, 0, 0, 0),
+            ins(Op::NewL, LISTS, 0, 0, 0),
+            ins(Op::NewM, MAP, 0, 0, 0),
+            ins(Op::NoRow, REC, 0, 0, 0),
+            ins(Op::Text, TEXT, 0, 0, 0),
+            ins(Op::Int, TEXT + 1, 0, 0, 0),
+            ins(Op::Num, NUM, 0, 0, 0),
+        ];
+        // `next` stands for the place after the instruction.
+        let next = set.len() as i32;
+        use Op::*;
+
+        let cases: Vec<(Ins, &[u8])> = vec![
+            (ins(Move, 3, 2, 0, 0), &[2]),
+            (ins(Take, 3, 2, 0, 0), &[2]),
+            (ins(Lend, 3, 2, 0, 0), &[2]),
+            (ins(AddI, INT, INT, 13, 0), &[INT, 13]),
+            (ins(AddIK, INT, INT, 0, 1), &[INT]),
+            (ins(RemN, NUM, NUM, NUM, 0), &[NUM]),
+            (ins(MulAddN, NUM, NUM, NUM, 0), &[NUM]),
+            (ins(ScaleN, NUM, INT, NUM, 0), &[INT, NUM]),
+            (ins(ToNum, NUM, INT, 0, 0), &[INT]),
+            (ins(Floor, INT, NUM, 0, 0), &[NUM]),
+            (ins(EqI, BOOL, INT, 13, 0), &[INT, 13]),
+            (ins(LtT, BOOL, TEXT, TEXT, 0), &[TEXT]),
+            (ins(EqR, BOOL, REC, REC, 0), &[REC]),
+            (ins(Not, BOOL, BOOL, 0, 0), &[BOOL]),
+            (ins(JumpIf, BOOL, 0, 0, next), &[BOOL]),
+            (ins(JumpNot, BOOL, 0, 0, next), &[BOOL]),
+            (ins(JumpLtI, INT, 13, 0, next), &[INT, 13]),
+            (ins(JumpLeI, INT, 13, 0, next), &[INT, 13]),
+            (ins(JumpLtIK, INT, 0, 9, next), &[INT]),
+            (ins(Loop, INT, 13, 0, 0), &[INT, 13]),
+            (ins(Some, OPT, 2, 0, 0), &[2]),
+            (ins(JumpNil, 3, OPT, 0, next), &[OPT]),
+            (ins(New, REC, 5, 0, 0), &[5, INT]),
+            (ins(GetF, 3, REC, 0, 0), &[REC]),
+            (ins(SetF, REC, 2, 0, 0), &[REC, 2]),
+            (ins(LenL, INT, 2, 0, 0), &[2]),
+            (ins(GetL, 13, 2, INT, 0), &[2, INT]),
+            (ins(TryL, 13, 2, INT, next), &[2, INT]),
+            (ins(Each, 13, 2, INT, 0), &[2, INT]),
+            (ins(SetL, 2, INT, 13, 0), &[2, INT, 13]),
+            (ins(Push, 2, INT, 0, 0), &[2, INT]),
+            (ins(Insert, 2, INT, 13, 0), &[2, INT, 13]),
+            (ins(Append, 2, 3, 0, 0), &[2, 3]),
+            (ins(RemoveL, 2, INT, 0, 0), &[2, INT]),
+            (ins(LenM, INT, MAP, 0, 0), &[MAP]),
+            (ins(TryM, 3, MAP, INT, next), &[MAP, INT]),
+            (ins(SetM, MAP, INT, 2, 0), &[MAP, INT, 2]),
+            (ins(RemoveM, MAP, INT, 0, 0), &[MAP, INT]),
+            (ins(KeyM, 13, MAP, INT, 0), &[MAP, INT]),
+            (ins(Join, TEXT, TEXT, TEXT, 0), &[TEXT]),
+            (ins(LenT, INT, TEXT, 0, 0), &[TEXT]),
+            (ins(IntT, TEXT, INT, 0, 0), &[INT]),
+            (ins(NumT, TEXT, NUM, 0, 0), &[NUM]),
+            (ins(FindT, INT, TEXT, TEXT, 0), &[TEXT]),
+            (ins(Call, 1, 0, 0, READS), &[2, 3]),
+            (ins(Ret, 2, 0, 0, 0), &[2]),
+        ];
+        for (one, reads) in cases {
+            let mut code = set.to_vec();
+            code.push(ins(Op::NewL, 3, 0, 0, 0));
+            code.push(ins(Op::NewL, 5, 0, 0, 0));
+            let k = if one.k == next {
+                code.len() as i32 + 1
+            } else {
+                one.k
+            };
+            code.push(Ins { k, ..one });
+            accepts(&code);
+            for &r in reads {
+                let left: Vec<_> = code[..code.len() - 1]
+                    .iter()
+                    .filter(|set| set.a != r)
+                    .copied()
+                    .collect();
+                let k = if one.k == next { k - 1 } else { k };
+                let mut code = left;
+                code.push(Ins { k, ..one });
+                refuses(&code, NOT_SET);
+            }
+        }
+    }
+
+    /// The ones above don't have registers for these: a cut reads two places, and fields and texts need their lists.
+    #[test]
+    fn nothing_unset_is_read_from_other_lists() {
+        let m = |code: &[Ins]| Module {
+            types: vec![
+                Type::Int,
+                Type::Text,
+                Type::Record(0),
+                Type::List(2),
+                Type::List(1),
+            ],
+            records: vec![vec![0]],
+            texts: vec!["a".into()],
+            funcs: vec![Func {
+                inputs: 0,
+                lent: vec![],
+                results: vec![],
+                regs: vec![0, 0, 1, 3, 4],
+                code: code.to_vec(),
+            }],
+            ..Module::default()
+        };
+        let set = [
+            ins(Op::Int, 0, 0, 0, 0),
+            ins(Op::Int, 1, 0, 0, 0),
+            ins(Op::Text, 2, 0, 0, 0),
+            ins(Op::NewL, 3, 0, 0, 0),
+            ins(Op::NewL, 4, 0, 0, 0),
+        ];
+        for (one, reads) in [
+            (ins(Op::CutT, 2, 2, 0, 0), &[0, 1, 2][..]),
+            (ins(Op::GetLF, 0, 3, 1, 0), &[1, 3]),
+            (ins(Op::SumF, 0, 3, 0, 0), &[3]),
+            (ins(Op::JoinL, 2, 4, 2, 0), &[2, 4]),
+            (ins(Op::SplitT, 4, 2, 2, 0), &[2]),
+        ] {
+            let stop = ins(Op::Stop, 0, 0, 0, 0);
+            let mut code = set.to_vec();
+            code.extend([one, stop]);
+            assert!(check(m(&code)).is_ok());
+            for &r in reads {
+                let mut code: Vec<_> = set.iter().filter(|set| set.a != r).copied().collect();
+                code.extend([one, stop]);
+                assert_eq!(check(m(&code)).unwrap_err().why, NOT_SET, "{one:?} {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_owned_ones_change_or_go_away() {
+        let list = [
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::NewM, MAP, 0, 0, 0),
+            ins(Op::Move, 2, OWN, 0, 0),
+        ];
+        for one in [
+            ins(Op::SetL, 2, INT, INT, 0),
+            ins(Op::Push, 2, INT, 0, 0),
+            ins(Op::Insert, 2, INT, INT, 0),
+            ins(Op::RemoveL, 2, INT, 0, 0),
+            ins(Op::Append, 2, OWN, 0, 0),
+            ins(Op::Take, 3, 2, 0, 0),
+            ins(Op::Ret, 2, 0, 0, 0),
+        ] {
+            let mut code = list.to_vec();
+            code.push(one);
+            accepts(&code);
+            for lent in [LENT, 4] {
+                code[2] = ins(Op::NewL, 4, 0, 0, 0);
+                code[3] = ins(Op::Lend, 2, lent, 0, 0);
+                code.truncate(4);
+                code.push(if one.op == Op::Append {
+                    ins(Op::Append, 2, OWN, 0, 0)
+                } else {
+                    one
+                });
+                refuses(&code, NOT_OWNED);
+            }
+        }
+        // A lent map, in a function of its own.
+        for one in [ins(Op::SetM, 0, 1, 2, 0), ins(Op::RemoveM, 0, 1, 0, 0)] {
+            for lent in [false, true] {
+                let mut m = module(&[]);
+                m.funcs[1] = Func {
+                    inputs: 3,
+                    lent: vec![lent, false, false],
+                    results: vec![],
+                    regs: vec![5, 0, 1],
+                    code: vec![one, ins(Op::Stop, 0, 0, 0, 0)],
+                };
+                let why = check(m).err().map(|refused| refused.why);
+                assert_eq!(why, lent.then_some(NOT_OWNED));
+            }
+        }
+    }
+
+    #[test]
+    fn a_lent_one_can_be_read_stored_and_lent_on() {
+        let code = [
+            ins(Op::Lend, 2, OWN, 0, 0),
+            ins(Op::Lend, 3, 2, 0, 0),
+            ins(Op::Lend, 4, LENT, 0, 0),
+            ins(Op::LenL, INT, 3, 0, 0),
+            ins(Op::NewL, LISTS, 0, 0, 0),
+            ins(Op::Push, LISTS, 3, 0, 0),
+            ins(Op::Some, OPT, 4, 0, 0),
+            ins(Op::Move, 5, 2, 0, 0),
+        ];
+        let regs = after(&code);
+        assert_eq!(regs[OWN as usize], State::Owned);
+        // Lent on: it comes from the one that owns it, not from the one between.
+        assert_eq!(regs[2..4], [State::Lent(OWN); 2]);
+        assert_eq!(regs[4], State::LentInput);
+        assert_eq!(regs[5], State::Owned);
+    }
+
+    #[test]
+    fn taking_leaves_nothing_behind() {
+        let take = ins(Op::Take, 2, OWN, 0, 0);
+        let regs = after(&[take]);
+        assert_eq!(regs[1..3], [State::Unset, State::Owned]);
+        refuses(&[take, ins(Op::LenL, INT, OWN, 0, 0)], NOT_SET);
+        let same = ins(Op::Take, OWN, OWN, 0, 0);
+        refuses(&[same], "a register is taken into itself");
+    }
+
+    #[test]
+    fn what_was_lent_ends_with_its_owner() {
+        let start = [
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::NewL, LISTS, 0, 0, 0),
+            ins(Op::NewL, 4, 0, 0, 0),
+            ins(Op::Lend, 2, OWN, 0, 0),
+            ins(Op::Lend, 3, 2, 0, 0),
+        ];
+        let read = ins(Op::LenL, INT, 3, 0, 0);
+        for one in [
+            ins(Op::NewL, OWN, 0, 0, 0),
+            ins(Op::Push, OWN, INT, 0, 0),
+            ins(Op::SetL, OWN, INT, INT, 0),
+            ins(Op::Insert, OWN, INT, INT, 0),
+            ins(Op::RemoveL, OWN, INT, 0, 0),
+            ins(Op::Append, OWN, 4, 0, 0),
+            ins(Op::Take, 5, OWN, 0, 0),
+            ins(Op::Take, OWN, 4, 0, 0),
+            ins(Op::Move, OWN, OWN, 0, 0),
+            ins(Op::Move, OWN, 3, 0, 0),
+            ins(Op::Lend, OWN, 4, 0, 0),
+            ins(Op::GetL, OWN, LISTS, INT, 0),
+        ] {
+            let mut code = start.to_vec();
+            code.push(one);
+            assert_eq!(after(&code)[2..4], [State::Unset; 2], "{one:?}");
+            code.push(read);
+            refuses(&code, NOT_SET);
+        }
+        // Setting the one between changes nothing for the other.
+        let mut code = start.to_vec();
+        code.extend([ins(Op::NewL, 2, 0, 0, 0), read]);
+        accepts(&code);
+    }
+
+    #[test]
+    fn nothing_is_lent_from_itself() {
+        let why = "a register is lent from itself";
+        refuses(&[ins(Op::Lend, OWN, OWN, 0, 0)], why);
+        let lend = ins(Op::Lend, 2, OWN, 0, 0);
+        refuses(&[lend, ins(Op::Lend, OWN, 2, 0, 0)], why);
+        // These change nothing.
+        accepts(&[lend, ins(Op::Lend, 2, 2, 0, 0)]);
+        accepts(&[ins(Op::Lend, LENT, LENT, 0, 0)]);
+    }
+
+    #[test]
+    fn a_list_isnt_put_at_its_own_end() {
+        let why = "a list is put at the end of itself";
+        refuses(&[ins(Op::Append, OWN, OWN, 0, 0)], why);
+        let lend = ins(Op::Lend, 2, OWN, 0, 0);
+        refuses(&[lend, ins(Op::Append, OWN, 2, 0, 0)], why);
+        accepts(&[ins(Op::Move, 2, OWN, 0, 0), ins(Op::Append, OWN, 2, 0, 0)]);
+        accepts(&[ins(Op::Append, OWN, LENT, 0, 0)]);
+    }
+
+    /// The inputs of a call at 2 are 3 and 4.
+    #[test]
+    fn a_call_never_gets_one_list_twice() {
+        let call = |k| ins(Op::Call, 2, 0, 0, k);
+        let new = |a| ins(Op::NewL, a, 0, 0, 0);
+        let lend = |a, b| ins(Op::Lend, a, b, 0, 0);
+        accepts(&[new(3), new(4), call(OWNS)]);
+        accepts(&[new(3), lend(4, OWN), call(SECOND_LENT)]);
+        accepts(&[new(3), lend(4, LENT), call(SECOND_LENT)]);
+        accepts(&[lend(3, OWN), lend(4, OWN), call(READS)]);
+        accepts(&[new(3), new(4), call(READS)]);
+        accepts(&[new(3), ins(Op::Move, 4, 3, 0, 0), call(OWNS)]);
+
+        // One list both lent and owned.
+        refuses(&[new(3), lend(4, 3), call(SECOND_LENT)], NOT_LENDABLE);
+        refuses(&[new(4), lend(3, 4), call(FIRST_LENT)], NOT_LENDABLE);
+        // The one in `a` belongs to the call too.
+        refuses(
+            &[new(2), new(3), lend(4, 2), call(SECOND_LENT)],
+            NOT_LENDABLE,
+        );
+
+        refuses(&[lend(3, OWN), new(4), call(SECOND_LENT)], NOT_OWNED);
+        refuses(&[lend(3, LENT), new(4), call(SECOND_LENT)], NOT_OWNED);
+        refuses(&[new(3), call(READS)], NOT_SET);
+    }
+
+    #[test]
+    fn a_call_leaves_only_its_results() {
+        let new = |a| ins(Op::NewL, a, 0, 0, 0);
+        let code = [
+            new(2),
+            new(3),
+            new(4),
+            ins(Op::Lend, OWN, 5, 0, 0),
+            ins(Op::Call, 2, 0, 0, OWNS),
+        ];
+        let mut code = code.to_vec();
+        code.insert(0, new(5));
+        let checked = check(module(&code)).unwrap();
+        // OWN was lent from 5, which the called function may write to.
+        let kept = [State::LentInput, State::Unset];
+        assert_eq!(checked.waiting(0, 5), kept);
+        let mut want = vec![State::Unset; 15];
+        want[0] = State::LentInput;
+        assert_eq!(checked.states(0, 6), want);
+
+        let gives = [new(2), new(4), ins(Op::Call, 2, 0, 0, GIVES)];
+        let regs = after(&gives);
+        assert_eq!(regs[2..5], [State::Owned, State::Owned, State::Unset]);
+        // The results aren't there yet while it waits.
+        let checked = check(module(&gives)).unwrap();
+        assert_eq!(checked.waiting(0, 2), [State::LentInput, State::Owned]);
+    }
+
+    #[test]
+    fn every_result_is_owned() {
+        let ret = |code: &[Ins]| {
+            let mut m = module(code);
+            m.funcs[0].results = vec![1, 1];
+            check(m).err().map(|refused| refused.why)
+        };
+        let new = |a| ins(Op::NewL, a, 0, 0, 0);
+        let end = ins(Op::Ret, 2, 0, 0, 0);
+        assert_eq!(ret(&[new(2), new(3), end]), None);
+        assert_eq!(ret(&[new(2), end]), Some(NOT_SET));
+        assert_eq!(
+            ret(&[new(2), ins(Op::Lend, 3, 2, 0, 0), end]),
+            Some(NOT_OWNED)
+        );
+    }
+
+    #[test]
+    fn ways_that_differ_leave_a_register_unset() {
+        // One way sets 2 by `one`, the other by `other`.
+        let meet = |one, other| {
+            after(&[
+                ins(Op::Bool, BOOL, 0, 0, 0),
+                ins(Op::JumpIf, BOOL, 0, 0, 4),
+                one,
+                ins(Op::Jump, 0, 0, 0, 5),
+                other,
+            ])[2]
+        };
+        let new = ins(Op::NewL, 2, 0, 0, 0);
+        let lend = |b| ins(Op::Lend, 2, b, 0, 0);
+        let nothing = ins(Op::NewL, 5, 0, 0, 0);
+        assert_eq!(meet(new, ins(Op::Move, 2, LENT, 0, 0)), State::Owned);
+        assert_eq!(meet(lend(OWN), lend(OWN)), State::Lent(OWN));
+        assert_eq!(meet(lend(LENT), lend(LENT)), State::LentInput);
+        for (one, other) in [
+            (new, nothing),
+            (new, lend(OWN)),
+            (new, lend(LENT)),
+            (lend(LENT), lend(OWN)),
+        ] {
+            assert_eq!(meet(one, other), State::Unset);
+            assert_eq!(meet(other, one), State::Unset);
+        }
+    }
+
+    #[test]
+    fn some_ops_set_a_only_on_one_way() {
+        for (one, start) in [
+            (ins(Op::JumpNil, 2, OPT, 0, 4), ins(Op::Nil, OPT, 0, 0, 0)),
+            (
+                ins(Op::TryL, 2, LISTS, INT, 4),
+                ins(Op::NewL, LISTS, 0, 0, 0),
+            ),
+            (ins(Op::TryM, 2, MAP, INT, 4), ins(Op::NewM, MAP, 0, 0, 0)),
+        ] {
+            let mut code = vec![ins(Op::Int, INT, 0, 0, 0), start, one];
+            code.push(ins(Op::Stop, 0, 0, 0, 0));
+            let checked = check(module(&code)).unwrap();
+            assert_eq!(checked.states(0, 3)[2], State::Owned);
+            assert_eq!(checked.states(0, 4)[2], State::Unset);
+            // What was there before stays when it jumps.
+            code[2].k = 5;
+            code.insert(2, ins(Op::Lend, 2, OWN, 0, 0));
+            let checked = check(module(&code)).unwrap();
+            assert_eq!(checked.states(0, 5)[2], State::Lent(OWN));
+        }
+        // 3 jumps to the body at 2, and only there the item is set.
+        let checked = check(module(&[
+            ins(Op::NewL, LISTS, 0, 0, 0),
+            ins(Op::Int, INT, 0, 0, -1),
+            ins(Op::Jump, 0, 0, 0, 5),
+            ins(Op::LenL, TEXT + 1, 2, 0, 0),
+            ins(Op::NewL, 3, 0, 0, 0),
+            ins(Op::Each, 2, LISTS, INT, 3),
+        ]))
+        .unwrap();
+        assert_eq!(checked.states(0, 3)[2], State::Owned);
+        assert_eq!(checked.states(0, 6)[2], State::Unset);
+    }
+
+    #[test]
+    fn the_end_of_a_loop_counts_at_its_start() {
+        let start = [
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::NewL, 2, 0, 0, 0),
+            // The loop starts here.
+            ins(Op::LenL, TEXT + 1, 2, 0, 0),
+        ];
+        let again = ins(Op::Loop, INT, INT, 0, 2);
+        let looped = |end: &[Ins]| {
+            let mut code = start.to_vec();
+            code.extend(end);
+            code.push(again);
+            check(module(&code)).err().map(|r| (r.at, r.why))
+        };
+        assert_eq!(looped(&[]), None);
+        let take = ins(Op::Take, 3, 2, 0, 0);
+        assert_eq!(looped(&[take]), Some((2, NOT_SET)));
+        assert_eq!(looped(&[take, ins(Op::Take, 2, 3, 0, 0)]), None);
+        assert_eq!(looped(&[ins(Op::Lend, 2, OWN, 0, 0)]), Some((2, NOT_SET)));
+        // A call takes all after its a.
+        let call = ins(Op::Call, 1, 0, 0, GIVES);
+        let int = ins(Op::Int, INT, 0, 0, 0);
+        assert_eq!(looped(&[call, int]), None);
+        assert_eq!(
+            looped(&[
+                Ins {
+                    a: 2,
+                    k: OWNS,
+                    ..call
+                },
+                int
+            ]),
+            Some((3, NOT_SET))
+        );
+
+        // What the inner loop takes shows at the start of the outer one, and from there before the inner one.
+        let mut code = vec![
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::NewL, 2, 0, 0, 0),
+            ins(Op::NewL, 3, 0, 0, 0),
+            ins(Op::NewL, 4, 0, 0, 0),
+            ins(Op::Take, 5, 4, 0, 0),
+            ins(Op::Take, 4, 5, 0, 0),
+            ins(Op::Loop, INT, INT, 0, 4),
+            ins(Op::Loop, INT, INT, 0, 3),
+        ];
+        accepts(&code);
+        code[7].k = 4;
+        accepts(&code);
+        code[5] = ins(Op::Take, 3, 5, 0, 0);
+        code[6].k = 6;
+        code[7].k = 3;
+        accepts(&code);
+        code[7].k = 4;
+        let refused = check(module(&code)).unwrap_err();
+        assert_eq!((refused.at, refused.why), (4, NOT_SET));
+    }
+
+    #[test]
+    fn where_no_way_leads_only_types_count() {
+        let mut code = [
+            ins(Op::Stop, 0, 0, 0, 0),
+            ins(Op::LenL, INT, 2, 0, 0),
+            ins(Op::Loop, INT, INT, 0, 1),
+        ];
+        let checked = check(module(&code)).unwrap();
+        for at in 1..4 {
+            assert_eq!(checked.states(0, at), [State::Unset; 15]);
+        }
+        code[1].b = INT;
+        assert!(check(module(&code)).is_err());
+    }
+
+    /// Each step of the ladder at the end makes one more register `Unset`, and that comes one step closer to the start with
+    /// each round. So the long part goes through about 250 rounds, which is close to the most there can be.
+    #[test]
+    fn the_worst_loops_come_to_an_end() {
+        const LONG: i32 = 1_000;
+        const STEPS: i32 = 250;
+        let mut code = vec![ins(Op::Bool, 0, 0, 0, 0)];
+        code.extend((1..=255).map(|a| ins(Op::NewL, a, 0, 0, 0)));
+        let head = code.len() as i32;
+        code.extend((0..LONG).map(|i| ins(Op::JumpIf, 0, 0, 0, head + i + 1)));
+        let ladder = head + LONG;
+        for step in 0..STEPS {
+            let at = ladder + step * 3;
+            let back = if step == 0 { head } else { at - 3 };
+            code.push(ins(Op::JumpIf, 0, 0, 0, at + 3));
+            code.push(ins(Op::Lend, 2 + step as u8, 1, 0, 0));
+            code.push(ins(Op::Back, 0, 0, 0, back));
+        }
+        code.push(ins(Op::Stop, 0, 0, 0, 0));
+        let mut regs = vec![1; 256];
+        regs[0] = 2;
+        let checked = check(Module {
+            types: vec![Type::Int, Type::List(0), Type::Bool],
+            funcs: vec![Func {
+                inputs: 0,
+                lent: vec![],
+                results: vec![],
+                regs,
+                code,
+            }],
+            ..Module::default()
+        })
+        .unwrap();
+        let states = checked.states(0, head as usize);
+        assert_eq!(states[..2], [State::Owned; 2]);
+        assert_eq!(states[2..252], [State::Unset; 250]);
+        assert_eq!(states[252..], [State::Owned; 4]);
+    }
+}

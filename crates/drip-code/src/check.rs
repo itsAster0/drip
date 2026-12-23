@@ -1,3 +1,4 @@
+use crate::states::{Flow, State, give_away};
 use crate::{Func, Ins, Module, Op, Type};
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
@@ -16,6 +17,26 @@ impl std::ops::Deref for Checked {
     }
 }
 
+/// Both of these go through the whole function again, so whoever asks keeps the answer.
+impl Checked {
+    /// The state of each register before the instruction `at` of function `func`. `Unset` for all when no way leads there.
+    pub fn states(&self, func: usize, at: usize) -> Vec<State> {
+        let flow = Flow::new(&self.0, &self.0.funcs[func]);
+        flow.expect("the function was accepted").before(at)
+    }
+
+    /// The states while function `func` waits for its `Call` at `at`. Only of the registers before `a`: the rest belong to
+    /// the called function, and what was lent from them is `Unset`.
+    pub fn waiting(&self, func: usize, at: usize) -> Vec<State> {
+        let ins = self.0.funcs[func].code[at];
+        assert_eq!(ins.op, Op::Call, "only a call waits");
+        let mut regs = self.states(func, at);
+        give_away(&mut regs, ins.a);
+        regs.truncate(ins.a.into());
+        regs
+    }
+}
+
 /// Where a module breaks a rule, and which one. `at` is the instruction in `func`. For a mistake in the tables, `func`
 /// is 0 and `at` is the place in the table. For one in the bytes, `func` is 0 and `at` is the byte.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -25,7 +46,7 @@ pub struct Refused {
     pub why: &'static str,
 }
 
-type Rule<T = ()> = Result<T, &'static str>;
+pub(crate) type Rule<T = ()> = Result<T, &'static str>;
 
 /// Accepts a module when it keeps every rule in the documentation of this crate.
 ///
@@ -39,7 +60,7 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     for (at, fields) in module.records.iter().enumerate() {
         record(&module, fields).map_err(refused(0, at))?;
     }
-    // All of these come before any code, because a call relies on the inputs and result of another function.
+    // All of these come before any code, because a call relies on the inputs and results of another function.
     for (func, f) in module.funcs.iter().enumerate() {
         shape(&module, f).map_err(refused(func, 0))?;
     }
@@ -48,11 +69,12 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
             let place = Place { m: &module, f, at };
             place.ins(*ins).map_err(refused(func, at))?;
         }
+        Flow::new(&module, f).map_err(|(at, why)| refused(func, at)(why))?;
     }
     Ok(Checked(module))
 }
 
-fn need(ok: bool, why: &'static str) -> Rule {
+pub(crate) fn need(ok: bool, why: &'static str) -> Rule {
     if ok { Ok(()) } else { Err(why) }
 }
 
@@ -93,24 +115,32 @@ fn shape(m: &Module, f: &Func) -> Rule {
     let known = |t: &u16| usize::from(*t) < m.types.len();
     need(f.regs.len() <= 256, "more than 256 registers")?;
     need(f.regs.iter().all(known), "a register has an unknown type")?;
-    need(f.result.iter().all(known), "the result has an unknown type")?;
+    need(f.results.len() <= 8, "more than 8 results")?;
+    need(f.results.iter().all(known), "a result has an unknown type")?;
     need(
         usize::from(f.inputs) <= f.regs.len(),
         "more inputs than registers",
     )?;
+    need(
+        f.lent.len() == usize::from(f.inputs),
+        "lent isn't as long as the inputs",
+    )?;
+    let lendable = |(lent, t): (&bool, &u16)| !lent || m.can_lend(m.types[usize::from(*t)]);
+    need(f.lent.iter().zip(&f.regs).all(lendable), CANT_LEND)?;
     let last = f.code.last().map(|ins| ins.op);
-    let ends = matches!(
-        last,
-        Some(Op::Ret | Op::RetNone | Op::Stop | Op::Back | Op::Jump)
-    );
+    let ends = matches!(last, Some(Op::Ret | Op::Stop | Op::Back | Op::Jump));
     need(ends, "the code can run past its end")
 }
+
+const CANT_LEND: &str = "something else than a list, a map or an Opt of one is lent";
 
 /// `k` as a place in a table of `len` things.
 fn index(k: i32, len: usize) -> Rule<usize> {
     let k = usize::try_from(k).ok().filter(|&k| k < len);
     k.ok_or("k is outside its table")
 }
+
+const WRONG: &str = "a register has the wrong type";
 
 struct Place<'a> {
     m: &'a Module,
@@ -126,7 +156,7 @@ impl Place<'_> {
     }
 
     fn is(&self, r: u8, want: Type) -> Rule {
-        need(self.ty(r.into())? == want, "a register has the wrong type")
+        need(self.ty(r.into())? == want, WRONG)
     }
 
     fn all(&self, regs: &[u8], want: Type) -> Rule {
@@ -139,10 +169,10 @@ impl Place<'_> {
     }
 
     /// `first`, `first + 1`, .. have these types.
-    fn row(&self, first: u8, types: &[u16]) -> Rule {
+    fn row(&self, first: usize, types: &[u16]) -> Rule {
         types.iter().enumerate().try_for_each(|(i, &t)| {
-            let same = self.ty(usize::from(first) + i)? == self.m.types[usize::from(t)];
-            need(same, "a register has the wrong type")
+            let same = self.ty(first + i)? == self.m.types[usize::from(t)];
+            need(same, WRONG)
         })
     }
 
@@ -174,12 +204,20 @@ impl Place<'_> {
         }
     }
 
-    /// The caller still holds the list or map of an input, and it isn't marked as shared.
-    fn own(&self, r: u8) -> Rule {
-        need(
-            r >= self.f.inputs,
-            "a list or map in an input is changed or given back",
-        )
+    /// The type of field `k` of the records in the list `r`.
+    fn item_field(&self, r: u8, k: i32) -> Rule<u16> {
+        match self.m.types[usize::from(self.list(r)?)] {
+            Type::Record(at) => {
+                let fields = &self.m.records[usize::from(at)];
+                Ok(fields[index(k, fields.len())?])
+            }
+            _ => Err("a list isn't of records"),
+        }
+    }
+
+    fn holds_texts(&self, r: u8) -> Rule {
+        let item = self.m.types[usize::from(self.list(r)?)];
+        need(item == Type::Text, "a list isn't of texts")
     }
 
     fn forward(&self, k: i32) -> Rule {
@@ -213,7 +251,12 @@ impl Place<'_> {
                 index(k, m.texts.len())?;
                 self.is(a, Text)
             }
-            Op::Move => self.is(a, self.ty(b.into())?),
+            Op::Move | Op::Take => self.is(a, self.ty(b.into())?),
+            Op::Lend => {
+                let t = self.ty(b.into())?;
+                need(m.can_lend(t), CANT_LEND)?;
+                self.is(a, t)
+            }
 
             Op::AddI | Op::SubI | Op::MulI | Op::DivI | Op::RemI => self.all(&[a, b, c], Int),
             Op::AddIK | Op::MulIK => self.all(&[a, b], Int),
@@ -222,7 +265,9 @@ impl Place<'_> {
                 self.all(&[a, b], Int)
             }
 
-            Op::AddN | Op::SubN | Op::MulN | Op::DivN | Op::MulAddN => self.all(&[a, b, c], Num),
+            Op::AddN | Op::SubN | Op::MulN | Op::DivN | Op::RemN | Op::MulAddN => {
+                self.all(&[a, b, c], Num)
+            }
             Op::ToNum => {
                 self.is(a, Num)?;
                 self.is(b, Int)
@@ -250,7 +295,7 @@ impl Place<'_> {
                 self.is(a, Bool)?;
                 self.all(&[b, c], Num)
             }
-            Op::EqT => {
+            Op::EqT | Op::LtT => {
                 self.is(a, Bool)?;
                 self.all(&[b, c], Text)
             }
@@ -289,24 +334,16 @@ impl Place<'_> {
 
             Op::Call => {
                 let f = &m.funcs[index(k, m.funcs.len())?];
-                self.row(b, &f.regs[..usize::from(f.inputs)])?;
-                match f.result {
-                    Some(t) => self.holds(a, t),
-                    None => need(a == 0, "a isn't 0 in a call without a result"),
-                }
+                let a = usize::from(a);
+                self.ty(a)?;
+                self.row(a, &f.results)?;
+                self.row(a + f.before_inputs(), &f.regs[..usize::from(f.inputs)])
             }
-            Op::Ret => {
-                let t = self.f.result.ok_or("the function has no result")?;
-                self.holds(a, t)?;
-                match self.ty(a.into())? {
-                    Type::List(_) | Type::Map(..) => self.own(a),
-                    _ => Ok(()),
-                }
-            }
-            Op::RetNone => need(self.f.result.is_none(), "the function has a result"),
+            Op::Ret => self.row(a.into(), &self.f.results),
             Op::Stop => Ok(()),
 
-            Op::New => self.row(b, self.fields(a)?),
+            Op::New => self.row(b.into(), self.fields(a)?),
+            Op::NoRow => self.fields(a).map(drop),
             Op::GetF => {
                 let fields = self.fields(b)?;
                 self.holds(a, fields[index(k, fields.len())?])
@@ -330,19 +367,33 @@ impl Place<'_> {
                 self.holds(a, self.list(b)?)?;
                 self.is(c, Int)
             }
-            Op::SetL => {
+            Op::GetLF => {
+                self.holds(a, self.item_field(b, k)?)?;
+                self.is(c, Int)
+            }
+            Op::Each => {
+                self.back(k)?;
+                self.holds(a, self.list(b)?)?;
+                self.is(c, Int)
+            }
+            Op::SumF => {
+                self.holds(a, self.item_field(b, k)?)?;
+                let number = matches!(self.ty(a.into())?, Int | Num);
+                need(number, "SumF isn't of Int or Num")
+            }
+            Op::SetL | Op::Insert => {
                 self.holds(c, self.list(a)?)?;
-                self.is(b, Int)?;
-                self.own(a)
+                self.is(b, Int)
             }
-            Op::Push => {
-                self.holds(b, self.list(a)?)?;
-                self.own(a)
-            }
+            Op::Push => self.holds(b, self.list(a)?),
             Op::RemoveL => {
                 self.list(a)?;
-                self.is(b, Int)?;
-                self.own(a)
+                self.is(b, Int)
+            }
+
+            Op::Append => {
+                self.list(a)?;
+                self.is(b, self.ty(a.into())?)
             }
 
             Op::NewM => self.map(a).map(drop),
@@ -359,19 +410,19 @@ impl Place<'_> {
             Op::SetM => {
                 let (key, value) = self.map(a)?;
                 self.holds(b, key)?;
-                self.holds(c, value)?;
-                self.own(a)
+                self.holds(c, value)
             }
-            Op::RemoveM => {
-                self.holds(b, self.map(a)?.0)?;
-                self.own(a)
-            }
+            Op::RemoveM => self.holds(b, self.map(a)?.0),
             Op::KeyM => {
                 self.holds(a, self.map(b)?.0)?;
                 self.is(c, Int)
             }
 
             Op::Join => self.all(&[a, b, c], Text),
+            Op::JoinL => {
+                self.holds_texts(b)?;
+                self.all(&[a, c], Text)
+            }
             Op::LenT => {
                 self.is(a, Int)?;
                 self.is(b, Text)
@@ -379,6 +430,23 @@ impl Place<'_> {
             Op::IntT => {
                 self.is(a, Text)?;
                 self.is(b, Int)
+            }
+            Op::NumT => {
+                self.is(a, Text)?;
+                self.is(b, Num)
+            }
+            Op::FindT => {
+                self.is(a, Int)?;
+                self.all(&[b, c], Text)
+            }
+            Op::CutT => {
+                self.all(&[a, b], Text)?;
+                self.is(c, Int)?;
+                need(self.ty(usize::from(c) + 1)? == Int, WRONG)
+            }
+            Op::SplitT => {
+                self.holds_texts(a)?;
+                self.all(&[b, c], Text)
             }
         }
     }
@@ -406,16 +474,51 @@ mod tests {
     const REC2: u8 = 9;
     const OPT: u8 = 10;
     const INT2: u8 = 11;
+    const RECS: u8 = 12;
+    const OPT_LIST: u8 = 13;
+    /// The result of a call of function 1. Its inputs, an Int and a Text, are the next two.
+    const CALL: u8 = 14;
+    const LIST2: u8 = 17;
+    const FROM: u8 = 18;
+    /// The last one, an Int like `FROM`.
+    const TO: u8 = 19;
 
     const JUMP: &str = "a jump doesn't go forward to an instruction";
     const LOOP: &str = "a loop doesn't go back to an instruction";
     const TABLE: &str = "k is outside its table";
-    const INPUT: &str = "a list or map in an input is changed or given back";
-    const WRONG: &str = "a register has the wrong type";
+    /// Sets every register that isn't an input.
+    fn setup() -> Vec<Ins> {
+        vec![
+            ins(Op::Int, INT, 0, 0, 0),
+            ins(Op::Text, TEXT, 0, 0, 0),
+            ins(Op::Num, NUM, 0, 0, 0),
+            ins(Op::Bool, BOOL, 0, 0, 0),
+            ins(Op::NewL, LIST, 0, 0, 0),
+            ins(Op::NewM, MAP, 0, 0, 0),
+            ins(Op::NoRow, REC, 0, 0, 0),
+            ins(Op::NoRow, REC2, 0, 0, 0),
+            ins(Op::Nil, OPT, 0, 0, 0),
+            ins(Op::Int, INT2, 0, 0, 0),
+            ins(Op::NewL, RECS, 0, 0, 0),
+            ins(Op::Nil, OPT_LIST, 0, 0, 0),
+            ins(Op::Num, CALL, 0, 0, 0),
+            ins(Op::Int, CALL + 1, 0, 0, 0),
+            ins(Op::Text, CALL + 2, 0, 0, 0),
+            ins(Op::NewL, LIST2, 0, 0, 0),
+            ins(Op::Int, FROM, 0, 0, 0),
+            ins(Op::Int, TO, 0, 0, 0),
+        ]
+    }
 
-    /// The instruction is number 1 of 3 in function 0.
+    /// The place of the instruction in `with`, and the one after it, which is the last.
+    const AT: usize = 18;
+    const HERE: i32 = AT as i32;
+    const NEXT: i32 = HERE + 1;
+
+    /// The instruction comes after `setup` in function 0.
     fn with(one: Ins) -> Module {
-        let stop = ins(Op::Stop, 0, 0, 0, 0);
+        let mut code = setup();
+        code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
         Module {
             types: vec![
                 Type::Int,
@@ -427,6 +530,8 @@ mod tests {
                 Type::Record(0),
                 Type::Record(1),
                 Type::Opt(3),
+                Type::List(6),
+                Type::Opt(4),
             ],
             records: vec![vec![0, 3], vec![3, 0]],
             ints: vec![1 << 40],
@@ -435,21 +540,24 @@ mod tests {
             funcs: vec![
                 Func {
                     inputs: 2,
-                    result: Some(3),
-                    regs: vec![4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0],
-                    code: vec![stop, one, stop],
+                    lent: vec![true, true],
+                    results: vec![3],
+                    regs: vec![4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0, 9, 10, 1, 0, 3, 4, 0, 0],
+                    code,
                 },
                 Func {
                     inputs: 2,
-                    result: Some(1),
+                    lent: vec![false, false],
+                    results: vec![1],
                     regs: vec![0, 3, 1],
-                    code: vec![ins(Op::Ret, 2, 0, 0, 0)],
+                    code: vec![ins(Op::Num, 2, 0, 0, 0), ins(Op::Ret, 2, 0, 0, 0)],
                 },
                 Func {
                     inputs: 0,
-                    result: None,
+                    lent: vec![],
+                    results: vec![],
                     regs: vec![],
-                    code: vec![ins(Op::RetNone, 0, 0, 0, 0)],
+                    code: vec![ins(Op::Ret, 0, 0, 0, 0)],
                 },
             ],
         }
@@ -468,6 +576,8 @@ mod tests {
             (ins(Op::Bool, BOOL, 0, 0, 1), "a"),
             (ins(Op::Text, TEXT, 0, 0, 0), "a"),
             (ins(Op::Move, LIST, LIST_IN, 0, 0), "ab"),
+            (ins(Op::Take, LIST, LIST2, 0, 0), "ab"),
+            (ins(Op::Lend, LIST, LIST_IN, 0, 0), "ab"),
             (ins(Op::AddI, INT, INT, INT2, 0), "abc"),
             (ins(Op::SubI, INT, INT, INT2, 0), "abc"),
             (ins(Op::MulI, INT, INT, INT2, 0), "abc"),
@@ -480,6 +590,7 @@ mod tests {
             (ins(Op::SubN, NUM, NUM, NUM, 0), "abc"),
             (ins(Op::MulN, NUM, NUM, NUM, 0), "abc"),
             (ins(Op::DivN, NUM, NUM, NUM, 0), "abc"),
+            (ins(Op::RemN, NUM, NUM, NUM, 0), "abc"),
             (ins(Op::ToNum, NUM, INT, 0, 0), "ab"),
             (ins(Op::Floor, INT, NUM, 0, 0), "ab"),
             (ins(Op::ScaleN, NUM, INT, NUM, 0), "abc"),
@@ -491,42 +602,54 @@ mod tests {
             (ins(Op::LtN, BOOL, NUM, NUM, 0), "abc"),
             (ins(Op::LeN, BOOL, NUM, NUM, 0), "abc"),
             (ins(Op::EqT, BOOL, TEXT, TEXT, 0), "abc"),
+            (ins(Op::LtT, BOOL, TEXT, TEXT, 0), "abc"),
             (ins(Op::EqR, BOOL, REC, REC, 0), "abc"),
             (ins(Op::Not, BOOL, BOOL, 0, 0), "ab"),
-            (ins(Op::Jump, 0, 0, 0, 2), ""),
-            (ins(Op::Back, 0, 0, 0, 1), ""),
-            (ins(Op::JumpIf, BOOL, 0, 0, 2), "a"),
-            (ins(Op::JumpNot, BOOL, 0, 0, 2), "a"),
-            (ins(Op::JumpLtI, INT, INT2, 0, 2), "ab"),
-            (ins(Op::JumpLeI, INT, INT2, 0, 2), "ab"),
+            (ins(Op::Jump, 0, 0, 0, NEXT), ""),
+            (ins(Op::Back, 0, 0, 0, HERE), ""),
+            (ins(Op::JumpIf, BOOL, 0, 0, NEXT), "a"),
+            (ins(Op::JumpNot, BOOL, 0, 0, NEXT), "a"),
+            (ins(Op::JumpLtI, INT, INT2, 0, NEXT), "ab"),
+            (ins(Op::JumpLeI, INT, INT2, 0, NEXT), "ab"),
             // 255 is the number itself here, not a register.
-            (ins(Op::JumpLtIK, INT, 0, 255, 2), "a"),
+            (ins(Op::JumpLtIK, INT, 0, 255, NEXT), "a"),
             (ins(Op::Loop, INT, INT2, 0, 0), "ab"),
             (ins(Op::Some, OPT, TEXT, 0, 0), "ab"),
             (ins(Op::Nil, OPT, 0, 0, 0), "a"),
-            (ins(Op::JumpNil, TEXT, OPT, 0, 2), "ab"),
-            (ins(Op::Call, NUM, INT, 0, 1), "ab"),
+            (ins(Op::JumpNil, TEXT, OPT, 0, NEXT), "ab"),
+            (ins(Op::Call, CALL, 0, 0, 1), "a"),
             (ins(Op::Ret, TEXT, 0, 0, 0), "a"),
             (ins(Op::Stop, 0, 0, 0, -7), ""),
             (ins(Op::New, REC, INT, 0, 0), "ab"),
+            (ins(Op::NoRow, REC, 0, 0, 0), "a"),
             (ins(Op::GetF, TEXT, REC, 0, 1), "ab"),
             (ins(Op::SetF, REC, INT, 0, 0), "ab"),
             (ins(Op::NewL, LIST_IN, 0, 0, 0), "a"),
             (ins(Op::LenL, INT, LIST_IN, 0, 0), "ab"),
             (ins(Op::GetL, TEXT, LIST_IN, INT, 0), "abc"),
-            (ins(Op::TryL, TEXT, LIST_IN, INT, 2), "abc"),
+            (ins(Op::TryL, TEXT, LIST_IN, INT, NEXT), "abc"),
+            (ins(Op::GetLF, TEXT, RECS, INT, 1), "abc"),
+            (ins(Op::Each, TEXT, LIST_IN, INT, HERE), "abc"),
+            (ins(Op::SumF, INT, RECS, 0, 0), "ab"),
             (ins(Op::SetL, LIST, INT, TEXT, 0), "abc"),
             (ins(Op::Push, LIST, TEXT, 0, 0), "ab"),
+            (ins(Op::Insert, LIST, INT, TEXT, 0), "abc"),
+            (ins(Op::Append, LIST, LIST_IN, 0, 0), "ab"),
             (ins(Op::RemoveL, LIST, INT, 0, 0), "ab"),
             (ins(Op::NewM, MAP_IN, 0, 0, 0), "a"),
             (ins(Op::LenM, INT, MAP_IN, 0, 0), "ab"),
-            (ins(Op::TryM, NUM, MAP_IN, TEXT, 2), "abc"),
+            (ins(Op::TryM, NUM, MAP_IN, TEXT, NEXT), "abc"),
             (ins(Op::SetM, MAP, TEXT, NUM, 0), "abc"),
             (ins(Op::RemoveM, MAP, TEXT, 0, 0), "ab"),
             (ins(Op::KeyM, TEXT, MAP_IN, INT, 0), "abc"),
             (ins(Op::Join, TEXT, TEXT, TEXT, 0), "abc"),
+            (ins(Op::JoinL, TEXT, LIST_IN, TEXT, 0), "abc"),
             (ins(Op::LenT, INT, TEXT, 0, 0), "ab"),
             (ins(Op::IntT, TEXT, INT, 0, 0), "ab"),
+            (ins(Op::NumT, TEXT, NUM, 0, 0), "ab"),
+            (ins(Op::FindT, INT, TEXT, TEXT, 0), "abc"),
+            (ins(Op::CutT, TEXT, TEXT, FROM, 0), "abc"),
+            (ins(Op::SplitT, LIST, TEXT, TEXT, 0), "abc"),
         ]
     }
 
@@ -536,12 +659,9 @@ mod tests {
         for (one, _) in &good {
             assert!(check(with(*one)).is_ok(), "{one:?}");
         }
-        // `RetNone` is in function 2 of the module.
-        let missing: Vec<_> = OPS
-            .iter()
-            .filter(|op| good.iter().all(|(one, _)| one.op != **op))
-            .collect();
-        assert_eq!(missing, [&Op::RetNone]);
+        let mut found: Vec<_> = good.iter().map(|(one, _)| one.op as u8).collect();
+        found.sort();
+        assert_eq!(found, Vec::from_iter(0..OPS.len() as u8));
     }
 
     /// Puts each register of another type, and one that doesn't exist, in the place of each operand.
@@ -557,7 +677,17 @@ mod tests {
                 };
                 let regs = &with(one).funcs[0].regs;
                 let was = regs[usize::from(*place)];
-                let others = (0..=255).filter(|r| regs.get(usize::from(*r)) != Some(&was));
+                let types = with(one).types;
+                let kind = |t: u16| std::mem::discriminant(&types[usize::from(t)]);
+                let any = matches!(
+                    one.op,
+                    Op::Nil | Op::NoRow | Op::NewL | Op::LenL | Op::RemoveL | Op::NewM | Op::LenM
+                );
+                let others = (0..=255).filter(|r| match regs.get(usize::from(*r)) {
+                    // These take every type of the same kind.
+                    Some(&t) if any => kind(t) != kind(was),
+                    t => t != Some(&was),
+                });
                 for r in others {
                     match operand {
                         'a' => bad.a = r,
@@ -590,6 +720,10 @@ mod tests {
             assert_eq!(why(with(ins(Op::GetF, TEXT, REC, 0, k))), TABLE);
             assert_eq!(why(with(ins(Op::SetF, REC, TEXT, 0, k))), TABLE);
         }
+        for k in [-1, 2] {
+            assert_eq!(why(with(ins(Op::GetLF, TEXT, RECS, INT, k))), TABLE);
+            assert_eq!(why(with(ins(Op::SumF, INT, RECS, 0, k))), TABLE);
+        }
         for k in [-1, 3] {
             assert_eq!(why(with(ins(Op::Call, 0, 0, 0, k))), TABLE);
         }
@@ -608,7 +742,7 @@ mod tests {
                 | Op::JumpLtIK
                 | Op::JumpNil
                 | Op::TryL
-                | Op::TryM => &[i32::MIN, -1, 0, 1, 3, i32::MAX],
+                | Op::TryM => &[i32::MIN, -1, 0, HERE, NEXT + 1, i32::MAX],
                 _ => continue,
             };
             seen += 1;
@@ -621,73 +755,136 @@ mod tests {
 
     #[test]
     fn loops_only_go_back() {
-        for one in [ins(Op::Back, 0, 0, 0, 0), ins(Op::Loop, INT, INT2, 0, 0)] {
-            for k in [0, 1] {
+        for one in [
+            ins(Op::Back, 0, 0, 0, 0),
+            ins(Op::Loop, INT, INT2, 0, 0),
+            ins(Op::Each, TEXT, LIST, INT, 0),
+        ] {
+            for k in [0, HERE] {
                 assert!(check(with(Ins { k, ..one })).is_ok());
             }
-            for k in [i32::MIN, -1, 2, 3] {
+            for k in [i32::MIN, -1, NEXT, NEXT + 1] {
                 assert_eq!(why(with(Ins { k, ..one })), LOOP);
             }
         }
     }
 
     #[test]
-    fn an_input_list_or_map_stays_as_it_is() {
-        for one in [
-            ins(Op::SetL, LIST_IN, INT, TEXT, 0),
-            ins(Op::Push, LIST_IN, TEXT, 0, 0),
-            ins(Op::RemoveL, LIST_IN, INT, 0, 0),
-            ins(Op::SetM, MAP_IN, TEXT, NUM, 0),
-            ins(Op::RemoveM, MAP_IN, TEXT, 0, 0),
-        ] {
-            assert_eq!(why(with(one)), INPUT);
-        }
-        for (t, input, own) in [(4, LIST_IN, LIST), (5, MAP_IN, MAP)] {
-            let give = |r| {
-                let mut m = with(ins(Op::Ret, r, 0, 0, 0));
-                m.funcs[0].result = Some(t);
-                m
-            };
-            assert!(check(give(own)).is_ok());
-            assert_eq!(why(give(input)), INPUT);
-        }
-        // Any other input can be given back.
-        let mut m = with(ins(Op::Stop, 0, 0, 0, 0));
-        m.funcs[1].result = Some(3);
-        m.funcs[1].code[0].a = 1;
+    fn some_ops_need_a_kind_of_item() {
+        assert_eq!(
+            why(with(ins(Op::GetLF, TEXT, LIST, INT, 0))),
+            "a list isn't of records"
+        );
+        assert_eq!(
+            why(with(ins(Op::SumF, INT, LIST, 0, 0))),
+            "a list isn't of records"
+        );
+        assert_eq!(
+            why(with(ins(Op::SumF, TEXT, RECS, 0, 1))),
+            "SumF isn't of Int or Num"
+        );
+        assert_eq!(
+            why(with(ins(Op::JoinL, TEXT, RECS, TEXT, 0))),
+            "a list isn't of texts"
+        );
+        assert_eq!(
+            why(with(ins(Op::SplitT, RECS, TEXT, TEXT, 0))),
+            "a list isn't of texts"
+        );
+        // The end of a cut is in the register after c.
+        assert_eq!(why(with(ins(Op::CutT, TEXT, TEXT, INT, 0))), WRONG);
+        assert_eq!(
+            why(with(ins(Op::CutT, TEXT, TEXT, TO, 0))),
+            "there is no such register"
+        );
+    }
+
+    #[test]
+    fn only_lists_maps_and_opts_of_them_are_lent() {
+        assert!(check(with(ins(Op::Lend, MAP, MAP_IN, 0, 0))).is_ok());
+        let mut m = with(ins(Op::Lend, OPT_LIST, OPT_LIST + 7, 0, 0));
+        m.funcs[0].regs.push(10);
+        m.funcs[0]
+            .code
+            .insert(0, ins(Op::Nil, OPT_LIST + 7, 0, 0, 0));
         assert!(check(m).is_ok());
+        for r in [INT, TEXT, NUM, BOOL, REC, OPT] {
+            assert_eq!(why(with(ins(Op::Lend, r, r, 0, 0))), CANT_LEND);
+        }
+        for (t, good) in [
+            (0, false),
+            (3, false),
+            (6, false),
+            (8, false),
+            (4, true),
+            (5, true),
+            (10, true),
+        ] {
+            let mut m = with(ins(Op::Stop, 0, 0, 0, 0));
+            m.funcs[2] = Func {
+                inputs: 1,
+                lent: vec![true],
+                results: vec![],
+                regs: vec![t],
+                code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+            };
+            assert_eq!(check(m).err().map(|r| r.why), (!good).then_some(CANT_LEND));
+        }
     }
 
     #[test]
     fn results_fit_the_function() {
         assert_eq!(
-            why(with(ins(Op::RetNone, 0, 0, 0, 0))),
-            "the function has a result"
+            why(with(ins(Op::Ret, TO + 1, 0, 0, 0))),
+            "there is no such register"
         );
-        let mut m = with(ins(Op::Ret, TEXT, 0, 0, 0));
-        m.funcs[0].result = None;
-        assert_eq!(why(m), "the function has no result");
+        // Without results a says nothing.
+        let mut m = with(ins(Op::Ret, 255, 0, 0, 0));
+        m.funcs[0].results.clear();
+        assert!(check(m).is_ok());
+        // Two results: an Int and a Text.
+        let mut m = with(ins(Op::Ret, INT, 0, 0, 0));
+        m.funcs[0].results = vec![0, 3];
+        assert!(check(m.clone()).is_ok());
+        m.funcs[0].results = vec![0, 0];
+        assert_eq!(why(m), WRONG);
 
-        assert!(check(with(ins(Op::Call, 0, 0, 0, 2))).is_ok());
+        // A call without inputs and results can have its a in the last register, but not after it.
+        assert!(check(with(ins(Op::Call, TO, 0, 0, 2))).is_ok());
         assert_eq!(
-            why(with(ins(Op::Call, 1, 0, 0, 2))),
-            "a isn't 0 in a call without a result"
+            why(with(ins(Op::Call, TO + 1, 0, 0, 2))),
+            "there is no such register"
         );
     }
 
     #[test]
+    fn inputs_come_after_the_results() {
+        // INT to NUM are an Int, a Text and a Num. So two results leave the Num as the first input.
+        let mut m = with(ins(Op::Call, INT, 0, 0, 1));
+        m.funcs[1] = Func {
+            inputs: 1,
+            lent: vec![false],
+            results: vec![0, 3],
+            regs: vec![1],
+            code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+        };
+        assert!(check(m.clone()).is_ok());
+        m.funcs[1].regs = vec![3];
+        assert_eq!(why(m), WRONG);
+    }
+
+    #[test]
     fn rows_of_inputs_and_fields_stay_inside_the_registers() {
-        // The last register is an Int, the first field and input. The second would be register 12.
-        for op in [
-            ins(Op::New, REC, INT2, 0, 0),
-            ins(Op::Call, NUM, INT2, 0, 1),
-        ] {
+        // The last register is an Int, like the first field. The second one would be after it.
+        for op in [ins(Op::New, REC, TO, 0, 0), ins(Op::New, REC, TO + 1, 0, 0)] {
             assert_eq!(why(with(op)), "there is no such register");
         }
         // With 256 registers, the one after 255 isn't register 0.
         let mut m = with(ins(Op::New, REC, 255, 0, 0));
         m.funcs[0].regs.resize(256, 0);
         m.records[0] = vec![0, 4];
+        let last = m.funcs[0].code.len() - 2;
+        m.funcs[0].code.insert(last, ins(Op::Int, 255, 0, 0, 0));
         assert_eq!(why(m), "there is no such register");
         // The second one has another type.
         let mut m = with(ins(Op::New, REC, INT, 0, 0));
@@ -768,43 +965,54 @@ mod tests {
 
     #[test]
     fn functions_have_a_good_shape() {
-        let func = |inputs, result, regs, code: &[Op]| Module {
+        let func = |inputs: u8, results, regs, code: &[Op]| Module {
             types: vec![Type::Int],
             funcs: vec![Func {
                 inputs,
-                result,
+                lent: vec![false; inputs.into()],
+                results,
                 regs,
                 code: code.iter().map(|&op| ins(op, 0, 0, 0, 0)).collect(),
             }],
             ..Module::default()
         };
-        assert!(check(func(255, None, vec![0; 256], &[Op::RetNone])).is_ok());
+        assert!(check(func(255, vec![], vec![0; 256], &[Op::Ret])).is_ok());
         assert_eq!(
-            why(func(0, None, vec![0; 257], &[Op::RetNone])),
+            why(func(0, vec![], vec![0; 257], &[Op::Ret])),
             "more than 256 registers"
         );
         assert_eq!(
-            why(func(0, None, vec![1], &[Op::RetNone])),
+            why(func(0, vec![], vec![1], &[Op::Ret])),
             "a register has an unknown type"
         );
         assert_eq!(
-            why(func(0, Some(1), vec![0], &[Op::Ret])),
-            "the result has an unknown type"
+            why(func(0, vec![1], vec![0], &[Op::Ret])),
+            "a result has an unknown type"
         );
         assert_eq!(
-            why(func(2, None, vec![0], &[Op::RetNone])),
+            why(func(2, vec![], vec![0], &[Op::Ret])),
             "more inputs than registers"
         );
+        assert!(check(func(8, vec![0; 8], vec![0; 8], &[Op::Ret])).is_ok());
+        assert_eq!(
+            why(func(9, vec![0; 9], vec![0; 9], &[Op::Ret])),
+            "more than 8 results"
+        );
+        for lent in [vec![], vec![false; 2]] {
+            let mut m = func(1, vec![], vec![0], &[Op::Ret]);
+            m.funcs[0].lent = lent;
+            assert_eq!(why(m), "lent isn't as long as the inputs");
+        }
 
         let end = "the code can run past its end";
-        assert!(check(func(0, Some(0), vec![0], &[Op::Ret])).is_ok());
-        assert!(check(func(0, None, vec![0], &[Op::Stop])).is_ok());
-        assert!(check(func(0, None, vec![0], &[Op::Back])).is_ok());
-        assert_eq!(why(func(0, None, vec![0], &[])), end);
-        assert_eq!(why(func(0, None, vec![0], &[Op::Int])), end);
-        assert_eq!(why(func(0, None, vec![0], &[Op::Stop, Op::Loop])), end);
+        assert!(check(func(1, vec![0], vec![0], &[Op::Ret])).is_ok());
+        assert!(check(func(0, vec![], vec![0], &[Op::Stop])).is_ok());
+        assert!(check(func(0, vec![], vec![0], &[Op::Back])).is_ok());
+        assert_eq!(why(func(0, vec![], vec![0], &[])), end);
+        assert_eq!(why(func(0, vec![], vec![0], &[Op::Int])), end);
+        assert_eq!(why(func(0, vec![], vec![0], &[Op::Stop, Op::Loop])), end);
         // A `Jump` may be last by its name, but it has nowhere to go.
-        assert_eq!(why(func(0, None, vec![0], &[Op::Jump])), JUMP);
+        assert_eq!(why(func(0, vec![], vec![0], &[Op::Jump])), JUMP);
     }
 
     #[test]
@@ -812,10 +1020,11 @@ mod tests {
         let twice = |a, b| Module {
             types: vec![Type::Int, Type::Int, Type::List(0), Type::List(1)],
             funcs: vec![Func {
-                inputs: 0,
-                result: None,
+                inputs: 2,
+                lent: vec![false; 2],
+                results: vec![],
                 regs: vec![a, b],
-                code: vec![ins(Op::Move, 0, 1, 0, 0), ins(Op::RetNone, 0, 0, 0, 0)],
+                code: vec![ins(Op::Move, 0, 1, 0, 0), ins(Op::Ret, 0, 0, 0, 0)],
             }],
             ..Module::default()
         };
@@ -830,7 +1039,7 @@ mod tests {
             refused,
             Refused {
                 func: 0,
-                at: 1,
+                at: AT,
                 why: WRONG
             }
         );

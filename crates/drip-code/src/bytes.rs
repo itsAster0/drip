@@ -3,8 +3,7 @@
 use crate::{Func, Ins, Module, Op, Refused, Type};
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 1;
-const NO_RESULT: u32 = u32::MAX;
+const VERSION: u32 = 2;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -14,6 +13,8 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::Bool,
     Op::Text,
     Op::Move,
+    Op::Take,
+    Op::Lend,
     Op::AddI,
     Op::SubI,
     Op::MulI,
@@ -26,6 +27,7 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::SubN,
     Op::MulN,
     Op::DivN,
+    Op::RemN,
     Op::ToNum,
     Op::Floor,
     Op::ScaleN,
@@ -37,6 +39,7 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::LtN,
     Op::LeN,
     Op::EqT,
+    Op::LtT,
     Op::EqR,
     Op::Not,
     Op::Jump,
@@ -52,17 +55,22 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::JumpNil,
     Op::Call,
     Op::Ret,
-    Op::RetNone,
     Op::Stop,
     Op::New,
+    Op::NoRow,
     Op::GetF,
     Op::SetF,
     Op::NewL,
     Op::LenL,
     Op::GetL,
     Op::TryL,
+    Op::GetLF,
+    Op::Each,
+    Op::SumF,
     Op::SetL,
     Op::Push,
+    Op::Insert,
+    Op::Append,
     Op::RemoveL,
     Op::NewM,
     Op::LenM,
@@ -71,8 +79,13 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::RemoveM,
     Op::KeyM,
     Op::Join,
+    Op::JoinL,
     Op::LenT,
     Op::IntT,
+    Op::NumT,
+    Op::FindT,
+    Op::CutT,
+    Op::SplitT,
 ];
 
 const _: () = {
@@ -113,7 +126,8 @@ pub fn encode(module: &Module) -> Vec<u8> {
     });
     list(&mut out, &module.funcs, |out, f| {
         out.push(f.inputs);
-        out.extend(f.result.map_or(NO_RESULT, u32::from).to_le_bytes());
+        list(out, &f.lent, |out, lent| out.push(u8::from(*lent)));
+        list(out, &f.results, u16_out);
         list(out, &f.regs, u16_out);
         list(out, &f.code, |out, ins| {
             out.extend([ins.op as u8, ins.a, ins.b, ins.c]);
@@ -150,7 +164,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
         ints: r.list(8, |r| Ok(i64::from_le_bytes(r.take()?)))?,
         nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
         texts: r.list(4, Reader::text)?,
-        funcs: r.list(13, Reader::func)?,
+        funcs: r.list(17, Reader::func)?,
     };
     if r.at != bytes.len() {
         return Err(r.refused("something follows the module"));
@@ -238,16 +252,21 @@ impl Reader<'_> {
 
     fn func(&mut self) -> Result<Func, Refused> {
         let [inputs] = self.take()?;
-        let result = match self.u32()? {
-            NO_RESULT => None,
-            t => Some(u16::try_from(t).map_err(|_| self.refused("a result is too large"))?),
-        };
         Ok(Func {
             inputs,
-            result,
+            lent: self.list(1, Self::lent)?,
+            results: self.list(2, Self::u16)?,
             regs: self.list(2, Self::u16)?,
             code: self.list(8, Self::ins)?,
         })
+    }
+
+    fn lent(&mut self) -> Result<bool, Refused> {
+        match self.take()? {
+            [0] => Ok(false),
+            [1] => Ok(true),
+            _ => Err(self.refused("a lent input isn't marked with 0 or 1")),
+        }
     }
 
     fn ins(&mut self) -> Result<Ins, Refused> {
@@ -283,7 +302,8 @@ mod tests {
             funcs: vec![
                 Func {
                     inputs: 2,
-                    result: Some(3),
+                    lent: vec![false, true],
+                    results: vec![3, 0x0102],
                     regs: vec![0, 0x0102],
                     code: OPS
                         .iter()
@@ -298,7 +318,8 @@ mod tests {
                 },
                 Func {
                     inputs: 0,
-                    result: None,
+                    lent: vec![],
+                    results: vec![],
                     regs: vec![],
                     code: vec![],
                 },
@@ -337,7 +358,8 @@ mod tests {
             texts: vec!["é".into()],
             funcs: vec![Func {
                 inputs: 1,
-                result: None,
+                lent: vec![true],
+                results: vec![0x0102, 5],
                 regs: vec![7],
                 code: vec![Ins {
                     op: Op::IntK,
@@ -349,17 +371,33 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x01\0\0\0",
+            b"DRIP\x02\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0\x05\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
             b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
             b"\x01\0\0\0\x02\0\0\0\xc3\xa9",
-            b"\x01\0\0\0\x01\xff\xff\xff\xff",
+            b"\x01\0\0\0\x01",
+            b"\x01\0\0\0\x01",
+            b"\x02\0\0\0\x02\x01\x05\0",
             b"\x01\0\0\0\x07\0",
             b"\x01\0\0\0\x01\x02\x03\x04\xff\xff\xff\xff",
         ];
         assert_eq!(encode(&module), bytes.concat());
+    }
+
+    #[test]
+    fn the_document_has_every_number() {
+        let doc = include_str!("../../../docs/module.md");
+        let (_, numbers) = doc.split_once("## Numbers of the instructions").unwrap();
+        let (numbers, _) = numbers.split_once("\n## ").unwrap();
+        for op in OPS {
+            assert!(
+                numbers.contains(&format!("`{op:?}` {},", op as u8)),
+                "{op:?}"
+            );
+        }
+        assert_eq!(numbers.matches(',').count(), OPS.len());
     }
 
     #[test]
@@ -380,7 +418,9 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        assert_eq!(why(&set(4, &[2, 0, 0, 0])), "the version is unknown");
+        for version in [1, 3] {
+            assert_eq!(why(&set(4, &[version, 0, 0, 0])), "the version is unknown");
+        }
         assert_eq!(
             why(&set(8, &[1, 0, 0, 0, 8, 0, 0, 0, 0])),
             "a type is unknown"
@@ -391,12 +431,17 @@ mod tests {
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
         assert_eq!(why(&set(24, &text)), "a text isn't UTF-8");
-        let result = [1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        assert_eq!(why(&set(28, &result)), "a result is too large");
+        let mut lent = vec![1, 0, 0, 0, 1, 1, 0, 0, 0, 2];
+        lent.extend([0; 12]);
+        assert_eq!(
+            why(&set(28, &lent)),
+            "a lent input isn't marked with 0 or 1"
+        );
         let mut code = encode(&Module {
             funcs: vec![Func {
                 inputs: 0,
-                result: None,
+                lent: vec![],
+                results: vec![],
                 regs: vec![],
                 code: vec![Ins {
                     op: Op::Stop,

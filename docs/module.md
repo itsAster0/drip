@@ -9,29 +9,61 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 1 |
+| Start | `DRIP`, then the version as `u32`, now 2 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list of lists of `u16` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |
 | `texts` | A list of lists of UTF-8 bytes |
-| `funcs` | A list. Each has `inputs` as `u8`, `result` as `u32` (`0xFFFFFFFF` for none), `regs` as a list of `u16`, and `code` as a list of 8 bytes each: `op` `a` `b` `c`, and `k` as `i32` |
+| `funcs` | A list. Each has the parts below |
+
+| Part of a function | Bytes |
+|---|---|
+| `inputs` | `u8` |
+| `lent` | A list of `u8`, one for each input: 1 when it may be lent, or else 0 |
+| `results` | A list of `u16`, at most 8 |
+| `regs` | A list of `u16` |
+| `code` | A list of 8 bytes each: the number of `op`, then `a` `b` `c`, and `k` as `i32` |
 
 Nothing may follow. Bytes that break a rule are refused, never a crash.
+
+## Numbers of the instructions
+
+| Group | Numbers |
+|---|---|
+| Constants | `Int` 0, `IntK` 1, `Num` 2, `Bool` 3, `Text` 4, |
+| Registers | `Move` 5, `Take` 6, `Lend` 7, |
+| Whole numbers | `AddI` 8, `SubI` 9, `MulI` 10, `DivI` 11, `RemI` 12, `AddIK` 13, `MulIK` 14, `RemIK` 15, |
+| Decimals | `AddN` 16, `SubN` 17, `MulN` 18, `DivN` 19, `RemN` 20, `ToNum` 21, `Floor` 22, `ScaleN` 23, `MulAddN` 24, |
+| Comparing | `EqI` 25, `LtI` 26, `LeI` 27, `EqN` 28, `LtN` 29, `LeN` 30, `EqT` 31, `LtT` 32, `EqR` 33, `Not` 34, |
+| Going on elsewhere | `Jump` 35, `Back` 36, `JumpIf` 37, `JumpNot` 38, `JumpLtI` 39, `JumpLeI` 40, `JumpLtIK` 41, `Loop` 42, |
+| nil | `Some` 43, `Nil` 44, `JumpNil` 45, |
+| Functions | `Call` 46, `Ret` 47, `Stop` 48, |
+| Records | `New` 49, `NoRow` 50, `GetF` 51, `SetF` 52, |
+| Lists | `NewL` 53, `LenL` 54, `GetL` 55, `TryL` 56, `GetLF` 57, `Each` 58, `SumF` 59, `SetL` 60, `Push` 61, `Insert` 62, `Append` 63, `RemoveL` 64, |
+| Maps | `NewM` 65, `LenM` 66, `TryM` 67, `SetM` 68, `RemoveM` 69, `KeyM` 70, |
+| Text | `Join` 71, `JoinL` 72, `LenT` 73, `IntT` 74, `NumT` 75, `FindT` 76, `CutT` 77, `SplitT` 78, |
+
+## Rules of the check
+
+[drip-code](../crates/drip-code/src/lib.rs) has them all: the types, the states of registers, and what a call does to them.
+A module is refused when one is broken, also in a function that nobody calls. States follow all ways through a function until
+nothing changes. The order in which that happens doesn't matter: each register at each place either keeps one state or
+becomes `Unset`, and then stays so.
 
 ## Comparing
 
 A stream holds any number of modules, each with its length in bytes before it as `u32`. For each, function 0 runs without
 inputs, with 10,000 steps and at most 200 calls inside each other. Function 0 is the first of the 200. A call uses its
-step before it looks at the depth. A module without functions, or
+step before it looks at the depth. There is no limit on copied items here. A module without functions, or
 whose function 0 has inputs, counts as `refused`. Each module gives one line:
 
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
-| `none` | It ended without a result |
-| A value | It ended with one |
+| `none` | It ended without results |
+| `12 true` | The results, with a space between them |
 
 | Value | Written as |
 |---|---|
