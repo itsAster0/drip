@@ -180,6 +180,7 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
   Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
 ```
 
+  - A `saved source` can go or change, because it's fetched again.
   - A `saved` that is still in the source, but isn't used by this release or this build, isn't gone.
   - One in a scope has the scopes and the types of their keys in its name: `app.pins in app.Account(text)`. So moving it to another
     scope, or giving that another key, counts as well.

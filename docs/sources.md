@@ -68,6 +68,15 @@ it. It learns from `look` whether a screen shows a source, and from `online` tha
 A late answer can't replace a newer one. `search("app")` and `search("apple")` have places of their own, and one place has one fetch at
 a time.
 
+## On the phone
+
+`value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. After a restart the value is there before
+the first screen, isn't loading, and is as old as it is. [kept.rs](../crates/drip-compiler/tests/kept.rs) tests it.
+
+- **When the type changed** so that the value doesn't fit, it counts as never fetched, whatever its time says.
+- **`drip release` doesn't compare its type or its name** with older releases, because it can be fetched again. What the app itself set
+  in a field is lost then.
+
 ## Merging
 
 `fetch` ends with these steps, in one run, so that nobody sees half of an answer:
@@ -118,8 +127,6 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 ## Left out for now
 
-- **A `saved source` isn't on the phone yet.** The compiler writes no shapes, as for [any `saved`](events.md#who-builds-what). The engine
-  keeps and removes it, tested with handmade shapes.
 - **Removing answers when the phone needs the space**, those not used for longest first. Now an event that goes over the
   [limit](saved.md#limits) is refused.
 - `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
