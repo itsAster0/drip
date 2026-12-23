@@ -2,7 +2,7 @@
 //! them damaged. `compare run <bytes of an event> [work]` reads such a stream and writes a line for each. With `work` it
 //! cleans up all the time, in pieces of this much. `model/compare` runs both sides.
 
-use drip_code::{check, decode, encode};
+use drip_code::{Bug, check, decode, encode};
 use drip_vm::{Limits, Vm};
 use std::io::{self, BufWriter, Read, Write};
 
@@ -10,28 +10,33 @@ fn line(bytes: &[u8], event: usize, work: Option<usize>) -> String {
     let Some(module) = decode(bytes).and_then(check).ok() else {
         return "refused".into();
     };
-    let Some(result) = module
-        .funcs
-        .first()
-        .filter(|f| f.inputs == 0)
-        .map(|f| f.result)
-    else {
+    let Some(func) = module.funcs.first().filter(|f| f.inputs == 0) else {
         return "refused".into();
     };
+    let types = func.results.clone();
     let limits = Limits {
         steps: 10_000,
         depth: 200,
+        // The model doesn't know about copies.
+        copies: u64::MAX,
         bytes: 256 << 20,
         event,
     };
     let mut vm = Vm::new(module, limits);
     vm.always_clean(work);
-    match (vm.run(0, &[]), result) {
-        (Err(drip_code::Bug::Stop(k)), _) => format!("bug Stop {k}"),
-        (Err(bug), _) => format!("bug {bug:?}"),
-        (Ok(Some(value)), Some(ty)) => vm.show(value, ty),
-        (Ok(_), _) => "none".into(),
+    let results = match vm.run(0, &[]).map_err(|failure| failure.bug) {
+        Err(Bug::Stop(k)) => return format!("bug Stop {k}"),
+        Err(bug) => return format!("bug {bug:?}"),
+        Ok(results) => results,
+    };
+    if results.is_empty() {
+        return "none".into();
     }
+    let shown = results
+        .iter()
+        .zip(&types)
+        .map(|(&value, &ty)| vm.show(value, ty));
+    shown.collect::<Vec<_>>().join(" ")
 }
 
 fn main() -> io::Result<()> {
