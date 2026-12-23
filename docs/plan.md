@@ -94,11 +94,12 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 - [ ] `state` and `on`
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
-- [ ] `source` with merging and `fresh`
+- [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
 - [ ] `saved`, written once for each event
 
-**Done when** the test in [signin.drip](examples/signin.drip) passes, and stopping the program at any point while
+**Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
+[Getting old](spec.md#getting-old) has a test that moves the clock, and stopping the program at any point while
 saving leaves either all of an event's changes or none.
 
 ## 7. Screens, without a phone

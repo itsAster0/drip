@@ -307,12 +307,12 @@ ends the event. It only works where an effect can fail.
 
 ## Sources
 
-A `source` is state that is fetched and knows how that went.
+A `source` is state that is fetched, kept and fetched again when it gets old. It's how anything is cached.
 
 ```
 source courses: [Course] = vtop.fetch_courses()
 source marks(course: CourseId): [Mark] = vtop.fetch_marks(course)
-saved source profile: Profile = vtop.fetch_profile()
+saved source profile: Profile = vtop.fetch_profile() fresh for 6h
 ```
 
 | Part | Meaning |
@@ -320,7 +320,11 @@ saved source profile: Profile = vtop.fetch_profile()
 | `courses.value` | The last good answer. An empty list or map at first, and `nil` for any other type |
 | `courses.loading` | A fetch is running |
 | `courses.error` | Why the last fetch failed, or `nil` |
-| `courses.refresh()` | Fetch again. While one is running, this joins it |
+| `courses.updated` | When the last good answer came, or `nil` |
+| `courses.is_old` | It is past its `fresh for` |
+| `courses.refresh()` | Fetch again now. While one is running, this joins it |
+| `courses.expire()` | Count it as old from now on |
+| `courses.get()` | For code without a screen, such as a job: the value if it's fresh, or else a new one. Gives a `T!` |
 
 - The right side gives a `T!`. It runs when a screen first shows the source, not before.
 - A failure keeps the old value. `saved` also keeps it after the app closes.
@@ -329,12 +333,39 @@ saved source profile: Profile = vtop.fetch_profile()
 - **With a `key`, a new answer is merged.** A record with the same key keeps its place in memory and gets
   the new fields, so views keep their state and only changed rows are drawn. Records that are gone leave
   the list. The same key twice in one answer is an error.
-- `fresh 6h` after the fetch says how long an answer is good. When it's older, it is fetched again as soon as
-  it's shown, the app comes back or the network does. Without it, that happens once each time the app opens.
 - What the user asked for is fetched first, then what is on the screen, then the rest.
 - `on courses.changed { changes => }` runs after a new answer differs from the last. Each change is
   `.Added(new)`, `.Removed(old)` or `.Changed(old, new)`, matched by `key`. The first answer isn't a change.
 - A field that the answer leaves out keeps its value. That is how `pinned` can belong to the app alone.
+
+### Getting old
+
+```
+saved source courses: [Course] = vtop.fetch_courses() fresh for 6h
+saved source rates: [Rate] = bank.fetch_rates() fresh for 5m keep for 1d
+source seats(bus: BusId): int = buses.fetch_seats(bus) fresh for if boarding { 10s } else { 5m }
+
+fn register(course: Course) -> nil! {
+  vtop.register(course.id) else fail
+  courses.expire()                        // the list has changed on the server
+}
+
+page(courses) { items => list(items) { c => CourseRow(c) } }
+if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
+```
+
+- **`fresh for 6h`: older than that, and it's fetched again by itself.** The old value stays on the screen until the new one
+  is there, so nobody looks at an empty page.
+- That happens when it's shown, while it's on the screen, when the app comes back and when the network does. What no
+  screen shows isn't fetched.
+- Without `fresh for`, it's fetched once each time the app opens.
+- **`keep for 1d`: older than that, and it isn't shown at all.** It's removed from the phone too. Use it when an old answer
+  is worse than none. Without it, the answer stays until the phone needs the space, and the ones not used for longest go
+  first.
+- Both take any `duration`, also one that is worked out from state. It can't pause.
+- After a failure it tries again when the network is back, and otherwise waits longer each time. `refresh()` never waits.
+- Each set of inputs has its own age: `seats(a)` can be old while `seats(b)` is fresh.
+- When the phone's clock was set back, an answer from the future counts as old.
 
 ## Scopes
 
@@ -346,7 +377,7 @@ scope Account(key number: text) {
 }
 
 scope Semester(key term: TermId) in Account {
-  saved source courses: [Course] = vtop.fetch_courses(term) fresh 6h
+  saved source courses: [Course] = vtop.fetch_courses(term) fresh for 6h
 }
 
 screen Attendance() in Semester { list(courses.value) { c => CourseRow(c) } }
@@ -369,7 +400,7 @@ screen Attendance() in Semester { list(courses.value) { c => CourseRow(c) } }
 A tap is an event, and so is everything that happens outside the screen. `on` handles those:
 
 ```
-on App.active { courses.refresh() }
+on App.active { visits += 1 }
 on App.background { log.flush() }
 on Push.opened { note => go(page_of(note)) }
 on every(1s) { now = Clock.now() }
@@ -586,7 +617,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature.
-- The language has no effects of its own. `Http`, `Camera` and the rest come from [plugins](#plugins).
+- The language brings only `App`, `Clock` and `Random`. `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
 
@@ -696,7 +727,16 @@ test "shows an error without network" {
 span "read page" { parse(page) }
 ```
 
-Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
+```
+test "old courses are fetched again" {
+  answer(vtop.fetch_courses, sample)
+  open(Attendance())
+  Clock.move(7h)
+  check(calls(vtop.fetch_courses) == 2)
+}
+```
+
+`answer` works for effects, and for any function that may pause. Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
 the same result.
 
 ## How it runs
@@ -777,14 +817,14 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-25 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+26 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
-| State and events | `state` `saved` `source` `fresh` `scope` `on` `undo` |
+| State and events | `state` `saved` `source` `fresh` `keep` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `behavior` |
 | The phone | `effect` `needs` `has` |
 | Plugins | `word` |
@@ -792,7 +832,7 @@ they are ordinary names, so `let key = 1` is fine:
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `span`.
+`together` `ask` `page` `check` `span` `ago`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
