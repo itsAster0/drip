@@ -47,7 +47,8 @@ anything else.
 ## What the engine does
 
 It learns the time from `tick`, which the app calls before everything else that comes from outside, and when `next_tick` asks for
-it. It learns from [what the views read](views.md#which-sources-a-screen-shows) whether a screen shows a source, and from `online` that the network is back.
+it. It learns from [what the views read](views.md#which-sources-a-screen-shows) whether a screen shows a source, and from `online`
+that the network is back.
 
 - **`loading` is always the truth.** After each event it's true exactly when a fetch runs, also after a bug, a cancel or
   a new version.
