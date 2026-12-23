@@ -33,6 +33,9 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] Memory that lasts: tables, the shared mark on lists, cleanup
 - [x] The trials from [trials](../trials), run against Luau on the same machine
 - [ ] The arena in the interpreter, and values that stay between runs
+- [ ] How long a whole cleanup stops the script, with 1,000 to 100,000 records
+- [ ] Cleanup that marks one table at a time, and works in small pieces between events. No stop longer than 1 ms with 100,000
+      records in use
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
@@ -56,13 +59,16 @@ The programs with the same answer in Rust and in the model are 2,000,000 by now,
 
 ## 2. Live swap
 
-Two versions of one module, written by hand, and a pretend network.
+Two versions of one module, written by hand, and a pretend network. The rules are in [live.md](live.md), where a proof corrected
+seven of the first ones.
 
 - [ ] Tasks that pause and go on
-- [ ] Scope and run numbers on every call
+- [ ] A number for every call, and scopes
 - [ ] The notes that `undo` and bugs use
 - [ ] Swapping between events
-- [ ] The proof starts, with numbers, jumps and calls: what passes the check can't go wrong in the model
+- [x] The rules proved in the model, for every order of steps
+- [x] The proof for all instructions, without memory cleanup: what passes the check can't go wrong in the model
+- [ ] The engine gives the same trace as the model for all 2,160 orders
 
 **Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
 accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account
@@ -116,8 +122,6 @@ come first.
 - [ ] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
-- [ ] The proof for the rest of the instructions, without memory cleanup
-
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
 in less than 100 ms after a change, and the proof has no gaps left open.
 
@@ -128,6 +132,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
+- [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
+      kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [ ] `saved` itself, and which fetched answers go first when the limit is near
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
@@ -225,6 +231,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Whether another file can make a record of a type | 4 | Yes, but only its own file can change one |
 | Whether what a source fetches with may change state | 6 | Yes, because signing in again does. It counts as an event of its own |
 | Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
+| The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |

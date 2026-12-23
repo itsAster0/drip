@@ -17,8 +17,12 @@ diff $out/rust $out/lean
 .lake/build/bin/drip-tests lines > $out/lines
 .lake/build/bin/drip-model < $out/bytes | diff $out/lines -
 
+# Every order of an update, a refresh, cleanup and another account, and the rules for undo that don't work
+.lake/build/bin/drip-live orders > $out/orders
+.lake/build/bin/drip-live rules > $out/rules
+
 # Nothing assumed. `Axioms.lean` prints what the theorems rest on: only the three that Lean itself brings are allowed.
-if grep -nwE 'sorry|admit|axiom|native_decide|unsafe|implemented_by|extern' Drip.lean Drip/*.lean; then
+if grep -nwE 'sorry|admit|axiom|native_decide|unsafe|implemented_by|extern' Drip.lean Drip/*.lean Drip/Live/*.lean; then
   echo "A proof has a gap"; exit 1
 fi
 lake env lean Axioms.lean > $out/axioms
@@ -26,4 +30,4 @@ grep -q 'depends on axioms' $out/axioms
 if tr -d ',[]' < $out/axioms | sed 's/.*depends on axioms: //' | tr ' ' '\n' | grep -vxE 'propext|Classical.choice|Quot.sound|'; then
   echo "A proof rests on something else"; exit 1
 fi
-echo "The model is good: $(wc -l < $out/lines | tr -d ' ') modules by hand"
+echo "The model is good: $(wc -l < $out/lines | tr -d ' ') modules by hand, $(grep -c '^rest:' $out/orders) orders"

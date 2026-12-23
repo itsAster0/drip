@@ -54,7 +54,7 @@ These are the only borders. Each side can be replaced alone.
 
 - Everything in `present` is one block of bytes for each change of the screen, as [screen.md](screen.md) says. No addresses or
   script values cross.
-- Every call and answer carries the number of its scope and of its run. An answer with an old number is dropped.
+- Every call has a number of its own, which is never used again. An answer that no task waits for is dropped.
 - For tests there is a second one of each: a renderer that keeps the changes in a list, and a phone that gives the
   answers a test wrote.
 
@@ -137,14 +137,15 @@ The speed trials had no cleanup at all. This is why step 1 of the plan measures 
 ## Pausing and swapping
 
 - An event is a task with a small stack of its own. Pausing keeps the stack and costs no thread.
-- Before an event first changes a value, the old one is noted. A bug and `else undo` use those notes.
+- Before an event changes a value for the first time since its last pause, the old one is noted. A bug and `else undo` use those
+  notes.
 - **A new version is swapped in between events.** Paused tasks finish on the old code, which is dropped after the last
-  one. Everything new uses the new code.
-- **State is kept only when its type has the same shape.** While developing, state of another shape starts again and the
-  tool says so. In a released app, such an update waits for the next start.
+  one. Everything new uses the new code. At most two versions are loaded.
+- **State is kept only when its type is the same in both versions.** While developing, other state starts again, waiting tasks are
+  stopped and the tool says so. In a released app, such an update waits for the next start.
 
-Old and new code using the same state while requests are running is the riskiest idea here. Step 2 tries it before the
-language exists.
+Old and new code using the same state while requests are running is the riskiest idea here. The exact rules, and the proof that
+they hold in every order of steps, are in [live.md](live.md). Step 2 builds them before the language exists.
 
 ## From source to instructions
 
