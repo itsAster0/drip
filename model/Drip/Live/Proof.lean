@@ -176,13 +176,6 @@ theorem one_run (h : Reached e) (ha : a ∈ e.control.all) (hb : b ∈ e.control
 
 /-! ## State of other scopes -/
 
-/-- The task that goes on in a step -/
-def Control.acts (k : Control) : Step → Option Task
-  | .go => k.running
-  | .wake id => k.tasks.find? (·.id = id)
-  | .answer call _ => k.tasks.find? (·.wait = .call call)
-  | _ => none
-
 /-- An operation of this task: it changes only what the task may change. -/
 def Op.isOf (t : Task) : Op → Prop
   | .write task _ c _ => task = t.id ∧ ∀ scope name, c = .slot scope name → scope ∈ t.scopes

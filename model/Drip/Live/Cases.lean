@@ -84,6 +84,12 @@ theorem notes_are_roots :
     let m := ((({ rows := 1 } : Mem).act (.write 1 0 x (.row 0))).act (.settle 1)).act (.write 2 0 x (.num 0))
     m.canCut 0 = false ∧ (m.act (.settle 2)).canCut 0 = true := by decide
 
+/-- What a part changed isn't final when the part ends. Task 1 sets 1, and its part 2 sets 2 and ends. If the notes of 2 went
+with it, `else undo` of 1 would leave the 2 for good. -/
+theorem part_settles : let m := (({} : Mem).act (.write 1 0 x (.num 1))).act (.write 2 0 x (.num 2))
+    look x ((m.act (.settle 2)).act (.back 1 0)).cells = .num 2 ∧ look x ((m.act (.give 2 1 0)).act (.back 1 0)).cells = .num 0
+    := by decide
+
 /-! ## The engine -/
 
 /-- All of a task's steps, and those of the tasks that can go on after it -/
@@ -173,6 +179,90 @@ theorem single_joins : seen shares [.event 1 1 0, .event 1 1 0, .answer 4 (some 
 theorem single_waits : seen shares [.event 1 1 0, .load shares false, .event 1 1 0, .answer 4 (some 7), .answer 8 (some 9)]
     = [.began 2 0, .began 3 0, .start 4 0 (some 0), .loaded 5, .began 6 5, .ended 3 .done (some 7), .ended 2 .done (some 7),
       .began 7 5, .start 8 0 (some 0), .ended 7 .done (some 9), .ended 6 .done (some 9)] := by decide
+
+/-! ### Several things at once
+
+State 5 is changed around the parts, and 6 and 7 in them. Function 1 has parts 2 and 3, and each asks for something. -/
+
+def splits (undo : Bool) (two three : List Ins) : Module := ⟨[⟨0, 5, 0⟩, ⟨0, 6, 0⟩, ⟨0, 7, 0⟩],
+  [(1, [.num 1 1, .write 0 5 1, .together 2 [(2, 0), (3, 0)] undo, .write 0 5 2, .done 3]), (2, two), (3, three), (4, single)]⟩
+where single : List Ins := [.call 1 4 0 false, .done 1]
+
+/-- It sets its state to 1, asks, sets it to the answer, and ends. -/
+def part (name : Nat) (undo : Bool) : List Ins :=
+  [.num 1 1, .write 0 name 1, .call 1 name 0 undo, .write 0 name 1, .done 1]
+/-- A part whose function fails with its call -/
+def fails (name : Nat) : List Ins := [.num 1 1, .write 0 name 1, .call 1 name 0 false, .fail]
+def three (e : Engine) : Val × Val × Val := (state e 1 5, state e 1 6, state e 1 7)
+
+/-- All start at once. The one around them goes on when the last one is over. -/
+theorem parts_all : seen (splits false (part 6 false) (part 7 false)) [.event 1 1 0, .answer 6 (some 9), .answer 5 (some 8)]
+    = [.began 2 0, .began 3 0, .began 4 0, .start 5 6 (some 0), .start 6 7 (some 0), .ended 4 .done (some 9),
+      .ended 3 .done (some 8), .ended 2 .done (some 8)] := by decide
+
+/-- The first one fails. The other is cancelled before the one around them goes on, so it can't change anything later. -/
+theorem parts_fail : seen (splits false (part 6 false) (fails 7)) [.event 1 1 0, .answer 6 none, .answer 5 (some 8)]
+    = [.began 2 0, .began 3 0, .began 4 0, .start 5 6 (some 0), .start 6 7 (some 0), .ended 4 .failed none, .cancel 5,
+      .ended 3 .stopped none, .ended 2 .done (some 0), .dropped 5] := by decide
+
+/-- What the parts changed stays when one fails and the event goes on, as after a function that fails. With `else undo` all
+of it goes back, also from the part that was over and from the one that was cancelled. -/
+theorem parts_undo : let steps := [.event 1 1 0, .answer 6 none]
+    three (after (splits false (part 6 false) (fails 7)) steps) = (.num 0, .num 1, .num 1) ∧
+    three (after (splits true (part 6 false) (fails 7)) steps) = (.num 0, .num 0, .num 0) ∧
+    three (after (splits true (fails 6) (part 7 false)) [.event 1 1 0, .answer 6 (some 9), .answer 5 none])
+      = (.num 0, .num 0, .num 0) := by decide
+
+/-- `else undo` in a part. If only that part went back and the others heard of a failure, the 1 in state 5 would stay, or
+whatever stands after `else` would go on. The event is one: all of it goes back, and it's over. -/
+theorem undo_in_part : let steps := [.event 1 1 0, .answer 6 none]
+    three (after (splits false (part 6 false) (part 7 true)) steps) = (.num 0, .num 0, .num 0) ∧
+    seen (splits false (part 6 false) (part 7 true)) steps = [.began 2 0, .began 3 0, .began 4 0, .start 5 6 (some 0),
+      .start 6 7 (some 0), .ended 4 .undone none, .cancel 5, .ended 3 .stopped none, .ended 2 .undone none] := by decide
+
+/-- A bug in a part ends the event. Only what this part changed since it waited goes back. -/
+theorem bug_in_part : let bug := [.num 1 1, .write 0 7 1, .call 1 7 0 false, .write 0 7 1, .bug]
+    let e := after (splits true (part 6 false) bug) [.event 1 1 0, .answer 6 (some 9)]
+    three e = (.num 1, .num 1, .num 1) ∧ e.control.tasks = [] := by decide
+
+/-- Part 2 calls `single fn` 4, and another event joins that run. Part 3 fails, but the run isn't a part: it goes on, and the
+other event gets its answer. If the run were the part itself, it would be cancelled. -/
+theorem part_shares : seen { splits false [.single 1 4 0 0 false, .done 1] (fails 7) with
+      funs := (splits false [.single 1 4 0 0 false, .done 1] (fails 7)).funs ++ [(8, [.single 1 4 0 0 false, .done 1])] }
+      [.event 1 1 0, .event 1 8 0, .answer 6 none, .answer 7 (some 9)]
+    = [.began 2 0, .began 3 0, .began 4 0, .began 5 0, .start 6 7 (some 0), .start 7 4 (some 0), .began 8 0, .joined 5,
+      .ended 4 .failed none, .ended 3 .stopped none, .ended 2 .done (some 0), .ended 5 .done (some 9),
+      .ended 8 .done (some 9)] := by decide
+
+/-- Both parts call the same `single fn`, so one run answers both. -/
+theorem parts_join : let call := [.single 1 4 0 0 false, .done 1]
+    seen (splits false call call) [.event 1 1 0, .answer 6 (some 9)]
+    = [.began 2 0, .began 3 0, .began 4 0, .began 5 0, .joined 5, .start 6 4 (some 0), .ended 5 .done (some 9),
+      .ended 3 .done (some 9), .ended 4 .done (some 9), .ended 2 .done (some 9)] := by decide
+
+/-- Parts inside a part: function 1 has parts 2 and 3, and 2 has 4 and 5. When 5 fails, only 4 is cancelled. The answer of 2
+says so, and 3 goes on. -/
+def nests : Module := ⟨[], [(1, [.together 2 [(2, 0), (3, 0)] false, .done 3]), (2, [.together 2 [(4, 0), (5, 0)] false, .done 2]),
+  (3, [.call 1 3 0 false, .done 1]), (4, [.call 1 4 0 false, .done 1]), (5, [.call 1 5 0 false, .fail])]⟩
+theorem parts_inside : seen nests [.event 1 1 0, .answer 9 none, .answer 7 (some 7)]
+    = [.began 2 0, .began 3 0, .began 4 0, .began 5 0, .began 6 0, .start 7 3 (some 0), .start 8 4 (some 0),
+      .start 9 5 (some 0), .ended 6 .failed none, .cancel 8, .ended 5 .stopped none, .ended 3 .done (some 0),
+      .ended 4 .done (some 7), .ended 2 .done (some 0)] := by decide
+
+/-- Function 1 closes an account in the middle. All parts there stop with the event, and what they asked for is cancelled. -/
+def splitsIn : Module := ⟨[⟨0, 5, 0⟩, ⟨1, 6, 0⟩], [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]),
+  (3, [.together 2 [(4, 0), (5, 0)] true, .done 3]), (4, [.num 1 1, .write 1 5 1, .call 1 4 0 true]), (5, [.call 1 5 0 false])]⟩
+theorem parts_close : let steps := [.event 1 1 0, .event 3 3 0, .event 1 2 0, .answer 7 none]
+    seen splitsIn steps = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .began 5 0, .began 6 0,
+      .start 7 4 (some 0), .start 8 5 (some 0), .began 9 0, .ended 4 .stopped none, .cancel 7, .ended 5 .stopped none,
+      .cancel 8, .ended 6 .stopped none, .closed 3, .ended 9 .done (some 0), .dropped 7] ∧ state (after splitsIn steps) 1 5 = .num 1 := by decide
+
+/-- After an update the parts, and then the one around them, go on in the old code. It goes with the last of them. -/
+theorem parts_load : let old := splits false (part 6 false) (part 7 false)
+    let steps := [.event 1 1 0, .load old false, .answer 6 (some 9), .answer 5 (some 8)]
+    seen old steps = [.began 2 0, .began 3 0, .began 4 0, .start 5 6 (some 0), .start 6 7 (some 0), .loaded 7,
+      .ended 4 .done (some 9), .ended 3 .done (some 8), .ended 2 .done (some 8)] ∧
+      (after old steps).control.code.map (·.1) = [7] := by decide
 
 /-- A `single fn` that calls itself waits for itself. Nothing but closing its scope ends that. -/
 def itself : Module := ⟨[], [(2, [.single 1 2 0 0 false, .done 1]), (1, [.single 1 2 0 0 false, .done 1])]⟩

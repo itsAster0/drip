@@ -265,6 +265,7 @@ def readIns : Read Ins := do
   | 10 => return .exit (← nat) (← nat)
   | 11 => return .done (← nat)
   | 12 => return .fail
+  | 14 => return .together (← nat) (← many (return (← nat, ← nat))) (← yes)
   | _ => return .bug
 
 def readModule : Read Module :=

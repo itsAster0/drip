@@ -23,6 +23,9 @@ inductive Ins where
   | call (r effect a : Nat) (undo : Bool)
   /-- Calls the `single fn` of this name in that scope, and waits -/
   | single (r name up a : Nat) (undo : Bool)
+  /-- Starts a function for each part, with the input in that register, and waits for all of them. Then r is 1 and the
+  answers are in the registers after it. When one fails, r is 0. -/
+  | together (r : Nat) (parts : List (Nat × Nat)) (undo : Bool)
   /-- Opens a scope inside that one, and closes the one of its kind that was open there -/
   | enter (up kind key : Nat)
   | exit (up kind : Nat)
@@ -55,6 +58,8 @@ def Module.fits (old new : Module) : Bool :=
 inductive Answer where
   | ok (v : Val)
   | failed
+  /-- `else undo` in a part. The whole event goes back, whatever stands after `else` around it. -/
+  | undone
   | bug
   deriving DecidableEq, Repr
 
@@ -66,12 +71,16 @@ inductive Wait where
   | run (task : Nat)
   /-- Until that task is over. Then it asks again -/
   | turn (task : Nat)
+  /-- For all of its parts -/
+  | parts
   deriving DecidableEq, Repr
 
 inductive Job where
   | event
   | source (name : Nat)
   | single (name : Nat) (input : Val)
+  /-- One of those that a `together` started, and which one -/
+  | part (place : Nat)
   deriving DecidableEq, Repr
 
 structure Task where
@@ -90,6 +99,8 @@ structure Task where
   /-- Where the answer goes, and what a failure does -/
   into : Nat := 0
   undo : Bool := false
+  /-- For a part: the task that waits for it, then those around that one -/
+  outers : List Nat := []
   deriving DecidableEq, Repr
 
 structure Scope where
@@ -186,46 +197,96 @@ def Task.free (over : List Nat) (a : Answer) (t : Task) : Task :=
   | .turn n => if n ∈ over then { t with wait := .got (.ok (.num 0)) } else t
   | _ => t
 
+/-- The task that began it all. All tasks with the same one are one event. -/
+def Task.root (t : Task) : Nat := t.outers.getLast?.getD t.id
+
+/-- A part of that task, or a part of a part -/
+def Task.isIn (o : Nat) (t : Task) : Bool := t.outers.contains o
+
 def Task.stopped (t : Task) : List Out :=
   match t.wait with
   | .call n => [.cancel n, .ended t.id .stopped none]
   | _ => [.ended t.id .stopped none]
 
-/-- Stops waiting tasks. What they changed before they paused stays. -/
+/-- Some task of its event is picked. -/
+def Control.whole (k : Control) (which : Task → Bool) (t : Task) : Bool := k.tasks.any fun x => which x && x.root = t.root
+
+/-- Stops waiting tasks, always all of an event. What they changed before they paused stays. -/
 def Control.stop (k : Control) (which : Task → Bool) : Plan :=
-  let gone := k.tasks.filter which
-  { control := { k with tasks := (k.tasks.filter (!which ·)).map (Task.free (gone.map (·.id)) .bug) }
+  let gone := k.tasks.filter (k.whole which)
+  { control := { k with tasks := (k.tasks.filter (!k.whole which ·)).map (Task.free (gone.map (·.id)) .bug) }
     ops := gone.map (.settle ·.id)
     outs := gone.flatMap Task.stopped }
 
-/-- The running task is over. -/
-def Control.over (k : Control) (t : Task) (a : Answer) : Control :=
-  { k with running := none, tasks := k.tasks.map (Task.free [t.id] a) }
+def Answer.good : Answer → Bool
+  | .ok _ => true
+  | _ => false
+
+/-- What other events hear of it -/
+def Answer.outside : Answer → Answer
+  | .undone => .failed
+  | a => a
+
+def Job.place : Job → Nat
+  | .part place => place
+  | _ => 0
+
+/-- Task `o` hears from a part. It can go on when none is left, or when this one failed. -/
+def Task.hears (o place : Nat) (left : Bool) (a : Answer) (t : Task) : Task :=
+  if t.id = o then match a with
+    | .ok v => { t with regs := t.regs.set (t.into + 1 + place) v, wait := if left then t.wait else .got (.ok (.num 1)) }
+    | _ => { t with wait := .got a }
+  else t
+
+/-- The task that waits for this part, if it's still there -/
+def Control.outer (k : Control) (t : Task) : Option Task := t.outers.head?.bind fun o => k.tasks.find? (·.id = o)
+
+/-- The running task is over, after `ops`. **What a part changed belongs to the task around it from now on**, to the time
+before that one goes on. When a part fails, the others are cancelled first, and what they changed goes the same way. -/
+def Control.over (k : Control) (t : Task) (a : Answer) (ops : List Op) (out : Out) : Plan :=
+  match k.outer t with
+  | some o =>
+    let gone := k.tasks.filter fun x => !a.good && x.isIn o.id
+    { control := { k with
+        running := none
+        tasks := (k.tasks.filter fun x => a.good || !x.isIn o.id).map
+          (Task.hears o.id t.job.place (k.tasks.any (·.isIn o.id)) a) }
+      ops := ops ++ (t :: gone).map (.give ·.id o.id (o.part - 1))
+      outs := out :: gone.flatMap Task.stopped }
+  | none =>
+    { control := { k with running := none, tasks := k.tasks.map (Task.free [t.id] a.outside) }
+      ops := ops ++ [.settle t.id]
+      outs := [out] }
 
 def endDone (k : Control) (t : Task) (v : Val) : Plan :=
-  { control := k.over t (.ok v)
-    ops := (match t.job, t.scopes with
-      | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
-      | _, _ => []) ++ [.settle t.id]
-    outs := [.ended t.id .done v.shown] }
+  k.over t (.ok v) (match t.job, t.scopes with
+    | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
+    | _, _ => []) (.ended t.id .done v.shown)
 
-def endFailed (k : Control) (t : Task) : Plan :=
-  { control := k.over t .failed, ops := [.settle t.id], outs := [.ended t.id .failed none] }
+def endFailed (k : Control) (t : Task) : Plan := k.over t .failed [] (.ended t.id .failed none)
 
 /-- `else undo`: everything since the start goes back. -/
-def endUndone (k : Control) (t : Task) : Plan :=
-  { control := k.over t .failed, ops := [.back t.id 0, .settle t.id], outs := [.ended t.id .undone none] }
+def endUndone (k : Control) (t : Task) : Plan := k.over t .undone [.back t.id 0] (.ended t.id .undone none)
 
 /-- Only what it changed since its last pause goes back. Those that wait for it have the bug too. -/
-def endBug (k : Control) (t : Task) : Plan :=
-  { control := k.over t .bug, ops := [.back t.id t.part, .settle t.id], outs := [.ended t.id .bug none] }
+def endBug (k : Control) (t : Task) : Plan := k.over t .bug [.back t.id t.part] (.ended t.id .bug none)
+
+/-- Its scopes are open, and nobody stopped the event that it's a part of. -/
+def Control.canWait (k : Control) (t : Task) : Bool :=
+  t.scopes.all k.isLive && t.outers.all fun o => k.tasks.any (·.id = o)
+
+/-- The running task can't wait, so it's stopped with the rest of its event. -/
+def endStopped (k : Control) (t : Task) : Plan :=
+  let p := ({ k with running := none } : Control).stop (·.root = t.root)
+  { control := { p.control with tasks := p.control.tasks.map (Task.free [t.id] .bug) }
+    ops := .settle t.id :: p.ops
+    outs := .ended t.id .stopped none :: p.outs }
 
 /-- The running task waits. In a scope that is closed, it is stopped instead. -/
 def pause (k : Control) (t : Task) (outs : List Out) : Plan :=
-  if t.scopes.all k.isLive then
+  if k.canWait t then
     { control := { k with running := none, tasks := k.tasks ++ [{ t with part := t.part + 1 }] }, outs }
-  else
-    { control := k.over t .bug, ops := [.settle t.id], outs := [.ended t.id .stopped none] }
+  else endStopped k t
 
 /-- Goes on with an answer. -/
 def resume (k : Control) (t : Task) : Answer → Plan
@@ -233,6 +294,7 @@ def resume (k : Control) (t : Task) : Answer → Plan
   | .failed =>
     if t.undo then endUndone k t
     else { control := { k with running := some { t with regs := t.regs.set t.into (.num 0) } } }
+  | .undone => endUndone k t
   | .bug => endBug k t
 
 def newRegs (input : Val) : List Val := input :: List.replicate 7 (.num 0)
@@ -271,6 +333,13 @@ def Task.runs (name : Nat) (home : List Nat) (t : Task) : Bool :=
   match t.job with
   | .single x _ => x = name && t.scopes = home
   | _ => false
+
+/-- A task for each function and its input. The first one gets the number `id`. -/
+def Task.split (t : Task) (id place : Nat) : List (Nat × Val) → List Task
+  | [] => []
+  | (fn, input) :: rest =>
+    { id, job := .part place, scopes := t.scopes, ver := t.ver, fn, regs := newRegs input, wait := .got (.ok input)
+      outers := t.id :: t.outers } :: t.split (id + 1) (place + 1) rest
 
 /-- One step of the running task. `k` is the control without it running. -/
 def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
@@ -315,6 +384,13 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
             regs := newRegs (reg a), wait := .got (.ok (reg a)) }
         pause { k with next := k.next + 1, tasks := k.tasks ++ [new] } { next with wait := .run k.next, into := r, undo }
           [.began k.next t.ver]
+  | .together r parts undo =>
+    if parts.isEmpty || !(k.code.any fun c => c.1 = t.ver && parts.all fun x => c.2.funs.any (·.1 = x.1)) then endBug k t
+    else if !k.canWait t then endStopped k t
+    else
+      let new := t.split k.next 0 (parts.map fun x => (x.1, reg x.2))
+      pause { k with next := k.next + parts.length, tasks := k.tasks ++ new } { next with wait := .parts, into := r, undo }
+        (new.map fun x => .began x.id t.ver)
   | .enter up kind key =>
     let p := k.openScope (t.scopes.drop up) kind key
     { p with control := { p.control with running := some next } }
@@ -423,6 +499,7 @@ def plan (k : Control) (m : Mem) (s : Step) : Plan :=
 def Answer.move (p : Nat → Nat) : Answer → Answer
   | .ok v => .ok (v.move p)
   | .failed => .failed
+  | .undone => .undone
   | .bug => .bug
 
 def Wait.move (p : Nat → Nat) : Wait → Wait
@@ -430,11 +507,13 @@ def Wait.move (p : Nat → Nat) : Wait → Wait
   | .call n => .call n
   | .run n => .run n
   | .turn n => .turn n
+  | .parts => .parts
 
 def Job.move (p : Nat → Nat) : Job → Job
   | .event => .event
   | .source name => .source name
   | .single name input => .single name (input.move p)
+  | .part place => .part place
 
 def Task.move (p : Nat → Nat) (t : Task) : Task :=
   { t with job := t.job.move p, regs := t.regs.map (·.move p), wait := t.wait.move p }
