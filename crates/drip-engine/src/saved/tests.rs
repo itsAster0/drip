@@ -1,4 +1,4 @@
-mod pretend;
+pub(crate) mod pretend;
 
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
@@ -247,7 +247,7 @@ fn random_case(seed: u64) {
 }
 
 /// Runs `case` for each number below `count`, on every core. The number is in the output of one that fails.
-fn many(count: u64, case: fn(u64)) {
+pub(crate) fn many(count: u64, case: fn(u64)) {
     let next = AtomicU64::new(0);
     let cores = thread::available_parallelism().map_or(4, |n| n.get());
     thread::scope(|scope| {
