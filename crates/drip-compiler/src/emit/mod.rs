@@ -90,6 +90,7 @@ pub struct Chosen {
 
 pub fn choose(mut func: ir::Func, types: &Types, consts: &mut Consts) -> Chosen {
     order::thread(&mut func);
+    order::straighten(&mut func);
     let order = order::order(&mut func);
     let mut code = select::select(&mut func, &order, types, consts);
     live::join_copies(&mut func, &mut code, types);

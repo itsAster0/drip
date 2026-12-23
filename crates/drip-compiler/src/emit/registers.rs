@@ -151,9 +151,11 @@ pub fn registers(func: &Func, code: &Selected, live: &Live) -> Option<Registers>
             units.push((span.from, Unit::Slot(slot)));
         }
     }
+    // At the same moment a row comes last, because a value from before the call can start there: the item of a loop, where the
+    // loop begins with the call.
     units.sort_by_key(|(from, unit)| match unit {
-        Unit::Row(at) => (*from, 0, *at),
-        Unit::Slot(slot) => (*from, 1, *slot),
+        Unit::Slot(slot) => (*from, 0, *slot),
+        Unit::Row(at) => (*from, 1, *at),
     });
     for (from, unit) in units {
         for uses in &mut give.uses {

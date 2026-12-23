@@ -68,25 +68,6 @@ fn whole(n: num) -> bool {
   if n < whole_from && -whole_from < n { floor(n) == n } else { n - n == 0 }
 }
 
-// What `%` gives for a `num`. It is exact, because each step takes away the largest double of `b` that fits.
-fn remainder(a: num, b: num) -> num {
-  let size = abs(b)
-  var left = abs(a)
-  if size == 0 || left - left != 0 || b != b { return (a - a) / 0 }
-  if size <= left {
-    var step = size
-    while step <= left / 2 { step = step * 2 }
-    while size <= step {
-      if step <= left { left -= step }
-      step = step / 2
-    }
-  }
-  if left == 0 { return 0 }
-  if a < 0 { left = -left }
-  if (left < 0) != (b < 0) { return left + b }
-  return left
-}
-
 // What the compiler puts in, for each kind of number.
 fn zero<N: Number>() -> N { }
 fn plus<N: Number>(a: N, b: N) -> N { }
@@ -128,6 +109,15 @@ pub fn down(from: int, to: int) -> [int] {
 
 // Text and time.
 
+// As it's written in Drip, with the largest unit that leaves nothing over.
+fn duration_text(n: int) -> text {
+  if n == 0 { return "0ms" }
+  if n % 86400000 == 0 { return "{div(n, 86400000)}d" }
+  if n % 3600000 == 0 { return "{div(n, 3600000)}h" }
+  if n % 60000 == 0 { return "{div(n, 60000)}m" }
+  if n % 1000 == 0 { return "{div(n, 1000)}s" }
+  return "{n}ms"
+}
 /// How long ago it was, in words.
 pub fn ago(when: time?) -> text { }
 pub fn date(self: time, in: Zone) -> date { }
@@ -137,17 +127,6 @@ pub fn split(self: text, at: text) -> [text] { }
 
 pub fn push<T>(self: [T], item: T) { }
 pub fn insert<T>(self: [T], at: int, item: T) { }
-fn inserted<T>(old: [T], at: int, item: T) -> [T] {
-  var all = old
-  all.push(item)
-  var free = old.len
-  while at < free {
-    all[free] = all[free - 1]
-    free -= 1
-  }
-  all[at] = item
-  return all
-}
 pub fn remove<T>(self: [T], at: int) { }
 pub fn clear<T>(self: [T]) { }
 pub fn get<T>(self: [T], at: int) -> T? { }
@@ -262,16 +241,7 @@ pub fn slice<T>(self: [T], from: int, to: int) -> [T] {
   for i in from..to { all.push(self[i]) }
   return all
 }
-pub fn join(self: [text], with: text) -> text {
-  if self.len == 0 { return "" }
-  return joined(self, with, 0, self.len)
-}
-// In halves, so that a long list isn't copied once for each item.
-fn joined(all: [text], with: text, from: int, to: int) -> text {
-  if to - from == 1 { return all[from] }
-  let middle = div(from + to, 2)
-  return "{joined(all, with, from, middle)}{with}{joined(all, with, middle, to)}"
-}
+pub fn join(self: [text], with: text) -> text { }
 pub fn reverse<T>(self: [T]) -> [T] {
   var all: [T] = []
   for i in down(self.len, 0) { all.push(self[i]) }

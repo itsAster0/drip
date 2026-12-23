@@ -216,11 +216,13 @@ impl<'t> Lower<'t> {
                     lower.step(What::Change(op), Some(list), vec![list, at]);
                 });
             }
-            ("insert", Type::List(item)) => {
-                let list = self.whole(&spot, raw);
-                let slots = [vec![list], given.concat()].concat();
-                let new = self.call_language("inserted", &[(**item).clone()], slots, &ty);
-                self.put_whole(&spot, raw, new[0]);
+            ("insert", _) => {
+                let mut given = given.into_iter();
+                let at = given.next().expect("it says where")[0];
+                let item = self.one_slot(given.next().unwrap_or_default());
+                self.change_at(&spot, raw, &mut |lower, list| {
+                    lower.step(What::Change(Op::Insert), Some(list), vec![list, at, item]);
+                });
             }
             _ => {
                 let empty = self.zero(raw);

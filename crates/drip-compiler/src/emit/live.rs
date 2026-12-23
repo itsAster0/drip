@@ -52,7 +52,13 @@ pub fn join_copies(func: &mut Func, code: &mut Selected, types: &Types) {
     let spans = live(func, code, types).spans;
     let mut writes: Vec<Vec<usize>> = vec![vec![]; func.slots.len()];
     for (at, low) in code.lows.iter().enumerate() {
-        low.writes().for_each(|slot| writes[slot].push(2 * at + 1));
+        // What is put at the end of a list has to be another one, so that one is already needed after the change.
+        let at = if low.op == Op::Append {
+            2 * at
+        } else {
+            2 * at + 1
+        };
+        low.writes().for_each(|slot| writes[slot].push(at));
     }
     let mut same: Vec<Slot> = (0..func.slots.len()).collect();
     let mut keep = vec![true; code.lows.len()];
@@ -131,9 +137,10 @@ pub fn live(func: &mut Func, code: &Selected, types: &Types) -> Live {
     let next: Vec<Vec<usize>> = code
         .starts
         .iter()
-        .map(|(id, _)| {
-            let next = func.blocks[*id].end.next();
-            next.into_iter().map(|to| place[to]).collect()
+        .map(|(id, _)| match &mut func.blocks[*id].end {
+            // It doesn't really go to the start of the loop.
+            End::Enter { next, .. } => vec![place[next]],
+            end => end.next().into_iter().map(|to| place[to]).collect(),
         })
         .collect();
     let mut after = vec![vec![0u64; words]; needs.len()];

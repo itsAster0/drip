@@ -111,6 +111,15 @@ impl<'t> Lower<'t> {
         if by_key && let Some(Some(key)) = call.inputs.get(1) {
             types[1] = self.key_type(&types[1]).unwrap_or_else(|| self.ty(&key.ty));
         }
+        if self.is_language(id, "sum")
+            && let [Some(all), Some(by)] = &*call.inputs
+            && let ExprKind::Small { inputs, body } = &by.kind
+            && let ([Some(item)], [], Some(value)) = (&**inputs, &*body.statements, &body.value)
+            && let Some((field, ty)) = self.sum_of(value, *item, &result)
+        {
+            let all = self.expr_as(all, &types[0])[0];
+            return (vec![self.fresh(What::Sum(field), ty, vec![all])], result);
+        }
         let mut inputs = self.in_order(&call.inputs, &types);
         for (at, input) in function.inputs.iter().enumerate() {
             if call.inputs.get(at).is_none_or(Option::is_none) {
@@ -134,6 +143,12 @@ impl<'t> Lower<'t> {
             self.call_function(function, inputs.concat(), &result)
         };
         (slots, result)
+    }
+
+    /// The field that `by` in `all.sum(by)` gives, when that is all it does.
+    fn sum_of(&mut self, value: &'t Expr, item: LocalId, result: &Type) -> Option<(u16, u16)> {
+        let (field, ty) = self.one_field(value, item)?;
+        (*self.slots(result) == [ty]).then_some((field, ty))
     }
 
     /// The type of the field that is marked with `key`.
@@ -167,6 +182,11 @@ impl<'t> Lower<'t> {
             ("get", Some(Type::List(of))) => self.found(Op::TryL, slots[0], slots[1], of, result),
             ("zero", _) if *result == Type::Num => vec![self.num(0.0)],
             ("zero", _) => vec![self.int(0)],
+            ("split", _) => {
+                let text = self.raw(Raw::Text);
+                vec![self.act(Op::SplitT, Raw::List(text), &slots)]
+            }
+            ("join", _) => vec![self.act(Op::JoinL, Raw::Text, &slots)],
             ("plus" | "minus", Some(ty)) => {
                 let with = if name == "plus" {
                     Binary::Add

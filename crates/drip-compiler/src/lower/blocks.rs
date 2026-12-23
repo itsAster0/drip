@@ -500,18 +500,130 @@ impl<'t> Lower<'t> {
         [item, place]: [Option<LocalId>; 2],
         body: &'t Block,
     ) {
-        let start = self.int(0);
-        let len = self.act(Op::LenL, Raw::Int, &[all]);
-        self.count(start, len, |lower, at| {
-            if let Some(local) = item {
-                let ty = lower.item(of);
-                let one = lower.fresh(What::Do(Op::GetL), ty, vec![all, at]);
-                let value = lower.all_slots(one, of);
-                lower.bind(local, value);
-            }
-            lower.numbers(place, at);
-            body
+        if let Some(item) = item
+            && self.at_once(all, item, body)
+        {
+            return;
+        }
+        let at = self.int(-1);
+        self.f.taken.insert(at);
+        let ty = self.item(of);
+        let value = self.slot(ty);
+        let (again, next, done) = (self.block(), self.block(), self.block());
+        self.end(End::Enter { next, again });
+        self.f.func.blocks[again].again = true;
+        self.begin(again);
+        if let Some(local) = item {
+            let value = self.all_slots(value, of);
+            self.bind(local, value);
+        }
+        self.numbers(place, at);
+        self.looped(body, next, done);
+        self.jump(next);
+        self.begin(next);
+        self.end(End::Each {
+            of: all,
+            at,
+            value,
+            again,
+            done,
         });
+        self.begin(done);
+    }
+
+    /// A whole loop that one instruction does: `for x in xs { all.push(x) }` and `for x in xs { sum += x.field }`.
+    fn at_once(&mut self, all: Slot, item: LocalId, body: &'t Block) -> bool {
+        let ([statement], None) = (&*body.statements, &body.value) else {
+            return false;
+        };
+        let var = |of: &Expr| match of.kind {
+            ExprKind::Local(local) if self.f.code.locals[local].kind == LocalKind::Var => {
+                match self.f.code.slots.get(&local).map(Vec::as_slice) {
+                    Some(&[slot]) => Some(slot),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let is_item = |of: &Expr| matches!(of.kind, ExprKind::Local(local) if local == item);
+        match &statement.kind {
+            StmtKind::Expr {
+                value:
+                    Expr {
+                        kind: ExprKind::Call(call),
+                        ..
+                    },
+                handler: None,
+            } => {
+                let (Target::Decl(id), [Some(to), Some(value)]) = (&call.to, &*call.inputs) else {
+                    return false;
+                };
+                let Some(to) = var(to).filter(|_| self.is_language(*id, "push") && is_item(value))
+                else {
+                    return false;
+                };
+                // The items of the other list may be kept in another way.
+                if self.f.func.slots[to] != self.f.func.slots[all] {
+                    return false;
+                }
+                self.f.place.span = statement.span;
+                self.step(What::Change(Op::Append), Some(to), vec![to, all]);
+                true
+            }
+            StmtKind::Set {
+                to,
+                with: Some(Binary::Add),
+                value,
+                handler: None,
+            } => {
+                let Some(to) = var(to) else { return false };
+                // Only what starts with zero gives the same as adding one by one.
+                let steps = &self.f.func.blocks[self.f.now].steps;
+                let set = steps.iter().rposition(|step| step.out.contains(&to));
+                let zero = set.is_some_and(|at| match steps[at].what {
+                    What::Int(value) => value == 0,
+                    What::Num(value) => value.to_bits() == 0,
+                    _ => false,
+                });
+                let Some(field) = self.one_field(value, item).filter(|_| zero) else {
+                    return false;
+                };
+                if field.1 != self.f.func.slots[to] {
+                    return false;
+                }
+                self.f.place.span = statement.span;
+                self.step(What::Sum(field.0), Some(to), vec![all]);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The field and its type of the module, when the value is one plain number of the record in this local.
+    pub(super) fn one_field(&mut self, value: &'t Expr, item: LocalId) -> Option<(u16, u16)> {
+        let ExprKind::Field(of, field) = &value.kind else {
+            return None;
+        };
+        let ExprKind::Local(local) = of.kind else {
+            return None;
+        };
+        let ty = self.ty(&of.ty);
+        let Type::Named(id, types) = &ty else {
+            return None;
+        };
+        if local != item || !matches!(self.app.decls[*id].kind, DeclKind::Record { .. }) {
+            return None;
+        }
+        let row = self.types.row(*id, types);
+        self.report_type();
+        let (ty, places) = &row.fields[*field];
+        let types = self.slots(ty);
+        match (&**places, &*types) {
+            (&[place], &[ty]) if matches!(self.types.raw[usize::from(ty)], Raw::Int | Raw::Num) => {
+                Some((place, ty))
+            }
+            _ => None,
+        }
     }
 
     fn for_map(

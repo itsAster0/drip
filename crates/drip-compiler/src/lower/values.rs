@@ -408,6 +408,10 @@ impl<'t> Lower<'t> {
         match (self.types.core(&ty), slots) {
             (Type::Text, [slot]) => *slot,
             (Type::Int, [slot]) => self.act(Op::IntT, Raw::Text, &[*slot]),
+            (Type::Num, [slot]) => self.act(Op::NumT, Raw::Text, &[*slot]),
+            (Type::Duration, _) => {
+                self.call_language("duration_text", &[], slots.to_vec(), &Type::Text)[0]
+            }
             (Type::Bool, [slot]) => self.joined(&Type::Text, |lower, out, done| {
                 let (yes, no) = (lower.block(), lower.block());
                 lower.end(End::If {
@@ -423,13 +427,8 @@ impl<'t> Lower<'t> {
                 }
             })[0],
             (Type::Never, _) => self.text_of(""),
-            (ty, _) => {
-                let (what, fix) = match ty {
-                    Type::Num => ("A `num`", "use `round`, or show the parts as an `int`"),
-                    Type::Duration => ("A `duration`", ""),
-                    _ => ("This", ""),
-                };
-                self.cannot(value.span, format!("{what} in a text can't run yet"), fix);
+            _ => {
+                self.cannot(value.span, "This in a text can't run yet", "");
                 self.text_of("")
             }
         }
@@ -659,13 +658,10 @@ impl<'t> Lower<'t> {
             _ => None,
         } {
             let op = match (l, less) {
-                (Type::Text, _) => {
-                    self.cannot(
-                        self.f.place.span,
-                        "Which of two texts comes first can't be worked out yet",
-                        "",
-                    );
-                    return self.zeros(ty);
+                (Type::Text, true) => Op::LtT,
+                (Type::Text, false) => {
+                    let after = self.act(Op::LtT, Raw::Bool, &[second, first]);
+                    return vec![self.act(Op::Not, Raw::Bool, &[after])];
                 }
                 (Type::Num, true) => Op::LtN,
                 (Type::Num, false) => Op::LeN,
@@ -676,9 +672,7 @@ impl<'t> Lower<'t> {
         }
         let op = match (with, l, r) {
             (Binary::Range, ..) => return self.call_language("range", &[], vec![a, b], ty),
-            (Binary::Rem, Type::Num, _) => {
-                return self.call_language("remainder", &[], vec![a, b], ty);
-            }
+            (Binary::Rem, Type::Num, _) => Op::RemN,
             (Binary::Add, Type::Num, Type::Num) => Op::AddN,
             (Binary::Sub, Type::Num, Type::Num) => Op::SubN,
             (Binary::Mul, Type::Num, Type::Num) => Op::MulN,

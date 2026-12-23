@@ -63,7 +63,8 @@ impl Low {
                 Op::JumpIf | Op::JumpNot | Op::JumpLtI | Op::JumpLeI | Op::JumpLtIK | Op::SetF
             )
         });
-        a.into_iter().chain(self.outs.iter().copied())
+        let c = self.c.filter(|_| self.op == Op::Each);
+        a.into_iter().chain(c).chain(self.outs.iter().copied())
     }
 
     fn reads_a(&self) -> bool {
@@ -78,6 +79,8 @@ impl Low {
                 | Op::SetF
                 | Op::SetL
                 | Op::Push
+                | Op::Insert
+                | Op::Append
                 | Op::RemoveL
                 | Op::SetM
                 | Op::RemoveM
@@ -120,9 +123,10 @@ pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Co
         }
         let mut end = block.end.clone();
         let set = match end {
-            End::Nil { value, .. } | End::Find { value, .. } => Some(value),
-            End::Loop { at, .. } => Some(at),
-            _ => None,
+            End::Nil { value, .. } | End::Find { value, .. } => vec![value],
+            End::Loop { at, .. } => vec![at],
+            End::Each { at, value, .. } => vec![at, value],
+            _ => vec![],
         };
         end.slots().iter().for_each(|slot| reads[**slot] += 1);
         set.into_iter().for_each(|slot| sets[slot] += 1);
@@ -295,6 +299,8 @@ impl Select<'_> {
         let mut gone = vec![false; steps.len()];
         // For a joined step, what it reads instead.
         let mut joined: HashMap<usize, (Op, [Slot; 3])> = HashMap::new();
+        // One field of an item of a list, which is needed for nothing else: the list, the place and where it says so.
+        let mut fields: HashMap<usize, (Slot, Slot, Place)> = HashMap::new();
         for (at, step) in steps.iter().enumerate() {
             match (&step.what, &*step.from, step.out.first().copied()) {
                 (What::Do(Op::MulN), &[a, b], Some(out)) => {
@@ -307,6 +313,17 @@ impl Select<'_> {
                             joined.insert(at, (Op::ScaleN, [out, steps[made].from[0], other]));
                             break;
                         }
+                    }
+                }
+                // Nothing is in between, so a place that isn't there is still found at the same time.
+                (What::Get(_), &[record], _) => {
+                    if let Some(made) = self.made_for(&steps, at, record)
+                        && made + 1 == at
+                        && matches!(steps[made].what, What::Do(Op::GetL))
+                    {
+                        gone[made] = true;
+                        let from = &steps[made].from;
+                        fields.insert(at, (from[0], from[1], steps[made].place));
                     }
                 }
                 (What::Do(Op::AddN), &[product, add], Some(out)) => {
@@ -344,6 +361,17 @@ impl Select<'_> {
         // A number that is only read by instructions that have it inside needs no slot.
         for (at, step) in steps.iter().enumerate() {
             if gone[at] {
+                continue;
+            }
+            if let (Some(&(list, item, place)), What::Get(field)) = (fields.get(&at), &step.what) {
+                let (list, item) = (self.read(list, place), self.read(item, place));
+                self.push(Low {
+                    a: step.out.first().copied(),
+                    b: Some(list),
+                    c: Some(item),
+                    k: K::Number(i32::from(*field)),
+                    ..Low::new(Op::GetLF, place)
+                });
                 continue;
             }
             match joined.get(&at) {
@@ -422,6 +450,10 @@ impl Select<'_> {
             What::Get(at) => Low {
                 b: Some(self.read(from[0], place)),
                 ..one(Op::GetF, i32::from(*at))
+            },
+            What::Sum(at) => Low {
+                b: Some(self.read(from[0], place)),
+                ..one(Op::SumF, i32::from(*at))
             },
             What::Set(at) => Low {
                 a: Some(self.read(from[0], place)),
@@ -599,6 +631,29 @@ impl Select<'_> {
                 });
                 if after != Some(there) {
                     self.push(to(Op::Jump, there));
+                }
+            }
+            End::Enter { next, .. } => {
+                if after != Some(next) {
+                    self.push(to(Op::Jump, next));
+                }
+            }
+            End::Each {
+                of,
+                at,
+                value,
+                again,
+                done,
+            } => {
+                let of = self.read(of, place);
+                self.push(Low {
+                    a: Some(value),
+                    b: Some(of),
+                    c: Some(at),
+                    ..to(Op::Each, again)
+                });
+                if after != Some(done) {
+                    self.push(to(Op::Jump, done));
                 }
             }
             End::Loop {
