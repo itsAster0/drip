@@ -33,6 +33,10 @@ impl Engine for Notes {
         open.find(|it| (it.0, it.1) == (parent, kind))
             .map(|it| it.2)
     }
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<drip_code::border::Value>> {
+        None
+    }
+
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         self.notes.iter().for_each(|&(cell, old)| each(cell, old));
     }

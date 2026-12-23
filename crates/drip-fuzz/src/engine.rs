@@ -60,6 +60,11 @@ impl Engine for Answers {
         self.open(parent, kind).map(|it| it.number)
     }
 
+    /// Nothing is kept on the phone here.
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+        None
+    }
+
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         for note in &self.notes {
             each(note.cell, note.old);

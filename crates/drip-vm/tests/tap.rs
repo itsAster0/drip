@@ -147,6 +147,10 @@ impl Engine for Notes {
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<drip_code::border::Value>> {
+        None
+    }
+
     fn notes(&self, each: &mut dyn FnMut(border::Cell, u64)) {
         self.0.iter().for_each(|&(cell, old)| each(cell, old));
     }
