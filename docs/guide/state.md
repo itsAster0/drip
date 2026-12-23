@@ -67,7 +67,8 @@ on Push.opened { note => go(push.page_of(note)) }
 
 - At the top of a file, `on` works as long as the app runs. In a screen or view, while that is shown.
 - `on open` runs once, when the view first shows. A tap runs to its end, also when its screen has closed.
-- `on change(x, after: 300ms) { }` runs after `x` changed. It can't change state, only bring something outside in step.
+- `on every(1s)` waits first. It never runs twice at once, and turns that were missed come once.
+- `on change(x, after: 300ms) { }` runs once `x` changed and then stayed the same for that long. It can't change state, only bring something outside in step.
 - An event may pause. Other events run meanwhile, so read state again afterwards. The build warns when an old value is written
   back. `balance -= 100` reads and writes at once.
 - `single fn` never runs twice at once. A second call with the same inputs gets the answer of the first.

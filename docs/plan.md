@@ -142,7 +142,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing are `every`, `after:` and what needs a screen
+      else is drawn again. Missing is what needs a screen
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`. Missing is `Account.forget`

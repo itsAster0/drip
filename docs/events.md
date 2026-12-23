@@ -53,7 +53,12 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `on App.active { }`, a tap | A start |
 | `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
+| `on change(v, after: t) { }` | The same start, with a loop before the block: it sets the last `v`, asks `wait`, and does so again while `v` is another one by then |
+| `on every(t) { }` | A start with `every`. It asks the effect `every` with the time, its name and its scope, and then runs the block |
 | `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
+| `event { }` in a test | A hidden state with the block, and the effect `event`. Whoever runs the test starts `event`, which runs the block, and answers |
+| `Clock.now`, `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test |
+
 
 `docs/examples/signin.drip` needs nothing else, but its `screen`.
 
@@ -195,6 +200,7 @@ pub struct Start {
     /// Equal for equal types of all inputs.
     pub inputs: u32,
     pub after: bool,
+    pub every: bool,
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
@@ -339,6 +345,28 @@ pub trait Interpreter {
 }
 ```
 
+## Time
+
+**A start with `every`** runs when its scope opens, and again each time it's over. For the app that is when it starts.
+
+- Each turn is an event of its own. So `else undo` ends one turn and the next one comes. A bug does the same.
+- It never runs twice at once, and closing the scope ends it.
+- The next turn uses the newest version. One that only waits for its turn doesn't keep an old version: it's stopped and begins
+  again in the new one. The time goes on from the last turn.
+- One that ends before its first pause, such as by a bug while it works out the time, isn't started again until its scope opens
+  or a version comes. Otherwise it would run without an end.
+
+**`Timers` in the engine** answers the effect `every`. It keeps the time of the last turn by name and scope.
+
+| Decision | Reason |
+|---|---|
+| The next turn counts from when the last one was due, not from its end | A clock that shows seconds never skips one |
+| After a long block or a phone that slept comes one turn, not all that were missed | Nobody needs twenty old ones, and they would cost battery |
+| At least 1 ms between two turns, also for `every(0s)` | The app stays usable |
+| The time is worked out before each turn | `every(if fast { 1s } else { 1m })` works. It counts from the next turn |
+| `after:` runs the block once the value stayed the same for that long | No clock to compare, no more states. After the last change it takes at most about twice the time |
+| It also runs when the value changed and changed back | It compares with what it last saw. One run too many does no harm, because `on change` only brings something in step |
+
 ## Why it's safe
 
 | Danger | What prevents it |
@@ -369,7 +397,7 @@ versions, answers and closed scopes. With cleanup at every chance and with a tin
 - **`private` parts of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
   does, a `saved` with a `private` type anywhere in it doesn't build (E077), so none can get into a file as it is.
 - **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
-- `after: 300ms`, `every`, `Account.forget`.
+- `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
 

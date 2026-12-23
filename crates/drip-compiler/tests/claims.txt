@@ -298,3 +298,71 @@ send() else err {
   return
 }
 check(false)
+=== spec.md: `every` waits first, and keeps its rhythm however long the block takes
+state seconds = 0
+on every(1s) {
+  seconds += 1
+  wait(300ms)
+}
+---
+check(seconds == 0)
+Clock.move(10s)
+check(seconds == 10)
+=== spec.md: Of the turns that were missed meanwhile, one comes
+state turns = 0
+state long = 10s
+on every(1s) {
+  turns += 1
+  wait(long)
+  long = 0s
+}
+---
+Clock.move(11s)
+check(turns == 2)
+Clock.move(1s)
+check(turns == 3)
+=== spec.md: `after: 300ms` runs once the value stayed the same for that long
+state word = ""
+fn send(word: text) -> nil! { wait(1ms) }
+on change(word, after: 300ms) { send(word) else { return } }
+---
+for letter in ["a", "ap", "app"] {
+  word = letter
+  wait(200ms)
+}
+check(calls(send) == 0)
+wait(400ms)
+check(calls(send) == 1)
+=== spec.md: `event` then gives `true` if the block came to its end
+state left = 1
+---
+check(event { left = 0 })
+check(!event { wait(1s) })
+=== tests.md: Calls that wait already keep the answer they had
+fn load() -> int { wait(1ms)  return 0 }
+state got = 0
+---
+answer(load, 1, after: 2s)
+event { got = load() }
+answer(load, 5)
+Clock.move(2s)
+check(got == 1)
+=== bug tests.md: A bug inside fails the test
+event { let n = [1][3]  check(n == 1) }
+=== tests.md: Answers come in the order of their times, and at the same time in the order of the calls
+fn load(n: int) -> int { wait(1ms)  return n }
+state got: [int] = []
+fn same(n: int) -> int { n }
+---
+answer(load, same, after: 2s)
+event { got.push(load(1)) }
+event { got.push(load(2)) }
+answer(load, same, after: 1s)
+event { got.push(load(3)) }
+Clock.move(2s)
+check(got == [3, 1, 2])
+=== tests.md: `wait(1h)` and `Clock.move(1h)` take none
+let start = Clock.now()
+wait(1h)
+Clock.move(1h)
+check(Clock.now() - start == 2h)
