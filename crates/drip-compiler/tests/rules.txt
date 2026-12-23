@@ -719,6 +719,135 @@ app:2:15: E074: `photos` can't be saved, because it holds `Image` in `Photo.pict
   2 | saved photos: [Photo] = []
     |               ^^^^^^^
   Fix: functions and what the engine owns can't be saved. Use `state`, or leave that part out
+=== Saved: a private field can't be saved yet
+--- good
+type Login { user: text, password: private text }
+state login: Login? = nil
+saved user = ""
+--- bad
+type Login { user: text, password: private text }
+saved login: Login? = nil
+--- says
+app:2:14: E077: `login` can't be saved yet, because it holds `private text` in `Login.password`
+  2 | saved login: Login? = nil
+    |              ^^^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not in the items of a list either
+--- good
+type Login { user: text, password: private text }
+state logins: [Login] = []
+--- bad
+type Login { user: text, password: private text }
+saved logins: [Login] = []
+--- says
+app:2:15: E077: `logins` can't be saved yet, because it holds `private text` in `Login.password`
+  2 | saved logins: [Login] = []
+    |               ^^^^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not in a map or by itself
+--- good
+saved names: [text: text] = [:]
+--- bad
+saved names: [text: private text] = [:]
+--- says
+app:1:14: E077: `names` can't be saved yet, because it holds `private text`
+  1 | saved names: [text: private text] = [:]
+    |              ^^^^^^^^^^^^^^^^^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not in a case of an `enum`
+--- good
+enum Step { No, Yes(code: text) }
+saved step = Step.No
+--- bad
+enum Step { No, Yes(code: private text) }
+saved step = Step.No
+--- says
+app:2:7: E077: `step` can't be saved yet, because it holds `private text` in `Step.Yes`
+  2 | saved step = Step.No
+    |       ^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not through other types
+--- good
+type Box<T> { item: T }
+type All { a: Box<int>, b: Box<text> }
+saved all: All? = nil
+--- bad
+type Box<T> { item: T }
+type All { a: Box<int>, b: Box<private text> }
+saved all: All? = nil
+--- says
+app:3:12: E077: `all` can't be saved yet, because it holds `private text` in `All.b`
+  3 | saved all: All? = nil
+    |            ^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not in a `new` type
+--- good
+type Code = new text
+saved code: Code? = nil
+--- bad
+type Code = new private text
+saved code: Code? = nil
+--- says
+app:2:13: E077: `code` can't be saved yet, because it holds `private text`
+  2 | saved code: Code? = nil
+    |             ^^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not what a source fetches
+--- good
+use http
+needs Http("a.com")
+type Page { token: private text }
+fn fetch() -> Page! {
+  let got = Http.get("/") else fail
+  return Page { token: got.body }
+}
+source page: Page = fetch()
+--- bad
+use http
+needs Http("a.com")
+type Page { token: private text }
+fn fetch() -> Page! {
+  let got = Http.get("/") else fail
+  return Page { token: got.body }
+}
+saved source page: Page = fetch()
+--- says
+app:8:20: E077: `page` can't be saved yet, because it holds `private text` in `Page.token`
+  8 | saved source page: Page = fetch()
+    |                    ^^^^
+  Fix: it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part
+=== Saved: not through a function for any type
+--- good
+view Keep<T: Save>(first: T) {
+  saved kept = first
+  text("a")
+}
+view Both(code: text) { Keep(code) }
+--- bad
+view Keep<T: Save>(first: T) {
+  saved kept = first
+  text("a")
+}
+view Both(code: private text) { Keep(code) }
+--- says
+app:5:33: E019: A `private text` can't be saved, so `Keep` can't take it
+  5 | view Both(code: private text) { Keep(code) }
+    |                                 ^^^^^^^^^^
+  Fix: leave functions, handles and what is private out of it
+=== Saved: not in a scope with a private key
+--- good
+scope A(key code: text) {
+  saved count = 0
+}
+--- bad
+scope A(key code: private text) {
+  saved count = 0
+}
+--- says
+app:2:9: E077: `count` can't be saved yet, because the key of `A` is private
+  2 |   saved count = 0
+    |         ^^^^^
+  Fix: the key would be in the file with it. Use `state`, or a key that isn't private
 === Saved: a view in a `list` needs a `key` to keep a value
 --- good
 type Item { key id: int }

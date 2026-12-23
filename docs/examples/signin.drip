@@ -17,7 +17,7 @@ enum LoginError {
 let captcha_tries = 5
 
 scope Account(key number: text) {
-  saved login: Login? = nil // the password goes to the secure store
+  state login: Login? = nil // a `saved` with the password needs the secure store, which isn't built yet
   saved rejected = false
   state session: vtop_pages.Session? = nil
 }

@@ -609,6 +609,15 @@ theme Base { view Bar(name: text) { card { text(name) } } }
 --- right
 view Bar(title: text) { text(title) }
 theme Base { view Bar(title: text) { card { text(title) } } }
+=== E077 Something private can't be saved yet
+It belongs in the phone's secure store, which isn't built yet. A file would hold it as it is.
+--- wrong
+type Login { user: text, password: private text }
+saved login: Login? = nil
+--- right
+type Login { user: text, password: private text }
+state login: Login? = nil
+saved user = ""
 === E080 The file doesn't say what it uses
 `needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
 --- wrong

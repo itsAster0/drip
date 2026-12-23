@@ -128,6 +128,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `<` and `sort` compare texts by the numbers of their Unicode characters. So `Z` is before `a`, and `é` after `z`. The order of a
   language is for a plugin.
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
+- `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
+  the characters 1 and 2. When one of them isn't there, that is a bug.
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
@@ -225,7 +227,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 - Everything that one event changes is saved together, or not at all. It's written soon after the event, and
   at the latest when the app goes to the background.
 - Only records that changed are written, not the whole list.
-- A field with a `private` type goes to the phone's secure store, also when the rest of its record doesn't.
+- **Nothing `private` can be saved yet**, also not deep inside of a type or as the key of a scope around it. It belongs in the phone's secure
+  store, which isn't built yet, and in a file it could be read as it is. The build says so. Use `state`, or save the rest without it.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
@@ -512,7 +515,7 @@ for one of four abilities:
 | `Equal` | `==` | Everything except functions, and lists or maps of them |
 | `Order` | `<` and `sort` | Numbers, text, dates and times |
 | `Key` | Being the key of a map | `int`, `text`, plain enums, and `new` types of these |
-| `Save` | Being `saved` | Everything except functions and handles |
+| `Save` | Being `saved` | Everything except functions, handles and what is private |
 
 Types have these by themselves. Nobody writes them down for a type, and there are no others. The build makes
 one version for each way a value is stored, and only those that are used.

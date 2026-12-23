@@ -360,8 +360,8 @@ that concerns registers and marks.
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
 - **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
   only has a new field. Its bytes stay until the script sets it.
-- **`private` fields of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
-  does, they would be in the files as they are. So an app with one must not give `Live` its files.
+- **Something `private` in a `saved`.** It belongs in the phone's secure store, and the interface doesn't say which parts these are. Until
+  it does, the compiler refuses it (E077).
 - **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
