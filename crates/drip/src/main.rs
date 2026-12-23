@@ -1,15 +1,22 @@
 //! The `drip` command.
 
+mod app;
+mod explain;
 mod guide;
+mod json;
 
-use drip_compiler::{Error, format, read};
+use app::{App, load};
+use drip_compiler::{Error, format};
 use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-drip fmt <files> [--check]   Formats files. With --check it only says which ones it would change
-drip check <files>           Finds mistakes
-drip guide [topic]           Explains the language";
+drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
+drip check <files> [--json]                Finds mistakes in files and in those they use
+drip fix <files>                           Makes the changes that have only one right answer
+drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
+drip explain <code>                        Explains a mistake, such as E013, with an example
+drip guide [topic]                         Explains the language";
 
 /// More errors than this at once help nobody.
 const SHOWN: usize = 20;
@@ -19,63 +26,65 @@ fn main() -> ExitCode {
     let (command, rest) = args
         .split_first()
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
-    if command == "guide" && rest.len() <= 1 {
-        return print_guide(rest.first().map(String::as_str));
-    }
-    let only_check = command == "fmt" && rest.iter().any(|arg| arg == "--check");
-    let files: Vec<&String> = rest
-        .iter()
-        .filter(|arg| !(only_check && *arg == "--check"))
-        .collect();
-    let unknown = files.iter().any(|file| file.starts_with('-'));
-    if files.is_empty() || unknown || !matches!(command, "fmt" | "check") {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    }
-
-    let mut good = true;
-    for file in &files {
-        let source = match std::fs::read_to_string(file) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("{file}: {error}");
-                good = false;
-                continue;
+    let flag = match command {
+        "fmt" => "--check",
+        "check" | "at" => "--json",
+        _ => "",
+    };
+    let (flags, rest): (Vec<&String>, Vec<&String>) = rest.iter().partition(|arg| *arg == flag);
+    let flag = !flags.is_empty();
+    let unknown = rest.iter().any(|arg| arg.starts_with('-'));
+    let good = match (command, rest.as_slice()) {
+        _ if unknown => None,
+        ("guide", []) => print(guide::page(None)),
+        ("guide", [topic]) => print(guide::page(Some(topic))),
+        ("explain", [code]) => print(explain::explain(code)),
+        ("at", [place]) => question(place, flag),
+        ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
+        ("check", [_, ..]) => Some(check(&rest, flag)),
+        ("fix", [_, ..]) => Some(fix(&rest)),
+        _ => None,
+    };
+    match good {
+        Some(true) => ExitCode::SUCCESS,
+        Some(false) => ExitCode::FAILURE,
+        None => {
+            // What was asked for doesn't exist. `print` has said so already.
+            if !matches!(command, "guide" | "explain") || rest.len() != 1 {
+                eprintln!("{USAGE}");
             }
-        };
-        good &= if command == "fmt" {
-            fmt(file, &source, only_check)
-        } else {
-            check(file, &source)
-        };
-    }
-    if command == "check" && good {
-        let count = files.len();
-        println!(
-            "{count} {} read without mistakes",
-            if count == 1 { "file" } else { "files" }
-        );
-        println!("Only the way they are written was checked. Types and names aren't checked yet");
-    }
-    if good {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
-}
-
-fn print_guide(topic: Option<&str>) -> ExitCode {
-    match guide::page(topic) {
-        Ok(page) => {
-            // A reader such as `head` may stop early, which is no mistake.
-            let _ = std::io::stdout().write_all(page.as_bytes());
-            ExitCode::SUCCESS
-        }
-        Err(message) => {
-            eprint!("{message}");
             ExitCode::from(2)
         }
     }
+}
+
+/// Prints a page, or what is wrong with the question.
+fn print(page: Result<String, String>) -> Option<bool> {
+    match page {
+        Ok(page) => {
+            // A reader such as `head` may stop early, which is no mistake.
+            let _ = std::io::stdout().write_all(page.as_bytes());
+            Some(true)
+        }
+        Err(message) => {
+            eprint!("{message}");
+            None
+        }
+    }
+}
+
+fn fmt_all(files: &[&String], only_check: bool) -> bool {
+    let mut good = true;
+    for file in files {
+        good &= match std::fs::read_to_string(file) {
+            Ok(source) => fmt(file, &source, only_check),
+            Err(error) => {
+                eprintln!("{file}: {error}");
+                false
+            }
+        };
+    }
+    good
 }
 
 fn fmt(file: &str, source: &str, only_check: bool) -> bool {
@@ -103,12 +112,6 @@ fn fmt(file: &str, source: &str, only_check: bool) -> bool {
     true
 }
 
-fn check(file: &str, source: &str) -> bool {
-    let errors = read(source).errors;
-    show(file, source, &errors);
-    errors.is_empty()
-}
-
 fn show(file: &str, source: &str, errors: &[Error]) {
     for error in errors.iter().take(SHOWN) {
         eprintln!("{}", error.show(file, source));
@@ -116,4 +119,132 @@ fn show(file: &str, source: &str, errors: &[Error]) {
     if errors.len() > SHOWN {
         eprintln!("{file}: and {} more", errors.len() - SHOWN);
     }
+}
+
+/// Reads the apps, and says which files it couldn't read.
+fn read_apps(files: &[&String]) -> (Vec<App>, bool) {
+    let (apps, problems) = load(files);
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    (apps, problems.is_empty())
+}
+
+fn check(files: &[&String], as_json: bool) -> bool {
+    let (apps, mut good) = read_apps(files);
+    let mut messages = vec![];
+    let mut warnings = 0;
+    for app in &apps {
+        let errors = drip_compiler::check(&app.sources()).errors;
+        let shown = app.shown();
+        for error in &errors {
+            good &= error.warning;
+            warnings += usize::from(error.warning);
+            messages.push(if as_json {
+                json::message(error, &shown)
+            } else {
+                error.show_in(&shown)
+            });
+        }
+    }
+    if as_json {
+        println!("{}", json::messages(good, &messages));
+        return good;
+    }
+    for message in messages.iter().take(SHOWN) {
+        eprintln!("{message}");
+    }
+    if messages.len() > SHOWN {
+        eprintln!("And {} more", messages.len() - SHOWN);
+    }
+    if good {
+        let files = count(apps.iter().map(|app| app.files.len()).sum(), "file");
+        match warnings {
+            0 => println!("{files} checked, no mistakes"),
+            _ => println!("{files} checked, {}", count(warnings, "warning")),
+        }
+    }
+    good
+}
+
+fn fix(files: &[&String]) -> bool {
+    let (apps, mut good) = read_apps(files);
+    let mut left = 0;
+    for mut app in apps {
+        let texts = drip_compiler::fix(&app.sources());
+        for (file, text) in app.files.iter_mut().zip(texts) {
+            if file.text == text {
+                continue;
+            }
+            match std::fs::write(&file.path, &text) {
+                Ok(()) => println!("Changed {}", file.path),
+                Err(error) => {
+                    eprintln!("{}: {error}", file.path);
+                    good = false;
+                }
+            }
+            file.text = text;
+        }
+        let errors = drip_compiler::check(&app.sources()).errors;
+        left += errors.iter().filter(|error| !error.warning).count();
+    }
+    match left {
+        0 if good => println!("No mistakes left"),
+        0 => {}
+        _ => println!("{} left, which `drip check` shows", count(left, "mistake")),
+    }
+    good && left == 0
+}
+
+fn count(number: usize, what: &str) -> String {
+    format!("{number} {what}{}", if number == 1 { "" } else { "s" })
+}
+
+/// `drip at stops.drip:12:7`
+fn question(place: &str, as_json: bool) -> Option<bool> {
+    let (rest, column) = place.rsplit_once(':')?;
+    let (file, line) = rest.rsplit_once(':')?;
+    let (line, column): (usize, usize) = (line.parse().ok()?, column.parse().ok()?);
+    let (apps, good) = read_apps(&[&file.to_string()]);
+    let Some(app) = apps.first().filter(|_| good) else {
+        return Some(false);
+    };
+    let Some(byte) = byte_of(&app.files[0].text, line, column) else {
+        eprintln!("{file} has no line {line} with a column {column}");
+        return Some(false);
+    };
+    let Some(place) = drip_compiler::at(&app.sources(), 0, byte) else {
+        eprintln!("No value can stand there");
+        return Some(false);
+    };
+    if as_json {
+        println!("{}", json::question(&place));
+        return Some(true);
+    }
+    println!("Wants: {}", place.wants.as_deref().unwrap_or("anything"));
+    let may = |may: bool| if may { "yes" } else { "no" };
+    let (pause, change) = (may(place.may_pause), may(place.may_change));
+    println!("May pause: {pause}. May change state: {change}");
+    if let Some(why) = &place.why {
+        println!("Because {why}");
+    }
+    for it in &place.names {
+        println!("  {}: {} ({})", it.name, it.ty, it.kind);
+    }
+    Some(true)
+}
+
+/// Both are counted from 1. The end of a line is a place too.
+fn byte_of(text: &str, line: usize, column: usize) -> Option<usize> {
+    let mut start = 0;
+    for _ in 1..line {
+        start += text[start..].find('\n')? + 1;
+    }
+    let end = text[start..].find('\n').map_or(text.len(), |at| start + at);
+    let before = column.checked_sub(1).filter(|_| line > 0)?;
+    let mut places = text[start..end].char_indices().map(|(at, _)| start + at);
+    places.nth(before).or_else(|| {
+        let length = text[start..end].chars().count();
+        (length == before).then_some(end)
+    })
 }

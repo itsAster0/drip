@@ -4,7 +4,7 @@ use std::process::Command;
 /// Runs `drip` in a folder of its own that has these files.
 fn drip(test: &str, files: &[(&str, &str)], args: &[&str]) -> (PathBuf, i32, String) {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
-    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(folder.join("plugins")).unwrap();
     for (name, source) in files {
         std::fs::write(folder.join(name), source).unwrap();
     }
@@ -62,23 +62,138 @@ fn fmt_check_changes_nothing() {
     );
 }
 
+/// An app with a mistake in one file, a plugin, and a file that it uses.
+const HOME: &str =
+    "use stops\nuse http\nneeds Http(\"a.com\")\n\nfn f() -> int { stops.totl(2) }\n";
+const STOPS: &str = "pub fn total(n: int) -> int { n * 2 }\n";
+const HTTP: &str = "pub effect Http(host: text) {\n  get(path: text) -> text!\n}\n";
+
+fn app() -> [(&'static str, &'static str); 3] {
+    [
+        ("home.drip", HOME),
+        ("stops.drip", STOPS),
+        ("plugins/http.drip", HTTP),
+    ]
+}
+
 #[test]
-fn check_says_what_it_does_not_check() {
-    let files = [("good.drip", GOOD), ("bad.drip", BAD)];
-    let (_, code, text) = drip("check", &files, &["check", "good.drip"]);
+fn check_finds_the_files_that_are_used() {
+    let (_, code, text) = drip("check", &app(), &["check", "home.drip"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        text,
+        "home.drip:5:23: E006: There is no `totl` in `stops`\n  \
+         5 | fn f() -> int { stops.totl(2) }\n    \
+         |                       ^^^^\n  \
+         Fix: write `stops.total`\n\n"
+    );
+    let (_, code, text) = drip("check", &app(), &["check", "stops.drip"]);
+    assert_eq!((code, text.as_str()), (0, "1 file checked, no mistakes\n"));
+    let (_, code, text) = drip("check", &app(), &["check", "stops.drip", "none.drip"]);
+    assert!(code == 1 && text.starts_with("none.drip: "), "{text}");
+}
+
+#[test]
+fn a_file_that_cannot_be_read_does_not_hide_the_others() {
+    let files = [("bad.drip", BAD), ("good.drip", GOOD), ("home.drip", HOME)];
+    let args = ["check", "bad.drip", "good.drip", "home.drip"];
+    let (_, code, text) = drip("check-bad", &files, &args);
+    assert_eq!(code, 1);
+    assert!(text.contains("bad.drip:1:5: E001: "), "{text}");
+    assert!(text.contains("home.drip:1:5: E002: "), "{text}");
+    assert!(!text.contains("good.drip"), "{text}");
+}
+
+#[test]
+fn a_warning_builds_all_the_same() {
+    let files = [("a.drip", "look card.big { pad: 4 }\n")];
+    let (_, code, text) = drip("warning", &files, &["check", "a.drip"]);
     assert_eq!(code, 0);
     assert!(
-        text.contains("Types and names aren't checked yet"),
+        text.contains("warning W03") && text.contains("1 file checked, 1 warning"),
         "{text}"
     );
-    let (_, code, text) = drip(
-        "check",
-        &files,
-        &["check", "good.drip", "bad.drip", "none.drip"],
-    );
+}
+
+#[test]
+fn check_gives_everything_as_json() {
+    let (_, code, text) = drip("json", &app(), &["check", "home.drip", "--json"]);
     assert_eq!(code, 1);
+    let place = "\"file\":\"home.drip\",\"line\":5,\"column\":23,\"end_line\":5,\"end_column\":27";
+    let expected = format!(
+        "{{\"good\":false,\"messages\":[\n{{\"code\":\"E006\",\"warning\":false,{place},\
+         \"message\":\"There is no `totl` in `stops`\",\"fix\":\"write `stops.total`\",\
+         \"edits\":[{{{place},\"text\":\"total\"}}],\"notes\":[]}}\n]}}\n"
+    );
+    assert_eq!(text, expected);
+    let (_, code, text) = drip("json", &app(), &["check", "stops.drip", "--json"]);
+    assert_eq!(
+        (code, text.as_str()),
+        (0, "{\"good\":true,\"messages\":[\n\n]}\n")
+    );
+}
+
+#[test]
+fn fix_changes_what_has_one_right_answer() {
+    let (folder, code, text) = drip("fix", &app(), &["fix", "home.drip"]);
+    assert_eq!(
+        (code, text.as_str()),
+        (0, "Changed home.drip\nNo mistakes left\n")
+    );
+    let read = |name| std::fs::read_to_string(folder.join(name)).unwrap();
+    assert_eq!(read("home.drip"), HOME.replace("totl", "total"));
+    assert_eq!(
+        (read("stops.drip"), read("plugins/http.drip")),
+        (STOPS.into(), HTTP.into())
+    );
+
+    let files = [("a.drip", "fn f() -> int { \"a\" }\n")];
+    let (_, code, text) = drip("fix-none", &files, &["fix", "a.drip"]);
+    assert_eq!(
+        (code, text.as_str()),
+        (1, "1 mistake left, which `drip check` shows\n")
+    );
+}
+
+#[test]
+fn at_answers_for_one_place() {
+    let files = [(
+        "a.drip",
+        "let size = 3\nlet name = \"a\"\nfn f() -> int {  }\n",
+    )];
+    let (_, code, text) = drip("at", &files, &["at", "a.drip:3:17", "--json"]);
+    assert_eq!(code, 0);
     assert!(
-        text.contains("bad.drip:1:5: ") && text.contains("none.drip: "),
+        text.starts_with("{\"wants\":\"int\",\"may_pause\":true,\"may_change_state\":true,\"why\":null,\"names\":[")
+            && text.contains("{\"name\":\"size\",\"type\":\"int\",\"kind\":\"let\"}")
+            && !text.contains("\"name\":\"name\""),
+        "{text}"
+    );
+    for (place, code) in [
+        ("a.drip:9:1", 1),
+        ("a.drip:0:0", 1),
+        ("a.drip:1:99", 1),
+        ("a.drip", 2),
+    ] {
+        assert_eq!(drip("at", &files, &["at", place]).1, code, "{place}");
+    }
+}
+
+#[test]
+fn explain_shows_both_sides() {
+    let (_, code, text) = drip("explain", &[], &["explain", "e046"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        text,
+        "E046 Outside a loop\n\n\
+         `break` and `continue` belong to the loop around them. `return` ends a function.\n\n\
+         Wrong:\n  fn f(x: int) { if x == 1 { break } }\n\n\
+         Right:\n  fn f(xs: [int]) { for x in xs { if x == 1 { break } } }\n"
+    );
+    let (_, code, text) = drip("explain", &[], &["explain", "E999"]);
+    assert_eq!(code, 2);
+    assert!(
+        text.contains("There is no code `E999`") && text.contains("  E013 "),
         "{text}"
     );
 }
@@ -90,6 +205,9 @@ fn a_wrong_command_shows_how_to_use_it() {
         &["fmt"],
         &["run", "a.drip"],
         &["check", "--check", "a.drip"],
+        &["fix", "--json", "a.drip"],
+        &["explain"],
+        &["at", "a.drip:x:1"],
     ] {
         let (_, code, text) = drip("usage", &[], args);
         assert_eq!(code, 2);

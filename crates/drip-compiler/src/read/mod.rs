@@ -263,9 +263,11 @@ impl Reader<'_> {
             Some(fix.to_string())
         };
         self.errors.push(Error {
+            code: "E001",
             span,
             message: message.into(),
             fix,
+            ..Error::default()
         });
         Stop
     }
@@ -278,6 +280,19 @@ impl Reader<'_> {
             span = Span { start: end, end };
         }
         self.error_at(span, message, fix)
+    }
+
+    /// An error at the next word, which has exactly one word that belongs there.
+    fn replace(&mut self, right: &str) -> Stop {
+        let span = self.word_span(self.at);
+        let stop = self.error(
+            format!("There is no {}", self.found()),
+            &format!("write `{right}`"),
+        );
+        if let Some(error) = self.errors.last_mut() {
+            error.edit(span, right);
+        }
+        stop
     }
 
     /// The next word, for a message.
@@ -595,10 +610,7 @@ impl Reader<'_> {
         } else {
             return false;
         };
-        self.error(
-            format!("There is no {}", self.found()),
-            &format!("write `{right}`"),
-        );
+        self.replace(right);
         true
     }
 

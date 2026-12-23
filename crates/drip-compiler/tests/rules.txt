@@ -1,0 +1,1860 @@
+=== Files: a name of another file needs `use` and `pub`
+--- good
+use stops
+fn f() -> int { stops.total(2) }
+>>> stops
+pub fn total(n: int) -> int { n * 2 }
+--- bad
+use stops
+fn f() -> int { stops.total(2) }
+>>> stops
+fn total(n: int) -> int { n * 2 }
+--- says
+app:2:23: E004: `stops.total` is private to its file
+  2 | fn f() -> int { stops.total(2) }
+    |                       ^^^^^
+  stops:1:4: it's declared here
+  1 | fn total(n: int) -> int { n * 2 }
+    |    ^^^^^
+  Fix: write `pub` before it in `stops.drip`, if others may use it
+=== Files: only files that exist can be used
+--- good
+use bus
+fn f(id: bus.StopId) -> text { id.raw }
+--- bad
+use buss
+fn f() -> int { 1 }
+--- says
+app:1:5: E002: There is no file or plugin called `buss`
+  1 | use buss
+    |     ^^^^
+  Fix: write `use bus`
+=== Files: modules can't use each other in a circle
+--- good
+use one
+fn f() -> int { one.a() }
+>>> one
+use two
+pub fn a() -> int { two.b() }
+>>> two
+pub fn b() -> int { 1 }
+--- bad
+use one
+fn f() -> int { one.a() }
+>>> one
+use two
+pub fn a() -> int { two.b() }
+>>> two
+use one
+pub fn b() -> int { 1 }
+--- says
+two:1:5: E003: Files can't use each other in a circle: `one` uses `two` uses `one`
+  1 | use one
+    |     ^^^
+  Fix: move what both need to a file of its own
+=== Files: a name that nothing has
+--- good
+let threshold = 75
+fn low(n: int) -> bool { n < threshold }
+--- bad
+let threshold = 75
+fn low(n: int) -> bool { n < treshold }
+--- says
+app:2:30: E006: There is no name called `treshold`
+  2 | fn low(n: int) -> bool { n < treshold }
+    |                              ^^^^^^^^
+  Fix: write `threshold`
+=== Files: a name of another file that isn't there names the closest one
+--- good
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+--- bad
+use bus
+source stops: [bus.Stop] = bus.fetch_stop()
+--- says
+app:2:32: E006: There is no `fetch_stop` in `bus`
+  2 | source stops: [bus.Stop] = bus.fetch_stop()
+    |                                ^^^^^^^^^^
+  Fix: write `bus.fetch_stops`
+=== Files: two things can't have one name
+--- good
+fn one() -> int { 1 }
+fn two() -> int { 2 }
+--- bad
+fn one() -> int { 1 }
+fn one() -> int { 2 }
+--- says
+app:2:4: E005: There are two things called `one`
+  2 | fn one() -> int { 2 }
+    |    ^^^
+  app:1:4: the first one is here
+  1 | fn one() -> int { 1 }
+    |    ^^^
+  Fix: give one of them another name
+=== Types: a value has the type that is asked for
+--- good
+fn area(w: num) -> num { w * w }
+fn f() -> num { area(2.5) }
+--- bad
+fn area(w: num) -> num { w * w }
+fn f() -> num { area("2.5") }
+--- says
+app:2:22: E010: `"2.5"` is a `text`, but the input `w` of `area` takes a `num`
+  2 | fn f() -> num { area("2.5") }
+    |                      ^^^^^
+=== Types: the names that fit are offered
+--- good
+type Course { id: int, name: text }
+fn show(id: int) { }
+fn f(course: Course) { show(course.id) }
+--- bad
+type Course { id: int, name: text }
+fn show(id: int) { }
+fn f(course: Course) { show(course.name) }
+--- says
+app:3:29: E010: `course.name` is a `text`, but the input `id` of `show` takes an `int`
+  3 | fn f(course: Course) { show(course.name) }
+    |                             ^^^^^^^^^^^
+  Fix: `course.id` fits here
+=== Types: a list holds one type
+--- good
+let xs = [1, 2.5]
+--- bad
+let xs = [1, "two"]
+--- says
+app:1:14: E010: `"two"` is a `text`, but this list holds an `int`
+  1 | let xs = [1, "two"]
+    |              ^^^^^
+=== Types: the key of a map is an `int`, a `text`, a plain `enum` or a `new` type of these
+--- good
+enum Day { Mon, Tue }
+fn f(hours: [Day: int]) -> int { hours[.Mon] ?? 0 }
+--- bad
+fn f(hours: [num: int]) -> int { hours.len }
+--- says
+app:1:14: E019: A `num` can't be the key of a map
+  1 | fn f(hours: [num: int]) -> int { hours.len }
+    |              ^^^
+  Fix: a key is an `int`, a `text`, an `enum` without values, or a `new` type of these
+=== Types: a list can't hold a `T?`
+--- good
+fn f(xs: [text]) -> int { xs.len }
+--- bad
+fn f(xs: [text?]) -> int { xs.len }
+--- says
+app:1:11: E018: A list can't hold a `text?`
+  1 | fn f(xs: [text?]) -> int { xs.len }
+    |           ^^^^^
+  Fix: use an `enum` or a record that says what is missing
+=== Types: a map can't hold a `T?`, also when it comes from a `T`
+--- good
+fn f(xs: [int]) -> [int] { xs.map(x => x * 2) }
+--- bad
+fn half(x: int) -> int? { if x % 2 == 0 { div(x, 2) } else { nil } }
+fn f(xs: [int]) -> int { xs.map(half).len }
+--- says
+app:2:26: E018: This gives a `[int?]`, and lists and maps can't hold a `T?`
+  2 | fn f(xs: [int]) -> int { xs.map(half).len }
+    |                          ^^^^^^^^^^^^
+  Fix: use an `enum` or a record that says what is missing
+=== Types: a `T?` can't hold another `T?`
+--- good
+type Box<T> { inside: T? }
+fn f(b: Box<int>) -> int { b.inside ?? 0 }
+--- bad
+type Box<T> { inside: T? }
+type Maybe = new int?
+fn f(b: (Maybe?)?) { }
+--- says
+app:3:9: E018: A `T?` can't hold another `T?`
+  3 | fn f(b: (Maybe?)?) { }
+    |         ^^^^^^^^^
+  Fix: write one `?`
+=== Types: a `T!` is only the result of a function
+--- good
+fn f() -> int! { 1 }
+--- bad
+fn f(x: int!) { }
+--- says
+app:1:9: E017: `int!` can only be the result of a function
+  1 | fn f(x: int!) { }
+    |         ^^^^
+  Fix: handle the error where the function is called, and keep only the value
+=== Types: a value that starts empty says its type
+--- good
+state found: [text] = []
+--- bad
+state found = []
+--- says
+app:1:15: E011: Nothing here says what this empty list will hold
+  1 | state found = []
+    |               ^^
+  Fix: write its type, as in `var found: [text] = []`
+=== Types: a `nil` alone says nothing about its type
+--- good
+state note: text? = nil
+--- bad
+state note = nil
+--- says
+app:1:14: E011: Nothing here says what this will hold when it isn't `nil`
+  1 | state note = nil
+    |              ^^^
+  Fix: write its type, as in `state note: text? = nil`
+=== Types: there is no `any`
+--- good
+fn f<T>(x: T) -> T { x }
+--- bad
+fn f(x: any) { }
+--- says
+app:1:9: E006: There is no type called `any`
+  1 | fn f(x: any) { }
+    |         ^^^
+=== Types: words from other languages
+--- good
+fn f(xs: [text]) -> int { xs.len }
+--- bad
+fn f(xs: List<text>) -> int { xs.len }
+--- says
+app:1:10: E012: There is no type called `List`
+  1 | fn f(xs: List<text>) -> int { xs.len }
+    |          ^^^^^^^^^^
+  Fix: write `[text]`
+=== Types: `string` is `text`
+--- good
+fn f(name: text) { }
+--- bad
+fn f(name: string) { }
+--- says
+app:1:12: E006: There is no type called `string`
+  1 | fn f(name: string) { }
+    |            ^^^^^^
+  Fix: write `text`
+=== Types: an `enum` has 256 cases at most
+--- good
+enum Two { A, B }
+--- bad
+enum Many { C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C17, C18, C19, C20, C21, C22, C23, C24, C25, C26, C27, C28, C29, C30, C31, C32, C33, C34, C35, C36, C37, C38, C39, C40, C41, C42, C43, C44, C45, C46, C47, C48, C49, C50, C51, C52, C53, C54, C55, C56, C57, C58, C59, C60, C61, C62, C63, C64, C65, C66, C67, C68, C69, C70, C71, C72, C73, C74, C75, C76, C77, C78, C79, C80, C81, C82, C83, C84, C85, C86, C87, C88, C89, C90, C91, C92, C93, C94, C95, C96, C97, C98, C99, C100, C101, C102, C103, C104, C105, C106, C107, C108, C109, C110, C111, C112, C113, C114, C115, C116, C117, C118, C119, C120, C121, C122, C123, C124, C125, C126, C127, C128, C129, C130, C131, C132, C133, C134, C135, C136, C137, C138, C139, C140, C141, C142, C143, C144, C145, C146, C147, C148, C149, C150, C151, C152, C153, C154, C155, C156, C157, C158, C159, C160, C161, C162, C163, C164, C165, C166, C167, C168, C169, C170, C171, C172, C173, C174, C175, C176, C177, C178, C179, C180, C181, C182, C183, C184, C185, C186, C187, C188, C189, C190, C191, C192, C193, C194, C195, C196, C197, C198, C199, C200, C201, C202, C203, C204, C205, C206, C207, C208, C209, C210, C211, C212, C213, C214, C215, C216, C217, C218, C219, C220, C221, C222, C223, C224, C225, C226, C227, C228, C229, C230, C231, C232, C233, C234, C235, C236, C237, C238, C239, C240, C241, C242, C243, C244, C245, C246, C247, C248, C249, C250, C251, C252, C253, C254, C255, C256 }
+--- says
+app:1:1439: E026: An `enum` has at most 256 cases, and `Many` has 257
+  1 | enum Many { C0, C1, C2, C3, C4, C5, C6, C7, C8, C9, C10, C11, C12, C13, C14, C15, C16, C17, C18, C19, C20, C21, C22, C23, C24, C25, C26, C27, C28, C29, C30, C31, C32, C33, C34, C35, C36, C37, C38, C39, C40, C41, C42, C43, C44, C45, C46, C47, C48, C49, C50, C51, C52, C53, C54, C55, C56, C57, C58, C59, C60, C61, C62, C63, C64, C65, C66, C67, C68, C69, C70, C71, C72, C73, C74, C75, C76, C77, C78, C79, C80, C81, C82, C83, C84, C85, C86, C87, C88, C89, C90, C91, C92, C93, C94, C95, C96, C97, C98, C99, C100, C101, C102, C103, C104, C105, C106, C107, C108, C109, C110, C111, C112, C113, C114, C115, C116, C117, C118, C119, C120, C121, C122, C123, C124, C125, C126, C127, C128, C129, C130, C131, C132, C133, C134, C135, C136, C137, C138, C139, C140, C141, C142, C143, C144, C145, C146, C147, C148, C149, C150, C151, C152, C153, C154, C155, C156, C157, C158, C159, C160, C161, C162, C163, C164, C165, C166, C167, C168, C169, C170, C171, C172, C173, C174, C175, C176, C177, C178, C179, C180, C181, C182, C183, C184, C185, C186, C187, C188, C189, C190, C191, C192, C193, C194, C195, C196, C197, C198, C199, C200, C201, C202, C203, C204, C205, C206, C207, C208, C209, C210, C211, C212, C213, C214, C215, C216, C217, C218, C219, C220, C221, C222, C223, C224, C225, C226, C227, C228, C229, C230, C231, C232, C233, C234, C235, C236, C237, C238, C239, C240, C241, C242, C243, C244, C245, C246, C247, C248, C249, C250, C251, C252, C253, C254, C255, C256 }
+    |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               ^^^^
+  Fix: put some of them in an `enum` of their own, or use a `text`
+=== Own types: a `new` type and what is inside can't stand in for each other
+--- good
+type CourseId = new text
+fn open_course(id: CourseId) { }
+fn f(id: text) { open_course(CourseId(id)) }
+--- bad
+type CourseId = new text
+fn open_course(id: CourseId) { }
+fn f(id: text) { open_course(id) }
+--- says
+app:3:30: E010: `id` is a `text`, but the input `id` of `open_course` takes a `CourseId`
+  3 | fn f(id: text) { open_course(id) }
+    |                              ^^
+  Fix: write `CourseId(id)` if it is one
+=== Own types: `.raw` gives the text back
+--- good
+type CourseId = new text
+fn f(id: CourseId) -> text { id.raw }
+--- bad
+type CourseId = new text
+fn f(id: CourseId) -> text { id }
+--- says
+app:2:30: E010: `id` is a `CourseId`, but this function gives a `text`
+  2 | fn f(id: CourseId) -> text { id }
+    |                              ^^
+  Fix: write `id.raw`
+=== Own types: a bare number is never a `duration`
+--- good
+on every(1s) { }
+fn f() { wait(300ms) }
+--- bad
+fn f() { wait(300) }
+--- says
+app:1:15: E010: `300` is a number, but the input `time` of `wait` takes a `duration`
+  1 | fn f() { wait(300) }
+    |               ^^^
+  Fix: say which unit: `300ms` or `300s`
+=== Own types: `time - time` gives a `duration`
+--- good
+fn since(a: time, b: time) -> duration { b - a }
+--- bad
+fn since(a: time, b: time) -> time { b - a }
+--- says
+app:1:38: E010: `b - a` is a `duration`, but this function gives a `time`
+  1 | fn since(a: time, b: time) -> time { b - a }
+    |                                      ^^^^^
+  Fix: `b` and `a` fit here
+=== Own types: a `time` becomes a `date` only with a time zone
+--- good
+fn day(t: time, zone: Zone) -> date { t.date(in: zone) }
+--- bad
+fn day(t: time) -> date { t.date() }
+--- says
+app:1:27: E020: `date` needs `in`
+  1 | fn day(t: time) -> date { t.date() }
+    |                           ^^^^^^^^
+  Fix: its inputs are `in: Zone`
+=== Numbers: a `num` becomes an `int` only with `round`, `floor` or `ceil`
+--- good
+fn f(n: num) -> int { round(n) }
+--- bad
+fn f(n: num) -> int { n }
+--- says
+app:1:23: E010: `n` is a `num`, but this function gives an `int`
+  1 | fn f(n: num) -> int { n }
+    |                       ^
+  Fix: write `round(n)`, or use `floor` or `ceil`
+=== Numbers: `/` always gives a `num`
+--- good
+fn half(n: int) -> int { div(n, 2) }
+--- bad
+fn half(n: int) -> int { n / 2 }
+--- says
+app:1:26: E010: `n / 2` is a `num`, but this function gives an `int`
+  1 | fn half(n: int) -> int { n / 2 }
+    |                          ^^^^^
+  Fix: `/` always gives a `num`. Write `div(a, b)` for a whole number
+=== Numbers: `is_whole` is asked of a `num`
+--- good
+fn f(n: num) -> bool { n.is_whole }
+--- bad
+fn f(n: int) -> bool { n.is_whole }
+--- says
+app:1:26: E008: An `int` has no `is_whole`
+  1 | fn f(n: int) -> bool { n.is_whole }
+    |                          ^^^^^^^^
+=== Text: `+` doesn't join text
+--- good
+fn hello(name: text) -> text { "Hello {name}" }
+--- bad
+fn hello(name: text) -> text { "Hello " + name }
+--- says
+app:1:32: E028: `+` doesn't join text
+  1 | fn hello(name: text) -> text { "Hello " + name }
+    |                                ^^^^^^^^^^^^^^^
+  Fix: write `"Hello {name}"`
+=== Text: a record can't be put in a text
+--- good
+type Course { name: text }
+fn f(c: Course) -> text { "{c.name}!" }
+--- bad
+type Course { name: text }
+fn f(c: Course) -> text { "{c}!" }
+--- says
+app:2:29: E010: A `Course` can't be put in a text
+  2 | fn f(c: Course) -> text { "{c}!" }
+    |                             ^
+  Fix: write one of its fields, such as `c.name`
+=== Text: a `T?` can't be put in a text
+--- good
+fn f(note: text?) -> text { "Note: {note ?? "none"}" }
+--- bad
+fn f(note: text?) -> text { "Note: {note}" }
+--- says
+app:1:37: E013: `note` can be `nil`, and then the text has nothing to show
+  1 | fn f(note: text?) -> text { "Note: {note}" }
+    |                                     ^^^^
+  Fix: write `note ?? ..` with what to show then
+=== Lists: `m["a"]` always gives a `V?`
+--- good
+fn f(m: [text: int]) -> int { m["a"] ?? 0 }
+--- bad
+fn f(m: [text: int]) -> int { m["a"] }
+--- says
+app:1:31: E013: `m["a"]` can be `nil`, but this function gives an `int`
+  1 | fn f(m: [text: int]) -> int { m["a"] }
+    |                               ^^^^^^
+  Fix: use `??` for another value, `if let` to look inside, or `else { return }` after a `let`
+=== Lists: an input can't change
+--- good
+fn f(xs: [int]) -> [int] {
+  var copy = xs
+  copy.push(1)
+  return copy
+}
+--- bad
+fn f(xs: [int]) -> [int] {
+  xs.push(1)
+  return xs
+}
+--- says
+app:2:3: E030: `xs` is an input, and inputs never change
+  2 |   xs.push(1)
+    |   ^^^^^^^^^^
+  Fix: change a copy, `var copy = xs`, and give it back
+=== Lists: a `let` can't change
+--- good
+fn f() -> int {
+  var xs = [1]
+  xs.push(2)
+  return xs.len
+}
+--- bad
+fn f() -> int {
+  let xs = [1]
+  xs.push(2)
+  return xs.len
+}
+--- says
+app:3:3: E030: `xs` is a `let`, and that never changes
+  3 |   xs.push(2)
+    |   ^^^^^^^^^^
+  app:2:7: it's declared here
+  2 |   let xs = [1]
+    |       ^^
+  Fix: write `var xs`
+=== Lists: only what is there can be called
+--- good
+fn f(xs: [int]) -> int { xs.len }
+--- bad
+fn f(xs: [int]) -> int { xs.length }
+--- says
+app:1:29: E008: A `[int]` has no `length`
+  1 | fn f(xs: [int]) -> int { xs.length }
+    |                             ^^^^^^
+  Fix: write `xs.len`
+=== Lists: `find` looks a record up by its `key`
+--- good
+type Course { key id: text, name: text }
+fn f(courses: [Course]) -> Course? { courses.find("AP1") }
+--- bad
+type Course { id: text, name: text }
+fn f(courses: [Course]) -> Course? { courses.find("AP1") }
+--- says
+app:2:38: E019: `find` looks for a `key`, and a `Course` has none
+  2 | fn f(courses: [Course]) -> Course? { courses.find("AP1") }
+    |                                      ^^^^^^^^^^^^^^^^^^^
+  Fix: write what to look for, as in `items.find(item => item.name == name)`
+=== Lists: `cards.sum(.likes)` is short for a small function
+--- good
+type Card { likes: int }
+fn f(cards: [Card]) -> int { cards.sum(.likes) }
+--- bad
+type Card { likes: int, title: text }
+fn f(cards: [Card]) -> int { cards.sum(.title) }
+--- says
+app:2:30: E019: A `text` can't be added up, so `sum` can't take it
+  2 | fn f(cards: [Card]) -> int { cards.sum(.title) }
+    |                              ^^^^^^^^^^^^^^^^^
+  Fix: say which number, as in `items.sum(.price)`
+=== Records: every field without a default is given
+--- good
+type Item { id: int, name: text, count: int = 1 }
+fn f() -> Item { Item { id: 1, name: "Milk" } }
+--- bad
+type Item { id: int, name: text, count: int = 1 }
+fn f() -> Item { Item { id: 1 } }
+--- says
+app:2:18: E021: `Item` needs `name`, which has no default
+  2 | fn f() -> Item { Item { id: 1 } }
+    |                  ^^^^
+  Fix: add `name: ..`, which takes a `text`
+=== Records: only fields that exist
+--- good
+type Item { id: int, name: text }
+fn f(name: text) -> Item { Item { id: 1, name } }
+--- bad
+type Item { id: int, name: text }
+fn f() -> Item { Item { id: 1, nam: "Milk" } }
+--- says
+app:2:32: E008: `Item` has no field `nam`
+  2 | fn f() -> Item { Item { id: 1, nam: "Milk" } }
+    |                                ^^^
+  Fix: write `name`
+=== Records: made with braces
+--- good
+type Item { id: int }
+fn f() -> Item { Item { id: 1 } }
+--- bad
+type Item { id: int }
+fn f() -> Item { Item(id: 1) }
+--- says
+app:2:18: E021: A record is made with braces, not with `Item( )`
+  2 | fn f() -> Item { Item(id: 1) }
+    |                  ^^^^^^^^^^^
+  Fix: write `Item { .. }`
+=== Records: only the file that declares a type can set its fields
+--- good
+use shop
+fn f(item: shop.Item) { shop.take(item) }
+>>> shop
+pub type Item { id: int, count: int }
+pub fn take(item: Item) { item.count -= 1 }
+--- bad
+use shop
+fn f(item: shop.Item) { item.count -= 1 }
+>>> shop
+pub type Item { id: int, count: int }
+pub fn take(item: Item) { item.count -= 1 }
+--- says
+app:2:25: E032: Only `shop.drip` can set the fields of `shop.Item`
+  2 | fn f(item: shop.Item) { item.count -= 1 }
+    |                         ^^^^^^^^^^
+  shop:1:26: `count` is declared here
+  1 | pub type Item { id: int, count: int }
+    |                          ^^^^^
+  Fix: call one of its functions, such as `shop.take(item)`
+=== Records: the `key` can't change
+--- good
+type Item { key id: int, count: int }
+fn f(old: Item) -> Item { Item { ..old, id: 2 } }
+--- bad
+type Item { key id: int, count: int }
+fn f(old: Item) { old.id = 2 }
+--- says
+app:2:19: E033: `id` is the `key` of `Item`, so it can't change
+  2 | fn f(old: Item) { old.id = 2 }
+    |                   ^^^^^^
+  Fix: make another record: `Item { ..old, id: .. }`
+=== Records: one `key` at most
+--- good
+type Item { key id: int, count: int }
+--- bad
+type Item { key id: int, key count: int }
+--- says
+app:1:30: E035: `Item` has two keys
+  1 | type Item { key id: int, key count: int }
+    |                              ^^^^^
+  app:1:17: the first one is here
+  1 | type Item { key id: int, key count: int }
+    |                 ^^
+  Fix: leave out one `key`. To tell them apart by both, make one field from the two
+=== Records: `Item { id }` is a record, and `Swipe { away }` a behaviour with a block
+--- good
+use background
+type Item { id: int }
+fn made(id: int) -> Item { Item { id } }
+state items: [Item] = []
+view Row(item: Item) {
+  card {
+    Swipe { items.clear() }
+    text("{item.id}")
+  }
+}
+--- bad
+use background
+state items: [int] = []
+view Row(item: int) {
+  card {
+    Swipe { item }
+    text("{item}")
+  }
+}
+--- says
+app:5:13: E082: `item` is worked out here, but nothing uses it
+  5 |     Swipe { item }
+    |             ^^^^
+  Fix: give it a name with `let`, or leave it out
+=== Names: a `let` never changes
+--- good
+fn f() -> int {
+  var n = 1
+  n = 2
+  return n
+}
+--- bad
+fn f() -> int {
+  let n = 1
+  n = 2
+  return n
+}
+--- says
+app:3:3: E030: `n` is a `let`, and that never changes
+  3 |   n = 2
+    |   ^
+  app:2:7: it's declared here
+  2 |   let n = 1
+    |       ^
+  Fix: write `var n`
+=== Names: a name can't hide another one in the same function
+--- good
+fn f(n: int) -> int {
+  let m = n + 1
+  return m
+}
+--- bad
+fn f(n: int) -> int {
+  let n = n + 1
+  return n
+}
+--- says
+app:2:7: E007: `n` would hide the one that is already here
+  2 |   let n = n + 1
+    |       ^
+  app:1:6: the first one is here
+  1 | fn f(n: int) -> int {
+    |      ^
+  Fix: use another name
+=== Names: a `let` of a file is worked out by the build
+--- good
+let day = 24 * 60
+--- bad
+state hours = 24
+let day = hours * 60
+--- says
+app:2:11: E055: `hours` is state, so it can't be used in a `let` of a file, which the build works out
+  2 | let day = hours * 60
+    |           ^^^^^
+  Fix: use a `state` and set it in an event, or write a function that works it out
+=== Names: a `let` of a file can't need itself
+--- good
+let a = 1
+let b = a + 1
+--- bad
+let a = b + 1
+let b = a + 1
+--- says
+app:1:5: E011: The value of `a` needs `a` itself
+  1 | let a = b + 1
+    |     ^
+  Fix: start it with something else
+=== State: drawing never changes it
+--- good
+state seen = 0
+screen Home() {
+  on open { seen += 1 }
+  text("{seen}")
+}
+--- bad
+state seen = 0
+screen Home() {
+  seen += 1
+  text("{seen}")
+}
+--- says
+app:3:3: E052: `seen` can't change while drawing
+  3 |   seen += 1
+    |   ^^^^
+  Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== State: drawing never changes it, also not in a function that is called
+--- good
+state seen = 0
+fn look() -> int { seen }
+screen Home() { text("{look()}") }
+--- bad
+state seen = 0
+fn note() -> int {
+  seen += 1
+  return seen
+}
+fn look() -> int { note() }
+screen Home() { text("{look()}") }
+--- says
+app:7:24: E052: `look` changes state, so it can't be used while drawing
+  7 | screen Home() { text("{look()}") }
+    |                        ^^^^^^
+  app:6:20: `look` calls `note` here
+  6 | fn look() -> int { note() }
+    |                    ^^^^^^
+  app:3:3: `note` changes state here, at `seen`
+  3 |   seen += 1
+    |   ^^^^
+  Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== State: starts again when another value changes
+--- good
+view Field(otp: text) {
+  state code = "" for otp
+  input(value: code) { new => code = new }
+}
+--- bad
+view Field(otp: text) {
+  state code = "" for opt
+  input(value: code) { new => code = new }
+}
+--- says
+app:2:23: E006: There is no name called `opt`
+  2 |   state code = "" for opt
+    |                       ^^^
+  Fix: write `otp`
+=== Saved: functions and handles can't be saved
+--- good
+type Photo { name: text, taken: time }
+saved photos: [Photo] = []
+--- bad
+type Photo { name: text, picture: Image }
+saved photos: [Photo] = []
+--- says
+app:2:15: E074: `photos` can't be saved, because it holds `Image` in `Photo.picture`
+  2 | saved photos: [Photo] = []
+    |               ^^^^^^^
+  Fix: functions and what the engine owns can't be saved. Use `state`, or leave that part out
+=== Saved: a view in a `list` needs a `key` to keep a value
+--- good
+type Item { key id: int }
+view Row(item: Item) {
+  saved open = false
+  button("{item.id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item) } }
+--- bad
+type Item { id: int }
+view Row(item: Item) {
+  saved open = false
+  button("{item.id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item) } }
+--- says
+app:6:49: E073: `Row` keeps a `saved` value, but the items of this list have no `key` to keep it by
+  6 | view All(items: [Item]) { list(items) { item => Row(item) } }
+    |                                                 ^^^^^^^^^
+  app:3:16: `Row` keeps a `saved` value here
+  3 |   saved open = false
+    |                ^^^^^
+  Fix: write `key` before the field that tells the items apart
+=== Choices: a condition is a `bool`
+--- good
+fn f(name: text) -> int { if name.len > 0 { 1 } else { 0 } }
+--- bad
+fn f(name: text) -> int { if name { 1 } else { 0 } }
+--- says
+app:1:30: E010: A condition is a `bool`, but `name` is a `text`
+  1 | fn f(name: text) -> int { if name { 1 } else { 0 } }
+    |                              ^^^^
+  Fix: write `name.len > 0`
+=== Choices: a `match` covers every case
+--- good
+enum Load { Waiting, Done(count: int), Failed(why: text) }
+fn f(load: Load) -> text {
+  match load {
+    .Done(count) => "{count}"
+    .Failed(why) => why
+    .Waiting => "Loading"
+  }
+}
+--- bad
+enum Load { Waiting, Done(count: int), Failed(why: text) }
+fn f(load: Load) -> text {
+  match load {
+    .Done(count) => "{count}"
+  }
+}
+--- says
+app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
+  3 |   match load {
+    |   ^^^^^
+  Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Choices: a case names its values
+--- good
+enum Load { Done(count: int), Failed }
+fn f(load: Load) -> int { match load { .Done(count) => count, .Failed => 0 } }
+--- bad
+enum Load { Done(count: int), Failed }
+fn f(load: Load) -> int { match load { .Done(a, b) => a, .Failed => 0 } }
+--- says
+app:2:41: E025: `.Done` holds 1 value, but 2 are named here
+  2 | fn f(load: Load) -> int { match load { .Done(a, b) => a, .Failed => 0 } }
+    |                                         ^^^^
+  Fix: write a name for each, or `_` for one you don't use
+=== Choices: every branch gives the same type
+--- good
+fn f(a: bool) -> num {
+  let x = if a { 1 } else { 2.5 }
+  return x
+}
+--- bad
+fn f(a: bool) -> int {
+  let x = if a { 1 } else { "two" }
+  return x
+}
+--- says
+app:2:29: E010: `"two"` is a `text`, but the other branches give an `int`
+  2 |   let x = if a { 1 } else { "two" }
+    |                             ^^^^^
+=== Choices: `for` goes over a list or a map
+--- good
+fn f(n: int) -> int {
+  var sum = 0
+  for i in 0..n { sum += i }
+  return sum
+}
+--- bad
+fn f(n: int) -> int {
+  var sum = 0
+  for i in n { sum += i }
+  return sum
+}
+--- says
+app:3:12: E010: A `for` goes over a list or a map, but `n` is an `int`
+  3 |   for i in n { sum += i }
+    |            ^
+  Fix: write `0..n` for the numbers up to it
+=== Choices: `break` is only in a loop
+--- good
+fn f(xs: [int]) { for x in xs { if x == 1 { break } } }
+--- bad
+fn f(x: int) { if x == 1 { break } }
+--- says
+app:1:28: E046: `break` works only in a `for` or a `while`
+  1 | fn f(x: int) { if x == 1 { break } }
+    |                            ^^^^^
+  Fix: use `return` to leave the function
+=== Nothing: a `T?` is looked into first
+--- good
+type Item { note: text? }
+fn f(item: Item) -> int {
+  let note = item.note else { return 0 }
+  return note.len
+}
+--- bad
+type Item { note: text? }
+fn f(item: Item) -> int { item.note.len }
+--- says
+app:2:27: E013: `item.note` can be `nil`, so it may have no `len`
+  2 | fn f(item: Item) -> int { item.note.len }
+    |                           ^^^^^^^^^
+  Fix: write `if let x = item.note { x.len }`, or `let x = item.note else { return }` before it
+=== Nothing: the block after `else` leaves
+--- good
+fn f(note: text?) -> int {
+  let found = note else { return 0 }
+  return found.len
+}
+--- bad
+fn log(why: text) { }
+fn f(note: text?) -> int {
+  let found = note else { log("none") }
+  return found.len
+}
+--- says
+app:3:39: E016: The block after `else` has to leave, because there is no value to go on with
+  3 |   let found = note else { log("none") }
+    |                                       ^
+  Fix: end it with `return`
+=== Nothing: `??` only where something can be missing
+--- good
+fn f(note: text?) -> text { note ?? "none" }
+--- bad
+fn f(note: text) -> text { note ?? "none" }
+--- says
+app:1:28: E015: `note` is never `nil`, so `??` does nothing
+  1 | fn f(note: text) -> text { note ?? "none" }
+    |                            ^^^^^^^^^^^^^^
+  Fix: leave out the `??` and what follows
+=== Nothing: `if let` only where something can be missing
+--- good
+view Note(note: text?) { if let it = note { text(it) } }
+--- bad
+view Note(note: text) { if let it = note { text(it) } }
+--- says
+app:1:37: E015: `note` is never `nil`, so `if let` asks nothing
+  1 | view Note(note: text) { if let it = note { text(it) } }
+    |                                     ^^^^
+  Fix: write `let it = note`
+=== Errors: a `T!` is always handled
+--- good
+use http
+needs Http("a.com")
+fn f() -> text! {
+  let page = Http.get("/") else fail
+  return page.body
+}
+--- bad
+use http
+needs Http("a.com")
+fn f() -> text! {
+  let page = Http.get("/")
+  return page.body
+}
+--- says
+app:4:14: E014: `Http.get` can fail, and nothing handles that
+  4 |   let page = Http.get("/")
+    |              ^^^^^^^^^^^^^
+  Fix: give it a name with `let x = .. else fail`, or handle it with `else err { }`
+=== Errors: `else` only where something can go wrong
+--- good
+fn f() -> int { 1 }
+fn g() -> int {
+  let x = f()
+  return x
+}
+--- bad
+fn f() -> int { 1 }
+fn g() -> int {
+  let x = f() else { return 0 }
+  return x
+}
+--- says
+app:3:15: E015: `f()` can't fail and is never `nil`, so the `else` does nothing
+  3 |   let x = f() else { return 0 }
+    |               ^^^^^^^^^^^^^^^^^
+  Fix: leave out the `else`
+=== Errors: `fail` only in a function that gives a `T!`
+--- good
+fn f(n: int) -> int! {
+  if n < 0 { fail("Too small") }
+  return n
+}
+--- bad
+fn f(n: int) -> int {
+  if n < 0 { fail("Too small") }
+  return n
+}
+--- says
+app:2:14: E041: `fail` ends a function that gives a `T!`, but `f` gives `int`
+  2 |   if n < 0 { fail("Too small") }
+    |              ^^^^
+  Fix: write `-> int!` as the result of `f`
+=== Errors: `else fail` only where someone gets the error
+--- good
+use bus
+fn f() -> int! {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+--- bad
+use bus
+state count = 0
+screen Home() {
+  button("Load") {
+    let all = bus.fetch_stops() else fail
+    count = all.len
+  }
+}
+--- says
+app:5:38: E041: `else fail` hands the error to the caller, and here nobody would get the error
+  5 |     let all = bus.fetch_stops() else fail
+    |                                      ^^^^
+  Fix: handle it here: show `err.message`, and leave with `return`
+=== Errors: a `match` on an `enum` of the engine needs a `_`
+--- good
+fn f(err: Error) -> bool { match err { .Offline => true, _ => false } }
+--- bad
+fn f(err: Error) -> bool {
+  match err {
+    .Offline => true
+    .TimedOut => false
+    .Denied => false
+    .Full => false
+    .Failed(_) => false
+  }
+}
+--- says
+app:2:3: E024: `Error` comes from the engine, and a newer one can add a case
+  2 |   match err {
+    |   ^^^^^
+  Fix: add `_ => ..` for cases that don't exist yet
+=== Errors: each case of a kind of error says what went wrong
+--- good
+enum BuyError { SoldOut "There are none left", Other(Error) }
+fn buy() -> int!BuyError { fail(.SoldOut) }
+--- bad
+enum BuyError { SoldOut, Other(Error) }
+fn buy() -> int!BuyError { fail(.SoldOut) }
+--- says
+app:1:17: E042: `BuyError` is a kind of error, but `SoldOut` doesn't say what went wrong
+  1 | enum BuyError { SoldOut, Other(Error) }
+    |                 ^^^^^^^
+  app:2:17: it's used as a kind of error here
+  2 | fn buy() -> int!BuyError { fail(.SoldOut) }
+    |                 ^^^^^^^^
+  Fix: write a text after it, such as `SoldOut "Couldn't do it"`
+=== Errors: a kind becomes another only when that has a case for it
+--- good
+use bus
+enum BuyError { SoldOut "There are none left", Other(Error) }
+fn buy() -> int!BuyError {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+--- bad
+use bus
+enum BuyError { SoldOut "There are none left" }
+fn buy() -> int!BuyError {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+--- says
+app:4:31: E040: An error of the kind `Error` can't become a `BuyError` by itself
+  4 |   let all = bus.fetch_stops() else fail
+    |                               ^^^^^^^^^
+  Fix: handle it with `else err { }` and pick a case of `BuyError`, or add `Other(Error)` to `BuyError`
+=== Errors: `fail(err.message)` loses the kind
+--- good
+use bus
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err) }
+  return all.len
+}
+--- bad
+use bus
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err.message) }
+  return all.len
+}
+--- says
+app:3:47: warning W02: Only the text of `err` goes on from here. Whoever calls this can no longer tell its kind, such as `.Offline`
+  3 |   let all = bus.fetch_stops() else err { fail(err.message) }
+    |                                               ^^^^^^^^^^^
+  Fix: write `fail(err)`
+=== Errors: `else undo` only where an effect can fail
+--- good
+use http
+needs Http("a.com")
+type Card { likes: int }
+fn like(card: Card) {
+  card.likes += 1
+  Http.post("/like") else undo
+}
+--- bad
+type Card { likes: int }
+fn sent(card: Card) -> nil! { if card.likes > 9 { fail("Too many") } }
+fn like(card: Card) {
+  card.likes += 1
+  sent(card) else undo
+}
+--- says
+app:5:3: E043: `sent` never uses an effect, so there is nothing to wait for and to undo
+  5 |   sent(card) else undo
+    |   ^^^^^^^^^^
+  Fix: write `else err { }` and say what happens then
+=== Errors: a function that gives a value always gives one
+--- good
+fn f(n: int) -> int {
+  if n > 0 { return 1 }
+  return 0
+}
+--- bad
+fn f(n: int) -> int {
+  if n > 0 { return 1 }
+}
+--- says
+app:3:1: E044: This function gives an `int`, but it can end without a value
+  3 | }
+    | ^
+  Fix: write `return` with the value, also at the end
+=== Sources: the right side gives a `T!`
+--- good
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+--- bad
+fn sample() -> [text] { ["a"] }
+source stops: [text] = sample()
+--- says
+app:2:24: E045: What fetches a source gives a `T!`, but `sample()` is a `[text]`
+  2 | source stops: [text] = sample()
+    |                        ^^^^^^^^
+  Fix: call a function that can fail, such as one with `Http.get`. Use `let` or `state` for anything else
+=== Sources: a value other than a list is `nil` at first
+--- good
+use bus
+source seats: int = bus.fetch_seats(bus.StopId("a"))
+view Seats() { if let free = seats.value { text("{free}") } }
+--- bad
+use bus
+source seats: int = bus.fetch_seats(bus.StopId("a"))
+view Seats() { text("{seats.value}") }
+--- says
+app:3:23: E013: `seats.value` can be `nil`, and then the text has nothing to show
+  3 | view Seats() { text("{seats.value}") }
+    |                       ^^^^^^^^^^^
+  Fix: write `seats.value ?? ..` with what to show then
+=== Sources: one with inputs has a value for each set of inputs
+--- good
+use bus
+source seats(id: bus.StopId): int = bus.fetch_seats(id)
+view Seats(id: bus.StopId) { if seats(id).loading { text("Loading") } }
+--- bad
+use bus
+source seats(id: bus.StopId): int = bus.fetch_seats(id)
+view Seats(id: bus.StopId) { if seats.loading { text("Loading") } }
+--- says
+app:3:33: E020: `seats` has one value for each `id`
+  3 | view Seats(id: bus.StopId) { if seats.loading { text("Loading") } }
+    |                                 ^^^^^
+  Fix: write `seats(id)`
+=== Sources: `fresh for` takes a `duration`, which can't pause
+--- good
+use bus
+state boarding = false
+source stops: [bus.Stop] = bus.fetch_stops() fresh for if boarding { 10s } else { 5m }
+--- bad
+use bus
+fn age() -> duration {
+  wait(1s)
+  return 5m
+}
+source stops: [bus.Stop] = bus.fetch_stops() fresh for age()
+--- says
+app:6:56: E051: `age` may pause, so it can't be used in `fresh for` or `keep for`
+  6 | source stops: [bus.Stop] = bus.fetch_stops() fresh for age()
+    |                                                        ^^^^^
+  app:3:3: `age` pauses here, at `wait`
+  3 |   wait(1s)
+    |   ^^^^^^^^
+  Fix: use only constants and functions that work something out
+=== Sources: only its own file can set the value
+--- good
+use data
+fn f() { data.stops.refresh() }
+>>> data
+use bus
+pub source stops: [bus.Stop] = bus.fetch_stops()
+--- bad
+use data
+fn f() { data.stops.value = [] }
+>>> data
+use bus
+pub source stops: [bus.Stop] = bus.fetch_stops()
+--- says
+app:2:10: E031: `data.stops.value` belongs to another file, so only that file can change it
+  2 | fn f() { data.stops.value = [] }
+    |          ^^^^^^^^^^^^^^^^
+  Fix: write a `pub fn` in `data.drip` that does it, and call that
+=== Sources: `changed` tells records apart by their `key`
+--- good
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+on stops.changed { changes => toast("{changes.len} changes") }
+--- bad
+fn names() -> [text]! { ["a"] }
+source stops: [text] = names()
+on stops.changed { changes => toast("{changes.len} changes") }
+--- says
+app:3:4: E073: `changed` tells records apart by their `key`, and a `text` has none
+  3 | on stops.changed { changes => toast("{changes.len} changes") }
+    |    ^^^^^^^^^^^^^
+  Fix: write `key` before the field that says which one it is
+=== Scopes: only code in the scope can use its names
+--- good
+scope Account(key id: text) { saved pinned: [text] = [] }
+screen Home() in Account { text("{pinned.len}") }
+--- bad
+scope Account(key id: text) { saved pinned: [text] = [] }
+screen Home() { text("{pinned.len}") }
+--- says
+app:2:24: E060: `pinned` works only in the scope `Account`
+  2 | screen Home() { text("{pinned.len}") }
+    |                        ^^^^^^
+  Fix: write `in Account` before the `{` of `Home`
+=== Scopes: worked out for functions without `pub`
+--- good
+scope Account(key id: text) { saved pinned: [text] = [] }
+fn count() -> int { pinned.len }
+screen Home() in Account { text("{count()}") }
+--- bad
+scope Account(key id: text) { saved pinned: [text] = [] }
+fn count() -> int { pinned.len }
+screen Home() { text("{count()}") }
+--- says
+app:3:24: E060: `count` works only in the scope `Account`
+  3 | screen Home() { text("{count()}") }
+    |                        ^^^^^^^
+  Fix: write `in Account` before the `{` of `Home`
+=== Scopes: `Account.current` may be `nil`
+--- good
+scope Account(key id: text) { saved pinned: [text] = [] }
+view Name() { if let account = Account.current { text(account.id) } }
+--- bad
+scope Account(key id: text) { saved pinned: [text] = [] }
+view Name() { text(Account.current.id) }
+--- says
+app:2:20: E013: `Account.current` can be `nil`, so it may have no `id`
+  2 | view Name() { text(Account.current.id) }
+    |                    ^^^^^^^^^^^^^^^
+  Fix: write `if let x = Account.current { x.id }`, or `let x = Account.current else { return }` before it
+=== Scopes: outside tests, `answer` works only where a scope is opened
+--- good
+use bus
+scope Account(key id: text) { source stops: [bus.Stop] = bus.fetch_stops() }
+fn demo() { Account.open("demo") { answer(stops, []) } }
+--- bad
+use bus
+scope Account(key id: text) { source stops: [bus.Stop] = bus.fetch_stops() }
+fn demo() in Account { answer(stops, []) }
+--- says
+app:3:24: E081: `answer` works only in a `test`
+  3 | fn demo() in Account { answer(stops, []) }
+    |                        ^^^^^^^^^^^^^^^^^
+  Fix: to show sample data, write `answer(source, sample)` in the block of a scope's `open`
+=== Events: `on change` can't change state
+--- good
+use alerts
+state a = 1
+on change(a) { alerts.show("{a}") }
+--- bad
+state a = 1
+state b = 2
+on change(a) { b = a * 2 }
+--- says
+app:3:16: E053: `b` can't change in `on change`
+  3 | on change(a) { b = a * 2 }
+    |                ^
+  Fix: work the value out where it's shown, or set it in the event that changes the other one
+=== Events: only what sends something can be waited for
+--- good
+use push
+on Push.opened { note => toast(note.title) }
+--- bad
+state count = 0
+on count { toast("changed") }
+--- says
+app:2:4: E075: `count` isn't an event
+  2 | on count { toast("changed") }
+    |    ^^^^^
+  Fix: to do something when it changes, write `on change(count) { }`
+=== Several at once: each part gives a `T!`
+--- good
+use bus
+fn f() -> int! {
+  let a, b = together(bus.fetch_stops(), bus.fetch_trips("a")) else fail
+  return a.len + b.len
+}
+--- bad
+use bus
+fn count() -> int { 1 }
+fn f() -> int! {
+  let a, b = together(bus.fetch_stops(), count()) else fail
+  return a.len + b
+}
+--- says
+app:4:42: E015: Each part of `together` gives a `T!`, but `count()` is an `int`
+  4 |   let a, b = together(bus.fetch_stops(), count()) else fail
+    |                                          ^^^^^^^
+  Fix: work it out before or after, on a line of its own
+=== Functions: every input without a default is given
+--- good
+fn area(w: num, h: num = 1.0) -> num { w * h }
+fn f() -> num { area(2) }
+--- bad
+fn area(w: num, h: num) -> num { w * h }
+fn f() -> num { area(2) }
+--- says
+app:2:17: E020: `area` needs `h` too. It has `w: 2`
+  2 | fn f() -> num { area(2) }
+    |                 ^^^^^^^
+  Fix: its inputs are `w: num, h: num`
+=== Functions: only as many inputs as there are
+--- good
+fn area(w: num, h: num) -> num { w * h }
+fn f() -> num { area(2, h: 3) }
+--- bad
+fn area(w: num, h: num) -> num { w * h }
+fn f() -> num { area(2, 3, 4) }
+--- says
+app:2:28: E020: `area` takes 2 inputs, so `4` is left over
+  2 | fn f() -> num { area(2, 3, 4) }
+    |                            ^
+  Fix: its inputs are `w: num, h: num`
+=== Functions: only inputs that exist
+--- good
+fn area(w: num, h: num) -> num { w * h }
+fn f() -> num { area(w: 2, h: 3) }
+--- bad
+fn area(width: num, height: num) -> num { width * height }
+fn f() -> num { area(width: 2, heigth: 3) }
+--- says
+app:2:32: E020: `area` has no input `heigth`
+  2 | fn f() -> num { area(width: 2, heigth: 3) }
+    |                                ^^^^^^
+  Fix: write `height`
+=== Functions: inputs in the wrong order are one mistake
+--- good
+fn greet(name: text, times: int) { }
+fn f() { greet("Ann", 2) }
+--- bad
+fn greet(name: text, times: int) { }
+fn f() { greet(2, "Ann") }
+--- says
+app:2:16: E010: The inputs of `greet` are `name: text, times: int`, but the values are `2, "Ann"`
+  2 | fn f() { greet(2, "Ann") }
+    |                ^^^^^^^^
+  Fix: put them in the order of the inputs, or write the name of each: `name: value`
+=== Functions: a small function can't set the names around it
+--- good
+fn f(xs: [int]) -> int { xs.sum(x => x * 2) }
+--- bad
+fn f(xs: [int]) -> int {
+  var total = 0
+  xs.map(x => add(x))
+  let one = () => { total += 1 }
+  one()
+  return total
+}
+fn add(x: int) -> int { x }
+--- says
+app:4:21: E034: A function inside another one can't set `total`
+  4 |   let one = () => { total += 1 }
+    |                     ^^^^^
+  app:2:7: `total` belongs to the function around it
+  2 |   var total = 0
+    |       ^^^^^
+  Fix: give the new value back, use a `for`, or keep it in a `state`
+=== Functions as values: one that gets another takes on what that does
+--- good
+fn twice(f: () -> int) -> int { f() + f() }
+view V() { text("{twice(() => 2)}") }
+--- bad
+use bus
+fn twice(f: () -> int) -> int { f() + f() }
+fn seats() -> int {
+  let free = bus.fetch_seats(bus.StopId("a")) else { return 0 }
+  return free
+}
+view V() { text("{twice(seats)}") }
+--- says
+app:7:25: E050: `seats` may pause, so it can't be used while drawing
+  7 | view V() { text("{twice(seats)}") }
+    |                         ^^^^^
+  app:4:14: `seats` calls `bus.fetch_seats` here
+  4 |   let free = bus.fetch_seats(bus.StopId("a")) else { return 0 }
+    |              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  bus:15:14: `fetch_seats` pauses here, at `Http.get`
+  15 |   let page = Http.get("/seats/{id}") else fail
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+=== Functions as values: one that is kept can't pause
+--- good
+type Column { title: text, value: (int) -> text }
+fn f() -> Column { Column { title: "Seats", value: n => "{n} seats" } }
+--- bad
+use bus
+type Column { title: text, value: (bus.StopId) -> int }
+fn seats(id: bus.StopId) -> int {
+  let free = bus.fetch_seats(id) else { return 0 }
+  return free
+}
+fn f() -> Column { Column { title: "Seats", value: seats } }
+--- says
+app:7:52: E051: `seats` may pause, so it can't be used in a function that is kept in a value
+  7 | fn f() -> Column { Column { title: "Seats", value: seats } }
+    |                                                    ^^^^^
+  app:4:14: `seats` calls `bus.fetch_seats` here
+  4 |   let free = bus.fetch_seats(id) else { return 0 }
+    |              ^^^^^^^^^^^^^^^^^^^
+  bus:15:14: `fetch_seats` pauses here, at `Http.get`
+  15 |   let page = Http.get("/seats/{id}") else fail
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: keep only what it needs, and call the function where that is used
+=== Any type: a `T` can be compared only with `Equal`
+--- good
+fn same<T: Equal>(a: T, b: T) -> bool { a == b }
+--- bad
+fn same<T>(a: T, b: T) -> bool { a == b }
+--- says
+app:1:34: E019: A `T` can't be compared with `==`
+  1 | fn same<T>(a: T, b: T) -> bool { a == b }
+    |                                  ^
+  Fix: write `T: Equal` where `T` is declared
+=== Any type: a call needs types with the ability
+--- good
+fn least<T: Order>(xs: [T]) -> T? { xs.min() }
+fn f() -> int? { least([3, 1]) }
+--- bad
+fn least<T: Order>(xs: [T]) -> T? { xs.min() }
+fn f() -> bool? { least([true]) }
+--- says
+app:2:19: E019: A `bool` can't be put in order, so `least` can't take it
+  2 | fn f() -> bool? { least([true]) }
+    |                   ^^^^^^^^^^^^^
+  Fix: say by what, as in `items.sort(by: item => item.name)`
+=== Any type: `Order` is for numbers, text, dates and times
+--- good
+type Card { name: text }
+fn f(cards: [Card]) -> [Card] { cards.sort(.name) }
+--- bad
+type Card { name: text }
+fn f(cards: [Card]) -> [Card] { cards.sort() }
+--- says
+app:2:33: E019: A `Card` can't be put in order, so `sort` can't take it
+  2 | fn f(cards: [Card]) -> [Card] { cards.sort() }
+    |                                 ^^^^^^^^^^^^
+  Fix: say by what, as in `items.sort(by: item => item.name)`
+=== Any type: there are four abilities
+--- good
+fn f<T: Save>(x: T) { }
+--- bad
+fn f<T: Show>(x: T) { }
+--- says
+app:1:9: E012: There is no ability called `Show`
+  1 | fn f<T: Show>(x: T) { }
+    |         ^^^^
+  Fix: use `Equal`, `Order`, `Key` or `Save`, or take a function that does the work
+=== Any type: the type of a `T` can be told
+--- good
+fn none<T>() -> [T] { [] }
+fn f() -> [int] { none() }
+--- bad
+fn none<T>() -> [T] { [] }
+fn f() { let x = none() }
+--- says
+app:2:18: E011: Nothing here says which type the `T` of `none` is
+  2 | fn f() { let x = none() }
+    |                  ^^^^^^
+  Fix: say it where the value goes, as in `let x: [text] = ..`
+=== Screens: a function that may pause can't be called while drawing
+--- good
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+screen Home() { text("{stops.value.len}") }
+--- bad
+use bus
+fn count() -> int {
+  let all = bus.fetch_stops() else { return 0 }
+  return all.len
+}
+fn label() -> text { "{count()} stops" }
+screen Home() { text(label()) }
+--- says
+app:7:22: E050: `label` may pause, so it can't be used while drawing
+  7 | screen Home() { text(label()) }
+    |                      ^^^^^^^
+  app:6:24: `label` calls `count` here
+  6 | fn label() -> text { "{count()} stops" }
+    |                        ^^^^^^^
+  app:3:13: `count` calls `bus.fetch_stops` here
+  3 |   let all = bus.fetch_stops() else { return 0 }
+    |             ^^^^^^^^^^^^^^^^^
+  bus:10:14: `fetch_stops` pauses here, at `Http.get`
+  10 |   let page = Http.get("/stops") else fail
+     |              ^^^^^^^^^^^^^^^^^^
+  Fix: keep the answer in a `source` or a `state`, and show that
+=== Screens: `back` gives what the screen answers with
+--- good
+screen Sure() -> bool { button("Yes") { back(true) } }
+--- bad
+screen Sure() -> bool { button("Yes") { back("yes") } }
+--- says
+app:1:46: E010: `"yes"` is a `text`, but the screen `Sure` answers with a `bool`
+  1 | screen Sure() -> bool { button("Yes") { back("yes") } }
+    |                                              ^^^^^
+=== Screens: only one with a result can answer
+--- good
+screen Home() { button("Back") { back() } }
+--- bad
+screen Home() { button("Back") { back(true) } }
+--- says
+app:1:34: E044: The screen `Home` has no answer to give
+  1 | screen Home() { button("Back") { back(true) } }
+    |                                  ^^^^^^^^^^
+  Fix: write `screen Home(..) -> bool`, or only `back()`
+=== Screens: `go` opens a screen, not a view
+--- good
+screen Detail(id: int) { text("{id}") }
+view Row(id: int) { button("Open") { go(Detail(id)) } }
+--- bad
+view Detail(id: int) { text("{id}") }
+view Row(id: int) { button("Open") { go(Detail(id)) } }
+--- says
+app:2:41: E010: `Detail` is a view, and only a screen can be opened
+  2 | view Row(id: int) { button("Open") { go(Detail(id)) } }
+    |                                         ^^^^^^^^^^
+  Fix: write `screen Detail`, or draw it where it belongs
+=== Screens: a part is drawn, not called in an event
+--- good
+view Row() {
+  state open = false
+  button("Open") { open = true }
+  if open { text("Open") }
+}
+--- bad
+view Row() { button("Open") { text("Open") } }
+--- says
+app:1:31: E071: `text` draws something, and nothing is drawn here
+  1 | view Row() { button("Open") { text("Open") } }
+    |                               ^^^^^^^^^^^^
+  Fix: put it in a `view` or a `screen`. To show it after a tap, set a `state` and ask for it there with `if`
+=== Screens: a value alone draws nothing
+--- good
+view Row(name: text) { text(name) }
+--- bad
+view Row(name: text) { name }
+--- says
+app:1:24: E082: `name` is worked out here, but nothing uses it
+  1 | view Row(name: text) { name }
+    |                        ^^^^
+  Fix: write `text(name)` to show it
+=== Parts: a block is the last input
+--- good
+fn save() { }
+view Row() { button("Save") { save() } }
+--- bad
+fn save() { }
+view Row() { button("Save", onClick: () => save()) }
+--- says
+app:2:29: E020: `button` has no input `onClick`
+  2 | view Row() { button("Save", onClick: () => save()) }
+    |                             ^^^^^^^
+  Fix: write what happens in a block: `button(..) { .. }`
+=== Looks: only what a look can set
+--- good
+look card { pad: 12  corners: 8 }
+--- bad
+look card { padding: 12 }
+--- says
+app:1:13: E070: A look has nothing to set called `padding`
+  1 | look card { padding: 12 }
+    |             ^^^^^^^
+  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `opacity`, `glass`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale` and `move`
+=== Looks: a name in a view needs a look
+--- good
+look text.soon { ink: .bad }
+view V() { text("Now", .soon) }
+--- bad
+look text.soon { ink: .bad }
+view V() { text("Now", .son) }
+--- says
+app:2:24: E070: `text` has no look called `son`
+  2 | view V() { text("Now", .son) }
+    |                        ^^^^
+  Fix: write `.soon`
+=== Looks: one that nothing uses
+--- good
+look button.small { pad: 4 }
+view V() { button("Go", .small) { } }
+--- bad
+look button.small { pad: 4 }
+view V() { button("Go") { } }
+--- says
+app:1:6: warning W03: Nothing uses the look `button.small`
+  1 | look button.small { pad: 4 }
+    |      ^^^^^^^^^^^^
+  Fix: ask for it with `.small`, or leave it out
+=== Looks: states and conditions
+--- good
+look card { pressed { scale: 0.97 }  dark { border: 1 } }
+--- bad
+look card { hovered { scale: 0.97 } }
+--- says
+app:1:13: E070: A look has no state or condition called `hovered`
+  1 | look card { hovered { scale: 0.97 } }
+    |             ^^^^^^^
+  Fix: it can have `pressed`, `focused`, `selected`, `disabled`, `dark`, `wide` and `less_motion`
+=== Themes: an unknown name doesn't build
+--- good
+theme Base { colors { soon: #C0322B } }
+look card { fill: .soon }
+--- bad
+theme Base { colors { soon: #C0322B } }
+look card { fill: .late }
+--- says
+app:2:20: E070: No theme has `late` in its `colors`
+  2 | look card { fill: .late }
+    |                    ^^^^
+  Fix: there is `accent`, `bad`, `card`, `good`, `ink`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
+=== Themes: only the one without `from` adds names
+--- good
+theme Base { colors { soon: #C0322B } }
+theme Paper from Base { colors { soon: #A02010 } }
+--- bad
+theme Base { colors { soon: #C0322B } }
+theme Paper from Base { colors { late: #A02010 } }
+--- says
+app:2:34: E070: No theme has `late` in its `colors`
+  2 | theme Paper from Base { colors { late: #A02010 } }
+    |                                  ^^^^
+  Fix: there is `accent`, `bad`, `card`, `good`, `ink`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
+=== Themes: a view is built again with the same inputs
+--- good
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } } }
+--- bad
+view Bar(title: text) { text(title) }
+theme Base { view Bar(name: text) { card { text(name) } } }
+--- says
+app:2:19: E076: `Bar` in a theme needs the same inputs as the view
+  2 | theme Base { view Bar(name: text) { card { text(name) } } }
+    |                   ^^^
+  app:1:6: the view is here
+  1 | view Bar(title: text) { text(title) }
+    |      ^^^
+  Fix: write `view Bar(title: text) { }`
+=== Themes: text that is hard to read on its fill
+--- good
+theme Base { colors { note: #FFFFFF  on_note: #16181D } }
+look card { fill: .note  ink: .on_note }
+--- bad
+theme Base { colors { note: #FFFFFF  on_note: #E8E8E8 } }
+look card { fill: .note  ink: .on_note }
+--- says
+app:1:47: warning W04: The text of `card` is hard to read: `on_note` is too close to `note`
+  1 | theme Base { colors { note: #FFFFFF  on_note: #E8E8E8 } }
+    |                                               ^^^^^^^
+  Fix: make one of them darker or lighter
+=== The phone: an old value isn't written back after a pause
+--- good
+use http
+needs Http("a.com")
+type Account { balance: int }
+fn pay(account: Account) -> nil! {
+  Http.post("/pay") else fail
+  account.balance -= 100
+}
+--- bad
+use http
+needs Http("a.com")
+type Account { balance: int }
+fn pay(account: Account) -> nil! {
+  let left = account.balance - 100
+  Http.post("/pay") else fail
+  account.balance = left
+}
+--- says
+app:7:3: warning W01: `account.balance` is set to a value from before a pause
+  7 |   account.balance = left
+    |   ^^^^^^^^^^^^^^^^^^^^^^
+  app:5:14: it was read here, before the pause
+  5 |   let left = account.balance - 100
+    |              ^^^^^^^^^^^^^^^
+  app:6:3: others can change it during this pause
+  6 |   Http.post("/pay") else fail
+    |   ^^^^^^^^^^^^^^^^^
+  Fix: read it again after the pause, or change it in one step, such as `account.balance += ..`
+=== The phone: `needs` says what a file may use
+--- good
+use http
+needs Http("a.com")
+fn f() { Http.get("/") else { return } }
+--- bad
+use http
+fn f() { Http.get("/") else { return } }
+--- says
+app:2:10: E080: This file doesn't say that it needs `Http`
+  2 | fn f() { Http.get("/") else { return } }
+    |          ^^^^^^^^^^^^^
+  Fix: write `needs Http(host: ..)` at the top of the file
+=== The phone: `has` asks for a feature that exists
+--- good
+use camera
+view V() { if has Camera.scan { text("Scan") } else { text("No camera") } }
+--- bad
+use camera
+view V() { if has Camera.skan { text("Scan") } else { text("No camera") } }
+--- says
+app:2:26: E008: `Camera` has no `skan`
+  2 | view V() { if has Camera.skan { text("Scan") } else { text("No camera") } }
+    |                          ^^^^
+  Fix: write `Camera.scan`
+=== Plugins: `answer .. with` names a plugin
+--- good
+use http
+answer Http with http_android
+>>> http_android plugin
+pub fn ready() -> bool { true }
+--- bad
+use http
+answer Http with http_androd
+>>> http_android plugin
+pub fn ready() -> bool { true }
+--- says
+app:2:18: E002: There is no plugin called `http_androd`
+  2 | answer Http with http_androd
+    |                  ^^^^^^^^^^^
+  Fix: add the plugin that does the work
+=== Plugins: a word works only where its plugin is used
+--- good
+use background
+fn sync() -> nil! { }
+job Refresh(every: 2h) { sync() }
+--- bad
+fn sync() -> nil! { }
+job Refresh(every: 2h) { sync() }
+--- says
+app:2:1: E006: There is no word `job`
+  2 | job Refresh(every: 2h) { sync() }
+    | ^^^
+  Fix: add `use background` at the top of the file
+=== Plugins: the inputs of a word are checked like a call
+--- good
+use background
+job Refresh(every: 2h) { }
+--- bad
+use background
+job Refresh(every: 2) { }
+--- says
+app:2:20: E010: `2` is a number, but the input `every` of `background.job` takes a `duration`
+  2 | job Refresh(every: 2) { }
+    |                    ^
+  Fix: say which unit: `2ms` or `2s`
+=== Plugins: a word can't use effects
+--- good
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name } }
+--- bad
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task {
+  wait(1s)
+  return Task { name }
+}
+--- says
+app:3:3: E054: `wait` may pause, so it can't be used in a `word fn`
+  3 |   wait(1s)
+    |   ^^^^^^^^
+  Fix: do it in the block that the word gets
+=== Behaviours: two on one part can't want the same drag
+--- good
+use background
+view V(remove: () -> nil) {
+  card {
+    Swipe { remove() }
+    text("Swipe me")
+  }
+}
+--- bad
+use background
+view V(remove: () -> nil) {
+  card {
+    Swipe { remove() }
+    Swipe { remove() }
+    text("Swipe me")
+  }
+}
+--- says
+app:5:5: E072: `Swipe` and `Swipe` want the same drag on one part
+  5 |     Swipe { remove() }
+    |     ^^^^^^^^^^^^^^^^^^
+  app:4:5: the first one is here
+  4 |     Swipe { remove() }
+    |     ^^^^^^^^^^^^^^^^^^
+  Fix: leave out one of them, or put it on a part inside this one
+=== Private: it fits only where a private value is asked for
+--- good
+fn send(password: private text) { }
+fn f(password: private text) { send(password) }
+--- bad
+fn log(what: text) { }
+fn f(password: private text) { log(password) }
+--- says
+app:2:36: E090: `password` is private, but the input `what` of `log` takes a plain `text`
+  2 | fn f(password: private text) { log(password) }
+    |                                    ^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: what is made from it is private too
+--- good
+fn f(password: private text) -> private text { "{password}!" }
+--- bad
+fn f(password: private text) -> text { "{password}!" }
+--- says
+app:1:40: E090: `"{password}!"` is private, but this function gives a plain `text`
+  1 | fn f(password: private text) -> text { "{password}!" }
+    |                                        ^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Tests: `answer` is for functions that may pause
+--- good
+use bus
+test "no stops" {
+  answer(bus.fetch_stops, [])
+  let all = bus.fetch_stops() else fail
+  check(all.len == 0)
+}
+--- bad
+fn percent(n: int) -> int { n }
+test "a percentage" {
+  answer(percent, 5)
+  check(percent(1) == 5)
+}
+--- says
+app:3:10: E081: `percent` never pauses, so a test can't answer for it
+  3 |   answer(percent, 5)
+    |          ^^^^^^^
+  Fix: call it as it is, or answer the effect that it depends on
+=== Tests: the answer has the type of the function
+--- good
+use bus
+test "no seats" { answer(bus.fetch_seats, 0) }
+--- bad
+use bus
+test "no seats" { answer(bus.fetch_seats, "none") }
+--- says
+app:2:43: E010: `"none"` is a `text`, but `bus.fetch_seats` gives an `int`
+  2 | test "no seats" { answer(bus.fetch_seats, "none") }
+    |                                           ^^^^^^
+=== Tests: `answer` is only for tests
+--- good
+use bus
+test "it fails" { answer(bus.fetch_stops, fail("No signal")) }
+--- bad
+use bus
+fn f() { answer(bus.fetch_stops, []) }
+--- says
+app:2:10: E081: `answer` works only in a `test`
+  2 | fn f() { answer(bus.fetch_stops, []) }
+    |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: to show sample data, write `answer(source, sample)` in the block of a scope's `open`
+=== Proposal: a test for `nil` counts for a `let` and an input
+--- good
+fn f(note: text?) -> int {
+  if note == nil { return 0 }
+  return note.len
+}
+--- bad
+fn f(first: text?) -> int {
+  var note = first
+  if note == nil { return 0 }
+  return note.len
+}
+--- says
+app:4:10: E013: `note` can be `nil`, so it may have no `len`
+  4 |   return note.len
+    |          ^^^^
+  Fix: write `if let x = note { x.len }`, or `let x = note else { return }` before it
+=== Proposal: neighbours of one type that look swapped
+--- good
+fn move_to(from: text, to: text) { }
+fn f(from: text, to: text) { move_to(from, to) }
+--- bad
+fn move_to(from: text, to: text) { }
+fn f(from: text, to: text) { move_to(to, from) }
+--- says
+app:2:38: warning W05: `move_to` takes `from` and then `to`, and `to` and `from` look swapped
+  2 | fn f(from: text, to: text) { move_to(to, from) }
+    |                                      ^^^^^^^^
+  Fix: write the names: `from: from, to: to`, or `from: to, to: from` if this is right
+=== Plugins: a name that two of them have
+--- good
+use maps
+use charts
+screen Home() { charts.Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+--- bad
+use maps
+use charts
+screen Home() { Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+--- says
+app:3:17: E009: Two plugins have a `Legend`
+  3 | screen Home() { Legend() }
+    |                 ^^^^^^
+  Fix: write `maps.Legend` or `charts.Legend`
+=== Own types: one can't be made from itself
+--- good
+type Id = new text
+type StopId = new Id
+--- bad
+type Id = new StopId
+type StopId = new Id
+--- says
+app:2:6: E011: `StopId` is made from `StopId` itself
+  2 | type StopId = new Id
+    |      ^^^^^^
+  Fix: make it from a type of the language, such as `text`
+=== Plugins: a word gets a name and a block
+--- good
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name } }
+--- bad
+type Task { name: text }
+pub word fn task(name: text) -> Task { Task { name } }
+--- says
+app:2:13: E054: A `word fn` takes a `text` first, and a function last
+  2 | pub word fn task(name: text) -> Task { Task { name } }
+    |             ^^^^
+  Fix: begin its inputs with `name: text`, and end them with one such as `run: () -> nil`
+=== Names: a type is no help where a value is missing
+--- good
+type Item { id: int }
+fn f(items: [Item]) -> int { items.len }
+--- bad
+type Item { id: int }
+fn f() -> int { items.len }
+--- says
+app:2:17: E006: There is no name called `items`
+  2 | fn f() -> int { items.len }
+    |                 ^^^^^

@@ -1,14 +1,11 @@
 //! The pages of `drip guide`: they are printed, short, and their code is right.
 
-use drip_compiler::{Error, format};
+use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
 const TOPICS: [&str; 9] = [
     "habits", "types", "errors", "sources", "state", "screens", "looks", "plugins", "tests",
 ];
-
-/// The spec allows this and the reader doesn't yet, so it is only in the text and never in a block.
-const REFUSED: &str = "fail(err, \"";
 
 fn drip(args: &[&str]) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_drip"))
@@ -86,7 +83,8 @@ fn pairs(heading: &str) -> Vec<(String, String)> {
             (code(cells[0]), code(cells[1]))
         })
         .collect();
-    assert!(rows.len() >= 15, "only {} pairs", rows.len());
+    let least = if heading == QUIET { 4 } else { 15 };
+    assert!(rows.len() >= least, "only {} pairs", rows.len());
     rows
 }
 
@@ -156,7 +154,7 @@ fn code_inside_the_text_can_be_read() {
         for line in page.split("```").step_by(2).flat_map(str::lines) {
             for code in inline(line) {
                 let sign = code.starts_with('\\') || !code.contains(['(', '[', '{']);
-                if sign || code.starts_with(REFUSED) {
+                if sign {
                     continue;
                 }
                 seen += 1;
@@ -170,9 +168,13 @@ fn code_inside_the_text_can_be_read() {
     assert!(seen >= 80, "only {seen} pieces");
 }
 
+const UNREADABLE: &str = "Wrong in how it's written";
+const WRONG: &str = "Reads fine, but is wrong";
+const QUIET: &str = "Builds, but does something else";
+
 #[test]
 fn right_habits_are_formatted() {
-    for heading in ["Wrong in how it's written", "Reads fine, but is wrong"] {
+    for heading in [UNREADABLE, WRONG, QUIET] {
         for (_, right) in pairs(heading) {
             let formatted =
                 format_line(&right).unwrap_or_else(|errors| panic!("{right}: {errors:?}"));
@@ -184,17 +186,138 @@ fn right_habits_are_formatted() {
 
 #[test]
 fn wrong_habits_are_wrong_as_the_page_says() {
-    for (wrong, _) in pairs("Wrong in how it's written") {
+    for (wrong, _) in pairs(UNREADABLE) {
         assert!(format_line(&wrong).is_err(), "{wrong} can be read");
     }
-    for (wrong, _) in pairs("Reads fine, but is wrong") {
+    for (wrong, _) in pairs(WRONG).into_iter().chain(pairs(QUIET)) {
         assert!(format_line(&wrong).is_ok(), "{wrong} can't be read");
     }
 }
 
-/// When this fails, the tool has caught up: take the sentence out of guide.md, and this test and `REFUSED` with it.
+/// Stand-ins for the plugins of the examples, and for a file of the app that knows about buses.
+const OTHERS: [(&str, &str, bool); 7] = [
+    (
+        "stops",
+        "pub type Item { key id: int, name: text }\n\
+         pub state item = Item { id: 1, name: \"\" }\n\
+         pub fn rename(item: Item, name: text) { item.name = name }\n",
+        false,
+    ),
+    (
+        "http",
+        include_str!("../../drip-compiler/tests/plugins/http.drip"),
+        true,
+    ),
+    (
+        "alerts",
+        include_str!("../../drip-compiler/tests/plugins/alerts.drip"),
+        true,
+    ),
+    (
+        "push",
+        include_str!("../../drip-compiler/tests/plugins/push.drip"),
+        true,
+    ),
+    (
+        "camera",
+        include_str!("../../drip-compiler/tests/plugins/camera.drip"),
+        true,
+    ),
+    (
+        "background",
+        include_str!("../../drip-compiler/tests/plugins/background.drip"),
+        true,
+    ),
+    (
+        "bus",
+        include_str!("../../drip-compiler/tests/plugins/bus.drip"),
+        false,
+    ),
+];
+
+/// Everything that is wrong in a file with these plugins.
+fn mistakes(file: &str, code: &str) -> String {
+    let mut sources = vec![Source {
+        name: file,
+        text: code,
+        plugin: false,
+    }];
+    for (name, text, plugin) in OTHERS {
+        sources.push(Source { name, text, plugin });
+    }
+    let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+    let errors = check(&sources).errors;
+    errors
+        .iter()
+        .map(|error| error.show_in(&files) + "\n")
+        .collect()
+}
+
+/// A block is a file of its own, or goes on where the ones before it on the page ended.
 #[test]
-fn the_guide_names_what_the_tool_still_refuses() {
-    assert!(page("guide").contains("It also still refuses\n`fail(err, \"why\")`"));
-    assert!(format_line("fail(err, \"why\")").is_err());
+fn blocks_have_right_names_and_types() {
+    let mut shown = String::new();
+    for name in TOPICS.iter().chain(&["guide"]) {
+        let mut before = String::new();
+        for (line, code) in blocks(&page(name)) {
+            let file = format!("{name}.md, block at {line}");
+            before = format!("{before}{code}\n");
+            if !mistakes(&file, &code).is_empty() {
+                shown += &mistakes(&file, &before);
+            }
+        }
+    }
+    assert!(shown.is_empty(), "{shown}");
+}
+
+/// A line of code in each place where it could stand, with the names that the page uses.
+fn in_places(code: &str) -> [String; 3] {
+    let before = "\
+use stops
+use bus
+type Item { key id: int, name: text = \"\" }
+state items: [Item] = []
+state a = 1
+state b = 1
+state note: text? = nil
+screen Home() { text(\"Home\") }
+fn load() -> [Item]! { fail(\"Not yet\") }
+fn sync() { wait(1s) }
+";
+    let inputs = "item: stops.Item, x: Item, name: text, n: int, i: int";
+    [
+        format!("{before}{code}\n"),
+        format!("{before}view Example({inputs}) {{\n  {code}\n}}\n"),
+        format!(
+            "{before}fn example({inputs}) -> nil! {{\n  \
+             bus.fetch_stops() else err {{\n    {code}\n    return\n  }}\n}}\n"
+        ),
+    ]
+}
+
+#[test]
+fn check_finds_what_the_page_says() {
+    let mut shown = String::new();
+    let places = |code: &str| in_places(code).map(|code| mistakes("page", &code));
+    for (wrong, right) in pairs(WRONG).into_iter().chain(pairs(QUIET)) {
+        // The list that the last lines are about.
+        let copy = |code: &str| match code.starts_with("copy") {
+            true => format!("var copy = items\n{code}"),
+            false => code.to_string(),
+        };
+        let right = places(&copy(&right));
+        if right.iter().all(|says| !says.is_empty()) {
+            shown += &format!("this is right:\n{}\n", right.concat());
+        }
+        let quiet = pairs(QUIET).iter().any(|(it, _)| *it == wrong);
+        let says = places(&copy(&wrong));
+        if quiet != says.iter().any(String::is_empty) {
+            shown += &format!("{wrong} is in the wrong table:\n{}\n", says.concat());
+        }
+        // Not only refused because it can't be read there.
+        if !quiet && says.iter().all(|says| says.contains(": E001: ")) {
+            shown += &format!("{wrong} can't be read:\n{}\n", says.concat());
+        }
+    }
+    assert!(shown.is_empty(), "{shown}");
 }

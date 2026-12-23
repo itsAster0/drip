@@ -154,7 +154,8 @@ struct Splitter<'a> {
     blank: bool,
     /// The first comment that has no word after it yet.
     comments: usize,
-    semicolon: bool,
+    /// The error about the first `;`.
+    semicolon: Option<usize>,
 }
 
 pub fn split(source: &str) -> Words {
@@ -171,7 +172,7 @@ pub fn split(source: &str) -> Words {
         line: false,
         blank: false,
         comments: 0,
-        semicolon: false,
+        semicolon: None,
     };
     while splitter.next() {}
     splitter.out
@@ -197,17 +198,26 @@ impl Splitter<'_> {
             .is_none_or(|line| line.trim().is_empty())
     }
 
-    fn error(&mut self, start: usize, end: usize, message: impl Into<String>, fix: &str) {
+    fn error(
+        &mut self,
+        start: usize,
+        end: usize,
+        message: impl Into<String>,
+        fix: &str,
+    ) -> &mut Error {
         let fix = if fix.is_empty() {
             None
         } else {
             Some(fix.to_string())
         };
         self.out.errors.push(Error {
+            code: "E001",
             span: Span { start, end },
             message: message.into(),
             fix,
+            ..Error::default()
         });
+        self.out.errors.last_mut().expect("it was just added")
     }
 
     /// Adds the word from `start` up to here.
@@ -264,12 +274,19 @@ impl Splitter<'_> {
                 let line = self.rest().find('\n').unwrap_or(self.rest().len());
                 let end = self.rest()[1..].find('\'').map_or(1, |end| end + 2);
                 self.at += if end <= line { end } else { 1 };
-                self.error(
+                let inside = self.source[start + 1..self.at].strip_suffix('\'');
+                let right = inside
+                    .filter(|text| !text.contains(['"', '{', '\\']))
+                    .map(|text| format!("\"{text}\""));
+                let error = self.error(
                     start,
                     self.at,
                     "Text goes between double quotes",
                     "write `\"` in place of `'`",
                 );
+                if let Some(right) = right {
+                    error.edit(error.span, right);
+                }
                 self.push(Kind::Quote, start);
                 self.push(Kind::QuoteEnd, self.at);
             }
@@ -492,7 +509,12 @@ impl Splitter<'_> {
             ('=', b'=') | ('!', b'=') if self.byte(2) == b'=' => {
                 let right = &self.source[start..start + 2];
                 let fix = format!("write `{right}`");
-                self.error(start, start + 3, format!("There is no `{right}=`"), &fix);
+                let extra = Span {
+                    start: start + 2,
+                    end: start + 3,
+                };
+                self.error(start, start + 3, format!("There is no `{right}=`"), &fix)
+                    .edit(extra, "");
                 (
                     if c == '=' {
                         Kind::Equal
@@ -519,7 +541,8 @@ impl Splitter<'_> {
                     start + 1,
                     format!("There is no `{c}`"),
                     &format!("write `{c}{c}`"),
-                );
+                )
+                .edit(Span { start, end: start }, c);
                 (if c == '&' { Kind::And } else { Kind::Or }, 1)
             }
             ('?', b'?') => (Kind::OrElse, 2),
@@ -566,7 +589,8 @@ impl Splitter<'_> {
             (';', _) => {
                 self.at += 1;
                 // Whoever writes one writes many, and it's one habit.
-                if !self.semicolon {
+                let first = *self.semicolon.get_or_insert(self.out.errors.len());
+                if first == self.out.errors.len() {
                     self.error(
                         start,
                         self.at,
@@ -574,14 +598,18 @@ impl Splitter<'_> {
                         "leave it out",
                     );
                 }
-                self.semicolon = true;
+                if self.ends_line(0) {
+                    let end = self.at;
+                    self.out.errors[first].edit(Span { start, end }, "");
+                }
                 self.line = true;
                 return;
             }
             _ => {
                 self.at += c.len_utf8();
                 let shown: String = c.escape_debug().collect();
-                return self.error(start, self.at, format!("`{shown}` means nothing here"), "");
+                self.error(start, self.at, format!("`{shown}` means nothing here"), "");
+                return;
             }
         };
         self.at += length;

@@ -1,0 +1,9 @@
+// A stand-in for the plugin that receives push messages.
+
+pub type Note { title: text }
+
+pub effect Push { on opened: Note }
+
+pub screen Opened(note: Note) { text(note.title) }
+
+pub fn page_of(note: Note) -> Screen<nil> { Opened(note) }

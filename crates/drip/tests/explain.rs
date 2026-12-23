@@ -1,0 +1,95 @@
+//! Everything that `drip explain` shows is true: the wrong example gives this code and no other, the right one builds.
+
+use drip_compiler::{Source, check};
+use std::collections::BTreeSet;
+
+const CODES: &str = include_str!("../src/codes.txt");
+
+const OTHERS: [(&str, &str, bool); 5] = [
+    (
+        "http",
+        include_str!("../../drip-compiler/tests/plugins/http.drip"),
+        true,
+    ),
+    (
+        "alerts",
+        include_str!("../../drip-compiler/tests/plugins/alerts.drip"),
+        true,
+    ),
+    (
+        "push",
+        include_str!("../../drip-compiler/tests/plugins/push.drip"),
+        true,
+    ),
+    (
+        "background",
+        include_str!("../../drip-compiler/tests/plugins/background.drip"),
+        true,
+    ),
+    (
+        "bus",
+        include_str!("../../drip-compiler/tests/plugins/bus.drip"),
+        false,
+    ),
+];
+
+/// The codes of what is wrong, each one once.
+fn codes(example: &str) -> BTreeSet<&'static str> {
+    let mut sources: Vec<Source> = OTHERS
+        .iter()
+        .map(|&(name, text, plugin)| Source { name, text, plugin })
+        .collect();
+    for part in format!("app\n{example}").split(">>> ") {
+        let (name, text) = part.split_once('\n').unwrap();
+        let (name, plugin) = name
+            .strip_suffix(" plugin")
+            .map_or((name, false), |name| (name, true));
+        let (name, text) = (name.to_string().leak(), text.to_string().leak());
+        sources.push(Source { name, text, plugin });
+    }
+    check(&sources).errors.iter().map(|it| it.code).collect()
+}
+
+#[test]
+fn every_example_is_what_it_says() {
+    let mut without = vec![];
+    for entry in CODES.split("=== ").skip(1) {
+        let code = entry.split(' ').next().unwrap();
+        let Some((_, examples)) = entry.split_once("--- wrong\n") else {
+            without.push(code);
+            continue;
+        };
+        let (wrong, right) = examples.split_once("--- right\n").unwrap();
+        assert_eq!(codes(wrong), BTreeSet::from([code]), "{wrong}");
+        assert_eq!(codes(right), BTreeSet::new(), "{code}: {right}");
+    }
+    // An example of too many cases has 257 of them.
+    assert_eq!(without, ["E026"]);
+}
+
+#[test]
+fn every_code_is_explained() {
+    let mut used = BTreeSet::new();
+    let mut folders = vec![concat!(env!("CARGO_MANIFEST_DIR"), "/../drip-compiler/src").into()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir::<std::path::PathBuf>(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let text = std::fs::read_to_string(path).unwrap();
+            let quoted = text.split('"').filter(|it| {
+                let number = it.strip_prefix(['E', 'W']);
+                number.is_some_and(|it| (2..=3).contains(&it.len()) && it.parse::<u16>().is_ok())
+            });
+            used.extend(quoted.map(str::to_string));
+        }
+    }
+    let explained: BTreeSet<String> = CODES
+        .lines()
+        .filter_map(|line| line.strip_prefix("=== ")?.split(' ').next())
+        .map(str::to_string)
+        .collect();
+    assert_eq!(used, explained);
+}

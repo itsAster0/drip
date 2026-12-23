@@ -1,0 +1,1784 @@
+//! Calls: which declaration is meant, and which value goes to which input.
+
+use super::names::Found;
+use super::values::{Head, Role, a, capital, expr, wrong};
+use super::{Checker, Node, all_of, closest, count};
+use crate::error::Span;
+use crate::tree::{self, ExprKind as Tree};
+use crate::typed::*;
+use std::rc::Rc;
+
+/// Something that can be called.
+struct Sig {
+    /// Its name, for messages.
+    shown: String,
+    /// The declaration with the `T`s.
+    owner: Option<Id>,
+    /// A view can also get looks.
+    view: Option<Id>,
+    inputs: Rc<[Input]>,
+    result: Type,
+}
+
+/// What a call was given, in the order of the inputs.
+struct Given {
+    inputs: Vec<Option<Expr>>,
+    of: Vec<Type>,
+    result: Type,
+    looks: Vec<(usize, Expr)>,
+    look: Option<Box<Expr>>,
+}
+
+#[derive(Clone, Copy)]
+enum Arg<'a> {
+    Tree(&'a tree::Expr),
+    Block(&'a tree::Block),
+}
+
+fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr {
+    let fails = matches!(given.result, Type::OrError(..));
+    let call = Call {
+        to,
+        inputs: given.inputs,
+        of: given.of,
+        scope,
+        looks: given.looks,
+        look: given.look,
+        does: Does {
+            fails,
+            ..Does::default()
+        },
+    };
+    expr(ExprKind::Call(call), given.result, span)
+}
+
+fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
+    Given {
+        inputs,
+        of: vec![],
+        result,
+        looks: vec![],
+        look: None,
+    }
+}
+
+impl<'a> Checker<'a> {
+    pub fn call(
+        &mut self,
+        of: &'a tree::Expr,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        match &of.kind {
+            Tree::Dot(name) => {
+                let mut want = hint.cloned();
+                while let Some(Type::Maybe(of) | Type::Private(of) | Type::OrError(of, _)) = &want {
+                    want = Some((**of).clone());
+                }
+                self.dot(name, args, want.as_ref(), span)
+            }
+            Tree::Name(name) => match self.find(name, of.span) {
+                None if name == "back" => self.back(args, span),
+                None if name == "answer" => self.answer(args, span),
+                None if name == "calls" => self.calls(args, span),
+                None if name == "together" => {
+                    self.error(
+                        "E015",
+                        span,
+                        "`together` gives several values, so each needs a name",
+                        "write `let a, b = together(f(), g()) else err { }`",
+                    );
+                    wrong(span)
+                }
+                Some(Found::Decl(id)) => self.call_decl(id, None, args, block, hint, span, of.span),
+                Some(Found::Local(id)) => {
+                    let value = self.local(id, of.span);
+                    self.call_value(value, args, block, span)
+                }
+                _ => {
+                    let missing = self.missing.len();
+                    let value = self.infer(of, None);
+                    // A name that is missing has its error, and the values may hold others.
+                    if missing != self.missing.len() || value.ty.is_wrong() {
+                        self.look_at(args, block);
+                    }
+                    wrong(span)
+                }
+            },
+            Tree::Member { of: left, name } => match self.head(left) {
+                Some(Head::File(file)) => match self.find_in(file, &name.text, name.span) {
+                    Some(id) => self.call_decl(id, None, args, block, hint, span, of.span),
+                    None => {
+                        self.look_at(args, block);
+                        wrong(span)
+                    }
+                },
+                Some(Head::Decl(id)) => self.call_static(id, name, args, block, hint, span),
+                None => {
+                    let value = self.plain(left, None);
+                    self.probe_member(name.span, &value.ty);
+                    self.method(value, name, args, block, hint, span)
+                }
+            },
+            _ => {
+                let value = self.plain(of, None);
+                self.call_value(value, args, block, span)
+            }
+        }
+    }
+
+    /// Checks values that have nowhere to go, for mistakes of their own.
+    fn look_at(&mut self, args: &'a [tree::Arg], block: Option<&'a tree::Block>) {
+        for arg in args {
+            // Without the call nothing says what a small function or a dot is for.
+            if !matches!(
+                arg.value.kind,
+                Tree::Small { .. } | Tree::Dot(_) | Tree::List(_)
+            ) {
+                self.infer(&arg.value, Some(&Type::Wrong));
+            }
+        }
+        if let Some(block) = block {
+            let inputs = vec![Type::Wrong; block.names.len()];
+            let drawing = self.ctx.drawing;
+            let result = if drawing { Type::Wrong } else { Type::Nil };
+            self.block_function(block, &inputs, &result, block.span);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn call_decl(
+        &mut self,
+        id: Id,
+        scope: Option<Box<Expr>>,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        span: Span,
+        name: Span,
+    ) -> Expr {
+        let shown = self.path_of(id);
+        match self.nodes[id] {
+            Node::Fn(_) | Node::View(_) | Node::Behavior(_) | Node::Screen(_) => {
+                let (DeclKind::Fn(function)
+                | DeclKind::View(function)
+                | DeclKind::Behavior(function)
+                | DeclKind::Screen(function)) = &self.decls[id].kind
+                else {
+                    return wrong(span);
+                };
+                let screen = matches!(self.nodes[id], Node::Screen(_));
+                let result = if screen {
+                    Type::named(self.known.screen, std::slice::from_ref(&function.result))
+                } else {
+                    function.result.clone()
+                };
+                let sig = Sig {
+                    shown,
+                    owner: Some(id),
+                    view: matches!(self.nodes[id], Node::View(_)).then_some(id),
+                    inputs: function.inputs.clone(),
+                    result,
+                };
+                let given = self.apply(&sig, None, args, block, hint, span);
+                if id == self.known.list_view {
+                    self.rows_need_keys(&given);
+                }
+                call(Target::Decl(id), given, scope, span)
+            }
+            Node::New(_) => {
+                let of = self.inside.get(&id).cloned().unwrap_or(Type::Wrong);
+                let [arg] = args else {
+                    self.error(
+                        "E020",
+                        span,
+                        format!(
+                            "`{shown}` is made from one value, but there {} {}",
+                            if args.len() == 1 { "is" } else { "are" },
+                            args.len()
+                        ),
+                        format!("write `{shown}(..)` with {}", a(&self.show(&of))),
+                    );
+                    return wrong(span);
+                };
+                let value = self.value(&arg.value, &of, Role::Input("", &shown));
+                let ty = Type::named(id, &[]);
+                let ty = if value.ty.open().1 && !of.open().1 {
+                    Type::private(ty)
+                } else {
+                    ty
+                };
+                expr(ExprKind::New(Box::new(value)), ty, span)
+            }
+            Node::Source(_) => {
+                let ty = self.value_type(id);
+                let DeclKind::Source { inputs, .. } = &self.decls[id].kind else {
+                    return wrong(span);
+                };
+                let sig = Sig {
+                    shown: shown.clone(),
+                    owner: None,
+                    view: None,
+                    inputs: inputs.clone(),
+                    result: Type::named(self.known.source, &[ty]),
+                };
+                if sig.inputs.is_empty() {
+                    self.not_called(
+                        &shown,
+                        "a source",
+                        Span {
+                            start: name.end,
+                            end: span.end,
+                        },
+                    );
+                    return wrong(span);
+                }
+                let given = self.apply(&sig, None, args, block, hint, span);
+                let kind = ExprKind::Source {
+                    of: id,
+                    scope,
+                    inputs: given.inputs,
+                };
+                expr(kind, given.result, span)
+            }
+            Node::Record(it) => {
+                let named = args.iter().all(|arg| arg.name.is_some()) && block.is_none();
+                let source = self.source(span);
+                let error = self.error(
+                    "E021",
+                    span,
+                    format!("A record is made with braces, not with `{shown}( )`"),
+                    format!("write `{shown} {{ .. }}`"),
+                );
+                if named && !it.name.text.is_empty() && source.ends_with(')') {
+                    let open = Span {
+                        start: name.end,
+                        end: name.end + 1,
+                    };
+                    if args.is_empty() {
+                        error.edit(
+                            Span {
+                                start: name.end,
+                                end: span.end,
+                            },
+                            " { }",
+                        );
+                    } else {
+                        error.edit(open, " { ").edit(
+                            Span {
+                                start: span.end - 1,
+                                end: span.end,
+                            },
+                            " }",
+                        );
+                    }
+                }
+                self.look_at(args, block);
+                wrong(span)
+            }
+            Node::Let(_) | Node::State(_) => {
+                let value = self.decl(id, scope, name, None);
+                self.call_value(value, args, block, span)
+            }
+            _ => {
+                let what = self.what(id);
+                self.error(
+                    "E008",
+                    span,
+                    format!("`{shown}` is {what}, so it can't be called"),
+                    "",
+                );
+                self.look_at(args, block);
+                wrong(span)
+            }
+        }
+    }
+
+    fn not_called(&mut self, shown: &str, what: &str, brackets: Span) {
+        let empty = self.source(brackets).trim() == "()";
+        let error = self.error(
+            "E008",
+            brackets,
+            format!("`{shown}` is {what}, so it can't be called"),
+            format!("write only `{shown}`"),
+        );
+        if empty {
+            error.edit(brackets, "");
+        }
+    }
+
+    /// Calls a value that holds a function, such as an input.
+    fn call_value(
+        &mut self,
+        value: Expr,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        span: Span,
+    ) -> Expr {
+        let source = self.source(value.span).to_string();
+        let ty = self.known(&value.ty);
+        match &ty {
+            Type::Fn(inputs, result) => {
+                let sig = Sig {
+                    shown: source,
+                    owner: None,
+                    view: None,
+                    inputs: inputs.iter().map(|ty| unnamed(ty.clone())).collect(),
+                    result: (**result).clone(),
+                };
+                let given = self.apply(&sig, None, args, block, None, span);
+                call(Target::Value(Box::new(value)), given, None, span)
+            }
+            // `body()` draws the views that were passed in.
+            Type::View => {
+                if !args.is_empty() || block.is_some() {
+                    self.error(
+                        "E020",
+                        span,
+                        format!("`{source}` takes no inputs"),
+                        format!("write `{source}()`"),
+                    );
+                }
+                call(
+                    Target::Value(Box::new(value)),
+                    simple(Type::View, vec![]),
+                    None,
+                    span,
+                )
+            }
+            ty if ty.is_wrong() => {
+                self.look_at(args, block);
+                wrong(span)
+            }
+            Type::Named(id, _) if *id == self.known.source => {
+                let ExprKind::LocalSource { of, .. } = value.kind else {
+                    let brackets = Span {
+                        start: value.span.end,
+                        end: span.end,
+                    };
+                    self.not_called(&source, "a source", brackets);
+                    return wrong(span);
+                };
+                let inputs = self.local_source_inputs(of);
+                if inputs.is_empty() {
+                    let brackets = Span {
+                        start: value.span.end,
+                        end: span.end,
+                    };
+                    self.not_called(&source, "a source", brackets);
+                    return wrong(span);
+                }
+                let sig = Sig {
+                    shown: source,
+                    owner: None,
+                    view: None,
+                    inputs,
+                    result: ty.clone(),
+                };
+                let given = self.apply(&sig, None, args, block, None, span);
+                let kind = ExprKind::LocalSource {
+                    of,
+                    inputs: given.inputs,
+                };
+                expr(kind, given.result, span)
+            }
+            _ => {
+                let shown = self.show(&ty);
+                let brackets = Span {
+                    start: value.span.end,
+                    end: span.end,
+                };
+                let what = a(&shown);
+                self.not_called(&source, &what, brackets);
+                self.look_at(args, block);
+                wrong(span)
+            }
+        }
+    }
+
+    /// `Http.get(url)`, `Account.open(number)`, `Theme.use(Paper)` or `LoginError.Other(err)`.
+    fn call_static(
+        &mut self,
+        id: Id,
+        name: &'a tree::Name,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        let shown = self.path_of(id);
+        match self.nodes[id] {
+            Node::Effect(_) => {
+                let Some(at) = self.effect_part(id, name) else {
+                    self.look_at(args, block);
+                    return wrong(span);
+                };
+                let DeclKind::Effect { calls, .. } = &self.decls[id].kind else {
+                    return wrong(span);
+                };
+                let EffectKind::Call { inputs, result } = &calls[at].kind else {
+                    self.error(
+                        "E075",
+                        span,
+                        format!("`{shown}.{}` is an event, so it can't be called", name.text),
+                        format!("write `on {shown}.{} {{ }}`", name.text),
+                    );
+                    return wrong(span);
+                };
+                let sig = Sig {
+                    shown: format!("{shown}.{}", name.text),
+                    owner: None,
+                    view: None,
+                    inputs: inputs.clone(),
+                    result: result.clone(),
+                };
+                self.effect_needed(id, span);
+                let given = self.apply(&sig, None, args, block, hint, span);
+                call(Target::Effect(id, at), given, None, span)
+            }
+            Node::Scope(_) => self.scope_call(id, name, args, block, span),
+            Node::Enum(it) if it.generics.is_empty() => {
+                let value = self.dot(name, args, Some(&Type::named(id, &[])), span);
+                Expr { span, ..value }
+            }
+            // `Theme.use(Paper)`: the first input is the one before the dot.
+            Node::Record(_) => {
+                let own = Type::named(id, &self.open_for(id));
+                let found = self.methods.get(&*name.text).and_then(|ids| {
+                    ids.iter().copied().find(|&method| {
+                        matches!(&self.decls[method].kind, DeclKind::Fn(f) if self.same_head(&f.inputs[0].ty, &own))
+                    })
+                });
+                match found {
+                    Some(method) if self.decls[method].file == self.language => {
+                        self.call_decl(method, None, args, block, hint, span, name.span)
+                    }
+                    _ => {
+                        self.error(
+                            "E008",
+                            name.span,
+                            format!("`{shown}` has no function `{}`", name.text),
+                            "",
+                        );
+                        self.look_at(args, block);
+                        wrong(span)
+                    }
+                }
+            }
+            _ => {
+                self.error(
+                    "E008",
+                    name.span,
+                    format!("`{shown}` has no function `{}`", name.text),
+                    "",
+                );
+                self.look_at(args, block);
+                wrong(span)
+            }
+        }
+    }
+
+    /// Reports an effect that takes inputs, such as an address, when the file doesn't say which.
+    pub fn effect_needed(&mut self, id: Id, span: Span) {
+        let file = self.ctx.file;
+        let DeclKind::Effect { inputs, .. } = &self.decls[id].kind else {
+            return;
+        };
+        if inputs.is_empty() || self.decls[id].file == file || self.needed.contains(&(file, id)) {
+            return;
+        }
+        let shown = self.path_of(id);
+        let inputs: Vec<String> = inputs
+            .iter()
+            .map(|input| format!("{}: ..", input.name))
+            .collect();
+        self.needed.insert((file, id));
+        self.error(
+            "E080",
+            span,
+            format!("This file doesn't say that it needs `{shown}`"),
+            format!(
+                "write `needs {shown}({})` at the top of the file",
+                inputs.join(", ")
+            ),
+        );
+    }
+
+    fn scope_call(
+        &mut self,
+        id: Id,
+        name: &'a tree::Name,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        span: Span,
+    ) -> Expr {
+        let shown = self.path_of(id);
+        let DeclKind::Scope { inputs, .. } = &self.decls[id].kind else {
+            return wrong(span);
+        };
+        let inputs = inputs.clone();
+        let (kind, result) = match name.text.as_str() {
+            "open" => (ScopeCall::Open, Type::named(id, &[])),
+            "close" => (ScopeCall::Close, Type::Nil),
+            "forget" => (ScopeCall::Forget, Type::Nil),
+            "current" => {
+                let brackets = Span {
+                    start: name.span.end,
+                    end: span.end,
+                };
+                self.not_called(&format!("{shown}.current"), "a value", brackets);
+                return wrong(span);
+            }
+            text => {
+                let known = ["open", "close", "forget", "current"];
+                let fix = match closest(text, known) {
+                    Some(close) => format!("write `{shown}.{close}`"),
+                    None => format!("it has {}", all_of(&known.map(String::from))),
+                };
+                self.error(
+                    "E008",
+                    name.span,
+                    format!("The scope `{shown}` has no `{text}`"),
+                    fix,
+                );
+                self.look_at(args, block);
+                return wrong(span);
+            }
+        };
+        let sig = Sig {
+            shown: format!("{shown}.{}", name.text),
+            owner: None,
+            view: None,
+            inputs: if kind == ScopeCall::Close {
+                Rc::new([])
+            } else {
+                inputs
+            },
+            result,
+        };
+        let filled = if kind == ScopeCall::Open { None } else { block };
+        let mut given = self.apply(&sig, None, args, filled, None, span);
+        // `Account.open("demo") { answer(semesters, demo) }`
+        if kind == ScopeCall::Open
+            && let Some(block) = block
+        {
+            let (scope, filling) = (self.ctx.scope, self.ctx.filling);
+            (self.ctx.scope, self.ctx.filling) = (Some(id), true);
+            let body = self.block_function(block, &[], &Type::Nil, block.span);
+            (self.ctx.scope, self.ctx.filling) = (scope, filling);
+            given.inputs.push(Some(body));
+        }
+        call(Target::Scope(id, kind), given, None, span)
+    }
+
+    /// The inputs of `needs Http("example.com")`.
+    pub fn effect_inputs(
+        &mut self,
+        shown: &str,
+        inputs: &Rc<[Input]>,
+        args: &'a [tree::Arg],
+        span: Span,
+    ) -> Vec<Option<Expr>> {
+        let (shown, inputs) = (shown.to_string(), inputs.clone());
+        let sig = Sig {
+            shown,
+            owner: None,
+            view: None,
+            inputs,
+            result: Type::Nil,
+        };
+        self.apply(&sig, None, args, None, None, span).inputs
+    }
+
+    /// `job Refresh(every: 2h) { }`, which gives the name as the first input.
+    pub fn word_call(&mut self, id: Id, it: &'a tree::Word) -> Expr {
+        let name = &it.name;
+        let span = Span {
+            start: it.word.span.start,
+            end: it.body.span.end,
+        };
+        let shown = self.path_of(id);
+        let DeclKind::Fn(function) = &self.decls[id].kind else {
+            return wrong(span);
+        };
+        let sig = Sig {
+            shown,
+            owner: Some(id),
+            view: None,
+            inputs: function.inputs.clone(),
+            result: function.result.clone(),
+        };
+        if sig
+            .inputs
+            .first()
+            .is_none_or(|input| input.ty != Type::Text)
+        {
+            // It's reported where the word is declared.
+            return wrong(span);
+        }
+        let text = ExprKind::Text(vec![Piece::Text(name.text.clone())]);
+        let me = expr(text, Type::Text, name.span);
+        let given = self.apply(&sig, Some(me), &it.inputs, Some(&it.body), None, span);
+        call(Target::Decl(id), given, None, span)
+    }
+
+    // Functions with a dot.
+
+    /// Whether a value of the type `got` can come before the dot of a function whose first input is `want`.
+    pub fn same_head(&self, want: &Type, got: &Type) -> bool {
+        match (want, got) {
+            (Type::List(want), Type::List(got)) => match (&**want, &**got) {
+                (Type::Generic(..), _) | (_, Type::Open(_)) => true,
+                (want, got) => want == got.open().0,
+            },
+            (Type::Map(..), Type::Map(..)) => true,
+            (Type::Named(a, of), Type::Named(b, of2)) => {
+                // `changed` is only for a source with a list.
+                a == b
+                    && of.iter().zip(of2.iter()).all(|(want, got)| {
+                        !matches!(want, Type::List(_)) || matches!(got, Type::List(_) | Type::Wrong)
+                    })
+            }
+            (a, b) => a == b,
+        }
+    }
+
+    fn method(
+        &mut self,
+        value: Expr,
+        name: &'a tree::Name,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        let ty = self.known(&value.ty);
+        let (inner, private) = ty.open();
+        if inner.is_wrong() {
+            self.look_at(args, block);
+            return wrong(span);
+        }
+        // A function in an open scope: `account.page(path)`.
+        if let Type::Named(scope, _) = inner
+            && matches!(self.nodes[*scope], Node::Scope(_))
+        {
+            let found = (0..self.nodes.len()).find(|&id| {
+                self.decls[id].scope == Some(*scope)
+                    && self.decls[id].name == name.text
+                    && matches!(self.nodes[id], Node::Fn(_))
+                    && (self.decls[id].public || self.decls[id].file == self.ctx.file)
+            });
+            if let Some(id) = found {
+                return self.call_decl(
+                    id,
+                    Some(Box::new(value)),
+                    args,
+                    block,
+                    hint,
+                    span,
+                    name.span,
+                );
+            }
+        }
+        // A field that holds a function.
+        let member = Span {
+            start: value.span.start,
+            end: name.span.end,
+        };
+        let field = match inner {
+            Type::Named(id, _) if matches!(self.nodes[*id], Node::Record(_) | Node::Scope(_)) => {
+                self.fields(*id).iter().any(|field| field.name == name.text)
+                    || self
+                        .members
+                        .get(id)
+                        .into_iter()
+                        .flatten()
+                        .any(|&m| self.decls[m].name == name.text)
+            }
+            _ => false,
+        };
+        let candidates: Vec<Id> = self
+            .methods
+            .get(&*name.text)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&id| match &self.decls[id].kind {
+                DeclKind::Fn(function) => self.same_head(&function.inputs[0].ty, inner),
+                _ => false,
+            })
+            .collect();
+        if field || candidates.is_empty() {
+            if !field && matches!(inner, Type::Maybe(_)) {
+                self.member_of(value, name, member);
+                self.look_at(args, block);
+                return wrong(span);
+            }
+            let before = self.errors.len();
+            let known = self.member_exists(inner, &name.text);
+            let value = self.member_of(value, name, member);
+            if self.errors.len() == before && known {
+                return self.call_value(value, args, block, span);
+            }
+            self.look_at(args, block);
+            return wrong(span);
+        }
+        // `find` takes a key or a function, `sum` a function or nothing.
+        let given = args.len() + usize::from(block.is_some());
+        let function = block.is_some()
+            || args.iter().any(|arg| match &arg.value.kind {
+                Tree::Small { .. } | Tree::Dot(_) => true,
+                Tree::Name(name) => {
+                    matches!(
+                        self.find(name, arg.value.span),
+                        Some(Found::Decl(id)) if matches!(self.nodes[id], Node::Fn(_))
+                    ) || matches!(
+                        self.find(name, arg.value.span),
+                        Some(Found::Local(id)) if matches!(self.ctx.locals[id].ty, Type::Fn(..))
+                    )
+                }
+                Tree::Member { .. } => matches!(
+                    self.function_behind(&arg.value),
+                    Some(id) if matches!(self.nodes[id], Node::Fn(_))
+                ),
+                _ => false,
+            });
+        let id = candidates
+            .iter()
+            .copied()
+            .find(|&id| {
+                let DeclKind::Fn(f) = &self.decls[id].kind else {
+                    return false;
+                };
+                let takes = matches!(f.inputs.last().map(|input| &input.ty), Some(Type::Fn(..)));
+                f.inputs.len() == given + 1 && (candidates.len() == 1 || takes == function)
+            })
+            .unwrap_or(candidates[0]);
+        let DeclKind::Fn(function) = &self.decls[id].kind else {
+            return wrong(span);
+        };
+        let (mut inputs, result) = (function.inputs.clone(), function.result.clone());
+        if let ([list, key], Type::List(item)) = (&*inputs, inner)
+            && self.decls[id].name == "find"
+            && key.name == "key"
+        {
+            let Some((_, ty)) = self.key_of(item) else {
+                let shown = self.show(item);
+                self.error(
+                    "E019",
+                    span,
+                    format!("`find` looks for a `key`, and {} has none", a(&shown)),
+                    "write what to look for, as in `items.find(item => item.name == name)`",
+                );
+                self.look_at(args, block);
+                return wrong(span);
+            };
+            let named = |of: &Input, ty| Input {
+                name: of.name.clone(),
+                ..unnamed(ty)
+            };
+            inputs = [named(list, list.ty.clone()), named(key, ty)].into();
+        }
+        // Without a result it changes the list itself.
+        if result == Type::Nil && matches!(inner, Type::List(_) | Type::Map(..)) {
+            self.can_change(&value, span);
+        }
+        let sig = Sig {
+            shown: name.text.clone(),
+            owner: Some(id),
+            view: None,
+            inputs,
+            result,
+        };
+        let mut value = value;
+        value.ty = match inner {
+            // What comes out of a private list is private as well.
+            Type::List(item) if private => Type::list(Type::private((**item).clone())),
+            Type::Map(key, item) if private => {
+                Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
+            }
+            inner => inner.clone(),
+        };
+        let mut given = self.apply(&sig, Some(value), args, block, hint, span);
+        if private && given.result != Type::Nil {
+            given.result = Type::private(given.result);
+        }
+        call(Target::Decl(id), given, None, span)
+    }
+
+    fn member_exists(&mut self, ty: &Type, name: &str) -> bool {
+        self.members_of(ty)
+            .iter()
+            .any(|(other, _, _)| other == name)
+    }
+
+    /// The declaration behind `vtop.fetch`.
+    fn function_behind(&mut self, tree: &'a tree::Expr) -> Option<Id> {
+        match &tree.kind {
+            Tree::Name(name) => match self.find(name, tree.span)? {
+                Found::Decl(id) => Some(id),
+                _ => None,
+            },
+            Tree::Member { of, name } => match self.head(of)? {
+                Head::File(file) => {
+                    let id = *self.own[file].get(&*name.text)?;
+                    self.decls[id].public.then_some(id)
+                }
+                Head::Decl(_) => None,
+            },
+            _ => None,
+        }
+    }
+
+    // Inputs.
+
+    fn apply(
+        &mut self,
+        sig: &Sig,
+        me: Option<Expr>,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Given {
+        let shown = &sig.shown;
+        let opens = sig.owner.map_or(vec![], |id| self.open_for(id));
+        let fill = |ty: &Type| sig.owner.map_or(ty.clone(), |id| ty.fill(id, &opens));
+        let types: Vec<Type> = sig.inputs.iter().map(|input| fill(&input.ty)).collect();
+        let mut given: Vec<Option<Expr>> = sig.inputs.iter().map(|_| None).collect();
+        let mut slots: Vec<Option<Arg>> = vec![None; sig.inputs.len()];
+        let skip = usize::from(me.is_some());
+        if let Some(me) = me {
+            let role = Role::Input("", shown);
+            given[0] = Some(self.fit(me, &types[0], role));
+        }
+        let (mut looks, mut look) = (vec![], None);
+        let mut good = true;
+        // A block is always the last input.
+        if let Some(block) = block {
+            match types.last() {
+                Some(Type::Fn(..) | Type::View) => slots[types.len() - 1] = Some(Arg::Block(block)),
+                _ => {
+                    good = false;
+                    let start = Span {
+                        start: block.span.start,
+                        end: block.span.start + 1,
+                    };
+                    self.error("E020", start, format!("`{shown}` takes no block"), "");
+                }
+            }
+        }
+        for arg in args {
+            if let Some(name) = &arg.name {
+                let at = sig
+                    .inputs
+                    .iter()
+                    .skip(skip)
+                    .position(|input| input.name == name.text);
+                match at.map(|at| at + skip) {
+                    Some(at) if slots[at].is_some() => {
+                        good = false;
+                        self.error(
+                            "E020",
+                            name.span,
+                            format!("The input `{}` is given twice", name.text),
+                            "leave out one of them",
+                        );
+                    }
+                    Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
+                    None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
+                        if let Some((at, value)) = self.look_input(name, &arg.value) {
+                            looks.push((at, value));
+                        }
+                    }
+                    None => {
+                        good = false;
+                        self.no_input(sig, skip, name);
+                    }
+                }
+                continue;
+            }
+            let next = (skip..slots.len()).find(|&at| slots[at].is_none());
+            // `text("Hello", .title)`: after the inputs of a view comes the name of a look.
+            if let Some(view) = sig.view
+                && look.is_none()
+                && is_look_name(&arg.value)
+                && !next.is_some_and(|at| self.takes_dot(&types[at]))
+            {
+                let ty = Type::Look(view);
+                look = Some(Box::new(self.value(
+                    &arg.value,
+                    &ty,
+                    Role::Input("look", shown),
+                )));
+                continue;
+            }
+            match next {
+                Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
+                None => {
+                    if good {
+                        let takes = self.inputs_of(sig, skip);
+                        let source = self.source(arg.value.span).to_string();
+                        self.error(
+                            "E020",
+                            arg.value.span,
+                            format!(
+                                "`{shown}` takes {}, so `{}` is left over",
+                                count(slots.len() - skip, "input"),
+                                source.lines().next().unwrap_or("")
+                            ),
+                            if takes.is_empty() {
+                                format!("write `{shown}()`")
+                            } else {
+                                format!("its inputs are `{takes}`")
+                            },
+                        );
+                    }
+                    good = false;
+                }
+            }
+        }
+        // Small functions and names with a dot come last, because the others may say what they are about.
+        let before = self.errors.len();
+        for late in [false, true] {
+            // What the call has to give is only a hint, so it comes after the values.
+            if late && let Some(hint) = hint {
+                let unsettled = types.iter().any(|ty| self.known(ty).has_open());
+                let result = self.known(&fill(&sig.result));
+                // A `T` alone gets its type from the inputs, when it's in one of them.
+                if result.has_open() && !(unsettled && matches!(sig.result, Type::Generic(..))) {
+                    self.learn(&result, hint);
+                }
+            }
+            for at in skip..slots.len() {
+                let Some(slot) = slots[at] else { continue };
+                if given[at].is_some() || is_late(slot) != late {
+                    continue;
+                }
+                let input = &sig.inputs[at];
+                let want = self.known(&types[at]);
+                let value = match (slot, &want) {
+                    (Arg::Block(block), Type::Fn(inputs, result)) => {
+                        self.block_function(block, inputs, result, block.span)
+                    }
+                    (Arg::Block(block), _) => {
+                        let body = self.block_function(block, &[], &Type::View, block.span);
+                        Expr {
+                            ty: Type::View,
+                            ..body
+                        }
+                    }
+                    // A view that is passed in is drawn where it's called, like a block.
+                    (Arg::Tree(tree), Type::View) if !matches!(tree.kind, Tree::Name(_)) => {
+                        let (drawing, depth) = (self.ctx.drawing, self.ctx.depth);
+                        (self.ctx.drawing, self.ctx.depth) = (true, depth + 1);
+                        let value = self.value(tree, &want, Role::Input(&input.name, shown));
+                        (self.ctx.drawing, self.ctx.depth) = (drawing, depth);
+                        let body = Block {
+                            statements: vec![],
+                            value: Some(Box::new(value)),
+                            span: tree.span,
+                        };
+                        let kind = ExprKind::Small {
+                            inputs: vec![],
+                            body,
+                        };
+                        expr(kind, Type::View, tree.span)
+                    }
+                    (Arg::Tree(tree), _) => {
+                        self.value(tree, &want, Role::Input(&input.name, shown))
+                    }
+                };
+                self.learn(&types[at], &value.ty);
+                given[at] = Some(value);
+            }
+        }
+        self.all_in_one(before, sig, skip, args);
+        let missing: Vec<String> = (skip..slots.len())
+            .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default)
+            .map(|at| sig.inputs[at].name.clone())
+            .collect();
+        if good && !missing.is_empty() {
+            self.missing_inputs(sig, &slots, &missing, skip, span);
+            good = false;
+        }
+        let mut result = self.known(&fill(&sig.result));
+        if good && let Some(owner) = sig.owner {
+            let start = self.errors.len();
+            if before == start {
+                result = self.settled(owner, &opens, shown, span, &result);
+            }
+            // A `T` that was an `int` at first can have become a `num`.
+            for (at, value) in given.iter_mut().enumerate() {
+                if let Some(old) = value.take() {
+                    let want = self.known(&types[at]);
+                    *value = Some(if want.has_open() {
+                        old
+                    } else {
+                        self.fit(old, &want, Role::Input(&sig.inputs[at].name, shown))
+                    });
+                }
+            }
+        }
+        if result.has_open() {
+            result = Type::Wrong;
+        }
+        if good && before == self.errors.len() {
+            self.swapped_neighbours(sig, skip, args);
+        }
+        Given {
+            inputs: given,
+            of: opens.iter().map(|ty| self.known(ty)).collect(),
+            result,
+            looks,
+            look,
+        }
+    }
+
+    /// Whether a dot means something for this input already, so it isn't a look.
+    fn takes_dot(&self, ty: &Type) -> bool {
+        match ty.open().0 {
+            Type::Named(id, _) => {
+                matches!(self.nodes[*id], Node::Enum(_)) || self.theme_group(ty).is_some()
+            }
+            Type::Maybe(of) => self.takes_dot(of),
+            _ => false,
+        }
+    }
+
+    /// `w: num, h: num`
+    fn inputs_of(&self, sig: &Sig, skip: usize) -> String {
+        let inputs: Vec<String> = sig.inputs[skip..]
+            .iter()
+            .map(|input| {
+                let ty = self.show(&input.ty);
+                if input.name.is_empty() {
+                    ty
+                } else {
+                    format!("{}: {ty}", input.name)
+                }
+            })
+            .collect();
+        inputs.join(", ")
+    }
+
+    fn no_input(&mut self, sig: &Sig, skip: usize, name: &tree::Name) {
+        let shown = &sig.shown;
+        let names: Vec<String> = sig.inputs[skip..]
+            .iter()
+            .map(|input| input.name.clone())
+            .collect();
+        let close = closest(&name.text, names.iter().map(String::as_str)).map(str::to_string);
+        // In other languages a block has a name such as `onClick`.
+        let handler = name.text.starts_with("on")
+            && matches!(sig.inputs.last().map(|input| &input.ty), Some(Type::Fn(..)));
+        let fix = match &close {
+            Some(close) => format!("write `{close}`"),
+            None if handler => format!("write what happens in a block: `{shown}(..) {{ .. }}`"),
+            None if names.iter().all(String::is_empty) => "leave out the name".to_string(),
+            None => format!("its inputs are `{}`", self.inputs_of(sig, skip)),
+        };
+        let error = self.error(
+            "E020",
+            name.span,
+            format!("`{shown}` has no input `{}`", name.text),
+            fix,
+        );
+        if let Some(close) = close {
+            error.edit(name.span, close);
+        }
+    }
+
+    fn missing_inputs(
+        &mut self,
+        sig: &Sig,
+        slots: &[Option<Arg>],
+        missing: &[String],
+        skip: usize,
+        span: Span,
+    ) {
+        let shown = &sig.shown;
+        let given: Vec<String> = (skip..slots.len())
+            .filter_map(|at| match slots[at]? {
+                Arg::Tree(tree) => {
+                    let source = self.source(tree.span);
+                    let source = if source.len() > 30 || source.contains('\n') {
+                        ".."
+                    } else {
+                        source
+                    };
+                    Some(format!("{}: {source}", sig.inputs[at].name))
+                }
+                Arg::Block(_) => None,
+            })
+            .collect();
+        let last_is_block = sig.inputs.last().is_some_and(|input| {
+            missing == [input.name.clone()] && matches!(input.ty, Type::Fn(..) | Type::View)
+        });
+        let unnamed = missing.iter().all(String::is_empty);
+        let message = if unnamed {
+            let wanted = sig.inputs.len() - skip;
+            format!(
+                "`{shown}` takes {}, but there {} {}",
+                count(wanted, "input"),
+                if wanted - missing.len() == 1 {
+                    "is"
+                } else {
+                    "are"
+                },
+                wanted - missing.len()
+            )
+        } else if given.is_empty() {
+            format!("`{shown}` needs {}", all_of(missing))
+        } else {
+            format!(
+                "`{shown}` needs {} too. It has `{}`",
+                all_of(missing),
+                given.join(", ")
+            )
+        };
+        let fix = if last_is_block {
+            format!("add a block: `{shown}(..) {{ .. }}`")
+        } else {
+            format!("its inputs are `{}`", self.inputs_of(sig, skip))
+        };
+        self.error("E020", span, message, fix);
+    }
+
+    /// Several values that don't fit are most likely one mistake: they are in the wrong order.
+    fn all_in_one(&mut self, before: usize, sig: &Sig, skip: usize, args: &'a [tree::Arg]) {
+        let wrong: Vec<usize> = (before..self.errors.len())
+            .filter(|&at| {
+                self.errors[at].code == "E010"
+                    && args
+                        .iter()
+                        .any(|arg| arg.name.is_none() && arg.value.span == self.errors[at].span)
+            })
+            .collect();
+        if wrong.len() < 2 || wrong.len() != self.errors.len() - before {
+            return;
+        }
+        let span = Span {
+            start: self.errors[wrong[0]].span.start,
+            end: self.errors[wrong[wrong.len() - 1]].span.end,
+        };
+        self.errors.truncate(before);
+        let values: Vec<&str> = args.iter().map(|arg| self.source(arg.value.span)).collect();
+        let inputs = self.inputs_of(sig, skip);
+        let shown = &sig.shown;
+        self.error(
+            "E010",
+            span,
+            format!(
+                "The inputs of `{shown}` are `{inputs}`, but the values are `{}`",
+                values.join(", ")
+            ),
+            "put them in the order of the inputs, or write the name of each: `name: value`",
+        );
+    }
+
+    /// A proposal from the plan: two neighbours of one type are easily swapped. To take it out, remove this function and its
+    /// call.
+    fn swapped_neighbours(&mut self, sig: &Sig, skip: usize, args: &'a [tree::Arg]) {
+        let Some(owner) = sig.owner else { return };
+        // The build can't know the names in what others wrote, and `max(a, b)` has no order.
+        if self.files[self.decls[owner].file].from != From::App
+            || self.files[self.ctx.file].from != From::App
+        {
+            return;
+        }
+        // The last word of a value says enough when it's the name of an input: `c.total`.
+        let word = |tree: &tree::Expr| match &tree.kind {
+            Tree::Name(name) => Some(name.clone()),
+            Tree::Member { name, .. } => Some(name.text.clone()),
+            _ => None,
+        };
+        for at in 1..args.len() {
+            let (left, right) = (&args[at - 1], &args[at]);
+            let (Some(a), Some(b)) = (sig.inputs.get(skip + at - 1), sig.inputs.get(skip + at))
+            else {
+                return;
+            };
+            if left.name.is_some() || right.name.is_some() || a.ty != b.ty {
+                continue;
+            }
+            // Only names tell that something is wrong: each value is called like the input of the other.
+            let (first, second) = (word(&left.value), word(&right.value));
+            if first.as_ref() != Some(&b.name) && second.as_ref() != Some(&a.name) {
+                continue;
+            }
+            let (first, second) = (self.source(left.value.span), self.source(right.value.span));
+            let (a, b) = (a.name.clone(), b.name.clone());
+            let span = Span {
+                start: left.value.span.start,
+                end: right.value.span.end,
+            };
+            let shown = &sig.shown;
+            self.error(
+                "W05",
+                span,
+                format!("`{shown}` takes `{a}` and then `{b}`, and `{first}` and `{second}` look swapped"),
+                format!("write the names: `{a}: {second}, {b}: {first}`, or `{a}: {first}, {b}: {second}` if this is right"),
+            );
+            return;
+        }
+    }
+
+    /// The type of a call or a record once everything is given. Reports a `T` that nothing decides, or that lacks an ability.
+    pub fn settled(&mut self, id: Id, opens: &[Type], shown: &str, span: Span, ty: &Type) -> Type {
+        let generics = self.generics(id);
+        for (generic, open) in generics.iter().zip(opens) {
+            let of = self.known(open);
+            if of.has_open() {
+                self.error(
+                    "E011",
+                    span,
+                    format!(
+                        "Nothing here says which type the `{}` of `{shown}` is",
+                        generic.name
+                    ),
+                    "say it where the value goes, as in `let x: [text] = ..`",
+                );
+                return Type::Wrong;
+            }
+            if let Some(ability) = generic.ability
+                && !self.has_ability(&of, ability)
+            {
+                let got = self.show(&of);
+                let (cannot, fix) = match ability {
+                    Ability::Equal => (
+                        "be compared with `==`",
+                        "give a function that compares them",
+                    ),
+                    Ability::Order => (
+                        "be put in order",
+                        "say by what, as in `items.sort(by: item => item.name)`",
+                    ),
+                    Ability::Key => (
+                        "be the key of a map",
+                        "a key is an `int`, a `text`, an `enum` without values, or a `new` type of these",
+                    ),
+                    Ability::Save => ("be saved", "leave functions and handles out of it"),
+                    Ability::Number => {
+                        ("be added up", "say which number, as in `items.sum(.price)`")
+                    }
+                };
+                self.error(
+                    "E019",
+                    span,
+                    format!(
+                        "{} can't {cannot}, so `{shown}` can't take it",
+                        capital(&a(&got))
+                    ),
+                    fix,
+                );
+                return Type::Wrong;
+            }
+        }
+        let ty = self.known(ty);
+        if self.badly_nested(&ty) {
+            let got = self.show(&ty);
+            self.error(
+                "E018",
+                span,
+                format!("This gives a `{got}`, and lists and maps can't hold a `T?`"),
+                "use an `enum` or a record that says what is missing",
+            );
+            return Type::Wrong;
+        }
+        ty
+    }
+
+    // Functions that are written where they are used.
+
+    /// `c => c.likes`
+    pub fn small(
+        &mut self,
+        names: &'a [tree::Name],
+        body: &'a tree::SmallBody,
+        inputs: &[Type],
+        result: &Type,
+        span: Span,
+    ) -> Expr {
+        if names.len() != inputs.len() {
+            self.error(
+                "E020",
+                span,
+                format!(
+                    "This function takes {}, but {} wanted here",
+                    count(names.len(), "input"),
+                    match inputs.len() {
+                        0 => "none is".to_string(),
+                        1 => "1 is".to_string(),
+                        many => format!("{many} are"),
+                    }
+                ),
+                match inputs.len() {
+                    0 => "write `() => ..`".to_string(),
+                    1 => "write one name, as in `item => ..`".to_string(),
+                    _ => "write a name for each, or `_` for one you don't use".to_string(),
+                },
+            );
+            return wrong(span);
+        }
+        self.function_here(names, inputs, result, span, |c, result| match body {
+            tree::SmallBody::Expr(value) => {
+                if *result == Type::Nil {
+                    let statements = vec![c.statement_value(value, None)];
+                    return Block {
+                        statements,
+                        value: None,
+                        span: value.span,
+                    };
+                }
+                let value = c.result_value(value, result);
+                Block {
+                    span: value.span,
+                    value: Some(Box::new(value)),
+                    statements: vec![],
+                }
+            }
+            tree::SmallBody::Block(block) => c.function_body(block, result),
+        })
+    }
+
+    /// `{ new => name = new }` after a call.
+    pub fn block_function(
+        &mut self,
+        block: &'a tree::Block,
+        inputs: &[Type],
+        result: &Type,
+        span: Span,
+    ) -> Expr {
+        let names = &block.names;
+        if !names.is_empty() && names.len() != inputs.len() {
+            let first = names[0].span;
+            self.error(
+                "E020",
+                first,
+                format!(
+                    "This block gets {}, but it names {}",
+                    match inputs.len() {
+                        0 => "nothing".to_string(),
+                        many => count(many, "value"),
+                    },
+                    names.len()
+                ),
+                if inputs.is_empty() {
+                    "leave out the names and the `=>`"
+                } else {
+                    "name each value, or none of them"
+                },
+            );
+            for name in names {
+                self.add_local(name, Type::Wrong, LocalKind::Input);
+            }
+            self.ctx
+                .visible
+                .truncate(self.ctx.visible.len() - names.len().min(self.ctx.visible.len()));
+            return wrong(span);
+        }
+        self.function_here(names, inputs, result, span, |c, result| {
+            c.function_body(block, result)
+        })
+    }
+
+    fn function_here(
+        &mut self,
+        names: &'a [tree::Name],
+        inputs: &[Type],
+        result: &Type,
+        span: Span,
+        body: impl FnOnce(&mut Self, &Type) -> Block,
+    ) -> Expr {
+        let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
+        let drawing = std::mem::replace(&mut self.ctx.drawing, *result == Type::View);
+        let loops = std::mem::replace(&mut self.ctx.loops, 0);
+        let before = self.ctx.result.replace(result.clone());
+        // What gives nothing in a view is an event. Anything else runs together with what is around it.
+        let event = self.ctx.event;
+        self.ctx.event = match result {
+            Type::Nil => true,
+            Type::View => false,
+            _ => event,
+        };
+        self.ctx.depth += 1;
+        let locals: Vec<Option<LocalId>> = if names.is_empty() {
+            vec![None; inputs.len()]
+        } else {
+            names
+                .iter()
+                .zip(inputs)
+                .map(|(name, ty)| {
+                    let ty = self.known(ty);
+                    if ty.has_open() {
+                        self.error(
+                            "E011",
+                            name.span,
+                            format!("Nothing here says which type `{}` has", name.text),
+                            "write the types of the other inputs first",
+                        );
+                    }
+                    let ty = if ty.has_open() { Type::Wrong } else { ty };
+                    self.add_local(name, ty, LocalKind::Input)
+                })
+                .collect()
+        };
+        let body = body(self, result);
+        self.ctx.depth -= 1;
+        self.ctx.event = event;
+        self.ctx.visible.truncate(visible);
+        self.ctx.there.truncate(there);
+        self.ctx.result = before;
+        self.ctx.drawing = drawing;
+        self.ctx.loops = loops;
+        // A result that wasn't known before is what the body gives.
+        if result.has_open()
+            && let Some(value) = &body.value
+        {
+            let ty = value.ty.clone();
+            self.learn(result, &ty);
+        }
+        let result = self.known(result);
+        let inputs = inputs.iter().map(|ty| self.known(ty)).collect();
+        let ty = Type::Fn(inputs, Rc::new(result));
+        expr(
+            ExprKind::Small {
+                inputs: locals,
+                body,
+            },
+            ty,
+            span,
+        )
+    }
+
+    // Calls that only the compiler can check.
+
+    fn back(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let screen = self
+            .ctx
+            .owner
+            .filter(|&id| matches!(self.nodes[id], Node::Screen(_)));
+        let wanted = screen.and_then(|id| match &self.decls[id].kind {
+            DeclKind::Screen(function) => Some((self.path_of(id), function.result.clone())),
+            _ => None,
+        });
+        let inputs = match (args, wanted) {
+            ([], _) => vec![],
+            ([arg], Some((shown, want))) if want != Type::Nil => {
+                let role = format!("the screen `{shown}` answers with");
+                vec![Some(self.value(&arg.value, &want, Role::Other(&role)))]
+            }
+            ([arg], wanted) => {
+                let (message, fix) = match wanted {
+                    Some((shown, _)) => (
+                        format!("The screen `{shown}` has no answer to give"),
+                        format!("write `screen {shown}(..) -> {}`, or only `back()`", {
+                            let value = self.plain(&arg.value, None);
+                            self.show(&value.ty)
+                        }),
+                    ),
+                    None => (
+                        "Only a screen can answer with a value".to_string(),
+                        "write only `back()`, or call `back(..)` in the screen itself".to_string(),
+                    ),
+                };
+                self.error("E044", span, message, fix);
+                return wrong(span);
+            }
+            _ => {
+                self.error("E020", span, "`back` takes one answer at most", "");
+                return wrong(span);
+            }
+        };
+        call(Target::Back, simple(Type::Nil, inputs), None, span)
+    }
+
+    /// What `answer` and `calls` are about: a function, an effect or a source.
+    fn subject(&mut self, tree: &'a tree::Expr) -> Option<Expr> {
+        if let Some(id) = self.function_behind(tree)
+            && let Node::Source(it) = self.nodes[id]
+        {
+            let ty = self.value_type(id);
+            // For every set of inputs at once.
+            let kind = ExprKind::Source {
+                of: id,
+                scope: None,
+                inputs: it.inputs.iter().map(|_| None).collect(),
+            };
+            return Some(expr(kind, Type::named(self.known.source, &[ty]), tree.span));
+        }
+        let value = self.infer(tree, None);
+        if value.ty.is_wrong() {
+            return None;
+        }
+        let function = matches!(value.kind, ExprKind::Fn(_));
+        if function || matches!(value.kind, ExprKind::Source { .. }) {
+            return Some(value);
+        }
+        let source = self.source(tree.span);
+        self.error(
+            "E081",
+            tree.span,
+            format!("`{source}` isn't an effect, a function or a source"),
+            "write only its name, without `( )`",
+        );
+        None
+    }
+
+    fn answer(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what, with] = args else {
+            self.error(
+                "E020",
+                span,
+                "`answer` takes what is asked and the answer to give",
+                "write `answer(Http.get, page)`, or `answer(Http.get, fail(\"why\"))`",
+            );
+            return wrong(span);
+        };
+        let Some(subject) = self.subject(&what.value) else {
+            return wrong(span);
+        };
+        let source = matches!(subject.kind, ExprKind::Source { .. });
+        if !self.ctx.test && !(self.ctx.filling && source) {
+            self.error(
+                "E081",
+                span,
+                "`answer` works only in a `test`",
+                "to show sample data, write `answer(source, sample)` in the block of a scope's `open`",
+            );
+            return wrong(span);
+        }
+        let (inputs, result) = match &subject.ty {
+            Type::Fn(inputs, result) => (inputs.clone(), (**result).clone()),
+            Type::Named(_, of) => (
+                [].into(),
+                Type::OrError(Rc::new(of[0].clone()), self.known.error),
+            ),
+            _ => return wrong(span),
+        };
+        if let ExprKind::Fn(Target::Decl(id)) = &subject.kind {
+            self.answered.push((*id, self.ctx.file, what.value.span));
+        }
+        let of = match &result {
+            Type::OrError(of, _) => (**of).clone(),
+            ty => ty.clone(),
+        };
+        // `fail` stands for the answer here, not for the end of the test.
+        let before = self.ctx.result.replace(result.clone());
+        let value = self.infer(&with.value, Some(&of));
+        self.ctx.result = before;
+        let shown = self.source(what.value.span).to_string();
+        let role = format!("`{shown}` gives");
+        let value = match &value.ty {
+            // A function that works out the answer from the inputs.
+            Type::Fn(given, gives) if !matches!(of, Type::Fn(..)) => {
+                let same = given == &inputs && (**gives == of || **gives == result);
+                if !same {
+                    let (got, want) = (
+                        self.show(&value.ty),
+                        self.show(&Type::Fn(inputs, Rc::new(result))),
+                    );
+                    self.error(
+                        "E010",
+                        with.value.span,
+                        format!("This is {}, but `{shown}` is {}", a(&got), a(&want)),
+                        "give a value, or a function with the same inputs and result",
+                    );
+                }
+                value
+            }
+            Type::OrError(..) if value.ty == result => value,
+            _ => self.fit(value, &of, Role::Other(&role)),
+        };
+        call(
+            Target::Answer,
+            simple(Type::Nil, vec![Some(subject), Some(value)]),
+            None,
+            span,
+        )
+    }
+
+    fn calls(&mut self, args: &'a [tree::Arg], span: Span) -> Expr {
+        let [what] = args else {
+            self.error(
+                "E020",
+                span,
+                "`calls` takes the name of one function",
+                "write `calls(Http.get)`",
+            );
+            return wrong(span);
+        };
+        match self.subject(&what.value) {
+            Some(what) => call(
+                Target::Calls,
+                simple(Type::Int, vec![Some(what)]),
+                None,
+                span,
+            ),
+            None => wrong(span),
+        }
+    }
+
+    /// `Swipe { away }`, which was read as a record: a view or a behaviour with a block of names.
+    pub fn view_from_record(
+        &mut self,
+        id: Id,
+        from: Option<&'a tree::Expr>,
+        fields: &'a [tree::RecordField],
+        span: Span,
+    ) -> Expr {
+        let shown = self.path_of(id);
+        if from.is_some() || fields.iter().any(|field| field.value.is_some()) {
+            let what = self.what(id);
+            self.error(
+                "E021",
+                span,
+                format!("`{shown}` is {what}, so it has no fields to fill in"),
+                format!("write its inputs in `( )`: `{shown}(name: value)`"),
+            );
+            return wrong(span);
+        }
+        let (DeclKind::Behavior(function) | DeclKind::View(function)) = &self.decls[id].kind else {
+            return wrong(span);
+        };
+        let inputs = function.inputs.clone();
+        let mut given: Vec<Option<Expr>> = inputs.iter().map(|_| None).collect();
+        let needed: Vec<String> = inputs[..inputs.len().saturating_sub(1)]
+            .iter()
+            .filter(|input| !input.has_default)
+            .map(|input| input.name.clone())
+            .collect();
+        if !needed.is_empty() {
+            self.error(
+                "E020",
+                span,
+                format!("`{shown}` needs {}", all_of(&needed)),
+                "",
+            );
+            return wrong(span);
+        }
+        match inputs.last().map(|input| input.ty.clone()) {
+            Some(Type::Fn(types, result)) => {
+                let body = self.function_here(&[], &types, &result, span, |c, _| {
+                    let statements = fields
+                        .iter()
+                        .map(|field| {
+                            let value = match c.find(&field.name.text, field.name.span) {
+                                Some(Found::Local(id)) => c.local(id, field.name.span),
+                                Some(Found::Decl(id)) => c.decl(id, None, field.name.span, None),
+                                _ => {
+                                    c.unknown(&field.name.text, field.name.span, "name");
+                                    wrong(field.name.span)
+                                }
+                            };
+                            c.unused(&value);
+                            Stmt {
+                                kind: StmtKind::Expr {
+                                    value,
+                                    handler: None,
+                                },
+                                span: field.name.span,
+                            }
+                        })
+                        .collect();
+                    Block {
+                        statements,
+                        value: None,
+                        span,
+                    }
+                });
+                *given.last_mut().expect("there is an input") = Some(body);
+            }
+            Some(Type::View) if fields.is_empty() => {
+                let body = self.function_here(&[], &[], &Type::View, span, |_, _| Block {
+                    span,
+                    ..Block::default()
+                });
+                *given.last_mut().expect("there is an input") = Some(Expr {
+                    ty: Type::View,
+                    ..body
+                });
+            }
+            _ => {
+                self.error(
+                    "E020",
+                    span,
+                    format!("`{shown}` takes no block"),
+                    format!("write `{shown}()`"),
+                );
+                return wrong(span);
+            }
+        }
+        call(Target::Decl(id), simple(Type::View, given), None, span)
+    }
+
+    /// Remembers which views stand in the rows of a list whose items have no key: they can't keep `saved` values.
+    fn rows_need_keys(&mut self, given: &Given) {
+        let Some(Type::Named(..) | Type::Int | Type::Num | Type::Text) = given.of.first() else {
+            return;
+        };
+        if self.key_of(&given.of[0]).is_some() {
+            return;
+        }
+        let Some(Some(row)) = given.inputs.get(1) else {
+            return;
+        };
+        let file = self.ctx.file;
+        let mut found = vec![];
+        match &row.kind {
+            ExprKind::Small { body, .. } => super::does::each_call(body, &mut |call, span| {
+                if let Target::Decl(id) = call.to {
+                    found.push((id, file, span));
+                }
+            }),
+            ExprKind::Fn(Target::Decl(id)) => found.push((*id, file, row.span)),
+            _ => {}
+        }
+        self.rows.extend(found);
+    }
+}
+
+fn unnamed(ty: Type) -> Input {
+    Input {
+        name: String::new(),
+        span: Span::default(),
+        ty,
+        has_default: false,
+        default: std::cell::OnceCell::new(),
+    }
+}
+
+/// `.title`, or an `if` that chooses between such names.
+fn is_look_name(tree: &tree::Expr) -> bool {
+    match &tree.kind {
+        Tree::Dot(name) => name.text.starts_with(|c: char| c.is_ascii_lowercase()),
+        Tree::Paren(of) => is_look_name(of),
+        Tree::If { branches, otherwise } => branches
+            .iter()
+            .map(|branch| &branch.body)
+            .chain(otherwise)
+            .all(|block| {
+                matches!(block.statements.as_slice(), [tree::Stmt { kind: tree::StmtKind::Expr { value, handler: None }, .. }] if is_look_name(value))
+            }),
+        Tree::Match { arms, .. } => arms
+            .iter()
+            .all(|arm| matches!(&arm.body, tree::SmallBody::Expr(value) if is_look_name(value))),
+        _ => false,
+    }
+}
+
+/// Values that need to know what they are for.
+fn is_late(arg: Arg) -> bool {
+    let Arg::Tree(tree) = arg else { return true };
+    match &tree.kind {
+        Tree::Small { .. } | Tree::Dot(_) | Tree::Nil => true,
+        Tree::Call { of, .. } => matches!(of.kind, Tree::Dot(_)),
+        Tree::List(items) => items.is_empty(),
+        Tree::Map(items) => items.is_empty(),
+        Tree::Paren(of) => is_late(Arg::Tree(of)),
+        _ => false,
+    }
+}

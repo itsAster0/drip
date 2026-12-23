@@ -55,7 +55,9 @@ pub effect Torch {
   on changed: bool
 }
 
-pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { }
+pub type Job { name: text, every: duration, run: () -> nil! }
+
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
 
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.sideways)

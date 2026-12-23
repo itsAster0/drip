@@ -1,0 +1,101 @@
+//! Finds the files of an app: the ones that were given, and the ones they use.
+
+use drip_compiler::{Source, read, tree::ItemKind};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+pub struct File {
+    /// As it's shown, beginning like the path that was given.
+    pub path: String,
+    pub name: String,
+    pub text: String,
+    pub plugin: bool,
+}
+
+/// Files of one folder belong to one app, and the plugins are in its folder `plugins`.
+#[derive(Default)]
+pub struct App {
+    pub files: Vec<File>,
+}
+
+impl App {
+    pub fn sources(&self) -> Vec<Source<'_>> {
+        self.files
+            .iter()
+            .map(|file| Source {
+                name: &file.name,
+                text: &file.text,
+                plugin: file.plugin,
+            })
+            .collect()
+    }
+
+    /// Paths and texts, to show errors with.
+    pub fn shown(&self) -> Vec<(&str, &str)> {
+        self.files
+            .iter()
+            .map(|file| (file.path.as_str(), file.text.as_str()))
+            .collect()
+    }
+
+    fn add(&mut self, path: &Path, plugin: bool) -> Result<(), String> {
+        let name = path.file_stem().unwrap_or_default().to_string_lossy();
+        if self.files.iter().any(|file| file.name == name) {
+            return Ok(());
+        }
+        let path_shown = path.display().to_string();
+        let text =
+            std::fs::read_to_string(path).map_err(|error| format!("{path_shown}: {error}"))?;
+        self.files.push(File {
+            path: path_shown,
+            name: name.into_owned(),
+            text,
+            plugin,
+        });
+        Ok(())
+    }
+
+    /// Adds every file that is used. One that isn't there is a mistake of the file that uses it, which the check finds.
+    fn add_used(&mut self, folder: &Path) -> Result<(), String> {
+        let mut at = 0;
+        while at < self.files.len() {
+            for item in read(&self.files[at].text).file.items {
+                let ItemKind::Use(name) = item.kind else {
+                    continue;
+                };
+                let file = format!("{}.drip", name.text);
+                let beside = folder.join(&file);
+                let plugin = folder.join("plugins").join(&file);
+                if beside.is_file() {
+                    self.add(&beside, false)?;
+                } else if plugin.is_file() {
+                    self.add(&plugin, true)?;
+                }
+            }
+            at += 1;
+        }
+        Ok(())
+    }
+}
+
+/// One app for each folder, and what couldn't be read.
+pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
+    let (mut apps, mut problems) = (BTreeMap::<PathBuf, App>::new(), vec![]);
+    for path in paths {
+        let path = Path::new(path.as_str());
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let plugin = folder.ends_with("plugins");
+        let home = if plugin {
+            folder.parent().unwrap_or(Path::new(""))
+        } else {
+            folder
+        };
+        let app = apps.entry(home.to_path_buf()).or_default();
+        problems.extend(app.add(path, plugin).err());
+    }
+    for (folder, app) in &mut apps {
+        problems.extend(app.add_used(folder).err());
+    }
+    let apps = apps.into_values().filter(|app| !app.files.is_empty());
+    (apps.collect(), problems)
+}
