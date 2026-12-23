@@ -15,32 +15,34 @@ inductive Ty where
   deriving DecidableEq, Repr, Inhabited
 
 inductive Op where
-  | Int | IntK | Num | Bool | Text | Move
+  | Int | IntK | Num | Bool | Text
+  | Move | Take | Lend
   | AddI | SubI | MulI | DivI | RemI | AddIK | MulIK | RemIK
-  | AddN | SubN | MulN | DivN | ToNum | Floor | ScaleN | MulAddN
-  | EqI | LtI | LeI | EqN | LtN | LeN | EqT | EqR | Not
+  | AddN | SubN | MulN | DivN | RemN | ToNum | Floor | ScaleN | MulAddN
+  | EqI | LtI | LeI | EqN | LtN | LeN | EqT | LtT | EqR | Not
   | Jump | Back | JumpIf | JumpNot | JumpLtI | JumpLeI | JumpLtIK | Loop
   | Some | Nil | JumpNil
-  | Call | Ret | RetNone | Stop
-  | New | GetF | SetF
-  | NewL | LenL | GetL | TryL | SetL | Push | RemoveL
+  | Call | Ret | Stop
+  | New | NoRow | GetF | SetF
+  | NewL | LenL | GetL | TryL | GetLF | Each | SumF | SetL | Push | Insert | Append | RemoveL
   | NewM | LenM | TryM | SetM | RemoveM | KeyM
-  | Join | LenT | IntT
+  | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
 def Op.all : Array Op := #[
-  .Int, .IntK, .Num, .Bool, .Text, .Move,
+  .Int, .IntK, .Num, .Bool, .Text,
+  .Move, .Take, .Lend,
   .AddI, .SubI, .MulI, .DivI, .RemI, .AddIK, .MulIK, .RemIK,
-  .AddN, .SubN, .MulN, .DivN, .ToNum, .Floor, .ScaleN, .MulAddN,
-  .EqI, .LtI, .LeI, .EqN, .LtN, .LeN, .EqT, .EqR, .Not,
+  .AddN, .SubN, .MulN, .DivN, .RemN, .ToNum, .Floor, .ScaleN, .MulAddN,
+  .EqI, .LtI, .LeI, .EqN, .LtN, .LeN, .EqT, .LtT, .EqR, .Not,
   .Jump, .Back, .JumpIf, .JumpNot, .JumpLtI, .JumpLeI, .JumpLtIK, .Loop,
   .Some, .Nil, .JumpNil,
-  .Call, .Ret, .RetNone, .Stop,
-  .New, .GetF, .SetF,
-  .NewL, .LenL, .GetL, .TryL, .SetL, .Push, .RemoveL,
+  .Call, .Ret, .Stop,
+  .New, .NoRow, .GetF, .SetF,
+  .NewL, .LenL, .GetL, .TryL, .GetLF, .Each, .SumF, .SetL, .Push, .Insert, .Append, .RemoveL,
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
-  .Join, .LenT, .IntT]
+  .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT]
 
 structure Ins where
   op : Op
@@ -55,10 +57,15 @@ structure Ins where
 
 structure Func where
   inputs : UInt8 := 0
-  result : Option UInt16 := none
+  /-- One for each input: whether the function only reads it, so that a caller may lend it. -/
+  lent : Array Bool := #[]
+  results : Array UInt16 := #[]
   regs : Array UInt16 := #[]
   code : Array Ins := #[]
   deriving Inhabited
+
+/-- How far the first input is after `a` of a `Call`. -/
+@[inline] def Func.beforeInputs (f : Func) : Nat := max f.results.size 1
 
 structure Module where
   types : Array Ty := #[]

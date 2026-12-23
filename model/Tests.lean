@@ -1,4 +1,4 @@
-import Drip.Code
+import Drip.Show
 
 /-! Modules made by hand, each with the line that `drip-model` must print for it.
 
@@ -30,11 +30,11 @@ def Drip.Ins.bytes (i : Ins) : ByteArray :=
   ⟨#[(Op.all.idxOf i.op).toUInt8, i.a, i.b, i.c]⟩ ++ number 4 i.k.toUInt32.toNat
 
 def Drip.Func.bytes (f : Func) : ByteArray :=
-  number 1 f.inputs.toNat ++ number 4 ((f.result.map UInt16.toNat).getD 0xFFFFFFFF)
+  number 1 f.inputs.toNat ++ many f.lent (fun lent => number 1 lent.toNat) ++ many f.results (number 2 ·.toNat)
     ++ many f.regs (number 2 ·.toNat) ++ many f.code Ins.bytes
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
-  "DRIP".toUTF8 ++ number 4 1 ++ many m.types Ty.bytes ++ many m.records (many · (number 2 ·.toNat))
+  "DRIP".toUTF8 ++ number 4 2 ++ many m.types Ty.bytes ++ many m.records (many · (number 2 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
     ++ many m.texts (fun t => many t.toUTF8.data (⟨#[·]⟩)) ++ many m.funcs Func.bytes
 
@@ -53,66 +53,127 @@ def types : Array Ty := #[
   .map 0 4,     -- 11
   .map 2 1,     -- 12
   .list 6,      -- 13
-  .opt 4]       -- 14
+  .opt 4,       -- 14
+  .list 3,      -- 15
+  .record 2,    -- 16: a decimal
+  .list 16]     -- 17
 
 def base : Module := {
   types
-  records := #[#[0, 3], #[0, 7]]
+  records := #[#[0, 3], #[0, 7], #[1]]
   ints := #[9223372036854775807, -9223372036854775808]
-  nums := #[1.5, -2.5, 0.0, 1e300, 9223372036854775808.0, -0.0, -9223372036854775808.0]
-  texts := #["", "a", "é😀"] }
+  nums := #[1.5, -2.5, 0.0, 1e300, 9223372036854775808.0, -0.0, -9223372036854775808.0,
+    7.5, 0.1, 1125899906842624.25, 1e21, 5e-7, 123.456, 1e23, 4.35]
+  texts := #["", "a", "é😀", "a,é😀,,b", ",", "aaa", "aa", "ab"] }
 
-/-- Function 0 with these registers, whose result has the type `result`. -/
-def one (result : Option UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
-  { base with funcs := #[{ result, regs, code }] }.bytes
-
-def two (f g : Func) : ByteArray := { base with funcs := #[f, g] }.bytes
+/-- Function 0 with these registers. Nothing is set before `code`. -/
+def bare (results : Array UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
+  { base with funcs := #[{ results, regs, code }] }.bytes
 
 def i (op : Op) (a : UInt8 := 0) (b : UInt8 := 0) (c : UInt8 := 0) (k : Int32 := 0) : Ins := { op, a, b, c, k }
 
-def ret (a : UInt8) : Ins := i .Ret a
+def ret (a : UInt8 := 0) : Ins := i .Ret a
+
+/-- Sets a register to what is zero for its type. -/
+def zero (type r : Nat) : Ins :=
+  let r := r.toUInt8
+  match types.getD type .int with
+  | .int => i .Int r
+  | .num => i .Num r (k := 2)
+  | .bool => i .Bool r
+  | .text => i .Text r
+  | .list _ => i .NewL r
+  | .map _ _ => i .NewM r
+  | .record _ => i .NoRow r
+  | .opt _ => i .Nil r
+
+/-- Starts with a zero in each register that isn't an input. The jumps in `code` count from its own start. -/
+def ready (f : Func) : Func :=
+  let first := (f.regs.mapIdx fun r type => zero type.toNat r).extract f.inputs.toNat f.regs.size
+  let moved (x : Ins) : Ins := match x.op with
+    | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .JumpNil | .TryL | .TryM | .Each =>
+      { x with k := x.k + first.size.toInt32 }
+    | _ => x
+  { f with code := first ++ f.code.map moved }
+
+/-- Function 0 with these registers, which start as zero. -/
+def one (results : Array UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
+  { base with funcs := #[ready { results, regs, code }] }.bytes
+
+def two (f g : Func) : ByteArray := { base with funcs := #[ready f, ready g] }.bytes
 
 /-- `x op y` for two numbers. -/
 def whole (op : Op) (x y : Int32) : ByteArray :=
-  one (some 0) #[0, 0, 0] #[i .Int 0 (k := x), i .Int 1 (k := y), i op 2 0 1, ret 2]
+  one #[0] #[0, 0, 0] #[i .Int 0 (k := x), i .Int 1 (k := y), i op 2 0 1, ret 2]
 
 /-- `ints[k]`, then `code` on register 0 with 1 in register 1. -/
 def large (k : Int32) (code : Ins) : ByteArray :=
-  one (some 0) #[0, 0] #[i .IntK 0 (k := k), i .Int 1 (k := 1), code, ret 0]
+  one #[0] #[0, 0] #[i .IntK 0 (k := k), i .Int 1 (k := 1), code, ret 0]
 
 def floored (k : Int32) : ByteArray :=
-  one (some 0) #[0, 1] #[i .Num 1 (k := k), i .Floor 0 1, ret 0]
+  one #[0] #[0, 1] #[i .Num 1 (k := k), i .Floor 0 1, ret 0]
+
+/-- `nums[x] % nums[y]` -/
+def rest (x y : Int32) : ByteArray :=
+  one #[1] #[1, 1] #[i .Num 0 (k := x), i .Num 1 (k := y), i .RemN 0 0 1, ret]
+
+/-- `code` for the texts `x` and `y` in registers 1 and 2. Register 0 has the type `type`, and 3 and 4 are Int. -/
+def about (type : UInt16) (x y : Int32) (code : Array Ins) : ByteArray :=
+  one #[type] #[type, 3, 3, 0, 0] (#[i .Text 1 (k := x), i .Text 2 (k := y)] ++ code ++ #[ret])
+
+/-- `"a"` doubled this often in register 1 and `"a"` in register 2, then `code`. -/
+def long (doubled : Int32) (type : UInt16) (code : Array Ins) : ByteArray :=
+  one #[0] #[0, 3, 3, 0, 0, type] (#[
+    i .Int 4 (k := doubled), i .Text 1 (k := 1), i .Text 2 (k := 1), i .Join 1 1 1, i .Loop 3 4 (k := 3)] ++ code)
+
+/-- `nums[k]` as text -/
+def written (k : Int32) : ByteArray := one #[3] #[3, 1] #[i .Num 1 (k := k), i .NumT 0 1, ret]
+
+def quoted (t : String) : String := putText "" t
+
+/-- A function that has a list, a second one, one of lists, an Int, a Bool, an Opt of a list and another list. Nothing is
+set. Function 1 reads two lists, function 2 reads one and changes another, and function 3 gives two. -/
+def follow (code : Array Ins) : ByteArray :=
+  { base with funcs := #[
+    { regs := #[4, 4, 10, 0, 2, 14, 4], code := code ++ #[ret] },
+    { inputs := 2, lent := #[true, true], regs := #[4, 4], code := #[ret] },
+    { inputs := 2, lent := #[true, false], regs := #[4, 4], code := #[ret] },
+    { results := #[4, 4], code := #[i .Stop] }] }.bytes
+
+/-- Function 1 has these inputs, which it may be lent or owns. Function 0 does nothing. -/
+def input (lent : Array Bool) (regs : Array UInt16) (code : Array Ins) (results : Array UInt16 := #[]) : ByteArray :=
+  { base with funcs := #[{ code := #[ret] }, { inputs := lent.size.toUInt8, lent, results, regs, code }] }.bytes
 
 /-- Function 0 calls function 1 with `n`, and that calls itself until its input is 0. -/
 def deep (n : Int32) : ByteArray := two
-  { result := some 0, regs := #[0], code := #[i .Int 0 (k := n), i .Call 0 0 (k := 1), ret 0] }
-  { inputs := 1, result := some 0, regs := #[0, 0], code := #[
-    i .JumpLtIK 0 0 1 (k := 3), i .AddIK 1 0 (k := -1), i .Call 0 1 (k := 1), ret 0] }
+  { results := #[0], regs := #[0, 0], code := #[i .Int 1 (k := n), i .Call 0 (k := 1), ret] }
+  { inputs := 1, lent := #[false], results := #[0], regs := #[0, 0, 0], code := #[
+    i .JumpLtIK 0 0 1 (k := 4), i .AddIK 2 0 (k := -1), i .Call 1 (k := 1), ret 1, ret] }
 
 /-- A loop that uses `n` steps. -/
 def loop (n : Int32) (more : Array Ins := #[]) : ByteArray :=
-  one (some 0) #[0, 0] (#[i .Int 1 (k := n), i .Loop 0 1 (k := 1)] ++ more ++ #[ret 0])
+  one #[0] #[0, 0] (#[i .Int 1 (k := n), i .Loop 0 1 (k := 1)] ++ more ++ #[ret 0])
 
 /-- `[10 20 30]` in register 0 and `n` in register 1, then `code`. -/
 def listed (result : UInt16) (n : Int32) (code : Array Ins) : ByteArray :=
-  one (some result) #[4, 0, 0, 4, 10] (#[
+  one #[result] #[4, 0, 0, 4, 10] (#[
     i .Int 1 (k := 10), i .Push 0 1, i .Int 1 (k := 20), i .Push 0 1, i .Int 1 (k := 30), i .Push 0 1,
     i .Int 1 (k := n)] ++ code)
 
 /-- `{"61":1 "":2}` in register 0, `"a"` in register 1 and `n` in register 2, then `code`. -/
 def mapped (result : UInt16) (n : Int32) (code : Array Ins) : ByteArray :=
-  one (some result) #[5, 3, 0, 3, 5] (#[
+  one #[result] #[5, 3, 0, 3, 5] (#[
     i .Text 1 (k := 1), i .Int 2 (k := 1), i .SetM 0 1 2, i .Int 2 (k := 2), i .SetM 0 3 2,
     i .Int 2 (k := n)] ++ code)
 
-def good : Module := { base with funcs := #[{ code := #[i .RetNone] }] }
+def good : Module := { base with funcs := #[{ code := #[ret] }] }
 
 /-- `good` with other types or records. -/
 def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArray :=
   { good with types, records }.bytes
 
 /-- A module whose one text has these bytes. -/
-def written (text : Array UInt8) : ByteArray :=
+def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
   text.size.fold (fun j _ bytes => bytes.set! (32 + j) text[j]!) bytes
 
@@ -135,79 +196,108 @@ def tests : Array (String × ByteArray) := #[
   ("bug Overflow", large 1 (i .SubI 0 0 1)),
   ("bug Overflow", large 1 (i .MulIK 0 0 (k := -1))),
   ("-9223372036854775808", large 1 (i .MulI 0 0 1)),
-  ("bug Overflow", one (some 0) #[0, 0] #[i .IntK 0 (k := 1), i .Int 1 (k := -1), i .DivI 0 0 1, ret 0]),
-  ("0", one (some 0) #[0, 0] #[i .IntK 0 (k := 1), i .Int 1 (k := -1), i .RemI 0 0 1, ret 0]),
-  ("2", one (some 0) #[0] #[i .Int 0 (k := -7), i .RemIK 0 0 (k := 3), ret 0]),
+  ("bug Overflow", one #[0] #[0, 0] #[i .IntK 0 (k := 1), i .Int 1 (k := -1), i .DivI 0 0 1, ret 0]),
+  ("0", one #[0] #[0, 0] #[i .IntK 0 (k := 1), i .Int 1 (k := -1), i .RemI 0 0 1, ret 0]),
+  ("2", one #[0] #[0] #[i .Int 0 (k := -7), i .RemIK 0 0 (k := 3), ret 0]),
   -- Decimals
-  ("0x3ff8000000000000", one (some 1) #[1] #[i .Num 0 (k := 0), ret 0]),
-  ("0x8000000000000000", one (some 1) #[1] #[i .Num 0 (k := 5), ret 0]),
-  ("nan", one (some 1) #[1] #[i .DivN 0 0 0, ret 0]),
-  ("0x7ff0000000000000", one (some 1) #[1, 1] #[i .Num 0 (k := 0), i .DivN 0 0 1, ret 0]),
-  ("0xc00e000000000000", one (some 1) #[1, 1, 1] #[
+  ("0x3ff8000000000000", one #[1] #[1] #[i .Num 0 (k := 0), ret 0]),
+  ("0x8000000000000000", one #[1] #[1] #[i .Num 0 (k := 5), ret 0]),
+  ("nan", one #[1] #[1] #[i .DivN 0 0 0, ret 0]),
+  ("0x7ff0000000000000", one #[1] #[1, 1] #[i .Num 0 (k := 0), i .DivN 0 0 1, ret 0]),
+  ("0xc00e000000000000", one #[1] #[1, 1, 1] #[
     i .Num 0 (k := 0), i .Num 1 (k := 1), i .MulAddN 0 1 2, ret 0]),
-  ("0xc014000000000000", one (some 1) #[1, 0, 1] #[
+  ("0xc014000000000000", one #[1] #[1, 0, 1] #[
     i .Int 1 (k := 2), i .Num 2 (k := 1), i .ScaleN 0 1 2, ret 0]),
-  ("0x43e0000000000000", one (some 1) #[1, 0] #[i .IntK 1 (k := 0), i .ToNum 0 1, ret 0]),
+  ("0x43e0000000000000", one #[1] #[1, 0] #[i .IntK 1 (k := 0), i .ToNum 0 1, ret 0]),
   ("-3", floored 1),
   ("0", floored 5),
   ("-9223372036854775808", floored 6),
   ("bug Overflow", floored 4),
   ("bug Overflow", floored 3),
-  ("bug Overflow", one (some 0) #[0, 1] #[i .DivN 1 1 1, i .Floor 0 1, ret 0]),
+  ("bug Overflow", one #[0] #[0, 1] #[i .DivN 1 1 1, i .Floor 0 1, ret 0]),
+  ("0x0000000000000000", rest 7 0),
+  ("0x3fb9999999999994", rest 0 8), -- 1.5 % 0.1 is a bit less than 0.1, because 0.1 is a bit too large
+  ("0xbff0000000000000", rest 0 1), -- 1.5 has another sign than -2.5, so 1.5 - 2.5 = -1
+  ("0x3fe0000000000000", rest 1 0),
+  ("0x8000000000000000", rest 5 1),
+  ("0x0000000000000000", rest 5 0),
+  ("nan", rest 0 2),
+  ("0x3ff8000000000000", rest 0 3),
+  ("nan", one #[1] #[1, 1] #[i .Num 0 (k := 0), i .DivN 1 0 1, i .RemN 0 1 0, ret]),
+  ("0xfff0000000000000", one #[1] #[1, 1, 1] #[i .Num 0 (k := 0), i .Num 1 (k := 1), i .DivN 1 1 2, i .RemN 0 0 1, ret]),
   -- Comparing
-  ("true", one (some 2) #[2, 1, 1] #[i .Num 1 (k := 5), i .EqN 0 1 2, ret 0]),
-  ("false", one (some 2) #[2, 1] #[i .DivN 1 1 1, i .EqN 0 1 1, ret 0]),
-  ("false", one (some 2) #[2, 1] #[i .DivN 1 1 1, i .LeN 0 1 1, ret 0]),
-  ("false", one (some 2) #[2, 2] #[i .Bool 1 (k := 1), i .EqI 0 0 1, ret 0]),
-  ("true", one (some 2) #[2, 0, 0] #[i .Int 1 (k := -1), i .LtI 0 1 2, ret 0]),
-  ("true", one (some 2) #[2, 3, 3, 3] #[
+  ("true", one #[2] #[2, 1, 1] #[i .Num 1 (k := 5), i .EqN 0 1 2, ret 0]),
+  ("false", one #[2] #[2, 1] #[i .DivN 1 1 1, i .EqN 0 1 1, ret 0]),
+  ("false", one #[2] #[2, 1] #[i .DivN 1 1 1, i .LeN 0 1 1, ret 0]),
+  ("false", one #[2] #[2, 2] #[i .Bool 1 (k := 1), i .EqI 0 0 1, ret 0]),
+  ("true", one #[2] #[2, 0, 0] #[i .Int 1 (k := -1), i .LtI 0 1 2, ret 0]),
+  ("true", one #[2] #[2, 3, 3, 3] #[
     i .Text 1 (k := 1), i .Text 2 (k := 1), i .Join 1 1 3, i .EqT 0 1 2, ret 0]),
-  ("true", one (some 2) #[2] #[i .Not 0 0, ret 0]),
+  ("true", one #[2] #[2] #[i .Not 0 0, ret 0]),
+  ("true", about 2 6 5 #[i .LtT 0 1 2]),
+  ("false", about 2 5 6 #[i .LtT 0 1 2]),
+  ("false", about 2 5 5 #[i .LtT 0 1 2]),
+  ("true", about 2 7 2 #[i .LtT 0 1 2]),
   -- Jumps, steps and depth
-  ("none", one none #[] #[i .RetNone]),
-  ("bug Stop -3", one none #[] #[i .Stop (k := -3)]),
-  ("5", one (some 0) #[0, 2] #[i .Int 0 (k := 5), i .JumpNot 1 (k := 3), i .Int 0 (k := 6), ret 0]),
-  ("6", one (some 0) #[0, 2] #[i .Int 0 (k := 5), i .JumpIf 1 (k := 3), i .Int 0 (k := 6), ret 0]),
+  ("none", one #[] #[] #[ret]),
+  ("bug Stop -3", one #[] #[] #[i .Stop (k := -3)]),
+  ("5", one #[0] #[0, 2] #[i .Int 0 (k := 5), i .JumpNot 1 (k := 3), i .Int 0 (k := 6), ret 0]),
+  ("6", one #[0] #[0, 2] #[i .Int 0 (k := 5), i .JumpIf 1 (k := 3), i .Int 0 (k := 6), ret 0]),
   ("10000", loop 10000),
   ("bug Time", loop 10001),
-  ("bug Time", one none #[] #[i .Back]),
+  ("bug Time", one #[] #[] #[i .Back]),
   -- `Loop` uses its step before it adds, and `Call` before it looks at the depth
-  ("bug Overflow", one none #[0] #[i .IntK 0 (k := 0), i .Loop 0 0 (k := 1), i .RetNone]),
-  ("bug Time", one none #[0, 0, 0] #[
-    i .Int 1 (k := 10000), i .IntK 2 (k := 0), i .Loop 0 1 (k := 2), i .Loop 2 2 (k := 3), i .RetNone]),
+  ("bug Overflow", one #[] #[0] #[i .IntK 0 (k := 0), i .Loop 0 0 (k := 1), ret]),
+  ("bug Time", one #[] #[0, 0, 0] #[
+    i .Int 1 (k := 10000), i .IntK 2 (k := 0), i .Loop 0 1 (k := 2), i .Loop 2 2 (k := 3), ret]),
   ("0", deep 198),
   ("bug Depth", deep 199),
   ("bug Time", two
-    { regs := #[0, 0], code := #[i .Int 1 (k := 9801), i .Loop 0 1 (k := 1), i .Call (k := 1), i .RetNone] }
-    { code := #[i .Call (k := 1), i .RetNone] }),
+    { regs := #[0, 0], code := #[i .Int 1 (k := 9801), i .Loop 0 1 (k := 1), i .Call (k := 1), ret] }
+    { regs := #[0], code := #[i .Call (k := 1), ret] }),
   ("bug Depth", two
-    { regs := #[0, 0], code := #[i .Int 1 (k := 9800), i .Loop 0 1 (k := 1), i .Call (k := 1), i .RetNone] }
-    { code := #[i .Call (k := 1), i .RetNone] }),
-  -- What a function does to its input stays there
+    { regs := #[0, 0], code := #[i .Int 1 (k := 9800), i .Loop 0 1 (k := 1), i .Call (k := 1), ret] }
+    { regs := #[0], code := #[i .Call (k := 1), ret] }),
+  -- What a function does to its input stays there, when the caller shares it
   ("[[] [0]]", two
-    { result := some 10, regs := #[4, 4, 10], code := #[i .Call 1 0 (k := 1), i .Push 2 0, i .Push 2 1, ret 2] }
-    { inputs := 1, result := some 4, regs := #[4, 4, 0], code := #[i .Move 1 0, i .Push 1 2, ret 1] }),
-  -- Without inputs, `b` can be anything
-  ("none", two { code := #[i .Call 0 255 (k := 1), i .RetNone] } { code := #[i .RetNone] }),
+    { results := #[10], regs := #[4, 4, 4, 10], code := #[
+      i .Move 2 0, i .Call 1 (k := 1), i .NewL 3, i .Push 3 0, i .Push 3 1, ret 3] }
+    { inputs := 1, lent := #[false], results := #[4], regs := #[4, 0], code := #[i .Push 0 1, ret] }),
+  ("none", two { regs := #[0], code := #[i .Call 0 (k := 1), ret] } { code := #[ret 255] }),
+  -- Inputs come after all results, and at least one after `a`
+  ("9 \"61\" 9", two
+    { results := #[0, 3, 0], regs := #[0, 3, 0, 0], code := #[i .Int 3 (k := 9), i .Call 0 (k := 1), ret] }
+    { inputs := 1, lent := #[false], results := #[0, 3, 0], regs := #[0, 0, 3, 0], code := #[
+      i .Move 1 0, i .Move 3 0, i .Text 2 (k := 1), ret 1] }),
+  ("bug Stop 0", two { regs := #[0, 0], code := #[i .Int 1 (k := 1), i .Call (k := 1), ret] }
+    { inputs := 1, lent := #[false], regs := #[0], code := #[i .JumpLtIK 0 0 1 (k := 2), i .Stop, ret] }),
+  -- Taking and lending
+  ("2 [0 0]", two
+    { results := #[0, 4], regs := #[0, 4, 4, 0], code := #[
+      i .Push 1 3, i .Push 1 3, i .Take 2 1, i .Lend 1 2, i .Move 1 2, i .LenL 0 1, ret] }
+    { code := #[ret] }),
+  ("2", two
+    { results := #[0], regs := #[4, 0, 4], code := #[i .Push 0 1, i .Push 0 1, i .Lend 2 0, i .Call 1 (k := 1), ret 1] }
+    { inputs := 1, lent := #[true], results := #[0], regs := #[4, 0], code := #[i .LenL 1 0, ret 1] }),
   -- nil
-  ("nil", one (some 8) #[8] #[ret 0]),
-  ("\"\"", one (some 8) #[8, 3] #[i .Some 0 1, ret 0]),
-  ("(0 (0 (0 (0 (..)))))", one (some 9) #[9, 7] #[i .Some 0 1, ret 0]),
-  ("\"61\"", one (some 3) #[8, 3, 3] #[
+  ("nil", one #[8] #[8] #[ret 0]),
+  ("\"\"", one #[8] #[8, 3] #[i .Some 0 1, ret 0]),
+  ("(0 (0 (0 (0 (..)))))", one #[9] #[9, 7] #[i .Some 0 1, ret 0]),
+  ("\"61\"", one #[3] #[8, 3, 3] #[
     i .Text 1 (k := 1), i .Some 0 1, i .JumpNil 2 0 (k := 4), ret 2, i .Stop]),
-  ("bug Stop 0", one (some 3) #[8, 3, 3] #[i .Some 0 1, i .Nil 0, i .JumpNil 2 0 (k := 4), ret 2, i .Stop]),
+  ("bug Stop 0", one #[3] #[8, 3, 3] #[i .Some 0 1, i .Nil 0, i .JumpNil 2 0 (k := 4), ret 2, i .Stop]),
   -- Records
-  ("(7 \"c3a9f09f9880\")", one (some 6) #[6, 0, 3] #[i .Int 1 (k := 7), i .Text 2 (k := 2), i .New 0 1, ret 0]),
-  ("(0 \"\")", one (some 6) #[6] #[ret 0]),
-  ("\"\"", one (some 3) #[6, 3] #[i .GetF 1 0 (k := 1), ret 1]),
-  ("bug NoRecord", one none #[6, 0] #[i .SetF 0 1 (k := 0), i .RetNone]),
-  ("(5 \"\")", one (some 6) #[6, 0, 3, 6] #[
+  ("(7 \"c3a9f09f9880\")", one #[6] #[6, 0, 3] #[i .Int 1 (k := 7), i .Text 2 (k := 2), i .New 0 1, ret 0]),
+  ("(0 \"\")", one #[6] #[6] #[ret 0]),
+  ("\"\"", one #[3] #[6, 3] #[i .GetF 1 0 (k := 1), ret 1]),
+  ("bug NoRecord", one #[] #[6, 0] #[i .SetF 0 1 (k := 0), ret]),
+  ("(5 \"\")", one #[6] #[6, 0, 3, 6] #[
     i .New 0 1, i .Move 3 0, i .Int 1 (k := 5), i .SetF 3 1 (k := 0), ret 0]),
-  ("false", one (some 2) #[6, 0, 3, 6, 2] #[i .New 0 1, i .New 3 1, i .EqR 4 0 3, ret 4]),
-  ("true", one (some 2) #[6, 0, 3, 6, 2] #[i .New 0 1, i .Move 3 0, i .EqR 4 0 3, ret 4]),
-  ("(1 (1 (1 (1 (..)))))", one (some 7) #[7, 0, 7] #[
+  ("false", one #[2] #[6, 0, 3, 6, 2] #[i .New 0 1, i .New 3 1, i .EqR 4 0 3, ret 4]),
+  ("true", one #[2] #[6, 0, 3, 6, 2] #[i .New 0 1, i .Move 3 0, i .EqR 4 0 3, ret 4]),
+  ("(1 (1 (1 (1 (..)))))", one #[7] #[7, 0, 7] #[
     i .Int 1 (k := 1), i .New 0 1, i .SetF 0 0 (k := 1), ret 0]),
-  ("[(0 \"\") (0 \"\")]", one (some 13) #[13, 6] #[i .Push 0 1, i .Push 0 1, ret 0]),
+  ("[(0 \"\") (0 \"\")]", one #[13] #[13, 6] #[i .Push 0 1, i .Push 0 1, ret 0]),
   -- Lists
   ("[10 20 30]", listed 4 0 #[ret 0]),
   ("30", listed 0 2 #[i .GetL 2 0 1, ret 2]),
@@ -223,6 +313,30 @@ def tests : Array (String × ByteArray) := #[
   ("[]", listed 4 0 #[i .NewL 0, ret 0]),
   ("[[10 20 30] [10 20 30 5]]", listed 10 5 #[
     i .Move 3 0, i .Push 3 1, i .Push 4 0, i .Push 4 3, ret 4]),
+  ("[10 20 1 30]", listed 4 2 #[i .Int 2 (k := 1), i .Insert 0 1 2, ret]),
+  ("[10 20 30 3]", listed 4 3 #[i .Insert 0 1 1, ret]),
+  ("bug Range", listed 4 4 #[i .Insert 0 1 1, ret]),
+  ("bug Range", listed 4 (-1) #[i .Insert 0 1 1, ret]),
+  ("[10 20 30 10 20 30]", listed 4 0 #[i .Append 3 0, i .Append 0 3, ret]),
+  ("60 3", one #[0, 0] #[0, 0, 4, 0] #[
+    i .Int 1 (k := 10), i .Push 2 1, i .Int 1 (k := 20), i .Push 2 1, i .Int 1 (k := 30), i .Push 2 1,
+    i .Int 1 (k := -1), i .Jump (k := 9), i .AddI 0 0 3, i .Each 3 2 1 (k := 8), ret]),
+  -- a is c
+  ("30", one #[0] #[0, 4, 0] #[
+    i .Int 2 (k := 30), i .Push 1 2, i .Int 0 (k := -1), i .Jump (k := 5), ret, i .Each 0 1 0 (k := 4), i .Stop]),
+  ("bug Overflow", listed 0 0 #[i .IntK 1 (k := 0), i .Each 2 0 1 (k := 7), ret 2]),
+  ("(0 \"\")", one #[6] #[6, 13, 0] #[i .Push 1 0, i .GetL 0 1 2, ret]),
+  -- Records in lists
+  ("8 0xbff0000000000000", one #[0, 1] #[0, 1, 13, 17, 6, 16, 0, 3, 1] #[
+    i .Int 6 (k := 7), i .New 4 6, i .Push 2 4, i .Int 6 (k := 1), i .New 4 6, i .Push 2 4, i .NoRow 4, i .Push 2 4,
+    i .Num 8 (k := 0), i .New 5 8, i .Push 3 5, i .Num 8 (k := 1), i .New 5 8, i .Push 3 5, i .NoRow 5, i .Push 3 5,
+    i .SumF 0 2 (k := 0), i .SumF 1 3 (k := 0), ret]),
+  ("0x0000000000000000", one #[1] #[1, 17, 16, 1] #[i .Num 3 (k := 5), i .New 2 3, i .Push 1 2, i .SumF 0 1, ret]),
+  ("bug Overflow", one #[0] #[0, 13, 6, 0, 3] #[
+    i .IntK 3 (k := 0), i .New 2 3, i .Push 1 2, i .Push 1 2, i .IntK 3 (k := 1), i .New 2 3, i .Push 1 2, i .SumF 0 1, ret]),
+  ("5", one #[0] #[0, 13, 6, 0, 3, 0] #[i .Int 3 (k := 5), i .New 2 3, i .Push 1 2, i .GetLF 0 1 5 (k := 0), ret]),
+  ("\"\"", one #[3] #[3, 13, 6, 0] #[i .Push 1 2, i .GetLF 0 1 3 (k := 1), ret]),
+  ("bug Range", one #[3] #[3, 13, 6, 0] #[i .GetLF 0 1 3 (k := 1), ret]),
   -- Maps
   ("{\"61\":1 \"\":2}", mapped 5 0 #[ret 0]),
   ("{\"61\":9 \"\":2}", mapped 5 9 #[i .SetM 0 1 2, ret 0]),
@@ -233,12 +347,57 @@ def tests : Array (String × ByteArray) := #[
   ("bug Range", mapped 3 2 #[i .KeyM 3 0 2, ret 3]),
   ("2", mapped 0 0 #[i .LenM 2 0, ret 2]),
   ("{}", mapped 5 0 #[i .NewM 0, ret 0]),
-  ("{0:[]}", one (some 11) #[11, 0, 4] #[i .SetM 0 1 2, ret 0]),
-  ("{false:0x0000000000000000}", one (some 12) #[12, 2, 1] #[i .SetM 0 1 2, ret 0]),
+  ("{0:[]}", one #[11] #[11, 0, 4] #[i .SetM 0 1 2, ret 0]),
+  ("{false:0x0000000000000000}", one #[12] #[12, 2, 1] #[i .SetM 0 1 2, ret 0]),
   -- Text
-  ("\"61c3a9f09f9880\"", one (some 3) #[3, 3] #[i .Text 0 (k := 1), i .Text 1 (k := 2), i .Join 0 0 1, ret 0]),
-  ("2", one (some 0) #[0, 3] #[i .Text 1 (k := 2), i .LenT 0 1, ret 0]),
-  ("\"2d3132\"", one (some 3) #[3, 0] #[i .Int 1 (k := -12), i .IntT 0 1, ret 0]),
+  ("\"61c3a9f09f9880\"", one #[3] #[3, 3] #[i .Text 0 (k := 1), i .Text 1 (k := 2), i .Join 0 0 1, ret 0]),
+  ("2", one #[0] #[0, 3] #[i .Text 1 (k := 2), i .LenT 0 1, ret 0]),
+  ("\"2d3132\"", one #[3] #[3, 0] #[i .Int 1 (k := -12), i .IntT 0 1, ret 0]),
+  (quoted "7.5", written 7),
+  (quoted "0.1", written 8),
+  (quoted "-2.5", written 1),
+  (quoted "0", written 2),
+  (quoted "-0", written 5),
+  (quoted "1125899906842624.3", written 9), -- As close as .2, which has as few digits
+  (quoted "1000000000000000000000", written 10),
+  (quoted "0.0000005", written 11),
+  (quoted "123.456", written 12),
+  (quoted "100000000000000000000000", written 13),
+  (quoted "4.35", written 14),
+  (quoted "9223372036854776000", written 4),
+  (quoted "NaN", one #[3] #[3, 1] #[i .DivN 1 1 1, i .NumT 0 1, ret]),
+  (quoted "-inf", one #[3] #[3, 1, 1] #[i .Num 1 (k := 1), i .DivN 1 1 2, i .NumT 0 1, ret]),
+  ("-1", about 0 5 7 #[i .FindT 0 1 2]),
+  ("0", about 0 5 0 #[i .FindT 0 1 2]),
+  ("0", about 0 0 0 #[i .FindT 0 1 2]),
+  ("4", about 0 3 4 #[i .Int 3 (k := 2), i .LenT 4 1, i .CutT 1 1 3, i .FindT 0 1 2, i .AddIK 0 0 (k := 2)]),
+  (quoted "é😀", about 3 3 0 #[i .Int 3 (k := 2), i .Int 4 (k := 4), i .CutT 0 1 3]),
+  (quoted "", about 3 1 0 #[i .Int 3 (k := 1), i .Int 4 (k := 1), i .CutT 0 1 3]),
+  ("bug Range", about 3 1 0 #[i .Int 3 (k := 1), i .CutT 0 1 3]),
+  ("bug Range", about 3 1 0 #[i .Int 4 (k := 2), i .CutT 0 1 3]),
+  ("bug Range", about 3 1 0 #[i .Int 3 (k := -1), i .CutT 0 1 3]),
+  ("[\"61\" \"c3a9f09f9880\" \"\" \"62\"]", about 15 3 4 #[i .SplitT 0 1 2]),
+  ("[\"\" \"61\"]", about 15 5 6 #[i .SplitT 0 1 2]),
+  ("[\"\"]", about 15 0 1 #[i .SplitT 0 1 2]),
+  ("[\"\" \"\"]", about 15 1 1 #[i .SplitT 0 1 2]),
+  ("[\"c3a9\" \"f09f9880\"]", about 15 2 0 #[i .SplitT 0 1 2]),
+  ("[]", about 15 0 0 #[i .SplitT 0 1 2]),
+  (quoted "a,,", one #[3] #[3, 15, 3] #[
+    i .Text 0 (k := 1), i .Push 1 0, i .Text 2 (k := 4), i .Push 1 2, i .JoinL 0 1 2, ret]),
+  (quoted "", one #[3] #[3, 15, 3] #[i .Text 2 (k := 4), i .JoinL 0 1 2, ret]),
+  -- Steps for long texts and lists: 9,983 steps after the loop that makes 131,072 bytes, which is 256 for each `FindT`
+  ("bug Time", long 17 0 #[i .Text 2 (k := 4), i .FindT 0 1 2, i .Back (k := 6)]),
+  ("256", long 17 0 #[i .Int 3, i .Int 4 (k := 9727), i .FindT 0 1 2, i .Loop 3 4 (k := 8), i .Int 0 (k := 256), ret]),
+  ("bug Time", long 17 0 #[i .Int 3, i .Int 4 (k := 9728), i .Loop 3 4 (k := 7), i .FindT 0 1 2, ret]),
+  ("0", long 17 0 #[i .Int 3, i .Int 4 (k := 9727), i .Loop 3 4 (k := 7), i .FindT 0 1 2, ret]),
+  -- 64 items use a step, and the shorter text counts for `LtT`
+  ("0", one #[0] #[0, 4, 0, 0] #[
+    i .Int 3 (k := 63), i .Push 1 0, i .Loop 2 3 (k := 1), i .Int 2, i .Int 3 (k := 9937), i .Loop 2 3 (k := 5),
+    i .RemoveL 1 0, ret]),
+  ("bug Time", one #[0] #[0, 4, 0, 0] #[
+    i .Int 3 (k := 64), i .Push 1 0, i .Loop 2 3 (k := 1), i .Int 2, i .Int 3 (k := 9936), i .Loop 2 3 (k := 5),
+    i .RemoveL 1 0, ret]),
+  ("0", long 17 2 #[i .Int 3, i .Int 4 (k := 9983), i .Loop 3 4 (k := 7), i .LtT 5 1 2, ret]),
 
   -- Bytes that are refused
   ("none", good.bytes),
@@ -246,15 +405,15 @@ def tests : Array (String × ByteArray) := #[
   ("refused", good.bytes.push 0),
   ("refused", good.bytes.extract 0 (good.bytes.size - 1)),
   ("refused", "drip".toUTF8 ++ good.bytes.extract 4 good.bytes.size),
-  ("refused", good.bytes.set! 4 2),
+  ("refused", good.bytes.set! 4 1),
   -- A type with something in what its case doesn't use, and a length without its items
   ("refused", good.bytes.set! 13 1),
   ("refused", good.bytes.set! 11 255),
   -- Text that isn't UTF-8: half a character, half of a pair, and one that is longer than it has to be
-  ("none", written #[0xC3, 0xA9]),
-  ("refused", written #[0xC3, 0x20]),
-  ("refused", written #[0xED, 0xA0, 0x80]),
-  ("refused", written #[0xC0, 0x80]),
+  ("none", encoded #[0xC3, 0xA9]),
+  ("refused", encoded #[0xC3, 0x20]),
+  ("refused", encoded #[0xED, 0xA0, 0x80]),
+  ("refused", encoded #[0xC0, 0x80]),
   -- Shapes
   ("none", shaped #[]),
   ("refused", shaped #[.list 0]),
@@ -270,49 +429,119 @@ def tests : Array (String × ByteArray) := #[
   ("refused", shaped #[.int] #[.replicate 257 0]),
   -- Functions
   ("refused", base.bytes),
-  ("refused", { base with funcs := #[{ inputs := 1, regs := #[0], code := #[i .RetNone] }] }.bytes),
-  ("refused", { base with funcs := #[{ inputs := 1, code := #[i .RetNone] }] }.bytes),
-  ("refused", one none #[] #[]),
-  ("refused", one none #[0] #[i .Int 0]),
-  ("refused", one none #[0, 0] #[i .RetNone, i .Loop 0 1]),
-  ("refused", one none #[99] #[i .RetNone]),
-  ("refused", one (some 99) #[] #[i .Stop]),
-  ("none", one none (.replicate 256 0) #[i .Int 255, i .RetNone]),
-  ("refused", one none (.replicate 257 0) #[i .RetNone]),
-  ("refused", one (some 0) #[0] #[i .RetNone]),
-  ("refused", one none #[0] #[ret 0]),
-  ("refused", one (some 0) #[2] #[ret 0]),
+  ("refused", { base with funcs := #[{ inputs := 1, lent := #[false], regs := #[0], code := #[ret] }] }.bytes),
+  ("refused", { base with funcs := #[{ inputs := 1, lent := #[false], code := #[ret] }] }.bytes),
+  ("refused", one #[] #[] #[]),
+  ("refused", one #[] #[0] #[i .Int 0]),
+  ("refused", one #[] #[0, 0] #[ret, i .Loop 0 1]),
+  ("refused", one #[] #[99] #[ret]),
+  ("refused", one #[99] #[] #[i .Stop]),
+  ("none", one #[] (.replicate 256 0) #[i .Int 255, ret]),
+  ("refused", one #[] (.replicate 257 0) #[ret]),
+  ("0", one #[0] #[0] #[ret]),
+  ("none", one #[] #[0] #[ret 255]),
+  ("refused", one #[0] #[2] #[ret 0]),
   -- Instructions
-  ("refused", one none #[1] #[i .Int 0, i .RetNone]),
-  ("refused", one none #[0] #[i .Int 1, i .RetNone]),
-  ("refused", one none #[2] #[i .Bool 0 (k := 2), i .RetNone]),
-  ("refused", one none #[0] #[i .IntK 0 (k := 2), i .RetNone]),
-  ("refused", one none #[0] #[i .IntK 0 (k := -1), i .RetNone]),
-  ("refused", one none #[0] #[i .RemIK 0 0 (k := 0), i .RetNone]),
-  ("refused", one none #[0, 1] #[i .Move 0 1, i .RetNone]),
-  ("refused", one none #[2, 2, 2] #[i .LtI 0 1 2, i .RetNone]),
+  ("refused", one #[] #[1] #[i .Int 0, ret]),
+  ("refused", one #[] #[0] #[i .Int 1, ret]),
+  ("refused", one #[] #[2] #[i .Bool 0 (k := 2), ret]),
+  ("refused", one #[] #[0] #[i .IntK 0 (k := 2), ret]),
+  ("refused", one #[] #[0] #[i .IntK 0 (k := -1), ret]),
+  ("refused", one #[] #[0] #[i .RemIK 0 0 (k := 0), ret]),
+  ("refused", one #[] #[0, 1] #[i .Move 0 1, ret]),
+  ("refused", one #[] #[2, 2, 2] #[i .LtI 0 1 2, ret]),
   -- Two entries that are equal are one type, but a list of the first isn't a list of the second
   ("0", { types := #[.int, .int], funcs := #[
-    { result := some 0, regs := #[0, 1], code := #[i .Move 0 1, ret 0] }] : Module }.bytes),
+    { results := #[0], regs := #[0, 1], code := #[i .Int 1, i .Move 0 1, ret 0] }] : Module }.bytes),
   ("refused", { types := #[.int, .int, .list 0, .list 1], funcs := #[
-    { regs := #[2, 3], code := #[i .Move 0 1, i .RetNone] }] : Module }.bytes),
-  ("refused", one none #[2, 0, 2] #[i .EqI 0 1 2, i .RetNone]),
-  ("refused", one none #[2, 6, 7] #[i .EqR 0 1 2, i .RetNone]),
-  ("refused", one none #[] #[i .Jump (k := 0), i .RetNone]),
-  ("refused", one none #[] #[i .Jump (k := 2), i .RetNone]),
-  ("refused", one none #[] #[i .Back (k := 1), i .RetNone]),
-  ("refused", one none #[] #[i .Back (k := -1)]),
-  ("refused", one none #[] #[i .Call (k := 1), i .RetNone]),
-  ("refused", one none #[0] #[i .Call 1 (k := 0), i .RetNone]),
-  ("refused", two { regs := #[0], code := #[i .Call 0 0 (k := 1), i .RetNone] }
-    { inputs := 2, regs := #[0, 0], code := #[i .RetNone] }),
-  ("refused", one none #[6, 0, 0] #[i .New 0 1, i .RetNone]),
-  ("refused", one none #[6, 0] #[i .GetF 1 0 (k := 2), i .RetNone]),
-  -- A list in an input can't be given back or changed, but one in an Opt can be given back
-  ("none", two { code := #[i .RetNone] } { inputs := 1, result := some 14, regs := #[14], code := #[ret 0] }),
-  ("refused", two { code := #[i .RetNone] } { inputs := 1, result := some 4, regs := #[4], code := #[ret 0] }),
-  ("refused", two { code := #[i .RetNone] } { inputs := 1, regs := #[4, 0], code := #[i .Push 0 1, i .RetNone] }),
-  ("refused", two { code := #[i .RetNone] } { inputs := 1, regs := #[5, 3], code := #[i .RemoveM 0 1, i .RetNone] })]
+    { regs := #[2, 3], code := #[i .NewL 1, i .Move 0 1, ret] }] : Module }.bytes),
+  ("refused", one #[] #[2, 0, 2] #[i .EqI 0 1 2, ret]),
+  ("refused", one #[] #[2, 6, 7] #[i .EqR 0 1 2, ret]),
+  ("refused", one #[] #[] #[i .Jump (k := 0), ret]),
+  ("refused", one #[] #[] #[i .Jump (k := 2), ret]),
+  ("refused", one #[] #[] #[i .Back (k := 1), ret]),
+  ("refused", one #[] #[] #[i .Back (k := -1)]),
+  ("refused", one #[] #[] #[i .Call (k := 1), ret]),
+  ("refused", one #[] #[0] #[i .Call 1 (k := 0), ret]),
+  ("refused", two { regs := #[0], code := #[i .Call 0 0 (k := 1), ret] }
+    { inputs := 2, lent := #[false, false], regs := #[0, 0], code := #[ret] }),
+  ("refused", one #[] #[6, 0, 0] #[i .New 0 1, ret]),
+  ("refused", one #[] #[6, 0] #[i .GetF 1 0 (k := 2), ret]),
+  ("refused", one #[] #[6, 0] #[i .GetLF 1 0 1, ret]),
+  ("refused", one #[] #[13, 3, 0] #[i .SumF 1 0 (k := 1), ret]),
+  ("refused", one #[] #[0, 3, 0] #[i .CutT 1 1 2, ret]),
+  ("refused", one #[] #[4, 10] #[i .Append 0 1, ret]),
+  -- Shapes of functions
+  ("none", input #[true] #[4] #[ret]),
+  ("none", input #[true] #[14] #[ret]),
+  ("refused", input #[true] #[8] #[ret]),
+  ("refused", input #[true] #[0] #[ret]),
+  ("refused", { good with funcs := good.funcs.push { inputs := 1, regs := #[0], code := #[ret] } }.bytes),
+  ("refused", { good with funcs := good.funcs.push { lent := #[false], regs := #[0], code := #[ret] } }.bytes),
+  ("0 0 0 0 0 0 0 0", one (.replicate 8 0) (.replicate 8 0) #[ret]),
+  ("refused", one (.replicate 9 0) (.replicate 9 0) #[ret]),
+  -- States: what isn't set can't be read
+  ("none", follow #[i .NewL 0, i .Lend 1 0, i .LenL 3 1, i .LenL 3 0]),
+  ("refused", follow #[i .LenL 3 0]),
+  ("refused", follow #[i .NewL 0, i .Take 1 0, i .LenL 3 0]),
+  ("refused", follow #[i .NewL 0, i .Take 0 0]),
+  ("refused", bare #[0] #[0] #[ret]),
+  -- What nothing leads to is only checked for its types
+  ("none", bare #[] #[4, 0] #[ret, i .LenL 1 0, ret]),
+  ("refused", bare #[] #[4, 0] #[ret, i .LenL 0 1, ret]),
+  -- Only the owner changes, takes and gives away
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Int 3, i .Push 1 3]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Take 6 1]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Int 3, i .Push 0 3, i .LenL 3 1]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .NewL 0, i .LenL 3 1]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Take 6 0, i .LenL 3 1]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Lend 6 1, i .Int 3, i .Push 0 3, i .LenL 3 6]),
+  ("refused", follow #[i .NewL 0, i .Lend 0 0]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Lend 0 1]),
+  ("refused", follow #[i .Int 3, i .Lend 3 3]),
+  ("refused", follow #[i .NewL 0, i .Append 0 0]),
+  ("refused", follow #[i .NewL 0, i .Lend 1 0, i .Append 0 1]),
+  ("none", follow #[i .NewL 0, i .NewL 1, i .Lend 6 1, i .Append 0 6]),
+  -- A call and what is lent
+  ("none", follow #[i .NewL 0, i .Lend 1 0, i .NewL 6, i .Lend 1 0, i .LenL 3 1]),
+  ("refused", follow #[i .Call 0 (k := 1)]),
+  ("none", { base with funcs := #[
+    { regs := #[4, 0, 4, 4], code := #[i .NewL 0, i .Lend 2 0, i .Lend 3 0, i .Call 1 (k := 1), i .LenL 1 0, ret] },
+    { inputs := 2, lent := #[true, true], regs := #[4, 4], code := #[ret] }] }.bytes),
+  ("refused", { base with funcs := #[
+    { regs := #[4, 0, 4, 4], code := #[i .NewL 0, i .Lend 2 0, i .Lend 3 0, i .Call 1 (k := 1), ret] },
+    { inputs := 2, lent := #[true, false], regs := #[4, 4], code := #[ret] }] }.bytes),
+  -- One input is lent from another one of the same call
+  ("refused", { base with funcs := #[
+    { regs := #[4, 0, 4, 4], code := #[i .NewL 3, i .Lend 2 3, i .Call 1 (k := 1), ret] },
+    { inputs := 2, lent := #[true, true], regs := #[4, 4], code := #[ret] }] }.bytes),
+  -- What was lent from a register of the call, and what is after the results
+  ("refused", { base with funcs := #[
+    { regs := #[4, 0, 4], code := #[i .NewL 2, i .Lend 0 2, i .Call 1 (k := 1), i .LenL 1 0, ret] },
+    { inputs := 1, lent := #[false], regs := #[4], code := #[ret] }] }.bytes),
+  ("refused", { base with funcs := #[
+    { regs := #[0, 4], code := #[i .NewL 1, i .Call 0 (k := 1), i .LenL 0 1, ret] },
+    { code := #[ret] }] }.bytes),
+  -- Ways that meet, and loops
+  ("refused", follow #[i .Bool 4, i .JumpIf 4 (k := 3), i .NewL 0, i .LenL 3 0]),
+  ("none", follow #[i .Bool 4, i .NewL 0, i .JumpIf 4 (k := 4), i .NewL 0, i .LenL 3 0]),
+  ("refused", follow #[i .Bool 4, i .NewL 0, i .NewL 1, i .JumpIf 4 (k := 5), i .Lend 1 0, i .LenL 3 1]),
+  ("refused", follow #[i .Bool 4, i .NewL 0, i .JumpIf 4 (k := 5), i .Take 1 0, i .Back (k := 2)]),
+  ("refused", follow #[i .NewL 0, i .NewL 2, i .Int 3, i .TryL 0 2 3 (k := 4), i .TryL 1 2 3 (k := 5), i .LenL 3 1]),
+  ("none", follow #[i .NewL 2, i .Int 3, i .TryL 0 2 3 (k := 4), i .LenL 3 0]),
+  ("refused", follow #[i .NewL 2, i .Int 3, i .Each 0 2 3 (k := 2), i .LenL 3 0]),
+  -- An input can't be changed or given back when it is lent
+  ("none", input #[false] #[4] (results := #[4]) #[ret]),
+  ("refused", input #[true] #[4] (results := #[4]) #[ret]),
+  ("refused", input #[true] #[14] (results := #[14]) #[ret]),
+  ("none", input #[false] #[4, 0] #[i .Int 1, i .Push 0 1, ret]),
+  ("refused", input #[true] #[4, 0] #[i .Int 1, i .Push 0 1, ret]),
+  ("none", input #[true] #[4, 4] (results := #[4]) #[i .Move 1 0, ret 1]),
+  ("refused", input #[true] #[4, 4] (results := #[4]) #[i .Lend 1 0, ret 1]),
+  -- An owned and a lent input meet
+  ("refused", input #[true, false] #[4, 2, 4, 0] #[
+    i .JumpIf 1 (k := 3), i .Lend 2 0, i .Jump (k := 4), i .Move 2 0, i .LenL 3 2, ret]),
+  ("refused", input #[true] #[5, 3] #[i .Text 1, i .RemoveM 0 1, ret])]
 
 def main (args : List String) : IO UInt32 := do
   match args with

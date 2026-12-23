@@ -1,9 +1,9 @@
-import Drip.Code
+import Drip.States
 
-/-! The check. It reads each function once, from start to end.
+/-! The check. It looks at the types of all instructions, and then works out the states of the registers.
 
 Two types are the same when their entries in `types` are equal, so a list of 3 isn't a list of 5, whatever 3 and 5 are.
-What an instruction doesn't use can be anything, except `a` of a `Call` without a result, which is 0. -/
+What an instruction doesn't use can be anything. -/
 
 namespace Drip
 
@@ -30,41 +30,65 @@ def Module.checkType (m : Module) (place : Nat) : Ty → Bool
   | .record r => r.toNat < m.records.size
   | .opt t => t.toNat < place && (m.ty t).any Ty.canBeNil
 
-/-- The last instruction is one of these. -/
-def Op.ends : Op → _root_.Bool
-  | .Ret | .RetNone | .Stop | .Back | .Jump => true
+/-- A list, a map or an `Opt` of one. -/
+def Module.canLend (m : Module) : Option Ty → Bool
+  | some (.list _) | some (.map _ _) => true
+  | some (.opt t) => (m.ty t matches some (.list _)) || (m.ty t matches some (.map _ _))
   | _ => false
 
-/-- The registers from `b` on have the types `types`. -/
-def Module.checkSpan (m : Module) (f : Func) (b : UInt8) (types : Array UInt16) (count : Nat) : Bool :=
-  Nat.all count fun j _ => (m.reg f (b.toNat + j)).isSome && m.reg f (b.toNat + j) == types[j]?.bind m.ty
+/-- The type of the items of a list. -/
+@[inline] def Module.itemOf (m : Module) : Option Ty → Option Ty
+  | some (.list t) => m.ty t
+  | _ => none
 
+/-- A record type, and the types of its fields. -/
+@[inline] def Module.recordOf (m : Module) : Option Ty → Option (UInt16 × Array UInt16)
+  | some (.record r) => m.records[r.toNat]?.map (r, ·)
+  | _ => none
+
+/-- The type of field `k` of a record type. -/
+def Module.fieldOf (m : Module) (t : Option Ty) (k : Nat) : Option Ty :=
+  (m.recordOf t).bind fun (_, types) => types[k]?.bind m.ty
+
+/-- The last instruction is one of these. -/
+def Op.ends : Op → _root_.Bool
+  | .Ret | .Stop | .Back | .Jump => true
+  | _ => false
+
+/-- `r` has the type `t`, which is there. -/
+def Module.is (m : Module) (f : Func) (r : UInt8) (t : Option Ty) : Bool :=
+  t.isSome && m.reg f r.toNat == t
+
+/-- The registers from `b` on have the types `types`. -/
+def Module.checkSpan (m : Module) (f : Func) (b : Nat) (types : Array UInt16) (count : Nat) : Bool :=
+  Nat.all count fun j _ => (m.reg f (b + j)).isSome && m.reg f (b + j) == types[j]?.bind m.ty
+
+/-- Types, constants and jumps -/
 def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   let a := m.reg f i.a.toNat
   let b := m.reg f i.b.toNat
   let c := m.reg f i.c.toNat
   let forward := 0 ≤ i.k && pc < i.at && i.at < f.code.size
   let back := 0 ≤ i.k && i.at ≤ pc
-  let own := f.inputs ≤ i.a
-  (pc + 1 < f.code.size || i.op.ends) &&
   match i.op with
   | .Int => a == some .int
   | .IntK => a == some .int && 0 ≤ i.k && i.at < m.ints.size
   | .Num => a == some .num && 0 ≤ i.k && i.at < m.nums.size
   | .Bool => a == some .bool && (i.k == 0 || i.k == 1)
   | .Text => a == some .text && 0 ≤ i.k && i.at < m.texts.size
-  | .Move => a.isSome && a == b
+  | .Move | .Take => m.is f i.a b
+  | .Lend => m.is f i.a b && m.canLend b
   | .AddI | .SubI | .MulI | .DivI | .RemI => a == some .int && b == some .int && c == some .int
   | .AddIK | .MulIK => a == some .int && b == some .int
   | .RemIK => a == some .int && b == some .int && 0 < i.k
-  | .AddN | .SubN | .MulN | .DivN | .MulAddN => a == some .num && b == some .num && c == some .num
+  | .AddN | .SubN | .MulN | .DivN | .RemN | .MulAddN => a == some .num && b == some .num && c == some .num
   | .ToNum => a == some .num && b == some .int
   | .Floor => a == some .int && b == some .num
   | .ScaleN => a == some .num && b == some .int && c == some .num
   | .EqI => a == some .bool && (b == some .int || b == some .bool) && b == c
   | .LtI | .LeI => a == some .bool && b == some .int && c == some .int
   | .EqN | .LtN | .LeN => a == some .bool && b == some .num && c == some .num
-  | .EqT => a == some .bool && b == some .text && c == some .text
+  | .EqT | .LtT => a == some .bool && b == some .text && c == some .text
   | .EqR => a == some .bool && (b matches some (.record _)) && b == c
   | .Not => a == some .bool && b == some .bool
   | .Jump => forward
@@ -74,69 +98,155 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .JumpLtIK => a == some .int && forward
   | .Loop => a == some .int && b == some .int && back
   | .Some => (match a with
-    | some (.opt t) => b.isSome && b == m.ty t
+    | some (.opt t) => m.is f i.b (m.ty t)
     | _ => false)
   | .Nil => (a matches some (.opt _))
   | .JumpNil => (match b with
-    | some (.opt t) => a.isSome && a == m.ty t && forward
+    | some (.opt t) => m.is f i.a (m.ty t) && forward
     | _ => false)
   | .Call => 0 ≤ i.k && (match m.funcs[i.at]? with
-    | some g => m.checkSpan f i.b g.regs g.inputs.toNat && (match g.result with
-      | some t => a.isSome && a == m.ty t
-      | none => i.a == 0)
+    | some g => a.isSome && m.checkSpan f i.a.toNat g.results g.results.size &&
+        m.checkSpan f (i.a.toNat + g.beforeInputs) g.regs g.inputs.toNat
     | none => false)
-  | .Ret => (match f.result, a with
-    | _, none => false
-    | none, _ => false
-    | some t, some x => m.ty t == some x && (own || !(x matches .list _ | .map _ _)))
-  | .RetNone => f.result.isNone
+  | .Ret => m.checkSpan f i.a.toNat f.results f.results.size
   | .Stop => true
-  | .New => (match a with
-    | some (.record r) => m.records[r.toNat]?.any fun fields => m.checkSpan f i.b fields fields.size
-    | _ => false)
-  | .GetF => (match b with
-    | some (.record r) => 0 ≤ i.k && a.isSome && a == (m.records[r.toNat]?.bind (·[i.at]?)).bind m.ty
-    | _ => false)
-  | .SetF => (match a with
-    | some (.record r) => 0 ≤ i.k && b.isSome && b == (m.records[r.toNat]?.bind (·[i.at]?)).bind m.ty
-    | _ => false)
+  | .New => (match m.recordOf a with
+    | some (_, fields) => m.checkSpan f i.b.toNat fields fields.size
+    | none => false)
+  | .NoRow => (a matches some (.record _))
+  | .GetF => 0 ≤ i.k && m.is f i.a (m.fieldOf b i.at)
+  | .SetF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at)
   | .NewL => (a matches some (.list _))
   | .LenL => a == some .int && (b matches some (.list _))
-  | .GetL => (match b with
-    | some (.list t) => a.isSome && a == m.ty t && c == some .int
-    | _ => false)
-  | .TryL => (match b with
-    | some (.list t) => a.isSome && a == m.ty t && c == some .int && forward
-    | _ => false)
-  | .SetL => (match a with
-    | some (.list t) => own && b == some .int && c.isSome && c == m.ty t
-    | _ => false)
-  | .Push => (match a with
-    | some (.list t) => own && b.isSome && b == m.ty t
-    | _ => false)
-  | .RemoveL => (a matches some (.list _)) && own && b == some .int
+  | .GetL => m.is f i.a (m.itemOf b) && c == some .int
+  | .TryL => m.is f i.a (m.itemOf b) && c == some .int && forward
+  | .GetLF => 0 ≤ i.k && m.is f i.a (m.fieldOf (m.itemOf b) i.at) && c == some .int
+  | .Each => m.is f i.a (m.itemOf b) && c == some .int && back
+  | .SumF => 0 ≤ i.k && m.is f i.a (m.fieldOf (m.itemOf b) i.at) && (a == some .int || a == some .num)
+  | .SetL | .Insert => m.is f i.c (m.itemOf a) && b == some .int
+  | .Push => m.is f i.b (m.itemOf a)
+  | .Append => (a matches some (.list _)) && b == a
+  | .RemoveL => (a matches some (.list _)) && b == some .int
   | .NewM => (a matches some (.map _ _))
   | .LenM => a == some .int && (b matches some (.map _ _))
   | .TryM => (match b with
-    | some (.map k v) => a.isSome && a == m.ty v && c.isSome && c == m.ty k && forward
+    | some (.map k v) => m.is f i.a (m.ty v) && m.is f i.c (m.ty k) && forward
     | _ => false)
   | .SetM => (match a with
-    | some (.map k v) => own && b.isSome && b == m.ty k && c.isSome && c == m.ty v
+    | some (.map k v) => m.is f i.b (m.ty k) && m.is f i.c (m.ty v)
     | _ => false)
   | .RemoveM => (match a with
-    | some (.map k _) => own && b.isSome && b == m.ty k
+    | some (.map k _) => m.is f i.b (m.ty k)
     | _ => false)
   | .KeyM => (match b with
-    | some (.map k _) => a.isSome && a == m.ty k && c == some .int
+    | some (.map k _) => m.is f i.a (m.ty k) && c == some .int
     | _ => false)
   | .Join => a == some .text && b == some .text && c == some .text
+  | .JoinL => a == some .text && m.itemOf b == some .text && c == some .text
   | .LenT => a == some .int && b == some .text
   | .IntT => a == some .text && b == some .int
+  | .NumT => a == some .text && b == some .num
+  | .FindT => a == some .int && b == some .text && c == some .text
+  | .CutT => a == some .text && b == some .text && c == some .int && m.reg f (i.c.toNat + 1) == some .int
+  | .SplitT => m.itemOf a == some .text && b == some .text && c == some .text
+
+/-! ## States -/
+
+/-- The ways that lead on from an instruction, each with its place and the states there. `none` when a register that it needs
+isn't set or owned. -/
+def Module.ways (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : Option (List (Nat × States)) :=
+  let a := i.a.toNat
+  let b := i.b.toNat
+  let c := i.c.toNat
+  let next := (pc + 1, st)
+  let there := (i.at, st)
+  let put := (pc + 1, setState st a .owned)
+  match i.op with
+  | .Int | .IntK | .Num | .Bool | .Text | .Nil | .NoRow | .NewL | .NewM => some [put]
+  | .Move | .AddIK | .MulIK | .RemIK | .ToNum | .Floor | .Not | .Some | .GetF | .LenL | .SumF | .LenM | .LenT | .IntT
+  | .NumT => if isSet st b then some [put] else none
+  | .AddI | .SubI | .MulI | .DivI | .RemI | .AddN | .SubN | .MulN | .DivN | .RemN | .ScaleN
+  | .EqI | .LtI | .LeI | .EqN | .LtN | .LeN | .EqT | .LtT | .EqR | .GetL | .GetLF | .KeyM | .Join | .JoinL | .FindT
+  | .SplitT => if isSet st b && isSet st c then some [put] else none
+  | .MulAddN => if isSet st a && isSet st b && isSet st c then some [put] else none
+  | .CutT => if isSet st b && isSet st c && isSet st (c + 1) then some [put] else none
+  | .Take => if a != b && isOwned st b then some [(pc + 1, setState (setState st b .unset) a .owned)] else none
+  | .Lend =>
+    if isSet st b && lendState st b != .lent a then some [(pc + 1, setState st a (lendState st b))] else none
+  | .Jump | .Back => some [there]
+  | .JumpIf | .JumpNot | .JumpLtIK => if isSet st a then some [next, there] else none
+  | .JumpLtI | .JumpLeI => if isSet st a && isSet st b then some [next, there] else none
+  | .Loop => if isSet st a && isSet st b then some [next, there] else none
+  | .JumpNil => if isSet st b then some [put, there] else none
+  | .TryL | .TryM => if isSet st b && isSet st c then some [put, there] else none
+  | .Each => if isSet st b && isSet st c then some [next, (i.at, setState st a .owned)] else none
+  | .Call => match m.funcs[i.at]? with
+    | some g =>
+      if Nat.all g.inputs.toNat fun j _ => mayGive a (g.lent.getD j false) (stateOf st (a + g.beforeInputs + j))
+      then some [(pc + 1, callState st a g.results.size)] else none
+    | none => none
+  | .Ret => if Nat.all f.results.size fun j _ => isOwned st (a + j) then some [] else none
+  | .Stop => some []
+  | .New => match m.recordOf (m.reg f a) with
+    | some (_, fields) => if Nat.all fields.size fun j _ => isSet st (b + j) then some [put] else none
+    | none => none
+  | .SetF => if isSet st a && isSet st b then some [next] else none
+  | .Push | .RemoveL | .RemoveM => if isSet st b && isOwned st a then some [put] else none
+  | .SetL | .SetM | .Insert => if isSet st b && isSet st c && isOwned st a then some [put] else none
+  | .Append => if isSet st b && a != b && stateOf st b != .lent a && isOwned st a then some [put] else none
+
+/-- What is known at each instruction. `none` when no way leads there yet. -/
+abbrev Known := Array (Option States)
+
+/-- One more way leads to a place, with the states `new`. -/
+def meet (new : States) : Option States → Option States
+  | none => some new
+  | some old => some (old.zipWith (fun x y => if x = y then x else .unset) new)
+
+/-- Goes once over all instructions. -/
+def Module.sweep (m : Module) (f : Func) (known : Known) : Known :=
+  f.code.size.fold (init := known) fun pc _ known =>
+    match known.getD pc none with
+    | none => known
+    | some st => ((m.ways f pc f.code[pc] st).getD []).foldl (fun known (k, new) => known.modify k (meet new)) known
+
+/-- Goes on until nothing changes. -/
+def Module.settle (m : Module) (f : Func) : Nat → Known → Known
+  | 0, known => known
+  | rounds + 1, known =>
+    let new := m.sweep f known
+    if new == known then known else m.settle f rounds new
+
+/-- Each round but the last reaches a new place, or unsets a register at one, so there are never more rounds than this. -/
+def Module.known (m : Module) (f : Func) : Known :=
+  m.settle f (f.code.size * (f.regs.size + 1) + 1) ((Array.replicate f.code.size none).setIfInBounds 0 (some f.entry))
+
+/-- What is known at `k` is also true with the states `st`. -/
+def fits (known : Known) (k : Nat) (st : States) : Bool :=
+  match known[k]? with
+  | some (some old) => Nat.all old.size fun j _ => stateOf old j == .unset || stateOf old j == stateOf st j
+  | _ => false
+
+/-- What is known is true at the start, and stays true on each way. The proof only uses this, not how `known` came to be. -/
+def Module.checkKnown (m : Module) (f : Func) (known : Known) : Bool :=
+  known.size == f.code.size && fits known 0 f.entry && Nat.all f.code.size fun pc _ =>
+    match known.getD pc none with
+    | none => true
+    | some st => match m.ways f pc f.code[pc] st with
+      | some ways => ways.all fun (k, new) => fits known k new
+      | none => false
+
+/-! ## All of it -/
+
+def Module.checkShape (m : Module) (f : Func) : Bool :=
+  f.regs.size ≤ 256 && f.regs.all (fun t => (m.ty t).isSome) &&
+  f.results.size ≤ 8 && f.results.all (fun t => (m.ty t).isSome) &&
+  f.inputs.toNat ≤ f.regs.size && f.lent.size == f.inputs.toNat &&
+  Nat.all f.lent.size (fun j _ => !f.lent[j] || m.canLend (m.reg f j)) &&
+  f.code.back?.any (·.op.ends)
 
 def Module.checkFunc (m : Module) (f : Func) : Bool :=
-  f.regs.size ≤ 256 && f.inputs.toNat ≤ f.regs.size &&
-  f.regs.all (fun t => (m.ty t).isSome) && f.result.all (fun t => (m.ty t).isSome) &&
-  0 < f.code.size && Nat.all f.code.size fun pc _ => m.checkIns f pc f.code[pc]
+  m.checkShape f && Nat.all f.code.size (fun pc _ => m.checkIns f pc f.code[pc]) && m.checkKnown f (m.known f)
 
 def Module.check (m : Module) : Bool :=
   Nat.all m.types.size (fun place _ => m.checkType place m.types[place]) &&

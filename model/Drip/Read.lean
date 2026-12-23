@@ -70,20 +70,20 @@ def ins : Read Ins := do
   let some op := Op.all[(← u8).toNat]? | failure
   return { op, a := ← u8, b := ← u8, c := ← u8, k := (← u32).toInt32 }
 
-def func : Read Func := do
-  let inputs ← u8
-  let result ← u32
-  let result ←
-    if result = 0xFFFFFFFF then pure none
-    else if result < 0x10000 then pure (some result.toUInt16)
-    else failure
-  return { inputs, result, regs := ← list u16, code := ← list ins }
+def flag : Read Bool := do
+  match ← u8 with
+  | 0 => return false
+  | 1 => return true
+  | _ => failure
+
+def func : Read Func :=
+  return { inputs := ← u8, lent := ← list flag, results := ← list u16, regs := ← list u16, code := ← list ins }
 
 def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 1 then failure
+  if (← u32) ≠ 2 then failure
   let m : Module := {
     types := ← list ty
     records := ← list (list u16)

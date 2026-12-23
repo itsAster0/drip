@@ -1,4 +1,6 @@
 import Drip.Check
+import Drip.Num
+import Drip.Text
 
 /-! The interpreter. It doesn't trust the check: whatever the check should have refused ends in `End.wrong`. -/
 
@@ -10,7 +12,7 @@ inductive Key where
   | text (t : String)
   deriving DecidableEq
 
-/-- Lists and maps are plain values, so nothing here is shared. A map is in the order of its keys. Record 0 is the
+/-- Lists and maps are plain values, so nothing here is shared or lent. A map is in the order of its keys. Record 0 is the
 zero row, and record `n + 1` is `rows[n]`. -/
 inductive Value where
   | int (n : Int64)
@@ -22,7 +24,13 @@ inductive Value where
   | record (row : Nat)
   | nil
   | some (v : Value)
+  /-- A register that holds nothing. Reading it is wrong. -/
+  | unset
   deriving Inhabited
+
+@[inline] def Value.isThere : Value → Bool
+  | .unset => false
+  | _ => true
 
 def Key.value : Key → Value
   | .int n => .int n
@@ -44,8 +52,7 @@ structure Frame where
   func : Func
   /-- The place of its `Call`. -/
   pc : Nat
-  /-- Where the result goes. -/
-  a : UInt8
+  /-- Only those before `a` of the `Call`. The others belong to the called function. -/
   regs : Array Value
 
 structure State where
@@ -59,7 +66,7 @@ structure State where
   rows : Array Row := #[]
 
 inductive End where
-  | done (result : Option Value) (rows : Array Row)
+  | done (results : Array Value) (rows : Array Row)
   | bug (b : Bug)
   /-- A value of another type, or a register, constant or instruction that isn't there. -/
   | wrong
@@ -77,12 +84,6 @@ def Ty.zero : Ty → Value
 
 /-- The zero of the type at `t`. The check refuses a `t` that isn't there. -/
 def Module.zero (m : Module) (t : UInt16) : Value := ((m.ty t).map Ty.zero).getD .nil
-
-/-- The record that a register holds, and the types of its fields. -/
-@[inline] def Module.recordOf (m : Module) (f : Func) (r : UInt8) : Option (UInt16 × Array UInt16) :=
-  match m.reg f r.toNat with
-  | some (.record r) => m.records[r.toNat]?.map (r, ·)
-  | _ => none
 
 abbrev Run := Except End
 
@@ -107,7 +108,7 @@ abbrev Run := Except End
 namespace State
 
 @[inline] def get (s : State) (r : UInt8) : Run Value :=
-  match s.regs[r.toNat]? with | some v => .ok v | none => wrong
+  match s.regs[r.toNat]? with | some v => if v.isThere then .ok v else wrong | none => wrong
 
 @[inline] def int (s : State) (r : UInt8) : Run Int64 :=
   match s.regs[r.toNat]? with | some (.int n) => .ok n | _ => wrong
@@ -141,9 +142,9 @@ namespace State
   | _, _ => wrong
 
 /-- The values of `count` registers from `b` on. With no register, `b` can be anything. -/
-@[inline] def span (s : State) (b : UInt8) (count : Nat) : Run (Array Value) :=
-  let values := s.regs.extract b.toNat (b.toNat + count)
-  if values.size = count then .ok values else wrong
+@[inline] def span (s : State) (b count : Nat) : Run (Array Value) :=
+  let values := s.regs.extract b (b + count)
+  if values.size = count ∧ values.all Value.isThere then .ok values else wrong
 
 /-- Goes to the next instruction. -/
 @[inline] def next (s : State) : Run State := .ok { s with pc := s.pc + 1 }
@@ -154,27 +155,42 @@ namespace State
 @[inline] def put (s : State) (r : UInt8) (v : Value) : Run State :=
   if r.toNat < s.regs.size then .ok { s with regs := s.regs.setIfInBounds r.toNat v, pc := s.pc + 1 } else wrong
 
-/-- Empties a register that is about to be set, so that its list or map has one owner and changes in place. -/
-@[inline] def clear (s : State) (r : UInt8) : State := { s with regs := s.regs.setIfInBounds r.toNat .nil }
+/-- Empties a register: one that is taken, or one that is about to be set, so that its list or map has one owner in Lean
+and changes in place. -/
+@[inline] def clear (s : State) (r : UInt8) : State := { s with regs := s.regs.setIfInBounds r.toNat .unset }
 
-@[inline] def useStep (s : State) : Run State :=
-  match s.steps with | 0 => bug .Time | n + 1 => .ok { s with steps := n }
-
-/-- Ends this function and gives the result to the one that called it. -/
-@[inline] def leave (s : State) (result : Option Value) : Run State :=
-  match s.stack with
-  | [] => .error (.done result s.rows)
-  | f :: rest =>
-    let s := { s with func := f.func, pc := f.pc, regs := f.regs, stack := rest, depth := s.depth - 1 }
-    match result with | some v => s.put f.a v | none => s.next
+/-- Nothing else happens before this, not even another bug. -/
+@[inline] def useSteps (s : State) (count : Nat) : Run State :=
+  if count ≤ s.steps then .ok { s with steps := s.steps - count } else bug .Time
 
 end State
+
+/-- These values, and then registers that hold nothing, up to `size`. -/
+def fill (values : Array Value) (size : Nat) : Array Value := values ++ Array.replicate (size - values.size) .unset
+
+/-- Ends this function and gives the results to the one that called it. They come after what that one kept. -/
+@[inline] def State.leave (s : State) (results : Array Value) : Run State :=
+  match s.stack with
+  | [] => .error (.done results s.rows)
+  | f :: rest => .ok { s with
+      func := f.func, pc := f.pc + 1, stack := rest, depth := s.depth - 1
+      regs := fill (f.regs ++ results) f.func.regs.size }
 
 /-- The place of `n` in a list of `size`, if it's inside. -/
 @[inline] def inside (n : Int64) (size : Nat) : Option Nat :=
   if 0 ≤ n ∧ n.toNatClampNeg < size then some n.toNatClampNeg else none
 
 @[inline] def findKey (xs : Array (Key × Value)) (k : Key) : Option Nat := xs.findIdx? (·.1 = k)
+
+/-- Field `k` of a record that a list or register holds. Those of the zero row are the zeros of `types`. -/
+@[inline] def Module.field (m : Module) (s : State) (types : Array UInt16) (k : Nat) : Value → Run Value
+  | .record 0 => do .ok (m.zero (← need types[k]?))
+  | .record (n + 1) => need (s.rows[n]?.bind (·.fields[k]?))
+  | _ => wrong
+
+/-- The texts in a list -/
+def textsIn (xs : Array Value) : Run (List String) :=
+  xs.toList.mapM fun | .text t => .ok t | _ => wrong
 
 /-- At most this many functions inside each other, the first one too. -/
 def maxDepth : Nat := 200
@@ -188,7 +204,10 @@ def maxDepth : Nat := 200
     | .Num => do s.put i.a (.num (← need m.nums[i.at]?))
     | .Bool => s.put i.a (.bool (i.k != 0))
     | .Text => do s.put i.a (.text (← need m.texts[i.at]?))
-    | .Move => do s.put i.a (← s.get i.b)
+    | .Move | .Lend => do s.put i.a (← s.get i.b)
+    | .Take => do
+      let v ← s.get i.b
+      (s.clear i.b).put i.a v
 
     | .AddI => do s.put i.a (.int (← whole ((← s.int i.b).toInt + (← s.int i.c).toInt)))
     | .SubI => do s.put i.a (.int (← whole ((← s.int i.b).toInt - (← s.int i.c).toInt)))
@@ -209,6 +228,7 @@ def maxDepth : Nat := 200
     | .SubN => do s.put i.a (.num ((← s.num i.b) - (← s.num i.c)))
     | .MulN => do s.put i.a (.num ((← s.num i.b) * (← s.num i.c)))
     | .DivN => do s.put i.a (.num ((← s.num i.b) / (← s.num i.c)))
+    | .RemN => do s.put i.a (.num (remNum (← s.num i.b) (← s.num i.c)))
     | .ToNum => do s.put i.a (.num (← s.int i.b).toFloat)
     | .Floor => do s.put i.a (.int (← floor (← s.num i.b)))
     | .ScaleN => do s.put i.a (.num ((← s.int i.b).toFloat * (← s.num i.c)))
@@ -223,18 +243,23 @@ def maxDepth : Nat := 200
     | .LtN => do s.put i.a (.bool ((← s.num i.b) < (← s.num i.c)))
     | .LeN => do s.put i.a (.bool ((← s.num i.b) ≤ (← s.num i.c)))
     | .EqT => do s.put i.a (.bool ((← s.text i.b) == (← s.text i.c)))
+    | .LtT => do
+      let x ← s.text i.b
+      let y ← s.text i.c
+      let s ← s.useSteps (min x.utf8ByteSize y.utf8ByteSize / 512)
+      s.put i.a (.bool (x < y))
     | .EqR => do s.put i.a (.bool ((← s.record i.b) == (← s.record i.c)))
     | .Not => do s.put i.a (.bool !(← s.bool i.b))
 
     | .Jump => s.jump i
-    | .Back => do (← s.useStep).jump i
+    | .Back => do (← s.useSteps 1).jump i
     | .JumpIf => do if ← s.bool i.a then s.jump i else s.next
     | .JumpNot => do if ← s.bool i.a then s.next else s.jump i
     | .JumpLtI => do if (← s.int i.a) < (← s.int i.b) then s.jump i else s.next
     | .JumpLeI => do if (← s.int i.a) ≤ (← s.int i.b) then s.jump i else s.next
     | .JumpLtIK => do if (← s.int i.a).toInt < i.c.toNat then s.jump i else s.next
     | .Loop => do
-      let s ← s.useStep
+      let s ← s.useSteps 1
       let n ← whole ((← s.int i.a).toInt + 1)
       let s ← s.put i.a (.int n)
       if n < (← s.int i.b) then s.jump i else .ok s
@@ -248,30 +273,27 @@ def maxDepth : Nat := 200
       | _ => wrong)
 
     | .Call => do
-      let s ← s.useStep
+      let s ← s.useSteps 1
       if maxDepth ≤ s.depth then bug .Depth
       else
         let g ← need m.funcs[i.at]?
-        let inputs ← s.span i.b g.inputs.toNat
+        let inputs ← s.span (i.a.toNat + g.beforeInputs) g.inputs.toNat
         .ok { s with
           func := g, pc := 0, depth := s.depth + 1
-          regs := g.regs.mapIdx fun j t => if j < inputs.size then inputs.getD j .nil else m.zero t
-          stack := { func := s.func, pc := s.pc, a := i.a, regs := s.regs } :: s.stack }
-    | .Ret => do s.leave (some (← s.get i.a))
-    | .RetNone => s.leave none
+          regs := fill inputs g.regs.size
+          stack := { func := s.func, pc := s.pc, regs := s.regs.extract 0 i.a.toNat } :: s.stack }
+    | .Ret => do s.leave (← s.span i.a.toNat s.func.results.size)
     | .Stop => bug (.Stop i.k)
 
     | .New => do
-      let (r, types) ← need (m.recordOf s.func i.a)
-      let fields ← s.span i.b types.size
+      let (r, types) ← need (m.recordOf (m.reg s.func i.a.toNat))
+      let fields ← s.span i.b.toNat types.size
       let s := { s with rows := s.rows.push { record := r, fields } }
       s.put i.a (.record s.rows.size)
+    | .NoRow => s.put i.a (.record 0)
     | .GetF => do
-      (match ← s.record i.b with
-      | 0 => do
-        let (_, types) ← need (m.recordOf s.func i.b)
-        s.put i.a (m.zero (← need types[i.at]?))
-      | n + 1 => do s.put i.a (← need (s.rows[n]?.bind (·.fields[i.at]?))))
+      let (_, types) ← need (m.recordOf (m.reg s.func i.b.toNat))
+      s.put i.a (← m.field s types i.at (← s.get i.b))
     | .SetF => do
       let v ← s.get i.b
       (match ← s.record i.a with
@@ -294,6 +316,38 @@ def maxDepth : Nat := 200
       (match inside (← s.int i.c) xs.size with
       | some n => s.put i.a (xs.getD n .nil)
       | none => s.jump i)
+    | .GetLF => do
+      let (_, types) ← need (m.recordOf (m.itemOf (m.reg s.func i.b.toNat)))
+      let xs ← s.list i.b
+      (match inside (← s.int i.c) xs.size with
+      | some n => do s.put i.a (← m.field s types i.at (xs.getD n .nil))
+      | none => bug .Range)
+    | .Each => do
+      let s ← s.useSteps 1
+      let xs ← s.list i.b
+      let n ← whole ((← s.int i.c).toInt + 1)
+      let s ← s.put i.c (.int n)
+      (match inside n xs.size with
+      | some n => do (← s.put i.a (xs.getD n .nil)).jump i
+      | none => .ok s)
+    | .SumF => do
+      let (_, types) ← need (m.recordOf (m.itemOf (m.reg s.func i.b.toNat)))
+      let xs ← s.list i.b
+      let s ← s.useSteps (xs.size / 64)
+      (match m.reg s.func i.a.toNat with
+      | some .int => do
+        let sum ← xs.toList.foldlM (fun sum x => do
+          match ← m.field s types i.at x with
+          | .int n => whole (sum.toInt + n.toInt)
+          | _ => wrong) (0 : Int64)
+        s.put i.a (.int sum)
+      | some .num => do
+        let sum ← xs.toList.foldlM (fun sum x => do
+          match ← m.field s types i.at x with
+          | .num n => .ok (sum + n)
+          | _ => wrong) (0 : Float)
+        s.put i.a (.num sum)
+      | _ => wrong)
     | .SetL => do
       let n ← s.int i.b
       let v ← s.get i.c
@@ -307,9 +361,25 @@ def maxDepth : Nat := 200
       let xs ← s.list i.a
       let s := s.clear i.a
       s.put i.a (.list (xs.push v))
+    | .Insert => do
+      let n ← s.int i.b
+      let v ← s.get i.c
+      let xs ← s.list i.a
+      let s ← s.useSteps (xs.size / 64)
+      let s := s.clear i.a
+      (match inside n (xs.size + 1) with
+      | some n => s.put i.a (.list (xs.insertIdxIfInBounds n v))
+      | none => bug .Range)
+    | .Append => do
+      let ys ← s.list i.b
+      let xs ← s.list i.a
+      let s ← s.useSteps (ys.size / 64)
+      let s := s.clear i.a
+      s.put i.a (.list (xs ++ ys))
     | .RemoveL => do
       let n ← s.int i.b
       let xs ← s.list i.a
+      let s ← s.useSteps (xs.size / 64)
       let s := s.clear i.a
       (match inside n xs.size with
       | some n => s.put i.a (.list (xs.eraseIdxIfInBounds n))
@@ -333,6 +403,7 @@ def maxDepth : Nat := 200
     | .RemoveM => do
       let k ← s.key i.b
       let xs ← s.map i.a
+      let s ← s.useSteps (xs.size / 64)
       let s := s.clear i.a
       (match findKey xs k with
       | some n => s.put i.a (.map (xs.eraseIdxIfInBounds n))
@@ -344,8 +415,32 @@ def maxDepth : Nat := 200
       | none => bug .Range)
 
     | .Join => do s.put i.a (.text ((← s.text i.b) ++ (← s.text i.c)))
+    | .JoinL => do
+      let xs ← s.list i.b
+      let between ← s.text i.c
+      let s ← s.useSteps (xs.size / 64)
+      s.put i.a (.text (between.intercalate (← textsIn xs)))
     | .LenT => do s.put i.a (.int (← whole (← s.text i.b).length))
     | .IntT => do s.put i.a (.text (toString (← s.int i.b).toInt))
+    | .NumT => do s.put i.a (.text (numText (← s.num i.b)))
+    | .FindT => do
+      let text ← s.text i.b
+      let part ← s.text i.c
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      s.put i.a (.int (← whole ((findText part.toList 0 text.toList).elim (-1) Int.ofNat)))
+    | .CutT => do
+      let text ← s.text i.b
+      let x ← s.int i.c
+      let y ← s.int (i.c + 1)
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      if 0 ≤ x ∧ x ≤ y ∧ y.toNatClampNeg ≤ text.length then
+        s.put i.a (.text (cutText text x.toNatClampNeg y.toNatClampNeg))
+      else bug .Range
+    | .SplitT => do
+      let text ← s.text i.b
+      let part ← s.text i.c
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      s.put i.a (.list ((splitText text part).map .text))
 
 /-- Runs until the end. `none` would mean that it never ends, which the steps don't allow, but that isn't proved. -/
 def Module.run (m : Module) (s : State) : Option End :=
@@ -355,7 +450,7 @@ def Module.run (m : Module) (s : State) : Option End :=
 partial_fixpoint
 
 /-- A function without inputs, before its first instruction. -/
-def Module.start (m : Module) (f : Func) (steps : Nat) : State :=
-  { func := f, regs := f.regs.map m.zero, steps }
+def Module.start (_ : Module) (f : Func) (steps : Nat) : State :=
+  { func := f, regs := fill #[] f.regs.size, steps }
 
 end Drip

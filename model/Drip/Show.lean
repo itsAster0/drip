@@ -20,6 +20,7 @@ partial def putValue (m : Module) (rows : Array Row) (inside : Nat) (t : Option 
   | .bool b => out ++ toString b
   | .text x => putText out x
   | .nil => out ++ "nil"
+  | .unset => out ++ "unset"
   | .some v => match t with
     | some (.opt t) => putValue m rows inside (m.ty t) out v
     | _ => out
@@ -69,8 +70,9 @@ def line (bytes : ByteArray) : String :=
       | some f =>
         if f.inputs ≠ 0 then "refused"
         else match m.run (m.start f 10000) with
-          | some (.done none _) => "none"
-          | some (.done (some v) rows) => putValue m rows 0 (f.result.bind m.ty) "" v
+          | some (.done #[] _) => "none"
+          | some (.done results rows) =>
+            " ".intercalate ((f.results.zip results).toList.map fun (t, v) => putValue m rows 0 (m.ty t) "" v)
           | some (.bug b) => "bug " ++ b.name
           | some .wrong => "wrong type"
           | none => "no end"
