@@ -1,7 +1,6 @@
 //! Shows a value that a module gave the way it is written in Drip.
 
 use crate::build::Built;
-use crate::lower::MOST_RESULTS;
 use crate::lower::types::Says;
 use crate::typed::*;
 
@@ -115,15 +114,20 @@ impl Built<'_> {
         let DeclKind::Fn(function) = &app.decls[decl].kind else {
             return Ok(String::new());
         };
-        let mut slots: Vec<Raw> = results.iter().map(|text| read(text)).collect();
-        // Too many for the results of a function, so they are in one record.
-        if self.made.types.stored_len(&function.result) > MOST_RESULTS {
-            slots = self.slots_of(&slots[0], &function.result);
+        let mut slots = vec![];
+        let mut results = results.iter().map(|text| read(text));
+        let stored = self.made.types.stored(&function.result);
+        for part in self.made.types.parts(&stored) {
+            if part.record.is_none() {
+                slots.extend(results.by_ref().take(part.slots.len()));
+            } else if let Some(Raw::Record(fields)) = results.next() {
+                slots.extend(fields);
+            }
         }
         let Type::OrError(of, kind) = &function.result else {
             return Ok(self.value(&slots, &function.result));
         };
-        let errors = self.made.types.stored_len(&Type::named(*kind, &[]));
+        let errors = self.count(&Type::named(*kind, &[]));
         let (error, value) = slots[1..].split_at(errors);
         if slots[0].is("true") {
             return Err(self.message(error, *kind));
@@ -158,6 +162,12 @@ impl Built<'_> {
             }
         };
         Some((place, why))
+    }
+
+    /// How many slots a type takes.
+    fn count(&mut self, ty: &Type) -> usize {
+        let ty = self.made.types.stored(ty);
+        self.made.types.slots(&ty).len()
     }
 
     /// Apart from each other again, when several slots went into one record.
@@ -228,7 +238,7 @@ impl Built<'_> {
             (Type::Nil, _) => "nil".into(),
             (Type::Maybe(of), slots) => {
                 let stored = self.made.types.stored(ty);
-                let flag = self.made.types.slots(&stored).len() > self.made.types.stored_len(of);
+                let flag = self.made.types.slots(&stored).len() > self.count(of);
                 match (slots, flag) {
                     ([first, rest @ ..], true) if first.is("true") => self.value(rest, of),
                     (_, true) => "nil".into(),
