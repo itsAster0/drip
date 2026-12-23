@@ -18,4 +18,5 @@ name = "drip-vm"
 version = "0.0.0"
 dependencies = [
  "drip-code",
+ "drip-fuzz",
 ]

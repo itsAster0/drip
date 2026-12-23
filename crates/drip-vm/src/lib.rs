@@ -10,7 +10,7 @@ mod tests;
 
 pub use arena::Arena;
 
-use drip_code::{Bug, Checked, Ins};
+use drip_code::{Bug, Checked};
 use heap::Heap;
 
 // Item numbers and places in memory are used as `usize` without a check that they fit.
@@ -31,11 +31,13 @@ pub struct Vm {
     module: Checked,
     limits: Limits,
     /// The code of all functions, one after the other, as `load` rewrote it.
-    code: Vec<Ins>,
+    code: Vec<load::Step>,
     funcs: Vec<load::Func>,
     heap: Heap,
     /// Registers of all running functions, and before those of each one the place of its `Call`. Holds `limits.depth` of the largest one.
     stack: Vec<u64>,
+    /// Steps of this run that `go` has not taken yet.
+    later: u64,
 }
 
 impl Vm {

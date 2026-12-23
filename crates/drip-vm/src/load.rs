@@ -7,6 +7,49 @@ use drip_code::{Checked, Ins, Op, Type};
 /// follow the last frame.
 pub const SPARE: usize = 16;
 
+macro_rules! steps {
+    ($($op:ident)*) => {
+        /// What to do in one step of the interpreter: every instruction, and two pairs of them.
+        #[repr(u8)]
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        pub enum Do {
+            $($op,)*
+            /// `AddIK` and the `Call` after it.
+            AddCall,
+            /// `AddI` and the `Ret` of its result after it.
+            AddRet,
+        }
+
+        impl From<Op> for Do {
+            fn from(op: Op) -> Self {
+                match op {
+                    $(Op::$op => Do::$op,)*
+                }
+            }
+        }
+    };
+}
+
+// An instruction that is missing here doesn't compile.
+steps! {
+    Int IntK Num Bool Text Move AddI SubI MulI DivI RemI AddIK MulIK RemIK AddN SubN MulN DivN ToNum
+    Floor ScaleN MulAddN EqI LtI LeI EqN LtN LeN EqT EqR Not Jump Back JumpIf JumpNot JumpLtI
+    JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret RetNone Stop New GetF SetF NewL LenL GetL TryL
+    SetL Push RemoveL NewM LenM TryM SetM RemoveM KeyM Join LenT IntT
+}
+
+/// An instruction, with what `run` would have to look up in the types.
+#[derive(Clone, Copy)]
+pub struct Step {
+    pub op: Do,
+    pub a: u8,
+    pub b: u8,
+    pub c: u8,
+    pub k: i32,
+}
+
+const _: () = assert!(size_of::<Step>() == 8);
+
 pub struct Func {
     /// Place of the first instruction in `Vm::code`.
     pub start: u32,
@@ -26,8 +69,8 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         let regs = func.regs.len().max(1);
         let inputs = usize::from(func.inputs);
         // What `Call` has to know about a function is in the instruction before its first. It never runs.
-        code.push(Ins {
-            op: Op::Stop,
+        code.push(Step {
+            op: Do::Stop,
             a: func.inputs,
             b: (regs - 1) as u8,
             c: u8::from(inputs > INPUTS || regs - inputs > ZEROS),
@@ -46,8 +89,18 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         code.extend((0..).zip(func.code.iter().copied()).map(rewrite));
     }
     for at in 0..code.len() {
-        if code[at].op == Op::Call {
-            code[at].k = funcs[code[at].k as usize].start as i32 - at as i32;
+        let next = code.get(at + 1).copied();
+        let step = &mut code[at];
+        match (step.op, next) {
+            (Do::Call, _) => step.k = funcs[step.k as usize].start as i32 - at as i32,
+            // The second one stays where it is, because a jump may lead to it.
+            (Do::AddIK, Some(next)) if next.op == Do::Call => {
+                step.op = Do::AddCall;
+            }
+            (Do::AddI, Some(next)) if next.op == Do::Ret && next.a == step.a => {
+                step.op = Do::AddRet;
+            }
+            _ => {}
         }
     }
     let largest = funcs.iter().map(|f| f.regs).max().unwrap_or(0);
@@ -57,13 +110,14 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         funcs,
         heap,
         stack: vec![0; depth.saturating_mul(largest + 1).saturating_add(SPARE)],
+        later: 0,
         module,
         limits,
     }
 }
 
 /// Puts what the types say into the parts that an instruction doesn't use, so that `run` needs no types.
-fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> Ins {
+fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> Step {
     let ty = |reg: u8| usize::from(regs[usize::from(reg)]);
     let share = |reg: u8| heap.kinds[ty(reg)].share();
     let record = |reg: u8| match types[ty(reg)] {
@@ -103,5 +157,11 @@ fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> 
         Op::Push | Op::SetM => ins.k = ty(ins.a) as i32,
         _ => {}
     }
-    ins
+    Step {
+        op: ins.op.into(),
+        a: ins.a,
+        b: ins.b,
+        c: ins.c,
+        k: ins.k,
+    }
 }

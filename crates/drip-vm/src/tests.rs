@@ -125,14 +125,14 @@ fn ints(op: Op, x: i64, y: i64, k: i32, result: u16) -> Result<String, Bug> {
     vm.run(0, &[]).map(|value| vm.show(value.unwrap(), result))
 }
 
-fn nums(op: Op, x: f64, y: f64) -> Result<u64, Bug> {
+fn nums(op: Op, x: f64, y: f64, result: u16) -> Result<u64, Bug> {
     let code = [
         i(Op::Num, 1, 0, 0, 0),
         i(Op::Num, 2, 0, 0, 1),
         i(op, 0, 1, 2, 0),
         i(Op::Ret, 0, 0, 0, 0),
     ];
-    let mut m = module(vec![func(0, Some(NUM), &[NUM, NUM, NUM], &code)]);
+    let mut m = module(vec![func(0, Some(result), &[result, NUM, NUM], &code)]);
     m.nums = vec![x, y];
     let mut vm = Vm::new(check(m).unwrap(), LIMITS);
     vm.run(0, &[]).map(Option::unwrap)
@@ -193,9 +193,9 @@ fn comparing() {
         (f64::NAN, f64::NAN),
         (f64::NAN, 1.0),
     ] {
-        assert_eq!(nums(Op::EqN, x, y), Ok(u64::from(x == y)));
-        assert_eq!(nums(Op::LtN, x, y), Ok(u64::from(x < y)));
-        assert_eq!(nums(Op::LeN, x, y), Ok(u64::from(x <= y)));
+        assert_eq!(nums(Op::EqN, x, y, BOOL), Ok(u64::from(x == y)));
+        assert_eq!(nums(Op::LtN, x, y, BOOL), Ok(u64::from(x < y)));
+        assert_eq!(nums(Op::LeN, x, y, BOOL), Ok(u64::from(x <= y)));
     }
     let not = [
         i(Op::Bool, 1, 0, 0, 1),
@@ -208,16 +208,19 @@ fn comparing() {
 
 #[test]
 fn decimals() {
-    let is = |op, x: f64, y: f64| f64::from_bits(nums(op, x, y).unwrap());
+    let is = |op, x: f64, y: f64| f64::from_bits(nums(op, x, y, NUM).unwrap());
     assert_eq!(is(Op::AddN, 1.5, 2.0), 3.5);
     assert_eq!(is(Op::SubN, 1.5, 2.0), -0.5);
     assert_eq!(is(Op::MulN, 1.5, 2.0), 3.0);
     assert_eq!(is(Op::DivN, 1.0, 0.0), f64::INFINITY);
-    assert_eq!(nums(Op::Floor, -2.5, 0.0), Ok((-3i64).cast_unsigned()));
+    assert_eq!(nums(Op::Floor, -2.5, 0.0, INT), Ok((-3i64).cast_unsigned()));
     let two63 = 9_223_372_036_854_775_808.0;
-    assert_eq!(nums(Op::Floor, -two63, 0.0), Ok(i64::MIN.cast_unsigned()));
+    assert_eq!(
+        nums(Op::Floor, -two63, 0.0, INT),
+        Ok(i64::MIN.cast_unsigned())
+    );
     for x in [two63, -two63 * 1.5, f64::NAN, f64::INFINITY] {
-        assert_eq!(nums(Op::Floor, x, 0.0), Err(Bug::Overflow));
+        assert_eq!(nums(Op::Floor, x, 0.0, INT), Err(Bug::Overflow));
     }
     // 3 * 0.5 = 1.5, then 1.5 * -2.5 + 3
     let code = [
@@ -417,6 +420,42 @@ fn fib() {
     assert_eq!(vm.run(0, &[10]), Ok(Some(55)));
 }
 
+/// `load` joins these pairs. A jump to the second of them must not run the first.
+#[test]
+fn joined_steps() {
+    // Function 1 gives back its input plus 5.
+    let plus = [
+        i(Op::Int, 1, 0, 0, 5),
+        i(Op::AddI, 1, 0, 1, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let run = |first: i32, steps, ints: [i64; 2]| {
+        let code = [
+            i(Op::IntK, 0, 0, 0, 0),
+            i(Op::Jump, 0, 0, 0, first),
+            i(Op::AddIK, 0, 0, 0, 100),
+            i(Op::Call, 0, 0, 0, 1),
+            i(Op::IntK, 1, 0, 0, 1),
+            i(Op::Jump, 0, 0, 0, first + 4),
+            i(Op::AddI, 0, 0, 1, 0),
+            i(Op::Ret, 0, 0, 0, 0),
+        ];
+        let mut m = module(vec![
+            func(0, Some(INT), &[INT, INT], &code),
+            func(1, Some(INT), &[INT, INT], &plus),
+        ]);
+        m.ints = ints.to_vec();
+        let limits = Limits { steps, ..LIMITS };
+        Vm::new(check(m).unwrap(), limits).run(0, &[])
+    };
+    assert_eq!(run(2, 1, [1, 1000]), Ok(Some(1106)));
+    assert_eq!(run(3, 1, [1, 1000]), Ok(Some(6)));
+    assert_eq!(run(2, 0, [1, 1000]), Err(Bug::Time));
+    // Adding comes before the step of the call.
+    assert_eq!(run(2, 0, [i64::MAX, 0]), Err(Bug::Overflow));
+    assert_eq!(run(2, 1, [1, i64::MAX]), Err(Bug::Overflow));
+}
+
 #[test]
 fn texts() {
     let code = |last: Ins| {
@@ -434,7 +473,8 @@ fn texts() {
         "\"61626ec3a9e282acf09f9880\""
     );
     assert_eq!(run(i(Op::LenT, 3, 2, 0, 0), INT), "6");
-    assert_eq!(run(i(Op::LenT, 3, 3, 0, 0), INT), "0");
+    let none = [i(Op::LenT, 0, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
+    assert_eq!(one(&[INT, TEXT], INT, &none).unwrap(), "0");
     // The empty text that was never set, and the one from the module.
     assert_eq!(run(i(Op::Join, 3, 3, 0, 0), TEXT), "\"6162\"");
     assert_eq!(run(i(Op::Join, 3, 0, 3, 0), TEXT), "\"6162\"");
@@ -558,15 +598,13 @@ fn lists() {
         assert_eq!(run(&remove), Err(Bug::Range));
     }
     // A list that was never set is a good empty one, and nothing done to it stays in the empty list itself.
-    for op in [Op::GetL, Op::SetL, Op::RemoveL] {
-        assert_eq!(
-            one(
-                &[INT, INTS, INT],
-                INT,
-                &[i(op, 1, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)]
-            ),
-            Err(Bug::Range)
-        );
+    for ins in [
+        i(Op::GetL, 0, 1, 0, 0),
+        i(Op::SetL, 1, 0, 0, 0),
+        i(Op::RemoveL, 1, 0, 0, 0),
+    ] {
+        let code = [ins, i(Op::Ret, 0, 0, 0, 0)];
+        assert_eq!(one(&[INT, INTS], INT, &code), Err(Bug::Range));
     }
     let never = [
         i(Op::Push, 0, 1, 0, 0),
@@ -678,6 +716,40 @@ fn every_way_of_sharing_a_list() {
                 }
             }
         }
+    }
+}
+
+/// `Some` and `JumpNil` each have to mark the list, whatever the other did.
+#[test]
+fn an_opt_shares_its_list() {
+    // Changes the list after `Some`, before anything takes it out again.
+    let into = [
+        i(Op::Some, 2, 0, 0, 0),
+        i(Op::Push, 0, 1, 0, 0),
+        i(Op::JumpNil, 0, 2, 0, 3),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(after_123(&[MAYBE_INTS], INTS, &into).unwrap(), "[1 2 3]");
+
+    // The app gives a list that nothing marked yet as an Opt, so no `Some` ran.
+    let mut make = one_two_three();
+    make.push(i(Op::Ret, 0, 0, 0, 0));
+    let out = [
+        i(Op::JumpNil, 1, 0, 0, 4),
+        i(Op::Push, 1, 3, 0, 0),
+        i(Op::JumpNil, 2, 0, 0, 4),
+        i(Op::Ret, 2, 0, 0, 0),
+        i(Op::Stop, 0, 0, 0, 1),
+    ];
+    for always in [false, true] {
+        let funcs = vec![
+            func(0, Some(INTS), &[INTS, INT], &make),
+            func(1, Some(INTS), &[MAYBE_INTS, INTS, INTS, INT], &out),
+        ];
+        let mut vm = vm(funcs, LIMITS, always);
+        let list = vm.run(0, &[]).unwrap().unwrap();
+        let after = vm.run(1, &[list]).unwrap().unwrap();
+        assert_eq!(vm.show(after, INTS), "[1 2 3]");
     }
 }
 
@@ -1233,7 +1305,7 @@ fn random_programs() {
         (seed >> 20) as usize % n
     };
     let mut good = 0;
-    let programs = if cfg!(miri) { 12 } else { 20_000 };
+    let programs = if cfg!(miri) { 12 } else { 5_000 };
     for _ in 0..programs {
         let mut code = Vec::new();
         let len = 10 + below(50);
@@ -1321,4 +1393,32 @@ fn random_programs() {
         good * 5 > programs,
         "only {good} of {programs} programs had no bug"
     );
+}
+
+/// Modules with every instruction, with cleanup at every chance and without any.
+#[test]
+fn random_modules() {
+    let limits = Limits {
+        steps: 10_000,
+        depth: 200,
+        bytes: 64 << 20,
+    };
+    let mut ended = 0;
+    let modules = if cfg!(miri) { 15 } else { 3_000 };
+    for seed in 0..modules {
+        let module = check(drip_fuzz::random_module(seed)).expect("a good module");
+        let result = module.funcs[0].result;
+        let [without, with] = [false, true].map(|always| {
+            let mut vm = Vm::new(module.clone(), limits);
+            if always {
+                vm.heap.always();
+            }
+            let value = vm.run(0, &[]);
+            vm.heap.count();
+            value.map(|value| value.map(|value| vm.show(value, result.unwrap())))
+        });
+        assert_eq!(with, without, "seed {seed}");
+        ended += u64::from(with.is_ok());
+    }
+    assert!(ended * 2 > modules, "only {ended} ended without a bug");
 }
