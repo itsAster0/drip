@@ -512,7 +512,7 @@ impl<'a> Checker<'a> {
         let DeclKind::Effect { inputs, .. } = &self.decls[id].kind else {
             return;
         };
-        if inputs.is_empty() || self.decls[id].file == file || self.needed.contains(&(file, id)) {
+        if inputs.is_empty() || self.needed.contains(&(file, id)) {
             return;
         }
         let shown = self.path_of(id);

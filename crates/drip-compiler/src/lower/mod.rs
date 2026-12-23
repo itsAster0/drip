@@ -35,6 +35,19 @@ const MOST_PARTS: usize = 100;
 /// A function gives back more than this many slots in one record.
 pub(crate) const MOST_RESULTS: usize = 8;
 
+/// What a module has besides the functions that were asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tells {
+    Nothing,
+    /// Every `on change`.
+    Changes,
+    /// These, and a start for each function and test that tells what it gave.
+    All,
+}
+
+/// Whether the app build that the module is for has this part of an effect.
+pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
+
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
@@ -286,6 +299,7 @@ pub(crate) struct Lower<'t> {
     given: HashMap<Id, Rc<Given>>,
     /// Effects are answered by the test, and not asked.
     test: bool,
+    has: Has<'t>,
     /// How many small functions each declaration has so far.
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
@@ -295,13 +309,13 @@ pub(crate) struct Lower<'t> {
 
 /// Makes these declarations and all that they use. Each is a function, a test or an `on`. With a test among them, effects are
 /// answered by the tests and never asked.
-/// With `tells`, each function and test gets a start that tells what it gave.
 pub(crate) fn lower<'t>(
     app: &'t App,
     roots: &[Id],
-    tells: bool,
+    tells: Tells,
+    has: Has<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let mut lower = Lower::of(app);
+    let mut lower = Lower::of(app, has);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
@@ -310,13 +324,15 @@ pub(crate) fn lower<'t>(
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
     let mut others = vec![];
-    if tells {
+    if tells == Tells::All {
         for (at, &id) in roots.iter().enumerate() {
             if let Some((func, name)) = lower.run_start(id) {
                 others.push(func);
                 ids[at].1 = name;
             }
         }
+    }
+    if tells != Tells::Nothing {
         others.extend(lower.changes());
     }
     // Nobody in the app asked for these.
@@ -379,7 +395,7 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    fn of(app: &'t App) -> Self {
+    fn of(app: &'t App, has: Has<'t>) -> Self {
         let language = app.files.len() - 1;
         let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, decl) in app.decls.iter().enumerate() {
@@ -417,6 +433,7 @@ impl<'t> Lower<'t> {
             source_at: HashMap::new(),
             given: HashMap::new(),
             test: false,
+            has,
             smalls: HashMap::new(),
             answered: HashSet::new(),
             f: Frame::new(0, Place::default(), code),

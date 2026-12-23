@@ -109,11 +109,11 @@ fn f() -> int! {
   return page.status
 }
 --- module
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 effect wait 1 -> 0
 effect Clock.now 0 -> 1
 start main.f() = 0
-0: pauses | Ask http.Http.get JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
+0: pauses | Ask http.Http.get a.com JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
 === `else undo` in an event and what it calls
 use http
 needs Http("a.com")
@@ -124,9 +124,9 @@ fn f() {
 }
 --- module
 state main.n: int in the app = 1
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f() = 0
-0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get JumpNot Undo Quit Ret 0
+0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get a.com JumpNot Undo Quit Ret 0
 1: | Ret 1
 === `single fn`
 use http
@@ -145,11 +145,11 @@ fn f(a: A) -> int {
 --- module
 scope main.A in the app, key 1
 state main.x: int in main.A = 2
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f(main.A) = 0
 start main.load(int) = 1
 0: pauses sets | Single main.load(int) JumpNot Ret 1 Ret 1
-1: inside pauses sets | SetS main.x Ask http.Http.get JumpNot Undo Ret 5 GetF Ret 5
+1: inside pauses sets | SetS main.x Ask http.Http.get a.com JumpNot Undo Ret 5 GetF Ret 5
 2: inside | Ret 1
 === `together`
 use http
@@ -163,12 +163,12 @@ fn f(n: int) -> int {
   return a + b.status
 }
 --- module
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f(int) = 0
 group [1, 2]
 0: pauses | Together 0 JumpNot Jump JumpNot Ret 1 GetF AddI Ret 1
-1: pauses | Ask http.Http.get JumpNot Ret 5 GetF AddI Ret 5
-2: pauses | IntT Join Ask http.Http.get Ret 5
+1: pauses | Ask http.Http.get a.com JumpNot Ret 5 GetF AddI Ret 5
+2: pauses | IntT Join Ask http.Http.get a.com Ret 5
 === `together` where nothing can pause
 fn one(n: int) -> int! { if n > 3 { fail("no") } else { n } }
 fn f(n: int) -> int {
@@ -215,9 +215,9 @@ on change(a) { Http.post("/log") else { return } }
 --- module
 state main.a: int? in the app = 1
 state main.on 0 last: int? in the app = 2
-effect http.Http.post 2 -> 5
+effect http.Http.post a.com 2 -> 5
 after start main.on 0 change = 0
-0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post JumpNot Ret 0 Ret 0
+0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0
 1: | Ret 2
 2: | GetS main.a Ret 2
 === First values in order, also through functions

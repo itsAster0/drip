@@ -27,7 +27,11 @@ fn everything_passes() {
     let checked = check(&sources);
     let files = [("main", text)];
     let own = |it: &&drip_compiler::Error| it.file < files.len();
-    assert!(checked.errors.iter().all(|it| own(&it)), "{:?}", checked.errors);
+    assert!(
+        checked.errors.iter().all(|it| own(&it)),
+        "{:?}",
+        checked.errors
+    );
     let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
     let app = checked.app.unwrap_or_else(|| panic!("{shown}"));
     let tests: Vec<usize> = (0..app.decls.len())
@@ -46,7 +50,7 @@ fn everything_passes() {
         match live::run(built.module.clone(), &start, LIMITS, None, |_| true) {
             Outcome::Gave(results) => {
                 if let Some((place, why)) = built.failed(id, &results) {
-                    let line = text[..place.span.start as usize].lines().count();
+                    let line = text[..place.span.start].lines().count();
                     let why = match why {
                         Why::False => "false".into(),
                         Why::Error(error) => error,

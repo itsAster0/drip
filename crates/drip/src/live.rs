@@ -2,6 +2,7 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::needs::without_hosts;
 use drip_compiler::{GAVE, TIME};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_vm::{Failure, Limits, Vm};
@@ -85,7 +86,7 @@ pub fn run(
                     ("Clock.now", _) => {
                         answers.push((call, vec![Value::Int(self::clock())]));
                     }
-                    (name, _) => return Outcome::Needs(name.into()),
+                    (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
                 _ => {}
             }

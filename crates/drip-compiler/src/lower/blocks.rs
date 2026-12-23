@@ -210,6 +210,11 @@ impl<'t> Lower<'t> {
     pub(super) fn test_of(&mut self, value: &'t Expr, yes: BlockId, no: BlockId) {
         match &value.kind {
             ExprKind::Unary(Unary::Not, of) => self.test_of(of, no, yes),
+            // The other branch can't be reached, so nothing of it gets into the module.
+            ExprKind::Has(effect, part) => {
+                let there = self.has(*effect, *part);
+                self.jump(if there { yes } else { no });
+            }
             ExprKind::Binary(with @ (Binary::And | Binary::Or), left, right) => {
                 let more = self.block();
                 if *with == Binary::And {

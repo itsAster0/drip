@@ -6,7 +6,8 @@ use crate::{
 };
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 4;
+/// Of the instructions and their bytes.
+pub const VERSION: u32 = 4;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -807,7 +808,7 @@ mod tests {
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(48, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(52, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -815,7 +816,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(52, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(56, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {

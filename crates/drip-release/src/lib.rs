@@ -4,7 +4,9 @@
 //! [`plan`] decides, and its result shows itself as text. [`Plan::sign`] signs what goes over the air, and checks it again
 //! as a phone would.
 
+mod manifest;
 mod message;
+mod plugin;
 mod sign;
 #[cfg(test)]
 mod tests;
@@ -18,7 +20,9 @@ use drip_engine::release::{
     sha256,
 };
 
-pub use sign::Keys;
+pub use manifest::{Manifest, line_for};
+pub use plugin::{Permission, Plugin};
+pub use sign::{Keys, verify};
 
 /// What an app build brings from the store.
 #[derive(Clone, Debug)]
@@ -81,6 +85,8 @@ pub struct Store {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Plan {
     pub number: u64,
+    /// For people, such as `42.3`: the newest app build, and how many releases came after it.
+    pub version: String,
     pub groups: Vec<Group>,
     pub store: Option<Store>,
     /// Web addresses that some build may ask from now on, and couldn't before.
@@ -89,14 +95,14 @@ pub struct Plan {
 
 /// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, with the
 /// first key that counts now, `past` is every release ever sent, `made_at` is the time in seconds since 1970, and `make`
-/// compiles the scripts for a build that can do what is in the list. An error stops everything, and each line of it is
-/// one reason.
+/// compiles the scripts for a build that can do what is in the list, and gets the name of such builds for its messages. An
+/// error stops everything, and each line of it is one reason.
 pub fn plan(
     builds: &[Build],
     now: &App,
     past: &[List],
     made_at: u64,
-    mut make: impl FnMut(&List) -> Result<Made, String>,
+    mut make: impl FnMut(&List, &str) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
     let inside = builds.iter().map(|build| &build.app.list);
     let old: Vec<&List> = inside.chain(past).collect();
@@ -110,8 +116,8 @@ pub fn plan(
     let number = last
         .checked_add(1)
         .ok_or(vec!["there is no higher number left".to_string()])?;
-    let mut finish = |can: &List| {
-        let made = make(can).map_err(|why| vec![why])?;
+    let mut finish = |can: &List, who: &str| {
+        let made = make(can, who).map_err(|why| vec![why])?;
         let about = List {
             app: now.list.app.clone(),
             number,
@@ -139,6 +145,16 @@ pub fn plan(
             .collect::<Vec<_>>())
     };
 
+    // What a build runs now, if it's up to date.
+    let runs = |build| -> &List {
+        let build: &Build = build;
+        let inside = &build.app.list;
+        let short_name = inside.short_name();
+        let sent = past.iter().filter(|past| past.made_for == short_name);
+        let sent = sent.max_by_key(|list| list.number);
+        sent.filter(|sent| sent.number > inside.number)
+            .unwrap_or(inside)
+    };
     let mut by_list: BTreeMap<String, Vec<&Build>> = BTreeMap::new();
     for build in builds {
         by_list
@@ -150,15 +166,9 @@ pub fn plan(
     let mut new_hosts = BTreeSet::new();
     for (short_name, mut same) in by_list {
         same.sort_by_key(|build| build.number);
-        let release = finish(&same[0].app.list)?;
-        let sent = past.iter().filter(|past| past.made_for == short_name);
-        let sent = sent.max_by_key(|list| list.number);
-        // What each build runs now, if it's up to date.
-        let has = same.iter().map(|build| {
-            let sent = sent.filter(|sent| sent.number > build.app.list.number);
-            sent.unwrap_or(&build.app.list)
-        });
-        let has: Vec<&List> = has.collect();
+        let numbers = same.iter().map(|build| build.number);
+        let release = finish(&same[0].app.list, &message::builds(numbers))?;
+        let has: Vec<&List> = same.iter().map(|build| runs(build)).collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
             Way::Store(lacks.iter().map(ToString::to_string).collect())
@@ -185,7 +195,7 @@ pub fn plan(
     );
     let mut store = None;
     if !why.is_empty() {
-        let inside = finish(&now.list)?;
+        let inside = finish(&now.list, "the new build")?;
         let lacks = lacks(&now.list, &inside.list);
         if !lacks.is_empty() {
             return Err(lacks
@@ -193,7 +203,7 @@ pub fn plan(
                 .map(|lack| format!("in the new build {lack}"))
                 .collect());
         }
-        let before = newest.map(|build| &build.app.list.hosts);
+        let before = newest.map(|build| &runs(build).hosts);
         let fresh = inside.list.hosts.iter();
         new_hosts.extend(
             fresh
@@ -206,8 +216,17 @@ pub fn plan(
             inside,
         });
     }
+    let version = match (&store, newest) {
+        (Some(store), _) => format!("{}.0", store.build),
+        (None, Some(newest)) => {
+            let after = number - newest.app.list.number;
+            format!("{}.{after}", newest.number)
+        }
+        (None, None) => unreachable!("without a build, the store needs one"),
+    };
     Ok(Plan {
         number,
+        version,
         groups,
         store,
         new_hosts,

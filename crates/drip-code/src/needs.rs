@@ -1,0 +1,221 @@
+//! Which web addresses an effect may reach. `needs Http("example.com")` at the top of a file counts for the calls in that file.
+//!
+//! The addresses are part of the effect's name in the module: `http.Http.get a.com *.b.com`. So calls from files with other
+//! `needs` are different effects, and nothing else in a module or an interpreter has to know about it. An effect has them
+//! exactly when it's declared with `(host: text)`, and then its first input is the address that the script asks for.
+
+use crate::border::Value;
+
+/// The name of an effect as the module has it. `hosts` are in order, and none is there twice.
+pub fn with_hosts(effect: &str, hosts: &[&str]) -> String {
+    [&[effect], hosts].concat().join(" ")
+}
+
+/// The effect alone, and the hosts that it may reach. Nothing after it means that it has nothing to do with the web.
+pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
+    let mut parts = name.split(' ');
+    (parts.next().unwrap_or(""), parts.collect())
+}
+
+/// Has to come before a plugin hears of a call. Gives the name of the effect that the plugin knows, and makes the address in
+/// `inputs` a whole one. An error means that the script gets `.Denied`.
+pub fn allow<'a>(name: &'a str, inputs: &mut [Value]) -> Result<&'a str, &'static str> {
+    let (effect, hosts) = without_hosts(name);
+    if hosts.is_empty() {
+        return Ok(effect);
+    }
+    let Some(Value::Text(url)) = inputs.first_mut() else {
+        return Err("it has no address");
+    };
+    *url = whole(url, &hosts)?;
+    Ok(effect)
+}
+
+/// The whole address, when one of these hosts is in it. One that starts with `/` belongs to the only host.
+fn whole(url: &str, hosts: &[&str]) -> Result<String, &'static str> {
+    let (host, rest) = if url.starts_with('/') {
+        match hosts {
+            [host] if !host.starts_with('*') => (host.to_string(), url),
+            _ => return Err("it doesn't say which of the hosts it's for"),
+        }
+    } else {
+        let after = url.strip_prefix("https://");
+        let after = after.ok_or("it doesn't start with `https://` or `/`")?;
+        let end = after.find(['/', '?', '#']).unwrap_or(after.len());
+        let (host, rest) = after.split_at(end);
+        let host = host.to_ascii_lowercase();
+        let host = host.strip_suffix(":443").unwrap_or(&host).to_string();
+        // Also refuses `a.com@b.com` and `a.com\b.com`, which not every library reads in the same way.
+        if host.starts_with('*') || is_host(&host).is_err() {
+            return Err("its host can't be read");
+        }
+        (host, rest)
+    };
+    let fits = |allowed: &&str| match allowed.strip_prefix('*') {
+        Some(end) => host.ends_with(end),
+        None => host == *allowed,
+    };
+    if !hosts.iter().any(fits) {
+        return Err("the file doesn't say that it needs this host");
+    }
+    let mut out = format!("https://{host}");
+    // A space or a letter such as `ä` can't be in an address, and a line break in one could become a line of its own.
+    for byte in rest.bytes() {
+        if byte.is_ascii_graphic() && byte != b'\\' {
+            out.push(char::from(byte));
+        } else {
+            out += &format!("%{byte:02X}");
+        }
+    }
+    Ok(out)
+}
+
+/// Whether `needs` can say this: `a.com`, `*.a.com` for everything that ends with `.a.com`, or `a.com:8443`. The error says what
+/// is wrong with it.
+pub fn is_host(host: &str) -> Result<(), &'static str> {
+    if host.contains('/') {
+        return Err("it takes only the host, without `https://` and without what follows");
+    }
+    let (names, port) = host.split_once(':').unwrap_or((host, "1"));
+    let digits = port.bytes().all(|c| c.is_ascii_digit()) && !port.starts_with('0');
+    if !digits || port.parse::<u16>().is_err() {
+        return Err("the port isn't a number from 1 to 65535");
+    }
+    let names = names.strip_prefix("*.").unwrap_or(names);
+    if host.starts_with('*') && !names.contains('.') {
+        return Err("`*.` needs a name with a dot after it, such as `*.example.com`");
+    }
+    let good = |c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'-');
+    let name = |name: &str| !name.is_empty() && name.bytes().all(good);
+    if names.len() > 200 || !names.split('.').all(name) {
+        return Err("a host has only small letters without accents, digits, `-` and `.`");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_these_hosts_are_reached() {
+        let one = ["a.com"];
+        let all = ["*.b.com", "a.com", "c.com:8443"];
+        let good = [
+            (&one[..], "/", "https://a.com/"),
+            (&one, "/x?q=1#top", "https://a.com/x?q=1#top"),
+            // Still the same host, whatever a library makes of `//`.
+            (&one, "//evil.com/x", "https://a.com//evil.com/x"),
+            (
+                &one,
+                "/a b\u{e4}\r\n\\",
+                "https://a.com/a%20b%C3%A4%0D%0A%5C",
+            ),
+            (&all, "https://a.com", "https://a.com"),
+            (&all, "https://A.com:443/X", "https://a.com/X"),
+            (&all, "https://a.com?x=@", "https://a.com?x=@"),
+            (&all, "https://x.y.b.com/", "https://x.y.b.com/"),
+            (&all, "https://c.com:8443/", "https://c.com:8443/"),
+        ];
+        for (hosts, url, want) in good {
+            assert_eq!(whole(url, hosts).as_deref(), Ok(want), "{url}");
+        }
+        let bad = [
+            "/x",
+            "",
+            "a.com",
+            "http://a.com/",
+            "HTTPS://a.com/",
+            "https:/a.com",
+            "https://",
+            "https:///a.com",
+            "https://evil.com/",
+            "https://evil.com/a.com",
+            "https://a.com.evil.com/",
+            "https://evila.com/",
+            "https://a.com@evil.com/",
+            "https://a.com:x@evil.com/",
+            "https://evil.com\\a.com/",
+            "https://evil.com\\@a.com/",
+            "https://a.com./",
+            "https://a.com:80/",
+            "https://a.com:/",
+            "https://b.com/",
+            "https://evilb.com/",
+            "https://*.b.com/",
+            "https://c.com/",
+            "https://a.com\n.b.com/",
+            "https://\u{430}.b.com/",
+            " https://a.com/",
+        ];
+        for url in bad {
+            assert!(whole(url, &all).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn an_effect_brings_its_hosts_along() {
+        let name = with_hosts("http.Http.get", &["*.b.com", "a.com"]);
+        assert_eq!(name, "http.Http.get *.b.com a.com");
+        let ask = |name: &str, url: &str| {
+            let mut inputs = [Value::Text(url.into()), Value::Int(1)];
+            let effect = allow(name, &mut inputs).map(str::to_string);
+            (effect, inputs[0].clone())
+        };
+        let get = Ok("http.Http.get".to_string());
+        let whole = Value::Text("https://a.com/x".into());
+        assert_eq!(
+            ask("http.Http.get a.com", "/x"),
+            (get.clone(), whole.clone())
+        );
+        assert_eq!(ask(&name, "https://a.com/x"), (get, whole));
+        assert!(ask(&name, "https://c.com/x").0.is_err());
+        assert!(allow(&name, &mut []).is_err());
+        // What has nothing to do with the web stays as it is.
+        let plain = ask("clip.Clipboard.copy", "/x");
+        assert_eq!(plain.1, Value::Text("/x".into()));
+        assert_eq!(without_hosts("wait"), ("wait", vec![]));
+    }
+
+    #[test]
+    fn a_host_has_one_form() {
+        let good = [
+            "a.com",
+            "*.a.com",
+            "a-b.co.in",
+            "localhost",
+            "1.2.3.4",
+            "a.com:8443",
+        ];
+        for host in good {
+            assert_eq!(is_host(host), Ok(()), "{host}");
+        }
+        let bad = [
+            "",
+            "*",
+            "*.",
+            "*.com",
+            "a.*.com",
+            "*a.com",
+            "A.com",
+            "a..com",
+            ".a.com",
+            "a.com.",
+            "a b.com",
+            "a.com ",
+            "https://a.com",
+            "a.com/x",
+            "a.com:",
+            "a.com:0",
+            "a.com:080",
+            "a.com:65536",
+            "a.com:x",
+            "a.com:1:2",
+            "a@b.com",
+            "\u{430}.com",
+        ];
+        for host in bad {
+            assert!(is_host(host).is_err(), "{host:?}");
+        }
+    }
+}

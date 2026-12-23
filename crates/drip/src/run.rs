@@ -18,7 +18,7 @@ const LIMITS: Limits = Limits {
 };
 
 /// The app with its types, after its mistakes were shown when it has any.
-fn checked(app: &App) -> Option<typed::App> {
+pub fn checked(app: &App) -> Option<typed::App> {
     let checked = drip_compiler::check(&app.sources());
     let shown = app.shown();
     for error in checked.errors.iter().filter(|error| !error.warning) {
@@ -117,10 +117,16 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match live::run(built.module.clone(), &start, LIMITS, Some(live::clock()), |time| {
-        std::thread::sleep(time);
-        true
-    }) {
+    let results = match live::run(
+        built.module.clone(),
+        &start,
+        LIMITS,
+        Some(live::clock()),
+        |time| {
+            std::thread::sleep(time);
+            true
+        },
+    ) {
         Outcome::Gave(results) => results,
         Outcome::Bug(failure) => {
             show_bug(app, &built, &failure);
@@ -183,10 +189,16 @@ pub fn test(files: &[&String]) -> bool {
             }
             let mut pauses = 0;
             // Its time is made up, so nothing has to wait for it.
-            let outcome = live::run(built.module.clone(), &built.runs[at].start, LIMITS, None, |_| {
-                pauses += 1;
-                pauses < PAUSES
-            });
+            let outcome = live::run(
+                built.module.clone(),
+                &built.runs[at].start,
+                LIMITS,
+                None,
+                |_| {
+                    pauses += 1;
+                    pauses < PAUSES
+                },
+            );
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,
