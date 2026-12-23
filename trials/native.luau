@@ -23,7 +23,10 @@ local function sort(xs: { number }): number
 			end
 		end
 	end
-	return 0
+	-- Largest when they are in order, so it shows a wrong result.
+	local t = 0
+	for i = 1, 400 do t += (i - 1) * xs[i] end
+	return t
 end
 local function total(cards: { Card }): number
 	local t = 0
@@ -59,7 +62,7 @@ local function time(name: string, want: number?, f: () -> number)
 	end
 	assert(want == nil or got == want, name)
 	table.sort(ts)
-	print(string.format("  %-9s %9.2f us", name, ts[51] * 1e6))
+	print(string.format("  %-9s %9.2f us  %.17g", name, ts[51] * 1e6, got))
 end
 time("calls", 196418, function() return fib(27) end)
 time("loop", nil, function() return sum(1000000) end)

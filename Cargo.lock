@@ -7,5 +7,13 @@ name = "drip-code"
 version = "0.0.0"
 
 [[package]]
+name = "drip-trials"
+version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-vm",
+]
+
+[[package]]
 name = "drip-vm"
 version = "0.0.0"
