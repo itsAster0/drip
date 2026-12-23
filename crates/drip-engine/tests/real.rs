@@ -1,5 +1,5 @@
 //! The orders of docs/live.md on the real interpreter: 2,160 of a fetch and 2,880 of an event with two parts, with the same trace
-//! as the made-up steps. Not the ones of sources with inputs, because those aren't in a module yet.
+//! as the made-up steps. Sources with inputs have tests in `drip-compiler/tests/old.rs`.
 
 #![allow(dead_code, reason = "the example uses more of these")]
 

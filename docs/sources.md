@@ -3,7 +3,7 @@
 How a [`source`](spec.md#sources) becomes part of [the module](module.md), what the [engine](live.md) does with it, and what
 merging costs. **No new instruction:** a source is states, one function that fetches, and an entry that says which is which.
 
-**The script fetches and merges. The engine decides when, and knows the time.**
+**The script fetches and merges. The engine decides when.**
 
 ## New in a module
 
@@ -42,7 +42,7 @@ value of every type.
 | `on x.changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them |
 
 **Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
-anything else. It needs no instruction and no pause.
+anything else.
 
 ## What the engine does
 
@@ -99,22 +99,34 @@ The compiler looks at each `Course { .. }` that the fetch can reach. **A field w
 Merging doesn't touch it. When one gives it, all do: one that leaves it out means its default.
 
 - This costs nothing while it runs, needs no room in a record, and saved values stay as they are.
-- When a plugin makes the whole record, it gives every field.
-- The other way was a Bool for each such field that says whether it was given. It is exact also when only some answers have
-  the field, but a script couldn't see why, and each record would be larger.
+- A plugin that makes the record gives every field.
 
 ### What it costs
 
-Measured numbers follow with the code. The plan: one pass over the list for the same keys in the same order, about ten
-instructions for a record and four for each field. A map by key only for the rest.
+1,000 records with six fields, on a cloud machine (EPYC 9355P). The middle of 60 times, in three
+runs. No phone is measured yet.
+
+| The answer | Alone | With an `on x.changed` |
+|---|---|---|
+| Is the same | 0.25 to 0.35 ms | 0.36 to 0.40 ms |
+| Has another name in all | 0.21 to 0.30 ms | 0.34 to 0.52 ms |
+| Is in the opposite order | 0.36 to 0.51 ms | 0.59 to 0.65 ms |
+
+The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each, so it stays this simple.
+[merging.rs](../crates/drip-compiler/tests/merging.rs) measures it again. [old.rs](../crates/drip-compiler/tests/old.rs) tests
+[Getting old](spec.md#getting-old) with a clock that it moves.
 
 ## Left out for now
 
+- **A `saved source` isn't on the phone yet.** The compiler writes no shapes, as for [any `saved`](events.md#who-builds-what). The engine
+  keeps and removes it, tested with shapes made by hand.
+- **Removing answers when the phone needs the space**, those not used for longest first. Now an event that goes over the
+  [limit](saved.md#limits) is refused.
 - `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
 - A source inside of a view.
 - `on x.changed` in another scope than the source, and for one with inputs.
 - `answer(..)` for one with inputs, and a source as a value, such as `let s = seats(bus)`.
 - A first value that uses a source with inputs.
 - **After a bug in a fetch** `error` stays `nil`, because only the script can make an error. The engine tries again like after a failure.
-- Fetching what the user asked for first. Everything starts at once now, and the order belongs to what sends requests.
-- `keep for` in a scope that is closed: the value goes from the phone when that scope opens again.
+- Fetching what the user asked for first. Everything starts at once now.
+- `keep for` in a closed scope: the value goes when that scope opens again.
