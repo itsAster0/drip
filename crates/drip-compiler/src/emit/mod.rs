@@ -250,6 +250,7 @@ pub fn finish(
         };
         match low.op {
             Op::New => ins.b = row,
+            Op::CutT => ins.c = row,
             _ if low.a.is_none() => ins.a = row,
             _ => {}
         }

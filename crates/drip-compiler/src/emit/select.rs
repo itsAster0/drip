@@ -445,6 +445,12 @@ impl Select<'_> {
                     ..one(Op::Move, 0)
                 }
             }
+            // Its two places are in a row.
+            What::Do(Op::CutT) => Low {
+                b: Some(self.read(from[0], place)),
+                row: from[1..].iter().map(|&it| self.read(it, place)).collect(),
+                ..one(Op::CutT, 0)
+            },
             What::Do(op) => {
                 if let Some(low) = self.with_number(*op, from, out, place) {
                     low

@@ -74,6 +74,8 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 - A bug is a part of what a program does. Only steps that can't be one are left out when nobody reads them.
 - Every slot is set on each way to where it's read. The check refuses anything else.
 - The end of a loop over a list comes after its start, because `Each` only goes back. One that never gets there twice isn't a loop.
+- In `if n < 2 { return n }` the `return` goes behind what follows. Then the number is a part of the comparison, and the
+  interpreter does both in one step.
 - One `SumF` replaces a loop only when the sum starts at zero. Otherwise it could be too large at another item.
 - What can't run yet is an error with the code E100 at the place that needs it. It is only shown when something runs that uses it.
 

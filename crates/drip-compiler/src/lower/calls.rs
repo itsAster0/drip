@@ -101,7 +101,9 @@ impl<'t> Lower<'t> {
         let result = self.types.stored(&function.result.fill(id, &of));
         let mut types = self.input_types(id, &function.inputs, &of);
         // It says `T` there, but takes the key of a `T`.
-        let by_key = self.is_language(id, "find") && !matches!(types[1], Type::Fn(..));
+        let by_key = self.is_language(id, "find")
+            && matches!(types[0], Type::List(_))
+            && !matches!(types[1], Type::Fn(..));
         if by_key && let Some(Some(key)) = call.inputs.get(1) {
             types[1] = self.key_type(&types[1]).unwrap_or_else(|| self.ty(&key.ty));
         }
@@ -249,6 +251,8 @@ impl<'t> Lower<'t> {
                 let text = self.raw(Raw::Text);
                 vec![self.act(Op::SplitT, Raw::List(text), &slots)]
             }
+            ("place_in", _) => vec![self.act(Op::FindT, Raw::Int, &slots)],
+            ("slice", _) => vec![self.act(Op::CutT, Raw::Text, &slots)],
             ("join", _) => vec![self.act(Op::JoinL, Raw::Text, &slots)],
             ("plus" | "minus", Some(ty)) => {
                 let with = if name == "plus" {

@@ -124,7 +124,7 @@ what to write.
 
 - [x] [The IR](ir.md), and instructions from it
 - [x] The built-in functions for numbers, text, lists and maps
-- [ ] Those that need new instructions: `split`, sorting text, and a `num` or `duration` in a text
+- [x] Those that need new instructions: `split`, sorting text, and a `num` or `duration` in a text
 - [x] Modules that use each other
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
@@ -278,8 +278,8 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 - [x] Calls whose frames lie on each other, several results, lending and taking lists, and where a bug was
 - [x] Lists: one field of an item, a loop in one step, sums, inserting and joining. A limit on copying
 - [x] Text and numbers: a `num` as text, comparing, splitting and cutting
-- [ ] The compiler uses `FindT` and `CutT`, and jumps straight to a `Ret`, which makes `if n < 2 { return n }` faster
-- [ ] Random programs from source with the new functions for text
+- [x] The compiler uses `FindT` and `CutT`, and jumps straight to a `Ret`, which makes `if n < 2 { return n }` faster
+- [x] Random programs from source with the new functions for text
 
 What waits:
 - **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
