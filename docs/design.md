@@ -247,9 +247,43 @@ Android has merged all the libraries into it.
 | The app supports older Android versions than the plugin | The build fails, unless the code checks `has` first |
 
 - A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
-- **Being in the manifest isn't enough for the camera and the like.** The engine asks the user at the first use. A no is the
-  error `.Denied`, so the code already has to handle it.
-- The same will hold for `Info.plist` and its reasons on iPhone.
+- The same will hold for `Info.plist` on iPhone.
+
+### Asking the user
+
+Being in the manifest isn't enough for the camera and the like: the user has to allow it. The engine asks at the first use, so
+`Camera.scan()` just works. A no is the error `.Denied`, which the code already has to handle.
+
+An app can show a screen of its own around Android's question. It's a normal screen that answers yes or no, from the app or
+from a plugin:
+
+```
+// app.drip
+permissions: WhyWeAsk
+reasons { Camera.scan: "To read the QR code on your ID card" }
+
+// Any file
+pub screen WhyWeAsk(want: Permission) -> bool {
+  text(want.reason, .title)
+  if want.blocked {
+    button("Open settings") { Permission.open_settings() }
+  } else {
+    button("Continue", .main) { back(true) }
+  }
+  button("Not now") { back(false) }
+}
+```
+
+1. The script calls `Camera.scan()`. If it's allowed already, it runs at once.
+2. Otherwise `WhyWeAsk` opens. "Not now" gives `.Denied`, and Android's own question isn't used up.
+3. "Continue" shows Android's question. **Nobody can restyle or skip that one.**
+4. Once Android no longer asks, because the user said no before, `want.blocked` is true and only the settings help.
+
+- Without `permissions`, only Android's question is shown.
+- `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
+  such as on a welcome screen.
+- Tests answer it: `answer(Permission.ask, false)`.
+- If new web addresses ever need a yes from the user, they can use the same screen.
 
 ## Updates
 
