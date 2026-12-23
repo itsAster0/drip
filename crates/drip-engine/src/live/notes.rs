@@ -3,7 +3,7 @@
 //! A note is in two lists: those of its cell, and those of its task. So a task that ends touches only its own notes and
 //! older ones for the same cells, however many others there are.
 
-use super::Cell;
+use drip_code::border::Cell;
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
@@ -31,13 +31,17 @@ pub struct Last(u32);
 
 impl Last {
     pub const NONE: Last = Last(NONE);
+
+    pub fn is_none(self) -> bool {
+        self.0 == NONE
+    }
 }
 
 pub struct Notes {
     all: Vec<Note>,
     /// The first free place in `all`. Each one names the next in `before`.
     free: u32,
-    newest: HashMap<Cell, u32, BuildHasherDefault<Quick>>,
+    newest: HashMap<Key, u32, BuildHasherDefault<Quick>>,
 }
 
 impl Notes {
@@ -56,7 +60,7 @@ impl Notes {
         } else {
             self.free
         };
-        let older = match self.newest.entry(cell) {
+        let older = match self.newest.entry(Key(cell)) {
             Entry::Occupied(mut newest) => {
                 let note = &self.all[*newest.get() as usize];
                 if note.task == task && note.part == part {
@@ -91,8 +95,19 @@ impl Notes {
         last.0 = at;
     }
 
-    /// Takes back what the task changed from this part on.
-    pub fn back(&mut self, last: &mut Last, part: u32, mut set: impl FnMut(Cell, u64)) {
+    /// Whether the task changed something in this part, which is its newest.
+    pub fn has(&self, last: Last, part: u32) -> bool {
+        !last.is_none() && self.all[last.0 as usize].part == part
+    }
+
+    /// Takes back what the task changed from this part on. `took` hears the part of each note, and `set` puts a value back.
+    pub fn back(
+        &mut self,
+        last: &mut Last,
+        part: u32,
+        mut took: impl FnMut(u32),
+        mut set: impl FnMut(Cell, u64),
+    ) {
         while last.0 != NONE {
             let at = last.0;
             let note = self.all[at as usize];
@@ -100,6 +115,7 @@ impl Notes {
                 break;
             }
             if !note.gone {
+                took(note.part);
                 if note.newer == NONE {
                     set(note.cell, note.old);
                 } else {
@@ -144,22 +160,15 @@ impl Notes {
 
     /// Nothing goes back to what this cell held up to now.
     pub fn forget(&mut self, cell: Cell) {
-        if let Some(newest) = self.newest.remove(&cell) {
+        if let Some(newest) = self.newest.remove(&Key(cell)) {
             self.drop_from(newest);
         }
     }
 
-    /// Cells and old values, for cleanup. It may change the rows in them.
-    pub fn each(&mut self, mut each: impl FnMut(&mut Cell, &mut u64)) {
-        if self.newest.is_empty() {
-            return;
-        }
-        self.newest.clear();
-        for (at, note) in self.all.iter_mut().enumerate().filter(|(_, n)| !n.gone) {
-            each(&mut note.cell, &mut note.old);
-            if note.newer == NONE {
-                self.newest.insert(note.cell, at as u32);
-            }
+    /// Each note that something can still go back to.
+    pub fn each(&self, each: &mut dyn FnMut(Cell, u64)) {
+        for note in self.all.iter().filter(|n| !n.gone) {
+            each(note.cell, note.old);
         }
     }
 
@@ -181,9 +190,9 @@ impl Notes {
         if note.newer != NONE {
             self.all[note.newer as usize].older = note.older;
         } else if note.older != NONE {
-            self.newest.insert(note.cell, note.older);
+            self.newest.insert(Key(note.cell), note.older);
         } else {
-            self.newest.remove(&note.cell);
+            self.newest.remove(&Key(note.cell));
         }
     }
 
@@ -195,10 +204,13 @@ impl Notes {
     }
 }
 
-impl Hash for Cell {
+#[derive(PartialEq, Eq)]
+struct Key(Cell);
+
+impl Hash for Key {
     fn hash<H: Hasher>(&self, to: &mut H) {
-        match *self {
-            Cell::State { scope, name } => to.write_u64(!(scope ^ u64::from(name) << 32)),
+        match self.0 {
+            Cell::State { scope, value } => to.write_u64(!(scope ^ u64::from(value) << 32)),
             Cell::Field { column, row } => {
                 to.write_u64(u64::from(column) << 32 | u64::from(row));
             }

@@ -34,6 +34,7 @@ dependencies = [
 name = "drip-engine"
 version = "0.0.0"
 dependencies = [
+ "drip-code",
  "drip-fuzz",
 ]
 

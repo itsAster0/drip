@@ -8,5 +8,8 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[dependencies]
+drip-code = { path = "../drip-code" }
+
 [dev-dependencies]
 drip-fuzz = { path = "../drip-fuzz" }

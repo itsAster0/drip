@@ -5,7 +5,7 @@
 mod toy;
 
 use drip_engine::live::APP;
-use toy::{App, Ins, Ins::*, Module, said_text};
+use toy::{App, Ins, Ins::*, Module};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
 const ACCOUNT: u32 = 1;
@@ -23,13 +23,15 @@ fn module(states: &[(u32, u32, u64)], funcs: &[(u32, &[Ins])]) -> Module {
         states: states.to_vec(),
         funcs: funcs.iter().map(|(n, code)| (*n, code.to_vec())).collect(),
         input: INT,
+        ..Module::default()
     }
 }
 
 impl App {
     #[track_caller]
     fn heard(&mut self, wanted: &str) {
-        assert_eq!(said_text(&self.said()), wanted);
+        let said = self.said();
+        assert_eq!(self.said_text(&said), wanted);
     }
 
     #[track_caller]
@@ -204,7 +206,7 @@ fn single_joins() {
     app.heard("ended 3 done 7, ended 2 done 7, ended 5 done 7, began 7 0, start 8 1 5");
 }
 
-/// A record that only a note still knows survives cleanup, and moves with it.
+/// A record that only a note still knows survives cleanup.
 #[test]
 fn notes_are_roots() {
     let keep = [
@@ -630,7 +632,7 @@ fn undo_after_the_scope_closed() {
     app.answer(5, None);
     app.heard("ended 4 undone");
     app.holds(APP, 5, 0);
-    assert!(app.phone.state.keys().all(|(scope, _)| *scope == APP));
+    assert!(app.has_state(APP) && !app.has_state(3));
 }
 
 /// A tap waits while its view goes. It goes on and still sees the state, which goes with it. An `on` is stopped.
@@ -643,7 +645,7 @@ fn view_is_gone() {
     let mut app = App::new(module(&states, &[(1, &tap), (2, &on)]));
     let view = app.live.show(&mut app.phone, APP, VIEW).unwrap();
     let other = app.live.show(&mut app.phone, APP, VIEW).unwrap();
-    app.live.on(&mut app.phone, view, 2, 0);
+    app.on(view, 2, 0);
     app.event(view, 1, 0);
     app.said();
     app.live.hide(&mut app.phone, view);
@@ -690,9 +692,9 @@ fn waits_for_on() {
         new
     };
     let mut app = App::new(version(INT));
-    app.live.on(&mut app.phone, APP, 1, 0);
-    app.live.on(&mut app.phone, APP, 1, 0);
-    app.live.on(&mut app.phone, APP, 1, 0);
+    app.on(APP, 1, 0);
+    app.on(APP, 1, 0);
+    app.on(APP, 1, 0);
     app.heard("began 2 0, start 3 1 0");
     app.load(version(INT), RELEASED);
     app.answer(3, Some(0));
