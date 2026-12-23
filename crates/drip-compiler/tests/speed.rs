@@ -1,6 +1,7 @@
-//! How long 1,000 lines take. `cargo test --release --test speed -- --nocapture` shows the times.
+//! How long 1,000 lines take, from the source to a module that was accepted. `cargo test --release --test speed -- --nocapture` shows the times.
 
-use drip_compiler::{Source, check};
+use drip_compiler::typed::DeclKind;
+use drip_compiler::{Source, build, check};
 use std::time::Instant;
 
 const EXAMPLE: &str = include_str!("../../../docs/examples/attendance.drip");
@@ -41,18 +42,34 @@ fn copy(number: usize) -> String {
 
 fn time(what: &str, sources: &[Source], lines: usize) {
     let mut times = vec![];
+    let mut code = 0;
     for _ in 0..15 {
         let start = Instant::now();
         let checked = check(sources);
-        times.push(start.elapsed());
+        let middle = start.elapsed();
+        if let Some(app) = &checked.app {
+            // All that can run, and not only what the tests use.
+            let wanted: Vec<usize> = (0..app.decls.len())
+                .filter(|&id| match &app.decls[id].kind {
+                    DeclKind::Fn(function) => {
+                        app.decls[id].file < sources.len() && function.generics.is_empty()
+                    }
+                    DeclKind::Test(_) => true,
+                    _ => false,
+                })
+                .collect();
+            let built = build(app, &wanted).unwrap_or_else(|_| panic!("there is no module"));
+            code = built.module.funcs.iter().map(|func| func.code.len()).sum();
+        }
+        times.push((start.elapsed(), middle));
         let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
         let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
         assert_eq!(shown, "");
     }
     times.sort();
     println!(
-        "{what}, {lines} lines: {:?}, the slowest {:?}",
-        times[7], times[14]
+        "{what}, {lines} lines: {:?}, of which {:?} for the check, the slowest {:?}. {code} instructions",
+        times[7].0, times[7].1, times[14].0
     );
 }
 

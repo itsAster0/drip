@@ -24,7 +24,8 @@ pub struct Run {
     pub func: Result<usize, Vec<Error>>,
 }
 
-/// Makes a module from these tests and functions without inputs, and from all that they use. One that can't run yet is left out of it.
+/// Makes a module from these tests and functions, and from all that they use. One that can't run yet is left out of it. A function
+/// for any type can't be asked for, because nothing says which type.
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {

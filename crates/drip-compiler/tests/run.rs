@@ -68,3 +68,75 @@ fn programs() {
     }
     assert!(wrong.is_empty(), "{wrong}");
 }
+
+/// What isn't built yet is refused with the reason, and never does something wrong.
+#[test]
+fn what_can_not_run_yet_says_so() {
+    let programs = [
+        ("state n = 1\nfn main() -> int { n }", "State can't run yet"),
+        ("state n = 1\nfn main() { n += 1 }", "State can't run yet"),
+        ("fn main() { wait(1s) }", "`wait` can't run yet"),
+        (
+            "fn main() -> time { Clock.now() }",
+            "Effects such as `Clock.now` can't run yet",
+        ),
+        (
+            "fn main() -> int { one() }\nsingle fn one() -> int { 1 }",
+            "A `single fn` can't run yet",
+        ),
+        (
+            "screen Home() { text(\"a\") }\nfn main() { go(Home()) }",
+            "`go` can't run yet",
+        ),
+        (
+            "fn main() -> bool { \"a\" < \"b\" }",
+            "Which of two texts comes first",
+        ),
+        (
+            "fn main() -> [text] { [\"b\", \"a\"].sort() }",
+            "Which of two texts comes first",
+        ),
+        (
+            "fn main() -> text { \"{1.5}\" }",
+            "A `num` in a text can't run yet",
+        ),
+        (
+            "fn main() -> [text] { \"a b\".split(\" \") }",
+            "`split` can't run yet",
+        ),
+        (
+            "type A { n: int }\nlet a = A { n: 1 }\nfn main() -> int { a.n }",
+            "`a` holds a record",
+        ),
+        (
+            "fn all(n: int) -> int { if n == 0 { 0 } else { more([n], n) } }\nfn more<T>(x: T, n: int) -> int { if n == 0 { 0 } else { more([x], n - 1) } }\nfn main() -> int { all(3) }",
+            "E101",
+        ),
+    ];
+    for (program, want) in programs {
+        let got = run(program);
+        assert!(got.contains(want), "{program}\ngave {got}\nnot  {want}");
+        assert!(got.starts_with("main:"), "{program}\ngave {got}");
+    }
+}
+
+#[test]
+fn only_what_is_used_goes_into_the_module() {
+    let sources = [
+        ("main", "use other\nfn main() -> int { other.used([1]) }\nfn unused() -> text { \"no\" }"),
+        ("other", "pub fn used(all: [int]) -> int { inside(all.len) }\nfn inside(n: int) -> int { n + 1000000000000 }\npub fn not(x: num) -> num { x * 1.5 }"),
+    ]
+    .map(|(name, text)| Source {
+        name,
+        text,
+        plugin: false,
+    });
+    let app = check(&sources).app.expect("it has no mistakes");
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
+    let module = &built.module;
+    assert_eq!(module.funcs.len(), 3);
+    assert_eq!(module.ints, [1_000_000_000_000]);
+    assert!(module.nums.is_empty() && module.texts.is_empty() && module.records.is_empty());
+    assert_eq!(module.types.len(), 2);
+}

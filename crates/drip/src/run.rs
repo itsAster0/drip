@@ -102,7 +102,10 @@ pub fn run(file: &String) -> bool {
     };
     match call(&built, func).map(|text| built.show(main, &text)) {
         Ok(Ok(value)) => {
-            println!("{value}");
+            // What gives nothing has nothing to print.
+            if built.module.funcs[func].result.is_some() {
+                println!("{value}");
+            }
             true
         }
         Ok(Err(message)) => {

@@ -148,7 +148,7 @@ pub(crate) struct Lower<'t> {
     f: Frame<'t>,
 }
 
-/// Makes these declarations and all that they use. Each is a function without inputs or a test.
+/// Makes these declarations and all that they use. Each is a function or a test.
 pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
     let mut lower = Lower::of(app);
     let ids = roots
