@@ -273,7 +273,7 @@ fn a_new_permission_never_goes_over_the_air() {
     let plan = plan(&builds, &now, &[], make).unwrap();
     assert_eq!(
         plan.to_string(),
-        "Release 3\n\
+        "Release 3, version 42.0\n\
          Only with an app from the store for build 41:\n  \
            the permission CONTACTS is missing\n\
          The store needs build 42:\n  \

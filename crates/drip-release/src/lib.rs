@@ -145,6 +145,16 @@ pub fn plan(
             .collect::<Vec<_>>())
     };
 
+    // What a build runs now, if it's up to date.
+    let runs = |build| -> &List {
+        let build: &Build = build;
+        let inside = &build.app.list;
+        let short_name = inside.short_name();
+        let sent = past.iter().filter(|past| past.made_for == short_name);
+        let sent = sent.max_by_key(|list| list.number);
+        sent.filter(|sent| sent.number > inside.number)
+            .unwrap_or(inside)
+    };
     let mut by_list: BTreeMap<String, Vec<&Build>> = BTreeMap::new();
     for build in builds {
         by_list
@@ -158,14 +168,7 @@ pub fn plan(
         same.sort_by_key(|build| build.number);
         let numbers = same.iter().map(|build| build.number);
         let release = finish(&same[0].app.list, &message::builds(numbers))?;
-        let sent = past.iter().filter(|past| past.made_for == short_name);
-        let sent = sent.max_by_key(|list| list.number);
-        // What each build runs now, if it's up to date.
-        let has = same.iter().map(|build| {
-            let sent = sent.filter(|sent| sent.number > build.app.list.number);
-            sent.unwrap_or(&build.app.list)
-        });
-        let has: Vec<&List> = has.collect();
+        let has: Vec<&List> = same.iter().map(|build| runs(build)).collect();
         let lacks = lacks(&same[0].app.list, &release.list);
         let way = if !lacks.is_empty() {
             Way::Store(lacks.iter().map(ToString::to_string).collect())
@@ -200,7 +203,7 @@ pub fn plan(
                 .map(|lack| format!("in the new build {lack}"))
                 .collect());
         }
-        let before = newest.map(|build| &build.app.list.hosts);
+        let before = newest.map(|build| &runs(build).hosts);
         let fresh = inside.list.hosts.iter();
         new_hosts.extend(
             fresh
