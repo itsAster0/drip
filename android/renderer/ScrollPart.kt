@@ -1,0 +1,409 @@
+package drip.renderer
+
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
+import android.widget.EdgeEffect
+import android.widget.OverScroller
+import kotlin.math.abs
+import kotlin.math.max
+
+/**
+ * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
+ * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use.
+ */
+internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle) {
+    override val access = Access(this, screen)
+
+    private var across = false
+    private var insideWidth = 0
+    private var insideHeight = 0
+
+    /** Whether the engine hears of it. */
+    var heard = false
+
+    /** The place that was sent last, so that a frame without a change sends nothing. */
+    private var told = 0L
+
+    private val scroller = OverScroller(context)
+    private var before = EdgeEffect(context)
+    private var after = EdgeEffect(context)
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private val slowest = ViewConfiguration.get(context).scaledMinimumFlingVelocity
+
+    private var dragging = false
+    private var finger = 0
+    private var last = 0f
+    private var startX = 0f
+    private var startY = 0f
+    private var speed: VelocityTracker? = null
+
+    private val offset get() = if (across) scrollX else scrollY
+    private val length get() = if (across) width else height
+    private val range get() = max(0, if (across) insideWidth - width else insideHeight - height)
+    private val axis get() = if (across) SCROLL_AXIS_HORIZONTAL else SCROLL_AXIS_VERTICAL
+
+    init {
+        setWillNotDraw(false)
+        isFocusable = false
+        overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
+    }
+
+    fun show(across: Boolean, width: Int, height: Int) {
+        this.across = across
+        insideWidth = width
+        insideHeight = height
+        isVerticalScrollBarEnabled = !across
+        isHorizontalScrollBarEnabled = false
+    }
+
+    /** After a block: the size of this box or of what's inside may have changed. */
+    fun settle() {
+        if (flung && !scroller.isFinished && range > flungTo && (if (across) scroller.finalX else scroller.finalY) == flungTo) {
+            // It became longer, so a fling that would have ended at the old end goes on.
+            fling(scroller.currVelocity.toInt())
+        }
+        wish?.let { scroll(if (across) it.x else it.y, it.smooth) }
+        wish = null
+        if (offset > range) move(range)
+        // The keyboard takes space from the field that opened it.
+        if (length < settled) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
+        settled = length
+    }
+
+    private var settled = 0
+    private var flung = false
+    private var flungTo = 0
+
+    private fun move(to: Int) {
+        val place = to.coerceIn(0, range)
+        if (across) scrollTo(place, 0) else scrollTo(0, place)
+    }
+
+    /** The engine's wish. It waits for the end of the block, because the sizes that limit it may come later. */
+    fun goTo(x: Int, y: Int, smooth: Boolean) {
+        wish = Wish(x, y, smooth)
+    }
+
+    private class Wish(val x: Int, val y: Int, val smooth: Boolean)
+
+    private var wish: Wish? = null
+
+    private fun scroll(place: Int, smooth: Boolean) {
+        scroller.abortAnimation()
+        val to = place.coerceIn(0, range)
+        if (!smooth || !ValueAnimator.areAnimatorsEnabled()) return move(to)
+        flung = false
+        val way = to - offset
+        if (across) scroller.startScroll(offset, 0, way, 0) else scroller.startScroll(0, offset, 0, way)
+        postInvalidateOnAnimation()
+    }
+
+    override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
+        super.onScrollChanged(x, y, oldX, oldY)
+        if (heard && this !in screen.scrolled) screen.scrolled += this
+    }
+
+    /** Called before a frame is drawn, so at most once for each. */
+    fun tell() {
+        val place = scrollX.toLong() shl 32 or scrollY.toLong()
+        if (place == told) return
+        told = place
+        node?.let { screen.events.scrolled(it, scrollX, scrollY) }
+    }
+
+    private fun fling(velocity: Int) {
+        flung = true
+        flungTo = range
+        // Android lets it go too far by half a screen, which gives the speed for the effect at the edge.
+        if (across) scroller.fling(offset, 0, velocity, 0, 0, range, 0, 0, width / 2, 0)
+        else scroller.fling(0, offset, 0, velocity, 0, 0, 0, range, 0, height / 2)
+        postInvalidateOnAnimation()
+    }
+
+    override fun computeScroll() {
+        if (!scroller.computeScrollOffset()) return
+        val to = if (across) scroller.currX else scroller.currY
+        move(to)
+        if (to < 0 || to > range) {
+            if (range > 0) (if (to < 0) before else after).onAbsorb(scroller.currVelocity.toInt())
+            scroller.abortAnimation()
+        }
+        postInvalidateOnAnimation()
+    }
+
+    // Fingers
+
+    override fun shouldDelayChildPressedState() = range > 0
+
+    private fun position(event: MotionEvent) = if (across) event.screenX(finger) else event.screenY(finger)
+
+    private fun down(event: MotionEvent) {
+        finger = event.getPointerId(0)
+        last = position(event)
+        startX = event.screenX(finger)
+        startY = event.screenY(finger)
+        speed?.recycle()
+        speed = VelocityTracker.obtain()
+        speed?.addOnScreen(event)
+        // A finger on something that moves stops it, and isn't a tap on what is under it.
+        dragging = scroller.computeScrollOffset() && !scroller.isFinished || held(before) || held(after)
+        if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
+        scroller.abortAnimation()
+        startNestedScroll(axis)
+    }
+
+    private fun held(edge: EdgeEffect) = Build.VERSION.SDK_INT >= 31 && edge.distance > 0
+
+    /** The finger has moved far enough, and more this way than the other. */
+    private fun passed(event: MotionEvent): Boolean {
+        val x = abs(event.screenX(finger) - startX)
+        val y = abs(event.screenY(finger) - startY)
+        return if (across) x > slop && x >= y else y > slop && y >= x
+    }
+
+    private fun begin(event: MotionEvent) {
+        dragging = true
+        // Starts at the edge of the slop, so that nothing jumps.
+        val way = position(event) - last
+        last += if (way > 0) slop else -slop
+        parent?.requestDisallowInterceptTouchEvent(true)
+    }
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> down(event)
+            MotionEvent.ACTION_MOVE -> {
+                speed?.addOnScreen(event)
+                // Something inside that wants the same direction has said so.
+                if (!dragging && nestedScrollAxes and axis == 0 && passed(event)) begin(event)
+            }
+            MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end()
+        }
+        return dragging
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> if (!dragging) down(event)
+            MotionEvent.ACTION_MOVE -> {
+                speed?.addOnScreen(event)
+                if (!dragging && passed(event)) begin(event)
+                if (dragging) {
+                    val now = position(event)
+                    drag(Math.round(last - now), event)
+                    last -= Math.round(last - now)
+                }
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                finger = event.getPointerId(event.actionIndex)
+                last = position(event)
+            }
+            MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
+            MotionEvent.ACTION_UP -> {
+                if (dragging) {
+                    speed?.addOnScreen(event)
+                    speed?.computeCurrentVelocity(1000, screen.fastest)
+                    val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f).toInt()
+                    if (abs(velocity) > slowest) release(velocity)
+                }
+                end()
+            }
+            MotionEvent.ACTION_CANCEL -> end()
+        }
+        return true
+    }
+
+    private fun otherFinger(event: MotionEvent) {
+        if (event.getPointerId(event.actionIndex) != finger) return
+        finger = event.getPointerId(if (event.actionIndex == 0) 1 else 0)
+        last = position(event)
+        startX = event.screenX(finger)
+        startY = event.screenY(finger)
+        speed?.clear()
+    }
+
+    private fun end() {
+        dragging = false
+        speed?.recycle()
+        speed = null
+        before.onRelease()
+        after.onRelease()
+        stopNestedScroll()
+        postInvalidateOnAnimation()
+    }
+
+    /** Moves by a finger. First an edge that is pulled goes back, then this box moves, and the rest is for the one around it. */
+    private fun drag(way: Int, event: MotionEvent) {
+        val side = if (across) event.y / max(1, height) else event.x / max(1, width)
+        val left = way - giveBack(way, side)
+        val was = offset
+        move(was + left)
+        val used = offset - was
+        val rest = left - used
+        val taken = if (across) dispatchNestedScroll(used, 0, rest, 0, null) else dispatchNestedScroll(0, used, 0, rest, null)
+        if (rest == 0 || range == 0 || taken) return
+        val part = abs(rest).toFloat() / max(1, length)
+        if (rest < 0) pull(before, part, if (across) 1 - side else side) else pull(after, part, if (across) side else 1 - side)
+        postInvalidateOnAnimation()
+    }
+
+    private fun pull(edge: EdgeEffect, part: Float, side: Float) {
+        if (Build.VERSION.SDK_INT >= 31) edge.onPullDistance(part, side) else edge.onPull(part, side)
+    }
+
+    private fun giveBack(way: Int, side: Float): Int {
+        if (Build.VERSION.SDK_INT < 31 || way == 0) return 0
+        val edge = if (way > 0) before else after
+        if (edge.distance == 0f) return 0
+        val used = edge.onPullDistance(-abs(way).toFloat() / max(1, length), if (way > 0) side else 1 - side)
+        postInvalidateOnAnimation()
+        return Math.round(-used * length) * if (way > 0) 1 else -1
+    }
+
+    private fun release(velocity: Int) {
+        val x = if (across) velocity.toFloat() else 0f
+        val y = if (across) 0f else velocity.toFloat()
+        if (dispatchNestedPreFling(x, y)) return
+        val can = if (velocity > 0) offset < range else offset > 0
+        dispatchNestedFling(x, y, can)
+        if (can) fling(velocity)
+    }
+
+    // What a scroll box inside this one passes on
+
+    override fun onStartNestedScroll(child: View, target: View, axes: Int) = axes and axis != 0 && range > 0
+
+    override fun onNestedScrollAccepted(child: View, target: View, axes: Int) {
+        super.onNestedScrollAccepted(child, target, axes)
+        startNestedScroll(axis)
+    }
+
+    override fun onStopNestedScroll(target: View) {
+        super.onStopNestedScroll(target)
+        stopNestedScroll()
+    }
+
+    override fun onNestedScroll(target: View, usedX: Int, usedY: Int, restX: Int, restY: Int) {
+        val rest = if (across) restX else restY
+        val was = offset
+        move(was + rest)
+        val used = offset - was
+        if (across) dispatchNestedScroll(used, 0, rest - used, 0, null) else dispatchNestedScroll(0, used, 0, rest - used, null)
+    }
+
+    override fun onNestedFling(target: View, x: Float, y: Float, consumed: Boolean): Boolean {
+        if (consumed) return false
+        release((if (across) x else y).toInt())
+        return true
+    }
+
+    // Drawing
+
+    override fun recolour() = Unit
+
+    override fun dispatchDraw(canvas: Canvas) {
+        val saved = canvas.save()
+        canvas.clipRect(scrollX, scrollY, scrollX + width, scrollY + height)
+        super.dispatchDraw(canvas)
+        canvas.restoreToCount(saved)
+    }
+
+    override fun draw(canvas: Canvas) {
+        super.draw(canvas)
+        if (!before.isFinished) edge(canvas, before, if (across) 270f else 0f)
+        if (!after.isFinished) edge(canvas, after, if (across) 90f else 180f)
+    }
+
+    /** An edge draws itself at the top of a view, so the canvas is turned to where it belongs. */
+    private fun edge(canvas: Canvas, edge: EdgeEffect, turn: Float) {
+        val saved = canvas.save()
+        canvas.translate(scrollX.toFloat(), scrollY.toFloat())
+        when (turn) {
+            90f -> canvas.translate(width.toFloat(), 0f)
+            180f -> canvas.translate(width.toFloat(), height.toFloat())
+            270f -> canvas.translate(0f, height.toFloat())
+        }
+        canvas.rotate(turn)
+        if (across) edge.setSize(height, width) else edge.setSize(width, height)
+        if (edge.draw(canvas)) postInvalidateOnAnimation()
+        canvas.restoreToCount(saved)
+    }
+
+    override fun computeVerticalScrollRange() = insideHeight
+    override fun computeHorizontalScrollRange() = insideWidth
+
+    // Focus and screen readers
+
+    override fun requestChildFocus(child: View, focused: View) {
+        super.requestChildFocus(child, focused)
+        if (!isInTouchMode) focused.requestRectangleOnScreen(Rect(0, 0, focused.width, focused.height))
+    }
+
+    override fun requestChildRectangleOnScreen(child: View, area: Rect, immediate: Boolean): Boolean {
+        area.offset(child.left - child.scrollX, child.top - child.scrollY)
+        val start = if (across) area.left else area.top
+        val end = if (across) area.right else area.bottom
+        val way = when {
+            // The start matters more when it doesn't fit.
+            start < offset || end - start > length -> start - offset
+            end > offset + length -> end - offset - length
+            else -> 0
+        }
+        val to = (offset + way).coerceIn(0, range)
+        if (to == offset) return false
+        if (immediate) move(to) else scroll(to, true)
+        return true
+    }
+
+    override fun getAccessibilityClassName(): CharSequence =
+        access.className ?: if (across) "android.widget.HorizontalScrollView" else "android.widget.ScrollView"
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.isScrollable = range > 0
+        if (offset > 0) {
+            info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            info.addAction(if (across) AccessibilityAction.ACTION_SCROLL_LEFT else AccessibilityAction.ACTION_SCROLL_UP)
+        }
+        if (offset < range) {
+            info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(if (across) AccessibilityAction.ACTION_SCROLL_RIGHT else AccessibilityAction.ACTION_SCROLL_DOWN)
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        val way = when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
+            AccessibilityAction.ACTION_SCROLL_DOWN.id, AccessibilityAction.ACTION_SCROLL_RIGHT.id -> 1
+            AccessibilityAction.ACTION_SCROLL_UP.id, AccessibilityAction.ACTION_SCROLL_LEFT.id -> -1
+            else -> return super.performAccessibilityAction(action, arguments)
+        }
+        val to = (offset + way * length).coerceIn(0, range)
+        if (to == offset) return false
+        scroll(to, true)
+        return true
+    }
+
+    override fun reset() {
+        super.reset()
+        scroller.abortAnimation()
+        heard = false
+        flung = false
+        wish = null
+        scrollTo(0, 0)
+        told = 0
+        settled = 0
+        show(false, 0, 0)
+    }
+}

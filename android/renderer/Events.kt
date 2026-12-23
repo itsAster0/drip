@@ -1,0 +1,67 @@
+package drip.renderer
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/** Writes what the user did. One block of memory is enough, because events come one after another on the main thread. */
+internal class Events(private val deliver: (ByteBuffer) -> Unit) {
+    private var bytes = ByteBuffer.allocateDirect(256).order(ByteOrder.LITTLE_ENDIAN)
+
+    private fun start(kind: Int): ByteBuffer {
+        bytes.clear()
+        return bytes.put(kind.toByte())
+    }
+
+    private fun ByteBuffer.bool(value: Boolean) = put(if (value) 1 else 0)
+
+    private fun ByteBuffer.send() {
+        flip()
+        deliver(this)
+    }
+
+    fun tap(node: Node) = start(1).putInt(node.id).send()
+    fun long(node: Node) = start(2).putInt(node.id).send()
+
+    fun drag(node: Node, state: Int, x: Float, y: Float, speedX: Float, speedY: Float) =
+        start(3).putInt(node.id).put(state.toByte()).putFloat(x).putFloat(y).putFloat(speedX).putFloat(speedY).send()
+
+    fun scrolled(node: Node, x: Int, y: Int) = start(4).putInt(node.id).putInt(x).putInt(y).send()
+
+    fun typed(node: Node, run: Int, text: CharSequence) {
+        val value = text.toString().toByteArray()
+        if (bytes.capacity() < value.size + 13) {
+            bytes = ByteBuffer.allocateDirect(value.size * 2 + 13).order(ByteOrder.LITTLE_ENDIAN)
+        }
+        start(5).putInt(node.id).putInt(run).putInt(value.size).put(value).send()
+        // It can have been a password.
+        for (i in 0 until value.size + 13) bytes.put(i, 0)
+    }
+
+    fun submit(node: Node) = start(6).putInt(node.id).send()
+    fun focus(node: Node, on: Boolean) = start(7).putInt(node.id).bool(on).send()
+    fun back() = start(8).send()
+
+    fun window(window: Window) {
+        val bytes = start(9).putInt(window.width).putInt(window.height).putFloat(window.unit).putFloat(window.fontScale)
+        bytes.putInt(window.left).putInt(window.top).putInt(window.right).putInt(window.bottom).putInt(window.keyboard)
+        bytes.bool(window.dark).bool(window.lessMotion).bool(window.mirrored).send()
+    }
+
+    fun pictured(node: Node, width: Int, height: Int) = start(10).putInt(node.id).putInt(width).putInt(height).send()
+}
+
+/** What the engine has to know about the window. */
+internal data class Window(
+    val width: Int,
+    val height: Int,
+    val unit: Float,
+    val fontScale: Float,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+    val keyboard: Int,
+    val dark: Boolean,
+    val lessMotion: Boolean,
+    val mirrored: Boolean,
+)

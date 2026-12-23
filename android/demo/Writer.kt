@@ -1,0 +1,140 @@
+package drip.demo
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+// Stands in for the engine's writer: only what the demo and the tests need, and nothing is checked.
+
+class Ink(val kind: Int, val value: Int) {
+    companion object {
+        val NONE = Ink(0, 0)
+        fun of(argb: Long) = Ink(1, argb.toInt())
+        fun at(place: Int) = Ink(2, place)
+    }
+}
+
+data class Font(
+    val size: Float,
+    val ink: Ink,
+    val weight: Int = 400,
+    val height: Float = 0f,
+    val slanted: Boolean = false,
+    val bits: Int = 0,
+    val spacing: Float = 0f,
+    val name: String = "",
+)
+
+class Words(val font: Font, val pieces: List<Pair<String, Font>>, val align: Int = 0, val lines: Int = 0) {
+    constructor(text: String, font: Font, align: Int = 0, lines: Int = 0) : this(font, listOf(text to font), align, lines)
+}
+
+class Skin(
+    val fill: Ink = Ink.NONE,
+    val second: Ink = Ink.NONE,
+    val angle: Float = 0f,
+    val corners: List<Float> = listOf(0f, 0f, 0f, 0f),
+    val border: Float = 0f,
+    val edge: Ink = Ink.NONE,
+    val blur: Float = 0f,
+    val down: Float = 0f,
+    val shadow: Ink = Ink.NONE,
+    val opacity: Float = 1f,
+    val scale: Float = 1f,
+    val behind: Float = 0f,
+    val cutOff: Boolean = false,
+    val pressed: Press? = null,
+) {
+    class Press(val opacity: Float, val scale: Float, val fill: Ink)
+}
+
+class Writer {
+    private var bytes = ByteBuffer.allocateDirect(4096).order(ByteOrder.LITTLE_ENDIAN)
+    val size get() = bytes.position()
+
+    private fun space(size: Int): ByteBuffer {
+        if (bytes.remaining() < size) {
+            bytes.flip()
+            bytes = ByteBuffer.allocateDirect((bytes.limit() + size) * 2).order(ByteOrder.LITTLE_ENDIAN).put(bytes)
+        }
+        return bytes
+    }
+
+    fun u8(value: Int) = apply { space(1).put(value.toByte()) }
+    fun u16(value: Int) = apply { space(2).putShort(value.toShort()) }
+    fun i32(value: Int) = apply { space(4).putInt(value) }
+    fun f32(value: Float) = apply { space(4).putFloat(value) }
+    fun bool(value: Boolean) = u8(if (value) 1 else 0)
+    fun raw(data: ByteArray) = apply { i32(data.size); space(data.size).put(data) }
+    fun text(value: String) = raw(value.toByteArray())
+    fun ink(ink: Ink) = u8(ink.kind).i32(ink.value)
+
+    fun font(font: Font) = text(font.name).f32(font.size).u16(font.weight).bool(font.slanted).f32(font.height)
+        .f32(font.spacing).ink(font.ink).u8(font.bits)
+
+    fun words(words: Words) = apply {
+        font(words.font).u8(words.align).u16(words.lines).u16(words.pieces.size)
+        for ((text, font) in words.pieces) text(text).font(font)
+    }
+
+    fun make(node: Int, part: Int) = u8(1).i32(node).u8(part)
+    fun put(parent: Int, node: Int, index: Int) = u8(2).i32(parent).i32(node).i32(index)
+    fun drop(node: Int) = u8(3).i32(node)
+    fun place(node: Int, x: Int, y: Int, width: Int, height: Int, motion: Int = 0) =
+        u8(4).i32(node).i32(x).i32(y).i32(width).i32(height).u16(motion)
+
+    fun look(node: Int, skin: Skin, motion: Int = 0) = apply {
+        u8(5).i32(node).ink(skin.fill).ink(skin.second).f32(skin.angle)
+        skin.corners.forEach(::f32)
+        f32(skin.border).ink(skin.edge).f32(skin.blur).f32(skin.down).ink(skin.shadow)
+        f32(skin.opacity).f32(skin.scale).f32(skin.behind).bool(skin.cutOff).bool(skin.pressed != null)
+        skin.pressed?.let { f32(it.opacity).f32(it.scale).ink(it.fill) }
+        u16(motion)
+    }
+
+    fun show(node: Int, words: Words) = u8(6).i32(node).words(words)
+    fun image(node: Int, source: String, fit: Int, tint: Ink = Ink.NONE) = u8(7).i32(node).text(source).u8(fit).ink(tint)
+
+    /** The caller writes the shapes. */
+    fun canvas(node: Int, shapes: Int) = u8(8).i32(node).i32(shapes)
+    fun ends(fill: Ink, line: Ink, width: Float, round: Boolean) = ink(fill).ink(line).f32(width).bool(round)
+
+    fun input(
+        node: Int, run: Int, value: String, hint: String, font: Font, hintInk: Ink, kind: Int = 0, lines: Int = 1, on: Boolean = true,
+    ) = u8(9).i32(node).i32(run).text(value).text(hint).font(font).ink(hintInk).u8(kind).u16(lines).bool(on)
+
+    fun scroll(node: Int, across: Boolean, width: Int, height: Int) = u8(10).i32(node).bool(across).i32(width).i32(height)
+    fun scrollTo(node: Int, x: Int, y: Int, smooth: Boolean) = u8(11).i32(node).i32(x).i32(y).bool(smooth)
+    fun hears(node: Int, bits: Int) = u8(12).i32(node).u8(bits)
+    fun says(node: Int, role: Int, state: Int = 0, label: String = "", value: String = "") =
+        u8(13).i32(node).u8(role).u8(state).text(label).text(value)
+
+    fun colours(table: IntArray) = apply { u8(14).u16(table.size); table.forEach(::i32) }
+    fun motions(count: Int) = u8(15).u16(count)
+    fun timed(ms: Float, x1: Float, y1: Float, x2: Float, y2: Float) = u8(1).f32(ms).f32(x1).f32(y1).f32(x2).f32(y2)
+    fun spring(stiffness: Float, damping: Float) = u8(2).f32(stiffness).f32(damping)
+    fun focus(node: Int) = u8(16).i32(node)
+    fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)
+
+    fun question(width: Int, words: Words) = i32(width).words(words)
+
+    /** What was written, and an empty writer again. It's good until the next write. */
+    fun take(): ByteBuffer {
+        bytes.flip()
+        val block = bytes.slice()
+        bytes.clear()
+        return block
+    }
+
+    companion object {
+        const val BOX = 1
+        const val TEXT = 2
+        const val IMAGE = 3
+        const val CANVAS = 4
+        const val INPUT = 5
+        const val SCROLL = 6
+        const val PHONE = 7
+
+        fun block() = Writer().u8(1)
+        fun questions(count: Int) = Writer().i32(count)
+    }
+}

@@ -1,0 +1,284 @@
+package drip.renderer
+
+import android.view.View
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+internal const val BOX = 1
+internal const val TEXT = 2
+internal const val IMAGE = 3
+internal const val CANVAS = 4
+internal const val INPUT = 5
+internal const val SCROLL = 6
+internal const val PHONE = 7
+
+/** One node. The engine's thread owns the first half and the main thread the second. */
+internal class Node(val id: Int, val part: Int) {
+    var parent: Node? = null
+    val children = ArrayList<Node>(0)
+    var paragraph: Paragraph? = null
+    var width = 0
+    var lines: Lines? = null
+
+    var view: View? = null
+    var place: Placing? = null
+}
+
+/** One change that was read and found good. What the fields mean depends on [kind]. */
+internal class Change(
+    val kind: Int,
+    val node: Node?,
+    val value: Any? = null,
+    val a: Int = 0,
+    val b: Int = 0,
+    val c: Int = 0,
+    val d: Int = 0,
+    val flag: Boolean = false,
+    val motion: Motion? = null,
+    val other: Node? = null,
+)
+
+internal const val MAKE = 1
+internal const val PUT = 2
+internal const val DROP = 3
+internal const val PLACE = 4
+internal const val LOOK = 5
+internal const val SHOW_TEXT = 6
+internal const val SHOW_IMAGE = 7
+internal const val SHOW_CANVAS = 8
+internal const val SHOW_INPUT = 9
+internal const val SHOW_SCROLL = 10
+internal const val SCROLL_TO = 11
+internal const val HEARS = 12
+internal const val SAYS = 13
+internal const val COLOURS = 14
+internal const val MOTIONS = 15
+internal const val FOCUS = 16
+internal const val SHOW_PHONE = 17
+
+internal const val TAP = 1
+internal const val LONG = 2
+internal const val DRAG_ACROSS = 4
+internal const val DRAG_DOWN = 8
+internal const val SCROLLING = 16
+
+/**
+ * Reads blocks on the engine's thread, and checks them against the nodes that exist. Everything that can be wrong is found
+ * here, where the position is known, so showing a change can't fail.
+ */
+internal class Tree(private val texts: Texts, private val phones: Set<String>) {
+    val window = Node(0, BOX)
+    private val nodes = HashMap<Int, Node>().also { it[0] = window }
+    private var motions = emptyList<Motion>()
+    private var colours = 0
+    private var mirrored = false
+
+    /** Texts whose words or width have changed in this block. */
+    private val unsettled = LinkedHashSet<Node>()
+
+    /** The changes up to the end or the first mistake, which is given to [failed]. */
+    fun read(block: ByteBuffer, failed: (BadBytes) -> Unit): List<Change> {
+        val changes = ArrayList<Change>()
+        val reader = Reader(block)
+        if (texts.direction() != mirrored) {
+            mirrored = !mirrored
+            nodes.values.filterTo(unsettled) { it.part == TEXT }
+        }
+        try {
+            val version = reader.u8()
+            if (version != 1) reader.fail("version $version isn't known here", 0)
+            while (!reader.ended) reader.change(changes)
+            if (reader.highestColour >= colours) {
+                reader.fail("the table of colours has no place ${reader.highestColour}", reader.highestColourAt)
+            }
+        } catch (mistake: BadBytes) {
+            failed(mistake)
+        }
+        for (node in unsettled) {
+            val paragraph = node.paragraph ?: continue
+            val lines = texts.lines(paragraph, node.width)
+            if (lines === node.lines) continue
+            node.lines = lines
+            changes += Change(SHOW_TEXT, node, lines)
+        }
+        unsettled.clear()
+        return changes
+    }
+
+    private fun Reader.change(changes: ArrayList<Change>) {
+        val start = at
+        when (val kind = u8()) {
+            MAKE -> {
+                val id = i32()
+                val part = u8()
+                if (part !in BOX..PHONE) fail("there is no part $part", at - 1)
+                if (id in nodes) fail("node ${id.toUInt()} exists already", start + 1)
+                val node = Node(id, part)
+                nodes[id] = node
+                changes += Change(kind, node)
+            }
+            PUT -> {
+                val parent = node()
+                val nodeAt = at
+                val node = child()
+                val index = i32()
+                if (parent.part != BOX && parent.part != SCROLL) fail("a part ${parent.part} has no children", start + 1)
+                checkPlace(parent, node, nodeAt)
+                if (index !in 0..parent.children.size) {
+                    fail("the index is ${index.toUInt()}, but there are ${parent.children.size} children", at - 4)
+                }
+                // The index counts the children as they are now, so taking the node out first can move its place by one.
+                val old = node.parent
+                val oldIndex = old?.children?.indexOf(node) ?: -1
+                old?.children?.removeAt(oldIndex)
+                val new = if (old === parent && oldIndex < index) index - 1 else index
+                parent.children.add(new, node)
+                node.parent = parent
+                changes += Change(kind, node, a = new, other = parent)
+            }
+            DROP -> {
+                val node = child()
+                node.parent?.children?.remove(node)
+                node.parent = null
+                forget(node)
+                changes += Change(kind, node)
+            }
+            PLACE -> {
+                val node = child()
+                val x = pixels()
+                val y = pixels()
+                val width = pixels(0)
+                val height = pixels(0)
+                val motion = motionAt()
+                if (node.part == TEXT && node.width != width) unsettled += node
+                node.width = width
+                changes += Change(kind, node, null, x, y, width, height, motion = motion)
+            }
+            LOOK -> changes += Change(kind, node(BOX), look(), motion = motionAt())
+            SHOW_TEXT -> {
+                val node = node(TEXT)
+                node.paragraph = paragraph()
+                unsettled += node
+            }
+            SHOW_IMAGE -> changes += Change(kind, node(IMAGE), Picture(text(), u8(2, "a fit"), colour()))
+            SHOW_CANVAS -> changes += Change(kind, node(CANVAS), shapes())
+            SHOW_INPUT -> {
+                val node = node(INPUT)
+                val run = i32()
+                val value = text()
+                val hint = text()
+                val style = style()
+                val form = Form(hint, style, texts.face(style), colour(), u8(6, "a kind"), u16(), bool())
+                changes += Change(kind, node, Field(run, value, form))
+            }
+            SHOW_SCROLL -> {
+                val node = node(SCROLL)
+                val across = bool()
+                changes += Change(kind, node, a = pixels(0), b = pixels(0), flag = across)
+            }
+            SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), flag = bool())
+            HEARS -> {
+                val node = node()
+                val bits = u8(31, "what a node hears")
+                val able = when (node.part) {
+                    BOX -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN
+                    SCROLL -> SCROLLING
+                    else -> 0
+                }
+                if (bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", at - 1)
+                changes += Change(kind, node, a = bits)
+            }
+            SAYS -> changes += Change(kind, child(), Says(u8(9, "a role"), u8(31, "a state"), text(), text()))
+            COLOURS -> {
+                val table = IntArray(u16())
+                for (i in table.indices) table[i] = i32()
+                colours = table.size
+                changes += Change(kind, null, table)
+            }
+            MOTIONS -> motions = List(u16()) { motion() }
+            FOCUS -> changes += Change(kind, node().takeIf { it !== window })
+            SHOW_PHONE -> {
+                val node = node(PHONE)
+                val nameAt = at
+                val name = text()
+                if (name !in phones) fail("this app has no view \"$name\"", nameAt)
+                changes += Change(kind, node, PhoneData(name, raw()))
+            }
+            else -> fail("there is no change $kind", start)
+        }
+    }
+
+    private fun Reader.node(): Node {
+        val id = i32()
+        return nodes[id] ?: fail("there is no node ${id.toUInt()}", at - 4)
+    }
+
+    private fun Reader.node(part: Int): Node {
+        val node = node()
+        if (node.part != part) fail("node ${node.id.toUInt()} is a part ${node.part}, not $part", at - 4)
+        return node
+    }
+
+    /** Any node but the window, which stays where it is. */
+    private fun Reader.child(): Node {
+        val node = node()
+        if (node === window) fail("the window can't be moved or dropped", at - 4)
+        return node
+    }
+
+    private fun Reader.motionAt(): Motion? {
+        val number = u16()
+        if (number > motions.size) fail("the table of motions has no $number", at - 2)
+        return if (number == 0) null else motions[number - 1]
+    }
+
+    /** Android draws a tree by calling itself for each level, so one that is too deep would end the app. */
+    private fun Reader.checkPlace(parent: Node, node: Node, nodeAt: Int) {
+        var above = 1
+        var step: Node? = parent
+        while (step != null) {
+            if (step === node) fail("node ${node.id.toUInt()} can't go into itself", nodeAt)
+            above++
+            step = step.parent
+        }
+        if (above + depth(node) > DEEPEST) fail("more than $DEEPEST nodes inside each other", nodeAt)
+    }
+
+    private fun depth(node: Node): Int = node.children.maxOfOrNull { 1 + depth(it) } ?: 0
+
+    private fun forget(node: Node) {
+        nodes.remove(node.id)
+        unsettled.remove(node)
+        for (child in node.children) forget(child)
+    }
+
+    companion object {
+        const val DEEPEST = 100
+    }
+}
+
+/** Answers the questions of `measure`. The answer is good until the next one. */
+internal class Measuring(private val texts: Texts) {
+    private var answer = ByteBuffer.allocateDirect(1024).order(ByteOrder.LITTLE_ENDIAN)
+
+    fun answer(questions: ByteBuffer): ByteBuffer {
+        val reader = Reader(questions)
+        texts.direction()
+        answer.clear()
+        val count = reader.i32()
+        var read = 0
+        while (read != count) {
+            val space = reader.pixels(-1)
+            val lines = texts.lines(reader.paragraph(), space)
+            if (answer.remaining() < 12) {
+                answer.flip()
+                answer = ByteBuffer.allocateDirect(answer.limit() * 2).order(ByteOrder.LITTLE_ENDIAN).put(answer)
+            }
+            answer.putInt(lines.width).putInt(lines.height).putInt(lines.baseline)
+            read++
+        }
+        if (!reader.ended) reader.fail("the questions end here, but the bytes go on")
+        answer.flip()
+        return answer
+    }
+}

@@ -1,0 +1,161 @@
+package drip.renderer
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ImageDecoder
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.Rect
+import android.os.Build
+import android.util.LruCache
+import java.io.InputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+
+/** A picture. It is decoded on a thread of its own, about as large as it is shown. */
+internal class ImagePart(screen: Screen) : Leaf(screen) {
+    private var picture: Picture? = null
+    private var ready: Decoded? = null
+    private var asked = 0
+    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var tinted = -1
+    private val whole = Rect()
+    private val target = RectF()
+
+    fun show(new: Picture) {
+        if (picture?.source != new.source) {
+            ready = null
+            asked = 0
+        }
+        picture = new
+        tinted = -1
+        invalidate()
+    }
+
+    /** After a block, when its size is known. */
+    fun settle() {
+        val source = picture?.source ?: return
+        val size = max(width, height)
+        // One that was made small for its old place is made again for a larger one.
+        val small = ready?.let { it.bitmap.width < it.width } ?: false
+        if (asked > 0 && !(small && size > asked)) return
+        val first = asked == 0
+        // Without a size it is made as large as the window.
+        asked = if (size == 0) screen.pictures.largest else size
+        screen.pictures.get(source, asked) { found ->
+            val node = node
+            if (node == null || picture?.source != source) return@get
+            if (found != null) {
+                ready = found
+                invalidate()
+            }
+            if (first) screen.events.pictured(node, found?.width ?: 0, found?.height ?: 0)
+            // It may have grown in the meantime.
+            settle()
+        }
+    }
+
+    override fun recolour() {
+        if (Colours.inTable(picture?.tint ?: 0)) invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val picture = picture ?: return
+        val bitmap = ready?.bitmap ?: return
+        if (tinted != screen.colours.version) {
+            tinted = screen.colours.version
+            val tint = screen.colours.of(picture.tint)
+            paint.colorFilter = if (picture.tint == 0L) null else PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        }
+        val across = width.toFloat() / bitmap.width
+        val down = height.toFloat() / bitmap.height
+        val scale = if (picture.fit == 0) min(across, down) else max(across, down)
+        val halfWidth = if (picture.fit == 2) width / 2f else bitmap.width * scale / 2
+        val halfHeight = if (picture.fit == 2) height / 2f else bitmap.height * scale / 2
+        whole.set(0, 0, bitmap.width, bitmap.height)
+        target.set(width / 2f - halfWidth, height / 2f - halfHeight, width / 2f + halfWidth, height / 2f + halfHeight)
+        // What `fill` leaves outside isn't shown.
+        val saved = canvas.save()
+        canvas.clipRect(0, 0, width, height)
+        canvas.drawBitmap(bitmap, whole, target, paint)
+        canvas.restoreToCount(saved)
+    }
+
+    override fun reset() {
+        super.reset()
+        picture = null
+        ready = null
+        asked = 0
+    }
+}
+
+/** A picture in memory, and how large its file says it is. */
+internal class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
+
+/** Loads pictures: from the app's files, or from what a plugin has fetched. */
+internal class Pictures(private val screen: Screen, private val fetched: (String) -> InputStream?) {
+    private val worker = Executors.newSingleThreadExecutor { Thread(it, "drip pictures").apply { isDaemon = true } }
+    val largest = screen.context.resources.displayMetrics.run { max(widthPixels, heightPixels) }
+
+    // An eighth of the app's memory, counted in kilobytes.
+    private val kept = object : LruCache<String, Decoded>((Runtime.getRuntime().maxMemory() / 8192).toInt()) {
+        override fun sizeOf(key: String, value: Decoded) = value.bitmap.allocationByteCount / 1024 + 1
+    }
+
+    /** Calls [done] on the main thread, with null when there is no such picture. */
+    fun get(source: String, size: Int, done: (Decoded?) -> Unit) {
+        kept.get(source)?.let {
+            if (it.bitmap.width == it.width || max(it.bitmap.width, it.bitmap.height) >= size) return done(it)
+        }
+        worker.execute {
+            val found = try {
+                open(source)?.use { decode(it.readBytes(), min(size, largest)) }
+            } catch (_: Exception) {
+                // A file that is missing or damaged. The engine hears of it as a size of 0.
+                null
+            } catch (_: OutOfMemoryError) {
+                null
+            }
+            screen.main.post {
+                if (found != null) kept.put(source, found)
+                done(found)
+            }
+        }
+    }
+
+    private fun open(source: String): InputStream? =
+        if (source.startsWith("http")) fetched(source) else screen.context.assets.open(source)
+
+    private fun decode(data: ByteArray, size: Int): Decoded? {
+        var width = 0
+        var height = 0
+        if (Build.VERSION.SDK_INT >= 28) {
+            val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(data))) { decoder, info, _ ->
+                width = info.size.width
+                height = info.size.height
+                decoder.setTargetSampleSize(sample(width, height, size))
+            }
+            return Decoded(bitmap, width, height)
+        }
+        val options = BitmapFactory.Options()
+        options.inJustDecodeBounds = true
+        BitmapFactory.decodeByteArray(data, 0, data.size, options)
+        width = options.outWidth
+        height = options.outHeight
+        options.inJustDecodeBounds = false
+        options.inSampleSize = sample(width, height, size)
+        return BitmapFactory.decodeByteArray(data, 0, data.size, options)?.let { Decoded(it, width, height) }
+    }
+
+    /** The largest half, quarter and so on that still has [size] pixels on its short side. */
+    private fun sample(width: Int, height: Int, size: Int): Int {
+        var sample = 1
+        while (min(width, height) / (sample * 2) >= size) sample *= 2
+        return sample
+    }
+}

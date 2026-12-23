@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="drip.test">
+  <application />
+  <instrumentation android:name="drip.test.Runner" android:targetPackage="drip.demo" />
+</manifest>

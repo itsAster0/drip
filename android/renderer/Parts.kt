@@ -1,0 +1,202 @@
+package drip.renderer
+
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+
+/** What all seven parts share. */
+internal interface Part {
+    /** Null once the node is dropped. A finger or a timer may still reach the view after that. */
+    var node: Node?
+    val access: Access
+
+    /** Draws again what uses the table of colours. */
+    fun recolour()
+
+    /** Forgets everything about the last node, so that a new one can have this view. */
+    fun reset() {
+        access.says(null)
+    }
+}
+
+/**
+ * A view with children that the engine has placed. Android would lay out the whole window again when one child asks for it,
+ * so [requestLayout] ends here.
+ */
+internal abstract class Group(protected val screen: Screen, style: Int = 0) :
+    ViewGroup(screen.context, null, style), Part {
+    override var node: Node? = null
+
+    init {
+        // A child may draw outside its parent, such as its shadow.
+        clipChildren = false
+        clipToPadding = false
+    }
+
+    override fun requestLayout() = Unit
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
+
+    /** Puts [view] before the child at [index], counted without the view itself. */
+    fun put(view: View, index: Int) {
+        val old = view.parent as Group?
+        if (old === this) {
+            // This keeps the focus and what the view has drawn.
+            detachViewFromParent(view)
+            attachViewToParent(view, index, view.layoutParams)
+        } else {
+            val focused = view.findFocus()
+            screen.quietly {
+                old?.take(view)
+                addViewInLayout(view, index, view.layoutParams ?: SIZE, true)
+                focused?.requestFocus()
+            }
+        }
+        invalidate()
+    }
+
+    fun take(view: View) {
+        removeViewInLayout(view)
+        invalidate()
+    }
+
+    /** What is drawn before the child on the way to [box], for the blur behind it. */
+    fun drawBehind(canvas: Canvas, box: View) {
+        onDraw(canvas)
+        canvas.translate(-scrollX.toFloat(), -scrollY.toFloat())
+        for (i in 0 until childCount) {
+            val child = getChildAt(i)
+            if (child === box) return
+            if (child is Group && box.isInside(child)) {
+                canvas.translate(child.left + child.translationX, child.top + child.translationY)
+                return child.drawBehind(canvas, box)
+            }
+            drawChild(canvas, child, drawingTime)
+        }
+    }
+
+    private fun View.isInside(group: Group): Boolean {
+        var step = parent
+        while (step != null && step !== group) step = step.parent
+        return step != null
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = access.className ?: "android.view.ViewGroup"
+    override fun isImportantForAccessibility() = access.important(super.isImportantForAccessibility())
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        access.fill(info)
+    }
+
+    private companion object {
+        val SIZE = LayoutParams(0, 0)
+    }
+}
+
+/** A part without children that draws itself. */
+internal abstract class Leaf(protected val screen: Screen) : View(screen.context), Part {
+    override var node: Node? = null
+    final override val access = Access(this, screen)
+
+    override fun getAccessibilityClassName(): CharSequence = access.className ?: "android.view.View"
+    override fun isImportantForAccessibility() = access.important(super.isImportantForAccessibility())
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        access.fill(info)
+    }
+}
+
+/** A text. It draws the layout that was measured. */
+internal class TextPart(screen: Screen) : Leaf(screen) {
+    var lines: Lines? = null
+        set(value) {
+            val changed = screen.spoken && field?.layout?.text?.toString() != value?.layout?.text?.toString()
+            field = value
+            invalidate()
+            importantForAccessibility = if (value?.layout?.text.isNullOrEmpty()) {
+                IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            } else {
+                IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            if (changed) access.changed(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT)
+        }
+
+    /** Several pieces can use different colours, so those are drawn again with every new table. */
+    override fun recolour() {
+        val lines = lines ?: return
+        if (lines.paragraph.pieces.size > 1 || Colours.inTable(lines.ink)) invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val lines = lines ?: return
+        lines.layout.paint.color = screen.colours.of(lines.ink)
+        val shift = lines.shift(width)
+        canvas.translate(shift, 0f)
+        lines.layout.draw(canvas)
+        canvas.translate(-shift, 0f)
+    }
+
+    override fun reset() {
+        super.reset()
+        lines = null
+    }
+
+    override fun getAccessibilityClassName(): CharSequence = access.className ?: "android.widget.TextView"
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        info.text = lines?.layout?.text?.toString()
+    }
+}
+
+/** Lines and shapes, such as an icon or a chart. */
+internal class CanvasPart(screen: Screen) : Leaf(screen) {
+    var shapes: List<Shape> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    override fun recolour() {
+        if (shapes.any { Colours.inTable(it.fill) || Colours.inTable(it.line) }) invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        for (i in shapes.indices) {
+            val shape = shapes[i]
+            val fill = screen.colours.of(shape.fill)
+            if (fill ushr 24 != 0 && shape.kind != 1) {
+                screen.fill.color = fill
+                shape.draw(canvas, screen.fill)
+            }
+            val line = screen.colours.of(shape.line)
+            if (line ushr 24 != 0 && shape.width > 0) {
+                val paint = screen.line
+                paint.color = line
+                paint.strokeWidth = shape.width
+                paint.strokeCap = if (shape.round) Paint.Cap.ROUND else Paint.Cap.BUTT
+                paint.strokeJoin = if (shape.round) Paint.Join.ROUND else Paint.Join.MITER
+                shape.draw(canvas, paint)
+            }
+        }
+    }
+
+    private fun Shape.draw(canvas: Canvas, paint: Paint) {
+        val n = numbers
+        when (kind) {
+            1 -> canvas.drawLine(n[0], n[1], n[2], n[3], paint)
+            2 -> canvas.drawRoundRect(n[0], n[1], n[0] + n[2], n[1] + n[3], n[4], n[4], paint)
+            3 -> canvas.drawCircle(n[0], n[1], n[2], paint)
+            else -> canvas.drawPath(path!!, paint)
+        }
+    }
+
+    override fun reset() {
+        super.reset()
+        shapes = emptyList()
+    }
+}

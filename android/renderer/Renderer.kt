@@ -1,0 +1,76 @@
+package drip.renderer
+
+import android.app.Activity
+import android.os.Build
+import android.view.View
+import android.view.WindowManager
+import android.window.OnBackInvokedDispatcher
+import java.io.InputStream
+import java.nio.ByteBuffer
+
+/**
+ * Draws what the engine says, with Android's own views. The bytes are in docs/screen.md.
+ *
+ * These three are the whole border, so that a thin library can put an engine in Rust behind them:
+ * - [present] and [measure] are called on the engine's thread, always the same one.
+ * - [deliver] is called on the main thread and has to return at once. Its bytes are good until it does.
+ *
+ * [phones] makes the views of plugins, by name. [fetched] gives the bytes of a picture from the network, on a thread for
+ * pictures.
+ */
+class Renderer(
+    private val activity: Activity,
+    phones: Map<String, PhoneMaker> = emptyMap(),
+    fetched: (String) -> InputStream? = { null },
+    deliver: (ByteBuffer) -> Unit,
+) {
+    private val colours = Colours()
+    private val texts = Texts(activity, colours)
+    private val measuring = Measuring(texts)
+    private val tree = Tree(texts, phones.keys)
+    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver)
+
+    /** The window, which is node 0. */
+    val view: View get() = screen.root
+
+    /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back. */
+    fun open() {
+        val window = activity.window
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        if (Build.VERSION.SDK_INT >= 30) {
+            @Suppress("DEPRECATION") // Android 15 does this by itself.
+            window.setDecorFitsSystemWindows(false)
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+        }
+        activity.setContentView(view)
+        if (Build.VERSION.SDK_INT >= 33) {
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+        }
+    }
+
+    /** Android's back, for an activity on Android 12 and older, which gets it in `onBackPressed`. */
+    fun back() = screen.events.back()
+
+    /**
+     * Shows a block of changes in one frame. The bytes may be used again when it returns.
+     *
+     * @throws BadBytes at the first mistake. What came before it is shown.
+     */
+    fun present(changes: ByteBuffer) {
+        var mistake: BadBytes? = null
+        val good = tree.read(changes) { mistake = it }
+        if (good.isNotEmpty()) screen.main.post { screen.show(good) }
+        mistake?.let { throw it }
+    }
+
+    /**
+     * How large texts are. The answer is good until the next call.
+     *
+     * @throws BadBytes at the first mistake.
+     */
+    fun measure(questions: ByteBuffer): ByteBuffer = measuring.answer(questions)
+}
