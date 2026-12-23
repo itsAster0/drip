@@ -494,6 +494,22 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         if (Build.VERSION.SDK_INT >= 28) check(near < 200 && far > near) { "the shadow is $near near and $far far" }
     },
 
+    "what is behind a box is blurred, also in a box like it and in the window" to {
+        val glass = Skin(behind = 40f)
+        show {
+            look(0, Skin(fill = Ink.of(0xFFFFFFFF), behind = 10f))
+            box(0, 1, 0, 0, 400, 500, 400, filled(RED))
+            box(0, 2, 1, 300, 400, 400, 400, glass)
+            box(2, 3, 0, 100, 100, 200, 200, glass)
+        }
+        val image = pixels()
+        same(RED.toInt(), image.getPixel(100, 600), "beside it")
+        val edge = image.getPixel(500, 420) and 255
+        if (Build.VERSION.SDK_INT >= 31) check(edge in 60..200) { "at the edge of the red one $edge" }
+        show { place(1, 0, 400, 100, 400) }
+        same(-1, pixel(500, 420), "after it has gone")
+    },
+
     "a screen reader finds roles, states and one label" to {
         show {
             text(0, 9, 0, Words("Title", black), 0, 200, 500, 60).says(9, 5)

@@ -17,7 +17,9 @@ internal class Node(val id: Int, val part: Int) {
     var parent: Node? = null
     val children = ArrayList<Node>(0)
     var paragraph: Paragraph? = null
-    var width = 0
+
+    /** Without a place there is no limit. */
+    var width = -1
     var lines: Lines? = null
 
     var view: View? = null

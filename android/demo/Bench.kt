@@ -33,18 +33,18 @@ class Bench(private val renderer: Renderer, private val page: Page) {
         var after = 0L
         var drawn = 0L
         val done = CountDownLatch(1)
-        main.post { before = System.nanoTime() }
-        val block = out.take()
-        val start = System.nanoTime()
-        renderer.present(block)
-        val read = System.nanoTime()
         main.post {
-            after = System.nanoTime()
+            before = System.nanoTime()
             renderer.view.viewTreeObserver.registerFrameCommitCallback {
                 drawn = System.nanoTime()
                 done.countDown()
             }
         }
+        val block = out.take()
+        val start = System.nanoTime()
+        renderer.present(block)
+        val read = System.nanoTime()
+        main.post { after = System.nanoTime() }
         done.await()
         fun ms(from: Long, to: Long) = "%.2f".format((to - from) / 1e6)
         Log.i(

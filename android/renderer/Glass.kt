@@ -19,6 +19,8 @@ internal class Glass(private val box: BoxPart) {
 
     /** Before each frame, because anything under the box can have changed. */
     fun record(window: Group, radius: Float) {
+        // Nothing is behind the window, and it can't be drawn inside itself.
+        if (box === window) return
         if (box.width == 0 || box.height == 0 || !box.isHardwareAccelerated || !box.isAttachedToWindow) return
         node.setPosition(0, 0, box.width, box.height)
         if (blur != radius) {
