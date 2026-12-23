@@ -120,6 +120,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         };
         m.effects.push(Effect {
             name: format!("effect {at}"),
+            tells: false,
             inputs: some(4),
             results: some(4),
         });

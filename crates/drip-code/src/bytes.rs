@@ -147,6 +147,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
     });
     list(&mut out, &module.effects, |out, effect| {
         text(out, &effect.name);
+        out.push(effect.tells.into());
         list(out, &effect.inputs, u16_out);
         list(out, &effect.results, u16_out);
     });
@@ -230,9 +231,10 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 first: r.u32()?,
             })
         })?,
-        effects: r.list(12, |r| {
+        effects: r.list(13, |r| {
             Ok(Effect {
                 name: r.text()?,
+                tells: r.bool()?,
                 inputs: r.list(2, Reader::u16)?,
                 results: r.list(2, Reader::u16)?,
             })
@@ -408,6 +410,7 @@ mod tests {
             }],
             effects: vec![Effect {
                 name: "http.get".into(),
+                tells: false,
                 inputs: vec![3],
                 results: vec![2, 3],
             }],
@@ -504,6 +507,7 @@ mod tests {
             }],
             effects: vec![Effect {
                 name: "e".into(),
+                tells: false,
                 inputs: vec![1],
                 results: vec![2],
             }],

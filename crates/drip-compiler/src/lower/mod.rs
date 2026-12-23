@@ -99,6 +99,7 @@ pub(crate) struct State {
 
 pub(crate) struct Effect {
     pub name: String,
+    pub tells: bool,
     pub inputs: Vec<u16>,
     pub results: Vec<u16>,
 }

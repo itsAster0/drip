@@ -373,6 +373,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
         .map(|&at| &tables.effects[at])
         .map(|effect| drip_code::Effect {
             name: effect.name.clone(),
+            tells: effect.tells,
             inputs: effect.inputs.clone(),
             results: effect.results.clone(),
         })

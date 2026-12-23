@@ -105,6 +105,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
             .iter()
             .map(|&name| Effect {
                 name: name.into(),
+                tells: false,
                 inputs: vec![INT],
                 results: vec![BOOL, INT],
             })

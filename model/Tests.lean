@@ -44,7 +44,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means ++ flag s.saved
       ++ number 4 s.first.toNat)
-    ++ many m.effects (fun e => text e.name ++ ids e.inputs ++ ids e.results)
+    ++ many m.effects (fun e => text e.name ++ flag e.tells ++ ids e.inputs ++ ids e.results)
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after)
     ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)

@@ -216,6 +216,8 @@ struct Here<'a> {
     task: Option<&'a mut Task>,
 }
 
+impl drip_code::views::Hears for Here<'_> {}
+
 impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
         if let Some(task) = &mut self.task {

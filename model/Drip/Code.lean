@@ -107,6 +107,8 @@ structure ScopeState where
 
 structure Effect where
   name : String := ""
+  /-- Asking for it is no pause. The proof lets others run there all the same, which is more than can happen. -/
+  tells : Bool := false
   inputs : Array UInt16 := #[]
   results : Array UInt16 := #[]
   deriving Inhabited

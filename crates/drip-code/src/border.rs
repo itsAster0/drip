@@ -6,6 +6,7 @@
 //! get theirs from the interpreter, and equal ones have the same number in every version.
 
 use crate::Checked;
+use crate::views::Hears;
 
 /// The scope of the whole app. Its kind is 0.
 pub const APP: u64 = 1;
@@ -111,7 +112,7 @@ pub enum Rest {
 }
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
-pub trait Engine {
+pub trait Engine: Hears {
     /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.

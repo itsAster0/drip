@@ -102,7 +102,7 @@
 //!
 //! | Needs | Instructions |
 //! |---|---|
-//! | `pauses` | `Ask`, `Single`, `Together` |
+//! | `pauses` | `Ask` of an effect that doesn't [tell](Effect::tells), `Single`, `Together` |
 //! | `sets` | `SetF`, `SetS`, `Open`, `Close`, `Undo`, `Quit` |
 //!
 //! # Asking the engine
@@ -114,6 +114,9 @@
 //!
 //! What an `Ask` gives to the outside is copied, also what is shared here. Each item and each record counts as a copy, and so do 8 bytes
 //! of a text. More lists, maps and records inside each other than [`border::Value::DEEPEST`] are [`Bug::Depth`].
+//!
+//! An `Ask` of an effect that [tells](Effect::tells) goes on right away, and its inputs stay in the interpreter.
+//! See [`views::Hears::tells`].
 
 pub mod border;
 mod bytes;
@@ -121,6 +124,7 @@ mod check;
 #[cfg(test)]
 mod ghost;
 mod states;
+pub mod views;
 
 pub use bytes::{OPS, decode, encode};
 pub use check::{Checked, Refused, check};
@@ -450,6 +454,8 @@ pub struct ScopeState {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Effect {
     pub name: String,
+    /// The engine only hears of it, in the middle of a run: a part of a screen, or `go`. It has no results, and asking for it is no pause.
+    pub tells: bool,
     pub inputs: Vec<u16>,
     /// At most 8. A `T!` is whether it failed, then the error, then the value.
     pub results: Vec<u16>,

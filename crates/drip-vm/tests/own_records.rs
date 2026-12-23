@@ -8,6 +8,8 @@ use drip_vm::{Limits, Vm};
 #[derive(Default)]
 struct Counts(usize);
 
+impl drip_code::views::Hears for Counts {}
+
 impl Engine for Counts {
     fn changes(&mut self, _: Cell, _: u64) {
         self.0 += 1;

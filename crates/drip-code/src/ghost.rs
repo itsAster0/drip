@@ -715,6 +715,7 @@ fn module() -> Module {
     };
     let effect = |inputs, results| Effect {
         name: String::new(),
+        tells: false,
         inputs,
         results,
     };

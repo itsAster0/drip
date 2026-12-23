@@ -177,7 +177,9 @@ fn asked(m: &Module, effect: &Effect) -> Rule {
     let all = effect.inputs.iter().chain(&effect.results);
     let known = all.copied().all(|t| usize::from(t) < m.types.len());
     need(known, "an effect has an unknown type")?;
-    need(effect.results.len() <= 8, "more than 8 results")
+    need(effect.results.len() <= 8, "more than 8 results")?;
+    let quiet = !effect.tells || effect.results.is_empty();
+    need(quiet, "an effect that only tells has results")
 }
 
 fn start(m: &Module, start: &Start) -> Rule {
@@ -473,8 +475,13 @@ impl Place<'_> {
                 self.ty(a)?;
                 self.all_of(a, &row.results)?;
                 self.all_of(a + row.before_inputs(), &row.inputs)?;
-                self.may(!matches!(op, Op::Call | Op::Open), op == Op::Open)?;
                 let k = k as usize;
+                let pauses = match op {
+                    Op::Call | Op::Open => false,
+                    Op::Ask => !m.effects[k].tells,
+                    _ => true,
+                };
+                self.may(pauses, op == Op::Open)?;
                 match op {
                     Op::Call => self.may_all(&m.funcs[k]),
                     Op::Single => self.may_all(&m.funcs[m.starts[k].func as usize]),
@@ -759,6 +766,7 @@ mod tests {
             states: vec![state(1, "login", 4), state(0, "count", 5)],
             effects: vec![Effect {
                 name: "http.get".into(),
+                tells: false,
                 inputs: vec![3],
                 results: vec![2, 3],
             }],

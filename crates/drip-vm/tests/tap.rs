@@ -140,6 +140,8 @@ fn a_warm_tap_asks_the_system_for_nothing() {
 /// Notes for `Undo` until the event ends, in a list that stays as long as it was.
 struct Notes(Vec<(border::Cell, u64)>);
 
+impl drip_code::views::Hears for Notes {}
+
 impl Engine for Notes {
     fn changes(&mut self, cell: border::Cell, old: u64) {
         self.0.push((cell, old));

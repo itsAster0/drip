@@ -645,6 +645,7 @@ impl<'t> Lower<'t> {
                 self.effect_at.insert(key, self.tables.effects.len());
                 self.tables.effects.push(Effect {
                     name,
+                    tells: false,
                     inputs,
                     results,
                 });

@@ -465,6 +465,7 @@ mod tests {
             }],
             effects: vec![Effect {
                 name: "sort".into(),
+                tells: false,
                 inputs: vec![1, 1],
                 results: vec![1],
             }],
@@ -964,6 +965,7 @@ mod tests {
             m.funcs[7].results = vec![2];
             m.effects.push(Effect {
                 name: "none".into(),
+                tells: false,
                 inputs: vec![],
                 results: vec![],
             });

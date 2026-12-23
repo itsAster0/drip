@@ -234,7 +234,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
     | .Open => i.at < 65536 && f.sets
     | .Single => f.pauses && (m.startFunc i.at).all f.mayAll
     | .Together => f.pauses && (m.groupFuncs i.at).all (·.all f.mayAll)
-    | _ => f.pauses)
+    | _ => f.pauses || (m.effects[i.at]?).any (·.tells))
 
 /-! ## States -/
 
@@ -383,7 +383,7 @@ def Module.checkTables (m : Module) : Bool :=
   m.states.all m.checkState &&
   apart (m.states.map fun s => (s.scope, s.name)) &&
   m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
-    e.results.size ≤ 8) &&
+    e.results.size ≤ 8 && (!e.tells || e.results.size == 0)) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
     !s.after || f.inputs.toNat == f.inside.toNat && f.results.size == 0) &&
   apart (m.starts.map (·.name)) &&
