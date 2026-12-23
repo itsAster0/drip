@@ -92,8 +92,7 @@ impl Project {
         let second = self.read(".keys/second.der");
         let verify = Box::new(drip_release::verify);
         let folder = self.0.join(name);
-        let (releases, runs) =
-            Releases::start(&folder, self.build(build), second, verify).unwrap();
+        let (releases, runs) = Releases::start(&folder, self.build(build), second, verify).unwrap();
         (releases, runs.map(|it| it.list))
     }
 
@@ -140,29 +139,53 @@ fn only_what_needs_the_store_goes_there() {
          release/app goes into the app for the store, with `versionCode` 1 and `versionName` 1.0\n"
     );
     assert_eq!(project.read("release/app/version"), b"1.0");
-    assert_eq!(project.read("release/app/release.list"), project.read("release/builds/1.list"));
+    assert_eq!(
+        project.read("release/app/release.list"),
+        project.read("release/builds/1.list")
+    );
     let build = project.build(1);
     let module = project.read(&format!("release/app/files/{}", build.files[0].name));
     assert_eq!(sha256(&module), build.files[0].name);
-    assert_eq!(project.release(), "Nothing has changed since the last release\n");
+    assert_eq!(
+        project.release(),
+        "Nothing has changed since the last release\n"
+    );
 
     // Drip code, also with a new address.
     project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/new\""));
     let text = project.release();
     let starts = "Release 2, version 1.1\nOver the air to build 1: 1 file, ";
     assert!(text.starts_with(starts), "{text}");
-    assert!(text.contains("bytes\nNo new web addresses\nrelease/server is for the web"), "{text}");
+    assert!(
+        text.contains("bytes\nNo new web addresses\nrelease/server is for the web"),
+        "{text}"
+    );
     project.write("app.drip", &SCRIPT.replace("a.com", "b.com"));
     let text = project.release();
-    assert!(text.starts_with("Release 3, version 1.2\nOver the air to build 1: "), "{text}");
-    assert!(text.contains("New web addresses that the app may ask:\n  b.com\n"), "{text}");
+    assert!(
+        text.starts_with("Release 3, version 1.2\nOver the air to build 1: "),
+        "{text}"
+    );
+    assert!(
+        text.contains("New web addresses that the app may ask:\n  b.com\n"),
+        "{text}"
+    );
     // A comment changes nothing, and neither does a page about the plugin.
-    project.write("app.drip", &format!("// Hello\n{}", SCRIPT.replace("a.com", "b.com")));
+    project.write(
+        "app.drip",
+        &format!("// Hello\n{}", SCRIPT.replace("a.com", "b.com")),
+    );
     project.write("plugins/http_android/README.md", "Read me");
-    assert_eq!(project.release(), "Nothing has changed since the last release\n");
+    assert_eq!(
+        project.release(),
+        "Nothing has changed since the last release\n"
+    );
 
     // A native half.
-    project.write("plugins/http_android/native/Http.kt", "class Http // repaired");
+    project.write(
+        "plugins/http_android/native/Http.kt",
+        "class Http // repaired",
+    );
     assert_eq!(
         decided(&project.release()),
         "Release 4, version 2.0\nNothing new for build 1\nThe store needs build 2:\n  \
@@ -171,7 +194,10 @@ fn only_what_needs_the_store_goes_there() {
     // A permission alone.
     project.write("AndroidManifest.xml", &manifest(&["INTERNET", "VIBRATE"]));
     let text = decided(&project.release());
-    assert!(text.contains("build 3:\n  the permission android.permission.VIBRATE is new\n"), "{text}");
+    assert!(
+        text.contains("build 3:\n  the permission android.permission.VIBRATE is new\n"),
+        "{text}"
+    );
     let line = "<uses-permission android:name=\"android.permission.VIBRATE\" />";
     let warning = "Warning: the app has the permission android.permission.VIBRATE, and nothing in its scripts uses it";
     assert!(text.contains(warning) && text.contains(line), "{text}");
@@ -179,7 +205,10 @@ fn only_what_needs_the_store_goes_there() {
     project.write("plugins/http_android/native/Http.kt", "class Http // again");
     project.write("app.drip", SCRIPT);
     let text = decided(&project.release());
-    assert!(text.starts_with("Release 6, version 4.0\nOver the air to builds 1, 2: "), "{text}");
+    assert!(
+        text.starts_with("Release 6, version 4.0\nOver the air to builds 1, 2: "),
+        "{text}"
+    );
     assert!(text.contains("Over the air to build 3: "), "{text}");
 }
 
@@ -191,7 +220,10 @@ fn each_build_gets_the_release_that_fits() {
     project.write("app.drip", SCANNER);
     let text = project.release();
     // The old build keeps typing, and the store gets the camera.
-    assert!(text.starts_with("Release 2, version 2.0\nOver the air to build 1: "), "{text}");
+    assert!(
+        text.starts_with("Release 2, version 2.0\nOver the air to build 1: "),
+        "{text}"
+    );
     for why in [
         "the native half of camera is new",
         "the effect camera.Camera.scan is new",
@@ -200,7 +232,10 @@ fn each_build_gets_the_release_that_fits() {
     ] {
         assert!(text.contains(&format!("\n  {why}\n")), "{text}");
     }
-    project.write("app.drip", &SCANNER.replace("found = Camera", "found = \"\"  found = Camera"));
+    project.write(
+        "app.drip",
+        &SCANNER.replace("found = Camera", "found = \"\"  found = Camera"),
+    );
     project.write("app.drip", &project_text(&project, "/typed", "/by/hand"));
     let text = project.release();
     assert!(text.contains("Over the air to build 1: 1 file"), "{text}");
@@ -236,7 +271,9 @@ fn each_build_gets_the_release_that_fits() {
 }
 
 fn project_text(project: &Project, from: &str, to: &str) -> String {
-    String::from_utf8(project.read("app.drip")).unwrap().replace(from, to)
+    String::from_utf8(project.read("app.drip"))
+        .unwrap()
+        .replace(from, to)
 }
 
 #[test]
@@ -259,10 +296,19 @@ fn what_a_build_lacks_does_not_build() {
     assert!(text.contains("The store needs build 1"), "{text}");
 
     // Nobody does it.
-    project.write("plugins/camera/camera.drip", &CAMERA.replace("answer Camera\n", ""));
+    project.write(
+        "plugins/camera/camera.drip",
+        &CAMERA.replace("answer Camera\n", ""),
+    );
     let text = project.refused();
-    assert!(text.contains("app.drip:3:3: No plugin does the work of `Camera.scan`\n"), "{text}");
-    assert!(text.ends_with("Fix: add a plugin that says `answer Camera`\n"), "{text}");
+    assert!(
+        text.contains("app.drip:3:3: No plugin does the work of `Camera.scan`\n"),
+        "{text}"
+    );
+    assert!(
+        text.ends_with("Fix: add a plugin that says `answer Camera`\n"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -283,14 +329,27 @@ fn a_permission_is_never_missing_in_silence() {
     project.release();
 
     // Later the camera also wants to hear. The build in the store can scan, but has no permission for that.
-    let more = NEEDS_CAMERA.replace("  min", "  permission: \"android.permission.RECORD_AUDIO\" for Camera\n  min");
+    let more = NEEDS_CAMERA.replace(
+        "  min",
+        "  permission: \"android.permission.RECORD_AUDIO\" for Camera\n  min",
+    );
     project.write("plugins/camera/plugin.drip", &more);
-    assert!(project.refused().contains("needs the permission android.permission.RECORD_AUDIO"));
-    project.write("AndroidManifest.xml", &manifest(&["INTERNET", "CAMERA", "RECORD_AUDIO"]));
+    assert!(
+        project
+            .refused()
+            .contains("needs the permission android.permission.RECORD_AUDIO")
+    );
+    project.write(
+        "AndroidManifest.xml",
+        &manifest(&["INTERNET", "CAMERA", "RECORD_AUDIO"]),
+    );
     let text = project.release();
     let only = "Only with an app from the store for build 2:\n  the permission android.permission.RECORD_AUDIO is missing\n";
     assert!(text.contains(only), "{text}");
-    assert!(text.contains("  the permission android.permission.RECORD_AUDIO is new\n"), "{text}");
+    assert!(
+        text.contains("  the permission android.permission.RECORD_AUDIO is new\n"),
+        "{text}"
+    );
     // So its phones find nothing new.
     let (mut phone, _) = project.phone("phone", 2);
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
@@ -302,18 +361,34 @@ fn a_plugin_that_is_not_right_says_why() {
     project.with_camera();
     let about = "plugins/camera/plugin.drip";
     project.write(about, &NEEDS_CAMERA.replace("Camera.scan", "Camera.scn"));
-    let nothing = "plugins/camera/plugin.drip: line 2: the plugin does nothing that is called `Camera.scn`\n";
+    let nothing =
+        "plugins/camera/plugin.drip: line 2: the plugin does nothing that is called `Camera.scn`\n";
     assert_eq!(project.refused(), nothing);
     project.write(about, "permission: CAMERA\n");
-    assert!(project.refused().starts_with("plugins/camera/plugin.drip: line 1: "));
+    assert!(
+        project
+            .refused()
+            .starts_with("plugins/camera/plugin.drip: line 1: ")
+    );
     project.write(about, &NEEDS_CAMERA.replace("24", "30"));
     let text = project.refused();
-    assert!(text.starts_with("The plugin `camera` needs Android 30, and the app also runs on 26\n"), "{text}");
+    assert!(
+        text.starts_with("The plugin `camera` needs Android 30, and the app also runs on 26\n"),
+        "{text}"
+    );
     project.write(about, NEEDS_CAMERA);
     std::fs::remove_dir_all(project.0.join("plugins/camera/native")).unwrap();
-    assert!(project.refused().contains("there is no `plugins/camera/native` with its code"));
+    assert!(
+        project
+            .refused()
+            .contains("there is no `plugins/camera/native` with its code")
+    );
     project.write("AndroidManifest.xml", "<manifest>\n<x>\n</manifest>");
-    assert!(project.refused().starts_with("AndroidManifest.xml: line 1: "));
+    assert!(
+        project
+            .refused()
+            .starts_with("AndroidManifest.xml: line 1: ")
+    );
     project.write("app.drip", "screen Home() { text(\"a\") }\n");
     project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
     assert!(project.refused().contains("A screen can't be released yet"));
@@ -330,9 +405,21 @@ fn a_lost_key_is_replaced_with_the_second_one() {
     std::fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
     assert!(project.refused().contains("`drip keys app.drip` makes it"));
     let (good, text) = project.drip(&["keys", "app.drip"]);
-    assert!(good && text.contains("signed with the second key"), "{text}");
-    assert!(project.refused().contains("the second key signs this release"));
-    let args = ["release", "app.drip", "AndroidManifest.xml", "elsewhere.pem"];
+    assert!(
+        good && text.contains("signed with the second key"),
+        "{text}"
+    );
+    assert!(
+        project
+            .refused()
+            .contains("the second key signs this release")
+    );
+    let args = [
+        "release",
+        "app.drip",
+        "AndroidManifest.xml",
+        "elsewhere.pem",
+    ];
     let (good, text) = project.drip(&args);
     assert!(good && text.contains("  the first key is new\n"), "{text}");
     let (good, text) = project.drip(&args);

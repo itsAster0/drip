@@ -132,7 +132,9 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         let path = Path::new(path.as_str());
         let folder = path.parent().unwrap_or(Path::new(""));
         let alone = path.file_stem().is_some_and(|name| folder.ends_with(name));
-        let above = folder.parent().filter(|it| alone && it.ends_with("plugins"));
+        let above = folder
+            .parent()
+            .filter(|it| alone && it.ends_with("plugins"));
         let folder = above.unwrap_or(folder);
         let plugin = folder.ends_with("plugins");
         let home = if plugin {

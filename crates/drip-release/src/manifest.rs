@@ -25,7 +25,10 @@ impl Manifest {
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         // The start of the form that Android packs into an app.
         if bytes.starts_with(&[3, 0, 8, 0]) {
-            return Err("this is the packed one out of an app. The build of the app has the same as a text".into());
+            return Err(
+                "this is the packed one out of an app. The build of the app has the same as a text"
+                    .into(),
+            );
         }
         let text = str::from_utf8(bytes).map_err(|_| "it isn't UTF-8")?;
         let mut reader = Reader {
@@ -118,7 +121,9 @@ impl<'a> Reader<'a> {
                         // Nearly always it's `android` already.
                         let values = values.into_iter().map(|(name, value)| {
                             let name = match name.split_once(':') {
-                                Some((prefix, name)) if prefix == short => format!("android:{name}"),
+                                Some((prefix, name)) if prefix == short => {
+                                    format!("android:{name}")
+                                }
                                 Some((_, name)) => format!("other:{name}"),
                                 None => name,
                             };
@@ -271,14 +276,20 @@ mod tests {
         let want = Manifest {
             app: "in.vitap.mate".into(),
             oldest: 26,
-            permissions: set(&["android.permission.CAMERA", "android.permission.INTERNET", "a.BC&"]),
+            permissions: set(&[
+                "android.permission.CAMERA",
+                "android.permission.INTERNET",
+                "a.BC&",
+            ]),
             own: set(&["in.vitap.mate.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"]),
         };
         assert_eq!(Manifest::read(MERGED.as_bytes()), Ok(want.clone()));
         let windows = format!("\u{feff}{}", MERGED.replace('\n', "\r\n"));
         assert_eq!(Manifest::read(windows.as_bytes()), Ok(want.clone()));
         // The short name for Android is up to whoever writes it.
-        let other = MERGED.replace("android:", "a:").replace("xmlns:android", "xmlns:a");
+        let other = MERGED
+            .replace("android:", "a:")
+            .replace("xmlns:android", "xmlns:a");
         assert_eq!(Manifest::read(other.as_bytes()), Ok(want));
         let foreign = MERGED.replace("android:minSdkVersion", "tools:minSdkVersion");
         assert_eq!(Manifest::read(foreign.as_bytes()).unwrap().oldest, 1);
@@ -291,9 +302,18 @@ mod tests {
         let wrong = |text: &str| Manifest::read(text.as_bytes()).unwrap_err();
         let twice = MERGED.replace("android:name=\"a.", "android:name=\"b\" android:name=\"a.");
         assert_eq!(wrong(&twice), "line 12: `android:name` is there twice");
-        let unnamed = MERGED.replace("<permission\n        android:name", "<permission\n        android:nam");
-        assert_eq!(wrong(&unnamed), "line 15: `permission` has no `android:name`");
-        assert_eq!(wrong("<manifest package='a'>"), "line 1: `<manifest>` doesn't end");
+        let unnamed = MERGED.replace(
+            "<permission\n        android:name",
+            "<permission\n        android:nam",
+        );
+        assert_eq!(
+            wrong(&unnamed),
+            "line 15: `permission` has no `android:name`"
+        );
+        assert_eq!(
+            wrong("<manifest package='a'>"),
+            "line 1: `<manifest>` doesn't end"
+        );
         assert_eq!(wrong("<manifest/>"), "line 1: `manifest` has no `package`");
         assert_eq!(wrong(""), "line 1: there is no `<manifest>`");
         for bad in [
@@ -310,7 +330,11 @@ mod tests {
         ] {
             wrong(bad);
         }
-        assert!(Manifest::read(&[3, 0, 8, 0, 1]).unwrap_err().contains("packed"));
+        assert!(
+            Manifest::read(&[3, 0, 8, 0, 1])
+                .unwrap_err()
+                .contains("packed")
+        );
     }
 
     #[test]

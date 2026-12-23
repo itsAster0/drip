@@ -5,11 +5,9 @@ use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved};
 use crate::run::checked;
 use drip_code::encode;
-use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
+use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, show_place};
-use drip_engine::release::{
-    Feature, Key, Kind, List, Name, file_path, lacks, list_path, sha256,
-};
+use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, plan};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -32,7 +30,9 @@ pub fn release(file: &str, manifest: &str, second: Option<&String>) -> bool {
 fn say(result: Result<String>) -> bool {
     match &result {
         Ok(text) => println!("{}", text.trim_end()),
-        Err(problems) => problems.iter().for_each(|it| eprintln!("{}", it.trim_end())),
+        Err(problems) => problems
+            .iter()
+            .for_each(|it| eprintln!("{}", it.trim_end())),
     }
     result.is_ok()
 }
@@ -93,9 +93,16 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     let turn = now.list.key.turn;
     for release in &signed {
         // With a new key, every phone that still has an older one has to find it.
-        let turns = if second.is_some() { 0..turn } else { turn..turn + 1 };
+        let turns = if second.is_some() {
+            0..turn
+        } else {
+            turn..turn + 1
+        };
         for turn in turns {
-            write(&server.join(list_path(&release.short_name, turn)), &release.bytes)?;
+            write(
+                &server.join(list_path(&release.short_name, turn)),
+                &release.bytes,
+            )?;
         }
     }
     if !signed.is_empty() {
@@ -113,7 +120,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
         }
         write_modules(&inside, &store.inside)?;
         write(&inside.join("release.list"), &build_list)?;
-        write(&inside.join("second.der"), &keys.second_public().map_err(one)?)?;
+        write(
+            &inside.join("second.der"),
+            &keys.second_public().map_err(one)?,
+        )?;
         write(&inside.join("version"), plan.version.as_bytes())?;
         said += &format!(
             "{} goes into the app for the store, with `versionCode` {} and `versionName` {}\n",
@@ -132,7 +142,10 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
         let native = now.native.iter();
         let native: String = native.map(|(name, it)| format!("{name} {it}\n")).collect();
         let builds = kept.folder.join("builds");
-        write(&builds.join(format!("{}.native", store.build)), native.as_bytes())?;
+        write(
+            &builds.join(format!("{}.native", store.build)),
+            native.as_bytes(),
+        )?;
         write(&builds.join(format!("{}.list", store.build)), &build_list)?;
     }
     Ok(said)
@@ -174,7 +187,12 @@ impl<'a> Scripts<'a> {
             matches!(it.kind, DeclKind::Screen(_)) && typed.files[it.file].from != From::Language
         });
         if let Some((_, screen)) = screen {
-            let shown = show_place(&app.shown(), screen.file, screen.span, "A screen can't be released yet");
+            let shown = show_place(
+                &app.shown(),
+                screen.file,
+                screen.span,
+                "A screen can't be released yet",
+            );
             return Err(one(shown));
         }
         let main = decls().find(|(_, it)| {
@@ -211,12 +229,19 @@ impl<'a> Scripts<'a> {
                 problems.extend(why);
             }
         }
-        if problems.is_empty() { Ok(scripts) } else { Err(problems) }
+        if problems.is_empty() {
+            Ok(scripts)
+        } else {
+            Err(problems)
+        }
     }
 
     /// Reads what one plugin brings.
     fn plugin(&mut self, file: usize, manifest: &Manifest) -> Result<()> {
-        let (path, name) = (Path::new(&self.app.files[file].path), &self.app.files[file].name);
+        let (path, name) = (
+            Path::new(&self.app.files[file].path),
+            &self.app.files[file].name,
+        );
         let folder = path.parent().unwrap_or(Path::new(""));
         let native = folder.join("native");
         if !folder.ends_with(name) || !native.is_dir() {
@@ -255,7 +280,11 @@ impl<'a> Scripts<'a> {
         }
         let mut all = format!("oldest {:?}\n", plugin.oldest);
         for file in files_in(&native)? {
-            let name = file.strip_prefix(&native).unwrap_or(&file).display().to_string();
+            let name = file
+                .strip_prefix(&native)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
             all += &format!("{name} {}\n", sha256(&read(&file)?));
         }
         self.native.insert(name.clone(), sha256(all.as_bytes()));
@@ -356,7 +385,11 @@ impl<'a> Scripts<'a> {
                 _ => false,
             });
             uses.extend(on.map(|decl| {
-                let place = Spot { file: decl.file, span: decl.span, ..Spot::default() };
+                let place = Spot {
+                    file: decl.file,
+                    span: decl.span,
+                    ..Spot::default()
+                };
                 (event, place)
             }));
         }
@@ -383,8 +416,8 @@ impl<'a> Scripts<'a> {
     fn lacks(&self, (effect, part): (Id, usize), place: Spot, who: &str) -> String {
         let name = self.shown(effect, part);
         let decl = &self.typed.decls[effect];
-        let nobody = !self.doers.contains_key(&effect)
-            && self.typed.files[decl.file].from != From::Language;
+        let nobody =
+            !self.doers.contains_key(&effect) && self.typed.files[decl.file].from != From::Language;
         let (why, fix) = if nobody {
             let fix = format!("add a plugin that says `answer {}`", decl.name);
             (format!("No plugin does the work of `{name}`"), fix)
@@ -411,8 +444,13 @@ impl<'a> Scripts<'a> {
             let (name, permission) = (self.shown(need.part.0, need.part.1), &*need.permission);
             if !manifest.permissions.contains(permission) {
                 missing.entry(permission).or_insert_with(|| {
-                    let why = format!("`{name}` needs the permission {permission}, and the app doesn't have it");
-                    let fix = format!("add this line to AndroidManifest.xml: {}", line_for(permission));
+                    let why = format!(
+                        "`{name}` needs the permission {permission}, and the app doesn't have it"
+                    );
+                    let fix = format!(
+                        "add this line to AndroidManifest.xml: {}",
+                        line_for(permission)
+                    );
                     self.with_fix(need.place, &why, &fix)
                 });
             }
@@ -449,14 +487,27 @@ impl Kept {
         };
         let lists = |name: &str| -> Result<Vec<PathBuf>> {
             let folder = folder.join(name);
-            let all = if folder.is_dir() { files_in(&folder)? } else { vec![] };
+            let all = if folder.is_dir() {
+                files_in(&folder)?
+            } else {
+                vec![]
+            };
             let all = all.into_iter();
-            Ok(all.filter(|it| it.extension().is_some_and(|it| it == "list")).collect())
+            Ok(all
+                .filter(|it| it.extension().is_some_and(|it| it == "list"))
+                .collect())
         };
         let mut builds = vec![];
         for path in lists("builds")? {
-            let wrong = |path: &Path| one(format!("{} isn't what `drip release` wrote", path.display()));
-            let number = path.file_stem().and_then(|name| name.to_str()?.parse().ok());
+            let wrong = |path: &Path| {
+                one(format!(
+                    "{} isn't what `drip release` wrote",
+                    path.display()
+                ))
+            };
+            let number = path
+                .file_stem()
+                .and_then(|name| name.to_str()?.parse().ok());
             let native_path = path.with_extension("native");
             let native = String::from_utf8_lossy(&read(&native_path)?).into_owned();
             let native = native.lines().map(|line| {
@@ -467,7 +518,9 @@ impl Kept {
                 number: number.ok_or_else(|| wrong(&path))?,
                 app: drip_release::App {
                     list: list(&path)?,
-                    native: native.collect::<Option<_>>().ok_or_else(|| wrong(&native_path))?,
+                    native: native
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| wrong(&native_path))?,
                 },
             });
         }

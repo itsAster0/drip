@@ -23,7 +23,8 @@ pub struct Permission {
     pub line: usize,
 }
 
-const FORM: &str = "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan` and `min: 24`";
+const FORM: &str =
+    "it's one of `permission: \"android.permission.CAMERA\" for Camera.scan` and `min: 24`";
 
 impl Plugin {
     pub fn read(text: &str) -> Result<Self, String> {
@@ -95,7 +96,11 @@ mod tests {
         };
         let want = Plugin {
             permissions: vec![
-                permission("android.permission.CAMERA", &["Camera.photo", "Camera.scan"], 3),
+                permission(
+                    "android.permission.CAMERA",
+                    &["Camera.photo", "Camera.scan"],
+                    3,
+                ),
                 permission("x.Y", &["Camera"], 5),
             ],
             oldest: Some(24),
