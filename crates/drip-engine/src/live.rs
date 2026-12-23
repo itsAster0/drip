@@ -652,7 +652,7 @@ impl<I: Interpreter> Live<I> {
 
     /// Some task of this version waits.
     fn needs(&self, version: u64) -> bool {
-        self.tasks.iter().any(|t| t.version == version)
+        self.views.waits_for(version) || self.tasks.iter().any(|t| t.version == version)
     }
 }
 
@@ -718,7 +718,7 @@ impl<I: Interpreter> Live<I> {
             if rest == Rest::Bug || undone {
                 self.views.forget_told();
             }
-            self.heard(out);
+            self.heard(out, task.version);
         }
         // A bug takes back what this run changed.
         if rest != Rest::Bug && self.notes.has(task.notes, task.part) {

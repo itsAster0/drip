@@ -114,10 +114,28 @@ impl Phone {
         live.deliver(&mut said, &Window::begins()).unwrap();
         let start = live.vm.name(&built.runs[0].start);
         live.event(&mut said, APP, start, vec![]);
+        // It waits for whoever runs it to take its result.
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
         let window = Window::default();
         let mut phone = Phone { live, window, said };
         phone.draw();
         phone
+    }
+
+    /// Loads another version of the app, as an update does while it runs.
+    fn update(&mut self, text: &str) {
+        let app = app(text);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]);
+        let module = built.unwrap_or_else(|errors| panic!("{errors:?}")).module;
+        self.live.load(&mut self.said, module, false);
+        let later = self.said.0.iter().any(|out| matches!(out, Out::Later));
+        assert!(!later, "it waits for the next start");
+        self.draw();
     }
 
     /// Gives how many views were drawn.
@@ -443,4 +461,91 @@ fn dark_only_sends_colors() {
     assert_eq!(phone.draw(), 0);
     assert_eq!(phone.window.screen.changes, changes + 1);
     assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#f2f3f5");
+}
+
+const BEFORE: &str = r#"
+state names = ["Ada", "Bob"]
+view Person(name: text) {
+  state seen = 0
+  row { text("{name} {seen}")  button("See") { seen += 1 } }
+}
+screen People() {
+  text("People")
+  list(names) { name => Person(name) }
+}
+screen Home() {
+  state count = 0
+  text("count {count}")
+  button("Add") { count += 1 }
+  button("People") { go(People()) }
+}
+fn main() { go(Home()) }
+"#;
+
+/// Other functions for buttons, another input for a view, another look, and state that is new.
+fn after() -> String {
+    BEFORE
+        .replace("Person(name: text)", "Person(name: text, how: text)")
+        .replace("Person(name) }", "Person(name, \"new\") }")
+        .replace("{name} {seen}", "{how} {name} {seen}")
+        .replace("  text(\"count {count}\")", "  state more = 7\n  button(\"Zero\") { count = 0  more += 1 }\n  text(\"now {count} {more}\")")
+        + "look text { pad: 3 }\n"
+}
+
+#[test]
+fn open_screens_stay_after_an_update() {
+    let mut phone = Phone::new(BEFORE);
+    phone.press("Add", "");
+    phone.press("Add", "");
+    phone.press("People", "");
+    phone.press("See", "Bob 0");
+    assert!(phone.has("Bob 1"));
+    phone.update(&after());
+    // The state of a view and of a row, with the new source.
+    assert!(phone.has("new Bob 1"), "{}", phone.window.screen);
+    phone.press("See", "new Bob 1");
+    assert!(phone.has("new Bob 2"));
+    // The screen below got the new one too, without being there.
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("now 2 7"), "{}", phone.window.screen);
+    phone.press("Add", "");
+    assert!(phone.has("now 3 7"));
+    phone.press("Zero", "");
+    assert!(phone.has("now 0 8"));
+    assert_eq!(phone.live.versions().count(), 1);
+}
+
+#[test]
+fn a_screen_that_an_update_took_away_closes() {
+    let mut phone = Phone::new(BEFORE);
+    phone.press("Add", "");
+    phone.press("People", "");
+    let gone = BEFORE
+        .replace("  button(\"People\") { go(People()) }\n", "")
+        .replace(
+            "screen People() {\n  text(\"People\")\n  list(names) { name => Person(name) }\n}\n",
+            "",
+        );
+    phone.update(&gone);
+    assert!(phone.has("count 1"), "{}", phone.window.screen);
+    assert!(!phone.has("People"));
+}
+
+#[test]
+fn a_screen_opened_by_old_code_shows_the_new_one() {
+    let slow = BEFORE.replace("{ go(People()) }", "{ wait(1s)  go(People()) }");
+    let mut phone = Phone::new(&slow);
+    phone.press("People", "");
+    let other = after().replace("{ go(People()) }", "{ wait(1s)  go(People()) }");
+    phone.update(&other);
+    assert_eq!(phone.live.versions().count(), 2);
+    let call = phone.said.0.iter().rev().find_map(|out| match out {
+        Out::Start { call, effect, .. } if phone.live.vm.text(*effect) == "wait" => Some(*call),
+        _ => None,
+    });
+    phone.live.answer(&mut phone.said, call.unwrap(), vec![]);
+    phone.draw();
+    assert!(phone.has("new Bob 0"), "{}", phone.window.screen);
+    assert_eq!(phone.live.versions().count(), 1);
 }

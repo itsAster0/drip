@@ -201,7 +201,12 @@ test "a tap adds one" {
 ## Updates
 
 A new version draws every open screen again, with its start of the same name. Sites and names stay, so state does too. A part that is gone is
-gone with its state, and a state with another type begins again. When a screen itself is gone, it closes.
+gone with its state, and a state with another type begins again. When a screen itself is gone or takes something else, it closes. If it was
+the last one, the app is left.
+
+- **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be
+  called in a new one. When old code still opens a screen, that function runs in its own version, and the new version draws the view.
+- A button does nothing between a new version and the next frame, because its function is an old one.
 
 ## What is still missing
 
@@ -211,4 +216,4 @@ gone with its state, and a state with another type begins again. When a screen i
 - **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.
 - **Looks:** for views of one's own, `gradient`, `glass`, `selected`, `focused`, `disabled` and `wide`. A `view` in a theme, and `Base.with`.
 - **[Motion](#motion):** all of it, and `list(scroll:)`.
-- **Not checked yet:** open screens after an update, and that a warm redraw asks for no memory.
+- **Not checked yet:** that a warm redraw asks for no memory.

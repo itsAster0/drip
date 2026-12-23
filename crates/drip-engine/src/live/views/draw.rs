@@ -52,7 +52,7 @@ impl Engine for Drawing<'_> {
 
 /// What a task told counts when it comes to rest.
 impl<I: Interpreter> Live<I> {
-    pub(in super::super) fn heard(&mut self, out: &mut impl Outside) {
+    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, version: u64) {
         let told = std::mem::take(&mut self.views.told);
         for line in 0..told.len() {
             let means = self.views.means(&self.vm, told.effect(line));
@@ -64,8 +64,11 @@ impl<I: Interpreter> Live<I> {
                     }
                     let start = self.vm.name(CALL);
                     let input = told.held(line, 0).into_iter().collect();
-                    let screen = self.views.add(start, input, NONE, NONE);
-                    self.views.screens.extend(screen);
+                    let view = self.views.add(start, input, NONE, NONE);
+                    let is = Is::Asked(version);
+                    self.views
+                        .screens
+                        .extend(view.map(|view| Screen { view, is }));
                 }
                 Means::Theme => {
                     self.views.looks.theme = told.int(line, 0);
@@ -85,7 +88,7 @@ impl<I: Interpreter> Live<I> {
     fn close_screens(&mut self, out: &mut impl Outside, count: usize) {
         for _ in 0..count {
             if let Some(screen) = self.views.screens.pop() {
-                self.drop_view(out, screen);
+                self.drop_view(out, screen.view);
             }
         }
     }
@@ -138,6 +141,8 @@ impl<I: Interpreter + Draws> Live<I> {
         out: &mut impl Outside,
         measure: &mut dyn Measure,
     ) -> Result<Vec<u8>, Mistake> {
+        // Before drawing takes the tree, because screens that close leave it.
+        self.find_screens(out);
         let mut tree = self.views.tree.take().expect("no frame is inside another");
         let good = self.draw(out, &mut tree, measure);
         let colors = self.views.looks.colors();
@@ -224,12 +229,12 @@ impl<I: Interpreter + Draws> Live<I> {
         if std::mem::take(&mut self.views.dress) {
             self.views.dress_all(tree);
         }
-        let Some((&top, others)) = self.views.screens.split_last() else {
+        let Some((top, others)) = self.views.screens.split_last() else {
             return Ok(());
         };
-        let others = others.len();
+        let (top, others) = (top.view, others.len());
         for at in 0..others {
-            let screen = self.views.screens[at];
+            let screen = self.views.screens[at].view;
             self.views.sleep(tree, screen);
         }
         if self.views.view(top).root == NONE {
@@ -252,6 +257,55 @@ impl<I: Interpreter + Draws> Live<I> {
         Ok(())
     }
 
+    /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
+    /// more or takes something else is closed.
+    fn find_screens(&mut self, out: &mut impl Outside) {
+        let newest = self.versions[0].number;
+        let other = self.views.dressed.is_some_and(|it| it != newest);
+        if other {
+            for view in self.views.all.iter_mut().flatten() {
+                view.stale = true;
+            }
+        }
+        let had = self.views.screens.len();
+        for at in (0..had).rev() {
+            let Screen { view, is } = self.views.screens[at];
+            let types = match is {
+                Is::Found(_) if !other => continue,
+                Is::Found(types) => Some(types),
+                Is::Asked(version) => self.find_screen(out, view, version),
+            };
+            let start = self.versions[0].start(self.views.view(view).start);
+            if let Some(types) = types
+                && start.is_some_and(|it| it.inputs == types)
+            {
+                self.views.screens[at].is = Is::Found(types);
+                // The version may have stayed only for this.
+                self.views.left = true;
+            } else {
+                self.views.screens.remove(at);
+                self.drop_view(out, view);
+            }
+        }
+        if had > 0 && self.views.screens.is_empty() {
+            out.say(Out::Leave);
+        }
+    }
+
+    /// Runs the function of a screen, and gives the types of what its view takes.
+    fn find_screen(&mut self, out: &mut impl Outside, v: u32, version: u64) -> Option<u32> {
+        let (call, inputs) = (self.views.view(v).start, self.views.view(v).inputs.clone());
+        if !self.run_told(out, version, call, APP, &inputs) || self.views.told.len() == 0 {
+            return None;
+        }
+        let start = self.views.told.effect(0);
+        let inputs = self.views.told.passed(0).collect();
+        let view = self.views.view_mut(v);
+        (view.start, view.inputs) = (start, inputs);
+        let version = self.versions.iter().find(|it| it.number == version)?;
+        Some(version.start(start)?.inputs)
+    }
+
     /// Runs the looks and themes of a new version once.
     fn learn_looks(&mut self, out: &mut impl Outside) {
         let version = self.versions[0].number;
@@ -262,7 +316,9 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.looks.clear();
         for at in 0.. {
             let start = self.vm.name(&format!("look {at}"));
-            if self.versions[0].start(start).is_none() || !self.run_told(out, start, APP, &[]) {
+            if self.versions[0].start(start).is_none()
+                || !self.run_told(out, version, start, APP, &[])
+            {
                 break;
             }
             let told = std::mem::take(&mut self.views.told);
@@ -283,13 +339,14 @@ impl<I: Interpreter + Draws> Live<I> {
     fn run_told(
         &mut self,
         out: &mut impl Outside,
+        version: u64,
         start: u32,
         scope: u64,
         inputs: &[Held],
     ) -> bool {
         self.views.told.clear();
         self.views.reads.clear();
-        let (number, version) = (self.next, self.versions[0].number);
+        let number = self.next;
         if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
             return false;
         }
@@ -318,9 +375,7 @@ impl<I: Interpreter + Draws> Live<I> {
     /// The scope that a view runs in. The first time, that opens the one for its own state.
     fn scope_of(&mut self, out: &mut impl Outside, v: u32) -> Option<u64> {
         let view = self.views.view(v);
-        if let Some(scope) = view.scope {
-            return Some(scope);
-        }
+        let had = view.scope;
         let start = *self.versions[0].start(view.start)?;
         if start.kind == 0 {
             return Some(APP);
@@ -330,6 +385,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let own = self.vm.text(start.name).strip_prefix("view ") == Some(self.vm.text(kind.name));
         if !own {
             return self.scope_for(kind.kind);
+        }
+        // The one that it had is closed when a version between had no state here.
+        if let Some(scope) = had.filter(|&it| self.scopes.is_open(it)) {
+            return Some(scope);
         }
         let parent = self.scope_for(kind.parent)?;
         let scope = self.add_scope(out, parent, kind.kind, 0)?;
@@ -420,7 +479,8 @@ impl<I: Interpreter + Draws> Live<I> {
         inputs.clear();
         inputs.extend(&self.views.view(v).inputs);
         let start = self.views.view(v).start;
-        let good = scope.is_some_and(|scope| self.run_told(out, start, scope, &inputs));
+        let version = self.versions[0].number;
+        let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
         self.views.passed = inputs;
         self.views.drawing = NONE;
         if !good {
@@ -539,7 +599,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let child = views.all[part.of as usize].as_mut();
         let child = child.expect("its parent knows it");
         let mut both = child.inputs.iter().zip(views.told.passed(line));
-        if !both.all(|(&old, new)| self.vm.alike(old, new)) {
+        // In a new version it may take more or fewer.
+        let same = child.inputs.len() == views.told.passed(line).count()
+            && both.all(|(&old, new)| self.vm.alike(old, new));
+        if !same {
             child.inputs.clear();
             child.inputs.extend(views.told.passed(line));
             child.stale = true;

@@ -139,13 +139,27 @@ struct View {
     stale: bool,
 }
 
+#[derive(Clone, Copy)]
+struct Screen {
+    view: u32,
+    is: Is,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Is {
+    /// Only the function that `go` got, which tells the view of the screen. It belongs to this version.
+    Asked(u64),
+    /// The view, with the types of what it takes as in `Start::inputs`.
+    Found(u32),
+}
+
 /// All that the engine keeps for screens.
 pub struct Views {
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
     /// The open screens. Only the last one is drawn.
-    screens: Vec<u32>,
+    screens: Vec<Screen>,
     /// Without one, everything has to be drawn for the first time.
     tree: Option<Tree>,
     /// What the run told so far.
@@ -235,6 +249,11 @@ impl Views {
 
     pub(super) fn has_told(&self) -> bool {
         self.told.len() > 0
+    }
+
+    /// Whether a screen that was asked for still needs this version.
+    pub(super) fn waits_for(&self, version: u64) -> bool {
+        self.screens.iter().any(|it| it.is == Is::Asked(version))
     }
 
     pub(super) fn forget_told(&mut self) {
