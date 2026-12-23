@@ -1,0 +1,100 @@
+# Engine and renderer
+
+The bytes between the engine and a renderer. The engine decides what is on the screen and where. The renderer draws it and
+says what the user did. This is a draft until [step 7 and 9](plan.md) use both sides together.
+
+## Rules
+
+- Numbers are little-endian, without padding. `u8` `u16` `u32` `i32` `f32` have their usual size. A `text` is a `u32` with its
+  number of bytes and then UTF-8. A `bool` is a `u8`, 0 or 1.
+- Places and sizes are whole pixels of the phone. The engine turns the units of a script into pixels, so nothing is rounded
+  twice. Font sizes are pixels too, with the user's font scale already in them, as `f32`.
+- A **node** is a `u32` that the engine picks. It can be used again after `drop`. Node 0 is the window: a box that always exists.
+- `x` starts at the left, also for languages written from right to left. The engine has mirrored already.
+- The renderer checks every read against the end of the bytes. A block with a mistake is an error with the position in it, and
+  never a crash without a message. What came before the mistake may be on the screen.
+- The engine has a thread of its own. `present` and `deliver` never wait for the other side. `measure` is called on the
+  engine's thread and answers at once.
+
+## `present`: what changed
+
+One block for each change of the screen. It is shown in one frame. It starts with the version, `u8` 1. Then come changes until
+the end, each a `u8` and its values:
+
+| Nr | Change | Values | What it does |
+|---|---|---|---|
+| 1 | `make` | node, part `u8` | A new node, not on the screen yet |
+| 2 | `put` | parent, node, index `u32` | Puts it into a `box` or `scroll`, before the child that has this index then. Moves it when it is elsewhere, and keeps its state |
+| 3 | `drop` | node | Removes it and everything in it |
+| 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
+| 5 | `look` | node, look, motion `u16` | How a `box` is drawn |
+| 6 | `text` | node, paragraph | What a `text` shows |
+| 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or `http` for what a plugin has fetched |
+| 8 | `canvas` | node, shapes | What a `canvas` draws |
+| 9 | `input` | node, run `u32`, value text, hint text, paragraph style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
+| 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
+| 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | |
+| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 16 scrolling |
+| 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
+| 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
+| 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
+| 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
+| 17 | `phone` | node, name text, data | A view from a plugin. `data` is a `u32` with its size, and bytes that only the plugin reads |
+
+Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
+A box doesn't cut off its children unless its look says so. A scroll always does.
+
+**Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
+
+**Look**: fill colour, second colour `gradient` and its angle `f32`, corners 4 × `f32` (top left, top right, bottom right, bottom
+left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, blur behind `f32`, cut
+off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
+without asking the engine.
+
+**Paragraph**: a style, align `u8` (0 start, 1 centre, 2 end), lines `u16` (0 is no limit, and a cut-off end shows `…`), and a
+count `u16` of pieces. A piece is a text and a style. The first style is for an empty text.
+
+**Style**: font text (empty is the phone's own), size `f32`, weight `u16`, slanted `bool`, line height `f32` (0 is the font's
+own), space between letters `f32`, colour, bits `u8` (1 underline, 2 strike through).
+
+**Shape**: 1 line (4 × `f32`), 2 rectangle (4 × `f32`, corner `f32`), 3 circle (3 × `f32`), 4 path (a count `u32` of steps: 0 move
+2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`
+and round ends `bool`. The count of shapes is a `u32` in front.
+
+**Motion**: kind `u8`. 1 is a time in ms `f32` and a curve of 4 × `f32`, as `cubic-bezier` in CSS. 2 is a spring: stiffness and
+damping `f32`. A new change to the same node starts from where it is now. With "remove animations" on, everything jumps to the
+end.
+
+**Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab. State bits: 1 can be on,
+2 is on, 4 selected, 8 disabled, 16 hidden from screen readers.
+
+## `measure`: how large a text is
+
+The engine sends a count `u32` of questions: the greatest width `i32` (-1 is no limit) and a paragraph. For each, the answer is
+width, height and first baseline as `i32`. The renderer keeps the layout and draws the same one later, so both always agree.
+
+## `deliver`: what the user did
+
+One block for each event. It starts with a `u8`:
+
+| Nr | Event | Values |
+|---|---|---|
+| 1 | `tap` | node |
+| 2 | `long` | node |
+| 3 | `drag` | node, state `u8` (0 begins, 1 moves, 2 ends, 3 taken away), x, y `f32` since it began, speed x, y `f32` in pixels a second |
+| 4 | `scrolled` | node, x, y `i32`. At most once for each frame |
+| 5 | `typed` | node, run `u32`, value text |
+| 6 | `submit` | node. The enter key of a one-line input |
+| 7 | `focus` | node, on `bool` |
+| 8 | `back` | The phone's back |
+| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool` |
+| 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
+
+## Typing
+
+The user types faster than a script answers, so the field always shows what was typed. Each `typed` counts the run up by one.
+An `input` from the engine carries the last run it knew. If the user has typed since, the renderer drops its value and takes the
+rest. The engine then hears the newer value anyway.
+
+Kinds: 0 text, 1 number, 2 email, 3 password, 4 web address, 5 phone number, 6 search. A password is never kept by the
+renderer, never read out and never in a log.

@@ -3,7 +3,7 @@
 Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
 it fails, stop and think again**, don't go on.
 
-Status: step 1 has begun. Only the arena is built.
+Status: step 1 is nearly done. Parts of later steps that need nothing from it are being built next to it, each on its own.
 
 | Step | What | Risk it removes |
 |---|---|---|
@@ -190,6 +190,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Only a type's own file can set its fields. Also new | 4 | Yes |
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
+| `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | How a fetched record says that a field was left out | 6 | |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | |

@@ -52,7 +52,8 @@ These are the only borders. Each side can be replaced alone.
 | Engine and renderer | `measure(texts)` and `present(changes)` from the engine, `deliver(event)` from the renderer |
 | Engine and phone or plugin | `start(call)` and `cancel(call)` from the engine, `complete(call, answer)` back |
 
-- Everything in `present` is one block of bytes for each change of the screen. No addresses or script values cross.
+- Everything in `present` is one block of bytes for each change of the screen, as [screen.md](screen.md) says. No addresses or
+  script values cross.
 - Every call and answer carries the number of its scope and of its run. An answer with an old number is dropped.
 - For tests there is a second one of each: a renderer that keeps the changes in a list, and a phone that gives the
   answers a test wrote.
