@@ -44,7 +44,8 @@ a whole event changes nothing here.
 
 - **No task ever reads a value of the wrong type, or a register that holds nothing** (`never_wrong_tasks`). An answer has to have
   the types that the module says. Nothing else is assumed about it.
-- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). So what
+- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). Two kinds
+  of scope of which only one can be open many times aren't the same. So what
   one version puts there, the other can read (`state_read`, `state_write`).
 - Loading a version leaves all values good for the older ones (`load_good`).
 
@@ -73,6 +74,8 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 
 ## Not proved
 
+- What the engine does by `every`, `Forget` and the times of a source. `Live` would need a clock and a phone that keeps values, and each
+  proof about state would have to know them. [Live swap](../docs/live.md) lists all that it lacks.
 - Anything about shapes: the check has them, but not what the engine reads and writes by them.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.

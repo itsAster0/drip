@@ -1450,6 +1450,10 @@ impl<'a> Body<'a> {
         let some = ACCOUNT + self.rng.below(2) as u16;
         // Tasks only start those after them, so that all of them end.
         let tasks = self.m.starts.len();
+        // It changes nothing, so the check takes it everywhere. For a first value it ends like a bug.
+        if first && self.m.scopes[usize::from(TERM) - 1].many && self.rng.percent(1) {
+            return self.ask(Op::Open, TERM.into());
+        }
         match self.rng.below(if first { 40 } else { 100 }) {
             0..22 => {
                 let types = self.holds(state);

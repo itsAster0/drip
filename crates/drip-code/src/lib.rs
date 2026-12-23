@@ -457,7 +457,7 @@ pub struct ScopeState {
     /// Something in it is private. What the phone keeps of it is sealed by its secure store before it goes into a file.
     pub private: bool,
     /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
-    /// for the app. Those of one scope run in the order of the table.
+    /// for the app. Those of one scope run in the order of the table. One that opens a scope ends there like after a bug.
     pub first: u32,
 }
 

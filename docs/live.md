@@ -119,7 +119,9 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
 - Merging lists by `key`, `saved`, events that wait for an `on`, `get()`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
-- When a value is old, `fresh for` and `keep for`. Each set of inputs has its own `updated`, and the clock is outside.
+- When a value is old, `fresh for` and `keep for`. Each set of inputs has its own `updated`, and the clock is outside. The same goes for
+  `old` and `loading`, which the engine sets itself.
+- `Forget`. For the scopes it's a `Close`, and the model has nothing on the phone that could go.
 - That no more than the wanted number stay after forgetting. The traces test it.
 - Records belong to no scope. `reads_own` and `changes_own` are about state, not about the fields of records.
 

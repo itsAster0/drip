@@ -394,9 +394,13 @@ impl Interpreter for Recorder {
     }
 }
 
-/// Another version of the module: with other code, and in some with a state that is new, gone or of another meaning.
+/// Another version of the module: with other code, and in some with a state that is new, gone or of another meaning, or with another
+/// kind of scope of the same name.
 fn second(seed: u64) -> Option<Checked> {
     let mut m = moved(random_tasks(seed, seed + 1));
+    if seed.is_multiple_of(5) {
+        m.scopes[1].many = true;
+    }
     if seed.is_multiple_of(3) {
         m.states[0].means = "other".into();
     } else if seed % 3 == 1 {

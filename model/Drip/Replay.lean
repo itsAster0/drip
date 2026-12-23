@@ -231,7 +231,8 @@ def firstValues (scope : Nat) (all : Bool) (current : Nat → Path → Option Na
       match ← go m (← newPart) current (f.begin inputs steps {} places) with
       | .done results _ =>
         modify fun a => { a with world.states := a.world.states.insert (scope, place) results }
-      | .bug _ | .stopped =>
+      -- It may open one of many, but nothing answers it.
+      | .bug _ | .stopped | .rest (.asks .Open _ _) _ =>
         bugs := bugs + 1
         if !all then return bugs
       | _ => fail "a first value that waits"

@@ -177,7 +177,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope or opens one. For the app itself, `parent`, `kind` and `key` are 0.
     fn open(
         &mut self,
         scope: u64,
@@ -187,7 +187,7 @@ pub trait Interpreter {
         engine: &mut impl Engine,
     ) -> bool;
     /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug,
-    /// or uses a closed scope, stays zero. Gives how many of those there are.
+    /// or uses a closed scope or opens one, stays zero. Gives how many of those there are.
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
