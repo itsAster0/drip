@@ -950,24 +950,37 @@ fn try_program(seed: u64) -> bool {
     if want == Err(TOO_LARGE) {
         return false;
     }
-    let limits = Limits {
-        steps: 10_000_000,
-        depth: 1000,
-        bytes: 1 << 26,
-    };
-    let mut vm = Vm::new(built.module.clone(), limits);
-    let got = match vm.run(func, &[]) {
-        Ok(value) => {
-            let ty = built.module.funcs[func].result.unwrap();
-            let hex = vm.show(value.unwrap(), ty);
-            let hex = hex.trim_matches('"');
-            let bytes = (0..hex.len() / 2)
-                .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
-                .collect();
-            Ok(String::from_utf8(bytes).unwrap())
+    let run = |event, clean_always| {
+        let limits = Limits {
+            steps: 10_000_000,
+            depth: 1000,
+            bytes: 1 << 26,
+            event,
+        };
+        let mut vm = Vm::new(built.module.clone(), limits);
+        if clean_always {
+            vm.always_clean(Some(1));
         }
-        Err(bug) => Err(format!("{bug:?}")),
+        match vm.run(func, &[]) {
+            Ok(value) => {
+                let ty = built.module.funcs[func].result.unwrap();
+                let hex = vm.show(value.unwrap(), ty);
+                let hex = hex.trim_matches('"');
+                let bytes = (0..hex.len() / 2)
+                    .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+                    .collect();
+                Ok(String::from_utf8(bytes).unwrap())
+            }
+            Err(bug) => Err(format!("{bug:?}")),
+        }
     };
+    let got = run(1 << 20, false);
+    // Room for 18 texts, 4 lists and 1 map, and the smallest pieces of cleanup at every chance.
+    let cleaned = run(9216, true);
+    assert!(
+        got == cleaned,
+        "{text}\ngave {got:?}\nand with cleanup {cleaned:?}"
+    );
     let good = want.is_ok();
     let want = want.map_err(str::to_string);
     assert!(got == want, "{text}\ngave {got:?}\nnot  {want:?}");

@@ -32,10 +32,10 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] The fast interpreter, with limits on time, memory and depth
 - [x] Memory that lasts: tables, the shared mark on lists, cleanup
 - [x] The trials from [trials](../trials), run against Luau on the same machine
-- [ ] The arena in the interpreter, and values that stay between runs
-- [ ] How long a whole cleanup stops the script, with 1,000 to 100,000 records
-- [ ] Cleanup that marks one table at a time, and works in small pieces between events. No stop longer than 1 ms with 100,000
-      records in use
+- [x] The arena in the interpreter, and values that stay between runs
+- [x] How long a whole cleanup stops the script, with 1,000 to 100,000 records
+- [x] Cleanup that marks one table at a time, and works in small pieces between events. No stop longer than 1 ms with 100,000
+      records in use. [The longest was 0.36 ms](design.md#memory)
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
@@ -44,18 +44,19 @@ Programs are written by hand as instructions. There is no source yet.
 - a warm tap makes no call to the system's allocator
 - 1,000,000 damaged modules are refused or run safely
 
-So far, on three cloud machines with AMD processors, in µs. Every answer was the same:
+So far, on four cloud machines with AMD processors, in µs. Every answer was the same:
 
 | Trial | Drip | Luau interpreter | Luau native code | Rust | Against Luau's interpreter | Against Rust |
 |---|---|---|---|---|---|---|
-| Calls | 3,208 to 3,747 | 8,229 to 8,734 | 6,198 to 7,100 | 414 to 509 | 0.38 to 0.43 | **6.3 to 9.1** |
-| Whole numbers | 3,128 to 3,873 | 5,436 to 5,725 | 2,634 to 2,955 | 856 to 1,134 | 0.57 to 0.68 | 2.8 to 4.3 |
-| Sorting | 1,119 to 1,251 | 1,724 to 1,836 | 675 to 749 | 105 to 160 | 0.65 to 0.68 | 7.0 to 10.9 |
-| Decimals | 3,943 to 4,397 | 5,651 to 6,222 | 3,234 to 3,713 | 1,296 to 1,499 | 0.64 to 0.76 | 2.6 to 3.4 |
-| One field of 10,000 records | 42 to 51 | 48 to 69 | 34 to 38 | 1.3 to 1.5 | 0.60 to 0.94 | 32 to 34 |
+| Calls | 3,185 to 3,747 | 8,229 to 9,249 | 6,198 to 7,150 | 414 to 509 | 0.34 to 0.43 | **6.3 to 9.1** |
+| Whole numbers | 3,128 to 3,873 | 5,436 to 6,767 | 2,457 to 2,955 | 856 to 1,134 | 0.51 to 0.68 | 2.8 to 4.3 |
+| Sorting | 1,119 to 1,251 | 1,724 to 1,990 | 675 to 786 | 92 to 160 | 0.57 to 0.68 | 7.0 to 12.4 |
+| Decimals | 3,234 to 4,397 | 5,651 to 6,222 | 3,029 to 3,713 | 1,227 to 1,499 | 0.54 to 0.76 | 2.6 to 3.4 |
+| One field of 10,000 records | 42 to 51 | 48 to 69 | 34 to 38 | 1.3 to 1.5 | 0.60 to 0.94 | 32 to 38 |
 
-Not reached yet: calls take more than 6 times as long as Rust, and a text made in an event still asks the system for memory.
-The programs with the same answer in Rust and in the model are 2,000,000 by now, a quarter of them damaged.
+Not reached yet: calls take more than 6 times as long as Rust. The [next instructions](next.md) save about a tenth, so on some
+machines they stay above it. A warm tap asks the system for no memory.
+The programs with the same answer in Rust and in the model are 2,100,000 by now, a quarter of them damaged.
 
 ## 2. Live swap
 
@@ -263,18 +264,8 @@ size and lines of code. **That table decides which of the two goes on.**
 
 ## The next instructions
 
-What the compiler misses, the most useful first. The wishes of the interpreter come on top.
+One change of the contract, for the wishes of the compiler and what the interpreter measured. [next.md](next.md) has the rules.
 
-1. A bug names its function and instruction, so the tool can show the line.
-2. A list goes into a call without being marked as shared. Now the next `push` copies all of it.
-3. Copying uses up steps. Now a small loop over a long list can run for minutes and stay within its limit.
-4. A `num` as text. The spec has to say how it looks.
-5. Which of two texts comes first, for `sort`, `min`, `max` and `<`.
-6. Finding and cutting text, for `split`.
-7. Several results from a call. Now a `T!`, an `int?` and an `enum` with values each make a record.
-8. Changing a list inside a record or a list in place. Now `row.cells.push(x)` copies the list.
-9. Records and lists that never change, kept in the module. Now a `let` outside of functions can't hold a record.
-10. Calling a function by its number. Now one more function asks which one it is.
-11. Putting something into the middle of a list, and joining a list of texts. Both are loops that copy.
-12. `%` for `num`.
-13. A record that is zero. Now a register is kept for it.
+- [ ] Calls whose frames lie on each other, several results, lending and taking lists, and where a bug was
+- [ ] Lists: one field of an item, a loop in one step, sums, inserting and joining. A limit on copying
+- [ ] Text and numbers: a `num` as text, comparing, splitting and cutting

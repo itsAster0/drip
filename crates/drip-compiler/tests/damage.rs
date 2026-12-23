@@ -78,6 +78,7 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
                     steps: 1000,
                     depth: 50,
                     bytes: 1 << 16,
+                    event: 1 << 13,
                 };
                 // A bug is fine, and so is running out of steps.
                 let _ = Vm::new(built.module.clone(), limits).run(*func, &[]);

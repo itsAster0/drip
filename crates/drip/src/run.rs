@@ -12,6 +12,7 @@ const LIMITS: Limits = Limits {
     steps: 200_000_000,
     depth: 10_000,
     bytes: 1 << 28,
+    event: 1 << 20,
 };
 
 /// The app with its types, after its mistakes were shown when it has any.

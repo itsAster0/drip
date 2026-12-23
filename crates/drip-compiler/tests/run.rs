@@ -7,6 +7,7 @@ const LIMITS: Limits = Limits {
     steps: 10_000_000,
     depth: 10_000,
     bytes: 1 << 26,
+    event: 1 << 20,
 };
 
 /// What `main` gives, as it is written in Drip. An error starts with `error`, a bug with `bug`, and mistakes with their code.
