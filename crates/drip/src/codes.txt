@@ -683,7 +683,7 @@ fn f(password: private text) { log(password) }
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
 === E100 This can't run yet
-The code is right, but a part of the language that it uses isn't built yet, such as screens or sources. `drip check`
+The code is right, but a part of the language that it uses isn't built yet, such as sources or motion. `drip check`
 doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
 screen Home() { icon("bell") }

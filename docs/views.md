@@ -60,10 +60,14 @@ new one would change the interpreter, the model and the format.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
+- **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
+  doesn't hang.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
 the open screens in a row and draws only the last one, and the one below while a finger drags back. `ask(Sure())` tells `open` and then
 waits for an effect without inputs. `back(true)` tells the answer.
+
+`back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
@@ -77,6 +81,8 @@ with the function and its item.
 - After a change of the list, the engine compares both from the front and from the back. What is between is looked up. So one row that
   comes or goes in 1,000 costs a comparison of 1,000 numbers, about 1 µs, and draws one row.
 - The rows stay as they are when their item and what the function took along are the same.
+- **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
+  still open when it comes back, and `back` finds the list where it was.
 - `page(source) { .. }` is written in Drip, as a `match` on what the source holds. It needs no instruction.
 
 ## What a view reads
@@ -114,7 +120,11 @@ palette, `dark` or `pressed`.
   own come first. `ink` and `font` go down to the parts inside.
 - **New colours** send only the table of colours, because parts have places in that table. New spaces and fonts work out looks again,
   and then the layout, for the nodes that exist.
-- `themed(Paper) { .. }` is a holder that says which theme counts inside.
+- `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
+  from outside may not be readable on it.
+- **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
+  has only to write one. `Paper.use()` changes it.
+- **A plain `button` has a pad**, so that it's large enough for a finger without a look.
 - `Base.with(..)` gives a value with the changes, so it can be saved. The engine makes a table from it.
 
 ## Motion
@@ -184,11 +194,21 @@ test "a tap adds one" {
 }
 ```
 
-- **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text, such as
-  the one in the same row. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
+- **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
+  by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
 
 ## Updates
 
 A new version draws every open screen again, with its start of the same name. Sites and names stay, so state does too. A part that is gone is
 gone with its state, and a state with another type begins again. When a screen itself is gone, it closes.
+
+## What is still missing
+
+- **Sources:** `page`.
+- **Parts:** `input`, `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
+- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
+- **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.
+- **Looks:** for views of one's own, `gradient`, `glass`, `selected`, `focused`, `disabled` and `wide`. A `view` in a theme, and `Base.with`.
+- **[Motion](#motion):** all of it, and `list(scroll:)`.
+- **Not checked yet:** open screens after an update, and that a warm redraw asks for no memory.
