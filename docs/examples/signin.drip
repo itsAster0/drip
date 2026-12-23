@@ -23,7 +23,7 @@ enum LoginError {
 let captcha_tries = 5
 
 scope Account(key number: text) {
-  saved login: Login? = nil          // the password goes to the secure store
+  saved login: Login? = nil // the password goes to the secure store
   saved rejected = false
   state session: Session? = nil
 }

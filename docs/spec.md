@@ -65,7 +65,8 @@ test "an empty course is 0 percent" {
 - Everything is private to its file unless it has `pub`.
 - Modules can't use each other in a circle.
 - A line break ends a statement. A line goes on when it ends with an operator, a comma or an open bracket,
-  or when the next one starts with a dot or `else`.
+  or when the next one starts with a dot or `else`. In a `match`, a line that starts with a dot is the next case.
+- Short statements can share a line, with two spaces between them: `a()  b()`.
 - `//` starts a comment. `///` describes the thing below it, and the editor shows it.
 - Values and functions are `lower_case`. Types, views, screens and effects are `Capital`.
 
@@ -85,7 +86,7 @@ test "an empty course is 0 percent" {
 | `enum` | One of several cases, each with its own values |
 | `(A, B) -> C` | A function. See [Functions as values](#functions-as-values) |
 | `type CourseId = new text` | A `text` that can't be mixed up with another `text` |
-| `duration` | A length of time: `300ms` `5s` `2m` `1h` |
+| `duration` | A length of time: `300ms` `5s` `2m` `1h` `1d` |
 | `time` | A moment |
 | `date` | A day, without a time zone |
 | `private T` | A `T` that stays out of logs, traces and replays |
@@ -685,7 +686,7 @@ use background
 job CheckForChanges(every: 2h) { sync() }
 
 // The same thing without the word
-let CheckForChanges = background.job("CheckForChanges", every: 2h) { sync() }
+let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 ```
 
 - **Every new word has this one shape:** `word Name(inputs) { body }`. A plugin can't change how code is
@@ -743,7 +744,7 @@ test "shows an error without network" {
   check(shows("offline"))
 }
 
-span "read page" { parse(page) }
+span("read page") { parse(page) }
 ```
 
 ```
@@ -836,16 +837,16 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-26 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
-they are ordinary names, so `let key = 1` is fine:
+29 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `scope` `on` `undo` |
-| Screens | `screen` `view` `look` `theme` `behavior` |
-| The phone | `effect` `needs` `has` |
+| Screens | `screen` `view` `look` `theme` `from` `behavior` |
+| The phone | `effect` `answer` `with` `needs` `has` |
 | Plugins | `word` |
 | Tests | `test` |
 

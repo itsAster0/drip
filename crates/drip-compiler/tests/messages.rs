@@ -1,0 +1,408 @@
+//! What a mistake says, word for word.
+
+use drip_compiler::{format, read};
+
+/// Source with one mistake, where and what the error is, and how to fix it.
+const MISTAKES: [(&str, &str, &str); 71] = [
+    (
+        "fn (a: int) { }",
+        "1:4 Expected the name of a function, but found `(`",
+        "",
+    ),
+    (
+        "let in = 1",
+        "1:5 `in` is a word of the language, so it can't be a name",
+        "pick another name",
+    ),
+    (
+        "fn f() {\n  if a = b { c() }\n}",
+        "2:8 `=` sets a value",
+        "to compare, use `==`",
+    ),
+    (
+        "fn f() {\n  text(\"hello)\n  go()\n}",
+        "2:8 This text has no end on its line",
+        "put a `\"` where it ends",
+    ),
+    (
+        "fn f() {\n  if a {\n    b()\n}\n\nfn g() { }",
+        "1:8 This `{` is never closed",
+        "add a `}`",
+    ),
+    (
+        "fn f() { }\n}\nfn g() { }",
+        "2:1 This `}` closes nothing",
+        "leave it out, or add what it should close",
+    ),
+    (
+        "fn f() {\n  a();\n  b();\n}",
+        "2:6 There is no `;`. The end of the line ends a statement",
+        "leave it out",
+    ),
+    (
+        "fn f() {\n  let x = a else return\n}",
+        "2:18 `return` after `else` needs braces",
+        "write `else { return }`",
+    ),
+    (
+        "fn f(x: int??) { }",
+        "1:12 A `T?` can't hold another `T?`",
+        "write one `?`",
+    ),
+    (
+        "let x = 5min",
+        "1:9 `5min` is neither a number nor a length of time",
+        "a length of time ends in `ms`, `s`, `m`, `h` or `d`",
+    ),
+    (
+        "let x = #FFF",
+        "1:9 A colour is `#` and six digits from 0 to F",
+        "write `#FFFFFF`",
+    ),
+    (
+        "let x = 'a'",
+        "1:9 Text goes between double quotes",
+        "write `\"` in place of `'`",
+    ),
+    (
+        "fn f() {\n  let x = a\n    && b\n}",
+        "3:5 A line can't start with `&&`",
+        "put it at the end of the line before",
+    ),
+    (
+        "print(1)",
+        "1:1 Only declarations can be at the top of a file",
+        "put this in a function, a screen, an `on` or a `test`",
+    ),
+    (
+        "var x = 1",
+        "1:1 A `var` can only be in a function",
+        "use `let` for a value that never changes, or `state` for one that does",
+    ),
+    ("fn f() {\n  i++\n}", "2:5 There is no `++`", "write `+= 1`"),
+    (
+        "fn f() {\n  match a {\n    .B show()\n    _ => 1\n  }\n}",
+        "3:8 Expected `=>` after the case, but found `show`",
+        "",
+    ),
+    (
+        "fn f() {\n  a() b()\n}",
+        "2:7 The statement ends before `b`",
+        "put the next statement on its own line, or two spaces after this one",
+    ),
+    (
+        "fn f() {\n  if a and b { }\n}",
+        "2:8 There is no `and`",
+        "write `&&`",
+    ),
+    (
+        "fn f() {\n  if a === b { }\n}",
+        "2:8 There is no `===`",
+        "write `==`",
+    ),
+    (
+        "/* hi */",
+        "1:1 There are no `/* */` comments",
+        "start each line with `//`",
+    ),
+    (
+        "type A = text",
+        "1:10 A type can't be a second name for another type",
+        "write `type A = new text`",
+    ),
+    (
+        "fn f() {\n  fn g() { }\n}",
+        "2:3 A function can't be inside another one",
+        "put it at the top of the file, or write `let f = x => ..`",
+    ),
+    (
+        "fn f(a) { }",
+        "1:7 `a` needs a type, but found `)`",
+        "write `a: int`, or whatever it is",
+    ),
+    (
+        "fn f() {\n  match a { Load.Failed(b) => 1 }\n}",
+        "2:13 A case starts with a dot or is `_`, but found `Load`",
+        "write `.Failed`",
+    ),
+    (
+        "let x = a ? b : c",
+        "1:11 There is no `a ? b : c`",
+        "write `if a { b } else { c }`",
+    ),
+    (
+        "let x = 99999999999999999999",
+        "1:9 This number is too large for an `int`",
+        "add `.0` to make it a `num`",
+    ),
+    (
+        "fn f() {\n  state x = 1\n}",
+        "2:3 `state` can't be inside a function or a block",
+        "use `var`, or move it to the top of the file, the screen or the view",
+    ),
+    (
+        "fn getName() { }",
+        "1:4 The name of a function is written in lower case",
+        "write `get_name`",
+    ),
+    (
+        "type point { x: int }",
+        "1:6 The name of a type starts with a capital letter",
+        "write `Point`",
+    ),
+    (
+        "function f() { }",
+        "1:1 There is no `function`",
+        "write `fn`",
+    ),
+    (
+        "class Foo { a: int }",
+        "1:1 There is no `class`",
+        "write `type`",
+    ),
+    (
+        "fn f() {\n  if (a) b()\n}",
+        "2:10 Expected a block, but found `b`",
+        "write `{ }` around what it does",
+    ),
+    (
+        "let x = a?.b",
+        "1:10 There is no `?.`",
+        "use `if let` to look inside something that can be `nil`",
+    ),
+    (
+        "fn f() -> int { return x else fail }",
+        "1:26 `else` can't be here",
+        "it goes after an `if`, after the value of a `let` or an `=`, or after a call on its own line",
+    ),
+    (
+        "let a, b = c()",
+        "1:8 Only `let` with `together` takes several names",
+        "write one `let` for each name",
+    ),
+    (
+        "fn f() {\n  x = null\n}",
+        "2:7 There is no `null`",
+        "write `nil`",
+    ),
+    (
+        "fn f() {\n  for (x in y) { }\n}",
+        "2:7 A `for` has no brackets",
+        "write `for item in items { }`",
+    ),
+    (
+        "fn f(): int { }",
+        "1:7 What a function gives comes after `->`",
+        "write `->` in place of `:`",
+    ),
+    (
+        "let x = Item { ..old, a = 1 }",
+        "1:25 A field gets its value with `:`",
+        "write `a: ..`",
+    ),
+    (
+        "let x = foo(a b)",
+        "1:15 Expected a `,` or the end of the list, but found `b`",
+        "put a `,` between them",
+    ),
+    (
+        "fn f() {\n  1 = 2\n}",
+        "2:3 Only a name, a field or a place in a list can be set",
+        "to compare, use `==`",
+    ),
+    (
+        "let t = \"{}\"",
+        "1:11 There is no value between these braces",
+        "write `\\{` for a brace",
+    ),
+    (
+        "let t = \"\\d\"",
+        "1:10 `\\d` means nothing in a text",
+        "use `\\{`, `\\\"`, `\\\\`, `\\n` or `\\t`, and `\\\\` for a `\\` itself",
+    ),
+    (
+        "state x: int?",
+        "1:14 `x` needs a value to start with, but found the end of the file",
+        "write `x = 0`, or whatever it starts with",
+    ),
+    (
+        "saved source a: int",
+        "1:20 Expected `=` and the function that fetches it, but found the end of the file",
+        "",
+    ),
+    (
+        "fn f() {\n  let x\n}",
+        "2:8 `x` needs a value, but found the end of the line",
+        "write `let x = 0`, or whatever it is",
+    ),
+    (
+        "theme A { colors { a = 1 } }",
+        "1:22 Expected `:` and a value, but found `=`",
+        "write `a: 12`, or whatever it is",
+    ),
+    (
+        "source x: int = f() keep for 1d fresh for 1h",
+        "1:33 `fresh for` goes before `keep for`",
+        "",
+    ),
+    (
+        "let x = a < b < c",
+        "1:15 Only two values can be compared at a time",
+        "write `a < b && b < c`",
+    ),
+    (
+        "let x = fail",
+        "1:13 `fail` needs to say why",
+        "write `fail(\"why\")`",
+    ),
+    (
+        "job Sync { a() }",
+        "1:10 Expected the inputs in `( )`, but found `{`",
+        "a word from a plugin is written `job Sync() { }`",
+    ),
+    (
+        "fn f() {\n  g(a, b\n  h()\n}",
+        "2:4 This `(` is never closed",
+        "add a `)`",
+    ),
+    (
+        "scope A(key id: text) {\n  fn f() { }\n}",
+        "2:3 Functions, screens and views aren't written inside a scope",
+        "put it after the scope and write `in` and the scope's name before its `{`",
+    ),
+    ("pub use a", "1:1 `pub` means nothing here", "leave it out"),
+    (
+        "let x = [1, 2: 3]",
+        "1:9 This is half a list and half a map",
+        "write `key: value` for each one, or for none",
+    ),
+    (
+        "fn f() {\n  return => 3\n}",
+        "2:10 Expected a value, but found `=>`",
+        "",
+    ),
+    ("let x = (a, b)", "1:9 Brackets hold one value", ""),
+    ("let x = [1, 2", "1:9 This `[` is never closed", "add a `]`"),
+    (
+        "fn f() {\n  while a\n  b()\n}",
+        "2:10 Expected a block, but found the end of the line",
+        "write `{ }` around what it does",
+    ),
+    (
+        "let x = ",
+        "1:8 Expected a value, but found the end of the file",
+        "",
+    ),
+    ("@", "1:1 `@` means nothing here", ""),
+    (
+        "fn f() -> T! LoginError { }",
+        "1:14 No space goes between the `!` and the kind of error",
+        "write `!LoginError`",
+    ),
+    (
+        "enum A { b }",
+        "1:10 The name of a case starts with a capital letter",
+        "write `B`",
+    ),
+    (
+        "effect A { get() { } }",
+        "1:18 An effect only says what it looks like",
+        "leave out the block. The plugin's native code does the work",
+    ),
+    (
+        "fn f() { else { } }",
+        "1:10 `else` can't be here",
+        "it goes after an `if`, after the value of a `let` or an `=`, or after a call on its own line",
+    ),
+    (
+        "let x = c => c = 1",
+        "1:16 After `=>` comes one value, and a statement needs braces",
+        "write `=> { .. }`",
+    ),
+    (
+        "fn f() {\n  retry(3) { a() } b\n}",
+        "2:20 The statement ends before `b`",
+        "put the next statement on its own line, or two spaces after this one",
+    ),
+    (
+        "let x = 1_000",
+        "1:9 A number has only digits",
+        "leave out the `_`",
+    ),
+    (
+        "test \"a {b}\" { }",
+        "1:6 The name of a test has no values in it",
+        "write `\\{` for a brace",
+    ),
+    (
+        "view A() { on open }",
+        "1:20 Expected a block, but found `}`",
+        "put it in `{ }`",
+    ),
+];
+
+#[test]
+fn each_mistake_has_one_message() {
+    for (source, message, fix) in MISTAKES {
+        let errors = read(source).errors;
+        assert_eq!(errors.len(), 1, "{source}: {errors:?}");
+        let (line, column) = errors[0].place(source);
+        assert_eq!(
+            format!("{line}:{column} {}", errors[0].message),
+            message,
+            "{source}"
+        );
+        assert_eq!(errors[0].fix.as_deref().unwrap_or(""), fix, "{source}");
+        assert!(format(source).is_err());
+    }
+}
+
+#[test]
+fn an_error_shows_its_line() {
+    let source = "fn f() {\n\tlet größe = 5min\n}\n";
+    let shown: String = read(source)
+        .errors
+        .iter()
+        .map(|error| error.show("app.drip", source))
+        .collect();
+    let name = "\
+app.drip:2:6: A name has only the letters a to z, digits and `_`
+  2 |  let größe = 5min
+    |      ^^^^^
+";
+    assert_eq!(shown, name);
+}
+
+#[test]
+fn it_goes_on_after_a_mistake() {
+    let source = r#"use 5
+type Course { id text, name: text }
+fn first(a) {
+  let = 3
+  if x = 1 {
+    pin(a b)
+    go("Hello)
+  }
+  for i of items {
+    state seen = 1
+  }
+  match x { A => 1, .B => 2, C => 3 }
+}
+look card { fill .card  pad: 12 }
+enum Step { Done, .Next }
+view Row( { text("never read") }
+
+screen Home() {
+  text("{a b}")
+  button("Go") { go() else return }
+}
+fn fine() { 1 }
+fn last() { a ! }
+"#;
+    let errors = read(source).errors;
+    let lines: Vec<usize> = errors.iter().map(|error| error.place(source).0).collect();
+    assert_eq!(
+        lines,
+        [1, 2, 3, 4, 5, 6, 7, 9, 10, 12, 14, 15, 16, 19, 20, 23]
+    );
+}

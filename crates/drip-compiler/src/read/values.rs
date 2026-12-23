@@ -1,0 +1,1065 @@
+//! Statements and values.
+
+use super::{Limits, PartKind, Place, Reader, Res, Stop};
+use crate::tree::*;
+use crate::words::{Kind, milliseconds};
+
+/// The sign, and how strongly it holds: more is stronger.
+fn sign(kind: Kind) -> Option<(Binary, u8)> {
+    Some(match kind {
+        Kind::Star => (Binary::Mul, 8),
+        Kind::Slash => (Binary::Div, 8),
+        Kind::Percent => (Binary::Rem, 8),
+        Kind::Plus => (Binary::Add, 7),
+        Kind::Minus => (Binary::Sub, 7),
+        Kind::DotDot => (Binary::Range, RANGE),
+        Kind::Less => (Binary::Less, COMPARE),
+        Kind::LessEqual => (Binary::LessEqual, COMPARE),
+        Kind::More => (Binary::More, COMPARE),
+        Kind::MoreEqual => (Binary::MoreEqual, COMPARE),
+        Kind::Equal => (Binary::Equal, 4),
+        Kind::NotEqual => (Binary::NotEqual, 4),
+        Kind::And => (Binary::And, 3),
+        Kind::Or => (Binary::Or, 2),
+        Kind::OrElse => (Binary::OrElse, 1),
+        _ => return None,
+    })
+}
+
+const RANGE: u8 = 6;
+const COMPARE: u8 = 5;
+
+impl Reader<'_> {
+    pub(super) fn statement(&mut self, place: Place) -> Res<Stmt> {
+        let start = self.at;
+        let kind = self.statement_kind(place)?;
+        Ok(Stmt {
+            kind,
+            span: self.span(start),
+        })
+    }
+
+    fn statement_kind(&mut self, place: Place) -> Res<StmtKind> {
+        match self.kind() {
+            Kind::Let | Kind::Var => return Ok(StmtKind::Let(self.let_()?)),
+            Kind::Return => {
+                self.bump();
+                let ends =
+                    matches!(self.kind(), Kind::Line | Kind::End) || super::closes(self.raw());
+                return Ok(StmtKind::Return(if ends {
+                    None
+                } else {
+                    Some(self.value()?)
+                }));
+            }
+            Kind::Break => {
+                self.bump();
+                return Ok(StmtKind::Break);
+            }
+            Kind::Continue => {
+                self.bump();
+                return Ok(StmtKind::Continue);
+            }
+            Kind::For => return self.for_(),
+            Kind::While => {
+                self.bump();
+                let condition = self.condition(Self::value)?;
+                let body = self.block(Place::Function, false)?;
+                return Ok(StmtKind::While {
+                    condition: condition.ok_or(Stop)?,
+                    body,
+                });
+            }
+            Kind::Fn => {
+                let fix = "put it at the top of the file, or write `let f = x => ..`";
+                return Err(self.error("A function can't be inside another one", fix));
+            }
+            Kind::Else => return Err(self.misplaced_else()),
+            Kind::Name => {
+                if let Some(kind) = self.word_statement(place)? {
+                    return Ok(kind);
+                }
+                self.other_language()?;
+                if self.ahead(1) == Kind::Colon {
+                    let name = self.text(self.at).to_string();
+                    let fix = format!(
+                        "write `let {name}: ..` for a new value, or `{name} = ..` to set one"
+                    );
+                    self.bump();
+                    return Err(self.error("A statement can't have a `:` here", &fix));
+                }
+            }
+            kind if sign(kind).is_some() && kind != Kind::Minus => {
+                let found = self.found();
+                let fix = "put it at the end of the line before";
+                return Err(self.error(format!("A line can't start with {found}"), fix));
+            }
+            _ => {}
+        }
+        let start = self.at;
+        let value = self.value()?;
+        let with = match self.kind() {
+            Kind::Set => None,
+            Kind::SetAdd => Some(Binary::Add),
+            Kind::SetSub => Some(Binary::Sub),
+            Kind::SetMul => Some(Binary::Mul),
+            Kind::SetDiv => Some(Binary::Div),
+            Kind::Line if self.raw() != Kind::Else => {
+                return Ok(StmtKind::Expr {
+                    value,
+                    handler: None,
+                });
+            }
+            _ => {
+                if self.raw() == Kind::Else && !matches!(value.kind, ExprKind::Call { .. }) {
+                    return Err(self.misplaced_else());
+                }
+                return Ok(StmtKind::Expr {
+                    value,
+                    handler: self.handler()?,
+                });
+            }
+        };
+        if !matches!(
+            value.kind,
+            ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Index { .. }
+        ) {
+            let fix = "to compare, use `==`";
+            return Err(self.error_at(
+                self.span(start),
+                "Only a name, a field or a place in a list can be set",
+                fix,
+            ));
+        }
+        self.bump();
+        self.join();
+        let (to, value) = (value, self.value()?);
+        Ok(StmtKind::Set {
+            to,
+            with,
+            value,
+            handler: self.handler()?,
+        })
+    }
+
+    /// A statement that starts with a word that is a name elsewhere.
+    fn word_statement(&mut self, place: Place) -> Res<Option<StmtKind>> {
+        let next = self.ahead(1);
+        let word = self.text(self.at);
+        let is_look = word == "look" && next == Kind::BraceOpen && place == Place::Behavior;
+        if next != Kind::Name && !is_look {
+            return Ok(None);
+        }
+        let (kind, places) = match word {
+            "state" | "saved" | "source" => {
+                let word = word.to_string();
+                if place == Place::Function {
+                    let fix =
+                        "use `var`, or move it to the top of the file, the screen or the view";
+                    self.error(
+                        format!("`{word}` can't be inside a function or a block"),
+                        fix,
+                    );
+                }
+                let kind = match self.state_or_source()? {
+                    ItemKind::Source(source) => StmtKind::Source(source),
+                    ItemKind::State(state) => StmtKind::State(state),
+                    _ => return Err(Stop),
+                };
+                return Ok(Some(kind));
+            }
+            "on" => (
+                StmtKind::On,
+                "the top of the file, a scope, a screen, a view or a behaviour",
+            ),
+            "look" if is_look => return Ok(Some(StmtKind::Look(self.look()?))),
+            "use" | "needs" | "type" | "enum" | "screen" | "view" | "look" | "theme" | "scope"
+            | "effect" | "behavior" => {
+                let word = word.to_string();
+                return Err(self.error(
+                    format!("`{word}` can't be inside a block"),
+                    "move it to the top of the file",
+                ));
+            }
+            _ => return Ok(None),
+        };
+        if place == Place::Function {
+            self.error(
+                "`on` can't be inside a function or a block",
+                &format!("move it to {places}"),
+            );
+        }
+        Ok(Some(kind(self.on()?)))
+    }
+
+    pub(super) fn let_(&mut self) -> Res<Let> {
+        let word = self.at;
+        let var = self.raw() == Kind::Var;
+        self.bump();
+        let mut names = vec![self.name("a name")?];
+        while self.eat(Kind::Comma) {
+            self.join();
+            names.push(self.name("a name")?);
+        }
+        let ty = self.optional_type()?;
+        if self.kind() != Kind::Set {
+            let (found, name) = (self.found(), &names[0].text);
+            let message = format!("`{name}` needs a value, but found {found}");
+            let fix = format!("write `{} {name} = 0`, or whatever it is", self.text(word));
+            return Err(self.error(message, &fix));
+        }
+        self.bump();
+        self.join();
+        let value = self.value()?;
+        if names.len() > 1 && (var || !calls_together(&value)) {
+            let fix = "write one `let` for each name";
+            self.error_at(
+                names[1].span,
+                "Only `let` with `together` takes several names",
+                fix,
+            );
+        }
+        Ok(Let {
+            var,
+            names,
+            ty,
+            value,
+            handler: self.handler()?,
+        })
+    }
+
+    /// `else fail`, `else undo`, `else { }` or `else err { }`, also on the next line.
+    fn handler(&mut self) -> Res<Option<Handler>> {
+        if self.raw() != Kind::Else {
+            return Ok(None);
+        }
+        self.join();
+        let start = self.bump();
+        let kind = match self.kind() {
+            Kind::Fail => {
+                self.bump();
+                if self.kind() == Kind::ParenOpen {
+                    let fix =
+                        "write `else { fail(\"why\") }`, or only `else fail` to pass the error on";
+                    return Err(self.error("An `else fail` has no message of its own", fix));
+                }
+                HandlerKind::Fail
+            }
+            Kind::Name if self.is("undo") && self.ahead(1) != Kind::BraceOpen => {
+                self.bump();
+                HandlerKind::Undo
+            }
+            Kind::Name if self.ahead(1) == Kind::BraceOpen => {
+                let error = Some(self.lower("the error")?);
+                HandlerKind::Block {
+                    error,
+                    body: self.block(Place::Function, false)?,
+                }
+            }
+            Kind::BraceOpen => HandlerKind::Block {
+                error: None,
+                body: self.block(Place::Function, false)?,
+            },
+            Kind::Return | Kind::Break | Kind::Continue => {
+                let word = self.text(self.at).to_string();
+                let message = format!("`{word}` after `else` needs braces");
+                return Err(self.error(message, &format!("write `else {{ {word} }}`")));
+            }
+            _ => {
+                let found = self.found();
+                let fix = "write `else { return }`, or `??` to use another value";
+                return Err(self.error(
+                    format!("Expected a block after `else`, but found {found}"),
+                    fix,
+                ));
+            }
+        };
+        Ok(Some(Handler {
+            kind,
+            span: self.span(start),
+        }))
+    }
+
+    fn for_(&mut self) -> Res<StmtKind> {
+        self.bump();
+        let head = self.condition(|r| {
+            if r.kind() == Kind::ParenOpen {
+                return Err(r.error("A `for` has no brackets", "write `for item in items { }`"));
+            }
+            let mut names = vec![r.name_or_any("a name")?];
+            if r.eat(Kind::Comma) {
+                names.push(r.name_or_any("a name")?);
+            }
+            r.expect(Kind::In, "`in` and a list")?;
+            Ok((names, r.value()?))
+        })?;
+        let body = self.block(Place::Function, false)?;
+        let (names, over) = head.ok_or(Stop)?;
+        Ok(StmtKind::For { names, over, body })
+    }
+
+    /// Reads something where the next `{` isn't a part of it.
+    pub(super) fn before_brace<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>) -> Res<T> {
+        let limits = self.limits;
+        self.limits = Limits {
+            brace: true,
+            ..limits
+        };
+        let result = read(self);
+        self.limits = limits;
+        result
+    }
+
+    /// What comes between `if`, `for` or `while` and the block. Nothing when it has a mistake.
+    fn condition<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>) -> Res<Option<T>> {
+        let mut result = self.before_brace(read);
+        if result.is_ok() && self.kind() == Kind::Set {
+            result = Err(self.error("`=` sets a value", "to compare, use `==`"));
+        }
+        if result.is_ok() && !matches!(self.kind(), Kind::BraceOpen) {
+            if !self.sign_in_letters() {
+                let found = self.found();
+                self.error(
+                    format!("Expected a block, but found {found}"),
+                    "write `{ }` around what it does",
+                );
+            }
+            result = Err(Stop);
+        }
+        self.skip_to_brace(result)
+    }
+
+    // Values.
+
+    pub(super) fn value(&mut self) -> Res<Expr> {
+        self.nested(|r| r.signs(0))
+    }
+
+    /// Values with signs between them that hold more than `weakest`.
+    fn signs(&mut self, weakest: u8) -> Res<Expr> {
+        let start = self.at;
+        let mut left = self.single()?;
+        // The last strength, and the part that breaks lines at these signs.
+        let mut last: Option<(u8, usize)> = None;
+        while let Some((with, strength)) = sign(self.kind()) {
+            if strength <= weakest {
+                break;
+            }
+            let again = last.filter(|last| last.0 == strength);
+            if again.is_some() && strength == COMPARE {
+                return Err(self.error(
+                    "Only two values can be compared at a time",
+                    "write `a < b && b < c`",
+                ));
+            }
+            if again.is_some() && strength == RANGE {
+                return Err(self.error("A range has one `..`", ""));
+            }
+            if with == Binary::Range {
+                self.tighten();
+            }
+            self.bump();
+            if with == Binary::Range {
+                self.tighten();
+                self.three_dots()?;
+            }
+            self.join();
+            let point = self.at;
+            let right = self.signs(strength)?;
+            match again {
+                Some((_, part)) => {
+                    self.parts[part].points.push(point);
+                    self.parts[part].end = self.at - 1;
+                }
+                None => {
+                    last = Some((strength, self.parts.len()));
+                    self.part(
+                        PartKind::Signs,
+                        start,
+                        if with == Binary::Range {
+                            vec![]
+                        } else {
+                            vec![point]
+                        },
+                    );
+                }
+            }
+            self.wrap()?;
+            let kind = ExprKind::Binary(with, Box::new(left), Box::new(right));
+            left = Expr {
+                kind,
+                span: self.span(start),
+            };
+        }
+        Ok(left)
+    }
+
+    fn three_dots(&mut self) -> Res<()> {
+        if self.raw() == Kind::Dot {
+            Err(self.error("There is no `...`", "write `..`"))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// One value, with `!` or `-` before it and dots, calls and places after it.
+    fn single(&mut self) -> Res<Expr> {
+        let start = self.at;
+        let with = match self.kind() {
+            Kind::Bang => Unary::Not,
+            Kind::Minus => Unary::Minus,
+            Kind::If => return self.if_(),
+            Kind::Match => return self.match_(),
+            Kind::Name if self.names_before_arrow() == 1 => return self.small(1),
+            Kind::ParenOpen => {
+                if let Some(count) = self.names_in_brackets() {
+                    return self.small_in_brackets(count);
+                }
+                return self.whole();
+            }
+            _ => return self.whole(),
+        };
+        self.bump();
+        self.tighten();
+        let value = self.nested(Self::single)?;
+        Ok(Expr {
+            kind: ExprKind::Unary(with, Box::new(value)),
+            span: self.span(start),
+        })
+    }
+
+    /// The number of names in `(a, b) =>`.
+    fn names_in_brackets(&self) -> Option<usize> {
+        let kind = |at: usize| self.words.get(at).map_or(Kind::End, |word| word.kind);
+        let (mut at, mut count) = (self.at + 1, 0);
+        while kind(at) == Kind::Name {
+            count += 1;
+            at += 1;
+            if kind(at) != Kind::Comma {
+                break;
+            }
+            at += 1;
+        }
+        (kind(at) == Kind::ParenClose && kind(at + 1) == Kind::FatArrow).then_some(count)
+    }
+
+    fn small_in_brackets(&mut self, count: usize) -> Res<Expr> {
+        let start = self.at;
+        let names = self.list(Kind::ParenClose, |r| r.name_or_any("a name"));
+        if names.len() != count {
+            return Err(Stop);
+        }
+        self.small_body(start, names)
+    }
+
+    /// `c => c.likes`
+    fn small(&mut self, count: usize) -> Res<Expr> {
+        let start = self.at;
+        let mut names = vec![];
+        for _ in 0..count {
+            names.push(self.name_or_any("a name")?);
+        }
+        self.small_body(start, names)
+    }
+
+    fn small_body(&mut self, start: usize, names: Vec<Name>) -> Res<Expr> {
+        self.expect(Kind::FatArrow, "`=>`")?;
+        let body = self.after_arrow()?;
+        Ok(Expr {
+            kind: ExprKind::Small { names, body },
+            span: self.span(start),
+        })
+    }
+
+    fn after_arrow(&mut self) -> Res<SmallBody> {
+        self.join();
+        if self.kind() == Kind::BraceOpen {
+            return Ok(SmallBody::Block(self.block(Place::Function, false)?));
+        }
+        let statement = matches!(
+            self.kind(),
+            Kind::Return | Kind::Break | Kind::Continue | Kind::Let | Kind::Var
+        );
+        let value = if statement { None } else { Some(self.value()?) };
+        let sets = matches!(
+            self.kind(),
+            Kind::Set | Kind::SetAdd | Kind::SetSub | Kind::SetMul | Kind::SetDiv
+        );
+        match value {
+            Some(value) if !sets => Ok(SmallBody::Expr(Box::new(value))),
+            _ => {
+                let fix = "write `=> { .. }`";
+                Err(self.error(
+                    "After `=>` comes one value, and a statement needs braces",
+                    fix,
+                ))
+            }
+        }
+    }
+
+    fn if_(&mut self) -> Res<Expr> {
+        let start = self.at;
+        let (mut branches, mut otherwise) = (vec![], None);
+        let (mut points, mut blocks, mut wrong) = (vec![], vec![], false);
+        loop {
+            self.bump();
+            let condition = self.condition(|r| {
+                if !r.eat(Kind::Let) {
+                    return Ok(Condition::Is(r.value()?));
+                }
+                let name = r.name("a name")?;
+                r.expect(Kind::Set, "`=` and a value that can be `nil`")?;
+                r.join();
+                Ok(Condition::Let(name, r.value()?))
+            })?;
+            blocks.push(self.at);
+            let body = self.block(Place::Function, false)?;
+            match condition {
+                Some(condition) => branches.push(Branch { condition, body }),
+                None => wrong = true,
+            }
+            if self.raw() != Kind::Else {
+                break;
+            }
+            self.join();
+            points.push(self.bump());
+            if self.kind() == Kind::If {
+                continue;
+            }
+            if self.kind() != Kind::BraceOpen {
+                let found = self.found();
+                let message = format!("Expected `if` or a block after `else`, but found {found}");
+                return Err(self.error(message, "put what it does in `{ }`"));
+            }
+            blocks.push(self.at);
+            otherwise = Some(self.block(Place::Function, false)?);
+            break;
+        }
+        if wrong {
+            return Err(Stop);
+        }
+        self.part(PartKind::If, start, points);
+        if let Some(part) = self.parts.last_mut() {
+            part.blocks = blocks;
+        }
+        Ok(Expr {
+            kind: ExprKind::If {
+                branches,
+                otherwise,
+            },
+            span: self.span(start),
+        })
+    }
+
+    fn match_(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        let value = self.condition(Self::value)?;
+        if self.kind() != Kind::BraceOpen {
+            return Err(self.expected("the cases in `{ }`"));
+        }
+        let arms = self.nested(|r| Ok(r.list(Kind::BraceClose, Self::arm)))?;
+        let value = Box::new(value.ok_or(Stop)?);
+        Ok(Expr {
+            kind: ExprKind::Match { value, arms },
+            span: self.span(start),
+        })
+    }
+
+    fn arm(&mut self) -> Res<Arm> {
+        let start = self.at;
+        let pattern = self.pattern()?;
+        if self.kind() != Kind::FatArrow {
+            let found = self.found();
+            return Err(self.error(
+                format!("Expected `=>` after the case, but found {found}"),
+                "",
+            ));
+        }
+        self.bump();
+        self.limits.dot_line = true;
+        let body = self.after_arrow();
+        self.limits.dot_line = false;
+        Ok(Arm {
+            pattern,
+            body: body?,
+            span: self.span(start),
+        })
+    }
+
+    fn pattern(&mut self) -> Res<Pattern> {
+        if self.is("_") {
+            self.bump();
+            return Ok(Pattern::Any);
+        }
+        if self.kind() == Kind::Else {
+            return Err(self.error("Every other case is `_`", "write `_ =>`"));
+        }
+        if self.kind() != Kind::Dot {
+            let mut at = self.at;
+            while self.words[at].kind == Kind::Name && self.words[at + 1].kind == Kind::Dot {
+                at += 2;
+            }
+            let fix = if self.words[at].kind == Kind::Name {
+                format!("write `.{}`", self.text(at))
+            } else {
+                String::new()
+            };
+            let found = self.found();
+            return Err(self.error(
+                format!("A case starts with a dot or is `_`, but found {found}"),
+                &fix,
+            ));
+        }
+        self.bump();
+        self.tighten();
+        let name = self.capital("a case")?;
+        let mut values = vec![];
+        if self.kind() == Kind::ParenOpen {
+            self.tighten();
+            values = self.list(Kind::ParenClose, |r| r.name_or_any("a name for the value"));
+        }
+        Ok(Pattern::Case { name, values })
+    }
+
+    /// A value with everything after it that belongs to it.
+    fn whole(&mut self) -> Res<Expr> {
+        let start = self.at;
+        let mut left = self.first()?;
+        let (mut dots, mut calls) = (vec![], vec![]);
+        loop {
+            let ended = matches!(&left.kind, ExprKind::Call { block: Some(_), .. });
+            let kind = match self.kind() {
+                // A line that starts with a dot goes on with the one before.
+                Kind::Line if self.raw() == Kind::Dot && !self.limits.dot_line => Kind::Dot,
+                kind => kind,
+            };
+            let of = match kind {
+                Kind::Dot => {
+                    self.join();
+                    self.tighten();
+                    dots.push(self.bump());
+                    self.tighten();
+                    let name = self.name("a name after the dot")?;
+                    if self.kind() == Kind::ParenOpen {
+                        calls.push(self.at - 2);
+                    }
+                    ExprKind::Member {
+                        of: Box::new(left),
+                        name,
+                    }
+                }
+                Kind::ParenOpen if !ended => {
+                    let inputs = self.call_inputs();
+                    ExprKind::Call {
+                        of: Box::new(left),
+                        inputs,
+                        block: None,
+                    }
+                }
+                Kind::BracketOpen if !ended => {
+                    self.tighten();
+                    let index = Box::new(self.only(
+                        Kind::BracketClose,
+                        "A place in a list or a map is one value",
+                    )?);
+                    ExprKind::Index {
+                        of: Box::new(left),
+                        index,
+                    }
+                }
+                Kind::BraceOpen if !ended && !self.limits.brace => match self.record_path(&left) {
+                    Some(path) => self.record(path)?,
+                    None => match left.kind {
+                        ExprKind::Name(_) | ExprKind::Member { .. } => {
+                            let block = Some(self.block(Place::Function, true)?);
+                            ExprKind::Call {
+                                of: Box::new(left),
+                                inputs: vec![],
+                                block,
+                            }
+                        }
+                        ExprKind::Call {
+                            of,
+                            inputs,
+                            block: None,
+                        } => ExprKind::Call {
+                            of,
+                            inputs,
+                            block: Some(self.block(Place::Function, true)?),
+                        },
+                        _ => break,
+                    },
+                },
+                Kind::Question if self.ahead(1) == Kind::Dot => {
+                    return Err(self.error(
+                        "There is no `?.`",
+                        "use `if let` to look inside something that can be `nil`",
+                    ));
+                }
+                Kind::Question => {
+                    return Err(
+                        self.error("There is no `a ? b : c`", "write `if a { b } else { c }`")
+                    );
+                }
+                _ => break,
+            };
+            self.wrap()?;
+            left = Expr {
+                kind: of,
+                span: self.span(start),
+            };
+        }
+        // With two calls or more the lines break before each, and without any before each dot. One call breaks in its
+        // brackets. The first dot stays where it is, as in `cards.filter(..)`.
+        if !self.limits.dot_line {
+            let first = start + 1;
+            let mut points = match calls.len() {
+                0 => dots,
+                1 => vec![],
+                _ => calls,
+            };
+            points.retain(|&at| at != first);
+            if !points.is_empty() {
+                self.part(PartKind::Dots, start, points);
+            }
+        }
+        Ok(left)
+    }
+
+    /// `(a, name: b)`
+    pub(super) fn call_inputs(&mut self) -> Vec<Arg> {
+        self.tighten();
+        self.list(Kind::ParenClose, |r| {
+            let mut name = None;
+            // After a line's start only the word itself counts, so `in: zone` works too.
+            if r.ahead(1) == Kind::Colon
+                && (r.raw() == Kind::Name || crate::words::reserved(r.text(r.at)).is_some())
+            {
+                let at = r.bump();
+                name = Some(Name {
+                    text: r.text(at).to_string(),
+                    span: r.word_span(at),
+                });
+                r.bump();
+                r.join();
+            }
+            Ok(Arg {
+                name,
+                value: r.value()?,
+            })
+        })
+    }
+
+    /// One value in brackets.
+    fn only(&mut self, close: Kind, message: &str) -> Res<Expr> {
+        let (open, errors) = (self.at, self.errors.len());
+        let mut values = self.list(close, Self::value);
+        match values.pop() {
+            Some(value) if values.is_empty() => Ok(value),
+            _ if self.errors.len() > errors => Err(Stop),
+            _ => Err(self.error_at(self.span(open), message, "")),
+        }
+    }
+
+    /// The type of a record, when `{` starts one: `Item { id: 1 }`, `Item { id, name }` or `Item { ..old }`. Everything
+    /// else is a block, as in `Swipe { remove(c) }`.
+    fn record_path(&self, of: &Expr) -> Option<Path> {
+        let mut names = vec![];
+        let mut at = of;
+        loop {
+            match &at.kind {
+                ExprKind::Member { of, name } => {
+                    names.push(name.clone());
+                    at = of;
+                }
+                ExprKind::Name(text) => {
+                    names.push(Name {
+                        text: text.clone(),
+                        span: at.span,
+                    });
+                    break;
+                }
+                _ => return None,
+            }
+        }
+        if !names[0].text.starts_with(|c: char| c.is_ascii_uppercase()) {
+            return None;
+        }
+        names.reverse();
+        let next = |count: usize| self.words.get(self.at + count);
+        let is_record = match next(1)?.kind {
+            Kind::DotDot | Kind::BraceClose => true,
+            Kind::Name => {
+                let after = next(2)?;
+                match after.kind {
+                    Kind::Colon | Kind::BraceClose => true,
+                    Kind::Comma => {
+                        let mut at = 2;
+                        while next(at)?.kind == Kind::Comma && next(at + 1)?.kind == Kind::Name {
+                            at += 2;
+                        }
+                        next(at)?.kind != Kind::FatArrow
+                    }
+                    // `Standing {`, then `safe` and `can_skip` on their own lines.
+                    Kind::Name => after.line,
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        is_record.then_some(Path {
+            names,
+            span: of.span,
+        })
+    }
+
+    fn record(&mut self, path: Path) -> Res<ExprKind> {
+        let mut from = None;
+        let first = self.at + 1;
+        let fields = self.list(Kind::BraceClose, |r| {
+            if r.raw() == Kind::DotDot {
+                if r.at != first {
+                    return Err(r.error(
+                        "The record that is copied goes first",
+                        "write `Item { ..old, count: 2 }`",
+                    ));
+                }
+                r.bump();
+                r.tighten();
+                r.three_dots()?;
+                from = Some(Box::new(r.value()?));
+                return Ok(None);
+            }
+            let name = r.name("the name of a field")?;
+            if r.kind() == Kind::Set {
+                return Err(r.error(
+                    "A field gets its value with `:`",
+                    &format!("write `{}: ..`", name.text),
+                ));
+            }
+            let mut value = None;
+            if r.eat(Kind::Colon) {
+                r.join();
+                value = Some(r.value()?);
+            }
+            Ok(Some(RecordField { name, value }))
+        });
+        Ok(ExprKind::Record {
+            path,
+            from,
+            fields: fields.into_iter().flatten().collect(),
+        })
+    }
+
+    fn first(&mut self) -> Res<Expr> {
+        let start = self.at;
+        let text = self.text(start);
+        // The words were checked before, and a wrong number has its own error.
+        let kind = match self.kind() {
+            Kind::Int => ExprKind::Int(text.parse().unwrap_or(0)),
+            Kind::Num => ExprKind::Num(text.parse().unwrap_or(0.0)),
+            Kind::Duration => ExprKind::Duration(milliseconds(text).unwrap_or(0)),
+            Kind::Color => ExprKind::Color(
+                text.get(1..)
+                    .and_then(|t| u32::from_str_radix(t, 16).ok())
+                    .unwrap_or(0),
+            ),
+            Kind::True => ExprKind::Bool(true),
+            Kind::False => ExprKind::Bool(false),
+            Kind::Nil => ExprKind::Nil,
+            Kind::Quote => return self.text_value(),
+            Kind::ParenOpen => {
+                let value = self.only(Kind::ParenClose, "Brackets hold one value")?;
+                return Ok(Expr {
+                    kind: ExprKind::Paren(Box::new(value)),
+                    span: self.span(start),
+                });
+            }
+            Kind::BracketOpen => return self.list_or_map(),
+            Kind::Dot => {
+                self.bump();
+                self.tighten();
+                let name = self.name("a name after the dot")?;
+                return Ok(Expr {
+                    kind: ExprKind::Dot(name),
+                    span: self.span(start),
+                });
+            }
+            Kind::Fail => {
+                self.bump();
+                if self.kind() != Kind::ParenOpen {
+                    return Err(self.error("`fail` needs to say why", "write `fail(\"why\")`"));
+                }
+                self.tighten();
+                let why = self.only(Kind::ParenClose, "`fail` takes one value: why it failed")?;
+                return Ok(Expr {
+                    kind: ExprKind::Fail(Box::new(why)),
+                    span: self.span(start),
+                });
+            }
+            Kind::Name if text == "has" && self.ahead(1) == Kind::Name => {
+                self.bump();
+                let path = self.path("something that the phone does")?;
+                return Ok(Expr {
+                    kind: ExprKind::Has(path),
+                    span: self.span(start),
+                });
+            }
+            Kind::Name if matches!(text, "null" | "undefined" | "None") => {
+                let message = format!("There is no `{text}`");
+                return Err(self.error(message, "write `nil`"));
+            }
+            Kind::Name if text == "not" && self.ahead(1) == Kind::Name => {
+                return Err(self.error("There is no `not`", "write `!`"));
+            }
+            Kind::Name => {
+                let name = self.name("a value")?;
+                return Ok(Expr {
+                    kind: ExprKind::Name(name.text),
+                    span: name.span,
+                });
+            }
+            Kind::Fn => {
+                return Err(self.error("A function without a name has no `fn`", "write `x => ..`"));
+            }
+            Kind::Plus if start > 0 && self.words[start - 1].kind == Kind::Plus => {
+                return Err(self.error("There is no `++`", "write `+= 1`"));
+            }
+            Kind::Line
+                if start > 1
+                    && self.words[start - 1].kind == Kind::Minus
+                    && self.text(start - 2) == "-" =>
+            {
+                return Err(self.error("There is no `--`", "write `-= 1`"));
+            }
+            _ => return Err(self.expected("a value")),
+        };
+        self.bump();
+        Ok(Expr {
+            kind,
+            span: self.span(start),
+        })
+    }
+
+    fn list_or_map(&mut self) -> Res<Expr> {
+        let start = self.at;
+        if self.ahead(1) == Kind::Colon && self.ahead(2) == Kind::BracketClose {
+            self.at += 3;
+            self.tight[start + 2] = true;
+            return Ok(Expr {
+                kind: ExprKind::Map(vec![]),
+                span: self.span(start),
+            });
+        }
+        let things = self.list(Kind::BracketClose, |r| {
+            let key = r.value()?;
+            if !r.eat(Kind::Colon) {
+                return Ok((key, None));
+            }
+            r.join();
+            Ok((key, Some(r.value()?)))
+        });
+        let span = self.span(start);
+        let count = things.iter().filter(|(_, value)| value.is_some()).count();
+        if count > 0 && count < things.len() {
+            let fix = "write `key: value` for each one, or for none";
+            return Err(self.error_at(span, "This is half a list and half a map", fix));
+        }
+        let kind = if count > 0 {
+            ExprKind::Map(
+                things
+                    .into_iter()
+                    .filter_map(|(key, value)| Some((key, value?)))
+                    .collect(),
+            )
+        } else {
+            ExprKind::List(things.into_iter().map(|(value, _)| value).collect())
+        };
+        Ok(Expr { kind, span })
+    }
+
+    pub(super) fn text_value(&mut self) -> Res<Expr> {
+        let start = self.bump();
+        let limits = std::mem::take(&mut self.limits);
+        let mut pieces = vec![];
+        loop {
+            self.join();
+            self.tighten();
+            match self.raw() {
+                Kind::Piece => {
+                    let at = self.bump();
+                    pieces.push(Piece::Text(unescape(self.text(at))));
+                }
+                Kind::ValueOpen => {
+                    self.bump();
+                    self.tighten();
+                    let value = if self.raw() == Kind::ValueClose {
+                        Err(self.error(
+                            "There is no value between these braces",
+                            "write `\\{` for a brace",
+                        ))
+                    } else {
+                        self.value()
+                    };
+                    if value.is_ok() && self.raw() != Kind::ValueClose {
+                        let found = self.found();
+                        self.error(
+                            format!("Expected the `}}` after the value, but found {found}"),
+                            "",
+                        );
+                    }
+                    if let Ok(value) = value {
+                        pieces.push(Piece::Value(value));
+                    }
+                    self.skip_to_value_end();
+                    self.tighten();
+                    self.bump();
+                }
+                // The words always have an end for each start.
+                _ => {
+                    self.bump();
+                    break;
+                }
+            }
+        }
+        self.limits = limits;
+        self.part(PartKind::Text, start, vec![]);
+        Ok(Expr {
+            kind: ExprKind::Text(pieces),
+            span: self.span(start),
+        })
+    }
+
+    fn skip_to_value_end(&mut self) {
+        let mut open = 0;
+        while self.raw() != Kind::End && (open > 0 || self.raw() != Kind::ValueClose) {
+            match self.raw() {
+                Kind::ValueOpen => open += 1,
+                Kind::ValueClose => open -= 1,
+                _ => {}
+            }
+            self.bump();
+        }
+    }
+}
+
+fn calls_together(value: &Expr) -> bool {
+    matches!(&value.kind, ExprKind::Call { of, .. } if matches!(&of.kind, ExprKind::Name(name) if name == "together"))
+}
+
+fn unescape(raw: &str) -> String {
+    let mut out = String::new();
+    let mut chars = raw.chars();
+    while let Some(c) = chars.next() {
+        out.push(match c {
+            '\\' => match chars.next() {
+                Some('n') => '\n',
+                Some('t') => '\t',
+                Some(c) => c,
+                None => '\\',
+            },
+            c => c,
+        });
+    }
+    out
+}

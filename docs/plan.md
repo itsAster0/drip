@@ -56,10 +56,10 @@ shows up in the other, and the old code is gone from memory.
 
 ## 3. Reading source
 
-- [ ] Words, line breaks and text with values in it
-- [ ] The tree for everything in the [spec](spec.md)
-- [ ] Errors that show the line and go on to find the next one
-- [ ] `drip fmt`
+- [x] Words, line breaks and text with values in it
+- [x] The tree for everything in the [spec](spec.md)
+- [x] Errors that show the line and go on to find the next one
+- [x] `drip fmt`
 - [ ] The first page of `drip guide`. Every example in it and in the spec has to be readable
 
 **Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
@@ -72,6 +72,8 @@ more, and damaged source never crashes it.
 - [ ] A warning when a value read before a possible pause is written back to the same field after it. It follows
       expressions, branches, loops, helpers, functions passed in and plugin calls, and other names for the same record
       where that is certain. It costs nothing while running
+- [ ] `Swipe { remove(c) }` is a behaviour with a block, and `Item { id }` is a record. Reading can't tell them apart, so this
+      step does
 - [ ] Private values
 - [ ] Fields that only their own file can set
 - [ ] An error message for each rule in the spec, with a way to fix it
