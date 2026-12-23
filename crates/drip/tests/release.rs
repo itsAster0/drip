@@ -440,3 +440,44 @@ fn a_lost_key_is_replaced_with_the_second_one() {
     }
     assert_eq!(Name::read(&sha256(b"a").to_string()), Some(sha256(b"a")));
 }
+
+#[test]
+fn a_bug_on_a_phone_leads_to_its_line() {
+    let project = Project::new("lines");
+    let script = "saved at = 3\nfn main() {\n  let stops = [1, 2]\n  at = stops[at]\n}\n";
+    project.write("app.drip", script);
+    project.release();
+    let build = project.build(1);
+    let lines = format!("release/sent/{}-{}.lines", build.number, build.made_for);
+    // A change after the release moves the line, and the file still has the old source.
+    project.write("app.drip", &format!("// New\n{script}"));
+    let path = format!("release/app/files/{}", build.files[0].name);
+    let module = drip_code::decode(&project.read(&path)).unwrap();
+    let start = module.starts[0].func as usize;
+    let at = module.funcs[start].code.len();
+    let shown = (0..at).map(|at| {
+        project
+            .drip(&["bug", &lines, &format!("Range {start}:{at}")])
+            .1
+    });
+    let shown: Vec<String> = shown.collect();
+    let line = |it: &String| it.starts_with("app.drip:4:") && it.contains("at = stops[at]");
+    assert!(shown.iter().any(line), "{shown:?}");
+    assert!(
+        !project.0.join("release/server").exists()
+            || !holds(&project.0.join("release/server"), "lines")
+    );
+    assert!(!holds(&project.0.join("release/app"), "lines"));
+}
+
+/// Whether a file with this ending is somewhere below the folder.
+fn holds(folder: &Path, ending: &str) -> bool {
+    std::fs::read_dir(folder).unwrap().any(|entry| {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            holds(&path, ending)
+        } else {
+            path.extension().is_some_and(|it| it == ending)
+        }
+    })
+}
