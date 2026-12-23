@@ -14,6 +14,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Act {
     Pause,
+    /// A pause during which others can run. The clock and random numbers answer at once.
+    Wait,
     Change,
     /// Uses state or a source.
     Read,
@@ -21,7 +23,7 @@ pub(crate) enum Act {
     Save,
 }
 
-const ACTS: [Act; 4] = [Act::Pause, Act::Change, Act::Read, Act::Save];
+const ACTS: [Act; 5] = [Act::Pause, Act::Wait, Act::Change, Act::Read, Act::Save];
 
 /// Where something happens, which decides what is allowed.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -66,10 +68,10 @@ impl Place {
 
     fn forbids(self, act: Act) -> bool {
         match (self, act) {
-            (Place::Here | Place::Event, _) | (_, Act::Save) => false,
+            (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
-            (_, act) => act != Act::Read,
+            (_, act) => matches!(act, Act::Pause | Act::Change),
         }
     }
 
@@ -426,7 +428,10 @@ impl<'t> Scan<'_, '_, 't> {
         match &value.kind {
             ExprKind::Small { body, .. } => self.block(body, place),
             ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
-            ExprKind::Fn(Target::Effect(..)) => {
+            ExprKind::Fn(Target::Effect(id, _)) => {
+                if self.c.is_waiting(*id) {
+                    self.step(Some(Act::Wait), None, value.span, place);
+                }
                 self.step(Some(Act::Pause), None, value.span, place)
             }
             ExprKind::Local(id) => {
@@ -493,8 +498,11 @@ impl<'t> Scan<'_, '_, 't> {
         }
         match &call.to {
             Target::Decl(id) => self.call_decl(*id, call, span, place),
-            Target::Effect(..) => {
+            Target::Effect(id, _) => {
                 self.values(call, place);
+                if self.c.is_waiting(*id) {
+                    self.step(Some(Act::Wait), None, span, place);
+                }
                 self.step(Some(Act::Pause), None, span, place);
             }
             Target::Value(value) => {
@@ -845,7 +853,7 @@ impl Checker<'_> {
                 _ => "E053",
             };
             let does = match (act, to) {
-                (Act::Pause, _) => "may pause",
+                (Act::Pause | Act::Wait, _) => "may pause",
                 (Act::Change, Some(_)) => "changes state",
                 (Act::Change, None) => "is state that changes here",
                 _ if to.is_some() => "uses state",
@@ -892,7 +900,9 @@ impl Checker<'_> {
                 .to
                 .is_none_or(|to| self.acts.units[to].file == self.language);
             let message = match (act, ends) {
-                (Act::Pause, true) => format!("`{name}` pauses here, at `{}`", step.name),
+                (Act::Pause | Act::Wait, true) => {
+                    format!("`{name}` pauses here, at `{}`", step.name)
+                }
                 (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
                 (Act::Read, true) => format!("`{name}` uses the state `{}` here", step.name),
                 (Act::Save, true) => format!("`{name}` keeps a `saved` value here"),

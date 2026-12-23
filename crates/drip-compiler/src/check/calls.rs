@@ -944,14 +944,12 @@ impl<'a> Checker<'a> {
         let before = self.errors.len();
         for late in [false, true] {
             // What the call has to give is only a hint, so it comes after the values.
-            if late
-                && let Some(hint) = hint
-                && !matches!(sig.result, Type::Generic(..))
-            {
+            if late && let Some(hint) = hint {
                 let unsettled = types.iter().any(|ty| self.known(ty).has_open());
-                if unsettled {
-                    let (result, hint) = (fill(&sig.result), hint.clone());
-                    self.learn(&result, &hint);
+                let result = self.known(&fill(&sig.result));
+                // A `T` alone gets its type from the inputs, when it's in one of them.
+                if result.has_open() && !(unsettled && matches!(sig.result, Type::Generic(..))) {
+                    self.learn(&result, hint);
                 }
             }
             for at in skip..slots.len() {
@@ -1241,7 +1239,7 @@ impl<'a> Checker<'a> {
                         "Nothing here says which type the `{}` of `{shown}` is",
                         generic.name
                     ),
-                    "write the type of the name it goes to",
+                    "say it where the value goes, as in `let x: [text] = ..`",
                 );
                 return Type::Wrong;
             }

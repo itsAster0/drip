@@ -267,7 +267,7 @@ impl<'a> Checker<'a> {
     // Finding names.
 
     /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.
-    fn sees_directly(&self, id: Id) -> bool {
+    pub fn sees_directly(&self, id: Id) -> bool {
         let decl = &self.decls[id];
         if !decl.public || self.files[decl.file].from != From::Plugin {
             return false;

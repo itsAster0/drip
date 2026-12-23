@@ -290,7 +290,7 @@ impl<'a> Checker<'a> {
                 "E074",
                 span,
                 format!("`{name}` can't be saved, because it holds {part}"),
-                "use `state`, or save only the parts it's made from",
+                "functions and what the engine owns can't be saved. Use `state`, or leave that part out",
             );
         }
     }
@@ -695,8 +695,12 @@ impl<'a> Checker<'a> {
         ] = block.statements.as_slice()
         {
             let fails = matches!(result, Type::OrError(..));
+            // An `if` alone that only sometimes returns is a longer body with its end missing.
+            let ends = matches!(&value.kind, Tree::If { otherwise: None, branches } if branches.iter().any(|branch| {
+                matches!(branch.body.statements.last(), Some(tree::Stmt { kind: tree::StmtKind::Return(_), .. }))
+            }));
             let call = matches!(value.kind, Tree::Call { .. });
-            if !nothing || fails && call {
+            if (!nothing || fails && call) && !ends {
                 let value = self.result_value(value, result);
                 // `{ flush() }` for a `nil!`: a call that gives nothing and can't fail.
                 if value.ty == Type::Nil && nothing {

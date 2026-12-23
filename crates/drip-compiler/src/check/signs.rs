@@ -948,8 +948,21 @@ impl<'a> Checker<'a> {
             }
             (Type::Named(from, _), false) if matches!(self.nodes[*from], Node::Enum(_)) => {
                 match self.pass(*from, kind) {
-                    Some(pass) if self.case_without_message(*from).is_none() => pass,
-                    _ => {
+                    Some(Pass::Same) => Pass::Same,
+                    Some(pass) => {
+                        if let Some(case) = self.case_without_message(*from) {
+                            let from = self.path_of(*from);
+                            self.error(
+                                "E042",
+                                value.span,
+                                format!("`{from}` can't be an error, because `{case}` doesn't say what went wrong"),
+                                format!("write a text after `{case}`, or use a text here"),
+                            );
+                            return never(ExprKind::Wrong);
+                        }
+                        pass
+                    }
+                    None => {
                         self.kinds_differ(*from, kind, value.span);
                         return never(ExprKind::Wrong);
                     }

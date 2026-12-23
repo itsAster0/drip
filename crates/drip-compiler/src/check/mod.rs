@@ -284,6 +284,15 @@ impl<'a> Checker<'a> {
         self.signatures();
         self.find_looks();
         self.note_needs();
+        // Values first, so that their types are known in every body. This also finds those that need themselves.
+        for id in 0..self.decls.len() {
+            if matches!(
+                self.nodes[id],
+                Node::Let(_) | Node::State(_) | Node::Source(_) | Node::Word(_)
+            ) {
+                self.value_type(id);
+            }
+        }
         for id in 0..self.decls.len() {
             self.body(id);
         }
@@ -401,18 +410,21 @@ pub(crate) fn closest<'n>(name: &str, names: impl IntoIterator<Item = &'n str>) 
     best.filter(|_| !twice).map(|(_, name)| name)
 }
 
-/// How many letters to change, add or take out.
+/// How many letters to change, add, take out or swap with the next one.
 fn distance(a: &str, b: &str) -> usize {
-    let b: Vec<char> = b.chars().collect();
-    let mut row: Vec<usize> = (0..=b.len()).collect();
-    for (i, x) in a.chars().enumerate() {
-        let mut before = row[0];
-        row[0] = i + 1;
-        for (j, y) in b.iter().enumerate() {
-            let same = before + usize::from(x != *y);
-            before = row[j + 1];
-            row[j + 1] = same.min(before + 1).min(row[j] + 1);
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    let mut rows = vec![(0..=b.len()).collect::<Vec<usize>>()];
+    for i in 1..=a.len() {
+        let mut row = vec![i];
+        for j in 1..=b.len() {
+            let same = rows[i - 1][j - 1] + usize::from(a[i - 1] != b[j - 1]);
+            let mut least = same.min(rows[i - 1][j] + 1).min(row[j - 1] + 1);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                least = least.min(rows[i - 2][j - 2] + 1);
+            }
+            row.push(least);
         }
+        rows.push(row);
     }
-    row[b.len()]
+    rows[a.len()][b.len()]
 }

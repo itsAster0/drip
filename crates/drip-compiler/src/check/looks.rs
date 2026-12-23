@@ -144,6 +144,10 @@ impl<'a> Checker<'a> {
         names.sort();
         names.dedup();
         let close = closest(name, names.iter().map(String::as_str)).map(str::to_string);
+        if let Some(close) = &close {
+            // It's meant, so it isn't also reported as a look that nothing uses.
+            self.used_looks.insert((part, close.clone()));
+        }
         let fix = match &close {
             Some(close) => format!("write `.{close}`"),
             None if names.is_empty() => {

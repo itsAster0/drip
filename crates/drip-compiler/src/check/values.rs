@@ -292,6 +292,16 @@ impl<'a> Checker<'a> {
                 );
                 return;
             }
+            (Type::View, Type::Named(id, _)) if *id == self.known.screen => {
+                let name = source.split('(').next().unwrap_or("").to_string();
+                self.error(
+                    "E010",
+                    span,
+                    format!("`{name}` is a view, and only a screen can be opened"),
+                    format!("write `screen {name}`, or draw it where it belongs"),
+                );
+                return;
+            }
             (Type::Int, Type::Duration) => {
                 let mut fix = "say which unit, as in `300ms` or `5s`".to_string();
                 if matches!(value.kind, ExprKind::Int(_)) {
@@ -308,7 +318,8 @@ impl<'a> Checker<'a> {
             _ => {}
         }
         let mut fits = self.names_that_fit(want);
-        fits.retain(|name| name != source);
+        // A function can fit by chance only.
+        fits.retain(|name| name != source && !name.ends_with("(..)") || name.starts_with('.'));
         // The type has a name of its own, so a plain value goes into it.
         let made = match want.open().0 {
             Type::Named(id, _) => match self.inside.get(id) {
@@ -404,7 +415,7 @@ impl<'a> Checker<'a> {
                         } else {
                             "state"
                         };
-                        (self.value_type(id), kind)
+                        (self.type_so_far(id), kind)
                     }
                     Node::Fn(_) | Node::Screen(_) if self.decls[id].file != self.language => {
                         if let Some(ty) = self.gives(id)
@@ -441,6 +452,11 @@ impl<'a> Checker<'a> {
         found
     }
 
+    /// The type of a value, without working it out only to offer its name.
+    fn type_so_far(&self, id: Id) -> Type {
+        self.value_types.get(&id).cloned().unwrap_or(Type::Wrong)
+    }
+
     /// What can be named or called here, without what the language brings.
     pub fn values_here(&mut self) -> Vec<(String, Type, &'static str)> {
         let mut found = vec![];
@@ -460,7 +476,7 @@ impl<'a> Checker<'a> {
                             Type::Fn(inputs, std::rc::Rc::new(function.result.clone()))
                         }
                         _ => match self.nodes[id] {
-                            Node::Let(_) | Node::State(_) | Node::Source(_) => self.value_type(id),
+                            Node::Let(_) | Node::State(_) | Node::Source(_) => self.type_so_far(id),
                             _ => continue,
                         },
                     };

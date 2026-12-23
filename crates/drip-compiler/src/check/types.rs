@@ -142,7 +142,10 @@ impl Checker<'_> {
     /// The name of a declaration, with its file when that is another one.
     pub fn path_of(&self, id: Id) -> String {
         let decl = &self.decls[id];
-        if decl.file == self.ctx.file || decl.file == self.language {
+        let here = decl.file == self.ctx.file || decl.file == self.language;
+        // Something of a plugin that is written without the plugin's name.
+        let direct = self.uses[self.ctx.file].contains(&decl.file) && self.sees_directly(id);
+        if here || direct {
             decl.name.clone()
         } else {
             format!("{}.{}", self.files[decl.file].name, decl.name)
@@ -281,9 +284,7 @@ impl Checker<'_> {
                 .or_else(|| self.unsaved_part(value, seen)),
             // A theme holds only values and looks, and the spec lets it be saved.
             Type::Named(id, _) if *id == self.known.theme => None,
-            Type::Named(id, _) if self.is_handle(*id) => {
-                Some(format!("`{}`, which the engine owns", self.path_of(*id)))
-            }
+            Type::Named(id, _) if self.is_handle(*id) => Some(format!("`{}`", self.path_of(*id))),
             Type::Named(id, of) if !seen.contains(id) => {
                 seen.push(*id);
                 of.iter()
@@ -291,6 +292,9 @@ impl Checker<'_> {
                     .or_else(|| {
                         self.parts_of(*id).iter().find_map(|(name, ty)| {
                             let part = self.unsaved_part(&ty.fill(*id, of), seen)?;
+                            if part.contains(" in ") {
+                                return Some(part);
+                            }
                             Some(format!("{part} in `{}.{name}`", self.path_of(*id)))
                         })
                     })
