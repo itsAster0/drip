@@ -28,6 +28,7 @@ class DemoActivity : Activity() {
             engine.post { page.hear(copy) }
         }
         page = Page(renderer, leave = { runOnUiThread(::finish) }, dark = { runOnUiThread { bars(it) } })
+        page.flat = intent.hasExtra("flat")
         if (intent.hasExtra("bench")) page.bench = Bench(renderer, page)
         renderer.open()
     }

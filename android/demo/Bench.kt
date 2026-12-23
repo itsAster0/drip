@@ -17,7 +17,7 @@ class Bench(private val renderer: Renderer, private val page: Page) {
         renderer.present(page.out.take())
         page.out.u8(1)
         Thread.sleep(2000)
-        for (round in 0 until 12) round(round)
+        for (round in 0 until 40) round(round)
         Log.i("drip", "bench done")
     }
 
@@ -49,8 +49,7 @@ class Bench(private val renderer: Renderer, private val page: Page) {
         fun ms(from: Long, to: Long) = "%.2f".format((to - from) / 1e6)
         Log.i(
             "drip",
-            "round $round, $size bytes: write and measure ${ms(begin, written)}, present ${ms(start, read)}, " +
-                "views ${ms(before, after)}, drawn after ${ms(start, drawn)} ms",
+            "round ${ms(begin, written)} ${ms(start, read)} ${ms(before, after)} ${ms(start, drawn)} ms, $size bytes",
         )
         out.u8(1).drop(TOP)
         renderer.present(out.take())

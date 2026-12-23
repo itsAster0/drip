@@ -9,6 +9,9 @@ import kotlin.math.min
 class Page(private val renderer: Renderer, private val leave: () -> Unit, private val dark: (Boolean) -> Unit) {
     var bench: Bench? = null
 
+    /** Without the blur, to see what it costs. */
+    var flat = false
+
     // The window
     private var width = 0
     private var height = 0
@@ -200,7 +203,7 @@ class Page(private val renderer: Renderer, private val leave: () -> Unit, privat
         val titleSize = size(title, -1)
         val barHeight = top + max(px(56), titleSize.height + px(16))
         out.make(BAR, Writer.BOX).put(0, BAR, 1).place(BAR, 0, 0, width, barHeight)
-        out.look(BAR, Skin(fill = Ink.at(GLASS), behind = px(18).toFloat()))
+        out.look(BAR, Skin(fill = Ink.at(GLASS), behind = if (flat) 0f else px(18).toFloat()))
         val middle = top + (barHeight - top - titleSize.height) / 2
         text(BAR, width, px(16), middle, titleSize.width, title, TITLE)
         out.says(TITLE, 5)

@@ -1,0 +1,62 @@
+#!/bin/sh
+# Sizes and times of the release build on the emulator. They say which version is faster, not how fast a phone is.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+open() {
+  $adb shell am force-stop drip.demo
+  $adb shell am start -W -n drip.demo/.DemoActivity "$@" > /dev/null
+}
+
+tools/apk release
+$adb install -r out/release.apk > /dev/null
+# As a phone does by itself after a while.
+$adb shell cmd package compile -m speed -f drip.demo > /dev/null
+
+$adb logcat -c
+open --es bench 1
+for _ in $(seq 60); do
+  $adb logcat -d -s drip:I | grep -q 'bench done' && break
+  sleep 1
+done
+$adb logcat -d -s drip:I | grep -o 'round .*' > out/rounds.txt
+python3 - << 'END'
+from statistics import median
+rows = [line.split()[1:] for line in open("out/rounds.txt")]
+print("100 rows,", rows[0][5], "bytes. ms, the first time and then the median of", len(rows) - 1)
+for i, name in enumerate(["the demo writes and measures", "present, on the engine's thread", "views, on the main thread", "until it is drawn"]):
+    print(f"  {name}: {rows[0][i]}, {median(float(row[i]) for row in rows[1:]):.2f}")
+END
+
+for flat in "" "--es flat 1"; do
+  open $flat
+  sleep 2
+  # Beside the fields, down to the list.
+  for _ in 1 2 3 4; do $adb shell input swipe 15 2000 15 600 400; done
+  sleep 2
+  $adb shell dumpsys gfxinfo drip.demo reset > /dev/null
+  : > out/frames.txt
+  # Android keeps only the last 120 frames.
+  for _ in 1 2 3 4 5 6; do
+    $adb shell 'input swipe 540 1900 540 700 200; sleep 1; input swipe 540 1900 540 700 200; sleep 1'
+    $adb shell dumpsys gfxinfo drip.demo framestats >> out/frames.txt
+  done
+  echo "Flings of the list ${flat:+without blur}"
+  python3 - << 'END'
+frames, names = {}, []
+for line in open("out/frames.txt"):
+    if line.startswith("Flags,"): names = line.strip().split(",")
+    elif names and line[0].isdigit() and line.count(",") > 15:
+        row = dict(zip(names, map(int, line.strip().strip(",").split(","))))
+        if row["Flags"] == 0: frames[row["IntendedVsync"]] = row
+rows = list(frames.values())
+def show(name, times):
+    times = sorted(time / 1e6 for time in times)
+    print(f"  {name}: median {times[len(times) // 2]:.1f} ms, 90% under {times[len(times) * 9 // 10]:.1f} ms")
+late = sum(row["FrameCompleted"] > row["FrameDeadline"] for row in rows)
+print(f"  {len(rows)} frames, {late} of them late")
+show("the main thread's part", [row["SyncQueued"] - row["HandleInputStart"] for row in rows])
+show("the whole frame", [row["FrameCompleted"] - row["IntendedVsync"] for row in rows])
+END
+done
+$adb shell am force-stop drip.demo
