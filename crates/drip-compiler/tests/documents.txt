@@ -1,0 +1,266 @@
+What stands around the blocks of the documents. After `===` is the document and the first line of the block. `HERE` is the block,
+or one part of it for each `HERE`. Without one, what is here goes after the block.
+=== README.md: view CourseRow(course: Course) {
+type Course { name: text, attended: int, total: int }
+fn percent(c: Course) -> int { div(c.attended * 100, c.total) }
+fn is_low(c: Course) -> bool { percent(c) < 75 }
+fn pin(c: Course) { }
+HERE
+=== spec.md: var draft = courses
+type Course { name: text, total: int = 1 }
+test "only the copy has the other record" {
+  let courses = [Course { name: "Old" }]
+  let first = courses[0]
+HERE
+  check(courses[0] == first)
+  check(courses[0].name == "New")
+  check(draft[0] != first)
+}
+=== spec.md: view OtpField(otp: Otp) {
+type Otp { sent_at: time }
+HERE
+=== spec.md: saved dark = false                       // the whole app
+type Search { words: text }
+type CourseId = new text
+enum Filter { All, Low }
+HERE
+HERE
+HERE
+view Settings() {
+HERE
+}
+=== spec.md: if a && !b { } else if c { } else { }
+enum Load { Waiting, Failed(why: text) }
+fn show(why: text) { }
+fn example(a: bool, b: bool, c: bool, load: Load, items: [int], waiting: bool) {
+HERE
+}
+=== spec.md: let advice = if must > 0 { "Attend {must}" } else { "Can skip {spare}" }
+fn advise(must: int, spare: int) -> text {
+HERE
+  return advice
+}
+test "both branches" {
+  check(advise(2, 0) == "Attend 2")
+  check(advise(0, 3) == "Can skip 3")
+}
+=== spec.md: let note = item.note else { return }          // T?
+use http
+needs Http("a.com")
+type Item { name: text, nickname: text?, note: text? }
+let url = "/"
+fn example(item: Item) {
+HERE
+}
+view Example(item: Item) {
+HERE
+}
+=== spec.md: enum LoginError {
+use http
+needs Http("a.com")
+type Login { user: text }
+type Session { number: text }
+let url = "/"
+state rejected = false
+fn is_rejected(page: http.Page) -> bool { page.status == 401 }
+fn read_session(page: http.Page) -> Session { Session { number: page.body } }
+fn show(why: text) { }
+HERE
+HERE
+fn example(login: Login) {
+HERE
+}
+=== spec.md: fn like(card: Card) {
+use http
+needs Http("a.com")
+type Card { key id: int, likes: int }
+fn like_url(card: Card) -> text { "/like/{card.id}" }
+HERE
+=== spec.md: source courses: [Course] = fetch_courses()
+type CourseId = new text
+type Course { key id: CourseId }
+type Mark { key id: int }
+type Profile { name: text }
+fn fetch_courses() -> [Course]! { [] }
+fn fetch_marks(course: CourseId) -> [Mark]! { [] }
+fn fetch_profile() -> Profile! { Profile { name: "" } }
+HERE
+=== spec.md: saved source courses: [Course] = fetch_courses() fresh for 6h
+use http
+needs Http("a.com")
+type CourseId = new text
+type BusId = new int
+type Course { key id: CourseId }
+type Rate { key id: int }
+state boarding = false
+fn fetch_courses() -> [Course]! { [] }
+fn fetch_rates() -> [Rate]! { [] }
+fn fetch_seats(bus: BusId) -> int! { bus.raw }
+view CourseRow(course: Course) { text(course.id.raw) }
+HERE
+HERE
+view Example() {
+HERE
+}
+=== spec.md: scope Account(key number: text) {
+type TermId = new text
+type Term { key id: TermId }
+type Course { key id: text }
+fn fetch_semesters() -> [Term]! { [] }
+fn fetch_courses(term: TermId) -> [Course]! { [] }
+view CourseRow(course: Course) { text(course.id) }
+HERE
+=== spec.md: on App.active { visits += 1 }
+use alerts
+use push
+use report
+saved visits = 0
+state now: time? = nil
+state next_class = ""
+HERE
+view Example() {
+  state warm = false
+HERE
+  if warm { text("Warm") }
+}
+>>> report
+state waiting: [text] = []
+pub fn send() { waiting = [] }
+=== spec.md: let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
+fn fetch_marks(id: int) -> [int]! { [id] }
+fn fetch_exams() -> [text]! { [] }
+fn example(id: int) {
+HERE
+}
+=== spec.md: fn area(w: num, h: num = 1.0) -> num { w * h }
+type Card { likes: int }
+HERE
+test "calls" {
+  let cards = [Card { likes: 0 }, Card { likes: 2 }]
+HERE
+  check(liked == [cards[1]])
+  check(first(cards) == cards[0])
+}
+=== spec.md: fn largest<T>(xs: [T], by: (T) -> num) -> T? { xs.max(by) }
+test "for any type" {
+  check(largest([1, 3, 2], by: x => x) == 3)
+  check(unique(["a", "b", "a"]) == ["a", "b"])
+}
+=== spec.md: // The view: no colours, sizes or corners
+type Course { name: text, attended: int, total: int }
+fn percent(c: Course) -> int { div(c.attended * 100, c.total) }
+fn is_low(c: Course) -> bool { percent(c) < 75 }
+fn pin(c: Course) { }
+HERE
+=== spec.md: theme Paper from Base {
+type Course { name: text }
+type Tab { title: text }
+let sample = Course { name: "Sample" }
+theme Base {
+  colors { page: #F7F7F8  card: #FFFFFF  ink: #16181D }
+  corners { card: 16  button: 12 }
+}
+view CourseRow(course: Course) { card { text(course.name) } }
+view TabBar(tabs: [Tab], selected: int) { text("{tabs.len} {selected}") }
+HERE
+fn example() {
+HERE
+}
+view Example() {
+HERE
+}
+=== spec.md: let left = account.balance - 100
+use http
+needs Http("a.com")
+type Account { balance: int }
+let url = "/"
+fn example(account: Account) -> nil! {
+HERE
+}
+=== spec.md: // The plugin `http`: only what it looks like
+type Page { body: text }
+HERE
+=== spec.md: // In the plugin `background`
+>>> background plugin
+pub type Job { name: text, every: duration, run: () -> nil! }
+HERE
+>>> app
+HERE
+fn sync() -> nil! { fail("Not yet") }
+HERE
+=== spec.md: pub behavior Swipe(away: () -> nil) {
+type Course { name: text }
+HERE
+view Example(course: Course, remove: (Course) -> nil) {
+HERE
+}
+=== spec.md: test "shows an error without network" {
+use http
+needs Http("a.com")
+source courses: [text] = fetch_courses()
+fn fetch_courses() -> [text]! {
+  let page = Http.get("/") else fail
+  return [page.body]
+}
+screen Attendance() { if let err = courses.error { text(err.message) } }
+fn parse(page: text) { }
+HERE
+fn example(page: text) {
+HERE
+}
+=== spec.md: test "old courses are fetched again" {
+use http
+needs Http("a.com")
+type Course { key id: text }
+let sample: [Course] = []
+source courses: [Course] = fetch_courses() fresh for 6h
+fn fetch_courses() -> [Course]! {
+  let page = Http.get("/") else fail
+  return [Course { id: page.body }]
+}
+screen Attendance() { list(courses.value) { c => text("{c.id}") } }
+HERE
+=== spec.md: let likes = cards.sum(.likes)                         // yes
+use http
+needs Http("a.com")
+type Card { likes: int }
+type Course { attended: int, total: int, pinned: bool = false }
+fn percent(c: Course) -> int { div(c.attended * 100, c.total) }
+fn save(c: Course) { Http.post("/save", form: ["total": "{c.total}"]) else { return } }
+test "whole columns" {
+  let cards = [Card { likes: 2 }, Card { likes: 3 }]
+  let courses = [Course { attended: 1, total: 2, pinned: true }, Course { attended: 3, total: 3 }]
+  let n = 8
+  var total = 0
+  var t = 0.0
+HERE
+  check(likes == 5)
+  check(low == [courses[0]])
+  check(total == 23)
+}
+fn example(courses: [Course]) {
+HERE
+}
+=== types.md: type StopId = new text
+test "a changed copy" {
+  let stop = Stop { id: StopId("a"), name: "Harbour" }
+  let other = renamed(stop, "Station")
+  check(other.name == "Station" && stop.name == "Harbour")
+  check(other.id.raw == "a" && other != stop)
+}
+=== types.md: fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
+test "the list that was copied stays" {
+  let stops = [Stop { id: StopId("a"), name: "Harbour" }]
+  let copy = rename_in_copy(stops, 0)
+  check(stops.len == 1 && stops[0].name == "Harbour")
+  check(copy.len == 2 && copy[0].name == "Other" && copy[1].name == "New")
+}
+=== types.md: type Page<T> { items: [T], next: text? }
+test "each one once" {
+  check(unique([1, 2, 1]) == [1, 2])
+}
+=== guide.md: enum Load { Waiting, Done(count: int), Failed(why: text) }
+test "what it says" {
+  check(tell(.Done(3)) == "3 stops" && tell(.Failed("No")) == "No" && tell(.Waiting) == "Loading")
+  check(area(2) == 2 && area(2, h: 3) == 6)
+}

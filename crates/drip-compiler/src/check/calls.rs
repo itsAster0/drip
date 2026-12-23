@@ -1464,8 +1464,7 @@ impl<'a> Checker<'a> {
         if result.has_open()
             && let Some(value) = &body.value
         {
-            let ty = value.ty.clone();
-            self.learn(result, &ty);
+            self.learn_result(result, Some(value));
         }
         let result = self.known(result);
         let inputs = inputs.iter().map(|ty| self.known(ty)).collect();

@@ -740,7 +740,7 @@ impl<'a> Checker<'a> {
             };
             if result.has_open() {
                 // A function that is passed on and gives nothing.
-                self.learn(result, &Type::Nil);
+                self.learn_result(result, None);
                 return done;
             }
             let shown = self.show(result);

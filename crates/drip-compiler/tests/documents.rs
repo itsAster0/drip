@@ -1,44 +1,312 @@
-//! The spec and the examples decide the syntax, so all of their code has to be readable.
+//! The code in the documents is right: all of it has the types and names that it needs, and what can run gives what the text says.
+//!
+//! A block stands in the document as a reader wants to see it. `documents.txt` has the names around it, and `claims.txt` what
+//! the text beside the blocks says. A block that has to be refused says so after its fence: "```drip W01".
 
-use drip_compiler::{format, read, read_fragment};
+use drip_compiler::typed::{App, DeclKind};
+use drip_compiler::{Source, Why, build, check, format, read, read_fragment};
+use drip_vm::{Limits, Vm};
+use std::collections::BTreeSet;
 
-const SPEC: &str = include_str!("../../../docs/spec.md");
-const ATTENDANCE: &str = include_str!("../../../docs/examples/attendance.drip");
-const SIGNIN: &str = include_str!("../../../docs/examples/signin.drip");
+const DOCUMENTS: [(&str, &str); 12] = [
+    ("README.md", include_str!("../../../README.md")),
+    ("spec.md", include_str!("../../../docs/spec.md")),
+    ("guide.md", include_str!("../../../docs/guide/guide.md")),
+    ("habits.md", include_str!("../../../docs/guide/habits.md")),
+    ("types.md", include_str!("../../../docs/guide/types.md")),
+    ("errors.md", include_str!("../../../docs/guide/errors.md")),
+    ("sources.md", include_str!("../../../docs/guide/sources.md")),
+    ("state.md", include_str!("../../../docs/guide/state.md")),
+    ("screens.md", include_str!("../../../docs/guide/screens.md")),
+    ("looks.md", include_str!("../../../docs/guide/looks.md")),
+    ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
+    ("tests.md", include_str!("../../../docs/guide/tests.md")),
+];
+const EXAMPLES: [(&str, &str); 2] = [
+    (
+        "attendance",
+        include_str!("../../../docs/examples/attendance.drip"),
+    ),
+    ("signin", include_str!("../../../docs/examples/signin.drip")),
+];
 
-/// Every block of code in the spec, with the line it starts on.
-fn blocks() -> Vec<(usize, String)> {
+const AROUND: &str = include_str!("documents.txt");
+const CLAIMS: &str = include_str!("claims.txt");
+
+/// Stand-ins for the plugins, and for files of the app.
+const OTHERS: [(&str, &str, bool); 9] = [
+    ("http", include_str!("plugins/http.drip"), true),
+    ("alerts", include_str!("plugins/alerts.drip"), true),
+    ("push", include_str!("plugins/push.drip"), true),
+    ("camera", include_str!("plugins/camera.drip"), true),
+    ("captcha", include_str!("plugins/captcha.drip"), true),
+    ("background", include_str!("plugins/background.drip"), true),
+    ("bus", include_str!("plugins/bus.drip"), false),
+    ("vtop", include_str!("plugins/vtop.drip"), false),
+    ("vtop_pages", include_str!("plugins/vtop_pages.drip"), false),
+];
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 10_000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+struct Block {
+    document: &'static str,
+    line: usize,
+    code: String,
+    /// The code of its mistake, when it has to have one.
+    refused: Option<String>,
+}
+
+impl Block {
+    fn place(&self) -> String {
+        format!("{}, block at {}", self.document, self.line)
+    }
+}
+
+/// Every block of code in the documents.
+fn blocks() -> Vec<Block> {
     let mut blocks = vec![];
-    let mut open: Option<(usize, String)> = None;
-    for (at, line) in SPEC.lines().enumerate() {
-        if line.starts_with("```") {
-            match open.take() {
-                Some(block) => blocks.push(block),
-                None => open = Some((at + 2, String::new())),
+    for (document, text) in DOCUMENTS {
+        let mut open: Option<Block> = None;
+        for (at, line) in text.lines().enumerate() {
+            if let Some(fence) = line.strip_prefix("```") {
+                match open.take() {
+                    Some(block) => blocks.push(block),
+                    None => {
+                        open = Some(Block {
+                            document,
+                            line: at + 2,
+                            code: String::new(),
+                            refused: fence.strip_prefix("drip ").map(str::to_string),
+                        });
+                    }
+                }
+            } else if let Some(block) = &mut open {
+                block.code.push_str(line);
+                block.code.push('\n');
             }
-        } else if let Some((_, code)) = &mut open {
-            code.push_str(line);
-            code.push('\n');
         }
+        assert!(open.is_none(), "{document}: a block has no end");
     }
     blocks
 }
 
+/// The entries of `documents.txt` or `claims.txt`: what is after `=== `, and the lines below it.
+fn entries(text: &'static str) -> impl Iterator<Item = (&'static str, &'static str)> {
+    let entries = text.split("=== ").skip(1);
+    entries.map(|entry| entry.split_once('\n').unwrap())
+}
+
+/// `let n = f() // = 3` says what comes out, so it's compared.
+fn compared(code: &str) -> String {
+    let line = |line: &str| {
+        let parts = line.split_once("// = ").and_then(|(code, value)| {
+            let name = code.trim_start().strip_prefix("let ")?.split(' ').next()?;
+            Some(format!(
+                "{}  check({name} == {value})\n",
+                code.trim_end_matches(' ')
+            ))
+        });
+        parts.unwrap_or_else(|| format!("{line}\n"))
+    };
+    code.lines().map(line).collect()
+}
+
+/// The block with what is around it. Each `HERE` takes one part of it, up to an empty line, and a `HERE` alone takes all.
+fn placed(block: &str, around: &str) -> String {
+    let markers = around.matches("HERE\n").count();
+    let parts: Vec<&str> = match markers {
+        0 => return format!("{block}\n{around}"),
+        1 => vec![block],
+        _ => block.split("\n\n").collect(),
+    };
+    assert_eq!(parts.len(), markers, "parts of\n{block}");
+    let mut parts = parts.into_iter();
+    let mut out = String::new();
+    for line in around.lines() {
+        if line.trim() == "HERE" {
+            out += parts.next().unwrap();
+        } else {
+            out += line;
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The files in `code`, where `>>> name` starts another one. They come before the stand-ins with the same name.
+fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
+    let mut sources: Vec<Source> = vec![];
+    for (at, part) in code.split(">>> ").enumerate() {
+        let (name, text) = if at == 0 {
+            (name, part)
+        } else {
+            part.split_once('\n').unwrap()
+        };
+        if text.is_empty() {
+            continue;
+        }
+        let (name, plugin) = name
+            .strip_suffix(" plugin")
+            .map_or((name, false), |name| (name, true));
+        sources.push(Source { name, text, plugin });
+    }
+    for (name, text, plugin) in OTHERS {
+        if !sources.iter().any(|source| source.name == name) {
+            sources.push(Source { name, text, plugin });
+        }
+    }
+    sources
+}
+
+struct Checked {
+    app: Option<App>,
+    codes: BTreeSet<&'static str>,
+    shown: String,
+}
+
+fn checked(sources: &[Source]) -> Checked {
+    let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+    let checked = check(sources);
+    Checked {
+        app: checked.app,
+        codes: checked.errors.iter().map(|error| error.code).collect(),
+        shown: checked.errors.iter().map(|it| it.show_in(&files)).collect(),
+    }
+}
+
+/// Runs the tests of the app's files. Gives how many passed, and what went wrong with the others. A test that needs state, effects or
+/// screens can't run yet and is left out.
+fn run(app: &App) -> (usize, String) {
+    let tests: Vec<usize> = (0..app.decls.len())
+        .filter(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)))
+        .collect();
+    let mut built = build(app, &tests).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let (mut passed, mut wrong) = (0, String::new());
+    for (at, &id) in tests.iter().enumerate() {
+        let name = &app.decls[id].name;
+        let func = match &built.runs[at].func {
+            Ok(func) => *func,
+            Err(errors) => {
+                if let Some(error) = errors.iter().find(|error| error.code != "E100") {
+                    wrong += &format!("{name}: {}\n", error.message);
+                }
+                continue;
+            }
+        };
+        let mut vm = Vm::new(built.module.clone(), LIMITS);
+        let values = match vm.run(func, &[]) {
+            Ok(values) => values,
+            Err(failure) => {
+                wrong += &format!("{name}: bug {:?}\n", failure.bug);
+                continue;
+            }
+        };
+        let both = values.iter().zip(&built.module.funcs[func].results);
+        let results: Vec<String> = both.map(|(&value, &ty)| vm.show(value, ty)).collect();
+        match built.failed(id, &results).map(|(_, why)| why) {
+            None => passed += 1,
+            Some(Why::False) => wrong += &format!("{name}: a check is false\n"),
+            Some(Why::Error(message)) => wrong += &format!("{name}: {message}\n"),
+            Some(Why::Sides(left, right)) => wrong += &format!("{name}: {left} == {right}\n"),
+        }
+    }
+    (passed, wrong)
+}
+
 #[test]
-fn examples_can_be_read() {
-    for (file, source) in [("attendance.drip", ATTENDANCE), ("signin.drip", SIGNIN)] {
-        let shown: String = read(source)
-            .errors
+fn blocks_are_right() {
+    let (mut wrong, mut passed) = (String::new(), 0);
+    let mut unused: BTreeSet<&str> = entries(AROUND).map(|(name, _)| name).collect();
+    let (mut document, mut before) = ("", String::new());
+    for block in blocks() {
+        let code = compared(&block.code);
+        if document != block.document {
+            (document, before) = (block.document, String::new());
+        }
+        before = format!("{before}{code}\n");
+        let first = block.code.lines().next().unwrap();
+        let key = format!("{document}: {first}");
+        let around = entries(AROUND).find(|(name, _)| *name == key);
+        if let Some((name, _)) = around {
+            assert!(unused.remove(name), "two blocks begin with {name}");
+        }
+        let around = around.map_or("", |(_, around)| around);
+        let place = block.place();
+        // A block is whole with what is around it, or goes on where the ones before it on the page ended.
+        let mut result = checked(&sources(&place, &placed(&code, around)));
+        if result.app.is_none() && !around.contains("HERE\n") {
+            result = checked(&sources(&place, &placed(&before, around)));
+        }
+        if result.codes != block.refused.as_deref().into_iter().collect() {
+            let expected = block.refused.as_deref().unwrap_or("nothing");
+            wrong += &format!("{place} should give {expected}:\n{}\n", result.shown);
+        } else if let Some(app) = &result.app {
+            let (good, bad) = run(app);
+            passed += good;
+            if !bad.is_empty() {
+                wrong += &format!("{place}: {bad}\n");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+    assert!(unused.is_empty(), "no block begins like these: {unused:?}");
+    assert!(passed >= 10, "only {passed} tests ran");
+}
+
+/// Each claim is a sentence of a document, with a test for it. After `bug` it has to stop with one.
+#[test]
+fn the_text_is_right() {
+    let mut wrong = String::new();
+    for (head, code) in entries(CLAIMS) {
+        let (bug, claim) = head
+            .strip_prefix("bug ")
+            .map_or((false, head), |claim| (true, claim));
+        let (document, sentence) = claim.split_once(": ").unwrap();
+        let (_, text) = DOCUMENTS
             .iter()
-            .map(|error| error.show(file, source))
-            .collect();
-        assert_eq!(shown, "");
+            .find(|(name, _)| *name == document)
+            .unwrap();
+        // A sentence can go over the end of a line.
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !flat.contains(sentence) {
+            wrong += &format!("{document} doesn't say: {sentence}\n");
+        }
+        let (top, body) = code.split_once("---\n").unwrap_or(("", code));
+        let code = format!("{top}test \"it\" {{\n{body}}}\n");
+        let result = checked(&sources("claim", &code));
+        let Some(app) = &result.app else {
+            wrong += &format!("{claim}:\n{}\n", result.shown);
+            continue;
+        };
+        let (passed, bad) = run(app);
+        if (passed == 1) == bug || bad.starts_with("it: bug") != bug {
+            wrong += &format!("{claim}: {passed} passed. {bad}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn examples_are_right() {
+    for (name, text) in EXAMPLES {
+        let result = checked(&sources(name, text));
+        assert_eq!(result.shown, "");
+        let (passed, wrong) = run(&result.app.unwrap());
+        assert_eq!(wrong, "");
+        // The test of `signin` needs effects.
+        assert_eq!(passed, if name == "attendance" { 3 } else { 0 });
     }
 }
 
 #[test]
 fn examples_are_formatted() {
-    for source in [ATTENDANCE, SIGNIN] {
+    for (name, source) in EXAMPLES {
         let formatted = format(source).unwrap();
         for (line, (left, right)) in source.lines().zip(formatted.lines()).enumerate() {
             // The formatter puts one space before a comment that stands alone behind code.
@@ -47,32 +315,33 @@ fn examples_are_formatted() {
                     .map(|part| part.trim_end().to_string())
                     .collect::<Vec<_>>()
             };
-            assert_eq!(code(left), code(right), "line {}", line + 1);
+            assert_eq!(code(left), code(right), "{name}, line {}", line + 1);
         }
         assert_eq!(source.lines().count(), formatted.lines().count());
     }
 }
 
 #[test]
-fn the_code_in_the_spec_can_be_read() {
-    let blocks = blocks();
-    assert!(blocks.len() >= 23, "only {} blocks", blocks.len());
+fn every_block_can_be_read_alone() {
     let mut shown = String::new();
-    for (line, code) in &blocks {
-        for error in read_fragment(code).errors {
-            shown += &error.show(&format!("spec.md, block at {line}"), code);
+    for block in blocks() {
+        for error in read_fragment(&block.code).errors {
+            shown += &error.show(&block.place(), &block.code);
         }
     }
     assert_eq!(shown, "");
 }
 
 #[test]
-fn whole_files_in_the_spec_can_be_formatted() {
+fn whole_files_in_the_documents_can_be_formatted() {
     let mut files = 0;
-    for (line, code) in blocks() {
-        let Ok(once) = format(&code) else { continue };
+    for block in blocks() {
+        if !read(&block.code).errors.is_empty() {
+            continue;
+        }
+        let once = format(&block.code).unwrap();
         files += 1;
-        assert_eq!(format(&once).unwrap(), once, "spec.md, block at {line}");
+        assert_eq!(format(&once).unwrap(), once, "{}", block.place());
     }
-    assert!(files >= 12, "only {files} files");
+    assert!(files >= 30, "only {files} files");
 }

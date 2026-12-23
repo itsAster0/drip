@@ -1,7 +1,7 @@
 //! What a type is called, what it can do and what fits where.
 
 use super::{Checker, Node};
-use crate::typed::{Ability, Generic, Id, Type};
+use crate::typed::{Ability, Expr, ExprKind, Generic, Id, Type};
 use std::rc::Rc;
 
 impl Type {
@@ -177,6 +177,18 @@ impl Checker<'_> {
         // A `nil` alone can be the start of any `T?`. Inside another type it's an answer.
         if *got != Type::Nil || !matches!(want, Type::Open(_) | Type::Maybe(_)) {
             self.learn_parts(want, got);
+        }
+    }
+
+    /// The same for what a function gives. One that gives nothing has said so, unless it says `nil`.
+    pub fn learn_result(&mut self, want: &Type, value: Option<&Expr>) {
+        match value {
+            Some(Expr {
+                kind: ExprKind::Nil,
+                ..
+            }) => {}
+            Some(value) => self.learn_parts(want, &value.ty.clone()),
+            None => self.learn_parts(want, &Type::Nil),
         }
     }
 

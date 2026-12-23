@@ -1,4 +1,5 @@
-//! The pages of `drip guide`: they are printed, short, and their code is right.
+//! The pages of `drip guide`: they are printed, short and formatted, and what they say about habits is right. The types and names in their
+//! blocks are checked by `documents.rs` of the compiler.
 
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
@@ -251,23 +252,6 @@ fn mistakes(file: &str, code: &str) -> String {
         .iter()
         .map(|error| error.show_in(&files) + "\n")
         .collect()
-}
-
-/// A block is a file of its own, or goes on where the ones before it on the page ended.
-#[test]
-fn blocks_have_right_names_and_types() {
-    let mut shown = String::new();
-    for name in TOPICS.iter().chain(&["guide"]) {
-        let mut before = String::new();
-        for (line, code) in blocks(&page(name)) {
-            let file = format!("{name}.md, block at {line}");
-            before = format!("{before}{code}\n");
-            if !mistakes(&file, &code).is_empty() {
-                shown += &mistakes(&file, &before);
-            }
-        }
-    }
-    assert!(shown.is_empty(), "{shown}");
 }
 
 /// A line of code in each place where it could stand, with the names that the page uses.

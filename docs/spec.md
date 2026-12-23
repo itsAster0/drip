@@ -1,6 +1,6 @@
 # The language, version 1 draft
 
-23 December 2026. Nothing here is built. How it will work inside is in [design.md](design.md), the order of work
+23 December 2026. What is built so far is in the plan. How it works inside is in [design.md](design.md), the order of work
 in [plan.md](plan.md), and what waits for a second version in [later.md](later.md).
 
 Three rules decide the rest:
@@ -13,12 +13,16 @@ Three rules decide the rest:
 
 ```
 use http
-use vtop
 needs Http("vtop.vitap.ac.in")
 
 type Course { key id: text, name: text, attended: int, total: int, pinned: bool = false }
 
-saved source courses: [Course] = vtop.fetch_courses()
+saved source courses: [Course] = fetch_courses()
+
+fn fetch_courses() -> [Course]! {
+  let page = Http.get("/attendance") else fail
+  return [Course { id: "a", name: page.body, attended: 9, total: 12 }] // a real one reads more out of the page
+}
 
 fn percent(c: Course) -> int {
   if c.total == 0 { 0 } else { div(c.attended * 100, c.total) }
@@ -26,7 +30,7 @@ fn percent(c: Course) -> int {
 
 fn pin(course: Course) {
   course.pinned = !course.pinned
-  vtop.save_pin(course.id, course.pinned) else undo
+  Http.post("/pin", form: ["id": course.id, "pinned": "{course.pinned}"]) else undo
 }
 
 view CourseRow(course: Course) {
@@ -276,7 +280,8 @@ Both use `else`:
 let note = item.note else { return }          // T?
 let page = Http.get(url) else err { return }  // T!
 let name = item.nickname ?? item.name
-if let note = item.note { text(note) }
+
+if let note = item.note { text(note) }        // in a view
 ```
 
 - `else` comes after the value of a `let` or an `=`, or after a call on its own line. Its block has to leave
@@ -303,6 +308,7 @@ enum LoginError {
 fn sign_in(login: Login) -> Session!LoginError {
   let page = Http.post(url) else fail        // becomes Other
   if is_rejected(page) { fail(.WrongPassword) }
+  return read_session(page)
 }
 
 let session = sign_in(login) else err {
@@ -339,9 +345,9 @@ ends the event. It only works where an effect can fail.
 A `source` is state that is fetched, kept and fetched again when it gets old. It's how anything is cached.
 
 ```
-source courses: [Course] = vtop.fetch_courses()
-source marks(course: CourseId): [Mark] = vtop.fetch_marks(course)
-saved source profile: Profile = vtop.fetch_profile() fresh for 6h
+source courses: [Course] = fetch_courses()
+source marks(course: CourseId): [Mark] = fetch_marks(course)
+saved source profile: Profile = fetch_profile() fresh for 6h
 ```
 
 | Part | Meaning |
@@ -370,12 +376,12 @@ saved source profile: Profile = vtop.fetch_profile() fresh for 6h
 ### Getting old
 
 ```
-saved source courses: [Course] = vtop.fetch_courses() fresh for 6h
-saved source rates: [Rate] = bank.fetch_rates() fresh for 5m keep for 1d
-source seats(bus: BusId): int = buses.fetch_seats(bus) fresh for if boarding { 10s } else { 5m }
+saved source courses: [Course] = fetch_courses() fresh for 6h
+saved source rates: [Rate] = fetch_rates() fresh for 5m keep for 1d
+source seats(bus: BusId): int = fetch_seats(bus) fresh for if boarding { 10s } else { 5m }
 
 fn register(course: Course) -> nil! {
-  vtop.register(course.id) else fail
+  Http.post("/register", form: ["id": course.id.raw]) else fail
   courses.expire()                        // the list has changed on the server
 }
 
@@ -402,11 +408,11 @@ A `scope` holds everything that belongs to one account, one semester or one docu
 
 ```
 scope Account(key number: text) {
-  saved source semesters: [Term] = vtop.fetch_semesters()
+  saved source semesters: [Term] = fetch_semesters()
 }
 
 scope Semester(key term: TermId) in Account {
-  saved source courses: [Course] = vtop.fetch_courses(term) fresh for 6h
+  saved source courses: [Course] = fetch_courses(term) fresh for 6h
 }
 
 screen Attendance() in Semester { list(courses.value) { c => CourseRow(c) } }
@@ -430,11 +436,12 @@ A tap is an event, and so is everything that happens outside the screen. `on` ha
 
 ```
 on App.active { visits += 1 }
-on App.background { log.flush() }
-on Push.opened { note => go(page_of(note)) }
+on App.background { report.send() }
+on Push.opened { note => go(push.page_of(note)) }
 on every(1s) { now = Clock.now() }
-on open { wait(350ms)  warm = true }
-on change(next_class, after: 300ms) { LiveNote.show(next_class) }
+on change(next_class, after: 300ms) { alerts.show(next_class) }
+
+on open { wait(350ms)  warm = true }          // only in a screen or a view
 ```
 
 - At the top of a file, `on` works for as long as the app runs. In a screen or view, it works while that is
@@ -453,7 +460,7 @@ on change(next_class, after: 300ms) { LiveNote.show(next_class) }
 ## Several things at once
 
 ```
-let marks, exams = together(vtop.fetch_marks(id), vtop.fetch_exams()) else err { return }
+let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 ```
 
 Each part has to give a `T!`. They all start at once, and the first failure cancels the others. This is the
@@ -465,8 +472,8 @@ only place where `let` takes several names.
 fn area(w: num, h: num = 1.0) -> num { w * h }
 fn first<T>(xs: [T]) -> T? { xs.get(0) }
 
-area(2, h: 3)
-cards.filter(c => c.likes > 0)
+let size = area(2, h: 3)                      // = 6
+let liked = cards.filter(c => c.likes > 0)
 ```
 
 - A body with one expression gives its value. A longer body uses `return`.
@@ -484,10 +491,14 @@ cards.filter(c => c.likes > 0)
 ### Functions for any type
 
 ```
-fn largest<T>(xs: [T], by: (T) -> num) -> T? { }
-fn unique<T: Key>(xs: [T]) -> [T] { }
+fn largest<T>(xs: [T], by: (T) -> num) -> T? { xs.max(by) }
+fn unique<T: Equal>(xs: [T]) -> [T] {
+  var seen: [T] = []
+  for x in xs { if !seen.has(x) { seen.push(x) } }
+  return seen
+}
 type Page<T> { items: [T], next: text? }
-view Picker<T>(items: [T], row: (T) -> view) { }
+view Picker<T>(items: [T], row: (T) -> view) { list(items) { item => row(item) } }
 ```
 
 A `T` can be kept, passed on and given back. For anything else, the function takes another function, or asks
@@ -615,7 +626,8 @@ theme Paper from Base {
   view TabBar(tabs: [Tab], selected: int) { }     // built in another way, with the same inputs
 }
 
-Theme.use(Paper)                                  // the whole app
+Theme.use(Paper)                                  // the whole app, in an event
+
 themed(Paper) { CourseRow(sample) }               // only this part, such as a preview
 ```
 
@@ -643,7 +655,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
   be different afterwards.
 - **The build warns when an old value is written back after a pause:**
 
-```
+```drip W01
 let left = account.balance - 100
 Http.post(url) else fail                 // others may change the balance meanwhile
 account.balance = left                   // warning: worked out before the pause on the line above
@@ -681,7 +693,7 @@ with the engine use the same things**, so nothing is possible for them alone.
 // The plugin `http`: only what it looks like
 pub effect Http(host: text) {
   get(url: text) -> Page!
-  post(url: text, form: private [text: text]) -> Page!
+  post(url: text, form: private [text: text] = [:]) -> Page!
 }
 
 // The plugin `camera`
@@ -698,7 +710,7 @@ pub effect Camera { photo() -> Image!  on code: text }
 
 ```
 // In the plugin `background`
-pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { }
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
 
 // In the app
 use background
@@ -768,10 +780,10 @@ span("read page") { parse(page) }
 
 ```
 test "old courses are fetched again" {
-  answer(vtop.fetch_courses, sample)
+  answer(fetch_courses, sample)
   open(Attendance())
   Clock.move(7h)
-  check(calls(vtop.fetch_courses) == 2)
+  check(calls(fetch_courses) == 2)
 }
 ```
 
@@ -827,7 +839,8 @@ let low = courses.filter(c => percent(c) < 75)        // yes, percent is simple
 for c in courses { if c.pinned { total += c.total } } // yes
 for i in 0..n { total += i % 7 }                      // yes, 256 at a time
 for i in 0..n { t = t * 0.9 + i }                     // no, each step needs the last one
-for c in courses { vtop.save(c) }                     // no, it uses an effect
+
+for c in courses { save(c) }                          // no, it uses an effect
 ```
 
 Simple means that it reads fields, constants and names from outside, and uses numbers, comparisons, `if`,

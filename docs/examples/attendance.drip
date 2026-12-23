@@ -1,4 +1,4 @@
-// A paper test of docs/spec.md. Nothing can run this yet.
+// A test of docs/spec.md with a real screen. Its tests run, and the screen itself waits for step 7 of the plan.
 // The rules come from VIT-AP Mate's `attendance_model.luau`: how many classes a student can miss.
 // Reading the page and the plans up to an exam are left out.
 use vtop
