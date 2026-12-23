@@ -1,0 +1,15 @@
+type Course { key id: text, name: text }
+
+/// The courses with a new name for the first one, to look at before it's saved.
+pub fn preview(courses: [Course], name: text) -> [Course] {
+  var draft = courses
+  draft[0].name = name
+  return draft
+}
+
+test "the preview has the new name" {
+  let courses = [Course { id: "a", name: "Algebra" }, Course { id: "b", name: "Botany" }]
+  let draft = preview(courses, "Algebra 2")
+  check(draft.len == 2)
+  check(draft[0].name == "Algebra 2")
+}

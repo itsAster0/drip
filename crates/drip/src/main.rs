@@ -18,6 +18,7 @@ drip fix <files>                           Makes the changes that have only one 
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
+drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
 drip explain <code>                        Explains a mistake, such as E013, with an example
 drip guide [topic]                         Explains the language";
 
@@ -31,7 +32,7 @@ fn main() -> ExitCode {
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
     let flag = match command {
         "fmt" => "--check",
-        "check" | "at" => "--json",
+        "check" | "at" | "docs" => "--json",
         _ => "",
     };
     let (flags, rest): (Vec<&String>, Vec<&String>) = rest.iter().partition(|arg| *arg == flag);
@@ -43,6 +44,7 @@ fn main() -> ExitCode {
         ("guide", [topic]) => print(guide::page(Some(topic))),
         ("explain", [code]) => print(explain::explain(code)),
         ("at", [place]) => question(place, flag),
+        ("docs", [name]) => Some(docs(name, flag)),
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag)),
         ("fix", [_, ..]) => Some(fix(&rest)),
@@ -203,6 +205,41 @@ fn fix(files: &[&String]) -> bool {
 
 fn count(number: usize, what: &str) -> String {
     format!("{number} {what}{}", if number == 1 { "" } else { "s" })
+}
+
+/// `drip docs stops.drip`, or `drip docs http` for `http.drip` here or in `plugins`.
+fn docs(name: &str, as_json: bool) -> bool {
+    let file = if name.ends_with(".drip") {
+        name.to_string()
+    } else {
+        let file = format!("{name}.drip");
+        let plugin = format!("plugins/{file}");
+        let found = [file, plugin]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).is_file());
+        let Some(found) = found else {
+            eprintln!("There is no `{name}.drip` here, and none in `plugins`");
+            return false;
+        };
+        found
+    };
+    let (apps, good) = read_apps(&[&file]);
+    let Some(app) = apps.first().filter(|_| good) else {
+        return false;
+    };
+    let docs = match drip_compiler::docs(&app.sources(), 0) {
+        Ok(docs) => docs,
+        Err(errors) => {
+            show(&file, &app.files[0].text, &errors);
+            return false;
+        }
+    };
+    if as_json {
+        println!("{}", json::docs(&docs));
+    } else {
+        print!("{}", docs.show());
+    }
+    true
 }
 
 /// `drip at stops.drip:12:7`

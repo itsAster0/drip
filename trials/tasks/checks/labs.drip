@@ -1,0 +1,23 @@
+test "hidden: a lab" {
+  let lab = Course { name: "Physics", attended: 11, total: 16, counted: 14, lab: true }
+  let now = of_course(lab)
+  check(now.attended == 5)
+  check(now.held == 7)
+  check(now.waiting == 1)
+}
+
+test "hidden: half a session is rounded up when it was held" {
+  let lab = Course { name: "Physics", attended: 11, total: 16, counted: 13, lab: true }
+  let now = of_course(lab)
+  check(now.attended == 5)
+  check(now.held == 7)
+  check(now.waiting == 2)
+}
+
+test "hidden: a course that isn't a lab" {
+  let course = Course { name: "Algebra", attended: 11, total: 16, counted: 14, lab: false }
+  let now = of_course(course)
+  check(now.attended == 11)
+  check(now.held == 14)
+  check(now.waiting == 2)
+}

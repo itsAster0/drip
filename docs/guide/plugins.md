@@ -33,7 +33,7 @@ view ScanButton() {
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails.
 - The engine asks the user for permission at the first use. A no is the error `.Denied`.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
-- `app.drip` picks who does the work: `answer Http with http_android`.
+- The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
 
 ## What a plugin can add
 

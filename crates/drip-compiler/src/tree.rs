@@ -35,10 +35,10 @@ pub enum ItemKind {
     Use(Name),
     /// `needs Http("example.com")`
     Needs(Expr),
-    /// `answer Http with http_android`
+    /// `answer Http with http_android` in the app, or `answer Http` in the plugin that does it.
     Answer {
         effect: Path,
-        with: Path,
+        with: Option<Path>,
     },
     Let(Let),
     State(State),

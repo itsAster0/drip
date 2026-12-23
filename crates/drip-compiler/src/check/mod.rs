@@ -15,6 +15,8 @@ mod types;
 mod values;
 pub(crate) mod walk;
 
+pub(crate) use names::Found as Meaning;
+
 use crate::error::{Edit, Error, Note, Span};
 use crate::tree;
 use crate::typed::*;
@@ -61,7 +63,7 @@ pub(crate) enum Node<'a> {
     Test(&'a tree::Test),
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
-    Answer(&'a tree::Path, &'a tree::Path),
+    Answer(&'a tree::Path, Option<&'a tree::Path>),
 }
 
 /// The declarations of the language that the compiler has to know about.
@@ -299,6 +301,7 @@ impl<'a> Checker<'a> {
         for id in 0..self.decls.len() {
             self.body(id);
         }
+        self.who_answers();
         self.unused_looks();
         self.hard_to_read();
         self.what_it_does();

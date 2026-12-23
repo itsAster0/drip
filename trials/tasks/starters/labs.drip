@@ -1,0 +1,24 @@
+/// What the college sends for one course, in periods.
+pub type Course { name: text, attended: int, total: int, counted: int, lab: bool }
+/// `held` were counted already, and `waiting` were held but aren't posted yet.
+pub type Sessions { attended: int, held: int, waiting: int }
+
+pub fn sessions(attended: int, total: int, counted: int, lab: bool) -> Sessions {
+  let size = if lab { 2 } else { 1 }
+  return Sessions {
+    attended: div(attended, size)
+    held: div(counted, size)
+    waiting: div(total - counted, size)
+  }
+}
+
+pub fn of_course(course: Course) -> Sessions {
+  return sessions(course.attended, course.counted, course.total, course.lab)
+}
+
+test "periods that aren't a lab count as they are" {
+  let now = sessions(11, 16, 14, false)
+  check(now.attended == 11)
+  check(now.held == 14)
+  check(now.waiting == 2)
+}

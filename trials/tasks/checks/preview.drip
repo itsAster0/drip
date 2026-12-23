@@ -1,0 +1,19 @@
+test "hidden: the list itself keeps its name" {
+  let courses = [Course { id: "a", name: "Algebra" }, Course { id: "b", name: "Botany" }]
+  let draft = preview(courses, "Algebra 2")
+  check(courses[0].name == "Algebra")
+  check(draft[0].name == "Algebra 2")
+  check(draft[0].id == "a")
+}
+
+test "hidden: the other records are the same ones" {
+  let courses = [Course { id: "a", name: "Algebra" }, Course { id: "b", name: "Botany" }]
+  let draft = preview(courses, "Algebra 2")
+  check(draft.len == 2)
+  check(draft[1] == courses[1])
+}
+
+test "hidden: the list can be empty" {
+  let none: [Course] = []
+  check(preview(none, "Algebra 2").len == 0)
+}

@@ -1,0 +1,11 @@
+test "hidden: four texts" {
+  let all = [
+    Registration { id: "a", grade: 9 }
+    Registration { id: "b", grade: 0 }
+    Registration { id: "c", grade: nil }
+  ]
+  check(grade_text(all, "a") == "9")
+  check(grade_text(all, "b") == "0")
+  check(grade_text(all, "c") == "Pending")
+  check(grade_text(all, "d") == "Not enrolled")
+}

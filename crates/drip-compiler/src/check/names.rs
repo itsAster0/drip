@@ -17,8 +17,9 @@ pub(crate) enum Found {
     File(usize),
 }
 
-/// Words that people bring from other languages, and what they are called here.
-pub(crate) const HABITS: [(&str, &str); 22] = [
+/// Words that people bring from other languages, and what they are called here. What follows a name, as in `get(0)`, is
+/// for a member.
+pub(crate) const HABITS: [(&str, &str); 46] = [
     ("string", "text"),
     ("String", "text"),
     ("str", "text"),
@@ -29,18 +30,42 @@ pub(crate) const HABITS: [(&str, &str); 22] = [
     ("boolean", "bool"),
     ("Bool", "bool"),
     ("Int", "int"),
+    ("Integer", "int"),
+    ("Long", "int"),
+    ("Float", "num"),
+    ("Double", "num"),
+    ("Boolean", "bool"),
     ("length", "len"),
     ("size", "len"),
     ("append", "push"),
     ("add", "push"),
+    ("push_back", "push"),
+    ("removeAt", "remove"),
+    ("delete", "remove"),
     ("contains", "has"),
     ("includes", "has"),
     ("print", "log"),
+    ("println", "log"),
     ("Text", "text"),
     ("Column", "column"),
     ("Row", "row"),
     ("Button", "button"),
     ("reversed", "reverse"),
+    ("sorted", "sort"),
+    ("sortedBy", "sort"),
+    ("sortBy", "sort"),
+    ("sumOf", "sum"),
+    ("minBy", "min"),
+    ("maxBy", "max"),
+    ("joined", "join"),
+    ("joinToString", "join"),
+    ("firstOrNull", "get(0)"),
+    ("first", "get(0)"),
+    ("first", "find"),
+    ("isEmpty", "len == 0"),
+    ("is_empty", "len == 0"),
+    ("isNotEmpty", "len > 0"),
+    ("forEach", "for"),
 ];
 
 impl Checker<'_> {
@@ -125,7 +150,9 @@ impl<'a> Checker<'a> {
             ItemKind::On(it) => ("", it.event.span, Node::On(it)),
             ItemKind::Test(it) => ("", item.span, Node::Test(it)),
             ItemKind::Needs(it) => ("", it.span, Node::Needs(it)),
-            ItemKind::Answer { effect, with } => ("", effect.span, Node::Answer(effect, with)),
+            ItemKind::Answer { effect, with } => {
+                ("", effect.span, Node::Answer(effect, with.as_ref()))
+            }
             ItemKind::Use(_) | ItemKind::Statement(_) => return,
         };
         let id = self.decls.len();
@@ -624,6 +651,7 @@ impl<'a> Checker<'a> {
 
     /// `result` allows a `T!`.
     pub fn ty_at(&mut self, ty: &'a tree::Ty, result: bool) -> Type {
+        self.probe_type(ty.span);
         match &ty.kind {
             TyKind::Nil => Type::Nil,
             TyKind::Paren(of) => self.ty_at(of, result),

@@ -1,0 +1,159 @@
+What the text of the documents says, each with a test. Above `---` is what stands outside of the test. After `bug` it has to stop.
+=== spec.md: if c.total == 0 { 0 } else { div(c.attended * 100, c.total) }
+check(div(9 * 100, 12) == 75)
+=== spec.md: A list, counted from 0
+check([7, 8][0] == 7)
+=== spec.md: A map that keeps its order
+var m = ["b": 1, "a": 2]
+m["b"] = 3
+var keys: [text] = []
+for key, value in m { keys.push("{key}{value}") }
+check(keys == ["b3", "a2"])
+=== spec.md: `CourseId("AP1")` makes one and `id.raw` gives the text back
+type CourseId = new text
+---
+check(CourseId("AP1").raw == "AP1")
+=== spec.md: An `int` becomes a `num` by itself. The other way needs `round`, `floor` or `ceil`
+let n: num = 2
+check(n == 2.0)
+check(round(2.5) == 3 && floor(2.5) == 2 && ceil(2.5) == 3)
+=== spec.md: `/` always gives a `num`. `div(a, b)` gives an `int`. `%` takes the sign of the right side
+check(4 / 8 == 0.5)
+check(div(7, 2) == 3)
+check(-7 % 3 == 2 && 7 % -3 == -2)
+=== bug spec.md: An `int` that gets too large, or `div` by zero, is a bug
+var n = 9223372036854775807
+n += 1
+check(n > 0)
+=== bug spec.md: or `div` by zero, is a bug
+check(div(1, [0][0]) == 0)
+=== spec.md: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole` are built in
+check(min(1, 2) == 1 && max(1, 2) == 2 && abs(-3) == 3)
+check((2.0).is_whole && !(2.5).is_whole)
+=== spec.md: so `1.0 / 0` is infinity
+check(1.0 / 0 > 1000000000000.0)
+=== spec.md: `"Hello {name}"` puts values in. `\{` writes a brace
+let name = "Ann"
+check("Hello {name}" == "Hello Ann")
+check("\{".len == 1)
+=== spec.md: Use `"{a}{b}"` or `parts.join(", ")`
+check(["a", "b"].join(", ") == "a, b")
+=== spec.md: `1.5`, `0.1`, `100000000000000000000`
+check("{1.5} {0.1} {100000000000000000000.0}" == "1.5 0.1 100000000000000000000")
+=== spec.md: `"{2.0}"` is `2`. Zero can be `-0`, and what isn't a usual number is `NaN`, `inf` or `-inf`
+check("{2.0} {-0.0} {0.0 / 0} {1.0 / 0} {-1.0 / 0}" == "2 -0 NaN inf -inf")
+=== spec.md: `90s`, `1500ms`, `0ms`
+check("{90s} {1500ms} {0ms} {60s}" == "90s 1500ms 0ms 1m")
+=== spec.md: So `Z` is before `a`, and `é` after `z`
+check(["é", "z", "a", "Z"].sort() == ["Z", "a", "z", "é"])
+check("Z" < "a" && "z" < "é")
+=== spec.md: `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character
+check("a, b".split(", ") == ["a", "b"])
+check("a, b".split(";") == ["a, b"])
+check("aé".split("") == ["a", "é"])
+=== spec.md: `text.len` counts Unicode characters
+check("é".len == 1)
+=== spec.md: After `var ys = xs`, changing `ys` never changes `xs`
+let xs = [1]
+var ys = xs
+ys.push(2)
+check(xs == [1] && ys == [1, 2])
+=== bug spec.md: `xs[3]` is a bug when it isn't there
+let xs = [1]
+check(xs[3] == 1)
+=== spec.md: `xs.get(3)` gives a `T?`
+let xs = [1]
+check(xs.get(3) == nil && xs.get(0) == 1)
+=== spec.md: `m["a"]` always gives a `V?`
+let m = ["a": 1]
+check(m["a"] == 1 && m["b"] == nil)
+=== spec.md: `==` compares what is inside, in order
+check([1, 2] == [1, 2] && [1, 2] != [2, 1])
+=== spec.md: `push` `insert` `remove` `clear` `len` `get` `find` `has` `count` `sum` `min` `max` `sort` `filter` `map` `slice` `join` `reverse`
+var xs = [3, 1]
+xs.push(2)
+xs.insert(0, 9)
+check(xs == [9, 3, 1, 2])
+xs.remove(0)
+check(xs.len == 3 && xs.has(1) && xs.count(x => x > 1) == 2 && xs.sum() == 6)
+check(xs.min() == 1 && xs.max() == 3 && xs.sort() == [1, 2, 3])
+check(xs.find(x => x < 3) == 1 && xs.filter(x => x < 3) == [1, 2] && xs.map(x => x * 2) == [6, 2, 4])
+check(xs.slice(1, 3) == [1, 2] && xs.reverse() == [2, 1, 3])
+xs.clear()
+check(xs.len == 0)
+=== spec.md: `cards.sum(.likes)` is short for `cards.sum(c => c.likes)`
+type Card { likes: int }
+---
+let cards = [Card { likes: 2 }, Card { likes: 3 }]
+check(cards.sum(.likes) == 5 && cards.sum(c => c.likes) == 5)
+=== spec.md: `Item { id, name }` is short for `Item { id: id, name: name }`
+type Item { id: int, name: text, count: int = 1 }
+---
+let id = 1
+let name = "Milk"
+let old = Item { id, name }
+let new = Item { ..old, count: 2 }
+check(old.id == 1 && old.name == "Milk" && new.name == "Milk" && new.count == 2 && old.count == 1)
+=== spec.md: `courses.find("AP1")` then looks it up directly
+type Course { key id: text, name: text }
+---
+let courses = [Course { id: "AP1", name: "A" }]
+check(courses.find("AP1") == courses[0] && courses.find("AP2") == nil)
+=== spec.md: `==` on records asks whether they're the same record
+type Item { id: int }
+---
+let a = Item { id: 1 }
+let b = a
+check(a == b && a != Item { id: 1 })
+=== spec.md: for i in 0..10 { } // 0 to 9
+var all: [int] = []
+for i in 0..10 { all.push(i) }
+check(all == [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+=== spec.md: for i in down(10, 0) { } // 9 to 0
+var all: [int] = []
+for i in down(10, 0) { all.push(i) }
+check(all == [9, 8, 7, 6, 5, 4, 3, 2, 1, 0])
+=== spec.md: `fail(err, "Couldn't load your marks")` keeps the kind and changes the message
+fn first() -> int! { fail("No") }
+fn second() -> int! {
+  let n = first() else err { fail(err, "Couldn't load your marks") }
+  return n
+}
+fn message() -> text {
+  let n = second() else err { return err.message }
+  return "{n}"
+}
+---
+check(message() == "Couldn't load your marks")
+=== spec.md: So `x.count += f()` reads `x.count` before it calls `f`
+type Box { count: int }
+fn f(x: Box) -> int {
+  x.count = 100
+  return 1
+}
+---
+let x = Box { count: 1 }
+x.count += f(x)
+check(x.count == 2)
+=== spec.md: From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`
+check(1 + 2 * 3 == 7 && (true || false && false))
+=== guide.md: `for i in 0..3 { }` for 0, 1 and 2
+var all: [int] = []
+for i in 0..3 { all.push(i) }
+check(all == [0, 1, 2])
+=== bug guide.md: `xs[9]` that isn't there is a bug, `xs.get(9)` gives a `T?`
+let xs = [1]
+check(xs[9] == 1)
+=== types.md: `StopId("a")` makes one and `id.raw` gives the text back
+type StopId = new text
+---
+check(StopId("a").raw == "a")
+=== types.md: `text.len` counts Unicode characters, so some emoji count as more than one
+check("👍".len == 1 && "👍🏽".len == 2)
+=== types.md: `1.0 / 0` is infinity
+check("{1.0 / 0}" == "inf")
+=== habits.md: The left one shows a `$`
+let name = "Ann"
+check("Hello ${name}" == "Hello $Ann")
+=== habits.md: `/` gives a `num`, also for two of `int`
+check(3 / 2 == 1.5 && div(3, 2) == 1)

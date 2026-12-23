@@ -1411,20 +1411,40 @@ impl<'a> Checker<'a> {
             );
             return;
         }
+        let names: Vec<String> = all.iter().map(|name| plain(name)).collect();
+        let after = &self.texts[self.ctx.file][name.span.end..];
+        let brackets = after.starts_with("()");
+        // `first(..)` and `first { .. }` look for something.
+        let looks = !brackets && (after.starts_with('(') || after.starts_with(" {"));
+        let list = matches!(of.ty.open().0, Type::List(_));
+        let fits = |ours: &str| match ours {
+            "for" => list,
+            // A map has a `get` too, but no first place.
+            "get(0)" => list && !looks,
+            _ => names
+                .iter()
+                .any(|name| Some(&**name) == ours.split(' ').next()),
+        };
         let habit = HABITS
             .iter()
-            .find(|(habit, ours)| {
-                *habit == name.text && all.iter().any(|name| plain(name) == *ours)
-            })
-            .map(|(_, ours)| ours.to_string());
-        let names: Vec<String> = all.iter().map(|name| plain(name)).collect();
-        let close = habit
-            .or_else(|| closest(&name.text, names.iter().map(String::as_str)).map(str::to_string));
-        let fix = match &close {
+            .find(|(habit, ours)| *habit == name.text && fits(ours))
+            .map(|(_, ours)| *ours);
+        let close = habit.or_else(|| closest(&name.text, names.iter().map(String::as_str)));
+        let fix = match close {
+            Some("for") => format!("write `for item in {source} {{ }}`"),
             Some(close) => format!("write `{source}.{close}`"),
             None if names.is_empty() => String::new(),
             None => format!("it has {}", all_of(&names[..names.len().min(10)])),
         };
+        // `!xs.isEmpty` can't become `!xs.len == 0`, and a `for` isn't a value.
+        let edit = close.filter(|close| *close != "for" && !close.contains(' '));
+        let edit = edit.map(|close| {
+            let mut span = name.span;
+            if brackets && close == "get(0)" {
+                span.end += 2;
+            }
+            (span, close.to_string())
+        });
         let mut message = format!("{} has no `{}`", capital(&a(&shown)), name.text);
         if matches!(of.ty, Type::Generic(..)) {
             message = format!("`{shown}` can be anything, so it has no `{}`", name.text);
@@ -1435,8 +1455,8 @@ impl<'a> Checker<'a> {
             fix
         };
         let error = self.error("E008", name.span, message, fix);
-        if let Some(close) = close {
-            error.edit(name.span, close);
+        if let Some((span, close)) = edit {
+            error.edit(span, close);
         }
     }
 

@@ -25,7 +25,7 @@ Three rules decide the rest:
 | Read | For |
 |---|---|
 | [docs/spec.md](docs/spec.md) | The language, version 1 |
-| [docs/examples](docs/examples) | Two real screens, on paper |
+| [docs/examples](docs/examples) | Two real screens |
 | [docs/plan.md](docs/plan.md) | The steps, and when each is done |
 | [docs/design.md](docs/design.md) | How it works inside, and why |
 | [docs/later.md](docs/later.md) | What waits for version 2 |

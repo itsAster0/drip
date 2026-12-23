@@ -1,0 +1,20 @@
+/// What stands in for the phone and its network.
+pub enum Line { Good, NoSignal, Refused }
+
+fn fetch(line: Line) -> text! {
+  match line {
+    .Good => { return "9" }
+    .NoSignal => { fail(.Offline) }
+    .Refused => { fail(.Denied) }
+  }
+}
+
+pub fn load_marks(line: Line) -> text! {
+  let marks = fetch(line) else err { fail(err.message) }
+  return marks
+}
+
+test "the marks are loaded" {
+  let marks = load_marks(.Good) else fail
+  check(marks == "9")
+}

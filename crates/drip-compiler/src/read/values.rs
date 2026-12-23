@@ -944,10 +944,20 @@ impl Reader<'_> {
                 return Err(self.error("There is no `--`", "write `-= 1`"));
             }
             Kind::BraceOpen if self.ahead(1) == Kind::BraceClose => {
-                return Err(self.error(
-                    "`{ }` isn't a value",
-                    "write `[:]` for an empty map, or `[]` for an empty list",
-                ));
+                // `var counts = {}` needs a type too, so both are said at once.
+                let named = start > 2
+                    && self.words[start - 1].kind == Kind::Set
+                    && self.words[start - 2].kind == Kind::Name
+                    && matches!(self.text(start - 3), "let" | "var" | "state" | "saved");
+                let fix = if named {
+                    let (word, name) = (self.text(start - 3), self.text(start - 2));
+                    format!(
+                        "write `{word} {name}: [text: int] = [:]` for an empty map, with the types of what it will hold"
+                    )
+                } else {
+                    "write `[:]` for an empty map, or `[]` for an empty list".into()
+                };
+                return Err(self.error("`{ }` isn't a value", &fix));
             }
             Kind::BraceOpen => {
                 return Err(self.error(

@@ -64,14 +64,13 @@ impl Reader<'_> {
             "answer" if next == Kind::Name => {
                 self.bump();
                 let effect = self.path("an effect")?;
-                if !self.is("with") {
-                    return Err(self.expected("`with` and the plugin that does it"));
-                }
-                self.bump();
-                Ok(ItemKind::Answer {
-                    effect,
-                    with: self.path("a plugin")?,
-                })
+                let with = if self.is("with") {
+                    self.bump();
+                    Some(self.path("a plugin")?)
+                } else {
+                    None
+                };
+                Ok(ItemKind::Answer { effect, with })
             }
             "state" | "saved" | "source" if named => self.state_or_source(),
             "scope" if named => self.scope(),

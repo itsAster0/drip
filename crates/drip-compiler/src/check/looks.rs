@@ -2,6 +2,7 @@
 
 use super::values::{Role, expr, wrong};
 use super::{Checker, Node, all_of, closest};
+use crate::at::Fit;
 use crate::error::Span;
 use crate::tree::{self, EntryValue, ThemePart};
 use crate::typed::*;
@@ -84,21 +85,25 @@ impl<'a> Checker<'a> {
         Some((id, names.next().map(|name| name.text.clone())))
     }
 
+    /// The names of the looks of a part that this file sees.
+    pub fn looks_of(&self, part: Id) -> Vec<String> {
+        let here = self.ctx.file;
+        let sees = |look: &&NamedLook| {
+            look.file == here
+                || look.file == self.language
+                || look.public && self.uses[here].contains(&look.file)
+        };
+        let looks = self.looks.iter().filter(|look| look.part == part);
+        let mut names: Vec<String> = looks.filter(sees).map(|look| look.name.clone()).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
     /// `.title` after the inputs of a `text`.
     pub fn look_name(&mut self, part: Id, name: &str, span: Span) -> Expr {
-        let here = self.ctx.file;
-        let sees = |c: &Self, look: &NamedLook| {
-            look.file == here
-                || look.file == c.language
-                || look.public && c.uses[here].contains(&look.file)
-        };
         let of_part = |look: &&NamedLook| look.part == part;
-        if self
-            .looks
-            .iter()
-            .filter(of_part)
-            .any(|look| look.name == name && sees(self, look))
-        {
+        if self.looks_of(part).iter().any(|look| look == name) {
             self.used_looks.insert((part, name.to_string()));
             return expr(ExprKind::Look(name.to_string()), Type::Look(part), span);
         }
@@ -134,15 +139,7 @@ impl<'a> Checker<'a> {
             }
             return wrong(span);
         }
-        let mut names: Vec<String> = self
-            .looks
-            .iter()
-            .filter(of_part)
-            .filter(|look| sees(self, look))
-            .map(|look| look.name.clone())
-            .collect();
-        names.sort();
-        names.dedup();
+        let names = self.looks_of(part);
         let close = closest(name, names.iter().map(String::as_str)).map(str::to_string);
         if let Some(close) = &close {
             // It's meant, so it isn't also reported as a look that nothing uses.
@@ -200,7 +197,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The names in a group of the themes that start from nothing. The language's own theme is one of them.
-    fn theme_names(&self, group: &str) -> Vec<&'a str> {
+    pub fn theme_names(&self, group: &str) -> Vec<&'a str> {
         let mut names: Vec<&str> = vec![];
         for node in &self.nodes {
             let Node::Theme(theme) = node else { continue };
@@ -300,6 +297,16 @@ impl<'a> Checker<'a> {
     ) {
         let group = &entry.name.text;
         let file = self.decls[id].file;
+        self.within(id, |c| {
+            c.probe_name(entry.name.span, "a group of a theme", |c| {
+                let fit = |group| Fit {
+                    name: String::from(group),
+                    ty: format!("{{ name: {} }}", c.show(&c.group_type(group))),
+                    kind: "group",
+                };
+                GROUPS.map(fit).into()
+            });
+        });
         let EntryValue::Group(entries) = &entry.value else {
             self.error_in(
                 file,
@@ -336,6 +343,17 @@ impl<'a> Checker<'a> {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         for value in entries {
             let name = &value.name;
+            self.within(id, |c| {
+                let wants = format!("a name in `{group}`");
+                c.probe_name(name.span, &wants, |c| {
+                    let fit = |name: &&str| Fit {
+                        name: name.to_string(),
+                        ty: c.show(&ty),
+                        kind: "theme",
+                    };
+                    names.iter().map(fit).collect()
+                });
+            });
             if let Some(&first) = seen.get(&*name.text) {
                 self.error_in(
                     file,
@@ -509,6 +527,17 @@ impl<'a> Checker<'a> {
         let mut seen: HashMap<&str, Span> = HashMap::new();
         for tree in trees {
             let name = &tree.name;
+            self.probe_name(name.span, "something that a look sets", |c| {
+                let fit = |field: &Input, ty, kind| Fit {
+                    name: field.name.clone(),
+                    ty,
+                    kind,
+                };
+                let (fields, whens) = (c.fields(c.known.look), c.fields(c.known.whens));
+                let fields = fields.iter().map(|it| fit(it, c.show(&it.ty), "value"));
+                let whens = whens.iter().map(|it| fit(it, "{ .. }".into(), "when"));
+                fields.chain(whens).collect()
+            });
             if let Some(&first) = seen.get(&*name.text) {
                 let file = self.ctx.file;
                 self.error(

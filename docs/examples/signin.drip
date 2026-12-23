@@ -1,4 +1,4 @@
-// A paper test of docs/spec.md. Nothing can run this yet.
+// A test of docs/spec.md with a real sign-in. It is checked, and runs once effects and state do.
 // VIT-AP Mate's sign-in: a captcha, sometimes a code by email, and signing in again when VTOP ends the
 // session. Left out: the `captcha` plugin, and `vtop_pages`, which reads VTOP's pages and has those for the test. Its
 // `Step` is either `.SignedIn(session)` or `.NeedsCode(otp)`.

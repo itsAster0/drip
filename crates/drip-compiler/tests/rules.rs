@@ -156,6 +156,84 @@ fn what_fix_changes_builds() {
     assert!(fixed > 15, "only {fixed} can be fixed");
 }
 
+/// What people write, what the message says to write instead, and the line with that in it.
+#[test]
+fn a_name_from_another_language_gets_its_counterpart() {
+    for (wrong, says, right) in [
+        ("let a = xs.first", "xs.get(0)", "let a = xs.get(0)"),
+        (
+            "let a = xs.first == 1",
+            "xs.get(0)",
+            "let a = xs.get(0) == 1",
+        ),
+        (
+            "let a = xs.first(x => x > 1)",
+            "xs.find",
+            "let a = xs.find(x => x > 1)",
+        ),
+        ("let a = xs.first()", "xs.get(0)", "let a = xs.get(0)"),
+        ("let a = xs.firstOrNull()", "xs.get(0)", "let a = xs.get(0)"),
+        ("let a = xs.size", "xs.len", "let a = xs.len"),
+        ("let a = xs.length", "xs.len", "let a = xs.len"),
+        ("let a = xs.size()", "xs.len", "let a = xs.len"),
+        (
+            "let a = !xs.isEmpty",
+            "xs.len == 0",
+            "let a = !(xs.len == 0)",
+        ),
+        ("let a = xs.isEmpty()", "xs.len == 0", "let a = xs.len == 0"),
+        (
+            "let a = name.isEmpty()",
+            "name.len == 0",
+            "let a = name.len == 0",
+        ),
+        ("let a = m.isNotEmpty()", "m.len > 0", "let a = m.len > 0"),
+        ("xs.append(1)", "xs.push", "xs.push(1)"),
+        ("xs.push_back(1)", "xs.push", "xs.push(1)"),
+        ("xs.add(1)", "xs.push", "xs.push(1)"),
+        ("xs.removeAt(0)", "xs.remove", "xs.remove(0)"),
+        ("m.delete(\"a\")", "m.remove", "m.remove(\"a\")"),
+        ("let a = xs.contains(1)", "xs.has", "let a = xs.has(1)"),
+        ("let a = xs.sorted()", "xs.sort", "let a = xs.sort()"),
+        (
+            "let a = xs.maxBy(x => -x)",
+            "xs.max",
+            "let a = xs.max(x => -x)",
+        ),
+        (
+            "xs.forEach(x => toast(\"{x}\"))",
+            "for item in xs { }",
+            "for x in xs { toast(\"{x}\") }",
+        ),
+        ("let a: Boolean = true", "bool", "let a: bool = true"),
+        ("let a: Double = 1.5", "num", "let a: num = 1.5"),
+    ] {
+        let program = |line: &str| {
+            format!(
+                "fn f(xs_now: [int], name: text) {{\n  var xs = xs_now\n  var m = [\"a\": 1]\n  xs.push(m.len + name.len)\n  {line}\n}}\n"
+            )
+        };
+        let text = program(wrong);
+        let sources = sources(&text);
+        let errors = check(&sources).errors;
+        let errors: Vec<_> = errors.iter().filter(|error| !error.warning).collect();
+        assert_eq!(errors.len(), 1, "{wrong}: {errors:?}");
+        assert_eq!(
+            errors[0].fix.as_deref(),
+            Some(&*format!("write `{says}`")),
+            "{wrong}"
+        );
+        // A change that is made without asking is the right one.
+        if !errors[0].edits.is_empty() {
+            assert_eq!(fix(&sources)[0], program(right), "{wrong}");
+        }
+        let text = program(right);
+        let left = check(&self::sources(&text)).errors;
+        let left: Vec<_> = left.iter().filter(|error| !error.warning).collect();
+        assert!(left.is_empty(), "{right}: {left:?}");
+    }
+}
+
 #[test]
 fn fix_makes_exactly_these_changes() {
     let habits = "\

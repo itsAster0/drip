@@ -101,11 +101,11 @@ more, and damaged source never crashes it.
 - [x] Private values
 - [x] Fields that only their own file can set
 - [x] An error message for each rule in the spec, with a way to fix it
-- [ ] Two plugins that do the same effect stop the build. Nothing in a file says yet which effect a plugin does
+- [x] Two plugins that do the same effect stop the build. The plugin that does it says `answer Http`
 - [x] A code for each error, `drip explain`, `--json` and `drip fix`
 - [x] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
 - [x] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
-- [ ] The same question for types, looks and theme values. `drip explain E026` still needs an example
+- [x] The same question for types, looks and theme values. Every code of `drip explain` has an example, except a mistake of the compiler
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
@@ -128,8 +128,9 @@ what to write.
 - [x] Modules that use each other
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
-- [ ] Every example in the docs is built and run by the tests, and `drip docs`
-- [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass
+- [x] Every example in the docs is checked by the tests, and run when it uses no state, effects or screens. `drip docs`
+- [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
+  The starters of the four that need no screens, state or effects are made, with hidden tests
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [ ] A bug such as a place outside a list shows its line too. Now only the reason is known
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true

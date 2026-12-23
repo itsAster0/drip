@@ -850,3 +850,16 @@ fn place(all: [int], want: int) -> int {
   for one, at in all { if one == want { return at } }
   return -1
 }
+
+// = 7
+type Box { n: int }
+fn add(box: Box) { box.n += 1 }
+fn main() -> int {
+  let box = Box { n: 1 }
+  span("one call") { add(box) }
+  span("two calls") {
+    add(box)
+    add(box)
+  }
+  return span("a value") { box.n + 3 }
+}
