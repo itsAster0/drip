@@ -4,7 +4,7 @@ use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SE
 use super::*;
 use crate::layout::{
     Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
-    Piece, Pressed, Role, Says, Size, Style, TextAlign, Values, hears,
+    Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -318,17 +318,13 @@ impl Views {
             let mut node = part.node;
             if part.means == Means::Button {
                 let off = tale.is_true(line, IS_OFF);
-                let state = if off { state::DISABLED } else { 0 };
-                let same = |it: &Says| it.label == words.text && it.state == state;
-                if !tree.says(node).is_some_and(same) {
-                    let says = Says {
-                        role: Role::Button,
-                        state,
-                        label: words.text.to_owned(),
-                        ..Says::default()
-                    };
-                    tree.set_says(node, Some(says)).expect("it's a box");
-                }
+                let says = Saying {
+                    role: Role::Button,
+                    state: if off { state::DISABLED } else { 0 },
+                    label: words.text,
+                    value: "",
+                };
+                tree.say(node, says).expect("it's a box");
                 node = tree.kids(node)[0];
             }
             dress_text(tree, node, looks, self.font_scale, &words);
@@ -351,7 +347,7 @@ impl Views {
                 run: old.run,
                 value: value.to_owned(),
                 hint: tale.text(line, HINT).to_owned(),
-                style: style(looks, tree.unit() * self.font_scale, inside, false),
+                style: style(looks, tree.unit() * self.font_scale, inside),
                 hint_color: looks.color_of(worn.theme, named("hint")),
                 kind: match KEYBOARDS.get(kind) {
                     Some(&kind) if !secret => kind,
@@ -371,12 +367,18 @@ impl Views {
             };
             tree.set_content(part.node, icon).expect("it's a picture");
             let about = tale.text(line, 3);
-            let says = (!about.is_empty()).then(|| Says {
-                role: Role::Image,
-                label: about.to_owned(),
-                ..Says::default()
-            });
-            tree.set_says(part.node, says).expect("it's a picture");
+            let good = if about.is_empty() {
+                tree.set_says(part.node, None)
+            } else {
+                let says = Saying {
+                    role: Role::Image,
+                    state: 0,
+                    label: about,
+                    value: "",
+                };
+                tree.say(part.node, says)
+            };
+            good.expect("it's a picture");
         }
         let plain = matches!(
             part.means,
@@ -470,7 +472,7 @@ impl Views {
     }
 
     /// What a `says` of this view tells a screen reader.
-    pub(super) fn said(&self, v: u32, line: u32) -> Says {
+    pub(super) fn said(&self, v: u32, line: u32) -> Saying<'_> {
         let (tale, line) = (&self.view(v).tale, line as usize);
         let role = usize::try_from(tale.int(line, ROLE)).ok();
         let role = role.and_then(|at| ROLES.get(at).copied());
@@ -484,11 +486,11 @@ impl Views {
             }
             _ => state |= is(ON, state::SELECTED),
         }
-        Says {
+        Saying {
             role,
             state,
-            label: tale.text(line, LABEL).to_owned(),
-            value: tale.text(line, SAID).to_owned(),
+            label: tale.text(line, LABEL),
+            value: tale.text(line, SAID),
         }
     }
 
@@ -676,42 +678,33 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
     look
 }
 
-fn style(looks: &mut Looks, unit: f32, worn: Worn, bold: bool) -> Style {
+fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
     let color = looks.color_of(worn.theme, worn.ink);
     let (font, size, heavy) = looks.font_of(worn.theme, worn.font);
     Style {
         font: font.to_owned(),
         size: size * unit,
-        weight: if bold || heavy { 700 } else { 400 },
+        weight: if heavy { 700 } else { 400 },
         color,
         ..Style::default()
     }
 }
 
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {
-    let style = style(looks, tree.unit() * font_scale, words.worn, words.bold);
-    let align = match words.set.int("text_align") {
-        Some(1) => TextAlign::Centre,
-        Some(2) => TextAlign::End,
-        _ => TextAlign::Start,
+    let color = looks.color_of(words.worn.theme, words.worn.ink);
+    let (font, size, heavy) = looks.font_of(words.worn.theme, words.worn.font);
+    let plain = Plain {
+        text: words.text,
+        font,
+        size: size * tree.unit() * font_scale,
+        weight: if words.bold || heavy { 700 } else { 400 },
+        color,
+        align: match words.set.int("text_align") {
+            Some(1) => TextAlign::Centre,
+            Some(2) => TextAlign::End,
+            _ => TextAlign::Start,
+        },
+        lines: words.set.int("lines").unwrap_or(0).clamp(0, 1000) as u16,
     };
-    let lines = words.set.int("lines").unwrap_or(0).clamp(0, 1000) as u16;
-    // Most are as before, and then there is nothing to make.
-    if let Some(Content::Text(old)) = tree.content_of(node)
-        && let [piece] = &*old.pieces
-        && (old.align, old.lines, &*piece.text) == (align, lines, words.text)
-        && piece.style == style
-    {
-        return;
-    }
-    let text = Content::Text(Paragraph {
-        style: style.clone(),
-        align,
-        lines,
-        pieces: vec![Piece {
-            text: words.text.to_owned(),
-            style,
-        }],
-    });
-    tree.set_content(node, text).expect("it's a text");
+    tree.set_plain(node, &plain).expect("it's a text");
 }

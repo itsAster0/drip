@@ -340,15 +340,15 @@ impl Looks {
     }
 
     /// The table for the renderer.
-    pub fn colors(&self) -> Vec<u32> {
+    pub fn colors(&self) -> impl Iterator<Item = u32> + Clone {
         let dark = self.now & DARK != 0;
-        let color = |place: &Place| {
+        let color = move |place: &Place| {
             let of = |group| self.value(place.theme, place.name, group);
             // A dark one is only there when it's another one.
             let value = dark.then(|| of(Group::Dark)).flatten();
             OPAQUE | value.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32
         };
-        self.places.iter().map(color).collect()
+        self.places.iter().map(color)
     }
 
     /// The name, the size and whether it's bold.

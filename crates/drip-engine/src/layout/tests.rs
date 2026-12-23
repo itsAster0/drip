@@ -992,7 +992,11 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                     rng.percent(30),
                 );
             }
-            tree.set_colors((0..3 + rng.below(3)).map(|_| rng.below(9) as u32).collect());
+            tree.set_colors(
+                (0..3 + rng.below(3))
+                    .map(|_| rng.below(9) as u32)
+                    .collect::<Vec<_>>(),
+            );
             tree.set_motions(vec![Motion::Spring {
                 stiffness: 1.0 + rng.below(5) as f32,
                 damping: 1.0,

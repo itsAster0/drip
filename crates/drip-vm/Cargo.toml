@@ -12,4 +12,6 @@ workspace = true
 drip-code = { path = "../drip-code" }
 
 [dev-dependencies]
+drip-compiler = { path = "../drip-compiler" }
+drip-engine = { path = "../drip-engine" }
 drip-fuzz = { path = "../drip-fuzz" }

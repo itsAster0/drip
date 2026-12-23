@@ -16,7 +16,11 @@ only the views that read something that changed.
 | A new theme or palette runs no script | Parts name their look. Looks and themes are tables in the engine, which works out the values again | The tables stay in memory, some kilobytes |
 | A tap is answered in the same frame | Everything between the tap and the next pause runs at once, then what it changed is drawn, all in one call | What the handler does. Its steps are limited |
 | Scrolling and motion never run a script | Rows are made ahead, half a view on each side. Motion is data for the renderer | Twice the rows that can be seen. A jump further than that draws new rows |
-| A warm redraw of one row asks for no memory | Told parts go into buffers that stay, and nodes, cells and rows of the tables are used again | The buffers are as large as the largest view so far |
+| A warm redraw of one row asks for no memory | Told parts go into buffers that stay, and nodes, cells and rows of the tables are used again | The buffers are as large as the largest view so far. A cleanup may still ask |
+
+**Measured** with 1,000 courses, each a card with two texts and a button: from a tap on "Pin" until the bytes for the renderer are ready
+takes 7 µs, and 1 of 100 taps over 12 to 17 µs. That's on a cloud machine with an AMD processor, not on a phone. 9 of 20,000 warm taps asked
+for memory, each time because of a cleanup. `drip-vm/tests/redraw.rs` checks this.
 
 ## A part is told, not returned
 
@@ -285,4 +289,3 @@ the last one, the app is left.
   a field is for and for the name of the enter key come in step 9.
 - **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#motion):** all of it, and `list(scroll:)`.
-- **Not checked yet:** that a warm redraw asks for no memory.

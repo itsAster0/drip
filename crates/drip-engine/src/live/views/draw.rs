@@ -238,6 +238,12 @@ impl<I: Interpreter + Draws> Live<I> {
         bytes
     }
 
+    /// The next block can have the room of this one, once the renderer has it.
+    pub fn reuse(&mut self, block: Vec<u8>) {
+        let tree = self.views.tree.as_mut().expect("it's there between frames");
+        tree.reuse(block);
+    }
+
     /// Something from the renderer, as the bytes of `deliver`.
     pub fn deliver(&mut self, out: &mut impl Outside, bytes: &[u8]) -> Result<(), Mistake> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
@@ -708,10 +714,12 @@ impl<I: Interpreter + Draws> Live<I> {
     fn hear_parts(&mut self, tree: &mut Tree, v: u32) {
         let views = &mut self.views;
         let of_view = views.hears.iter().filter(|it| it.1 == v);
-        let was: Vec<Id> = of_view.map(|it| it.0).collect();
+        let mut was = std::mem::take(&mut views.was);
+        was.extend(of_view.map(|it| it.0));
         views.hears.retain(|it| it.1 != v);
         let of_view = views.says.iter().filter(|it| it.1 == v);
-        let said: Vec<Id> = of_view.map(|it| it.0).collect();
+        let mut said = std::mem::take(&mut views.said);
+        said.extend(of_view.map(|it| it.0));
         views.says.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
@@ -722,7 +730,7 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             if part.means == Means::Says {
                 let says = views.said(v, part.line);
-                if node != NONE && tree.set_says(node, Some(says)).is_ok() {
+                if node != NONE && tree.say(node, says).is_ok() {
                     views.says.push((node, v));
                 }
                 continue;
@@ -744,16 +752,17 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
         }
-        for node in was {
+        for node in was.drain(..) {
             if !views.hears.iter().any(|it| it.0 == node) {
                 let _ = tree.set_hears(node, 0);
             }
         }
-        for node in said {
+        for node in said.drain(..) {
             if !views.says.iter().any(|it| it.0 == node) {
                 let _ = tree.set_says(node, None);
             }
         }
+        (views.was, views.said) = (was, said);
     }
 
     /// Runs a view, and changes its parts. After a bug it's empty.

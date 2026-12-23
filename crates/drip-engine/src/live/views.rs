@@ -244,6 +244,8 @@ pub struct Views {
     fresh: Vec<Part>,
     kids: Vec<Id>,
     passed: Vec<Held>,
+    was: Vec<Id>,
+    said: Vec<Id>,
     shown: Vec<(u64, u32, Seen)>,
     /// The new holders that are open, and which of the old parts are still to come in each.
     open: Vec<(u32, u32, u32)>,
@@ -282,6 +284,8 @@ impl Views {
             fresh: Vec::new(),
             kids: Vec::new(),
             passed: Vec::new(),
+            was: Vec::new(),
+            said: Vec::new(),
             shown: Vec::new(),
             open: Vec::new(),
             gone: Vec::new(),

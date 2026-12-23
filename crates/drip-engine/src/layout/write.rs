@@ -42,7 +42,9 @@ impl Tree {
     /// Lays out what changed and gives one block for the renderer. It is empty when nothing on the screen changes.
     pub fn present(&mut self, measure: &mut dyn Measure) -> Result<Vec<u8>, Mistake> {
         self.layout(measure)?;
-        let mut out = vec![VERSION];
+        let mut out = std::mem::take(&mut self.room.out);
+        out.clear();
+        out.push(VERSION);
         if self.colors.take_changed() {
             self.write_colors(&mut out);
         }
@@ -51,12 +53,13 @@ impl Tree {
             put_short(&self.motions.now, &mut out);
         }
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
-        let mut left_over = Vec::new();
+        let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
         left_over.append(&mut self.gone);
-        for id in left_over {
+        for id in left_over.drain(..) {
             self.write_drop(slot(id), &mut out);
         }
+        self.room.left_over = left_over;
         for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
             let n = slot(id);
             if self.paint[n].made {
@@ -79,7 +82,11 @@ impl Tree {
         if self.colors_used > self.colors_sent {
             self.write_colors(&mut out);
         }
-        Ok(if out.len() == 1 { Vec::new() } else { out })
+        if out.len() == 1 {
+            self.room.out = out;
+            return Ok(Vec::new());
+        }
+        Ok(out)
     }
 
     fn write_colors(&mut self, out: &mut Vec<u8>) {
@@ -184,6 +191,10 @@ impl Tree {
         if paint.content.take_changed() || fresh {
             let used = paint.content.now.as_ref().map_or(0, Content::colors);
             self.colors_used = self.colors_used.max(used);
+            if matches!(paint.content.now, Some(Content::Input(_))) {
+                // What was typed before could be a password.
+                paint.content.spare = None;
+            }
             match &paint.content.now {
                 None => {}
                 Some(Content::Text(paragraph)) => {
