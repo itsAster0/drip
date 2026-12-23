@@ -67,6 +67,8 @@ pub struct App {
     /// Everything it ever asked, how often it was cancelled, and what the last function gave.
     pub count: usize,
     pub cancelled: usize,
+    /// How many events couldn't be saved.
+    pub not_saved: usize,
     pub gave: Option<Vec<Value>>,
 }
 
@@ -81,6 +83,7 @@ impl App {
             asked: vec![],
             count: 0,
             cancelled: 0,
+            not_saved: 0,
             gave: None,
         };
         app.heard(said);
@@ -116,6 +119,7 @@ impl App {
                     self.asked.retain(|it| it.0 != call);
                     self.cancelled += 1;
                 }
+                Out::NotSaved(_) => self.not_saved += 1,
                 Out::BadFirst | Out::Refused | Out::Later => panic!("{out:?}"),
                 _ => {}
             }

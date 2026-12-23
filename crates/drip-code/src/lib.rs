@@ -547,8 +547,8 @@ pub struct Start {
     pub every: bool,
 }
 
-/// Which parts of a module are a `source`. All of them belong to one kind of scope. `docs/sources.md` says what the engine does with
-/// each. A number is a place in [`Module::starts`] or [`Module::states`].
+/// Which parts of a module are a `source`. All of them but `changed` belong to one kind of scope. `docs/sources.md` says
+/// what the engine does with each. A number is a place in [`Module::starts`] or [`Module::states`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Source {
     /// The start that fetches. It takes only the scope, and its first result is a `Bool` that says whether it failed. No other source
@@ -568,7 +568,8 @@ pub struct Source {
     pub fresh: Option<u32>,
     /// `Int`: after how many milliseconds an answer goes.
     pub keep: Option<u32>,
-    /// Starts that run after an answer that was different. They take only the scope, and have no results.
+    /// Starts that run after an answer that was different, each in all open scopes of its kind. That can be another kind than the
+    /// one of the source. They take only the scope, or nothing for the app, and have no results.
     pub changed: Vec<u32>,
 }
 

@@ -1,6 +1,10 @@
 //! `drip release` from the scripts to a phone that takes the update. The keys are made here, and the server is a folder.
 
+use drip_code::border::{APP, Interpreter};
+use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
+use drip_engine::saved::{Saved, ToyVault};
+use drip_vm::Vm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -511,6 +515,207 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
         why.contains("saved app.weekly: it has another type, unlike in release 1"),
         "{why}"
     );
+}
+
+const COURSES: &str = "use http
+needs Http(\"a.com\")
+type Course { key id: int, name: text, pinned: bool = false }
+saved source courses: [Course] = fetch_all()
+saved source marks(course: int): [Course] = fetch_all()
+saved source names: [text] = fetch_names()
+fn fetch_names() -> [text]! {
+  let one = Http.get(\"/\") else fail
+  return [one]
+}
+fn fetch_all() -> [Course]! {
+  let one = Http.get(\"/\") else fail
+  return [Course { id: 1, name: one }]
+}
+fn main() {
+  courses.refresh()
+  marks(1).refresh()
+  names.refresh()
+  for course in courses.value { course.pinned = true }
+}
+";
+
+const WEEK: &str = "use http
+needs Http(\"a.com\")
+type Course { key id: int, name: text, pinned: bool = false }
+saved weekly = 1
+saved size = 1
+saved source marks(course: int): [Course] = fetch_all()
+scope Account(key id: text) {
+  saved pins: [Course] = []
+  saved dark = false
+}
+fn fetch_all() -> [Course]! {
+  let one = Http.get(\"/\") else fail
+  return [Course { id: 1, name: one }]
+}
+fn main() {
+  size += 1
+  weekly += 1
+  let one = Course { id: 1, name: \"b\", pinned: true }
+  marks(1).value = [one]
+  let account = Account.open(\"a\")
+  account.pins = [one]
+  account.dark = true
+}
+";
+
+struct Nobody;
+
+impl Outside for Nobody {
+    fn say(&mut self, out: Out) {
+        assert!(!matches!(out, Out::Refused | Out::NotSaved(_)), "{out:?}");
+    }
+}
+
+impl Project {
+    /// The app starts on a phone with this build, and the user does what `main` does. Gives how many entries the phone has after that for
+    /// each of these names.
+    fn use_app(&self, build: u32, names: [&str; 5]) -> [usize; 5] {
+        let (mut releases, runs) = self.phone("phone", build);
+        let list = runs.unwrap_or_else(|| self.build(build));
+        let path = format!("files/{}", list.files[0].name);
+        let module = ["release/server", "release/app"].map(|it| self.0.join(it).join(&path));
+        let module = module.iter().find_map(|it| std::fs::read(it).ok()).unwrap();
+        let module = drip_code::decode(&module)
+            .and_then(drip_code::check)
+            .unwrap();
+        let limits = drip_vm::Limits {
+            steps: 1 << 20,
+            depth: 100,
+            copies: 1 << 20,
+            bytes: 1 << 20,
+            event: 1 << 20,
+        };
+        let folder = self.0.join("values");
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let mut live = Live::new(Vm::empty(limits), module, Some(saved), &mut Nobody);
+        let main = live.vm.name("app.main()");
+        live.event(&mut Nobody, APP, main, vec![]);
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+        live.remove_gone(releases.gone());
+        while live.clean(1000) {}
+        let _ = self.look(&mut releases);
+        drop(live);
+        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        names.map(|name| {
+            let has = |key: &[u8]| key.windows(name.len()).any(|it| it == name.as_bytes());
+            saved.under(b"").filter(|(key, _)| has(key)).count()
+        })
+    }
+}
+
+/// From the line in `release/gone` to the files of a phone, by the names that the compiler, the release and the engine each make.
+#[test]
+fn what_is_gone_leaves_the_phone_when_nothing_can_need_it() {
+    let project = Project::new("leaves");
+    project.write("app.drip", WEEK);
+    project.release();
+    let names = [
+        "app.weekly",
+        "app.size",
+        "app.marks",
+        "app.pins",
+        "app.dark",
+    ];
+    // `marks` and `pins` have an entry for the record in it too.
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+
+    let mut without = WEEK.to_string();
+    for line in [
+        "saved weekly = 1\n",
+        "  weekly += 1\n",
+        "saved source marks(course: int): [Course] = fetch_all()\n",
+        "  marks(1).value = [one]\n",
+        "  saved pins: [Course] = []\n",
+        "  account.pins = [one]\n",
+    ] {
+        assert!(without.contains(line));
+        without = without.replace(line, "");
+    }
+    project.write("app.drip", &without);
+    let lines = "app.weekly\napp.marks in app.marks(int)\napp.pins in app.Account(text)\n";
+    project.write("release/gone", lines);
+    let text = project.release();
+    assert!(text.contains("Over the air"), "{text}");
+    // This start only looks for the update, and the next one runs it. The app from the store still has the old release inside.
+    project.use_app(1, names);
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+
+    // With a new app from the store, nothing can go back to it.
+    project.write("plugins/http_android/native/Http.kt", "class Http2");
+    project.release();
+    assert_eq!(project.use_app(2, names), [0, 1, 0, 0, 1]);
+}
+
+/// No fetch gives `pinned`, so nothing could bring it back.
+#[test]
+fn what_the_app_set_in_a_source_stops_the_release_too() {
+    let project = Project::new("own");
+    let change = |changes: &[(&str, &str)]| {
+        let all = changes.iter().fold(COURSES.to_string(), |text, (a, b)| {
+            assert!(text.contains(a), "{a}");
+            text.replace(a, b)
+        });
+        project.write("app.drip", &all);
+    };
+    change(&[]);
+    project.release();
+    let saved = project.build(1).saved;
+    let names: Vec<&str> = saved.keys().map(|it| &**it).collect();
+    assert_eq!(names, ["app.courses", "app.marks in app.marks(int)"]);
+
+    let gone = |name: &str, new: Option<&str>| {
+        let same = new.map(|new| {
+            format!("  `{new}` is new and has the same type. If it is the old one, give it the name, file and scope that it had\n")
+        });
+        format!(
+            "saved `{name}` is gone, so people lose what they have in it. In release 1 it was `[app.Course]`\n{}  \
+             Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}\n",
+            same.unwrap_or_default()
+        )
+    };
+    let renamed = [("courses", "lessons")];
+    change(&renamed);
+    let why = gone("app.courses", Some("app.lessons"));
+    assert_eq!(project.refused(), why);
+    // Not on the phone any more.
+    change(&[("saved source courses", "source courses")]);
+    assert_eq!(project.refused(), gone("app.courses", None));
+    // Other inputs are other places.
+    change(&[
+        ("marks(course: int)", "marks(course: text)"),
+        ("marks(1)", "marks(\"1\")"),
+    ]);
+    let why = gone(names[1], Some("app.marks in app.marks(text)"));
+    assert_eq!(project.refused(), why);
+    // Then the old value can't be read, and with it goes what is pinned.
+    change(&[("name: text", "name: [text]"), ("name: one", "name: [one]")]);
+    let why = project.refused();
+    let line = "saved app.courses: app.Course.name has another type, unlike in release 1. Give the new value a new name";
+    assert!(why.contains(line), "{why}");
+
+    // One in which all is fetched changes freely, and a field that is gone needs no word anywhere.
+    change(&[
+        ("names", "titles"),
+        (": [text]", ": [int]"),
+        ("-> [text]!", "-> [int]!"),
+        ("[one]", "[one.len]"),
+    ]);
+    project.release();
+    change(&[(", pinned: bool = false", ""), ("course.pinned = true", "")]);
+    project.release();
+
+    change(&renamed);
+    project.write("release/gone", "app.courses\n");
+    project.release();
 }
 
 #[test]

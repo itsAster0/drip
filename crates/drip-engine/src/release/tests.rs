@@ -117,6 +117,7 @@ pub fn sample() -> List {
             ("app.courses".into(), list(named("Course"))),
             ("app.dark".into(), Type::Bool),
         ]),
+        gone: BTreeSet::from(["app.weekly".into()]),
         hosts: BTreeSet::from(["vtop.vitap.ac.in".into()]),
         permissions: BTreeSet::from(["android.permission.INTERNET".into()]),
         files: vec![File {
@@ -1369,4 +1370,47 @@ fn measure() {
         median(Box::new(|| assert!(sha256(&bytes) != sha256(b""))))
     );
     fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A value leaves the phone only when nothing here can read it any more: not the good release before, not the one inside the app, and not one
+/// that waits for the next start.
+#[test]
+fn what_is_gone_leaves_when_no_release_here_has_it() {
+    let disk = Pretend::new(1);
+    let inside = List {
+        gone: BTreeSet::new(),
+        ..sample()
+    };
+    let with = |number, saved: &[&str], gone: &[&str]| {
+        let mut release = release(number, &["a"]);
+        release.list.saved = saved
+            .iter()
+            .map(|it| (it.to_string(), Type::Bool))
+            .collect();
+        release.list.gone = gone.iter().map(ToString::to_string).collect();
+        release
+    };
+    let runs = |release: &Release| {
+        let (mut releases, _) = start(&disk, inside.clone());
+        download(&mut releases, release).unwrap();
+        let (mut releases, running) = start(&disk, inside.clone());
+        assert_eq!(running.as_ref(), Some(release));
+        // It can still be undone.
+        assert_eq!(releases.gone(), BTreeSet::new());
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+        releases
+    };
+    let names =
+        |all: &[&str]| -> BTreeSet<String> { all.iter().map(ToString::to_string).collect() };
+    runs(&with(4, &["app.dark", "app.a", "app.b"], &[]));
+    // `app.dark` is in the release inside the app too.
+    let all = ["app.a", "app.dark"];
+    assert_eq!(runs(&with(5, &["app.b"], &all)).gone(), names(&[]));
+    assert_eq!(runs(&with(6, &["app.b"], &all)).gone(), names(&["app.a"]));
+    let mut releases = runs(&with(7, &[], &["app.a", "app.b", "app.dark"]));
+    assert_eq!(releases.gone(), names(&["app.a"]));
+    // The next one brings it back.
+    download(&mut releases, &with(8, &["app.a"], &["app.b", "app.dark"])).unwrap();
+    assert_eq!(releases.gone(), names(&[]));
 }

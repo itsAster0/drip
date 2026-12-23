@@ -663,7 +663,7 @@ fn sizes_have_a_limit() {
     let size = MAX_STORE + size_of(b"small", b"1");
     assert_eq!(
         saved.write(more.clone(), false),
-        Err(Error::StoreTooLarge(size))
+        Err(Error::StoreTooLarge(size, MAX_STORE))
     );
     assert_eq!(saved.get(b"small"), None);
     // The same event has room when it also removes something.

@@ -11,7 +11,7 @@ writes that. Events that come while the disk is busy are joined and written toge
 | File | Holds |
 |---|---|
 | `saved` | Plain `saved` values. It also says which `fetched` file belongs to it, and how much of that counts |
-| `fetched-7` | Values of a `saved source`, which can be fetched again. The number goes up with each new file |
+| `fetched-7` | Values of a `saved source` that can be fetched again. The number goes up with each new file |
 | `saved.new` | The next `saved`, while it's being written |
 
 Both are logs: a change is added at the end. When a file holds more old data than values, and 64 KB on top, a new one with
@@ -133,4 +133,29 @@ at once. If the app ends before that, none of it was ever on the disk, and the o
 ## Limits
 
 A value and its key take at most 1 MB, and everything together 32 MB, because all of it is in memory. An event that goes
-over a limit is refused as a whole, with an error that says the size.
+over a limit is refused as a whole, with an error that says the size. But first fetched answers make room.
+[room.rs](../crates/drip-engine/src/live/room.rs) does it:
+
+- **From 28 MB on, answers leave the phone, those not used for longest first.** An answer is used when it comes, and when a screen
+  begins or stops to show it. For the second one there is an entry ` used`, with milliseconds since 1970 as an `i64`. It's written
+  at most once a day.
+- **What a screen shows stays, and so does what the user set.** Once something else than its fetch sets the value of a source, or a field in
+  it, all of that answer moves from `fetched-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
+- **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
+- **No tap waits for it.** `Live::clean` does it in small steps, when the app has nothing else to do. Until then 4 MB more are fine, as
+  long as that much can be fetched again.
+- When an app never calls `clean`, or one event brings more than that, the event itself makes room.
+
+| On a cloud machine, about 28 MB | Slowest idle step | The event itself |
+|---|---|---|
+| 100 answers with 1,000 records | 0.6 to 0.9 ms | 4 ms |
+| 8,000 answers with 10 records | 0.5 to 0.6 ms | 40 ms |
+| 60,000 answers with one | 0.8 to 1.5 ms | 170 to 190 ms |
+
+`Live::clear_fetched` is for a phone that is short of space itself. All answers go at once, but not what the user set.
+
+| Decision | Reason |
+|---|---|
+| The engine sees who sets a value. The module doesn't say which fields belong to the app | It needs nothing new in the module. An answer in which nobody ever set anything can leave, whatever its type is |
+| A field that a fetch gives counts too, when a tap sets it before the server knows | The engine can't tell the two apart. It keeps too much then, never too little |
+| The whole answer stays, and not only that field | A record without the fields that were fetched can't be read |

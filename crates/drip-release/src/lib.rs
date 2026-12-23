@@ -240,6 +240,7 @@ impl Release {
             types: made.list.types,
             features: made.list.features,
             saved: made.list.saved,
+            gone: made.list.gone,
             hosts: made.list.hosts,
             permissions: made.list.permissions,
             ..about
@@ -292,10 +293,25 @@ pub fn lost<'a>(
     .collect()
 }
 
+/// The names that some older release has and that may leave the phone: those in `may_go`, without what is `there`, in the source.
+pub fn gone<'a>(
+    there: &BTreeSet<String>,
+    old: impl Iterator<Item = &'a List>,
+    may_go: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let names = old.flat_map(|list| list.saved.keys());
+    let gone = names.filter(|name| may_go.contains(*name) && !there.contains(*name));
+    gone.cloned().collect()
+}
+
 /// The same scripts, signed with the same key. What a build can do isn't compared, because its list says more than its
 /// scripts use.
 fn same_content(a: &List, b: &List) -> bool {
-    a.files == b.files && a.hosts == b.hosts && a.saved == b.saved && a.key == b.key
+    a.files == b.files
+        && a.hosts == b.hosts
+        && a.saved == b.saved
+        && a.gone == b.gone
+        && a.key == b.key
 }
 
 /// Why `new` has to go to the store when `old` is there.
