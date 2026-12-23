@@ -338,6 +338,9 @@ ends the event. It only works where an effect can fail.
 - **It takes out what this event wrote, and nothing else.** What another event or the server wrote since stays. When two likes
   both fail, in any order, both are gone.
 - It reverses everything this event changed since it started, also before an earlier pause.
+- In a function that the event calls, or in one part of `together`, it does the same: the whole event is taken back and over.
+- A `single fn` may have several callers. So there it takes back only its own changes, and the callers get the error. It needs a
+  `T!`, and a function that a `single fn` calls can't use `else undo`.
 - It can't take back what was sent to the phone or the network.
 
 ## Sources

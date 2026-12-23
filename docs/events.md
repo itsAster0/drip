@@ -38,8 +38,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `T!` as a result | A Bool that is true when it failed, then the error, then the value. What doesn't count is zero. More than 8 results: the value goes into a record |
 | `else fail`, `else err { }` | `JumpNot` on that Bool. `Ret` with the error, or the block |
 | `fail(..)` | `Ret` |
-| `else undo` in an event | `Undo`, `Quit` |
-| `else undo` in a called `T!` function | `Undo`, then `Ret` with the error. In any other one `Undo`, `Quit` |
+| `else undo` in an event, in a function that it calls, or in a part of `together` | `Undo`, `Quit`. The whole event is over |
+| `else undo` in a `single fn` itself | `Undo`, then `Ret` with the error, because others wait for it. It has to give a `T!` |
 | `state x = v` | A state. `v` is its `first` function |
 | `x`, `x = v` inside a scope | `GetS`, `SetS` with register 0 as the scope, or with `Outer` of it |
 | `account.login = login` | `SetS` with the register of `account` |
@@ -70,7 +70,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | The first change of an event copies a list, later ones don't | The list in the state is shared as soon as it's read or set, so each `GetS`, change, `SetS` copies it | It says so. Changing in place is left out for now |
 | A record made by this event needs no notes | After a pause, a bug has to put its fields back to how they were at the pause | Only one made since the last pause needs none |
 | A closed state reads as zero | The task would go on with an empty password | The task ends |
-| `Undo` ends the task | A called function may fail and its caller go on | `Undo` goes on, `Quit` ends |
+| `Undo` ends the task | A `single fn` takes back its own changes and still gives its callers the error | `Undo` goes on, `Quit` ends |
 | `together` isn't here | `signin.drip` needs it | `Together` |
 
 ## Rules for running
@@ -100,9 +100,10 @@ After `close`, whatever uses that scope is `Stopped`.
 **Single.** The run is a task of its own, with its own notes. It goes on when its callers are gone. `Done`: `pass` to each that joined.
 `Bug` or `Stopped`: they are stopped too. So a `single fn` that may reach a `Quit` doesn't build. Waiting for itself doesn't either.
 
-**Together.** The parts and the task that waits for them are one task for notes, `Undo` and counting parts of notes. A part that is
+**Together.** The parts and the task that waits for them are one event. A part that is
 `Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. A `Bug` or `Stopped`
-in one ends them all, and the bug takes back what all of them changed since the last pause of any.
+in one ends them all. A bug takes back what its own part changed since that part's last pause, and `Undo` in a part what all of
+them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
 
 **Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
 a record made since the last pause. So `Undo` doesn't change the fields of such a record.
@@ -348,7 +349,8 @@ The compiler also has to:
 
 - Sort first values so that each comes after those it reads. A circle doesn't build.
 - Write `means` and the names of records with everything that an old value depends on, down to the cases of each `enum`.
-- Refuse `else undo` that a `single fn` can reach outside of a `T!`, and a `single fn` that can wait for itself.
+- Refuse `else undo` in a function that a `single fn` can call, and in a `single fn` that gives no `T!`. Refuse a `single fn` that can
+  wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
 
 ## What the model has to add
