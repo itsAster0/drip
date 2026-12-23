@@ -140,6 +140,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [ ] `saved` itself, and which fetched answers go first when the limit is near
+- [ ] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
@@ -202,6 +203,10 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
 - [ ] `drip release`, which decides between over the air and the store
 - [x] [Signed releases](release.md) that go back by themselves, on the phone's side and the computer's
+- [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day
+      when the first one is lost
+- [ ] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-app-calls)
+- [ ] Looking for updates from native code, so that a broken script can't stop the repair
 - [ ] The download itself, and `drip release` as a command. It needs the compiler's lists
 
 **Done when**
@@ -243,11 +248,6 @@ size and lines of code. **That table decides which of the two goes on.**
 | The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
-| A release whose app was closed before its first screen counts as bad for ever, although it may be good | 10 | Only after two starts without a first screen |
-| An undone release may have saved values that the older one can't read | 10 | Save nothing until the first screen is there |
-| A release that crashes later, after its first screen, is never undone | 10 | Also go back after three crashes in a row within ten seconds of the start |
-| The server can give a build the release made for another one, or hold updates back without a sign | 10 | Put the short name of the builds and a date in the signed list |
-| Only one key signs releases, and it can't be changed without the store | 10 | Put a second public key in the app. Its private half stays off the computer |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |

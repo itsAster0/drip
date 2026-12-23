@@ -300,9 +300,9 @@ pub screen WhyWeAsk(want: Permission) -> bool {
 [release.md](release.md) has the bytes, the order of the steps, and what an attacker can do.
 
 - A release is a set of modules, each named by what it contains. A phone downloads those it lacks and swaps all at once.
-- A release that doesn't show its first screen is undone at the next start.
+- A release that doesn't show its first screen in two starts is undone, and so is one that crashes in three starts in a row.
 - **Signatures use the phone's own code**: ECDSA with P-256 and SHA-256, which every Android version we support has. The
-  phone keeps only the public key. Signing uses `openssl` on the developer's computer.
+  phone keeps only public keys: one for releases, and one that can only replace the first. Signing uses `openssl` on the developer's computer.
 - Google Play doesn't allow downloading native code. So an update holds instructions only, never a native half.
 
 ### When a plugin adds native code
