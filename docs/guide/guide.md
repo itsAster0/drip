@@ -1,8 +1,7 @@
 # Drip on one page
 
 This describes version 1 of the language. The installed tool can only do `drip fmt`, `drip guide` and `drip check` so far, and
-`drip check` finds mistakes in how code is written, not in types or names. Nothing runs yet. It also still refuses
-`fail(err, "why")`, which is right.
+`drip check` finds mistakes in how code is written, not in types or names. Nothing runs yet.
 
 ## What people get wrong
 

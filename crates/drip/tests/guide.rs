@@ -7,9 +7,6 @@ const TOPICS: [&str; 9] = [
     "habits", "types", "errors", "sources", "state", "screens", "looks", "plugins", "tests",
 ];
 
-/// The spec allows this and the reader doesn't yet, so it is only in the text and never in a block.
-const REFUSED: &str = "fail(err, \"";
-
 fn drip(args: &[&str]) -> (i32, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_drip"))
         .args(args)
@@ -156,7 +153,7 @@ fn code_inside_the_text_can_be_read() {
         for line in page.split("```").step_by(2).flat_map(str::lines) {
             for code in inline(line) {
                 let sign = code.starts_with('\\') || !code.contains(['(', '[', '{']);
-                if sign || code.starts_with(REFUSED) {
+                if sign {
                     continue;
                 }
                 seen += 1;
@@ -190,11 +187,4 @@ fn wrong_habits_are_wrong_as_the_page_says() {
     for (wrong, _) in pairs("Reads fine, but is wrong") {
         assert!(format_line(&wrong).is_ok(), "{wrong} can't be read");
     }
-}
-
-/// When this fails, the tool has caught up: take the sentence out of guide.md, and this test and `REFUSED` with it.
-#[test]
-fn the_guide_names_what_the_tool_still_refuses() {
-    assert!(page("guide").contains("It also still refuses\n`fail(err, \"why\")`"));
-    assert!(format_line("fail(err, \"why\")").is_err());
 }
