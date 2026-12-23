@@ -68,7 +68,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
 //! | `SplitT`, `FindT`, `CutT` | The bytes of `b` / 512, rounded down |
@@ -95,6 +95,12 @@
 //! - A function with [`Func::inside`] runs in the scope of its first input: when that closes, the task that waits in it is
 //!   stopped. Nothing may set, take or give away register 0 there, so that the interpreter can always read it.
 //!
+//! # Saved values
+//!
+//! What a `saved` holds has a [`Shape`]: its type as the language has it, with the names of fields and cases, and where each part
+//! is in its slots. The engine writes that next to the value, so that a release with another shape can still read it. A field that
+//! the old one didn't have gets its [`Field::default`]. The interpreter never looks at a shape.
+//!
 //! # What a function may do
 //!
 //! [`Func::pauses`] and [`Func::sets`] say what it may do, also through others. `Call`, `Single` and `Together` of a function
@@ -103,11 +109,11 @@
 //! | Needs | Instructions |
 //! |---|---|
 //! | `pauses` | `Ask`, `Single`, `Together` |
-//! | `sets` | `SetF`, `SetS`, `Open`, `Close`, `Undo`, `Quit` |
+//! | `sets` | `SetF`, `SetS`, `Open`, `Close`, `Forget`, `Undo`, `Quit` |
 //!
 //! # Asking the engine
 //!
-//! `Ask`, `Single`, `Together` and `Open` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
+//! `Ask`, `Single`, `Together`, `Open` and `Forget` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
 //! same registers set. An input can also be lent. While such an instruction waits, the task stands at it with its inputs in their
 //! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
 //! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
@@ -375,10 +381,13 @@ pub enum Op {
     Undo,
     /// Ends the task, in any function, without results and without a bug. Tasks that wait for its results are stopped
     Quit,
+    /// Removes everything saved in scopes of kind k with this key, and in those inside them. The inputs are those of `Open`, and
+    /// there are no results. One that is open closes first. `Undo` doesn't bring any of it back
+    Forget,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::Quit as u8 + 1;
+    pub const COUNT: u8 = Op::Forget as u8 + 1;
 }
 
 /// At most 256 registers. The first `inputs` ones are the inputs.
@@ -439,11 +448,66 @@ pub struct ScopeState {
     /// The type as the language has it, with the cases of an `enum`. A state goes on in a new version only when this and the types
     /// are the same.
     pub means: String,
-    /// It stays on the phone after the app closes.
-    pub saved: bool,
+    /// For a `saved`, which stays on the phone after the app closes: its shape, as an index in [`Module::shapes`].
+    pub saved: Option<u16>,
     /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
     /// for the app. Those of one scope run in the order of the table.
     pub first: u32,
+}
+
+/// A type as the language has it, for what is saved.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Shape {
+    /// The types of the registers that hold a value of it.
+    pub slots: Vec<u16>,
+    pub is: Is,
+}
+
+/// Other shapes are indexes in [`Module::shapes`]. An item of a list or a map takes one slot. When its shape has several, they are
+/// the fields of a record that nobody sees.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Is {
+    /// `Int`, `Num`, `Bool` or `Text`, with what the language calls it, such as `date` or `CourseId`. Another name is another type.
+    Plain(String),
+    List(u16),
+    /// The key and the value.
+    Map(u16, u16),
+    /// `T?`: an `Opt`, or a `Bool` and then the slots of T.
+    Maybe(u16),
+    /// Its slots are one `Record`, which no other shape has. That one has the slots of all fields in their order.
+    Record {
+        name: String,
+        fields: Vec<Field>,
+    },
+    /// First an `Int`, the place of its case in `cases`. For an `error` then an `Opt` of `Text`, what `fail` said. After that values,
+    /// for which cases share slots. When its only slot is a `Record`, all of this is in there.
+    Enum {
+        name: String,
+        error: bool,
+        cases: Vec<Case>,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Field {
+    pub name: String,
+    pub shape: u16,
+    /// The function that gives its value when it's left out. It takes nothing, and neither pauses nor sets state.
+    pub default: Option<u32>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Case {
+    pub name: String,
+    pub values: Vec<Part>,
+}
+
+/// One value of a case.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Part {
+    pub shape: u16,
+    /// Where it is in the slots of the enum. No other value of this case has one of these.
+    pub slots: Vec<u8>,
 }
 
 /// Something that a plugin or the engine does.
@@ -476,6 +540,7 @@ pub struct Module {
     pub records: Vec<Record>,
     pub scopes: Vec<Scope>,
     pub states: Vec<ScopeState>,
+    pub shapes: Vec<Shape>,
     pub effects: Vec<Effect>,
     pub starts: Vec<Start>,
     /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
@@ -486,7 +551,7 @@ pub struct Module {
     pub funcs: Vec<Func>,
 }
 
-/// The registers of a `Call`, `Ask`, `Single`, `Together` or `Open`, from its `a` on.
+/// The registers of a `Call`, `Ask`, `Single`, `Together`, `Open` or `Forget`, from its `a` on.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Row {
     pub results: Vec<Type>,
@@ -527,17 +592,18 @@ impl Module {
                     inputs: parts.iter().flat_map(|row| row.inputs.clone()).collect(),
                 }
             }
-            Op::Open => {
+            Op::Open | Op::Forget => {
                 let kind = u16::try_from(k).ok()?;
                 let scope = self.scope(kind)?;
                 let mut inputs = types(&scope.key);
                 if scope.parent != 0 {
                     inputs.insert(0, Type::Scope(scope.parent));
                 }
-                Row {
-                    results: vec![Type::Scope(kind)],
-                    inputs,
-                }
+                let results = match ins.op {
+                    Op::Open => vec![Type::Scope(kind)],
+                    _ => Vec::new(),
+                };
+                Row { results, inputs }
             }
             _ => return None,
         })
@@ -551,6 +617,14 @@ impl Module {
     /// The types of the values of a state.
     pub fn holds(&self, state: &ScopeState) -> &[u16] {
         &self.funcs[state.first as usize].results
+    }
+
+    /// Whether this type can be in an `Opt`. Any other `T?` has a `Bool` before it.
+    fn can_be_nil(&self, t: u16) -> bool {
+        matches!(
+            self.types[usize::from(t)],
+            Type::Text | Type::List(_) | Type::Map(..) | Type::Record(_)
+        )
     }
 
     /// Whether this type is a list, a map or an `Opt` of one. A type names known ones.

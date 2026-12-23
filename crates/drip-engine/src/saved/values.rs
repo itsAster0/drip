@@ -80,14 +80,13 @@ impl Values {
         }
     }
 
-    pub fn without_prefix(&self, prefix: &[u8]) -> Changes {
+    pub fn under(&self, prefix: &[u8]) -> impl Iterator<Item = (&Bytes, &Bytes)> {
         let from = (Bound::Included(prefix), Bound::Unbounded);
         let sides = [&self.kept, &self.fetched].into_iter();
-        let keys = sides.flat_map(|side| {
-            let keys = side.map.range::<[u8], _>(from).map(|(key, _)| key);
-            keys.take_while(|key| key.starts_with(prefix))
-        });
-        keys.map(|key| (key.clone(), None)).collect()
+        sides.flat_map(move |side| {
+            let all = side.map.range::<[u8], _>(from);
+            all.take_while(move |(key, _)| key.starts_with(prefix))
+        })
     }
 
     pub fn without_fetched(&self) -> Changes {

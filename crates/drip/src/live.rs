@@ -85,11 +85,11 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
-            let failure = live
-                .vm
-                .failure()
-                .expect("the interpreter keeps the last bug");
-            return Outcome::Bug(failure.1.clone());
+            // The first one may have led to the others. There is none when a closed scope is used.
+            let mut failures = live.vm.failures().into_iter();
+            return failures
+                .next()
+                .map_or(Outcome::Stopped, |it| Outcome::Bug(it.1));
         }
         for out in out {
             if timers.hear(&live.vm, &out, now) {

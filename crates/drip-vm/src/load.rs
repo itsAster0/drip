@@ -4,7 +4,7 @@ use crate::task::FIRST;
 use crate::world::{Known, ScopeKind, StateAt, ValueAt, Version, World};
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
-use drip_code::{Checked, Func as Accepted, Ins, Op, ScopeState, Type};
+use drip_code::{Checked, Func as Accepted, Ins, Op, Type};
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -50,6 +50,7 @@ steps! {
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
     FindT CutT SplitT GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
+    Forget
 }
 
 /// An instruction, with what `run` would have to look up in the types.
@@ -270,11 +271,6 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                 name: names.name(&state.name),
                 first: at.first,
                 count: at.count.into(),
-                saved: state.saved,
-                means: match state.saved {
-                    true => names.name(&meaning(&module, state)),
-                    false => 0,
-                },
             })
             .collect(),
         starts: (module.starts.iter().zip(&starts))
@@ -317,50 +313,6 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
     heap.loaded();
     world.versions.push(version);
     told
-}
-
-/// All that a value of this state depends on, the same in every release where that is the same.
-fn meaning(module: &Checked, state: &ScopeState) -> String {
-    let mut text = state.means.clone();
-    // Each record is described once, and named by its place after that.
-    let mut records = Vec::new();
-    let mut left: Vec<Type> = Vec::new();
-    let of = |types: &[u16]| {
-        let types = types.iter().rev().map(|&ty| module.types[usize::from(ty)]);
-        types.collect::<Vec<_>>()
-    };
-    left.extend(of(module.holds(state)));
-    while let Some(ty) = left.pop() {
-        text += &match ty {
-            Type::Int => " Int".into(),
-            Type::Num => " Num".into(),
-            Type::Bool => " Bool".into(),
-            Type::Text => " Text".into(),
-            Type::Scope(_) => " Scope".into(),
-            Type::List(item) => {
-                left.extend(of(&[item]));
-                " List".into()
-            }
-            Type::Map(key, item) => {
-                left.extend(of(&[key, item]));
-                " Map".into()
-            }
-            Type::Opt(item) => {
-                left.extend(of(&[item]));
-                " Opt".into()
-            }
-            Type::Record(record) => match records.iter().position(|&r| r == record) {
-                Some(place) => format!(" Record {place}"),
-                None => {
-                    records.push(record);
-                    let record = &module.records[usize::from(record)];
-                    left.extend(of(&record.fields));
-                    format!(" New {:?} {}", record.name, record.fields.len())
-                }
-            },
-        };
-    }
-    text
 }
 
 /// The number of each kind of scope in every version. The first one is the app.

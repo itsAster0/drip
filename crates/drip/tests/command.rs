@@ -399,8 +399,15 @@ test "an undo" {
   check(!event { save() })
   check(n == 0)
 }
+on change(n) { }
 test "a bug" {
-  let done = event { n = last([1]) }
+  event {
+    n = 1
+    wait(1s)
+    n = 2
+    n = last([1])
+  }
+  Clock.move(1s)
 }
 test "an undo of its own" {
   answer(send, fail("no"))
@@ -414,7 +421,7 @@ a.drip:7:31: There is no item at this place of a list
   7 | fn last(list: [int]) -> int { list[list.len] }
     |                               ^^^^^^^^^^^^^^
   in `last`
-  called at a.drip:14 in `a bug`
+  called at a.drip:19 in `a bug`
 failed: an undo of its own
 An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
 3 tests: 1 passed, 2 failed

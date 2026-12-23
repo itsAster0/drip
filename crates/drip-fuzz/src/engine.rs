@@ -2,7 +2,7 @@
 //! `docs/events.md`, in the plainest way, without `after`.
 
 use crate::Rng;
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
 use drip_code::{Checked, Module, Type};
 
 struct Note {
@@ -61,9 +61,11 @@ impl Engine for Answers {
     }
 
     /// Nothing is kept on the phone here.
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
         None
     }
+
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
 
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         for note in &self.notes {
@@ -388,7 +390,7 @@ impl<I: Interpreter> Simple<I> {
         // Closed for all others, but this task still sees them.
         let mut closing = vec![];
         let rest = loop {
-            let rest = self.vm.run(number, &mut self.answers);
+            let rest = self.vm.run(number, &mut 0, &mut self.answers);
             match rest {
                 Rest::Open { parent, kind, key } => {
                     if let Some(old) = self.answers.open(parent, kind)
@@ -423,6 +425,15 @@ impl<I: Interpreter> Simple<I> {
                 Rest::Close { scope } => {
                     self.trace.push(format!("close {scope}"));
                     self.leave(scope, &mut closing);
+                }
+                Rest::Forget { parent, kind, key } => {
+                    self.trace.push(format!("forget {parent} {kind}"));
+                    if let Some(it) = self.answers.open(parent, kind)
+                        && it.key == key
+                    {
+                        let scope = it.number;
+                        self.leave(scope, &mut closing);
+                    }
                 }
                 Rest::Undo => {
                     self.trace.push(format!("undo {number}"));

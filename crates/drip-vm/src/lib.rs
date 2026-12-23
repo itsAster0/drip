@@ -16,7 +16,7 @@ mod world;
 
 pub use arena::Arena;
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
 use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
@@ -27,7 +27,7 @@ const _: () = assert!(size_of::<usize>() == 8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {
-    /// For one task until it pauses.
+    /// For one task until it pauses, and for its whole event until that waits for something from outside.
     pub steps: u64,
     /// Calls inside each other. The function that `run` starts is the first one.
     pub depth: u32,
@@ -91,9 +91,10 @@ impl Engine for Nobody {
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
         None
     }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
 }
 
@@ -108,7 +109,7 @@ pub struct Vm {
     spare: Vec<task::Task>,
     /// The last number for `Heap::epoch`.
     epoch: u32,
-    failure: Option<(u64, Failure)>,
+    failures: Vec<(u64, Failure)>,
 }
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
@@ -125,7 +126,7 @@ impl Vm {
             world: world::World::default(),
             spare: Vec::new(),
             epoch: 0,
-            failure: None,
+            failures: Vec::new(),
         }
     }
 
@@ -150,7 +151,7 @@ impl Vm {
         if !self.world.is_open(APP) && !Interpreter::open(self, APP, 0, 0, 0, &mut Nobody) {
             Interpreter::close(self, APP);
             self.world.scopes.remove(&APP);
-            return Err(self.failure.take().expect("a first value had a bug").1);
+            return Err(self.failures.pop().expect("a first value had a bug").1);
         }
         let mut task = self.new_task(0, 0, func);
         let code = &self.world.versions[0].module.funcs[func];
@@ -170,13 +171,13 @@ impl Vm {
         }
         let len = code.results.len();
         task.stack[task::FIRST..][..inputs.len()].copy_from_slice(inputs);
-        let rest = self.resume(&mut task, &mut Nobody);
+        let rest = self.resume(&mut task, &mut 0, &mut Nobody);
         let mut values = [0; task::FIRST];
         values[..len].copy_from_slice(task.results(len));
         self.recycle(task);
         match rest {
             Rest::Done => Ok(Results { values, len }),
-            Rest::Bug => Err(self.failure.take().expect("it was just kept").1),
+            Rest::Bug => Err(self.failures.pop().expect("it was just kept").1),
             _ => panic!("the function needs an engine"),
         }
     }
