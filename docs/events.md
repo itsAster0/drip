@@ -196,6 +196,7 @@ pub struct Start {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,
@@ -209,6 +210,12 @@ pub enum Value {
     /// Its fields.
     Record(Vec<Value>),
     Scope(u64),
+}
+
+impl Value {
+    /// How many lists, maps and records can be inside each other. A record can lead to itself, and a value has an end. So one that is
+    /// deeper is [`Bug::Depth`](crate::Bug::Depth) at its `Ask`, and doesn't fit when it comes from outside.
+    pub const DEEPEST: usize = 100;
 }
 
 /// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
