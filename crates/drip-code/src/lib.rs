@@ -327,8 +327,9 @@ pub enum Op {
     LenT,
     /// a: Text = b: Int, such as `-12`
     IntT,
-    /// a: Text = b: Num, with the fewest digits that read back as the same number, and of those the closest to it. Never with an
-    /// exponent. No point in a whole number, and a digit before every point: `12`, `-0.5`, `-0`. Also `NaN`, `inf` and `-inf`
+    /// a: Text = b: Num, with the fewest digits that read back as the same number, and of those the closest to it. When two are
+    /// equally close, the one further from 0. Never with an exponent. No point in a whole number, and a digit before every
+    /// point: `12`, `-0.5`, `-0`. Also `NaN`, `inf` and `-inf`
     NumT,
     /// a: Int = the place where c: Text first starts in b: Text, or -1. An empty c is at 0
     FindT,
