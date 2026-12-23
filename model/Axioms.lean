@@ -8,6 +8,9 @@ import Drip
 #print axioms Drip.never_wrong
 #print axioms Drip.set_holds
 #print axioms Drip.results_good
+#print axioms Drip.Share.step_same
+#print axioms Drip.Share.unseen
+#print axioms Drip.Share.one_owner
 #print axioms Drip.Live.state_is_history
 #print axioms Drip.Live.undo_leaves_others
 #print axioms Drip.Live.changes_own
