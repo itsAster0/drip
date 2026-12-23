@@ -655,3 +655,118 @@ fn main() -> duration { [500ms, 1500ms].sum() }
 
 // = [true, true, false]
 fn main() -> [bool] { [["a": 1, "b": 2] == ["a": 1, "b": 2], [["a"]] == [["a"]], ["a": 1, "b": 2] == ["b": 2, "a": 1]] }
+
+// = [true, false, false, true, true]
+type Row { n: int }
+fn none<T>(v: T?) -> bool { v == nil }
+fn some<T>(v: T?) -> bool { nil != v }
+fn main() -> [bool] {
+  let no: (() -> int)? = nil
+  let f: (() -> int)? = () => 1
+  return [no == nil, f == nil, none(Row { n: 1 }), some([1]), none(nothing())]
+}
+fn nothing() -> int? { nil }
+
+// Small functions, which are built into their callers.
+
+// = [0, 1, 2, -1]
+fn main() -> [int] { [kind(-5), kind(3), kind(30), kind(100)] }
+fn kind(n: int) -> int {
+  if n < 0 { return 0 }
+  if n > 50 { return -1 }
+  for at in 1..10 { if at * 10 > n { return if at == 1 { 1 } else { 2 } } }
+  return 7
+}
+
+// = [1, 5, 3, 3, 8]
+fn main() -> [int] {
+  var a = 1
+  let before = first(a, 2)
+  a = 5
+  let other = first(a, before)
+  a = add(a, -2)
+  let last = first(a, a)
+  a = add(a + other, 0)
+  return [before, other, last, 3, a]
+}
+fn first(a: int, b: int) -> int { a }
+fn add(a: int, b: int) -> int { a + b }
+
+// = [[1, 2], [1, 2, 3], [1, 2, 3, 9], [1, 2]]
+type Box { all: [int] }
+fn main() -> [[int]] {
+  var all = [1, 2]
+  let old = keep(all)
+  let box = Box { all: all }
+  all = with(all, 3)
+  let same = put(box, all)
+  all.push(9)
+  return [old, same, all, old]
+}
+fn keep(all: [int]) -> [int] { all }
+fn with(all: [int], n: int) -> [int] {
+  var new = all
+  new.push(n)
+  return new
+}
+fn put(box: Box, all: [int]) -> [int] {
+  box.all = all
+  return box.all
+}
+
+// = ["a1", "b2", "a4", "c5"]
+type Log { all: [text], n: int }
+fn main() -> [text] {
+  let log = Log { all: [], n: 0 }
+  both(note(log, "a"), note(log, "b"))
+  if note(log, "x") > 100 && note(log, "never") > 0 { note(log, "no") }
+  log.all.remove(2)
+  both(note(log, "a"), note(log, "c"))
+  return log.all
+}
+fn both(a: int, b: int) { }
+fn note(log: Log, name: text) -> int {
+  log.n += 1
+  log.all.push("{name}{log.n}")
+  return log.n
+}
+
+// = ["12", "too small", "no 3", "too small", "nothing"]
+fn main() -> [text] { [say(6), say(-1), say(3), say(-3), say(100)] }
+fn say(n: int) -> text {
+  let there = maybe(n) else { return "nothing" }
+  let got = checked(there) else err { return err.message }
+  return "{got}"
+}
+fn maybe(n: int) -> int? { if n > 50 { nil } else { n } }
+fn checked(n: int) -> int! {
+  let good = positive(n) else fail
+  if good % 3 == 0 && good < 6 { fail("no {good}") }
+  return good * 2
+}
+fn positive(n: int) -> int! { if n < 0 { fail("too small") } else { n } }
+
+// = [1, 1, 2, 3, 5, 8, 0]
+fn main() -> [int] {
+  var a = 1
+  var b = 1
+  var all: [int] = []
+  for n in 0..6 {
+    all.push(same(a))
+    let old = same(a)
+    a = same(b)
+    b = plus_one(old, b) - 1
+  }
+  all.push(first_large([1, 2]) ?? 0)
+  return all
+}
+fn same(n: int) -> int { n }
+fn plus_one(a: int, b: int) -> int { a + b + 1 }
+fn first_large(all: [int]) -> int? {
+  for n in all { if n > 5 { return n } }
+  return nil
+}
+
+// = bug Overflow
+fn main() -> int { twice(9223372036854775807) }
+fn twice(n: int) -> int { n * 2 }

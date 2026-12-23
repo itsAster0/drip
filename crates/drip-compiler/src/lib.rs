@@ -7,6 +7,7 @@ mod emit;
 mod error;
 mod fix;
 mod format;
+mod inline;
 mod ir;
 mod lower;
 mod read;

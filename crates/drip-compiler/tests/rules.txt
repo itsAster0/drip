@@ -1337,6 +1337,75 @@ app:1:34: E019: A `T` can't be compared with `==`
   1 | fn same<T>(a: T, b: T) -> bool { a == b }
     |                                  ^
   Fix: write `T: Equal` where `T` is declared
+=== Any type: whether it's `nil` needs no `Equal`
+--- good
+fn none<T>(v: T?, f: (() -> int)?) -> bool { v == nil && nil != f }
+--- bad
+fn none<T>(v: T?, w: T?) -> bool { v == w }
+--- says
+app:1:36: E019: A `T?` can't be compared with `==`
+  1 | fn none<T>(v: T?, w: T?) -> bool { v == w }
+    |                                    ^
+  Fix: write `T: Equal` where `T` is declared
+=== Errors: a sign can't work on `fail`
+--- good
+fn f(n: int) -> int! {
+  if n < 0 { fail("Too small") }
+  return 1 + n
+}
+--- bad
+fn f() -> int! { 1 + fail("Too small") }
+--- says
+app:1:22: E028: This leaves without a value, and `+` needs one
+  1 | fn f() -> int! { 1 + fail("Too small") }
+    |                      ^^^^^^^^^^^^^^^^^
+  Fix: leave before this line, as in `if n < 0 { fail("why") }`, or give a value here
+=== Errors: `fail` can't be compared
+--- good
+fn f(n: int?) -> bool! {
+  let there = n else { fail("Nothing") }
+  return there == 1
+}
+--- bad
+fn f(n: int) -> bool! { n == fail("Nothing") }
+--- says
+app:1:30: E028: This leaves without a value, and `==` needs one
+  1 | fn f(n: int) -> bool! { n == fail("Nothing") }
+    |                              ^^^^^^^^^^^^^^^
+  Fix: leave before this line, as in `if n < 0 { fail("why") }`, or give a value here
+=== Errors: `??` can't leave
+--- good
+fn f(n: int?) -> int! {
+  let there = n else { fail("Nothing") }
+  return there
+}
+--- bad
+fn f(n: int?) -> int! { n ?? fail("Nothing") }
+--- says
+app:1:30: E028: This leaves without a value, and `??` needs one
+  1 | fn f(n: int?) -> int! { n ?? fail("Nothing") }
+    |                              ^^^^^^^^^^^^^^^
+  Fix: leave where the value gets its name, as in `let n = maybe else { fail("why") }`
+=== Errors: `-` can't work on `fail`
+--- good
+fn f(n: int) -> int! { if n > 9 { fail("Too many") } else { -n } }
+--- bad
+fn f(n: int) -> int! { -(if n > 9 { fail("Too many") } else { fail("Too few") }) }
+--- says
+app:1:25: E028: This leaves without a value, and `-` needs one
+  1 | fn f(n: int) -> int! { -(if n > 9 { fail("Too many") } else { fail("Too few") }) }
+    |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: leave before this line, as in `if n < 0 { fail("why") }`, or give a value here
+=== Errors: a range can't end with `fail`
+--- good
+fn f(n: int) -> [int]! { 0..n }
+--- bad
+fn f(n: int) -> [int]! { 0..fail("Nothing") }
+--- says
+app:1:29: E028: This leaves without a value, and `..` needs one
+  1 | fn f(n: int) -> [int]! { 0..fail("Nothing") }
+    |                             ^^^^^^^^^^^^^^^
+  Fix: leave before this line, as in `if n < 0 { fail("why") }`, or give a value here
 === Any type: a call needs types with the ability
 --- good
 fn least<T: Order>(xs: [T]) -> T? { xs.min() }

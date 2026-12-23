@@ -54,6 +54,14 @@ pub struct Code {
     pub places: Vec<Place>,
 }
 
+impl Code {
+    /// The functions of the IR that it calls.
+    pub fn calls(&self) -> impl Iterator<Item = ir::FuncId> {
+        let calls = self.func.code.iter().filter(|ins| ins.op == Op::Call);
+        calls.map(|ins| ins.k as usize)
+    }
+}
+
 /// Puts these functions into a module, with the types that they name.
 pub fn module(
     funcs: Vec<drip_code::Func>,
