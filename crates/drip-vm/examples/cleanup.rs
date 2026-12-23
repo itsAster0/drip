@@ -2,7 +2,7 @@
 //! a slot. And two chains of records that only lead to one another.
 //! `cargo run --release -p drip-vm --example cleanup`
 
-use drip_code::{Func, Ins, Module, Op, Type, check};
+use drip_code::{Func, Ins, Module, Op, Record, Type, check};
 use drip_vm::{Limits, Vm};
 use std::time::Instant;
 
@@ -38,6 +38,9 @@ fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
         results: result.into_iter().collect(),
         regs: regs.to_vec(),
         code: code.to_vec(),
+        pauses: false,
+        sets: true,
+        inside: false,
     }
 }
 
@@ -122,7 +125,12 @@ fn main() {
             Type::Opt(NODE),
             Type::List(NODE),
         ],
-        records: vec![vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT], vec![MAYBE]],
+        records: [vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT], vec![MAYBE]]
+            .map(|fields| Record {
+                name: String::new(),
+                fields,
+            })
+            .into(),
         ints: vec![],
         nums: vec![0.0],
         texts: vec![],
@@ -133,6 +141,7 @@ fn main() {
             func(1, Some(NODE), &[INT, MAYBE, NODE, INT], &back),
             func(1, Some(NODE), &[INT, MAYBE, NODE, INT, NODES, INT], &mixed),
         ],
+        ..Module::default()
     };
     let checked = check(module).unwrap();
     let new = || Vm::new(checked.clone(), LIMITS);

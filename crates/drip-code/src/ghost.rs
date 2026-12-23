@@ -273,6 +273,9 @@ fn accepted_modules_keep_memory_safe() {
             results,
             regs: REGS.to_vec(),
             code,
+            pauses: false,
+            sets: false,
+            inside: false,
         }
     };
     let mut seen = Seen::default();

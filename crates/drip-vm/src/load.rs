@@ -34,7 +34,7 @@ steps! {
     RemN ToNum Floor ScaleN MulAddN EqI LtI LeI EqN LtN LeN EqT LtT EqR Not Jump Back JumpIf JumpNot
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
-    FindT CutT SplitT
+    FindT CutT SplitT GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
 }
 
 /// An instruction, with what `run` would have to look up in the types.

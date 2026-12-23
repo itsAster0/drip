@@ -30,7 +30,7 @@ impl Vm {
         let start = parts.len();
         // Writing to a `String` can't fail.
         match self.module.types[usize::from(ty)] {
-            Type::Int => _ = write!(out, "{}", value.cast_signed()),
+            Type::Int | Type::Scope(_) => _ = write!(out, "{}", value.cast_signed()),
             Type::Bool => out.push_str(if value == 0 { "false" } else { "true" }),
             Type::Num if f64::from_bits(value).is_nan() => out.push_str("nan"),
             Type::Num => _ = write!(out, "0x{value:016x}"),
@@ -66,7 +66,7 @@ impl Vm {
             Type::Record(record) => {
                 out.push('(');
                 let first = self.heap.tables[usize::from(record)].first;
-                let fields = &self.module.records[usize::from(record)];
+                let fields = &self.module.records[usize::from(record)].fields;
                 for (&ty, column) in fields.iter().zip(&self.heap.columns[first..]) {
                     let value = column.get(at).copied().unwrap_or(0);
                     parts.push(Part::Value(value, ty, depth + 1));

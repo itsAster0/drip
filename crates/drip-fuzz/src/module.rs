@@ -1,4 +1,4 @@
-use drip_code::{Func, Ins, Module, Op, State, Type};
+use drip_code::{Func, Ins, Module, Op, Record, State, Type};
 
 use crate::Rng;
 
@@ -139,7 +139,10 @@ fn tables(rng: &mut Rng, m: &mut Module) {
     m.records = (0..records)
         .map(|_| {
             let len = if rng.percent(4) { 0 } else { 1 + rng.below(4) };
-            (0..len).map(|_| rng.below(any) as u16).collect()
+            Record {
+                name: String::new(),
+                fields: (0..len).map(|_| rng.below(any) as u16).collect(),
+            }
         })
         .collect();
 }
@@ -268,6 +271,9 @@ impl<'a> Body<'a> {
             results: sig.results.clone(),
             regs: self.regs,
             code: self.code,
+            pauses: false,
+            sets: true,
+            inside: false,
         }
     }
 
@@ -374,7 +380,7 @@ impl<'a> Body<'a> {
     fn a_record(&mut self) -> (u16, &'a [u16]) {
         let t = self.a_type(|t| matches!(t, Type::Record(_)));
         match self.m.types[usize::from(t)] {
-            Type::Record(r) => (t, &self.m.records[usize::from(r)]),
+            Type::Record(r) => (t, &self.m.records[usize::from(r)].fields),
             _ => unreachable!(),
         }
     }
@@ -495,6 +501,7 @@ impl<'a> Body<'a> {
             Type::Map(..) => Op::NewM,
             Type::Record(_) => Op::NoRow,
             Type::Opt(_) => Op::Nil,
+            Type::Scope(_) => todo!("docs/events.md"),
         };
         self.emit(op, r, 0, 0, 0);
     }
@@ -507,6 +514,7 @@ impl<'a> Body<'a> {
     fn fill(&mut self, r: u8, depth: u32) {
         let t = self.ty(r);
         match self.m.types[usize::from(t)] {
+            Type::Scope(_) => todo!("docs/events.md"),
             Type::Int if self.rng.percent(20) => {
                 let all = if self.rng.percent(4) {
                     self.m.ints.len()
@@ -552,7 +560,7 @@ impl<'a> Body<'a> {
                 }
             }
             Type::Record(at) => {
-                let b = self.row(&self.m.records[usize::from(at)], depth, false);
+                let b = self.row(&self.m.records[usize::from(at)].fields, depth, false);
                 self.emit(Op::New, r, b, 0, 0);
             }
             Type::Opt(inner) => {
@@ -948,7 +956,7 @@ impl<'a> Body<'a> {
         let Type::Record(record) = self.m.types[usize::from(item)] else {
             unreachable!()
         };
-        let fields = &self.m.records[usize::from(record)];
+        let fields = &self.m.records[usize::from(record)].fields;
         if fields.is_empty() {
             return;
         }

@@ -611,7 +611,7 @@ impl Heap {
                 other => other,
             };
             kinds.push(match ty {
-                Type::Int | Type::Num | Type::Bool => Kind::Plain,
+                Type::Int | Type::Num | Type::Bool | Type::Scope(_) => Kind::Plain,
                 Type::Text => Kind::Text,
                 Type::List(_) => Kind::List,
                 Type::Map(..) => Kind::Map,
@@ -624,7 +624,8 @@ impl Heap {
         let mut columns = Vec::new();
         let mut field_kinds = Vec::new();
         let mut tables = Vec::new();
-        for fields in &module.records {
+        for record in &module.records {
+            let fields = &record.fields;
             let kinds = fields.iter().map(|&ty| kinds[usize::from(ty)]);
             field_kinds.extend(kinds.clone());
             tables.push(Table {
@@ -712,6 +713,8 @@ impl Heap {
         match self.types[usize::from(ty)] {
             Type::Int | Type::Num => true,
             Type::Bool => value <= 1,
+            // No scope can be open yet.
+            Type::Scope(_) => value == 0,
             Type::Text => has(&self.marks.texts),
             Type::List(_) => value == 0 || has(&self.marks.lists) && self.lists[at].ty == ty,
             Type::Map(..) => value == 0 || has(&self.marks.maps) && self.maps[at].ty == ty,

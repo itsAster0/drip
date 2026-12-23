@@ -120,8 +120,8 @@ impl<'a> Flow<'a> {
         let Ins { op, a, b, c, k } = ins;
         let mut there = None;
         match op {
-            Op::Jump | Op::Back | Op::Stop => {}
-            Op::JumpIf | Op::JumpNot | Op::JumpLtIK => read(regs, &[a])?,
+            Op::Jump | Op::Back | Op::Stop | Op::Undo | Op::Quit => {}
+            Op::JumpIf | Op::JumpNot | Op::JumpLtIK | Op::Close => read(regs, &[a])?,
             // `Loop` also sets a, but an Int that is set stays `Owned`.
             Op::JumpLtI | Op::JumpLeI | Op::Loop | Op::SetF => read(regs, &[a, b])?,
 
@@ -133,7 +133,7 @@ impl<'a> Flow<'a> {
             | Op::Nil
             | Op::NoRow
             | Op::NewL
-            | Op::NewM => self.set(regs, a, State::Owned),
+            | Op::NewM => self.set(regs, a, State::Owned)?,
             Op::Move
             | Op::AddIK
             | Op::MulIK
@@ -148,9 +148,11 @@ impl<'a> Flow<'a> {
             | Op::LenM
             | Op::LenT
             | Op::IntT
-            | Op::NumT => {
+            | Op::NumT
+            | Op::KeyS
+            | Op::Outer => {
                 read(regs, &[b])?;
-                self.set(regs, a, State::Owned);
+                self.set(regs, a, State::Owned)?;
             }
             Op::AddI
             | Op::SubI
@@ -180,12 +182,12 @@ impl<'a> Flow<'a> {
             | Op::FindT
             | Op::SplitT => {
                 read(regs, &[b, c])?;
-                self.set(regs, a, State::Owned);
+                self.set(regs, a, State::Owned)?;
             }
             Op::MulAddN => read(regs, &[a, b, c])?,
             Op::CutT => {
                 read(regs, &[b, c, c + 1])?;
-                self.set(regs, a, State::Owned);
+                self.set(regs, a, State::Owned)?;
             }
 
             // These set a only on one of the two ways.
@@ -195,12 +197,12 @@ impl<'a> Flow<'a> {
                     read(regs, &[c])?;
                 }
                 there = Some(regs.to_vec());
-                self.set(regs, a, State::Owned);
+                self.set(regs, a, State::Owned)?;
             }
             Op::Each => {
                 read(regs, &[b, c])?;
                 let mut item = regs.to_vec();
-                self.set(&mut item, a, State::Owned);
+                self.set(&mut item, a, State::Owned)?;
                 there = Some(item);
             }
 
@@ -222,8 +224,8 @@ impl<'a> Flow<'a> {
             Op::Take => {
                 need(a != b, "a register is taken into itself")?;
                 own(regs, b)?;
-                self.set(regs, b, State::Unset);
-                self.set(regs, a, State::Owned);
+                self.set(regs, b, State::Unset)?;
+                self.set(regs, a, State::Owned)?;
             }
             Op::Lend => {
                 read(regs, &[b])?;
@@ -232,17 +234,37 @@ impl<'a> Flow<'a> {
                     lent => lent,
                 };
                 need(from != State::Lent(a), "a register is lent from itself")?;
-                self.set(regs, a, from);
+                self.set(regs, a, from)?;
             }
 
             Op::New => {
                 let Type::Record(r) = self.ty(a) else {
                     unreachable!("the types are right")
                 };
-                for i in 0..self.m.records[usize::from(r)].len() {
-                    need(regs[usize::from(b) + i] != State::Unset, NOT_SET)?;
+                let fields = self.m.records[usize::from(r)].fields.len();
+                read_row(regs, b, fields)?;
+                self.set(regs, a, State::Owned)?;
+            }
+            Op::GetS | Op::SetS => {
+                let state = &self.m.states[k as usize];
+                if state.scope != 0 {
+                    read(regs, &[b])?;
                 }
-                self.set(regs, a, State::Owned);
+                let values = self.m.holds(state).len();
+                if op == Op::SetS {
+                    read_row(regs, a, values)?;
+                } else {
+                    for i in 0..values as u8 {
+                        self.set(regs, a + i, State::Owned)?;
+                    }
+                }
+            }
+            Op::Current => {
+                if self.m.scopes[k as usize - 1].parent != 0 {
+                    read(regs, &[b])?;
+                }
+                self.set(regs, a, State::Owned)?;
+                self.set(regs, a + 1, State::Owned)?;
             }
             Op::Call => {
                 let f = &self.m.funcs[k as usize];
@@ -258,8 +280,15 @@ impl<'a> Flow<'a> {
                         State::Lent(_) | State::LentInput => return Err(NOT_OWNED),
                     }
                 }
-                give_away(regs, a);
-                regs[usize::from(a)..][..f.results.len()].fill(State::Owned);
+                self.after_row(regs, a, f.results.len())?;
+            }
+            Op::Ask | Op::Single | Op::Together | Op::Open => {
+                let row = self.m.row(ins).expect("k is right");
+                let first = usize::from(a) + row.before_inputs();
+                for i in 0..row.inputs.len() {
+                    own(regs, (first + i) as u8)?;
+                }
+                self.after_row(regs, a, row.results.len())?;
             }
             Op::Ret => {
                 for i in 0..self.f.results.len() as u8 {
@@ -269,7 +298,7 @@ impl<'a> Flow<'a> {
         }
         Ok(Next {
             jump: jump(&ins).map(|k| (k, there)),
-            goes_on: !matches!(op, Op::Jump | Op::Back | Op::Ret | Op::Stop),
+            goes_on: !matches!(op, Op::Jump | Op::Back | Op::Ret | Op::Stop | Op::Quit),
         })
     }
 
@@ -277,7 +306,20 @@ impl<'a> Flow<'a> {
         self.m.types[usize::from(self.f.regs[usize::from(r)])]
     }
 
-    fn set(&self, regs: &mut [State], r: u8, new: State) {
+    /// The row of a call goes, and its results are there.
+    fn after_row(&self, regs: &mut [State], a: u8, results: usize) -> Rule {
+        self.not_its_scope(a)?;
+        give_away(regs, a);
+        regs[usize::from(a)..][..results].fill(State::Owned);
+        Ok(())
+    }
+
+    fn not_its_scope(&self, r: u8) -> Rule {
+        need(!self.f.inside || r != 0, OWN_SCOPE)
+    }
+
+    fn set(&self, regs: &mut [State], r: u8, new: State) -> Rule {
+        self.not_its_scope(r)?;
         // Nothing is ever lent from a register of another type.
         if self.m.can_lend(self.ty(r)) {
             for state in regs.iter_mut().filter(|state| **state == State::Lent(r)) {
@@ -285,12 +327,12 @@ impl<'a> Flow<'a> {
             }
         }
         regs[usize::from(r)] = new;
+        Ok(())
     }
 
     fn change(&self, regs: &mut [State], r: u8) -> Rule {
         own(regs, r)?;
-        self.set(regs, r, State::Owned);
-        Ok(())
+        self.set(regs, r, State::Owned)
     }
 }
 
@@ -302,6 +344,12 @@ struct Next {
 }
 
 const NOT_SET: &str = "a register isn't set on every way here";
+const OWN_SCOPE: &str = "a function loses the scope that it's inside of";
+
+fn read_row(regs: &[State], first: u8, len: usize) -> Rule {
+    let row = &regs[usize::from(first)..][..len];
+    need(!row.contains(&State::Unset), NOT_SET)
+}
 
 fn read(regs: &[State], which: &[u8]) -> Rule {
     let set = |r: &u8| regs[usize::from(*r)] != State::Unset;
@@ -345,7 +393,7 @@ fn jump(ins: &Ins) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::check;
+    use crate::{Effect, Record, Scope, ScopeState, Start, check};
 
     const NOT_LENDABLE: &str = "an input is lent from a register of the call";
 
@@ -365,6 +413,9 @@ mod tests {
     /// A Text and an Int.
     const TEXT: u8 = 12;
     const NUM: u8 = 14;
+    /// A Bool, a scope, an Int and a list
+    const FOUND: u8 = 15;
+    const SCOPE: u8 = 16;
 
     // Functions that take two lists.
     const READS: i32 = 1;
@@ -381,6 +432,9 @@ mod tests {
             results: vec![],
             regs: vec![1, 1],
             code: vec![ins(Op::Ret, 0, 0, 0, 0)],
+            pauses: false,
+            sets: false,
+            inside: false,
         };
         let mut code = code.to_vec();
         code.push(ins(Op::Stop, 0, 0, 0, 0));
@@ -395,8 +449,33 @@ mod tests {
                 Type::Record(0),
                 Type::Text,
                 Type::Num,
+                Type::Scope(1),
             ],
-            records: vec![vec![1, 0]],
+            scopes: vec![Scope {
+                name: "Account".into(),
+                parent: 0,
+                key: vec![0],
+            }],
+            // Two lists
+            states: vec![ScopeState {
+                scope: 1,
+                name: "seen".into(),
+                means: "".into(),
+                saved: false,
+                first: 6,
+            }],
+            effects: vec![Effect {
+                name: "sort".into(),
+                inputs: vec![1, 1],
+                results: vec![1],
+            }],
+            starts: vec![Start {
+                name: "reads".into(),
+                func: READS as u32,
+                after: false,
+            }],
+            groups: vec![vec![7]],
+            records: vec![record(vec![1, 0])],
             nums: vec![0.5],
             texts: vec!["a".into()],
             funcs: vec![
@@ -404,8 +483,11 @@ mod tests {
                     inputs: 2,
                     lent: vec![true, false],
                     results: vec![1],
-                    regs: vec![1, 1, 1, 1, 1, 1, 0, 2, 3, 4, 5, 6, 7, 0, 8],
+                    regs: vec![1, 1, 1, 1, 1, 1, 0, 2, 3, 4, 5, 6, 7, 0, 8, 2, 9, 0, 1],
                     code,
+                    pauses: true,
+                    sets: true,
+                    inside: false,
                 },
                 two([true, true]),
                 two([true, false]),
@@ -417,10 +499,32 @@ mod tests {
                     results: vec![1, 1],
                     regs: vec![],
                     code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                    ..two([false, false])
+                },
+                Func {
+                    inputs: 1,
+                    lent: vec![false],
+                    results: vec![1, 1],
+                    regs: vec![9],
+                    code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                    ..two([false, false])
+                },
+                Func {
+                    inputs: 0,
+                    lent: vec![],
+                    results: vec![2],
+                    regs: vec![],
+                    code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                    ..two([false, false])
                 },
             ],
             ..Module::default()
         }
+    }
+
+    fn record(fields: Vec<u16>) -> Record {
+        let name = String::new();
+        Record { name, fields }
     }
 
     fn accepts(code: &[Ins]) {
@@ -441,7 +545,7 @@ mod tests {
 
     #[test]
     fn inputs_start_as_they_were_given() {
-        let mut want = vec![State::Unset; 15];
+        let mut want = vec![State::Unset; 19];
         want[0] = State::LentInput;
         want[1] = State::Owned;
         assert_eq!(after(&[]), want);
@@ -461,6 +565,8 @@ mod tests {
             ins(Op::Text, TEXT, 0, 0, 0),
             ins(Op::Int, TEXT + 1, 0, 0, 0),
             ins(Op::Num, NUM, 0, 0, 0),
+            ins(Op::NoRow, SCOPE, 0, 0, 0),
+            ins(Op::Int, SCOPE + 1, 0, 0, 0),
         ];
         // `next` stands for the place after the instruction.
         let next = set.len() as i32;
@@ -513,6 +619,13 @@ mod tests {
             (ins(FindT, INT, TEXT, TEXT, 0), &[TEXT]),
             (ins(Call, 1, 0, 0, READS), &[2, 3]),
             (ins(Ret, 2, 0, 0, 0), &[2]),
+            (ins(GetS, 2, SCOPE, 0, 0), &[SCOPE]),
+            (ins(SetS, 2, SCOPE, 0, 0), &[SCOPE, 2, 3]),
+            (ins(KeyS, INT, SCOPE, 0, 0), &[SCOPE]),
+            (ins(Close, SCOPE, 0, 0, 0), &[SCOPE]),
+            (ins(Open, SCOPE, 0, 0, 1), &[SCOPE + 1]),
+            (ins(Ask, 1, 0, 0, 0), &[2, 3]),
+            (ins(Single, 1, 0, 0, 0), &[2, 3]),
         ];
         for (one, reads) in cases {
             let mut code = set.to_vec();
@@ -550,7 +663,7 @@ mod tests {
                 Type::List(2),
                 Type::List(1),
             ],
-            records: vec![vec![0]],
+            records: vec![record(vec![0])],
             texts: vec!["a".into()],
             funcs: vec![Func {
                 inputs: 0,
@@ -558,6 +671,9 @@ mod tests {
                 results: vec![],
                 regs: vec![0, 0, 1, 3, 4],
                 code: code.to_vec(),
+                pauses: false,
+                sets: false,
+                inside: false,
             }],
             ..Module::default()
         };
@@ -628,6 +744,7 @@ mod tests {
                     results: vec![],
                     regs: vec![5, 0, 1],
                     code: vec![one, ins(Op::Stop, 0, 0, 0, 0)],
+                    ..m.funcs[1].clone()
                 };
                 let why = check(m).err().map(|refused| refused.why);
                 assert_eq!(why, lent.then_some(NOT_OWNED));
@@ -765,7 +882,7 @@ mod tests {
         // OWN was lent from 5, which the called function may write to.
         let kept = [State::LentInput, State::Unset];
         assert_eq!(checked.waiting(0, 5), kept);
-        let mut want = vec![State::Unset; 15];
+        let mut want = vec![State::Unset; 19];
         want[0] = State::LentInput;
         assert_eq!(checked.states(0, 6), want);
 
@@ -775,6 +892,130 @@ mod tests {
         // The results aren't there yet while it waits.
         let checked = check(module(&gives)).unwrap();
         assert_eq!(checked.waiting(0, 2), [State::LentInput, State::Owned]);
+    }
+
+    /// What it asks for can outlive the function, so nothing lent goes in. While it waits, the inputs are still in their row.
+    #[test]
+    fn asking_takes_owned_inputs_and_leaves_only_results() {
+        let new = |a| ins(Op::NewL, a, 0, 0, 0);
+        for (op, results) in [(Op::Ask, 1), (Op::Single, 0)] {
+            let ask = ins(op, 2, 0, 0, 0);
+            for lent in [LENT, OWN] {
+                refuses(&[new(3), ins(Op::Lend, 4, lent, 0, 0), ask], NOT_OWNED);
+            }
+            let code = [new(3), new(4), new(5), ins(Op::Lend, OWN, 5, 0, 0), ask];
+            let checked = check(module(&code)).unwrap();
+            let waits = checked.states(0, 4);
+            assert_eq!(waits[OWN as usize], State::Lent(5));
+            assert_eq!(waits[3..6], [State::Owned; 3]);
+            let mut want = vec![State::Unset; 19];
+            want[0] = State::LentInput;
+            want[2..2 + results].fill(State::Owned);
+            assert_eq!(checked.states(0, 5), want, "{op:?}");
+        }
+        let regs = after(&[new(3), ins(Op::Together, BOOL, 0, 0, 0)]);
+        assert_eq!(regs[3], State::Owned);
+        assert_eq!(regs[BOOL as usize], State::Owned);
+        let int = ins(Op::Int, SCOPE + 1, 0, 0, 0);
+        let regs = after(&[int, ins(Op::Open, SCOPE, 0, 0, 1)]);
+        assert_eq!(
+            regs[SCOPE as usize..],
+            [State::Owned, State::Unset, State::Unset]
+        );
+    }
+
+    #[test]
+    fn reading_a_state_sets_all_its_registers() {
+        let scope = ins(Op::NoRow, SCOPE, 0, 0, 0);
+        let get = ins(Op::GetS, 2, SCOPE, 0, 0);
+        let lend = ins(Op::Lend, 5, 3, 0, 0);
+        let regs = after(&[scope, ins(Op::NewL, 3, 0, 0, 0), lend, get]);
+        assert_eq!(regs[2..4], [State::Owned; 2]);
+        // It was lent from the second one.
+        assert_eq!(regs[5], State::Unset);
+        // A lent one can be stored, because that shares it.
+        let (one, other) = (ins(Op::Lend, 2, OWN, 0, 0), ins(Op::Lend, 3, LENT, 0, 0));
+        accepts(&[scope, one, other, ins(Op::SetS, 2, SCOPE, 0, 0)]);
+
+        let regs = after(&[ins(Op::Current, FOUND, 0, 0, 1)]);
+        assert_eq!(
+            regs[FOUND as usize..][..3],
+            [State::Owned, State::Owned, State::Unset]
+        );
+    }
+
+    #[test]
+    fn a_task_ends_at_quit_and_goes_on_after_undo() {
+        let read = ins(Op::LenL, INT, 2, 0, 0);
+        refuses(&[ins(Op::Undo, 0, 0, 0, 0), read], NOT_SET);
+        accepts(&[ins(Op::Quit, 0, 0, 0, 0), read]);
+        let new = ins(Op::NewL, 2, 0, 0, 0);
+        accepts(&[new, ins(Op::Undo, 0, 0, 0, 0), read]);
+    }
+
+    /// Register 0 is an account, 1 and 2 are others, 3 is a list of them and 4 an Int.
+    #[test]
+    fn a_function_keeps_the_scope_that_it_is_inside_of() {
+        let run = |one: Ins, inside| {
+            let mut m = module(&[]);
+            m.types
+                .extend([Type::List(9), Type::Record(1), Type::Map(0, 9)]);
+            m.records.push(record(vec![9]));
+            m.groups[0] = vec![7];
+            m.funcs[7].results = vec![2];
+            m.effects.push(Effect {
+                name: "none".into(),
+                inputs: vec![],
+                results: vec![],
+            });
+            let start = [
+                ins(Op::NoRow, 1, 0, 0, 0),
+                ins(Op::NewL, 3, 0, 0, 0),
+                ins(Op::Int, 4, 0, 0, 0),
+                ins(Op::NoRow, 5, 0, 0, 0),
+                ins(Op::NewM, 6, 0, 0, 0),
+            ];
+            let mut code = start.to_vec();
+            code.extend([one, ins(Op::Stop, 0, 0, 0, 0)]);
+            m.funcs.push(Func {
+                inputs: 1,
+                lent: vec![false],
+                results: vec![9],
+                regs: vec![9, 9, 9, 10, 0, 11, 12],
+                code,
+                pauses: true,
+                sets: true,
+                inside,
+            });
+            check(m).err().map(|refused| (refused.at, refused.why))
+        };
+        for one in [
+            ins(Op::NoRow, 0, 0, 0, 0),
+            ins(Op::Move, 0, 1, 0, 0),
+            ins(Op::Take, 0, 1, 0, 0),
+            ins(Op::Take, 1, 0, 0, 0),
+            ins(Op::GetF, 0, 5, 0, 0),
+            ins(Op::GetL, 0, 3, 4, 0),
+            ins(Op::TryL, 0, 3, 4, 6),
+            ins(Op::Each, 0, 3, 4, 5),
+            ins(Op::TryM, 0, 6, 4, 6),
+            ins(Op::Call, 0, 0, 0, 8),
+            ins(Op::Ask, 0, 0, 0, 1),
+        ] {
+            // Function 8 takes a scope, which is in 1 for a call at 0.
+            assert_eq!(run(one, false), None, "{one:?}");
+            assert_eq!(run(one, true), Some((5, OWN_SCOPE)), "{one:?}");
+        }
+        for one in [
+            ins(Op::Move, 1, 0, 0, 0),
+            ins(Op::Ask, 1, 0, 0, 1),
+            ins(Op::Close, 0, 0, 0, 0),
+            ins(Op::Ret, 0, 0, 0, 0),
+            ins(Op::Jump, 0, 0, 0, 6),
+            ins(Op::Undo, 0, 0, 0, 0),
+        ] {
+            assert_eq!(run(one, true), None, "{one:?}");
+        }
     }
 
     #[test]
@@ -926,7 +1167,7 @@ mod tests {
         ];
         let checked = check(module(&code)).unwrap();
         for at in 1..4 {
-            assert_eq!(checked.states(0, at), [State::Unset; 15]);
+            assert_eq!(checked.states(0, at), [State::Unset; 19]);
         }
         code[1].b = INT;
         assert!(check(module(&code)).is_err());
@@ -961,6 +1202,9 @@ mod tests {
                 results: vec![],
                 regs,
                 code,
+                pauses: false,
+                sets: false,
+                inside: false,
             }],
             ..Module::default()
         })
