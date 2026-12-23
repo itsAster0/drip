@@ -1,0 +1,37 @@
+// What `tests/room.rs` fetches until the phone has no room for it.
+use net
+
+type Row { key id: int, text: text, pinned: bool = false }
+
+saved source feed(page: int): [Row] = fetch_feed(page) fresh for 60d
+saved source names: [text] = fetch_names() fresh for 60d
+saved source short: [Row] = fetch_feed(0) keep for 1h
+saved note = ""
+state page = 1
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+fn fetch_feed(page: int) -> [Row]! {
+  let body = load("feed {page}") else fail
+  return [Row { id: 1, text: body }, Row { id: 2, text: "last" }]
+}
+fn fetch_names() -> [text]! {
+  let body = load("names") else fail
+  return [body]
+}
+
+fn next() { page += 1 }
+fn first() { page = 1 }
+fn pin() { feed(page).value[1].pinned = true }
+fn pin_short() { short.value[0].pinned = true }
+fn write() { note = Net.get("note") }
+fn see_feed() -> text {
+  let rows = feed(page).value
+  return rows.map(it => "{it.text.len}{if it.pinned { "*" } else { "" }}").join(" ")
+}
+fn see_names() -> text { names.value.map(it => "{it.len}").join(" ") }
+fn see_short() -> text { short.value.map(it => "{it.text.len}").join(" ") }
+fn see_note() -> text { "{note.len}" }

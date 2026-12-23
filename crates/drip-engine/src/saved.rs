@@ -13,6 +13,7 @@ mod vault;
 use std::fmt;
 use std::io::{self, ErrorKind};
 use std::mem;
+use std::ops::Bound;
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
@@ -40,8 +41,8 @@ pub enum Error {
     Newer(u32),
     /// A value would take this many bytes, more than [`MAX_VALUE`].
     ValueTooLarge(usize),
-    /// All values would take this many bytes, more than [`MAX_STORE`].
-    StoreTooLarge(usize),
+    /// All values would take this many bytes, more than the other number, which is [`MAX_STORE`] outside of tests.
+    StoreTooLarge(usize, usize),
     /// A value has more lists, maps and enums inside each other than `Value::DEEPEST`.
     TooDeep,
     /// Everything waits for [`Saved::let_go`].
@@ -69,9 +70,9 @@ impl fmt::Display for Error {
                 f,
                 "a saved value takes {size} bytes with its key, and {MAX_VALUE} is the most"
             ),
-            Error::StoreTooLarge(size) => write!(
+            Error::StoreTooLarge(size, most) => write!(
                 f,
-                "the saved values take {size} bytes together, and {MAX_STORE} is the most"
+                "the saved values take {size} bytes together, and {most} is the most"
             ),
             Error::TooDeep => write!(
                 f,
@@ -92,6 +93,7 @@ impl std::error::Error for Error {}
 
 pub struct Saved {
     values: Values,
+    most: usize,
     unread: usize,
     /// What waits for the first screen of a new release.
     held: Option<Batch>,
@@ -142,6 +144,7 @@ impl Saved {
         let writer = writer.spawn(move || run(&theirs, files, vault))?;
         Ok(Saved {
             values,
+            most: MAX_STORE,
             unread,
             held: None,
             shared,
@@ -172,6 +175,74 @@ impl Saved {
         self.values.get(key).map(|value| &**value)
     }
 
+    /// The same, and whether it can be fetched again.
+    pub(crate) fn find(&self, key: &[u8]) -> Option<(&[u8], bool)> {
+        self.values
+            .find(key)
+            .map(|(value, fetched)| (&**value, fetched))
+    }
+
+    pub(crate) fn is_fetched(&self, key: &[u8]) -> bool {
+        self.values.fetched.map.contains_key(key)
+    }
+
+    /// The first key after this one whose value can be fetched again.
+    pub(crate) fn next_fetched(&self, after: &[u8]) -> Option<&Bytes> {
+        let from = (Bound::Excluded(after), Bound::Unbounded);
+        let mut all = self.values.fetched.map.range::<[u8], _>(from);
+        all.next().map(|(key, _)| key)
+    }
+
+    /// Adds the removal of all that starts with this and can be fetched again, and gives how many bytes that takes now.
+    pub(crate) fn remove_fetched(&self, prefix: &[u8], changes: &mut Changes) -> usize {
+        let from = (Bound::Included(prefix), Bound::Unbounded);
+        let all = self.values.fetched.map.range::<[u8], _>(from);
+        let all = all.take_while(|(key, _)| key.starts_with(prefix));
+        let mut size = 0;
+        for (key, value) in all {
+            size += size_of(key, value);
+            changes.insert(key.clone(), None);
+        }
+        size
+    }
+
+    /// How many bytes all values take with their keys.
+    pub(crate) fn size(&self) -> usize {
+        self.values.size()
+    }
+
+    pub(crate) fn fetched_size(&self) -> usize {
+        self.values.fetched.size
+    }
+
+    pub(crate) fn most(&self) -> usize {
+        self.most
+    }
+
+    /// Another limit than [`MAX_STORE`], so that a test can reach it.
+    pub fn set_most(&mut self, bytes: usize) {
+        self.most = bytes;
+    }
+
+    /// How many bytes have to go before these changes fit. What makes it smaller is always fine. For a while an eighth more than the limit
+    /// is fine too, when that much can be fetched again: an event doesn't wait until it's removed.
+    pub(crate) fn over(&self, changes: &Changes) -> usize {
+        let new = changes
+            .iter()
+            .filter_map(|(key, change)| Some((key, change.as_ref()?)));
+        let new: usize = new.map(|(key, value)| size_of(key, &value.bytes)).sum();
+        // Most of the time there is much room, and nothing has to be looked up for that.
+        if self.size() + new <= self.most {
+            return 0;
+        }
+        let size = self.values.size_after(changes);
+        let over = size.saturating_sub(self.most);
+        if size <= self.size() || over <= self.fetched_size().min(self.most / 8) {
+            return 0;
+        }
+        over
+    }
+
     /// Whether the value of this key is sealed in the files.
     pub fn is_private(&self, key: &[u8]) -> bool {
         self.values.is_private(key)
@@ -192,9 +263,9 @@ impl Saved {
                 return Err(Error::ValueTooLarge(size));
             }
         }
-        let size = self.values.size_after(&changes);
-        if size > MAX_STORE && size > self.values.size() {
-            return Err(Error::StoreTooLarge(size));
+        let over = self.over(&changes);
+        if over > 0 {
+            return Err(Error::StoreTooLarge(self.most + over, self.most));
         }
         self.give(Batch {
             changes,

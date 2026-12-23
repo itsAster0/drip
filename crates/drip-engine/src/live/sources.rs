@@ -3,6 +3,7 @@
 use super::*;
 use drip_code::border::Source;
 use std::rc::Rc;
+use store::Store;
 
 /// How many places for inputs stay when no screen shows them.
 const KEPT: usize = 32;
@@ -120,6 +121,14 @@ impl Sources {
         self.all.iter().position(|it| it.fetch == fetch)
     }
 
+    /// Those on a screen, as the store knows them.
+    pub fn shown(&self, store: &Store) -> Vec<Vec<u8>> {
+        let shown = self.places.iter().filter(|place| place.shown);
+        let all = shown
+            .filter_map(|place| store.answer(place.scope, self.all[self.with(place.fetch)?].value));
+        all.collect()
+    }
+
     pub fn has(&self, fetch: u32) -> bool {
         self.with(fetch).is_some()
     }
@@ -203,6 +212,7 @@ impl<I: Interpreter> Live<I> {
             source,
             old: false,
         });
+        self.uses(scope, source);
         if shown {
             if self.is_many(scope) {
                 self.scopes.keep(scope, Stay::Shown);
@@ -216,6 +226,15 @@ impl<I: Interpreter> Live<I> {
 }
 
 impl<I: Interpreter> Live<I> {
+    /// Somebody uses what this source has now. `source` is its place in `Sources::all`.
+    fn uses(&mut self, scope: u64, source: usize) {
+        if let Some(store) = &mut self.store
+            && let Some(answer) = store.answer(scope, self.sources.all[source].value)
+        {
+            store.uses(&answer, self.sources.now);
+        }
+    }
+
     /// One of the scopes for the inputs of a source.
     fn is_many(&self, scope: u64) -> bool {
         let kind = self.scopes.get(scope).map(|it| it.kind);
@@ -274,6 +293,9 @@ impl<I: Interpreter> Live<I> {
                 out.say(Out::Opened { scope: number });
                 self.sources.crowded = true;
                 self.age_all(number, kind);
+                for source in self.sources.of_kind(kind) {
+                    self.uses(number, source);
+                }
                 number
             }
         };
@@ -325,7 +347,7 @@ impl<I: Interpreter> Live<I> {
             self.notes.forget(cell);
             self.vm.set(cell, new);
             if let Some(store) = &mut self.store {
-                store.touch(cell);
+                store.touch(cell, false);
             }
         }
         self.changed = true;
@@ -349,6 +371,9 @@ impl<I: Interpreter> Live<I> {
             let value = states.iter().find(|it| it.first == source.value);
             let count = value.map_or(0, |it| it.count as usize);
             self.keep(scope, source.value, &vec![0; count]);
+            if let Some(store) = &mut self.store {
+                store.emptied(scope, source.value);
+            }
             self.keep(scope, source.updated, &[0, 0]);
             held.updated = None;
         }

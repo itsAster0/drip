@@ -1,0 +1,305 @@
+//! Makes room for `saved` values: fetched answers leave the phone, those that nobody used for longest first. `docs/saved.md#limits` has
+//! the rules.
+//!
+//! An answer is all that a source keeps in one scope: its value, and the states with its name and a word after that, such as
+//! `app.courses updated`. They go together. It's known by the start of the key of its value.
+
+use super::sources::Sources;
+use super::store::{Store, put};
+use crate::saved::{Changes, Saved};
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
+/// When a screen last showed it. Only the engine reads this one, so it has no shape: it's milliseconds since 1970.
+const USED: &str = " used";
+const STATES: [&str; 4] = ["", " updated", " old", USED];
+/// An answer that was used again so soon isn't written again for that.
+const DAY: i64 = 24 * 60 * 60 * 1000;
+/// So many keys are looked at in one step of an idle phone, which takes about a millisecond.
+const STEP: usize = 500;
+
+#[derive(Default)]
+pub struct Room {
+    /// What can leave, by the time when it was used, the oldest first.
+    leaving: BinaryHeap<Reverse<(i64, Vec<u8>)>>,
+    /// The last key of a search that goes on.
+    search: Option<Vec<u8>>,
+    /// How many bytes the fetched values took when the last search began. Another one would find the same.
+    searched_at: Option<usize>,
+}
+
+enum Step {
+    /// So many bytes are free now.
+    Free(usize),
+    /// It's still looking.
+    Looks,
+    Nothing,
+}
+
+/// The parts of a key: what is before the name of the `saved`, the name, and where that ends.
+fn name_in(key: &[u8]) -> Option<(usize, &[u8], usize)> {
+    let mut at = 0;
+    let number = |at: &mut usize| {
+        let bytes = key.get(*at..*at + 4)?;
+        *at += 4;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
+    };
+    while *key.get(at)? == 1 {
+        at += 1;
+        at += number(&mut at)?;
+        for _ in 0..number(&mut at)? {
+            let kind = *key.get(at)?;
+            at += 1;
+            at += match kind {
+                0 => 8,
+                1 => 1,
+                _ => number(&mut at)?,
+            };
+        }
+    }
+    let before = at;
+    at += 1;
+    let size = number(&mut at)?;
+    Some((before, key.get(at..at + size)?, at + size))
+}
+
+/// The start of the keys of a `saved` with this name.
+fn key_of(before: &[u8], name: &[u8]) -> Vec<u8> {
+    let mut key = before.to_vec();
+    key.push(0);
+    put(&mut key, name);
+    key
+}
+
+/// The starts of the keys of all that belongs to an answer.
+fn all_of(answer: &[u8]) -> impl Iterator<Item = Vec<u8>> {
+    let (before, name, _) = name_in(answer).expect("it was made from one");
+    STATES
+        .map(|state| key_of(&answer[..before], &[name, state.as_bytes()].concat()))
+        .into_iter()
+}
+
+/// The last time that the user had something of an answer: when it came, or when a screen showed it.
+fn used(saved: &Saved, answer: &[u8]) -> i64 {
+    let [_, updated, _, used] = all_of(answer)
+        .collect::<Vec<_>>()
+        .try_into()
+        .expect("there are four");
+    let time = |bytes: &[u8]| bytes.last_chunk().map(|it| i64::from_le_bytes(*it));
+    // A `time?` that is there ends with the time. Without one, the byte before that isn't 1.
+    let there = |bytes: &&[u8]| bytes.iter().nth_back(8) == Some(&1);
+    let updated = saved.get(&updated).filter(there).and_then(time);
+    updated.max(saved.get(&used).and_then(time)).unwrap_or(0)
+}
+
+impl Store {
+    /// A screen shows this answer now, or did until now.
+    pub fn uses(&mut self, answer: &[u8], now: i64) {
+        self.room.searched_at = None;
+        if self.saved.is_fetched(answer) && now.saturating_sub(used(&self.saved, answer)) >= DAY {
+            let key = all_of(answer).last().expect("there are four");
+            let bytes = now.to_le_bytes().as_slice().into();
+            self.changes.insert(
+                key.into(),
+                Some(crate::saved::Value {
+                    bytes,
+                    fetched: true,
+                    private: false,
+                }),
+            );
+        }
+    }
+
+    /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest. Says whether
+    /// there may be more to do.
+    pub fn make_room(&mut self, sources: &Sources) -> bool {
+        let near = self.saved.most() / 8 * 7;
+        if self.saved.size() <= near {
+            return false;
+        }
+        let mut changes = Changes::new();
+        match self.step(&mut changes, &sources.shown(self)) {
+            // It only removes, so no limit is in the way.
+            Step::Free(_) => self.saved.write(changes, false).is_ok(),
+            Step::Looks => true,
+            Step::Nothing => false,
+        }
+    }
+
+    /// Adds the removal of answers to these changes, until all of it fits. When it can't, nothing leaves.
+    pub fn fit(&mut self, changes: &mut Changes, shown: &[Vec<u8>]) {
+        let mut over = self.saved.over(changes);
+        let mut with = changes.clone();
+        loop {
+            match self.step(&mut with, shown) {
+                Step::Free(size) => over = over.saturating_sub(size),
+                Step::Looks => {}
+                Step::Nothing => return,
+            }
+            if over == 0 {
+                *changes = with;
+                return;
+            }
+        }
+    }
+
+    /// Looks at some answers, or adds the removal of one. Not one that is shown or changes just now, and what the user set isn't among
+    /// them at all.
+    fn step(&mut self, changes: &mut Changes, shown: &[Vec<u8>]) -> Step {
+        if let Some(after) = self.room.search.take() {
+            self.room.search = self.look(after);
+            return Step::Looks;
+        }
+        while let Some(Reverse((time, answer))) = self.room.leaving.pop() {
+            let all: Vec<Vec<u8>> = all_of(&answer).collect();
+            let changes_now = |key: &Vec<u8>| super::store::under(changes, key).next().is_some();
+            // It was found a while ago.
+            if used(&self.saved, &answer) != time
+                || shown.contains(&answer)
+                || all.iter().any(changes_now)
+            {
+                continue;
+            }
+            let mut free = 0;
+            for key in &all {
+                free += self.saved.remove_fetched(key, changes);
+                self.lose(key);
+            }
+            if free > 0 {
+                return Step::Free(free);
+            }
+        }
+        let size = Some(self.saved.fetched_size());
+        if self.room.searched_at == size {
+            return Step::Nothing;
+        }
+        self.room.searched_at = size;
+        self.room.search = Some(vec![]);
+        Step::Looks
+    }
+
+    /// Finds the next answers in the files, and gives where to go on. This steps over the records in them.
+    fn look(&mut self, mut after: Vec<u8>) -> Option<Vec<u8>> {
+        for _ in 0..STEP {
+            let key = self.saved.next_fetched(&after)?;
+            let Some((before, name, end)) = name_in(key) else {
+                after = key.to_vec();
+                continue;
+            };
+            let value = name.split(|&byte| byte == b' ').next().unwrap_or(name);
+            let answer = key_of(&key[..before], value);
+            // Each answer once. Without its value the rest of it goes too.
+            if value.len() == name.len() || !self.saved.is_fetched(&answer) {
+                self.room
+                    .leaving
+                    .push(Reverse((used(&self.saved, &answer), answer)));
+            }
+            after = [&key[..end], &[u8::MAX; 4]].concat();
+        }
+        Some(after)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::saved::{MAX_STORE, ToyVault, Value, disk::Folder};
+    use std::time::Instant;
+
+    /// A store with answers of a source with an Int as its input. Each has a value of this size and came later than the one before.
+    fn full(folder: &std::path::Path, count: i64, records: u32, size: usize) -> Store {
+        let disk = Folder::new(folder).unwrap();
+        let mut saved = Saved::open_on(disk, ToyVault::default()).unwrap();
+        for answer in 0..count {
+            let mut before = vec![1];
+            put(&mut before, b"app.feed");
+            before.extend([1, 0, 0, 0, 0]);
+            before.extend(answer.to_le_bytes());
+            let mut changes = Changes::new();
+            let mut add = |key: Vec<u8>, bytes: &[u8]| {
+                let value = Value {
+                    bytes: bytes.into(),
+                    fetched: true,
+                    private: false,
+                };
+                changes.insert(key.into(), Some(value));
+            };
+            let value = key_of(&before, b"app.feed");
+            for record in 1..=records {
+                add([&value[..], &record.to_be_bytes()].concat(), &vec![7; size]);
+            }
+            add(value, b"itself");
+            add(
+                key_of(&before, b"app.feed updated"),
+                &[&[1][..], &answer.to_le_bytes()].concat(),
+            );
+            add(key_of(&before, b"app.feed old"), &[0]);
+            saved.write(changes, false).unwrap();
+        }
+        Store::new(saved)
+    }
+
+    /// The parts of a key as the store makes it, and nothing for bytes that are no key.
+    #[test]
+    fn a_name_is_found_in_a_key() {
+        let mut key = vec![1];
+        put(&mut key, b"app.Account");
+        key.extend([3, 0, 0, 0, 1, 1, 0, 9, 9, 9, 9, 9, 9, 9, 9, 2]);
+        put(&mut key, "Zoë".as_bytes());
+        let before = key.len();
+        let key = key_of(&key, b"app.pins");
+        assert_eq!(name_in(&key), Some((before, &b"app.pins"[..], key.len())));
+        for end in 0..key.len() {
+            assert_eq!(name_in(&key[..end]), None);
+        }
+    }
+
+    /// `cargo test -p drip-engine --lib room -- --ignored --nocapture`
+    #[test]
+    #[ignore = "it measures"]
+    fn how_long_it_takes() {
+        let folder = std::env::temp_dir().join(format!("drip-room-{}", std::process::id()));
+        for (count, records, size) in [(100, 1000, 230), (8000, 10, 300), (60_000, 1, 200)] {
+            std::fs::create_dir(&folder).unwrap();
+            let mut store = full(&folder, count, records, size);
+            let filled = store.saved.size();
+            assert!(filled > MAX_STORE / 4 * 3 && filled < MAX_STORE, "{filled}");
+            // So full that the event has to do it.
+            store.saved.set_most(filled / 9 * 8);
+            let mut changes = Changes::new();
+            let note = Value {
+                bytes: vec![1; 1000].into(),
+                fetched: false,
+                private: false,
+            };
+            changes.insert(b"note"[..].into(), Some(note));
+            let start = Instant::now();
+            store.fit(&mut changes, &[]);
+            println!(
+                "{count} answers of {records} records\n  the event itself: {:?}",
+                start.elapsed()
+            );
+            assert!(changes.len() > 1);
+            store.room = Room::default();
+            store.saved.set_most(filled / 10 * 11);
+            let sources = Sources::new();
+            let (mut steps, mut slowest, start) = (0, std::time::Duration::ZERO, Instant::now());
+            loop {
+                let step = Instant::now();
+                let more = store.make_room(&sources);
+                slowest = slowest.max(step.elapsed());
+                if !more {
+                    break;
+                }
+                steps += 1;
+            }
+            println!(
+                "  {steps} idle steps: {:?}, the slowest {slowest:?}",
+                start.elapsed()
+            );
+            assert!(steps > 1);
+            drop(store);
+            std::fs::remove_dir_all(&folder).unwrap();
+        }
+    }
+}

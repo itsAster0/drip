@@ -88,6 +88,12 @@ impl Values {
         self.kept.map.get(key).or_else(|| self.fetched.map.get(key))
     }
 
+    /// Also says whether it can be fetched again.
+    pub fn find(&self, key: &[u8]) -> Option<(&Bytes, bool)> {
+        let kept = self.kept.map.get(key).map(|it| (it, false));
+        kept.or_else(|| self.fetched.map.get(key).map(|it| (it, true)))
+    }
+
     pub fn is_private(&self, key: &[u8]) -> bool {
         self.kept.private.contains(key) || self.fetched.private.contains(key)
     }

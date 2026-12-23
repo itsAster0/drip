@@ -5,6 +5,7 @@
 //! docs/events.md says. Each call here goes on until every task waits for something.
 
 mod notes;
+mod room;
 mod scopes;
 mod shape;
 mod sources;
@@ -247,7 +248,7 @@ impl Engine for Here<'_> {
             if let Some(store) = &mut self.store
                 && new
             {
-                store.touch(cell);
+                store.touch(cell, task.job != Job::Source);
             }
             if let Some(sources) = &mut self.sources {
                 sources.touch(cell);
@@ -518,10 +519,22 @@ impl<I: Interpreter> Live<I> {
         self.settle(out);
     }
 
-    /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
+    /// Does some cleanup, and says whether there is more to do. Call it when nothing else is. It also makes room for `saved` values, so
+    /// that no event has to do that.
     pub fn clean(&mut self, work: usize) -> bool {
         let engine = &here(&self.scopes, &mut self.notes, &mut self.store);
-        self.vm.clean(work, engine)
+        let more = self.vm.clean(work, engine);
+        let Some(store) = &mut self.store else {
+            return more;
+        };
+        more || store.make_room(&self.sources)
+    }
+
+    /// The phone is short of space, so every answer goes from it that can be fetched again. The app still has those that it uses now.
+    pub fn clear_fetched(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.clear_fetched();
+        }
     }
 
     /// For `hold`, `let_go`, `flush` and the like.
@@ -778,7 +791,7 @@ impl<I: Interpreter> Live<I> {
         self.notes.back(&mut task.notes, from, took, |cell, old| {
             vm.set(cell, old);
             if let Some(store) = store {
-                store.touch(cell);
+                store.touch(cell, false);
             }
             sources.touch(cell);
         });
@@ -846,8 +859,9 @@ impl<I: Interpreter> Live<I> {
         for task in &mut self.tasks {
             task.used = 0;
         }
+        let sources = &self.sources;
         if let Some(store) = &mut self.store
-            && let Err(error) = store.write(&self.vm)
+            && let Err(error) = store.write(&self.vm, |store| sources.shown(store))
         {
             out.say(Out::NotSaved(error));
         }

@@ -233,7 +233,7 @@ button("Dark") { dark = !dark }          // nothing else to do
   else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
   have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
-  again. It never clears a plain `saved`.
+  again. It never clears a plain `saved`, and no answer in which the user set something.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.

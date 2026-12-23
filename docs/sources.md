@@ -73,6 +73,7 @@ a time.
 `value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. After a restart the value is there before
 the first screen, isn't loading, and is as old as it is. [kept.rs](../crates/drip-compiler/tests/kept.rs) tests it.
 
+- **When the phone needs the space**, answers go, those not used for longest first, but [never what the user set](saved.md#limits).
 - **When the type changed** so that the value doesn't fit, it counts as never fetched, whatever its time says.
 - **`drip release` compares its type and its name** with older releases only when a field in it [belongs to the
   app](#fields-that-the-answer-leaves-out), because nothing brings that back. Then the rules are those of [any
@@ -128,8 +129,6 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 ## Left out for now
 
-- **Removing answers when the phone needs the space**, those not used for longest first. Now an event that goes over the
-  [limit](saved.md#limits) is refused.
 - `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
 - A source inside of a view.
 - `on x.changed` in another scope than the source, and for one with inputs.
