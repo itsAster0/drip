@@ -36,6 +36,9 @@ impl<'a> Checker<'a> {
     ) -> Expr {
         if with == Unary::Not {
             let of = self.condition(of);
+            if !self.gives_value(&of, "!") {
+                return wrong(span);
+            }
             let ty = of.ty.clone();
             return expr(ExprKind::Unary(with, Box::new(of)), ty, span);
         }

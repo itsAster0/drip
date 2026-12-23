@@ -1,6 +1,6 @@
 //! Everything that `drip explain` shows is true: the wrong example gives this code and no other, the right one builds.
 
-use drip_compiler::{Source, check};
+use drip_compiler::{Source, build, check};
 use std::collections::BTreeSet;
 
 const CODES: &str = include_str!("../src/codes.txt");
@@ -47,7 +47,33 @@ fn codes(example: &str) -> BTreeSet<&'static str> {
         let (name, text) = (name.to_string().leak(), text.to_string().leak());
         sources.push(Source { name, text, plugin });
     }
-    check(&sources).errors.iter().map(|it| it.code).collect()
+    let checked = check(&sources);
+    let mut codes: BTreeSet<&str> = checked.errors.iter().map(|it| it.code).collect();
+    // Some mistakes only show when it has to run.
+    if let Some(app) = &checked.app
+        && let Some(main) = app.decls.iter().position(|decl| decl.name == "main")
+    {
+        let built = build(app, &[main]);
+        let errors = match &built {
+            Ok(built) => built.runs[0].func.as_ref().err(),
+            Err(errors) => Some(errors),
+        };
+        codes.extend(errors.into_iter().flatten().map(|it| it.code));
+    }
+    codes
+}
+
+/// `T3 .. T257` stands for all the names between them.
+fn written_out(example: &str) -> String {
+    let Some((before, after)) = example.split_once(" .. T") else {
+        return example.to_string();
+    };
+    let digits = |text: &str| text.chars().take_while(char::is_ascii_digit).count();
+    let (last, rest) = after.split_at(digits(after));
+    let (before, first) = before.rsplit_once('T').unwrap();
+    let all = first.parse().unwrap()..=last.parse::<usize>().unwrap();
+    let names: Vec<String> = all.map(|at| format!("T{at}")).collect();
+    format!("{before}{}{rest}", names.join(", "))
 }
 
 #[test]
@@ -60,11 +86,12 @@ fn every_example_is_what_it_says() {
             continue;
         };
         let (wrong, right) = examples.split_once("--- right\n").unwrap();
-        assert_eq!(codes(wrong), BTreeSet::from([code]), "{wrong}");
+        let wrong = written_out(wrong);
+        assert_eq!(codes(&wrong), BTreeSet::from([code]), "{wrong}");
         assert_eq!(codes(right), BTreeSet::new(), "{code}: {right}");
     }
-    // An example of too many cases has 257 of them. The others come from the build, which `check` leaves out.
-    assert_eq!(without, ["E026", "E100", "E101", "E102"]);
+    // A mistake of the compiler has no example: one that is known gets repaired.
+    assert_eq!(without, ["E102"]);
 }
 
 #[test]

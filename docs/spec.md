@@ -698,11 +698,16 @@ pub effect Http(host: text) {
 
 // The plugin `camera`
 pub effect Camera { photo() -> Image!  on code: text }
+
+// The plugin `http_android`: it does the work, in native code
+use http
+answer Http
 ```
 
-- **What an effect looks like and who does the work are apart.** The app's `app.drip` names who does it:
-  `answer Http with http_android`. So a plugin that needs `Http` works with any of them, and an app can bring its own.
-- Two plugins that do the same effect don't build until the app picks one.
+- **What an effect looks like and who does the work are apart.** The plugin that does it says `answer Http`. So a plugin that
+  needs `Http` works with any of them, and an app can bring its own.
+- Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
+  `app.drip`.
 - What `needs` allows is checked by the engine before a plugin hears of the call.
 - Tests answer effects without the native code.
 

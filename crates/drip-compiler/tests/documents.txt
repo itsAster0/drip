@@ -180,6 +180,9 @@ HERE
 === spec.md: // The plugin `http`: only what it looks like
 type Page { body: text }
 HERE
+HERE
+>>> http_android plugin
+HERE
 === spec.md: // In the plugin `background`
 >>> background plugin
 pub type Job { name: text, every: duration, run: () -> nil! }

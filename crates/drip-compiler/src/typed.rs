@@ -25,8 +25,8 @@
 //! Worth knowing: a call of an input that is a function says nothing in `does`, because only its callers know. Each effect counts
 //! as a pause, also the clock. [`Decl::scope`] is worked out for functions without `pub` that use the names of a scope.
 //!
-//! Not checked here: an `enum` that holds itself, the address in `needs`, whether an engine has a feature, whether two plugins do
-//! the same effect, and whether the scope of a screen is open where it's opened.
+//! Not checked here: an `enum` that holds itself, the address in `needs`, whether an engine has a feature, whether a plugin
+//! does each effect, and whether the scope of a screen is open where it's opened.
 
 use crate::error::Span;
 use crate::tree::{Binary, FnKind, Unary};
@@ -161,7 +161,7 @@ pub enum DeclKind {
         effect: Id,
         inputs: Vec<Option<Body>>,
     },
-    /// `answer Http with http_android`: the plugin's file.
+    /// `answer Http with http_android`: the plugin's file. For `answer Http` in a plugin it's that file itself.
     Answer {
         effect: Id,
         with: usize,

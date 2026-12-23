@@ -1759,17 +1759,119 @@ app:2:26: E008: `Camera` has no `skan`
 use http
 answer Http with http_android
 >>> http_android plugin
-pub fn ready() -> bool { true }
+use http
+answer Http
 --- bad
 use http
 answer Http with http_androd
 >>> http_android plugin
-pub fn ready() -> bool { true }
+use http
+answer Http
 --- says
 app:2:18: E002: There is no plugin called `http_androd`
   2 | answer Http with http_androd
     |                  ^^^^^^^^^^^
   Fix: add the plugin that does the work
+=== Plugins: one plugin does an effect by itself, and the app picks when there are two
+--- good
+use http
+answer Http with http_test
+>>> http_android plugin
+use http
+answer Http
+>>> http_test plugin
+use http
+answer Http
+--- bad
+use http
+>>> http_android plugin
+use http
+answer Http
+>>> http_test plugin
+use http
+answer Http
+--- says
+http_test:2:8: E083: Two plugins do `Http`: `http_android` and `http_test`
+  2 | answer Http
+    |        ^^^^
+  http_android:2:8: the first one is here
+  2 | answer Http
+    |        ^^^^
+  Fix: pick one in `app.drip`, as in `answer Http with http_android`
+=== Plugins: only a plugin that does an effect can be picked for it
+--- good
+use http
+answer Http with http_android
+>>> http_android plugin
+use http
+answer Http
+--- bad
+use http
+answer Http with camera
+>>> http_android plugin
+use http
+answer Http
+--- says
+app:2:8: E083: `camera` doesn't say that it does `Http`
+  2 | answer Http with camera
+    |        ^^^^
+  Fix: name another plugin, or write `answer Http` in `camera.drip` if it does
+=== Plugins: an effect is answered once
+--- good
+use http
+answer Http with http_test
+>>> http_android plugin
+use http
+answer Http
+>>> http_test plugin
+use http
+answer Http
+--- bad
+use http
+answer Http with http_test
+answer Http with http_android
+>>> http_android plugin
+use http
+answer Http
+>>> http_test plugin
+use http
+answer Http
+--- says
+app:3:8: E083: `Http` is answered twice
+  3 | answer Http with http_android
+    |        ^^^^
+  app:2:8: the first one is here
+  2 | answer Http with http_test
+    |        ^^^^
+  Fix: leave out one of the two lines
+=== Plugins: the app says which plugin does an effect
+--- good
+use http
+answer Http with http_android
+>>> http_android plugin
+use http
+answer Http
+--- bad
+use http
+answer Http
+>>> http_android plugin
+use http
+answer Http
+--- says
+app:2:8: E083: This doesn't say which plugin does `Http`
+  2 | answer Http
+    |        ^^^^
+  Fix: write `answer Http with` and the name of the plugin
+=== Errors: `!` can't work on `fail`
+--- good
+fn f(n: int) -> bool! { if n > 9 { fail("Too many") } else { !(n > 5) } }
+--- bad
+fn f() -> bool! { !fail("Too many") }
+--- says
+app:1:20: E028: This leaves without a value, and `!` needs one
+  1 | fn f() -> bool! { !fail("Too many") }
+    |                    ^^^^^^^^^^^^^^^^
+  Fix: leave before this line, as in `if n < 0 { fail("why") }`, or give a value here
 === Plugins: a word works only where its plugin is used
 --- good
 use background

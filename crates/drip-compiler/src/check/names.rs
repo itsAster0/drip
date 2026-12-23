@@ -125,7 +125,9 @@ impl<'a> Checker<'a> {
             ItemKind::On(it) => ("", it.event.span, Node::On(it)),
             ItemKind::Test(it) => ("", item.span, Node::Test(it)),
             ItemKind::Needs(it) => ("", it.span, Node::Needs(it)),
-            ItemKind::Answer { effect, with } => ("", effect.span, Node::Answer(effect, with)),
+            ItemKind::Answer { effect, with } => {
+                ("", effect.span, Node::Answer(effect, with.as_ref()))
+            }
             ItemKind::Use(_) | ItemKind::Statement(_) => return,
         };
         let id = self.decls.len();
@@ -624,6 +626,7 @@ impl<'a> Checker<'a> {
 
     /// `result` allows a `T!`.
     pub fn ty_at(&mut self, ty: &'a tree::Ty, result: bool) -> Type {
+        self.probe_type(ty.span);
         match &ty.kind {
             TyKind::Nil => Type::Nil,
             TyKind::Paren(of) => self.ty_at(of, result),

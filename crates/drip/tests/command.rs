@@ -521,3 +521,24 @@ fn docs_need_a_file_that_can_be_read() {
             .ends_with("Nothing in it is `pub`, so others can't use anything of it.\n")
     );
 }
+
+/// A plugin that does the work of an effect is found without a `use`, and so is the pick in `app.drip`.
+#[test]
+fn two_plugins_for_one_effect_need_a_pick() {
+    let does = "use http\nanswer Http\n";
+    let mut files = vec![
+        (
+            "stops.drip",
+            "use http\nneeds Http(\"a.com\")\nfn f() { Http.get(\"/\") else { return } }\n",
+        ),
+        ("plugins/http.drip", HTTP_PLUGIN),
+        ("plugins/http_android.drip", does),
+        ("plugins/http_other.drip", does),
+    ];
+    let (_, code, text) = drip("doers-two", &files, &["check", "stops.drip"]);
+    let says = "E083: Two plugins do `Http`: `http_android` and `http_other`";
+    assert!(code == 1 && text.contains(says), "{text}");
+    files.push(("app.drip", "answer Http with http_other\n"));
+    let (_, code, text) = drip("doers-picked", &files, &["check", "stops.drip"]);
+    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+}

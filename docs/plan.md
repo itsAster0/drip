@@ -100,11 +100,11 @@ more, and damaged source never crashes it.
 - [x] Private values
 - [x] Fields that only their own file can set
 - [x] An error message for each rule in the spec, with a way to fix it
-- [ ] Two plugins that do the same effect stop the build. Nothing in a file says yet which effect a plugin does
+- [x] Two plugins that do the same effect stop the build. The plugin that does it says `answer Http`
 - [x] A code for each error, `drip explain`, `--json` and `drip fix`
 - [x] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
 - [x] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
-- [ ] The same question for types, looks and theme values. `drip explain E026` still needs an example
+- [x] The same question for types, looks and theme values. Every code of `drip explain` has an example, except a mistake of the compiler
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.

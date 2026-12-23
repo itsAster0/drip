@@ -108,3 +108,107 @@ fn mistakes_elsewhere_do_not_matter() {
         }
     }
 }
+
+/// What fits, as `name: type`.
+fn fits(code: &str) -> Vec<String> {
+    let place = ask(code).unwrap_or_else(|| panic!("nothing: {code}"));
+    let names = place.names.iter();
+    names.map(|it| format!("{}: {}", it.name, it.ty)).collect()
+}
+
+#[test]
+fn it_offers_types() {
+    let before = "use bus\ntype Id = new int\ntype Item { key id: Id, name: text }\nenum Load { Wait, Done(n: int) }\n";
+    for code in [
+        "fn f(n: @) { }",
+        "fn f() -> @ { }",
+        "fn f() -> [@]! { [] }",
+        "state found: @ = nil",
+        "type Box { inside: @ }",
+        "fn f() {\n  var found: [@] = []\n}",
+        "fn f(n: I@tem) { }",
+    ] {
+        let code = format!("{before}{code}\n");
+        assert_eq!(wants(&code).as_deref(), Some("a type"), "{code}");
+        let fits = fits(&code);
+        for want in [
+            "int: whole numbers",
+            "Id: new int",
+            "Item: { id: Id, name: text }",
+            "Load: .Wait .Done",
+            "bus.Stop: { id: bus.StopId, name: text }",
+            "Image: held by the engine",
+        ] {
+            assert!(fits.iter().any(|fit| fit == want), "{code}: {fits:?}");
+        }
+    }
+    let generic = fits("fn f<T: Key>(x: T) -> @ { x }");
+    assert!(generic.contains(&"T: Key".to_string()), "{generic:?}");
+}
+
+#[test]
+fn it_offers_looks() {
+    let looks = "look text.soon { ink: .bad }\nlook card.tight { pad: 4 }\n";
+    for code in [
+        "view V() { text(\"a\", .@) }",
+        "view V() { text(\"a\", .so@on) }",
+        "view V(late: bool) { text(\"a\", if late { .@ } else { .good }) }",
+    ] {
+        let code = format!("{looks}{code}\n");
+        assert_eq!(wants(&code).as_deref(), Some("a look of `text`"), "{code}");
+        let fits = fits(&code);
+        let has = |name: &str| fits.contains(&format!("{name}: a look of `text`"));
+        assert!(has(".soon") && has(".title") && !has(".tight"), "{fits:?}");
+    }
+}
+
+#[test]
+fn it_offers_what_a_look_sets() {
+    for code in [
+        "look card { @ }",
+        "look card { pad: 4  @ }",
+        "look card { pa@d: 4 }",
+        "look card { pressed { @ } }",
+    ] {
+        let place = wants(code);
+        assert_eq!(
+            place.as_deref(),
+            Some("something that a look sets"),
+            "{code}"
+        );
+        let fits = fits(code);
+        for want in ["fill: Color", "pad: Space", "pressed: { .. }"] {
+            assert!(fits.iter().any(|fit| fit == want), "{code}: {fits:?}");
+        }
+    }
+}
+
+#[test]
+fn it_offers_the_values_of_a_theme() {
+    let theme = "theme Base { colors { soon: #C0322B }  space { tiny: 2 } }\n";
+    for (code, ty, value, other) in [
+        ("look card { fill: .@ }", "Color", ".soon", ".tiny"),
+        ("look card { fill: @ }", "Color", ".soon", ".tiny"),
+        (
+            "view V() { card(pad: .@) { text(\"a\") } }",
+            "Space",
+            ".tiny",
+            ".soon",
+        ),
+    ] {
+        let code = format!("{theme}{code}\n");
+        assert_eq!(wants(&code).as_deref(), Some(ty), "{code}");
+        let fits = fits(&code);
+        assert!(fits.contains(&format!("{value}: {ty}")), "{code}: {fits:?}");
+        assert!(
+            !fits.contains(&format!("{other}: {ty}")),
+            "{code}: {fits:?}"
+        );
+    }
+    let group = "theme Base { @ }";
+    assert_eq!(wants(group).as_deref(), Some("a group of a theme"));
+    assert!(fits(group).contains(&"space: { name: Space }".to_string()));
+    let name = format!("{theme}theme Dark from Base {{ colors {{ @ }} }}\n");
+    assert_eq!(wants(&name).as_deref(), Some("a name in `colors`"));
+    assert!(fits(&name).contains(&"soon: Color".to_string()));
+}

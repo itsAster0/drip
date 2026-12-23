@@ -57,6 +57,35 @@ impl App {
         Ok(())
     }
 
+    /// Adds the plugins that do the work of an effect, which no file has to use, and `app.drip`, which picks between them.
+    fn add_doers(&mut self, folder: &Path) -> Result<(), String> {
+        let Ok(plugins) = std::fs::read_dir(folder.join("plugins")) else {
+            return Ok(());
+        };
+        let paths = plugins.filter_map(|entry| Some(entry.ok()?.path()));
+        let mut paths: Vec<PathBuf> = paths
+            .filter(|path| path.extension().is_some_and(|it| it == "drip"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let items = read(&text).file.items;
+            if items
+                .iter()
+                .any(|item| matches!(item.kind, ItemKind::Answer { .. }))
+            {
+                self.add(&path, true)?;
+                let picks = folder.join("app.drip");
+                if picks.is_file() {
+                    self.add(&picks, false)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Adds every file that is used. One that isn't there is a mistake of the file that uses it, which the check finds.
     fn add_used(&mut self, folder: &Path) -> Result<(), String> {
         let mut at = 0;
@@ -97,6 +126,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
     }
     for (folder, app) in &mut apps {
         app.given = app.files.len();
+        problems.extend(app.add_doers(folder).err());
         problems.extend(app.add_used(folder).err());
     }
     let apps = apps.into_values().filter(|app| !app.files.is_empty());
