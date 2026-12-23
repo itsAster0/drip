@@ -1,8 +1,7 @@
 # Drip on one page
 
-This describes version 1 of the language. The installed tool can only do `drip fmt`, `drip guide` and `drip check` so far, and
-`drip check` finds mistakes in how code is written, not in types or names. Nothing runs yet. It also still refuses
-`fail(err, "why")`, which is right.
+This describes version 1 of the language. Nothing runs yet. `drip check` finds mistakes, `drip explain E013` says more about one,
+`drip fix` makes changes with one right answer, and `drip at stops.drip:12:7` tells what fits there. The first and last take `--json`.
 
 ## What people get wrong
 

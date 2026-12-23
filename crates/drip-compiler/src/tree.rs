@@ -157,6 +157,8 @@ pub enum TypeKind {
 #[derive(Clone, Debug)]
 pub struct Enum {
     pub name: Name,
+    /// Only in the language's own file, for `Change<T>`.
+    pub generics: Vec<Generic>,
     pub cases: Vec<Case>,
 }
 
@@ -433,8 +435,8 @@ pub enum ExprKind {
     },
     /// `has Camera.scan`
     Has(Path),
-    /// `fail("why")`
-    Fail(Box<Expr>),
+    /// `fail("why")`, `fail(err)` or `fail(err, "why")`
+    Fail(Box<Expr>, Option<Box<Expr>>),
     Paren(Box<Expr>),
 }
 

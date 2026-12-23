@@ -1,0 +1,24 @@
+// A stand-in for a file of the app that knows about buses.
+use http
+needs Http("bus.example.com")
+
+pub type StopId = new text
+pub type Stop { key id: StopId, name: text }
+pub type Trip { key id: text, name: text }
+
+pub fn fetch_stops() -> [Stop]! {
+  let page = Http.get("/stops") else fail
+  return [Stop { id: StopId(page.body), name: "" }]
+}
+
+pub fn fetch_seats(id: StopId) -> int! {
+  let page = Http.get("/seats/{id}") else fail
+  return page.status
+}
+
+pub fn fetch_trips(account: text) -> [Trip]! {
+  let page = Http.get("/trips/{account}") else fail
+  return [Trip { id: page.body, name: "" }]
+}
+
+pub fn book(id: StopId) -> nil! { Http.post("/book/{id}") else fail }

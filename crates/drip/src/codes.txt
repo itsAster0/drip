@@ -1,0 +1,626 @@
+=== E001 This can't be read
+The code isn't written the way Drip is written. The message says what was found and what belongs there. Names and types of a
+file are checked once all of it can be read. `drip guide habits` has a list of what people write from other languages.
+--- wrong
+const n = 1
+fn f(ok: bool) -> int? { ok ? n : null }
+--- right
+let n = 1
+fn f(ok: bool) -> int? { if ok { n } else { nil } }
+=== E002 No such file or plugin
+`use` takes the name of a file beside this one, without `.drip`, or of a plugin.
+--- wrong
+use buss
+fn f() -> int { 1 }
+--- right
+use bus
+fn f(id: bus.StopId) -> text { id.raw }
+=== E003 Files that use each other in a circle
+Each file can be understood after the ones it uses. What both need goes to a file of its own.
+--- wrong
+use one
+fn f() -> int { one.a() }
+>>> one
+use two
+pub fn a() -> int { two.b() }
+>>> two
+use one
+pub fn b() -> int { 1 }
+--- right
+use one
+fn f() -> int { one.a() }
+>>> one
+use two
+pub fn a() -> int { two.b() }
+>>> two
+pub fn b() -> int { 1 }
+=== E004 Private to its file
+Other files see only what has `pub` before it.
+--- wrong
+use stops
+fn f() -> int { stops.total(2) }
+>>> stops
+fn total(n: int) -> int { n * 2 }
+--- right
+use stops
+fn f() -> int { stops.total(2) }
+>>> stops
+pub fn total(n: int) -> int { n * 2 }
+=== E005 Two things with one name
+A name means one thing in a file, a scope, a type or a list of inputs.
+--- wrong
+fn one() -> int { 1 }
+fn one() -> int { 2 }
+--- right
+fn one() -> int { 1 }
+fn two() -> int { 2 }
+=== E006 No such name
+The name isn't declared here, or its file isn't used. The message shows names that exist and are close.
+--- wrong
+use bus
+source stops: [bus.Stop] = bus.fetch_stop()
+--- right
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+=== E007 A name that hides another one
+Inside one function a name means the same from start to end. Give the new value a name that says what is different about it.
+--- wrong
+fn f(n: int) -> int {
+  let n = n + 1
+  return n
+}
+--- right
+fn f(n: int) -> int {
+  let m = n + 1
+  return m
+}
+=== E008 No such member
+The type has nothing with this name. The message lists what it has, or the closest one.
+--- wrong
+fn f(n: int) -> bool { n.is_whole }
+--- right
+fn f(n: num) -> bool { n.is_whole }
+=== E009 Two plugins have this name
+What a plugin draws can be used without the plugin's name, as long as only one of them has it.
+--- wrong
+use maps
+use charts
+screen Home() { Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+--- right
+use maps
+use charts
+screen Home() { charts.Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+=== E010 Another type is wanted here
+A value has to fit the place it goes to. Types never change by themselves, only an `int` fits where a `num` is wanted.
+--- wrong
+let xs = [1, "two"]
+--- right
+let xs = [1, 2.5]
+=== E011 The type can't be known
+Types are worked out from values. An empty list, a `nil` alone or a circle says too little, so write the type.
+--- wrong
+state found = []
+--- right
+state found: [text] = []
+=== E012 No such type
+Only types that are declared exist. The names from other languages are different here: `text`, `num`, `[T]` and `[K: V]`.
+--- wrong
+fn f(xs: List<text>) -> int { xs.len }
+--- right
+fn f(xs: [text]) -> int { xs.len }
+=== E013 This can be `nil`
+A `T?` may have nothing in it. Give another value with `??`, look inside with `if let`, or leave with `else { return }`.
+--- wrong
+fn f(m: [text: int]) -> int { m["a"] }
+--- right
+fn f(m: [text: int]) -> int { m["a"] ?? 0 }
+=== E014 This can fail
+A `T!` is handled where it's called: `else fail` hands the error to the caller, `else err { .. }` does something with it.
+--- wrong
+use http
+needs Http("a.com")
+fn f() -> text! {
+  let page = Http.get("/")
+  return page.body
+}
+--- right
+use http
+needs Http("a.com")
+fn f() -> text! {
+  let page = Http.get("/") else fail
+  return page.body
+}
+=== E015 Nothing can be missing or fail here
+`??`, `if let` and `else` are for values that may not be there. On others they would never do anything.
+--- wrong
+view Note(note: text) { if let it = note { text(it) } }
+--- right
+view Note(note: text?) { if let it = note { text(it) } }
+=== E016 The block has to leave
+After `let x = .. else { }` the value is there, so the block can't just end. It ends with `return`, `fail`, `break` or `continue`.
+--- wrong
+fn log(why: text) { }
+fn f(note: text?) -> int {
+  let found = note else { log("none") }
+  return found.len
+}
+--- right
+fn f(note: text?) -> int {
+  let found = note else { return 0 }
+  return found.len
+}
+=== E017 `T!` outside a result
+Only a call can fail. Once it's handled, there is a plain value. A value that may be missing is a `T?`.
+--- wrong
+fn f(x: int!) { }
+--- right
+fn f() -> int! { 1 }
+=== E018 A `T?` inside a list, a map or another `T?`
+Lists and maps hold only what is there, so that `nil` always means that there is nothing at all.
+--- wrong
+fn f(xs: [text?]) -> int { xs.len }
+--- right
+fn f(xs: [text]) -> int { xs.len }
+=== E019 The type can't do this
+Not everything can be compared, put in order, saved or used as the key of a map. A function for any type says what it needs, such as
+`T: Equal`. There are four of these: `Equal`, `Order`, `Key` and `Save`.
+--- wrong
+fn same<T>(a: T, b: T) -> bool { a == b }
+--- right
+fn same<T: Equal>(a: T, b: T) -> bool { a == b }
+=== E020 The inputs don't fit
+Every input without a default is given once. The message says which one is missing, or which one doesn't exist.
+--- wrong
+fn day(t: time) -> date { t.date() }
+--- right
+fn day(t: time, zone: Zone) -> date { t.date(in: zone) }
+=== E021 The fields of a record
+A record is made with braces and gets a value for every field without a default.
+--- wrong
+type Item { id: int, name: text, count: int = 1 }
+fn f() -> Item { Item { id: 1 } }
+--- right
+type Item { id: int, name: text, count: int = 1 }
+fn f() -> Item { Item { id: 1, name: "Milk" } }
+=== E023 Not every case is covered
+A `match` has an answer for each case. When a case is added later, the build shows every place that has to think about it.
+--- wrong
+enum Load { Waiting, Done(count: int), Failed(why: text) }
+fn f(load: Load) -> text {
+  match load {
+    .Done(count) => "{count}"
+  }
+}
+--- right
+enum Load { Waiting, Done(count: int), Failed(why: text) }
+fn f(load: Load) -> text {
+  match load {
+    .Done(count) => "{count}"
+    .Failed(why) => why
+    .Waiting => "Loading"
+  }
+}
+=== E024 The engine can add cases
+A newer engine may know more kinds of errors. The `_` says what happens then.
+--- wrong
+fn f(err: Error) -> bool {
+  match err {
+    .Offline => true
+    .TimedOut => false
+    .Denied => false
+    .Full => false
+    .Failed(_) => false
+  }
+}
+--- right
+fn f(err: Error) -> bool { match err { .Offline => true, _ => false } }
+=== E025 The values of a case
+A case names as many values as it holds, or none of them.
+--- wrong
+enum Load { Done(count: int), Failed }
+fn f(load: Load) -> int { match load { .Done(a, b) => a, .Failed => 0 } }
+--- right
+enum Load { Done(count: int), Failed }
+fn f(load: Load) -> int { match load { .Done(count) => count, .Failed => 0 } }
+=== E026 Too many cases
+An `enum` has 256 cases at most. More than that is data, and belongs in a list.
+=== E028 This sign can't do that
+`+` is for numbers, durations and dates. Text is put together with `{ }`.
+--- wrong
+fn hello(name: text) -> text { "Hello " + name }
+--- right
+fn hello(name: text) -> text { "Hello {name}" }
+=== E030 This never changes
+A `let` and an input keep their value. Use `var` for something that changes inside a function, and `state` for what a screen shows.
+--- wrong
+fn f() -> int {
+  let n = 1
+  n = 2
+  return n
+}
+--- right
+fn f() -> int {
+  var n = 1
+  n = 2
+  return n
+}
+=== E031 The value of a source belongs to its file
+Others can only ask for it again with `refresh()`. This way one file shows everything that can happen to the data.
+--- wrong
+use data
+fn f() { data.stops.value = [] }
+>>> data
+use bus
+pub source stops: [bus.Stop] = bus.fetch_stops()
+--- right
+use data
+fn f() { data.stops.refresh() }
+>>> data
+use bus
+pub source stops: [bus.Stop] = bus.fetch_stops()
+=== E032 The fields of a type belong to its file
+Only the file that declares a type changes its records. Others call a function of that file.
+--- wrong
+use shop
+fn f(item: shop.Item) { item.count -= 1 }
+>>> shop
+pub type Item { id: int, count: int }
+pub fn take(item: Item) { item.count -= 1 }
+--- right
+use shop
+fn f(item: shop.Item) { shop.take(item) }
+>>> shop
+pub type Item { id: int, count: int }
+pub fn take(item: Item) { item.count -= 1 }
+=== E033 A `key` never changes
+The `key` says which record this is. Another key means another record.
+--- wrong
+type Item { key id: int, count: int }
+fn f(old: Item) { old.id = 2 }
+--- right
+type Item { key id: int, count: int }
+fn f(old: Item) -> Item { Item { ..old, id: 2 } }
+=== E034 A function inside another one can't set this
+A small function sees the values around it, but can't set them. It gives a result instead. Setting `state` in the block of a button is
+fine.
+--- wrong
+fn f(xs: [int]) -> int {
+  var total = 0
+  let one = () => { total += 1 }
+  for x in xs { one() }
+  return total
+}
+--- right
+fn f(xs: [int]) -> int {
+  var total = 0
+  for x in xs { total += 1 }
+  return total
+}
+=== E035 Two keys
+One field says which record this is. When it takes two, make a field that holds both.
+--- wrong
+type Item { key id: int, key count: int }
+--- right
+type Item { key id: int, count: int }
+=== E040 The kind of the error doesn't fit
+An error goes on by itself only when it has the same kind, or when the new kind has a case that holds it.
+--- wrong
+use bus
+enum BuyError { SoldOut "There are none left" }
+fn buy() -> int!BuyError {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+--- right
+use bus
+enum BuyError { SoldOut "There are none left", Other(Error) }
+fn buy() -> int!BuyError {
+  let all = bus.fetch_stops() else fail
+  return all.len
+}
+=== E041 Nobody would get this error
+`fail` hands an error to the caller. The function says so with a `!` after its result.
+--- wrong
+fn f(n: int) -> int {
+  if n < 0 { fail("Too small") }
+  return n
+}
+--- right
+fn f(n: int) -> int! {
+  if n < 0 { fail("Too small") }
+  return n
+}
+=== E042 A kind of error without words
+People get to see what went wrong, so each case of a kind of error says it.
+--- wrong
+enum BuyError { SoldOut, Other(Error) }
+fn buy() -> int!BuyError { fail(.SoldOut) }
+--- right
+enum BuyError { SoldOut "There are none left", Other(Error) }
+fn buy() -> int!BuyError { fail(.SoldOut) }
+=== E043 Nothing to undo
+`else undo` takes back what was already shown when a request fails. Without a request nothing was shown too early.
+--- wrong
+type Card { likes: int }
+fn sent(card: Card) -> nil! { if card.likes > 9 { fail("Too many") } }
+fn like(card: Card) {
+  card.likes += 1
+  sent(card) else undo
+}
+--- right
+use http
+needs Http("a.com")
+type Card { likes: int }
+fn like(card: Card) {
+  card.likes += 1
+  Http.post("/like") else undo
+}
+=== E044 The result is missing or wrong
+A function that gives a value gives one on every way through it. One without a result gives none.
+--- wrong
+fn f(n: int) -> int {
+  if n > 0 { return 1 }
+}
+--- right
+fn f(n: int) -> int {
+  if n > 0 { return 1 }
+  return 0
+}
+=== E045 A source needs something that can fail
+A source is for data that is fetched. What is always there is a `let` or a `state`.
+--- wrong
+fn sample() -> [text] { ["a"] }
+source stops: [text] = sample()
+--- right
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+=== E046 Outside a loop
+`break` and `continue` belong to the loop around them. `return` ends a function.
+--- wrong
+fn f(x: int) { if x == 1 { break } }
+--- right
+fn f(xs: [int]) { for x in xs { if x == 1 { break } } }
+=== E050 Drawing can't wait
+A screen is drawn many times each second, so nothing in it may pause. Fetched data comes from a `source`, everything else that waits
+belongs in an event. The message shows the calls that lead to the pause.
+--- wrong
+use bus
+fn count() -> int {
+  let all = bus.fetch_stops() else { return 0 }
+  return all.len
+}
+fn label() -> text { "{count()} stops" }
+screen Home() { text(label()) }
+--- right
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+screen Home() { text("{stops.value.len}") }
+=== E051 This can't wait
+This is worked out while something else needs the answer at once.
+--- wrong
+use bus
+fn age() -> duration {
+  wait(1s)
+  return 5m
+}
+source stops: [bus.Stop] = bus.fetch_stops() fresh for age()
+--- right
+use bus
+state boarding = false
+source stops: [bus.Stop] = bus.fetch_stops() fresh for if boarding { 10s } else { 5m }
+=== E052 Drawing can't change state
+What is drawn follows from state. If drawing changed it, the screen would be drawn again and again.
+--- wrong
+state seen = 0
+screen Home() {
+  seen += 1
+  text("{seen}")
+}
+--- right
+state seen = 0
+screen Home() {
+  on open { seen += 1 }
+  text("{seen}")
+}
+=== E053 `on change` can't change state
+It is for what happens outside, such as a sound. A value that follows from another one is worked out where it's used.
+--- wrong
+state a = 1
+state b = 2
+on change(a) { b = a * 2 }
+--- right
+use alerts
+state a = 1
+on change(a) { alerts.show("{a}") }
+=== E054 What a plugin's word can't do
+A `word fn` runs in the build. It can only make a record from what it gets.
+--- wrong
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task {
+  wait(1s)
+  return Task { name }
+}
+--- right
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name } }
+=== E055 A `let` of a file can't use state
+The build works it out once. What follows from state is a `fn`.
+--- wrong
+state hours = 24
+let day = hours * 60
+--- right
+let day = 24 * 60
+=== E060 Only inside its scope
+A scope, such as an account, is open or closed. Its values exist only while it's open, so what uses them says `in Account`.
+--- wrong
+scope Account(key id: text) { saved pinned: [text] = [] }
+screen Home() { text("{pinned.len}") }
+--- right
+scope Account(key id: text) { saved pinned: [text] = [] }
+screen Home() in Account { text("{pinned.len}") }
+=== E070 No such look, or nothing to set with this name
+Looks and themes are checked like everything else, so a wrong name never just does nothing.
+--- wrong
+look card { padding: 12 }
+--- right
+look card { pad: 12  corners: 8 }
+=== E071 Drawing in the wrong place
+Parts are drawn in the body of a screen or a view. An event changes state, and what is drawn follows from that.
+--- wrong
+view Row() { button("Open") { text("Open") } }
+--- right
+view Row() {
+  state open = false
+  button("Open") { open = true }
+  if open { text("Open") }
+}
+=== E072 Two behaviours want the same drag
+One finger can do one thing at a time. Put both sides into one behaviour, or one of them on another part.
+--- wrong
+use background
+view V(remove: () -> nil) {
+  card {
+    Swipe { remove() }
+    Swipe { remove() }
+    text("Swipe me")
+  }
+}
+--- right
+use background
+view V(remove: () -> nil) {
+  card {
+    Swipe { remove() }
+    text("Swipe me")
+  }
+}
+=== E073 Records need a `key` here
+To tell which record changed or moved, each one needs a field that says which one it is.
+--- wrong
+fn names() -> [text]! { ["a"] }
+source stops: [text] = names()
+on stops.changed { changes => toast("{changes.len} changes") }
+--- right
+use bus
+source stops: [bus.Stop] = bus.fetch_stops()
+on stops.changed { changes => toast("{changes.len} changes") }
+=== E074 This can't be saved
+Only data can be kept in a file: numbers, text, dates, records and lists of them. A picture or a function lives only while the app runs.
+--- wrong
+type Photo { name: text, picture: Image }
+saved photos: [Photo] = []
+--- right
+type Photo { name: text, taken: time }
+saved photos: [Photo] = []
+=== E075 This never happens
+`on` waits for an event, such as one that a plugin sends. For a value that changes there is `on change(count)`.
+--- wrong
+state count = 0
+on count { toast("changed") }
+--- right
+use push
+on Push.opened { note => toast(note.title) }
+=== E076 A theme changes how a view looks, not its inputs
+Everyone who uses the view gives the same inputs, with any theme.
+--- wrong
+view Bar(title: text) { text(title) }
+theme Base { view Bar(name: text) { card { text(name) } } }
+--- right
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } } }
+=== E080 The file doesn't say what it uses
+`needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
+--- wrong
+use http
+fn f() { Http.get("/") else { return } }
+--- right
+use http
+needs Http("a.com")
+fn f() { Http.get("/") else { return } }
+=== E081 Only in a test
+`answer` puts a prepared answer in place of a real one. In the app itself that would hide what really happens.
+--- wrong
+use bus
+fn f() { answer(bus.fetch_stops, []) }
+--- right
+use bus
+test "it fails" { answer(bus.fetch_stops, fail("No signal")) }
+=== E082 A value that nothing uses
+A value alone on a line does nothing. Draw it, give it to something or leave the line out.
+--- wrong
+view Row(name: text) { name }
+--- right
+view Row(name: text) { text(name) }
+=== E090 A private value would get out
+What is `private` goes only to places that say so. That holds for everything made from it as well.
+--- wrong
+fn log(what: text) { }
+fn f(password: private text) { log(password) }
+--- right
+fn send(password: private text) { }
+fn f(password: private text) { send(password) }
+=== W01 An old value is written back after a pause
+While a function waits, other events run and can change the same field. Writing the old value back loses what they did. Read the field
+again after the pause. Pick another name for a copy that is meant to be old.
+--- wrong
+use http
+needs Http("a.com")
+type Account { balance: int }
+fn pay(account: Account) -> nil! {
+  let left = account.balance - 100
+  Http.post("/pay") else fail
+  account.balance = left
+}
+--- right
+use http
+needs Http("a.com")
+type Account { balance: int }
+fn pay(account: Account) -> nil! {
+  Http.post("/pay") else fail
+  account.balance -= 100
+}
+=== W02 The kind of the error gets lost
+With only the text, nobody can tell any more whether the phone is offline or the server said no.
+--- wrong
+use bus
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err.message) }
+  return all.len
+}
+--- right
+use bus
+fn load() -> int! {
+  let all = bus.fetch_stops() else err { fail(err) }
+  return all.len
+}
+=== W03 Nothing uses this look
+It may be left over, or its name is written differently somewhere.
+--- wrong
+look button.small { pad: 4 }
+view V() { button("Go") { } }
+--- right
+look button.small { pad: 4 }
+view V() { button("Go", .small) { } }
+=== W04 Hard to read
+The two colours are too close to each other. People with weaker eyes, or outside in the sun, can't read this.
+--- wrong
+theme Base { colors { note: #FFFFFF  on_note: #E8E8E8 } }
+look card { fill: .note  ink: .on_note }
+--- right
+theme Base { colors { note: #FFFFFF  on_note: #16181D } }
+look card { fill: .note  ink: .on_note }
+=== W05 These inputs may be swapped
+Two inputs beside each other have the same type, and the names of the values are the other way round.
+--- wrong
+fn move_to(from: text, to: text) { }
+fn f(from: text, to: text) { move_to(to, from) }
+--- right
+fn move_to(from: text, to: text) { }
+fn f(from: text, to: text) { move_to(from, to) }

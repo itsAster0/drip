@@ -1,0 +1,1324 @@
+//! Declarations of all files: what they are called, who sees them and which types they have.
+
+use super::{Checker, Ctx, Known, Node, all_of, closest, needed_first};
+use crate::error::Span;
+use crate::tree::{self, Item, ItemKind, TyKind};
+use crate::typed::*;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+/// What a name means at some place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Found {
+    Local(LocalId),
+    Decl(Id),
+    /// An input of a scope, by its place.
+    ScopeInput(Id, usize),
+    File(usize),
+}
+
+/// Words that people bring from other languages, and what they are called here.
+pub(crate) const HABITS: [(&str, &str); 22] = [
+    ("string", "text"),
+    ("String", "text"),
+    ("str", "text"),
+    ("float", "num"),
+    ("double", "num"),
+    ("number", "num"),
+    ("integer", "int"),
+    ("boolean", "bool"),
+    ("Bool", "bool"),
+    ("Int", "int"),
+    ("length", "len"),
+    ("size", "len"),
+    ("append", "push"),
+    ("add", "push"),
+    ("contains", "has"),
+    ("includes", "has"),
+    ("print", "log"),
+    ("Text", "text"),
+    ("Column", "column"),
+    ("Row", "row"),
+    ("Button", "button"),
+    ("reversed", "reverse"),
+];
+
+impl Checker<'_> {
+    /// `type A = new B` and `type B = new A`: nobody could ever make one.
+    fn made_from_itself(&mut self) {
+        let needs = |id: Id| {
+            let mut all = vec![];
+            if let Some(of) = self.inside.get(&id) {
+                of.any(&mut |ty| {
+                    all.extend(match ty {
+                        Type::Named(id, _) => Some(*id),
+                        _ => None,
+                    });
+                    false
+                });
+            }
+            all.retain(|id| self.inside.contains_key(id));
+            all
+        };
+        let mut before = HashSet::new();
+        let mut circles = vec![];
+        for id in needed_first(self.nodes.len(), needs) {
+            if needs(id).iter().any(|of| !before.contains(of)) {
+                circles.push(id);
+            }
+            before.insert(id);
+        }
+        for id in circles {
+            self.inside.insert(id, Type::Wrong);
+            let (file, span, name) = (self.decls[id].file, self.decls[id].span, self.path_of(id));
+            let message = format!("`{name}` is made from `{name}` itself");
+            let fix = "make it from a type of the language, such as `text`";
+            self.error_in(file, "E011", span, message, fix);
+        }
+    }
+}
+
+impl<'a> Checker<'a> {
+    // Declarations.
+
+    pub(super) fn declare(&mut self) {
+        let trees = self.trees;
+        for (file, tree) in trees.iter().enumerate() {
+            for item in &tree.items {
+                self.declare_item(file, item, None);
+            }
+        }
+        for (file, tree) in trees.iter().enumerate() {
+            for item in &tree.items {
+                if let ItemKind::Use(name) = &item.kind {
+                    self.use_file(file, name);
+                }
+            }
+        }
+        self.circles();
+        self.known = self.find_known();
+    }
+
+    fn declare_item(&mut self, file: usize, item: &'a Item, scope: Option<Id>) {
+        let nowhere = Span::default();
+        let (name, span, node) = match &item.kind {
+            ItemKind::Let(it) => (&*it.names[0].text, it.names[0].span, Node::Let(it)),
+            ItemKind::State(it) => (&*it.name.text, it.name.span, Node::State(it)),
+            ItemKind::Source(it) => (&*it.name.text, it.name.span, Node::Source(it)),
+            ItemKind::Scope(it) => (&*it.name.text, it.name.span, Node::Scope(it)),
+            ItemKind::Fn(it) => (&*it.name.text, it.name.span, Node::Fn(it)),
+            ItemKind::Type(it) => {
+                let node = match &it.kind {
+                    tree::TypeKind::Record(_) => Node::Record(it),
+                    tree::TypeKind::New(of) => Node::New(of),
+                };
+                (&*it.name.text, it.name.span, node)
+            }
+            ItemKind::Enum(it) => (&*it.name.text, it.name.span, Node::Enum(it)),
+            ItemKind::Effect(it) => (&*it.name.text, it.name.span, Node::Effect(it)),
+            ItemKind::Screen(it) => (&*it.name.text, it.name.span, Node::Screen(it)),
+            ItemKind::View(it) => (&*it.name.text, it.name.span, Node::View(it)),
+            ItemKind::Theme(it) => (&*it.name.text, it.name.span, Node::Theme(it)),
+            ItemKind::Behavior(it) => (&*it.name.text, it.name.span, Node::Behavior(it)),
+            ItemKind::Word(it) => (&*it.name.text, it.name.span, Node::Word(it)),
+            ItemKind::Look(it) => ("", item.span, Node::Look(it)),
+            ItemKind::On(it) => ("", it.event.span, Node::On(it)),
+            ItemKind::Test(it) => ("", item.span, Node::Test(it)),
+            ItemKind::Needs(it) => ("", it.span, Node::Needs(it)),
+            ItemKind::Answer { effect, with } => ("", effect.span, Node::Answer(effect, with)),
+            ItemKind::Use(_) | ItemKind::Statement(_) => return,
+        };
+        let id = self.decls.len();
+        self.decls.push(Decl {
+            file,
+            name: name.to_string(),
+            span,
+            public: item.public,
+            doc: item.doc.clone(),
+            scope,
+            member: scope.is_some(),
+            // Until its types are known.
+            kind: DeclKind::Test(Body::default()),
+        });
+        self.nodes.push(node);
+        if let Node::Scope(it) = node {
+            for inner in &it.items {
+                self.declare_item(file, inner, Some(id));
+            }
+        }
+        if name.is_empty() || span == nowhere {
+            return;
+        }
+        if let Some(scope) = scope {
+            let before = self
+                .members
+                .get(&scope)
+                .and_then(|ids| ids.iter().copied().find(|&id| self.decls[id].name == name));
+            match before {
+                Some(before) => self.twice(before, file, span),
+                None => self.members.entry(scope).or_default().push(id),
+            }
+            return;
+        }
+        if file == self.language
+            && let Node::Fn(it) = node
+            && it
+                .inputs
+                .first()
+                .is_some_and(|input| input.name.text == "self")
+        {
+            self.methods.entry(name).or_default().push(id);
+            return;
+        }
+        match self.own[file].get(name) {
+            Some(&before) => self.twice(before, file, span),
+            None => {
+                self.own[file].insert(name, id);
+            }
+        }
+    }
+
+    fn twice(&mut self, before: Id, file: usize, span: Span) {
+        let (name, first) = (self.decls[before].name.clone(), self.decls[before].span);
+        self.error_in(
+            file,
+            "E005",
+            span,
+            format!("There are two things called `{name}`"),
+            "give one of them another name",
+        )
+        .note(file, first, "the first one is here");
+    }
+
+    fn use_file(&mut self, file: usize, name: &'a tree::Name) {
+        let found = (0..self.language).find(|&at| self.files[at].name == name.text);
+        match found {
+            Some(at) if self.uses[file].contains(&at) => {
+                self.error_in(
+                    file,
+                    "E005",
+                    name.span,
+                    format!("`{}` is used twice", name.text),
+                    "leave out one of the two lines",
+                );
+            }
+            Some(at) => self.uses[file].push(at),
+            None => {
+                let names: Vec<_> = self.files[..self.language]
+                    .iter()
+                    .map(|file| file.name.clone())
+                    .collect();
+                let close = closest(&name.text, names.iter().map(String::as_str));
+                let fix = match close {
+                    Some(close) => format!("write `use {close}`"),
+                    None => format!(
+                        "make the file `{0}.drip`, or add the plugin `{0}`",
+                        name.text
+                    ),
+                };
+                let message = format!("There is no file or plugin called `{}`", name.text);
+                self.missing.insert((file, name.text.clone()));
+                self.error_in(file, "E002", name.span, message, fix);
+            }
+        }
+    }
+
+    /// Reports each circle of files once, at the `use` that closes it.
+    fn circles(&mut self) {
+        let mut state = vec![0; self.files.len()];
+        for file in 0..self.files.len() {
+            self.follow_uses(file, &mut state, &mut vec![]);
+        }
+    }
+
+    fn follow_uses(&mut self, file: usize, state: &mut [u8], path: &mut Vec<usize>) {
+        if state[file] == 2 {
+            return;
+        }
+        state[file] = 1;
+        path.push(file);
+        for next in self.uses[file].clone() {
+            if state[next] != 1 {
+                self.follow_uses(next, state, path);
+                continue;
+            }
+            let start = path.iter().position(|&at| at == next).unwrap_or(0);
+            let mut names: Vec<_> = path[start..]
+                .iter()
+                .map(|&at| format!("`{}`", self.files[at].name))
+                .collect();
+            names.push(format!("`{}`", self.files[next].name));
+            let span = self.trees[file]
+                .items
+                .iter()
+                .find_map(|item| match &item.kind {
+                    ItemKind::Use(name) if name.text == self.files[next].name => Some(name.span),
+                    _ => None,
+                })
+                .unwrap_or_default();
+            let message = if next == file {
+                "A file can't use itself".to_string()
+            } else {
+                format!(
+                    "Files can't use each other in a circle: {}",
+                    names.join(" uses ")
+                )
+            };
+            let fix = if next == file {
+                "leave out this line"
+            } else {
+                "move what both need to a file of its own"
+            };
+            self.error_in(file, "E003", span, message, fix);
+        }
+        path.pop();
+        state[file] = 2;
+    }
+
+    fn find_known(&self) -> Known {
+        let id = |name: &str| self.own[self.language].get(name).copied().unwrap_or(0);
+        Known {
+            error: id("Error"),
+            source: id("Source"),
+            event: id("Event"),
+            screen: id("Screen"),
+            color: id("Color"),
+            space: id("Space"),
+            corner: id("Corner"),
+            font: id("Font"),
+            theme: id("Theme"),
+            look: id("Look"),
+            whens: id("Whens"),
+            change: id("change"),
+            list_view: id("list"),
+            drag: id("drag"),
+            text: id("Text"),
+            num: id("Num"),
+            list: id("List"),
+            map: id("Map"),
+        }
+    }
+
+    // Finding names.
+
+    /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.
+    pub fn sees_directly(&self, id: Id) -> bool {
+        let decl = &self.decls[id];
+        if !decl.public || self.files[decl.file].from != From::Plugin {
+            return false;
+        }
+        match self.nodes[id] {
+            Node::Effect(_) | Node::View(_) | Node::Behavior(_) | Node::Theme(_) => true,
+            // `job Name() { }` is found on its own. As a function it's `background.job`.
+            Node::Fn(it) => {
+                it.kind != tree::FnKind::Word
+                    && matches!(
+                        it.inputs.last().map(|input| &input.ty.kind),
+                        Some(TyKind::Fn { .. })
+                    )
+            }
+            _ => false,
+        }
+    }
+
+    /// The scope and those around it, from the inside out.
+    pub fn scopes_around(&self, scope: Option<Id>) -> Vec<Id> {
+        let mut all: Vec<Id> = vec![];
+        let mut next = scope;
+        while let Some(id) = next {
+            // A scope in itself is reported where it's declared.
+            if all.contains(&id) {
+                break;
+            }
+            all.push(id);
+            next = match &self.decls[id].kind {
+                DeclKind::Scope { within, .. } => *within,
+                _ => None,
+            };
+        }
+        all
+    }
+
+    fn in_scope(&self, scope: Id, name: &str) -> Option<Found> {
+        if let DeclKind::Scope { inputs, .. } = &self.decls[scope].kind
+            && let Some(at) = inputs.iter().position(|input| input.name == name)
+        {
+            return Some(Found::ScopeInput(scope, at));
+        }
+        let other = self.decls[scope].file != self.ctx.file;
+        self.members
+            .get(&scope)?
+            .iter()
+            .copied()
+            .find(|&id| self.decls[id].name == name && (!other || self.decls[id].public))
+            .map(Found::Decl)
+    }
+
+    /// What a name means here. The nearest one counts: a local one, one of the scope, of the file, of a plugin, and then of the
+    /// language. That way a new word of the language takes nothing away.
+    pub fn find(&mut self, name: &str, span: Span) -> Option<Found> {
+        let local = self
+            .ctx
+            .visible
+            .iter()
+            .rev()
+            .copied()
+            .find(|&id| self.ctx.locals[id].name == name);
+        if let Some(id) = local {
+            return Some(Found::Local(id));
+        }
+        for scope in self.scopes_around(self.ctx.scope) {
+            if let Some(found) = self.in_scope(scope, name) {
+                return Some(found);
+            }
+        }
+        let file = self.ctx.file;
+        if let Some(&id) = self.own[file].get(name) {
+            return Some(Found::Decl(id));
+        }
+        if let Some(&at) = self.uses[file]
+            .iter()
+            .find(|&&at| self.files[at].name == name)
+        {
+            return Some(Found::File(at));
+        }
+        // Whether the function may use this is decided when it's known who calls it.
+        let mut scopes = (0..self.nodes.len())
+            .filter(|&id| matches!(self.nodes[id], Node::Scope(_)) && self.decls[id].file == file);
+        let inside = scopes.find_map(|scope| self.in_scope(scope, name));
+        if inside.is_some() {
+            return inside;
+        }
+        let found: Vec<Id> = self.uses[file]
+            .iter()
+            .filter_map(|&at| self.own[at].get(name).copied())
+            .filter(|&id| self.sees_directly(id))
+            .collect();
+        if let [first, second, ..] = found.as_slice() {
+            let fix = self.one_of_two(*first, *second);
+            self.error("E009", span, format!("Two plugins have a `{name}`"), fix);
+        }
+        if let Some(&id) = found.first() {
+            return Some(Found::Decl(id));
+        }
+        self.own[self.language]
+            .get(name)
+            .copied()
+            .filter(|&id| self.decls[id].public || file == self.language)
+            .map(Found::Decl)
+    }
+
+    /// A `pub` declaration of another file. The error is noted when there is none.
+    pub fn find_in(&mut self, file: usize, name: &str, span: Span) -> Option<Id> {
+        let from = self.files[file].name.clone();
+        if let Some(&id) = self.own[file].get(name) {
+            if self.decls[id].public {
+                return Some(id);
+            }
+            let place = self.decls[id].span;
+            let edits = self.files[file].from == From::App;
+            let item = self.item_start(id);
+            let error = self.error(
+                "E004",
+                span,
+                format!("`{from}.{name}` is private to its file"),
+                if edits {
+                    format!("write `pub` before it in `{from}.drip`, if others may use it")
+                } else {
+                    String::new()
+                },
+            );
+            error.note(file, place, "it's declared here");
+            if edits && let Some(at) = item {
+                error.edits.push(crate::error::Edit {
+                    file,
+                    span: Span { start: at, end: at },
+                    text: "pub ".into(),
+                });
+            }
+            return None;
+        }
+        if !self
+            .missing
+            .insert((self.ctx.file, format!("{from}.{name}")))
+        {
+            return None;
+        }
+        // A scope's own names need the scope: `vtop.courses` means nothing when `courses` is in `Account`.
+        let within = self.members.iter().find_map(|(&scope, ids)| {
+            let there = ids.iter().any(|&id| self.decls[id].name == name);
+            (there && self.decls[scope].file == file).then_some(scope)
+        });
+        if let Some(scope) = within {
+            let scope = self.decls[scope].name.clone();
+            self.error(
+                "E060",
+                span,
+                format!("`{name}` belongs to the scope `{from}.{scope}`"),
+                format!("write `in {from}.{scope}` before the `{{` and use `{name}`"),
+            );
+            return None;
+        }
+        let names: Vec<String> = self.public_names(file);
+        let close = closest(name, names.iter().map(String::as_str)).map(str::to_string);
+        let fix = match &close {
+            Some(close) => format!("write `{from}.{close}`"),
+            None if names.is_empty() => format!("`{from}` has nothing that is `pub`"),
+            None => format!("`{from}` has {}", all_of(&names[..names.len().min(8)])),
+        };
+        let error = self.error(
+            "E006",
+            span,
+            format!("There is no `{name}` in `{from}`"),
+            fix,
+        );
+        if let Some(close) = close {
+            error.edit(span, close);
+        }
+        None
+    }
+
+    /// Where the line of a declaration starts, for `pub`.
+    fn item_start(&self, id: Id) -> Option<usize> {
+        let decl = &self.decls[id];
+        self.trees[decl.file]
+            .items
+            .iter()
+            .find(|item| item.span.start <= decl.span.start && decl.span.end <= item.span.end)
+            .map(|item| item.span.start)
+    }
+
+    fn public_names(&self, file: usize) -> Vec<String> {
+        let mut names: Vec<_> = self.own[file]
+            .iter()
+            .filter(|(_, id)| self.decls[**id].public)
+            .map(|(name, _)| name.to_string())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Every name that can be written here.
+    pub fn visible_names(&self) -> Vec<(String, Found)> {
+        let mut names: Vec<(String, Found)> = vec![];
+        for &id in self.ctx.visible.iter().rev() {
+            names.push((self.ctx.locals[id].name.clone(), Found::Local(id)));
+        }
+        for scope in self.scopes_around(self.ctx.scope) {
+            if let DeclKind::Scope { inputs, .. } = &self.decls[scope].kind {
+                for (at, input) in inputs.iter().enumerate() {
+                    names.push((input.name.clone(), Found::ScopeInput(scope, at)));
+                }
+            }
+            for &id in self.members.get(&scope).into_iter().flatten() {
+                if self.decls[id].file == self.ctx.file || self.decls[id].public {
+                    names.push((self.decls[id].name.clone(), Found::Decl(id)));
+                }
+            }
+        }
+        let mut ids: Vec<Id> = self.own[self.ctx.file].values().copied().collect();
+        ids.sort_unstable();
+        names.extend(
+            ids.iter()
+                .map(|&id| (self.decls[id].name.clone(), Found::Decl(id))),
+        );
+        for &file in &self.uses[self.ctx.file] {
+            names.push((self.files[file].name.clone(), Found::File(file)));
+            let mut ids: Vec<Id> = self.own[file].values().copied().collect();
+            ids.sort_unstable();
+            for id in ids.into_iter().filter(|&id| self.decls[id].public) {
+                if self.sees_directly(id) {
+                    names.push((self.decls[id].name.clone(), Found::Decl(id)));
+                } else {
+                    names.push((self.path_of(id), Found::Decl(id)));
+                }
+            }
+        }
+        let mut ids: Vec<Id> = self.own[self.language].values().copied().collect();
+        ids.sort_unstable();
+        names.extend(
+            ids.iter()
+                .filter(|&&id| self.decls[id].public)
+                .map(|&id| (self.decls[id].name.clone(), Found::Decl(id))),
+        );
+        names
+    }
+
+    /// Reports a name that nothing has. Each name is reported once in a file.
+    pub fn unknown(&mut self, name: &str, span: Span, what: &str) {
+        if !self.missing.insert((self.ctx.file, name.to_string())) {
+            return;
+        }
+        let names = self.visible_names();
+        let known = HABITS.iter().find(|(habit, _)| *habit == name);
+        let known = known.map(|(_, ours)| *ours).filter(|ours| {
+            names.iter().any(|(name, _)| name == ours)
+                || matches!(*ours, "text" | "num" | "int" | "bool")
+        });
+        let close = known
+            .or_else(|| {
+                // `items` isn't a slip for the type `Item`, and `Itme` isn't one for the value `items`.
+                let small = name.starts_with(|c: char| c.is_lowercase());
+                let fits = |found: &Found| match found {
+                    Found::Decl(id) => {
+                        let is_type = matches!(
+                            self.nodes[*id],
+                            Node::Record(_) | Node::New(_) | Node::Enum(_)
+                        );
+                        if what == "type" {
+                            is_type
+                        } else {
+                            !(is_type && small)
+                        }
+                    }
+                    Found::File(_) => true,
+                    Found::Local(_) | Found::ScopeInput(..) => what != "type",
+                };
+                let names = names.iter().filter(|(_, found)| fits(found));
+                closest(name, names.map(|(name, _)| name.as_str()))
+            })
+            .map(str::to_string);
+        // A file that is there and isn't used, or a name in one that is.
+        let file = (0..self.language)
+            .find(|&at| self.files[at].name == name && at != self.ctx.file)
+            .map(|at| self.files[at].name.clone());
+        let elsewhere = self.uses[self.ctx.file].iter().find_map(|&at| {
+            let id = *self.own[at].get(name)?;
+            self.decls[id].public.then(|| self.path_of(id))
+        });
+        // Something of a plugin that isn't used.
+        let unused = (0..self.language).find(|&at| {
+            self.files[at].from == From::Plugin
+                && !self.uses[self.ctx.file].contains(&at)
+                && self.own[at]
+                    .get(name)
+                    .is_some_and(|&id| self.sees_directly(id))
+        });
+        let plugin = unused.map(|at| self.files[at].name.clone());
+        let start = Span { start: 0, end: 0 };
+        let message = format!("There is no {what} called `{name}`");
+        if let Some(path) = elsewhere {
+            self.error("E006", span, message, format!("write `{path}`"))
+                .edit(span, path);
+        } else if let Some(file) = file.or(plugin) {
+            self.error(
+                "E006",
+                span,
+                message,
+                format!("add `use {file}` at the top of the file"),
+            )
+            .edit(start, format!("use {file}\n"));
+        } else if let Some(close) = close {
+            self.error("E006", span, message, format!("write `{close}`"))
+                .edit(span, close);
+        } else {
+            self.error("E006", span, message, "");
+        }
+    }
+
+    // Types.
+
+    pub fn ty(&mut self, ty: &'a tree::Ty) -> Type {
+        self.ty_at(ty, false)
+    }
+
+    /// `result` allows a `T!`.
+    pub fn ty_at(&mut self, ty: &'a tree::Ty, result: bool) -> Type {
+        match &ty.kind {
+            TyKind::Nil => Type::Nil,
+            TyKind::Paren(of) => self.ty_at(of, result),
+            TyKind::Private(of) => Type::private(self.ty(of)),
+            TyKind::Maybe(of) => {
+                let of_ty = self.ty(of);
+                if matches!(of_ty.open().0, Type::Maybe(_)) {
+                    self.error(
+                        "E018",
+                        ty.span,
+                        "A `T?` can't hold another `T?`",
+                        "write one `?`",
+                    );
+                }
+                Type::maybe(of_ty)
+            }
+            TyKind::List(of) => {
+                let of_ty = self.ty(of);
+                self.no_maybe_inside(&of_ty, of.span, "A list");
+                Type::list(of_ty)
+            }
+            TyKind::Map(key, value) => {
+                let (key_ty, value_ty) = (self.ty(key), self.ty(value));
+                self.no_maybe_inside(&value_ty, value.span, "A map");
+                if !self.has_ability(&key_ty, Ability::Key) {
+                    let shown = self.show(&key_ty);
+                    self.error(
+                        "E019",
+                        key.span,
+                        format!("A `{shown}` can't be the key of a map"),
+                        "a key is an `int`, a `text`, an `enum` without values, or a `new` type of these",
+                    );
+                }
+                Type::Map(Rc::new(key_ty), Rc::new(value_ty))
+            }
+            TyKind::OrError(of, kind) => {
+                let of_ty = self.ty(of);
+                if !result {
+                    let shown = self.source(ty.span);
+                    self.error(
+                        "E017",
+                        ty.span,
+                        format!("`{shown}` can only be the result of a function"),
+                        "handle the error where the function is called, and keep only the value",
+                    );
+                    return of_ty;
+                }
+                let kind = match kind {
+                    None => self.known.error,
+                    Some(path) => match self.path(path, "kind of error") {
+                        Some(id) if matches!(self.nodes[id], Node::Enum(_)) => {
+                            self.check_error_kind(id, path.span);
+                            id
+                        }
+                        Some(_) => {
+                            let shown = self.source(path.span);
+                            self.error(
+                                "E012",
+                                path.span,
+                                format!(
+                                    "`{shown}` isn't an `enum`, so it can't say what went wrong"
+                                ),
+                                format!("write `enum {shown} {{ }}` with a case for each reason"),
+                            );
+                            self.known.error
+                        }
+                        None => self.known.error,
+                    },
+                };
+                Type::OrError(Rc::new(of_ty), kind)
+            }
+            TyKind::Fn { inputs, result } => {
+                let inputs = inputs.iter().map(|ty| self.ty(ty)).collect();
+                Type::Fn(inputs, Rc::new(self.ty_at(result, true)))
+            }
+            TyKind::Named { path, of } => {
+                let of_types: Vec<Type> = of.iter().map(|ty| self.ty(ty)).collect();
+                if let [name] = path.names.as_slice()
+                    && let Some(plain) = self.plain_type(&name.text)
+                {
+                    if !of.is_empty() {
+                        let name = &name.text;
+                        self.error(
+                            "E012",
+                            ty.span,
+                            format!("`{name}` holds no other type"),
+                            format!("write only `{name}`"),
+                        );
+                    }
+                    return plain;
+                }
+                // What people write for a list or a map.
+                if let ([name], [first, ..]) = (path.names.as_slice(), of.as_slice())
+                    && matches!(&*name.text, "List" | "Array" | "Map" | "Dict")
+                    && !self.own[self.ctx.file].contains_key(&*name.text)
+                {
+                    let first = self.source(first.span);
+                    let right = match of.get(1) {
+                        Some(second) => format!("[{first}: {}]", self.source(second.span)),
+                        None => format!("[{first}]"),
+                    };
+                    self.error(
+                        "E012",
+                        ty.span,
+                        format!("There is no type called `{}`", name.text),
+                        format!("write `{right}`"),
+                    )
+                    .edit(ty.span, right);
+                    return Type::Wrong;
+                }
+                let Some(id) = self.path(path, "type") else {
+                    return Type::Wrong;
+                };
+                let wanted = match self.nodes[id] {
+                    Node::Record(it) => it.generics.len(),
+                    Node::Enum(it) => it.generics.len(),
+                    Node::New(_) | Node::Scope(_) => 0,
+                    _ => {
+                        let shown = self.source(path.span);
+                        let what = self.what(id);
+                        self.error(
+                            "E012",
+                            path.span,
+                            format!("`{shown}` is {what}, not a type"),
+                            "",
+                        );
+                        return Type::Wrong;
+                    }
+                };
+                if wanted != of.len() {
+                    let shown = self.source(path.span);
+                    let fix = if wanted == 0 {
+                        format!("write only `{shown}`")
+                    } else {
+                        format!("write what it holds, as in `{shown}<int>`")
+                    };
+                    self.error(
+                        "E012",
+                        ty.span,
+                        format!(
+                            "`{shown}` takes {}, but there {} {}",
+                            super::count(wanted, "type"),
+                            if of.len() == 1 { "is" } else { "are" },
+                            of.len()
+                        ),
+                        fix,
+                    );
+                    return Type::Wrong;
+                }
+                Type::Named(id, of_types.into())
+            }
+        }
+    }
+
+    fn plain_type(&self, name: &str) -> Option<Type> {
+        if let Some(owner) = self.ctx.owner
+            && let Some(at) = self
+                .generics(owner)
+                .iter()
+                .position(|generic| generic.name == name)
+        {
+            return Some(Type::Generic(owner, at));
+        }
+        Some(match name {
+            "int" => Type::Int,
+            "num" => Type::Num,
+            "bool" => Type::Bool,
+            "text" => Type::Text,
+            "duration" => Type::Duration,
+            "time" => Type::Time,
+            "date" => Type::Date,
+            "view" => Type::View,
+            _ => return None,
+        })
+    }
+
+    fn no_maybe_inside(&mut self, ty: &Type, span: Span, what: &str) {
+        if matches!(ty.open().0, Type::Maybe(_)) {
+            let shown = self.show(ty);
+            self.error(
+                "E018",
+                span,
+                format!("{what} can't hold a `{shown}`"),
+                "use an `enum` or a record that says what is missing",
+            );
+        }
+    }
+
+    /// `Course` or `vtop.Course`. The error is noted.
+    pub fn path(&mut self, path: &'a tree::Path, what: &str) -> Option<Id> {
+        let first = &path.names[0];
+        // In a type, only declarations count, so a local name in the way is no mistake.
+        let locals = std::mem::take(&mut self.ctx.visible);
+        let found = self.find(&first.text, first.span);
+        self.ctx.visible = locals;
+        match (found, path.names.as_slice()) {
+            (Some(Found::Decl(id)), [_]) => Some(id),
+            (Some(Found::File(file)), [_, name]) => self.find_in(file, &name.text, name.span),
+            (Some(Found::File(_)), [_]) => {
+                self.error(
+                    "E012",
+                    path.span,
+                    format!("`{}` is a file, not a {what}", first.text),
+                    format!("write `{}.` and a name from it", first.text),
+                );
+                None
+            }
+            (Some(_), _) => {
+                let shown = self.source(path.span);
+                self.error("E012", path.span, format!("`{shown}` isn't a {what}"), "");
+                None
+            }
+            (None, _) => {
+                self.unknown(&first.text, first.span, what);
+                None
+            }
+        }
+    }
+
+    /// `a function`, `a screen` and so on.
+    pub fn what(&self, id: Id) -> &'static str {
+        match self.nodes[id] {
+            Node::Let(_) => "a `let`",
+            Node::State(_) => "a state",
+            Node::Source(_) => "a source",
+            Node::Scope(_) => "a scope",
+            Node::Fn(_) => "a function",
+            Node::Record(_) | Node::New(_) => "a type",
+            Node::Enum(_) => "an `enum`",
+            Node::Effect(_) => "an effect",
+            Node::Screen(_) => "a screen",
+            Node::View(_) => "a view",
+            Node::Behavior(_) => "a behaviour",
+            Node::Theme(_) => "a theme",
+            Node::Word(_) => "made by a word",
+            _ => "something else",
+        }
+    }
+
+    // Signatures.
+
+    /// Works in the file and scope of a declaration, and then goes back to where it was.
+    pub fn within<T>(&mut self, id: Id, work: impl FnOnce(&mut Self) -> T) -> T {
+        let ctx = Ctx {
+            file: self.decls[id].file,
+            owner: Some(id),
+            scope: self.decls[id].scope,
+            ..Ctx::default()
+        };
+        let before = std::mem::replace(&mut self.ctx, ctx);
+        let result = work(self);
+        self.ctx = before;
+        result
+    }
+
+    pub(super) fn signatures(&mut self) {
+        for id in 0..self.nodes.len() {
+            let tree = match self.nodes[id] {
+                Node::Fn(it) => &it.generics,
+                Node::Record(it) => &it.generics,
+                Node::Enum(it) => &it.generics,
+                Node::View(it) => &it.generics,
+                _ => continue,
+            };
+            if tree.is_empty() {
+                continue;
+            }
+            if let Node::Enum(it) = self.nodes[id]
+                && self.decls[id].file != self.language
+            {
+                self.error_in(
+                    self.decls[id].file,
+                    "E012",
+                    it.generics[0].name.span,
+                    "An `enum` can't be for any type",
+                    "name the type of its values",
+                );
+            }
+            let generics = tree
+                .iter()
+                .map(|generic| Generic {
+                    name: generic.name.text.clone(),
+                    ability: generic
+                        .ability
+                        .as_ref()
+                        .and_then(|ability| self.ability(id, ability)),
+                })
+                .collect();
+            self.generics.insert(id, generics);
+        }
+        for id in 0..self.nodes.len() {
+            if let Node::New(of) = self.nodes[id] {
+                let of = self.within(id, |c| c.ty(of));
+                self.inside.insert(id, of);
+            }
+        }
+        self.made_from_itself();
+        // Scopes first, because what is `in` one asks which others are around it.
+        for id in 0..self.nodes.len() {
+            if let Node::Scope(it) = self.nodes[id] {
+                let kind = self.within(id, |c| {
+                    c.ctx.scope = None;
+                    let within = it.within.as_ref().and_then(|path| c.scope_path(path));
+                    if let [first, second, ..] = it
+                        .inputs
+                        .iter()
+                        .filter(|input| input.key)
+                        .collect::<Vec<_>>()
+                        .as_slice()
+                    {
+                        c.two_keys(&it.name.text, first, second);
+                    }
+                    DeclKind::Scope {
+                        inputs: c.inputs(&it.inputs),
+                        within,
+                    }
+                });
+                self.decls[id].kind = kind;
+            }
+        }
+        for id in 0..self.nodes.len() {
+            if let Some(kind) = self.within(id, |c| c.signature(id)) {
+                self.decls[id].kind = kind;
+            }
+        }
+    }
+
+    fn ability(&mut self, id: Id, name: &'a tree::Name) -> Option<Ability> {
+        let file = self.decls[id].file;
+        Some(match &*name.text {
+            "Equal" => Ability::Equal,
+            "Order" => Ability::Order,
+            "Key" => Ability::Key,
+            "Save" => Ability::Save,
+            "Number" if file == self.language => Ability::Number,
+            _ => {
+                self.error_in(
+                    file,
+                    "E012",
+                    name.span,
+                    format!("There is no ability called `{}`", name.text),
+                    "use `Equal`, `Order`, `Key` or `Save`, or take a function that does the work",
+                );
+                return None;
+            }
+        })
+    }
+
+    fn scope_path(&mut self, path: &'a tree::Path) -> Option<Id> {
+        let id = self.path(path, "scope")?;
+        if matches!(self.nodes[id], Node::Scope(_)) {
+            return Some(id);
+        }
+        let (shown, what) = (self.source(path.span), self.what(id));
+        self.error(
+            "E060",
+            path.span,
+            format!("`{shown}` is {what}, not a scope"),
+            "",
+        );
+        None
+    }
+
+    fn two_keys(&mut self, name: &str, first: &tree::Field, second: &tree::Field) {
+        let file = self.ctx.file;
+        let before = first.name.span;
+        self.error(
+            "E035",
+            second.name.span,
+            format!("`{name}` has two keys"),
+            "leave out one `key`. To tell them apart by both, make one field from the two",
+        )
+        .note(file, before, "the first one is here");
+    }
+
+    pub fn inputs(&mut self, fields: &'a [tree::Field]) -> Rc<[Input]> {
+        let mut seen: HashMap<&str, Span> = HashMap::new();
+        let mut inputs = vec![];
+        for field in fields {
+            let name = &field.name;
+            if let Some(&first) = seen.get(&*name.text) {
+                let file = self.ctx.file;
+                self.error(
+                    "E005",
+                    name.span,
+                    format!("There are two things called `{}`", name.text),
+                    "give one of them another name",
+                )
+                .note(file, first, "the first one is here");
+            }
+            seen.insert(&name.text, name.span);
+            inputs.push(Input {
+                name: name.text.clone(),
+                span: name.span,
+                ty: self.ty(&field.ty),
+                has_default: field.default.is_some(),
+                default: std::cell::OnceCell::new(),
+            });
+        }
+        inputs.into()
+    }
+
+    fn signature(&mut self, id: Id) -> Option<DeclKind> {
+        Some(match self.nodes[id] {
+            Node::Fn(it) => {
+                let result = it.result.as_ref();
+                let result = result.map_or(Type::Nil, |ty| self.ty_at(ty, true));
+                let scope = it.within.as_ref().and_then(|path| self.scope_path(path));
+                self.decls[id].scope = scope;
+                let function = self.function(id, it.kind, &it.inputs, result);
+                let ends =
+                    [function.inputs.first(), function.inputs.last()].map(|it| it.map(|it| &it.ty));
+                let fits = matches!(
+                    ends,
+                    [
+                        Some(Type::Text | Type::Wrong),
+                        Some(Type::Fn(..) | Type::Wrong)
+                    ]
+                );
+                if it.kind == tree::FnKind::Word && !fits {
+                    self.error(
+                        "E054",
+                        it.name.span,
+                        "A `word fn` takes a `text` first, and a function last",
+                        "begin its inputs with `name: text`, and end them with one such as `run: () -> nil`",
+                    );
+                }
+                DeclKind::Fn(function)
+            }
+            Node::Screen(it) => {
+                let result = it.result.as_ref().map_or(Type::Nil, |ty| self.ty(ty));
+                let scope = it.within.as_ref().and_then(|path| self.scope_path(path));
+                self.decls[id].scope = scope;
+                DeclKind::Screen(self.function(id, tree::FnKind::Plain, &it.inputs, result))
+            }
+            Node::View(it) => {
+                let scope = it.within.as_ref().and_then(|path| self.scope_path(path));
+                self.decls[id].scope = scope;
+                DeclKind::View(self.function(id, tree::FnKind::Plain, &it.inputs, Type::View))
+            }
+            Node::Behavior(it) => {
+                DeclKind::Behavior(self.function(id, tree::FnKind::Plain, &it.inputs, Type::View))
+            }
+            Node::Record(it) => {
+                let tree::TypeKind::Record(fields) = &it.kind else {
+                    return None;
+                };
+                if fields.is_empty() {
+                    return Some(DeclKind::Handle(self.generics(id)));
+                }
+                let keys: Vec<_> = fields.iter().filter(|field| field.key).collect();
+                if let [first, second, ..] = keys.as_slice() {
+                    self.two_keys(&it.name.text, first, second);
+                }
+                let inputs = self.inputs(fields);
+                let key = fields.iter().position(|field| field.key);
+                if let Some(key) = key
+                    && !self.has_ability(&inputs[key].ty, Ability::Key)
+                {
+                    let shown = self.show(&inputs[key].ty);
+                    self.error(
+                        "E019",
+                        fields[key].ty.span,
+                        format!("A `{shown}` can't be a key"),
+                        "a key is an `int`, a `text`, an `enum` without values, or a `new` type of these",
+                    );
+                }
+                DeclKind::Record {
+                    generics: self.generics(id),
+                    fields: inputs,
+                    key,
+                }
+            }
+            Node::New(_) => DeclKind::New(self.inside.get(&id).cloned().unwrap_or(Type::Wrong)),
+            Node::Enum(it) => self.enum_signature(id, it),
+            Node::Effect(it) => {
+                let mut names: Vec<&str> = vec![];
+                for part in &it.parts {
+                    if names.contains(&&*part.name.text) {
+                        self.error(
+                            "E005",
+                            part.name.span,
+                            format!("There are two things called `{}`", part.name.text),
+                            "give one of them another name",
+                        );
+                    }
+                    names.push(&part.name.text);
+                }
+                DeclKind::Effect {
+                    inputs: self.inputs(&it.inputs),
+                    calls: it
+                        .parts
+                        .iter()
+                        .map(|part| EffectCall {
+                            name: part.name.text.clone(),
+                            span: part.name.span,
+                            doc: part.doc.clone(),
+                            kind: match &part.kind {
+                                tree::EffectKind::Call { inputs, result } => EffectKind::Call {
+                                    inputs: self.inputs(inputs),
+                                    result: result
+                                        .as_ref()
+                                        .map_or(Type::Nil, |ty| self.ty_at(ty, true)),
+                                },
+                                tree::EffectKind::Event(ty) => EffectKind::Event(self.ty(ty)),
+                            },
+                        })
+                        .collect(),
+                }
+            }
+            Node::Source(it) => DeclKind::Source {
+                saved: it.saved,
+                inputs: self.inputs(&it.inputs),
+                ty: Type::Wrong,
+                fetch: Body::default(),
+                fresh_for: None,
+                keep_for: None,
+            },
+            _ => return None,
+        })
+    }
+
+    fn function(
+        &mut self,
+        id: Id,
+        kind: tree::FnKind,
+        inputs: &'a [tree::Field],
+        result: Type,
+    ) -> Function {
+        Function {
+            kind,
+            generics: self.generics(id),
+            inputs: self.inputs(inputs),
+            result,
+            body: None,
+            does: Does::default(),
+        }
+    }
+
+    fn enum_signature(&mut self, id: Id, it: &'a tree::Enum) -> DeclKind {
+        if let Some(case) = it.cases.get(256) {
+            self.error(
+                "E026",
+                case.name.span,
+                format!(
+                    "An `enum` has at most 256 cases, and `{}` has {}",
+                    it.name.text,
+                    it.cases.len()
+                ),
+                "put some of them in an `enum` of their own, or use a `text`",
+            );
+        }
+        let mut seen: HashMap<&str, Span> = HashMap::new();
+        let mut cases = vec![];
+        for case in &it.cases {
+            if let Some(&first) = seen.get(&*case.name.text) {
+                let file = self.ctx.file;
+                self.error(
+                    "E005",
+                    case.name.span,
+                    format!("There are two things called `{}`", case.name.text),
+                    "give one of them another name",
+                )
+                .note(file, first, "the first one is here");
+            }
+            seen.insert(&case.name.text, case.name.span);
+            let message = case.message.as_ref().and_then(|text| match &text.kind {
+                tree::ExprKind::Text(pieces) => match pieces.as_slice() {
+                    [] => Some(String::new()),
+                    [tree::Piece::Text(text)] => Some(text.clone()),
+                    _ => {
+                        self.error(
+                            "E042",
+                            text.span,
+                            "The text of an error has no values in it",
+                            "write `\\{` for a brace",
+                        );
+                        None
+                    }
+                },
+                _ => None,
+            });
+            cases.push(Case {
+                name: case.name.text.clone(),
+                values: case
+                    .values
+                    .iter()
+                    .map(|value| {
+                        let name = value.name.as_ref().map(|name| name.text.clone());
+                        (name.unwrap_or_default(), self.ty(&value.ty))
+                    })
+                    .collect(),
+                message,
+            });
+        }
+        DeclKind::Enum {
+            generics: self.generics(id),
+            cases: cases.into(),
+        }
+    }
+
+    // What a declaration has.
+
+    pub fn cases(&self, id: Id) -> Rc<[Case]> {
+        match &self.decls[id].kind {
+            DeclKind::Enum { cases, .. } => cases.clone(),
+            _ => Rc::new([]),
+        }
+    }
+
+    pub fn fields(&self, id: Id) -> Rc<[Input]> {
+        match &self.decls[id].kind {
+            DeclKind::Record { fields, .. } => fields.clone(),
+            _ => Rc::new([]),
+        }
+    }
+
+    /// Fields of a record and values of cases, with their names.
+    pub fn parts_of(&self, id: Id) -> Vec<(String, Type)> {
+        let fields = self.fields(id);
+        let fields = fields.iter().map(|f| (f.name.clone(), f.ty.clone()));
+        let cases = self.cases(id);
+        let values = cases.iter().flat_map(|case| {
+            case.values
+                .iter()
+                .map(|(_, ty)| (case.name.clone(), ty.clone()))
+        });
+        fields.chain(values).collect()
+    }
+
+    /// The key of a record, as its place and its type.
+    pub fn key_of(&self, ty: &Type) -> Option<(usize, Type)> {
+        let Type::Named(id, of) = ty.open().0 else {
+            return None;
+        };
+        let DeclKind::Record { fields, key, .. } = &self.decls[*id].kind else {
+            return None;
+        };
+        let key = (*key)?;
+        Some((key, fields[key].ty.fill(*id, of)))
+    }
+
+    /// The case that holds an `Error`, when an `enum` has one.
+    pub fn case_with_error(&self, id: Id) -> Option<usize> {
+        self.cases(id).iter().position(|case| {
+            matches!(case.values.as_slice(), [(_, Type::Named(of, _))] if *of == self.known.error)
+        })
+    }
+
+    /// The first case that doesn't say what went wrong.
+    pub fn case_without_message(&self, id: Id) -> Option<String> {
+        let error = self.known.error;
+        let has = |(name, ty): &(String, Type)| {
+            matches!(ty, Type::Named(of, _) if *of == error)
+                || name == "message" && *ty == Type::Text
+        };
+        self.cases(id)
+            .iter()
+            .find(|case| case.message.is_none() && !case.values.iter().any(has))
+            .map(|case| case.name.clone())
+    }
+
+    /// Every case of a kind of error needs a text. The cases are read from the source, because they may not have types yet.
+    fn check_error_kind(&mut self, id: Id, span: Span) {
+        let Node::Enum(it) = self.nodes[id] else {
+            return;
+        };
+        let without = it.cases.iter().find(|case| {
+            case.message.is_none()
+                && !case.values.iter().any(|value| {
+                    let named = |ty: &tree::Ty, wanted: &str| {
+                        matches!(&ty.kind, TyKind::Named { path, .. } if path.names.len() == 1 && path.names[0].text == wanted)
+                    };
+                    named(&value.ty, "Error")
+                        || value.name.as_ref().is_some_and(|name| name.text == "message")
+                            && named(&value.ty, "text")
+                })
+        });
+        let Some(case) = without else { return };
+        // Once for each `enum`, however many functions give it.
+        if !self
+            .missing
+            .insert((self.decls[id].file, format!("{id} message")))
+        {
+            return;
+        }
+        let (file, kind) = (self.ctx.file, self.path_of(id));
+        let name = &case.name.text;
+        self.error_in(
+            self.decls[id].file,
+            "E042",
+            case.name.span,
+            format!("`{kind}` is a kind of error, but `{name}` doesn't say what went wrong"),
+            format!("write a text after it, such as `{name} \"Couldn't do it\"`"),
+        )
+        .note(file, span, "it's used as a kind of error here");
+    }
+}

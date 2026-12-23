@@ -1,0 +1,5 @@
+// A stand-in for the plugin that shows notifications.
+
+effect Alerts { show(message: text) }
+
+pub fn show(message: text) { Alerts.show(message) }

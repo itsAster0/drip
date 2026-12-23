@@ -4,7 +4,7 @@ Left is what people write out of habit, right is what to write here.
 
 ## Wrong in how it's written
 
-`drip check` finds these today.
+`drip check` finds these, and `drip fix` changes the ones with one right answer.
 
 | Wrong | Right | Why |
 |---|---|---|
@@ -40,22 +40,18 @@ Left is what people write out of habit, right is what to write here.
 
 ## Reads fine, but is wrong
 
-`drip check` can't tell yet, because it doesn't know types and names.
+`drip check` finds these too, and `drip explain` with the code of a message says more.
 
 | Wrong | Right | Why |
 |---|---|---|
 | `let copy = items.clone()` | `var copy = items` | A list is a value. Its records are still shared, so see the next line |
-| `copy[i].name = "New"` | `copy[i] = Item { ..copy[i], name: "New" }` | The left one also renames it in the list that was copied |
 | `fail(err.message)` | `fail(err)` | The left one loses the kind, such as `.Offline` |
 | `let item = Item(id: 1)` | `let item = Item { id: 1 }` | A record has braces |
 | `let t = "Hello " + name` | `let t = "Hello {name}"` | `+` is for numbers |
-| `let t = "Hello ${name}"` | `let t = "Hello {name}"` | The left one shows a `$` |
-| `let half = n / 2` | `let half = div(n, 2)` | `/` gives a `num`, also for two of `int` |
 | `if name { }` | `if name.len > 0 { }` | Only a `bool` is a condition |
-| `if item != nil { text(item.name) }` | `if let it = item { text(it.name) }` | The value gets a name of its own |
-| `let first = items[0]` | `let first = items.get(0) else { return }` | A place that isn't there is a bug |
+| `if note != nil { text(note) }` | `if let it = note { text(it) }` | For a `state` or a field, which others can change in between |
 | `items.map { it.name }` | `items.map(c => c.name)` | A small function has a name for its input |
-| `let n = items.length` | `let n = items.len` | |
+| `let count = items.length` | `let count = items.len` | |
 | `items.append(x)` | `items.push(x)` | |
 | `let all: List<int> = []` | `let all: [int] = []` | |
 | `fn f(s: string) { }` | `fn f(s: text) { }` | Also `num` for `float` and `double` |
@@ -66,5 +62,16 @@ Left is what people write out of habit, right is what to write here.
 | `Store.save("dark", dark)` | `saved dark = false` | Setting it saves it |
 | `launch { sync() }` | `sync()` | An event may wait by itself |
 | `button("Go", onClick: () => go(Home()))` | `button("Go") { go(Home()) }` | The block is the last input |
+
+## Builds, but does something else
+
+Nothing finds these for you.
+
+| Wrong | Right | Why |
+|---|---|---|
+| `copy[i].name = "New"` | `copy[i] = Item { ..copy[i], name: "New" }` | The left one also renames it in the list that was copied |
+| `let t = "Hello ${name}"` | `let t = "Hello {name}"` | The left one shows a `$` |
+| `let half = n / 2` | `let half = div(n, 2)` | `/` gives a `num`, also for two of `int` |
+| `let first = items[0]` | `let first = items.get(0) else { return }` | A place that isn't there is a bug |
 
 To give an error your own words, write `fail(err, "No luck")` and not `fail("No luck")`, which loses the kind.

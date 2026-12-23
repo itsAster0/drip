@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 71] = [
+const MISTAKES: [(&str, &str, &str); 72] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -335,6 +335,11 @@ const MISTAKES: [(&str, &str, &str); 71] = [
         "write `\\{` for a brace",
     ),
     (
+        "fn f() {\n  fail(a, b, c)\n}",
+        "2:7 `fail` takes why it failed, or an error and a message",
+        "write `fail(\"why\")` or `fail(err, \"why\")`",
+    ),
+    (
         "view A() { on open }",
         "1:20 Expected a block, but found `}`",
         "put it in `{ }`",
@@ -355,6 +360,19 @@ fn each_mistake_has_one_message() {
         assert_eq!(errors[0].fix.as_deref().unwrap_or(""), fix, "{source}");
         assert!(format(source).is_err());
     }
+}
+
+#[test]
+fn an_error_can_get_another_message() {
+    let source =
+        "fn f() -> nil! {\n  g() else err { fail(err, \"Couldn't load your marks\") }\n}\n";
+    assert_eq!(format(source).unwrap(), source);
+}
+
+#[test]
+fn a_reserved_word_can_name_an_input() {
+    let source = "fn date(t: time, in: Zone) -> date { t.date(in: UTC) }\n";
+    assert_eq!(format(source).unwrap(), source);
 }
 
 #[test]

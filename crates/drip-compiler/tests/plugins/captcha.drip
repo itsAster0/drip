@@ -1,0 +1,3 @@
+// A stand-in for the plugin that reads captchas.
+
+pub effect Captcha { read(picture: Image) -> text! }

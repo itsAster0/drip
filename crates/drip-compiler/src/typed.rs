@@ -1,0 +1,546 @@
+//! The tree with types, which step 5 of the plan turns into an IR.
+//!
+//! # What the next step may rely on
+//!
+//! [`crate::check`] gives this tree only when there are no errors. Then:
+//!
+//! - **Types.** Every expression has the type of the slots it leaves behind. There is no [`Type::Wrong`], no
+//!   [`Type::Open`] and no [`ExprKind::Wrong`]. [`Type::Generic`] stands only inside the declaration that has that `T`, and
+//!   each call says what its `T`s are.
+//! - **Conversions are written out.** Where a value has another type than what takes it, there is a
+//!   [`ExprKind::ToNum`], [`ExprKind::Some`] or [`ExprKind::Open`]. Constants are converted already. `private` changes nothing
+//!   while running, so it has no step of its own, and neither has [`Type::Never`], which is never reached.
+//! - **Names.** Each is a [`Local`] of its [`Body`] or a [`Decl`]. A small function shares the locals of the body around it,
+//!   and `depth` tells which of them it takes from outside. No two that are visible together have the same name.
+//! - **Calls.** Inputs are in the order of the declaration. `None` is the default, which the declaration holds. `does` says
+//!   whether a call can fail, pause or change state, with everything that its functions do counted in. A block that runs later,
+//!   such as that of a `button`, isn't counted: it is an event of its own.
+//! - **Failing.** A value with the type [`Type::OrError`] is only the result of a call. It goes to a handler, into a `return`, to
+//!   `together` or to `answer`, or is the whole body of a function. A handler with a block always leaves.
+//! - **Matches** cover every case or have an arm for the rest. Small functions that are kept in a record, a list or a state
+//!   neither pause nor change state, and neither does anything that draws.
+//! - **Bodies that are empty** in the file of the language are work for the engine. `find(key)` takes the key of a `T`, though it
+//!   says `T` there.
+//!
+//! Worth knowing: a call of an input that is a function says nothing in `does`, because only its callers know. Each effect counts
+//! as a pause, also the clock. [`Decl::scope`] is worked out for functions without `pub` that use the names of a scope.
+//!
+//! Not checked here: an `enum` that holds itself, the address in `needs`, whether an engine has a feature, whether two plugins do
+//! the same effect, and whether the scope of a screen is open where it's opened.
+
+use crate::error::Span;
+use crate::tree::{Binary, FnKind, Unary};
+use std::rc::Rc;
+
+/// Index in [`App::decls`].
+pub type Id = usize;
+/// Index in [`Body::locals`].
+pub type LocalId = usize;
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Type {
+    /// After an error. It fits everywhere, so that one mistake gives one error.
+    Wrong,
+    /// Of something that is never reached, such as after `fail`.
+    Never,
+    Nil,
+    Int,
+    Num,
+    Bool,
+    Text,
+    Duration,
+    Time,
+    Date,
+    /// What a view draws.
+    View,
+    List(Rc<Type>),
+    Map(Rc<Type>, Rc<Type>),
+    Maybe(Rc<Type>),
+    /// The `enum` says which errors.
+    OrError(Rc<Type>, Id),
+    Private(Rc<Type>),
+    Fn(Rc<[Type]>, Rc<Type>),
+    /// A record, an `enum`, a `new` type, a handle or a scope that is open.
+    Named(Id, Rc<[Type]>),
+    /// The name of a look of this part, such as `.title`.
+    Look(Id),
+    /// The `T` of a declaration.
+    Generic(Id, usize),
+    /// Worked out while a call is checked.
+    Open(usize),
+}
+
+pub struct App {
+    pub files: Vec<File>,
+    pub decls: Vec<Decl>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum From {
+    App,
+    Plugin,
+    /// What the language brings.
+    Language,
+}
+
+pub struct File {
+    pub name: String,
+    pub from: From,
+}
+
+pub struct Decl {
+    pub file: usize,
+    pub name: String,
+    /// Where the name is.
+    pub span: Span,
+    pub public: bool,
+    pub doc: Option<String>,
+    /// The scope that holds it, or the one it is `in`.
+    pub scope: Option<Id>,
+    /// It is written inside `scope`, so there is one for each time the scope is open.
+    pub member: bool,
+    pub kind: DeclKind,
+}
+
+pub enum DeclKind {
+    Let(Value),
+    State {
+        saved: bool,
+        value: Value,
+        /// Starts again when this changes.
+        restart: Option<Body>,
+    },
+    Source {
+        saved: bool,
+        inputs: Rc<[Input]>,
+        /// What one good answer is.
+        ty: Type,
+        fetch: Body,
+        fresh_for: Option<Body>,
+        keep_for: Option<Body>,
+    },
+    Scope {
+        inputs: Rc<[Input]>,
+        within: Option<Id>,
+    },
+    Fn(Function),
+    Screen(Function),
+    View(Function),
+    Behavior(Function),
+    Record {
+        generics: Rc<[Generic]>,
+        fields: Rc<[Input]>,
+        key: Option<usize>,
+    },
+    /// `= new text`
+    New(Type),
+    /// A type without fields: something the engine owns.
+    Handle(Rc<[Generic]>),
+    Enum {
+        generics: Rc<[Generic]>,
+        cases: Rc<[Case]>,
+    },
+    Effect {
+        inputs: Rc<[Input]>,
+        calls: Vec<EffectCall>,
+    },
+    Theme {
+        from: Option<Id>,
+        values: Vec<ThemeValue>,
+        looks: Vec<Look>,
+        /// A view, and how this theme builds it.
+        views: Vec<(Id, Function)>,
+    },
+    Look(Look),
+    On(On),
+    Test(Body),
+    /// `job Name(..) { }`: one call, worked out by the build.
+    Word(Value),
+    /// `needs Http("example.com")`
+    Needs {
+        effect: Id,
+        inputs: Vec<Option<Body>>,
+    },
+    /// `answer Http with http_android`: the plugin's file.
+    Answer {
+        effect: Id,
+        with: usize,
+    },
+}
+
+/// A `let` or a `state` and its type.
+pub struct Value {
+    pub ty: Type,
+    pub body: Body,
+}
+
+pub struct Generic {
+    pub name: String,
+    pub ability: Option<Ability>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Ability {
+    Equal,
+    Order,
+    Key,
+    Save,
+    /// `int`, `num` and `duration`. Only the language's own file asks for it, for `sum` and `abs`.
+    Number,
+}
+
+/// An input of a function or a field of a record.
+pub struct Input {
+    pub name: String,
+    pub span: Span,
+    pub ty: Type,
+    pub has_default: bool,
+    /// Filled in after all signatures are known.
+    pub default: std::cell::OnceCell<Body>,
+}
+
+pub struct Case {
+    pub name: String,
+    /// Without a name of its own, a value has an empty one.
+    pub values: Vec<(String, Type)>,
+    pub message: Option<String>,
+}
+
+pub struct EffectCall {
+    pub name: String,
+    pub span: Span,
+    pub doc: Option<String>,
+    pub kind: EffectKind,
+}
+
+pub enum EffectKind {
+    Call { inputs: Rc<[Input]>, result: Type },
+    Event(Type),
+}
+
+pub struct Function {
+    pub kind: FnKind,
+    pub generics: Rc<[Generic]>,
+    pub inputs: Rc<[Input]>,
+    /// [`Type::View`] for a view. What a screen answers with, for a screen.
+    pub result: Type,
+    /// The first locals are the inputs.
+    pub body: Option<Body>,
+    /// What it does itself. What it does with the functions it gets is up to each call.
+    pub does: Does,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Does {
+    pub fails: bool,
+    pub pauses: bool,
+    pub changes: bool,
+}
+
+pub struct ThemeValue {
+    /// `colors`, or `dark` for the ones that replace them.
+    pub group: String,
+    pub name: String,
+    pub value: Body,
+}
+
+pub struct Look {
+    /// Nothing for the `look` in a behaviour.
+    pub part: Option<Id>,
+    /// The `main` of `button.main`.
+    pub name: Option<String>,
+    pub entries: Vec<Entry>,
+}
+
+pub enum Entry {
+    /// Index of the field in the language's `Look`.
+    Value(usize, Expr),
+    /// `pressed { }`
+    When(String, Vec<Entry>),
+}
+
+pub struct On {
+    pub event: Event,
+    /// The names of a block that gets a value are its first locals.
+    pub body: Body,
+}
+
+pub enum Event {
+    /// `on open`
+    Open,
+    /// `on Push.opened`: an effect and one of its parts.
+    Effect(Id, usize),
+    /// `on courses.changed`, `on every(1s)` or `on drag.end`.
+    Value(Expr),
+}
+
+/// What runs on its own: a function, a test, an event or a single value.
+#[derive(Default)]
+pub struct Body {
+    pub locals: Vec<Local>,
+    pub block: Block,
+}
+
+pub struct Local {
+    pub name: String,
+    pub span: Span,
+    pub ty: Type,
+    pub kind: LocalKind,
+    /// How many small functions are around it.
+    pub depth: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum LocalKind {
+    Let,
+    Var,
+    Input,
+    /// `state` in a view, or `saved`.
+    State,
+    /// A `source` in a view. Its type is that of the source.
+    Source,
+}
+
+#[derive(Default)]
+pub struct Block {
+    pub statements: Vec<Stmt>,
+    /// What the block gives, in a function with one expression and in a branch of an `if` that gives a value.
+    pub value: Option<Box<Expr>>,
+    pub span: Span,
+}
+
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+pub enum StmtKind {
+    Let {
+        local: LocalId,
+        value: Expr,
+        handler: Option<Handler>,
+    },
+    /// `let a, b = together(..)`. When the calls have different kinds of errors, each becomes a plain `Error` first.
+    Together {
+        locals: Vec<LocalId>,
+        calls: Vec<Expr>,
+        handler: Handler,
+    },
+    State {
+        local: LocalId,
+        saved: bool,
+        value: Expr,
+        restart: Option<Expr>,
+    },
+    Source {
+        local: LocalId,
+        saved: bool,
+        inputs: Vec<LocalId>,
+        fetch: Expr,
+        fresh_for: Option<Expr>,
+        keep_for: Option<Expr>,
+    },
+    On {
+        event: Event,
+        names: Vec<LocalId>,
+        body: Block,
+    },
+    Look(Look),
+    Set {
+        to: Expr,
+        with: Option<Binary>,
+        value: Expr,
+        handler: Option<Handler>,
+    },
+    Return(Option<Expr>),
+    Break,
+    Continue,
+    /// Over a list, with its items and places, or a map, with its keys and values.
+    For {
+        names: Vec<Option<LocalId>>,
+        over: Expr,
+        body: Block,
+    },
+    While {
+        condition: Expr,
+        body: Block,
+    },
+    Expr {
+        value: Expr,
+        handler: Option<Handler>,
+    },
+}
+
+pub struct Handler {
+    pub kind: HandlerKind,
+    /// It handles a `T!`, and otherwise a `T?`.
+    pub error: bool,
+    pub span: Span,
+}
+
+pub enum HandlerKind {
+    Fail(Pass),
+    Undo,
+    Block { error: Option<LocalId>, body: Block },
+}
+
+/// How an error of one kind becomes one of another.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pass {
+    Same,
+    /// To a plain `Error`: the one inside it, or else `.Failed` with its message.
+    Plain,
+    /// Into this case, which holds an `Error`.
+    Inside(usize),
+}
+
+pub struct Expr {
+    pub kind: ExprKind,
+    pub ty: Type,
+    pub span: Span,
+}
+
+pub enum ExprKind {
+    Wrong,
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Num(f64),
+    Duration(i64),
+    Color(u32),
+    Text(Vec<Piece>),
+    Local(LocalId),
+    /// A `let`, a `state`, a theme or what a word made. The scope is the one that is open, unless there is a value for it.
+    Decl(Id, Option<Box<Expr>>),
+    /// One source, for these inputs.
+    Source {
+        of: Id,
+        scope: Option<Box<Expr>>,
+        inputs: Vec<Option<Expr>>,
+    },
+    /// The same for a source in a view.
+    LocalSource {
+        of: LocalId,
+        inputs: Vec<Option<Expr>>,
+    },
+    /// A function as a value.
+    Fn(Target),
+    /// A field, counted from 0. `value` of a source is one too.
+    Field(Box<Expr>, usize),
+    /// The `.raw` of a `new` type.
+    Raw(Box<Expr>),
+    /// The `.message` of an error.
+    Message(Box<Expr>),
+    /// `xs[3]` or `m["a"]`
+    Index(Box<Expr>, Box<Expr>),
+    Call(Call),
+    /// The fields that are given, by their place.
+    Record {
+        of: Id,
+        from: Option<Box<Expr>>,
+        fields: Vec<(usize, Expr)>,
+    },
+    Case {
+        case: usize,
+        values: Vec<Expr>,
+    },
+    /// `CourseId("a")`
+    New(Box<Expr>),
+    List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
+    Unary(Unary, Box<Expr>),
+    /// Both sides have one type, except for a `time` or a `duration` with a number.
+    Binary(Binary, Box<Expr>, Box<Expr>),
+    Small {
+        inputs: Vec<Option<LocalId>>,
+        body: Block,
+    },
+    If {
+        branches: Vec<Branch>,
+        otherwise: Option<Block>,
+    },
+    Match {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    /// An effect, and one of its parts.
+    Has(Id, Option<usize>),
+    Fail {
+        /// An error, or a text that becomes `.Failed`.
+        why: Box<Expr>,
+        pass: Pass,
+        message: Option<Box<Expr>>,
+    },
+    /// The name of a look of a part.
+    Look(String),
+    /// The name of a value of the theme, in this group.
+    ThemeValue(&'static str, String),
+    /// `Account.current`
+    Current(Id),
+    /// An input of a scope, such as its `key`: of the one that is open, unless there is a value for it.
+    ScopeInput(Id, usize, Option<Box<Expr>>),
+    /// An `int` as a `num`, or an `int?` as a `num?`.
+    ToNum(Box<Expr>),
+    /// A `T` as a `T?`.
+    Some(Box<Expr>),
+    /// A `T?` as a `T`, after a test such as `x != nil` showed that it's there.
+    Open(Box<Expr>),
+}
+
+pub enum Piece {
+    Text(String),
+    Value(Expr),
+}
+
+pub struct Call {
+    pub to: Target,
+    pub inputs: Vec<Option<Expr>>,
+    /// The types of the `T`s, in their order.
+    pub of: Vec<Type>,
+    /// A function that is `in` a scope, called through a value: `account.page(path)`.
+    pub scope: Option<Box<Expr>>,
+    /// What a view can also be given: values of a look by their place in `Look`, and names of looks.
+    pub looks: Vec<(usize, Expr)>,
+    pub look: Option<Box<Expr>>,
+    pub does: Does,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum ScopeCall {
+    Open,
+    Close,
+    Forget,
+}
+
+/// What a call reaches.
+pub enum Target {
+    /// A function, a view, a screen or a behaviour.
+    Decl(Id),
+    Effect(Id, usize),
+    /// An input, or a value that holds a function.
+    Value(Box<Expr>),
+    Scope(Id, ScopeCall),
+    /// `answer(what, with)`. The function or source is the first input.
+    Answer,
+    /// `calls(what)`
+    Calls,
+    /// `back()` or `back(answer)`
+    Back,
+}
+
+pub struct Branch {
+    pub condition: Condition,
+    pub body: Block,
+}
+
+pub enum Condition {
+    Is(Expr),
+    Let(LocalId, Expr),
+}
+
+pub struct Arm {
+    /// Nothing for `_`.
+    pub case: Option<usize>,
+    pub names: Vec<Option<LocalId>>,
+    pub body: Block,
+}

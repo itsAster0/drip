@@ -89,19 +89,20 @@ more, and damaged source never crashes it.
 
 ## 4. Types
 
-- [ ] Working out types, `T?`, `T!`, kinds of errors, functions for any type
-- [ ] What may pause or change state, followed through every call
-- [ ] A warning when a value read before a possible pause is written back to the same field after it. It follows
+- [x] Working out types, `T?`, `T!`, kinds of errors, functions for any type
+- [x] What may pause or change state, followed through every call
+- [x] A warning when a value read before a possible pause is written back to the same field after it. It follows
       expressions, branches, loops, helpers, functions passed in and plugin calls, and other names for the same record
       where that is certain. It costs nothing while running
-- [ ] `Swipe { remove(c) }` is a behaviour with a block, and `Item { id }` is a record. Reading can't tell them apart, so this
+- [x] `Swipe { remove(c) }` is a behaviour with a block, and `Item { id }` is a record. Reading can't tell them apart, so this
       step does
-- [ ] Private values
-- [ ] Fields that only their own file can set
-- [ ] An error message for each rule in the spec, with a way to fix it
-- [ ] A code for each error, `drip explain`, `--json` and `drip fix`
-- [ ] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
-- [ ] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
+- [x] Private values
+- [x] Fields that only their own file can set
+- [x] An error message for each rule in the spec, with a way to fix it
+- [ ] Two plugins that do the same effect stop the build. Nothing in a file says yet which effect a plugin does
+- [x] A code for each error, `drip explain`, `--json` and `drip fix`
+- [x] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
+- [x] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.

@@ -1,0 +1,19 @@
+// A stand-in for the plugin that works without a screen.
+
+pub type Job { name: text, every: duration, run: () -> nil! }
+
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
+
+pub fn retry(times: int, run: () -> nil!) -> nil! {
+  for i in 1..times {
+    run() else { continue }
+    return
+  }
+  run() else fail
+}
+
+pub behavior Swipe(away: () -> nil) {
+  let drag = drag(.sideways)
+  look { move: drag.x }
+  on drag.end { if abs(drag.x) > 120 { away() } }
+}

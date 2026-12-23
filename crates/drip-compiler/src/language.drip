@@ -1,0 +1,297 @@
+// What the language brings, as declarations in Drip. Every file sees what is `pub` here without a `use`.
+//
+// - An empty body means that the engine does it. `Engine.wait` and `touched` stand for pausing and changing state, so
+//   the compiler works out what a function here may do the same way as for any other.
+// - A function whose first input is `self` is called with a dot: `xs.get(3)`.
+// - A type without fields is a handle.
+// - The types without `pub` say which members a built-in type has. `Look` and `Whens` say what a look can set and
+//   when.
+
+effect Engine { wait() }
+state touched = 0
+
+// Errors.
+
+/// Why something failed.
+pub enum Error {
+  Offline "There is no connection"
+  TimedOut "It took too long"
+  Denied "It isn't allowed"
+  Full "There is no space left"
+  Failed(message: text)
+}
+
+// Members.
+
+type Text { len: int }
+type Num { is_whole: bool }
+type List<T> { len: int }
+type Map<K, V> { len: int }
+
+pub type Source<T> {
+  /// The last good answer. For a list or a map it's never `nil`.
+  value: T?
+  loading: bool
+  error: Error?
+  updated: time?
+  is_old: bool
+}
+
+/// Something that `on` can wait for.
+pub type Event<T> { }
+/// A screen with its inputs, for `go` and `ask`. It answers with a `T`.
+pub type Screen<T> { }
+/// A picture that the engine holds.
+pub type Image { }
+/// A time zone.
+pub type Zone { }
+
+/// One record of a source that came, went or got new fields.
+pub enum Change<T> { Added(new: T), Removed(old: T), Changed(old: T, new: T) }
+
+pub fn refresh<T>(self: Source<T>) { touched += 1 }
+pub fn expire<T>(self: Source<T>) { touched += 1 }
+pub fn get<T>(self: Source<T>) -> T! {
+  Engine.wait()
+  fail("")
+}
+/// Runs after a new answer differs from the last.
+pub fn changed<T>(self: Source<[T]>) -> Event<[Change<T>]> { }
+
+// Numbers.
+
+pub fn min<T: Order>(a: T, b: T) -> T { }
+pub fn max<T: Order>(a: T, b: T) -> T { }
+pub fn abs<T: Number>(n: T) -> T { }
+pub fn round(n: num) -> int { }
+pub fn floor(n: num) -> int { }
+pub fn ceil(n: num) -> int { }
+/// Whole numbers, rounded down.
+pub fn div(a: int, b: int) -> int { }
+/// From `from` down to the number after `to`.
+pub fn down(from: int, to: int) -> [int] { }
+
+// Text and time.
+
+/// How long ago it was, in words.
+pub fn ago(when: time?) -> text { }
+pub fn date(self: time, in: Zone) -> date { }
+pub fn split(self: text, at: text) -> [text] { }
+
+// Lists.
+
+pub fn push<T>(self: [T], item: T) { }
+pub fn insert<T>(self: [T], at: int, item: T) { }
+pub fn remove<T>(self: [T], at: int) { }
+pub fn clear<T>(self: [T]) { }
+pub fn get<T>(self: [T], at: int) -> T? { }
+// The key of a `T`, which the compiler puts in.
+pub fn find<T>(self: [T], key: T) -> T? { }
+pub fn find<T>(self: [T], by: (T) -> bool) -> T? { }
+pub fn has<T: Equal>(self: [T], item: T) -> bool { }
+pub fn count<T>(self: [T], by: (T) -> bool) -> int { }
+pub fn sum<N: Number>(self: [N]) -> N { }
+pub fn sum<T, N: Number>(self: [T], by: (T) -> N) -> N { }
+pub fn min<T: Order>(self: [T]) -> T? { }
+pub fn min<T, O: Order>(self: [T], by: (T) -> O) -> T? { }
+pub fn max<T: Order>(self: [T]) -> T? { }
+pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? { }
+pub fn sort<T: Order>(self: [T]) -> [T] { }
+pub fn sort<T, O: Order>(self: [T], by: (T) -> O) -> [T] { }
+pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] { }
+pub fn map<T, U>(self: [T], by: (T) -> U) -> [U] { }
+pub fn slice<T>(self: [T], from: int, to: int) -> [T] { }
+pub fn join(self: [text], with: text) -> text { }
+pub fn reverse<T>(self: [T]) -> [T] { }
+
+// Maps.
+
+pub fn remove<K: Key, V>(self: [K: V], key: K) { }
+pub fn clear<K: Key, V>(self: [K: V]) { }
+pub fn get<K: Key, V>(self: [K: V], key: K) -> V? { }
+pub fn has<K: Key, V>(self: [K: V], key: K) -> bool { }
+
+// The phone.
+
+pub effect App { on active: nil  on background: nil }
+pub effect Clock {
+  now() -> time
+  zone() -> Zone
+  /// Only for tests: moves the time on.
+  move(by: duration)
+}
+pub effect Random {
+  int(from: int, to: int) -> int
+  num() -> num
+}
+
+// Events and screens.
+
+pub fn wait(time: duration) { Engine.wait() }
+pub fn every(time: duration) -> Event<nil> { }
+pub fn change<T: Equal>(value: T, after: duration = 0ms) -> Event<nil> { }
+pub fn go<T>(to: Screen<T>) { touched += 1 }
+pub fn ask<T>(screen: Screen<T>) -> T? {
+  Engine.wait()
+  return nil
+}
+pub fn toast(message: text) { touched += 1 }
+/// Gives the work inside a name when tracing.
+pub fn span<T>(name: text, run: () -> T) -> T { }
+
+// Tests.
+
+pub fn check(good: bool) { touched += 1 }
+pub fn shows(what: text) -> bool { }
+pub fn open<T>(screen: Screen<T>) { touched += 1 }
+
+// Looks and themes.
+
+pub type Color = new int
+pub type Space = new num
+pub type Corner = new num
+pub type Font { family: text, size: num, bold: bool = false }
+pub fn font(family: text, size: num, bold: bool = false) -> Font { Font { family, size, bold } }
+
+// A number stands for the case that holds one.
+pub enum Size { Points(points: num), Fill, Content }
+pub enum Shadow { Depth(depth: num), None }
+pub enum Align { Start, Center, End, Stretch }
+pub enum Justify { Start, Center, End, Between, Around }
+pub enum Motion { None, Fade, Slide, Grow }
+
+type Look {
+  pad: Space
+  gap: Space
+  width: Size
+  height: Size
+  align: Align
+  justify: Justify
+  fill: Color
+  gradient: [Color]
+  opacity: num
+  glass: bool
+  blur: num
+  corners: Corner
+  border: num
+  shadow: Shadow
+  ink: Color
+  font: Font
+  text_align: Align
+  lines: int
+  enter: Motion
+  exit: Motion
+  transition: duration
+  scale: num
+  move: num
+}
+/// When a part of a look counts.
+type Whens {
+  pressed: bool
+  focused: bool
+  selected: bool
+  disabled: bool
+  dark: bool
+  wide: bool
+  less_motion: bool
+}
+
+pub type Theme { }
+pub fn use(self: Theme) { touched += 1 }
+pub fn with(
+  self: Theme
+  colors: [text: Color] = [:]
+  space_scale: num = 1
+  corner_scale: num = 1
+  font_scale: num = 1
+) -> Theme { }
+pub view themed(theme: Theme, body: view) { }
+
+theme Plain {
+  colors {
+    page: #F7F7F8
+    card: #FFFFFF
+    ink: #16181D
+    accent: #1F5AE0
+    on_accent: #FFFFFF
+    good: #1B7F4B
+    bad: #C0322B
+  }
+  dark {
+    page: #0F1115
+    card: #1A1D24
+    ink: #F2F3F5
+    accent: #8FB0FF
+    on_accent: #0F1115
+    good: #6FD3A0
+    bad: #FF9A93
+  }
+  space { small: 8  medium: 12  large: 16 }
+  corners { card: 16  button: 12 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true)  small: font("Sans", 13) }
+}
+
+pub look card { fill: .card  corners: .card  pad: .large  gap: .small }
+pub look text.title { font: .title }
+pub look text.small { font: .small }
+pub look text.good { ink: .good }
+pub look text.bad { ink: .bad }
+// The smaller parts that a part is made of.
+pub look toggle.track { }
+pub look toggle.knob { }
+pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
+
+// Parts. The kit is built from the basic ones in step 7. Until then these say only what goes in.
+
+pub view box(body: view) { }
+pub view text(value: private text, bold: bool = false) { }
+pub view image(from: Image, about: text = "") { }
+pub view canvas() { }
+pub enum Keyboard { Text, Number, Email, Phone, Web }
+pub view input(value: private text, keyboard: Keyboard = .Text, hint: text = "", secret: bool = false, set: (text) -> nil) { }
+pub view scroll(body: view) { }
+
+pub view column(body: view) { }
+pub view row(body: view) { }
+pub view stack(body: view) { }
+pub view grid(columns: int, body: view) { }
+pub view space(size: num = 0) { }
+
+pub view card(body: view) { }
+pub view divider() { }
+pub view button(label: text, run: () -> nil) { }
+pub view badge(label: text) { }
+pub view toggle(value: bool, set: (bool) -> nil) { }
+pub view checkbox(value: bool, set: (bool) -> nil) { }
+pub view radio(value: bool, set: () -> nil) { }
+pub view slider(value: num, from: num = 0, to: num = 1, set: (num) -> nil) { }
+pub view choice<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) { }
+pub view progress(value: num) { }
+pub view skeleton() { }
+pub view tabs(titles: [text], selected: int, set: (int) -> nil) { }
+pub view top_bar(title: text, body: view) { }
+pub view tab_bar(titles: [text], selected: int, set: (int) -> nil) { }
+pub view icon(name: text) { }
+pub view avatar(name: text) { }
+pub view loading() { }
+
+pub view list<T>(items: [T], row: (T) -> view) { }
+pub view pager<T>(items: [T], body: (T) -> view) { }
+pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) { }
+pub view pick_date(value: date, set: (date) -> nil) { }
+pub view pick_time(value: time, set: (time) -> nil) { }
+pub view page<T>(source: Source<T>, empty: text = "", body: (T) -> view) { }
+
+pub view dialog(open: bool, close: () -> nil, body: view) { }
+pub view menu(open: bool, close: () -> nil, body: view) { }
+pub view popover(open: bool, close: () -> nil, body: view) { }
+pub view sheet(open: bool, close: () -> nil, body: view) { }
+pub view tooltip(about: text, body: view) { }
+
+/// Makes the part around it react to a tap.
+pub view tap(run: () -> nil) { }
+pub enum Way { Sideways, Upright }
+pub type Drag { x: num, y: num }
+/// A finger that moves the part around it.
+pub fn drag(way: Way) -> Drag { }
+pub fn end(self: Drag) -> Event<nil> { }

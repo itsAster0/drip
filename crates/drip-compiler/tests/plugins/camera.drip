@@ -1,0 +1,7 @@
+// A stand-in for the plugin that uses the camera.
+
+pub effect Camera {
+  photo() -> Image!
+  scan() -> text!
+  on code: text
+}
