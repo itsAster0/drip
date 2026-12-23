@@ -173,6 +173,11 @@ impl Built<'_> {
         self.places.get(func)?.get(at).copied()
     }
 
+    /// What a line's function or test is called.
+    pub fn name(&self, decl: Id) -> &str {
+        &self.app.decls[decl].name
+    }
+
     /// Why the code ended with [`drip_code::Bug::Stop`].
     pub fn stop(&self, number: i32) -> Option<&'static str> {
         let stop = self.made.stops.get(usize::try_from(number).ok()?)?;

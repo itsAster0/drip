@@ -4,7 +4,7 @@ use crate::app::{App, load};
 use crate::count;
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Line, Spot, Why, build, place, show_place};
+use drip_compiler::{Built, Error, Spot, Why, build, place, show_place};
 use drip_vm::{Failure, Limits, Vm};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
@@ -46,7 +46,7 @@ fn call(built: &Built, func: usize) -> Result<Vec<String>, Failure> {
 const CALLERS: usize = 8;
 
 /// What went wrong, with its line and those of the callers.
-fn show_bug(app: &App, built: &Built, typed: &typed::App, failure: &Failure) {
+fn show_bug(app: &App, built: &Built, failure: &Failure) {
     let why = match failure.bug {
         Bug::Overflow => "A whole number got too large",
         Bug::DivZero => "Something was divided by zero",
@@ -62,13 +62,12 @@ fn show_bug(app: &App, built: &Built, typed: &typed::App, failure: &Failure) {
         return println!("{why}");
     };
     show_at(app, first.place, why);
-    let name = |line: &Line| &typed.decls[line.decl].name;
-    println!("  in `{}`", name(first));
+    println!("  in `{}`", built.name(first.decl));
     let shown = app.shown();
     for line in lines.iter().skip(1).take(CALLERS) {
         let (file, text) = shown[line.place.file];
         let (row, _) = place(text, line.place.span.start);
-        println!("  called at {file}:{row} in `{}`", name(line));
+        println!("  called at {file}:{row} in `{}`", built.name(line.decl));
     }
     if lines.len() > CALLERS + 1 {
         println!("  ..");
@@ -129,7 +128,7 @@ pub fn run(file: &String) -> bool {
             false
         }
         Err(failure) => {
-            show_bug(app, &built, &typed, &failure);
+            show_bug(app, &built, &failure);
             false
         }
     }
@@ -184,7 +183,7 @@ pub fn test(files: &[&String]) -> bool {
             match result {
                 Ok(Some((place, why))) => show_failed(app, place, &why),
                 Ok(None) => {}
-                Err(failure) => show_bug(app, &built, &typed, &failure),
+                Err(failure) => show_bug(app, &built, &failure),
             }
         }
     }

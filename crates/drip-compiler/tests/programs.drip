@@ -770,3 +770,83 @@ fn first_large(all: [int]) -> int? {
 // = bug Overflow
 fn main() -> int { twice(9223372036854775807) }
 fn twice(n: int) -> int { n * 2 }
+
+// = ["1.5 2 -0.5 0.1 -0", "100000000000000000000 0.000001", "NaN inf -inf"]
+fn main() -> [text] {
+  let zero = 0.0
+  return [
+    "{1.5} {2.0} {-0.5} {0.1} {-zero}"
+    "{100000000000000000000.0} {0.000001}"
+    "{zero / 0} {1 / zero} {-1 / zero}"
+  ]
+}
+
+// = ["0ms 1ms 1500ms", "90s 2m 25h 2d", "-90s"]
+fn main() -> [text] { ["{0s} {1ms} {1500ms}", "{90s} {120s} {25h} {48h}", "{0s - 90s}"] }
+
+// = [["a", "b", ""], ["ab"], ["é", "b"], [], ["", ""]]
+fn main() -> [[text]] { ["a, b, ".split(", "), "ab".split("-"), "éb".split(""), "".split(""), "--".split("--")] }
+
+// = [true, false, true, true, false, true]
+fn main() -> [bool] { ["a" < "b", "b" < "a", "a" < "ab", "a" <= "a", "a" > "é", "Z" < "a"] }
+
+// = ["Z", "a", "ab", "b", "é"]
+fn main() -> [text] { ["b", "é", "ab", "Z", "a"].sort() }
+
+// = ["ab", "b"]
+fn main() -> [text?] { let names = ["b", "ab"]  return [names.min(), names.max()] }
+
+// = [[9, 1, 2], [1, 9, 2], [1, 2, 9]]
+fn main() -> [[int]] {
+  var all: [[int]] = []
+  for at in 0..3 {
+    var one = [1, 2]
+    one.insert(at, 9)
+    all.push(one)
+  }
+  return all
+}
+
+// = bug Range
+fn main() -> int { var all = [1]  all.insert(2, 5)  return all.len }
+
+// = [6, 6, 16]
+type Card { likes: int }
+fn main() -> [int] {
+  let cards = [Card { likes: 1 }, Card { likes: 5 }]
+  var all = 0
+  for card in cards { all += card.likes }
+  var more = 10
+  for card in cards { more += card.likes }
+  return [cards.sum(.likes), all, more]
+}
+
+// The sum is too large on the way, though the end isn't.
+// = bug Overflow
+type Card { likes: int }
+fn main() -> int {
+  let cards = [Card { likes: 1 }, Card { likes: -1 }]
+  var all = 9223372036854775807
+  for card in cards { all += card.likes }
+  return all
+}
+
+// = [[1, 2, 1, 2], [1, 2, 1, 2]]
+fn main() -> [[int]] {
+  var all = [1, 2]
+  var more = all
+  for one in all { more.push(one) }
+  for one in all { all.push(one) }
+  return [all, more]
+}
+
+// = [7, 0, 3, -1]
+fn main() -> [int] { [first([7, 8]), first([]), place([4, 5, 6, 9], 9), place([4], 9)] }
+fn first(all: [int]) -> int {
+  for one in all { return one }
+  return 0
+}
+fn place(all: [int], want: int) -> int {
+  for one, at in all { if one == want { return at } }
+  return -1
+}
