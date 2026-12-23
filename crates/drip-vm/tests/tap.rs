@@ -57,6 +57,11 @@ fn tap() -> Module {
         ROWS, TEXT, TEXTS, INT, INT, INT, TEXT, TEXT, TEXT, TEXTS, ROW, ROWS,
     ];
     let code = [
+        i(Op::Int, 3, 0, 0, 0),
+        i(Op::Int, 4, 0, 0, 0),
+        i(Op::NewL, 9, 0, 0, 0),
+        i(Op::NewL, 11, 0, 0, 0),
+        i(Op::Text, 1, 0, 0, 2),
         i(Op::Int, 5, 0, 0, 100),
         i(Op::Text, 7, 0, 0, 0),
         i(Op::Text, 8, 0, 0, 1),
@@ -64,7 +69,7 @@ fn tap() -> Module {
         i(Op::Join, 6, 7, 6, 0),
         i(Op::Join, 6, 6, 8, 0),
         i(Op::Push, 9, 6, 0, 0),
-        i(Op::Loop, 4, 5, 0, 3),
+        i(Op::Loop, 4, 5, 0, 8),
         i(Op::Move, 2, 9, 0, 0),
         i(Op::New, 10, 1, 0, 0),
         i(Op::Push, 11, 10, 0, 0),
@@ -86,10 +91,11 @@ fn tap() -> Module {
             Type::List(ROW),
         ],
         records: vec![vec![TEXT, TEXTS, INT]],
-        texts: vec!["Attended ".into(), " of 40 classes".into()],
+        texts: vec!["Attended ".into(), " of 40 classes".into(), String::new()],
         funcs: vec![Func {
             inputs: 1,
-            result: Some(ROWS),
+            lent: vec![true],
+            results: vec![ROWS],
             regs: regs.to_vec(),
             code: code.to_vec(),
         }],
@@ -102,6 +108,7 @@ fn a_warm_tap_asks_the_system_for_nothing() {
     let limits = Limits {
         steps: 10_000,
         depth: 200,
+        copies: 10_000,
         bytes: 16 << 20,
         event: 1 << 20,
     };
@@ -110,7 +117,7 @@ fn a_warm_tap_asks_the_system_for_nothing() {
     let mut taps = |n: u32| {
         let (calls, start) = (CALLS.get(), Instant::now());
         for _ in 0..n {
-            let rows = vm.run(0, &[vm.slot(slot)]).unwrap().unwrap();
+            let rows = vm.run(0, &[vm.slot(slot)]).unwrap()[0];
             vm.set_slot(slot, rows).unwrap();
         }
         (CALLS.get() - calls, start.elapsed() / n)

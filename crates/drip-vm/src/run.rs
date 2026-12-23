@@ -1,11 +1,12 @@
 use crate::heap::{Heap, Kind, Phase, ROW, SOME_ZERO};
-use crate::load::{Do, Func, SPARE, Step};
-use crate::{Slot, Vm, kept};
-use drip_code::Bug;
+use crate::load::{Do, Func, Step};
+use crate::{Failure, Place, Slot, Vm, kept};
+use drip_code::{Bug, Checked, State};
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
 
-/// The registers that a call of a small function sets to zero after its inputs, without looking at how many it has.
-pub const ZEROS: usize = 8;
-const _: () = assert!(ZEROS <= SPARE);
+/// Where the registers of the first function are in `Vm::stack`. Before them is room for 8 results, which is the most.
+pub const FIRST: usize = 8;
 
 /// The low half of `left`. Its first bit stays 0, and so does the first of the upper half, so that one test after
 /// taking a step and a call from them finds out if either was used up.
@@ -44,39 +45,40 @@ fn caller(way_back: u64) -> (usize, usize) {
 
 impl Vm {
     /// # Safety
-    /// The module keeps the rules of the check, `limits.depth` isn't 0, and `stack` holds, from place 1, good
-    /// values for the registers of this function.
-    pub(crate) unsafe fn go(&mut self, func: usize) -> Result<Option<u64>, Bug> {
+    /// `limits.depth` isn't 0, and `stack` holds, from place `FIRST`, good values for the inputs of this function. The
+    /// results come right before that place.
+    pub(crate) unsafe fn go(&mut self, func: usize) -> Result<(), Failure> {
         let heap = &mut self.heap;
         let (ints, nums) = (self.module.ints.as_ptr(), self.module.nums.as_ptr());
         let code = self.code.as_ptr();
         let funcs = self.funcs.as_ptr();
-        let has_result = self.module.funcs[func].result.is_some();
-        self.stack[0] = way_back(0, 0);
+        self.stack[FIRST - 1] = way_back(0, 0);
         // Calls that may still go inside this one, and in the low half steps. Together they take one register, and the
         // loop has few. The other steps are in `later`. When cleanup is due, all of them go there, so that `Call`,
         // `Back` and `Loop` find out about it without a second test.
         let mut left = u64::from(self.limits.depth - 1).min(STEPS) << 32;
-        let used = Used {
+        let mut used = Used {
+            module: &self.module,
             slots: &self.slots,
             funcs: &self.funcs,
             code: &self.code,
+            known: &mut self.known,
         };
         let later = &mut self.later;
         *later = self.limits.steps;
 
-        // SAFETY: the check promises that
+        // SAFETY: only `check` makes a `Checked`, and its rules promise that
         // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on;
         // - registers are below the number that the function has, and constants, functions and fields exist;
-        // - a register always holds a value of its type, so what it points to is in its table. Cleanup keeps that,
-        //   because it starts from the registers of every running function.
-        // The stack has room for `limits.depth` frames of the largest function and `SPARE` more registers, and a
-        // `Call` past that depth is a bug. All of the stack was zeroed when it was made. Nothing else uses the
-        // stack, the code, the constants or the functions while this runs.
+        // - a register is only read where its state isn't `Unset`, and then it holds a value of its type. So what it points
+        //   to is in its table. Cleanup keeps that, because it starts from all registers that are set (see "Cleanup").
+        // The frame of a called function starts at most `regs` registers after that of its caller (see "Frames"), and a
+        // `Call` past `limits.depth` is a bug, so the stack has room for all of them. Nothing else uses the stack, the code,
+        // the constants or the functions while this runs.
         unsafe {
             let mut i = code.add((*funcs.add(func)).start as usize);
-            // The place before the registers of a function says where its caller goes on.
-            let mut r = self.stack.as_mut_ptr().add(1);
+            // The register before the first one says where the caller goes on.
+            let mut r = self.stack.as_mut_ptr().add(FIRST);
 
             macro_rules! a {
                 () => {
@@ -107,7 +109,7 @@ impl Vm {
                 ($value:expr) => {
                     match $value {
                         Some(value) => a!() = value.cast_unsigned(),
-                        None => return Err(Bug::Overflow),
+                        None => break Bug::Overflow,
                     }
                 };
             }
@@ -140,14 +142,32 @@ impl Vm {
                     }
                 };
             }
+            // The same for a change of a list or map. Copies that it made before it failed don't count.
+            macro_rules! change {
+                ($value:expr) => {{
+                    let copies = heap.copies;
+                    match $value {
+                        Ok(value) => a!() = value,
+                        Err(bug) => {
+                            heap.copies = copies;
+                            break bug;
+                        }
+                    }
+                    made!();
+                }};
+            }
+            // Cleanup comes before the step is taken and before the instruction changes anything, so it can start from the
+            // states before this instruction.
             macro_rules! step {
                 () => {
                     if left & STEPS == 0 {
                         if *later == 0 {
-                            return Err(Bug::Time);
+                            break Bug::Time;
                         }
-                        if heap.is_due() {
-                            clean(heap, &used, i, r, false)?;
+                        if heap.is_due()
+                            && let Err(bug) = clean(heap, &mut used, i, r, false)
+                        {
+                            break bug;
                         }
                         let some = STEPS.min(*later);
                         *later -= some;
@@ -159,57 +179,35 @@ impl Vm {
                     }
                 };
             }
-            // Everything but the registers of the new function. Gives the place of the inputs.
-            macro_rules! enter {
-                () => {{
-                    let after = left.wrapping_sub(ONE_CALL + 1);
-                    if after & USED_UP == 0 {
-                        left = after;
-                    } else {
-                        step!();
-                        if left < ONE_CALL {
-                            return Err(Bug::Depth);
-                        }
-                        left -= ONE_CALL;
+            // Does something that needs this many steps. They are taken after it, because it may have to run again.
+            macro_rules! with_steps {
+                ($steps:expr, $what:expr) => {{
+                    let steps = $steps as u64;
+                    if steps > 0 && steps > *later + (left & STEPS) {
+                        break Bug::Time;
                     }
-                    let from = r.add(usize::from((*i).b));
-                    // Over the last register of this function and the place for the way back.
-                    let size = (usize::from((*i).c) + 2) * size_of::<u64>();
-                    r = r.byte_add(size);
-                    *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
-                    i = i.offset((*i).k as isize);
-                    from
+                    $what;
+                    if steps > 0 {
+                        *later = *later + (left & STEPS) - steps;
+                        left &= !STEPS;
+                    }
                 }};
             }
-            // The inputs go one by one: a wide read of registers that were just written waits for those writes.
-            macro_rules! small_call {
-                ($($input:literal)*) => {{
-                    let from = enter!();
-                    $(*r.add($input) = *from.add($input);)*
-                    let inputs = [$($input),*].len();
-                    r.add(inputs).cast::<[u64; ZEROS]>().write([0; ZEROS]);
-                    continue;
-                }};
-            }
-            macro_rules! back {
-                () => {
-                    let (at, size) = caller(*r.sub(1));
-                    left += ONE_CALL;
-                    i = code.byte_add(at);
-                    r = r.byte_sub(size);
+            macro_rules! list_len {
+                ($list:expr) => {
+                    heap.lists.get_unchecked($list as usize).items.len()
                 };
             }
-            macro_rules! ret {
-                ($value:expr) => {{
-                    let value = $value;
-                    back!();
-                    a!() = value;
-                }};
+            macro_rules! text_len {
+                ($text:expr) => {
+                    heap.texts.get_unchecked($text as usize).len()
+                };
             }
 
             heap.try_again();
             if heap.has_event() || heap.is_due() {
-                clean(heap, &used, i, r, true)?;
+                let cleaned = clean(heap, &mut used, i, r, true);
+                cleaned.map_err(|bug| failure(&used, bug, i, r))?;
             }
             loop {
                 let bug = loop {
@@ -225,6 +223,7 @@ impl Vm {
                             heap.share((*i).c, value);
                             a!() = value;
                         }
+                        Do::Take | Do::Lend => a!() = b!(),
 
                         Do::AddI => set_int!(int!(b!()).checked_add(int!(c!()))),
                         Do::SubI => set_int!(int!(b!()).checked_sub(int!(c!()))),
@@ -232,10 +231,10 @@ impl Vm {
                         Do::DivI => {
                             let (x, y) = (int!(b!()), int!(c!()));
                             if y == 0 {
-                                return Err(Bug::DivZero);
+                                break Bug::DivZero;
                             }
                             let Some(z) = x.checked_div(y) else {
-                                return Err(Bug::Overflow);
+                                break Bug::Overflow;
                             };
                             // Rust rounds towards zero.
                             let less = x % y != 0 && (x < 0) != (y < 0);
@@ -244,7 +243,7 @@ impl Vm {
                         Do::RemI => {
                             let (x, y) = (int!(b!()), int!(c!()));
                             if y == 0 {
-                                return Err(Bug::DivZero);
+                                break Bug::DivZero;
                             }
                             let z = x.wrapping_rem(y);
                             let other = z != 0 && (z < 0) != (y < 0);
@@ -265,12 +264,24 @@ impl Vm {
                         Do::SubN => set_num!(num!(b!()) - num!(c!())),
                         Do::MulN => set_num!(num!(b!()) * num!(c!())),
                         Do::DivN => set_num!(num!(b!()) / num!(c!())),
+                        Do::RemN => {
+                            let (x, y) = (num!(b!()), num!(c!()));
+                            // Exact, with the sign of x.
+                            let z = x % y;
+                            set_num!(if z == 0.0 {
+                                0f64.copysign(y)
+                            } else if z.is_sign_negative() != y.is_sign_negative() {
+                                z + y
+                            } else {
+                                z
+                            });
+                        }
                         Do::ToNum => set_num!(int!(b!()) as f64),
                         Do::Floor => {
                             let x = num!(b!()).floor();
                             // 2^63 is the first one too large, and nothing is true of not-a-number.
                             if !(x >= i64::MIN as f64 && x < -(i64::MIN as f64)) {
-                                return Err(Bug::Overflow);
+                                break Bug::Overflow;
                             }
                             a!() = (x as i64).cast_unsigned();
                         }
@@ -284,6 +295,12 @@ impl Vm {
                         Do::LtN => a!() = u64::from(num!(b!()) < num!(c!())),
                         Do::LeN => a!() = u64::from(num!(b!()) <= num!(c!())),
                         Do::EqT => a!() = u64::from(heap.same_text(b!(), c!())),
+                        Do::LtT => {
+                            let bytes = text_len!(b!()).min(text_len!(c!()));
+                            with_steps!(bytes / 512, {
+                                a!() = u64::from(heap.text_before(b!(), c!()));
+                            });
+                        }
                         Do::Not => a!() = b!() ^ 1,
 
                         Do::Jump => jump!(),
@@ -329,7 +346,7 @@ impl Vm {
                             heap.share((*i).c, value);
                             a!() = if value == 0 { SOME_ZERO } else { value };
                         }
-                        Do::Nil => a!() = 0,
+                        Do::Nil | Do::NoRow | Do::NewL | Do::NewM => a!() = 0,
                         Do::JumpNil => {
                             let value = b!();
                             if value == 0 {
@@ -340,40 +357,33 @@ impl Vm {
                         }
 
                         Do::Call => {
-                            let from = enter!();
-                            large_frame(from, r, i.sub(1));
-                            continue;
+                            let after = left.wrapping_sub(ONE_CALL + 1);
+                            if after & USED_UP == 0 {
+                                left = after;
+                            } else {
+                                step!();
+                                if left < ONE_CALL {
+                                    break Bug::Depth;
+                                }
+                                left -= ONE_CALL;
+                            }
+                            let size = (usize::from((*i).c) + 1) * size_of::<u64>();
+                            r = r.byte_add(size);
+                            *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
+                            jump!()
                         }
-                        Do::Call0 => {
-                            enter!();
-                            r.cast::<[u64; ZEROS]>().write([0; ZEROS]);
-                            continue;
+                        Do::Ret => {
+                            let (at, size) = caller(*r.sub(1));
+                            let results = usize::from((*i).b);
+                            // The ones of the caller end where this frame starts, so the two don't overlap.
+                            let from = r.add(usize::from((*i).a));
+                            r.sub(results).copy_from_nonoverlapping(from, results);
+                            left += ONE_CALL;
+                            i = code.byte_add(at);
+                            r = r.byte_sub(size);
                         }
-                        Do::Call1 => small_call!(0),
-                        Do::Call2 => small_call!(0 1),
-                        Do::AddCall1 => {
-                            let Some(sum) = int!(b!()).checked_add(i64::from((*i).k)) else {
-                                return Err(Bug::Overflow);
-                            };
-                            a!() = sum.cast_unsigned();
-                            i = i.add(1);
-                            enter!();
-                            *r = sum.cast_unsigned();
-                            r.add(1).cast::<[u64; ZEROS]>().write([0; ZEROS]);
-                            continue;
-                        }
-                        Do::Ret => ret!(a!()),
-                        Do::AddRet => {
-                            let Some(sum) = int!(b!()).checked_add(int!(c!())) else {
-                                return Err(Bug::Overflow);
-                            };
-                            ret!(sum.cast_unsigned())
-                        }
-                        Do::RetNone => {
-                            back!();
-                        }
-                        Do::End => return Ok(has_result.then_some(*r)),
-                        Do::Stop => return Err(Bug::Stop((*i).k)),
+                        Do::End => return Ok(()),
+                        Do::Stop => break Bug::Stop((*i).k),
 
                         Do::New => {
                             let record = (*i).k as usize;
@@ -390,7 +400,7 @@ impl Vm {
                         Do::SetF => {
                             let (row, mut value) = (a!(), b!());
                             if row == 0 {
-                                return Err(Bug::NoRecord);
+                                break Bug::NoRecord;
                             }
                             if (*i).c != 0 && ((*i).c != ROW || heap.is_marking()) {
                                 value = make!(heap.store_field((*i).k as usize, value));
@@ -400,14 +410,13 @@ impl Vm {
                             *column.get_unchecked_mut(row as usize) = value;
                         }
 
-                        Do::NewL | Do::NewM => a!() = 0,
                         Do::LenL => {
                             a!() = heap.lists.get_unchecked(b!() as usize).items.len() as u64
                         }
                         Do::GetL => {
                             let list = heap.lists.get_unchecked(b!() as usize);
                             let Some(&value) = list.items.get(c!() as usize) else {
-                                return Err(Bug::Range);
+                                break Bug::Range;
                             };
                             a!() = value;
                         }
@@ -418,6 +427,34 @@ impl Vm {
                             };
                             a!() = value;
                         }
+                        Do::GetLF => {
+                            let list = heap.lists.get_unchecked(b!() as usize);
+                            let Some(&row) = list.items.get(c!() as usize) else {
+                                break Bug::Range;
+                            };
+                            let column = heap.columns.get_unchecked((*i).k as usize);
+                            a!() = *column.get_unchecked(row as usize);
+                        }
+                        Do::Each => {
+                            step!();
+                            let Some(at) = int!(c!()).checked_add(1) else {
+                                break Bug::Overflow;
+                            };
+                            c!() = at.cast_unsigned();
+                            let list = heap.lists.get_unchecked(b!() as usize);
+                            if let Some(&item) = list.items.get(at as usize) {
+                                a!() = item;
+                                jump!()
+                            }
+                        }
+                        Do::SumI => with_steps!(
+                            list_len!(b!()) / 64,
+                            set_int!(heap.sum_ints(b!(), (*i).k as usize))
+                        ),
+                        Do::SumN => with_steps!(
+                            list_len!(b!()) / 64,
+                            set_num!(heap.sum_nums(b!(), (*i).k as usize))
+                        ),
                         Do::SetL => {
                             let (at, value) = (b!() as usize, c!());
                             let list = heap.lists.get_unchecked_mut(a!() as usize);
@@ -425,10 +462,7 @@ impl Vm {
                                 Some(item) if !list.shared && is_free(list.code, &heap.phase) => {
                                     *item = value;
                                 }
-                                _ => {
-                                    a!() = make!(heap.set_item(a!(), at, value));
-                                    made!();
-                                }
+                                _ => change!(heap.set_item(a!(), at, value)),
                             }
                         }
                         Do::Push => {
@@ -438,14 +472,21 @@ impl Vm {
                             if room && !list.shared && is_free(list.code, &heap.phase) {
                                 list.items.push(value);
                             } else {
-                                a!() = make!(heap.push(a!(), value, (*i).k as u16));
-                                made!();
+                                change!(heap.push(a!(), value, (*i).k as u16));
                             }
                         }
-                        Do::RemoveL => {
-                            a!() = make!(heap.remove_item(a!(), b!() as usize));
-                            made!();
-                        }
+                        Do::Insert => with_steps!(
+                            list_len!(a!()) / 64,
+                            change!(heap.insert(a!(), b!() as usize, c!(), (*i).k as u16))
+                        ),
+                        Do::Append => with_steps!(
+                            list_len!(b!()) / 64,
+                            change!(heap.append(a!(), b!(), (*i).k as u16))
+                        ),
+                        Do::RemoveL => with_steps!(
+                            list_len!(a!()) / 64,
+                            change!(heap.remove_item(a!(), b!() as usize))
+                        ),
 
                         Do::LenM => a!() = heap.maps.get_unchecked(b!() as usize).keys.len() as u64,
                         Do::TryM => {
@@ -455,18 +496,15 @@ impl Vm {
                             let map = heap.maps.get_unchecked(b!() as usize);
                             a!() = *map.values.get_unchecked(at);
                         }
-                        Do::SetM => {
-                            a!() = make!(heap.set_key(a!(), b!(), c!(), (*i).k as u16));
-                            made!();
-                        }
-                        Do::RemoveM => {
-                            a!() = make!(heap.remove_key(a!(), b!()));
-                            made!();
-                        }
+                        Do::SetM => change!(heap.set_key(a!(), b!(), c!(), (*i).k as u16)),
+                        Do::RemoveM => with_steps!(
+                            heap.maps.get_unchecked(a!() as usize).keys.len() / 64,
+                            change!(heap.remove_key(a!(), b!()))
+                        ),
                         Do::KeyM => {
                             let map = heap.maps.get_unchecked(b!() as usize);
                             let Some(&key) = map.keys.get(c!() as usize) else {
-                                return Err(Bug::Range);
+                                break Bug::Range;
                             };
                             a!() = key;
                         }
@@ -480,33 +518,36 @@ impl Vm {
                             a!() = make!(heap.int_text(int!(b!())));
                             made!();
                         }
+                        Do::NumT => {
+                            a!() = make!(heap.num_text(num!(b!())));
+                            made!();
+                        }
+                        Do::JoinL => with_steps!(list_len!(b!()) / 64, {
+                            a!() = make!(heap.join_all(b!(), c!()));
+                            made!();
+                        }),
+                        Do::FindT => with_steps!(text_len!(b!()) / 512, {
+                            a!() = heap.find_text(b!(), c!()).cast_unsigned();
+                        }),
+                        Do::CutT => with_steps!(text_len!(b!()) / 512, {
+                            let to = *r.add(usize::from((*i).c) + 1);
+                            a!() = make!(heap.cut(b!(), c!(), to));
+                            made!();
+                        }),
+                        Do::SplitT => with_steps!(text_len!(b!()) / 512, {
+                            a!() = make!(heap.split(b!(), c!(), (*i).k as u16));
+                            made!();
+                        }),
                     }
                     i = i.add(1);
                 };
-                if bug != Bug::Memory {
-                    return Err(bug);
+                // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in
+                // memory only what doesn't matter.
+                if bug != Bug::Memory || make_room(heap, &mut used, i, r).is_err() {
+                    return Err(failure(&used, bug, i, r));
                 }
-                // There was no memory. Cleans up and does the instruction again. Until it's done it changes no register, and
-                // in memory only what doesn't matter.
-                make_room(heap, &used, i, r)?;
             }
         }
-    }
-}
-
-/// The registers of a function that isn't small.
-///
-/// # Safety
-/// `from` has the inputs that `head` tells of, and `to` room for all of its registers.
-#[inline(never)]
-unsafe fn large_frame(from: *const u64, to: *mut u64, head: *const Step) {
-    // SAFETY: the caller promises that this comes before a function.
-    let head = unsafe { *head };
-    let (inputs, regs) = (usize::from(head.a), usize::from(head.b) + 1);
-    // SAFETY: as the caller promises. The two frames don't overlap.
-    unsafe {
-        to.copy_from_nonoverlapping(from, inputs);
-        to.add(inputs).write_bytes(0, regs - inputs);
     }
 }
 
@@ -516,65 +557,166 @@ fn is_free(code: u8, phase: &Phase) -> bool {
     code == 0 || code == ROW && *phase != Phase::Mark
 }
 
+/// Which registers cleanup starts from, for each place where it did so before. The place is one in `Vm::code`, times 2,
+/// plus 1 when the function waits for its `Call` there.
+pub type Known = HashMap<usize, Box<[(u8, Kind)]>, BuildHasherDefault<PlaceHasher>>;
+
+/// Cleanup looks up each running function, and a script can't choose these numbers to make that slow.
+#[derive(Default)]
+pub struct PlaceHasher(u64);
+
+impl Hasher for PlaceHasher {
+    fn write(&mut self, _: &[u8]) {
+        unreachable!("only places are hashed");
+    }
+    fn write_usize(&mut self, place: usize) {
+        // The map takes the last bits and the first 7, and this mixes both.
+        self.0 = (place as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 32
+    }
+}
+
 /// What cleanup needs to find everything that is still used, besides the place where the script is.
 struct Used<'a> {
+    module: &'a Checked,
     slots: &'a [Slot],
     funcs: &'a [Func],
     code: &'a [Step],
+    known: &'a mut Known,
 }
 
-/// The registers of all running functions that point to memory.
+impl Used<'_> {
+    /// The function and instruction at this place in `code`.
+    fn place(&self, at: usize) -> Place {
+        let after = self.funcs.partition_point(|func| func.start as usize <= at);
+        Place {
+            func: after - 1,
+            at: at - self.funcs[after - 1].start as usize,
+        }
+    }
+
+    /// Asks the check about these places, unless it did so before.
+    fn learn(&mut self, heap: &Heap, places: impl Iterator<Item = (usize, bool)>) {
+        for (at, waits) in places {
+            let key = at * 2 + usize::from(waits);
+            if self.known.contains_key(&key) {
+                continue;
+            }
+            let place = self.place(at);
+            let states = if waits {
+                self.module.waiting(place.func, place.at)
+            } else {
+                self.module.states(place.func, place.at)
+            };
+            let kinds = self.module.funcs[place.func]
+                .regs
+                .iter()
+                .map(|&ty| heap.kinds[usize::from(ty)]);
+            let refs = (0..=255).zip(states).zip(kinds);
+            let set = refs
+                .filter(|((_, state), kind)| *state != State::Unset && *kind != Kind::Plain)
+                .map(|((reg, _), kind)| (reg, kind));
+            self.known.insert(key, set.collect());
+        }
+    }
+}
+
+/// All running functions from the last one on: the first register, the place in `code`, and whether it waits.
 ///
 /// # Safety
-/// `i` points into `used.code`, and `r` to the registers of its function. Before each frame is the place of the `Call`
-/// that made it.
+/// `i` points into `code`, and `r` to the registers of its function. Before each frame is the place of the `Call` that
+/// made it.
+unsafe fn frames(
+    code: &[Step],
+    i: *const Step,
+    r: *mut u64,
+) -> impl Iterator<Item = (*mut u64, usize, bool)> + Clone {
+    // SAFETY: the caller promises that `i` points into `code`.
+    let at = unsafe { i.offset_from_unsigned(code.as_ptr()) };
+    std::iter::successors(Some((r, at, false)), |&(r, ..)| {
+        // SAFETY: "Frames" in the contract leaves the register before each frame to the interpreter, and `Call` wrote this
+        // there.
+        let (at, size) = caller(unsafe { *r.sub(1) });
+        // The first function has no caller, and place 0 is in `END`.
+        (at != 0).then(|| {
+            // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
+            let r = unsafe { r.byte_sub(size) };
+            (r, at / size_of::<Step>(), true)
+        })
+    })
+}
+
+/// The registers of all running functions that are set and point to memory.
+///
+/// # Safety
+/// As for `frames`, and `used` knows all of these places.
 unsafe fn roots(
     used: &Used,
     i: *const Step,
     r: *mut u64,
 ) -> impl Iterator<Item = (Kind, *mut u64)> + Clone {
-    let (funcs, code) = (used.funcs, used.code);
-    let refs = |at: usize| {
-        let after = funcs.partition_point(|func| func.start as usize <= at);
-        funcs[after - 1].refs.iter()
-    };
-    // SAFETY: the caller promises that `i` points into `code`.
-    let at = unsafe { i.offset_from_unsigned(code.as_ptr()) };
-    let frames = std::iter::successors(Some((r, at)), |&(r, _)| {
-        // SAFETY: each frame has this place before it.
-        let (at, size) = caller(unsafe { *r.sub(1) });
-        // The first function has no caller, and place 0 is in `END`.
-        (at != 0).then(|| {
-            // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
-            (unsafe { r.byte_sub(size) }, at / size_of::<Step>())
-        })
-    });
-    frames.flat_map(move |(r, at)| {
-        // SAFETY: these registers belong to the function that runs in this frame.
-        refs(at).map(move |&(reg, kind)| (kind, unsafe { r.add(usize::from(reg)) }))
+    let known = &*used.known;
+    // SAFETY: the caller promises the same.
+    unsafe { frames(used.code, i, r) }.flat_map(move |(r, at, waits)| {
+        let refs = known[&(at * 2 + usize::from(waits))].iter();
+        // SAFETY: these registers belong to the function of this frame.
+        refs.map(move |&(reg, kind)| (kind, unsafe { r.add(usize::from(reg)) }))
     })
 }
 
 /// # Safety
-/// As for `roots`.
+/// As for `frames`.
 #[cold]
 #[inline(never)]
 unsafe fn clean(
     heap: &mut Heap,
-    used: &Used,
+    used: &mut Used,
     i: *const Step,
     r: *mut u64,
     ends: bool,
 ) -> Result<(), Bug> {
-    // SAFETY: registers always hold good values, and the loop waits while this changes them.
-    unsafe { heap.clean(roots(used, i, r), &kept(used.slots), ends) }
+    // SAFETY: a register that `Checked::states` or `Checked::waiting` calls set holds a good value of its type, and
+    // everything else that is used is in the slots. The loop waits while this changes them.
+    unsafe {
+        used.learn(
+            heap,
+            frames(used.code, i, r).map(|(_, at, waits)| (at, waits)),
+        );
+        heap.clean(roots(used, i, r), &kept(used.slots), ends)
+    }
 }
 
 /// # Safety
-/// As for `roots`.
+/// As for `frames`.
 #[cold]
 #[inline(never)]
-unsafe fn make_room(heap: &mut Heap, used: &Used, i: *const Step, r: *mut u64) -> Result<(), Bug> {
+unsafe fn make_room(
+    heap: &mut Heap,
+    used: &mut Used,
+    i: *const Step,
+    r: *mut u64,
+) -> Result<(), Bug> {
     // SAFETY: as in `clean`.
-    unsafe { heap.make_room(roots(used, i, r), &kept(used.slots)) }
+    unsafe {
+        used.learn(
+            heap,
+            frames(used.code, i, r).map(|(_, at, waits)| (at, waits)),
+        );
+        heap.make_room(roots(used, i, r), &kept(used.slots))
+    }
+}
+
+/// # Safety
+/// As for `frames`.
+#[cold]
+#[inline(never)]
+unsafe fn failure(used: &Used, bug: Bug, i: *const Step, r: *mut u64) -> Failure {
+    // SAFETY: the caller promises the same.
+    let frames = unsafe { frames(used.code, i, r) }.take(Failure::MOST);
+    Failure {
+        bug,
+        places: frames.map(|(_, at, _)| used.place(at)).collect(),
+    }
 }
