@@ -778,7 +778,11 @@ fn after_calls_a_single() {
     let after = [Single(1, 2, 0, 0, false)];
     let mut module = module(
         &[(0, LIKES, INT)],
-        &[(1, &[Write(0, LIKES, 0)]), (2, &[Write(0, LIKES, 0)]), (9, &after)],
+        &[
+            (1, &[Write(0, LIKES, 0)]),
+            (2, &[Write(0, LIKES, 0)]),
+            (9, &after),
+        ],
     );
     module.after = vec![(0, 9)];
     let mut app = App::new(module);
@@ -792,7 +796,12 @@ fn after_in_each_scope() {
     let event = [Enter(0, ACCOUNT, 1), Single(1, 2, 0, 0, false)];
     let mut module = module(
         &[],
-        &[(1, &event), (2, &[Done(0)]), (8, &[Num(0, 8)]), (9, &[Num(0, 9)])],
+        &[
+            (1, &event),
+            (2, &[Done(0)]),
+            (8, &[Num(0, 8)]),
+            (9, &[Num(0, 9)]),
+        ],
     );
     module.after = vec![(ACCOUNT, 8), (0, 9)];
     let mut app = App::new(module);
@@ -833,7 +842,10 @@ fn open_with_a_bug() {
     app.event(APP, 2, 0);
     app.heard("began 2 0, opened 3, ended 2 done 0, began 4 0, ended 4 bug");
     app.holds(APP, LIKES, 0);
-    assert_eq!(app.live.scopes().collect::<Vec<_>>(), [(1, 0), (3, ACCOUNT)]);
+    assert_eq!(
+        app.live.scopes().collect::<Vec<_>>(),
+        [(1, 0), (3, ACCOUNT)]
+    );
 }
 
 /// The new version has no accounts. The open one closes with the last task of the old version.
@@ -920,7 +932,12 @@ fn saved_comes_back() {
 #[test]
 fn saved_before_it_closes() {
     let folder = Folder::new("closes");
-    let again = [Write(0, OTHER, 0), Exit(1, ACCOUNT), Enter(1, ACCOUNT, 1), Bug];
+    let again = [
+        Write(0, OTHER, 0),
+        Exit(1, ACCOUNT),
+        Enter(1, ACCOUNT, 1),
+        Bug,
+    ];
     let funcs: [(u32, &[Ins]); 2] = [(1, &[Enter(0, ACCOUNT, 1)]), (2, &again)];
     let mut app = folder.start(module(&[(ACCOUNT, OTHER, INT)], &funcs));
     app.event(APP, 1, 0);

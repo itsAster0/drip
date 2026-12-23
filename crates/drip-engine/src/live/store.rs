@@ -4,9 +4,6 @@ use crate::saved::{self, Bytes, Changes, Saved};
 use drip_code::border::{Cell, Code, Interpreter, State, Value};
 use std::collections::BTreeMap;
 
-/// Values inside each other. The interpreter gives no more either.
-const DEEP: usize = 1000;
-
 struct Known {
     state: State,
     name: Bytes,
@@ -78,7 +75,7 @@ impl Store {
         for (&first, known) in self.states.iter().filter(|s| s.1.state.kind == kind) {
             if !self.firsts.contains_key(&(scope, first))
                 && self.read(scope, first).is_none()
-                && let Some(values) = vm.values(scope, first)
+                && let Some(values) = vm.state_values(scope, first)
             {
                 self.firsts
                     .insert((scope, first), bytes_of(&known.means, &values));
@@ -151,7 +148,7 @@ impl Store {
             if (self.scopes.range(scope + 1..)).any(|(_, (_, newer))| newer == path) {
                 continue;
             }
-            let Some(values) = vm.values(scope, first) else {
+            let Some(values) = vm.state_values(scope, first) else {
                 continue;
             };
             let bytes = bytes_of(&self.states[&first].means, &values);
@@ -234,7 +231,7 @@ fn write(to: &mut Vec<u8>, value: &Value) {
             to.push(7);
             write_all(to, fields);
         }
-        Value::Scope(_) => unreachable!("`values` gives none"),
+        Value::Scope(_) => unreachable!("`state_values` gives none"),
     }
 }
 
@@ -260,7 +257,7 @@ fn read_all(from: &mut &[u8], deep: usize) -> Option<Vec<Value>> {
 }
 
 fn read(from: &mut &[u8], deep: usize) -> Option<Value> {
-    if deep > DEEP {
+    if deep > Value::DEEPEST {
         return None;
     }
     Some(match some(from, 1)?[0] {
@@ -294,7 +291,10 @@ mod tests {
             Value::Int(-3),
             Value::Num(0.5),
             Value::Bool(true),
-            Value::List(vec![Value::Text("ä".into()), Value::Record(vec![Value::Nil])]),
+            Value::List(vec![
+                Value::Text("ä".into()),
+                Value::Record(vec![Value::Nil]),
+            ]),
             Value::Map(vec![(Value::Int(1), Value::List(Vec::new()))]),
         ];
         let mut bytes = Vec::new();

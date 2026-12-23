@@ -470,11 +470,7 @@ impl<I: Interpreter> Live<I> {
 }
 
 /// For what runs in no task.
-fn here<'a>(
-    scopes: &'a Scopes,
-    notes: &'a mut Notes,
-    store: &'a mut Option<Store>,
-) -> Here<'a> {
+fn here<'a>(scopes: &'a Scopes, notes: &'a mut Notes, store: &'a mut Option<Store>) -> Here<'a> {
     Here {
         scopes,
         notes,
@@ -915,7 +911,11 @@ impl<I: Interpreter> Live<I> {
         if let Some(store) = &mut self.store {
             // One with the same key may have closed just now.
             store.collect(&self.vm);
-            let key = if kind == 0 { Vec::new() } else { self.vm.key(key) };
+            let key = if kind == 0 {
+                Vec::new()
+            } else {
+                self.vm.key_values(key)
+            };
             store.open(scope, parent, kind, &key);
         }
         let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);

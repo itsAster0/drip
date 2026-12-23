@@ -116,10 +116,10 @@ impl Interpreter for Fields {
     fn forget(&mut self, _: u64, _: u32) {
         unreachable!()
     }
-    fn key(&self, _: u64) -> Vec<Value> {
+    fn key_values(&self, _: u64) -> Vec<Value> {
         unreachable!()
     }
-    fn values(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn state_values(&self, _: u64, _: u32) -> Option<Vec<Value>> {
         unreachable!()
     }
     fn begin_single(&mut self, _: u64, _: u64) {

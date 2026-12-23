@@ -177,7 +177,7 @@ impl Toy {
         let Some(row) = as_row(value) else {
             return as_number(value).map(Value::Int);
         };
-        if deep == 100 {
+        if deep > Value::DEEPEST {
             return None;
         }
         let field = |column| self.outside(self.get(Cell::Field { column, row }), deep + 1);
@@ -444,7 +444,14 @@ impl Interpreter for Toy {
         assert!(self.frames.values().all(|f| f.version != version));
     }
 
-    fn open(&mut self, scope: u64, parent: u64, kind: u32, key: u64, engine: &mut impl Engine) -> bool {
+    fn open(
+        &mut self,
+        scope: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+        engine: &mut impl Engine,
+    ) -> bool {
         self.scopes.insert(scope, (parent, kind, key));
         self.first_values(scope, engine);
         self.modules.values().all(|m| m.bad != Some(key))
@@ -479,11 +486,11 @@ impl Interpreter for Toy {
         self.state.remove(&(scope, first));
     }
 
-    fn key(&self, key: u64) -> Vec<Value> {
+    fn key_values(&self, key: u64) -> Vec<Value> {
         vec![Value::Int(key as i64)]
     }
 
-    fn values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
+    fn state_values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
         let value = self.get(Cell::State { scope, value });
         Some(vec![self.outside(value, 0)?])
     }
