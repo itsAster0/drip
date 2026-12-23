@@ -287,9 +287,8 @@ impl<'t> Lower<'t> {
                 self.begin(there);
                 self.inside(slots, &from, &ty, inner)
             }
-            ExprKind::Source { .. } | ExprKind::LocalSource { .. } => {
-                self.later("Sources", value.span, &ty)
-            }
+            ExprKind::Source { .. } => self.later("A source as a value", value.span, &ty),
+            ExprKind::LocalSource { .. } => self.later("Sources in a view", value.span, &ty),
             ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
             ExprKind::Look(_) | ExprKind::ThemeValue(..) => self.later("Looks", value.span, &ty),
             ExprKind::Current(id) => self.current(*id),
@@ -443,6 +442,9 @@ impl<'t> Lower<'t> {
 
     fn field(&mut self, of: &'t Expr, field: usize) -> Vec<Slot> {
         let ty = self.ty(&of.ty);
+        if matches!(&ty, Type::Named(id, _) if self.names["Source"].contains(id)) {
+            return self.source_field(of, field).unwrap_or_default();
+        }
         let slots = self.expr(of);
         let op = match &ty {
             Type::List(_) => Op::LenL,

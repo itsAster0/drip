@@ -107,6 +107,8 @@ pub enum What {
     Open(u16),
     /// Removes what is saved for the scope with the key in `from`, which is as for `Open`.
     Forget(u16),
+    /// The scope of this kind for one set of inputs of a source, which is made when it isn't there. Nobody sees that.
+    Place(u16),
     Close,
     Ask(usize),
     Single(usize),

@@ -91,6 +91,8 @@ structure Kind where
   /-- The kind it's inside of -/
   parent : UInt16 := 0
   key : Array UInt16 := #[]
+  /-- Many can be open at once, and `Open` of one closes no other. -/
+  many : Bool := false
   deriving Inhabited
 
 /-- A `state` or `saved` -/
@@ -119,6 +121,19 @@ structure Start where
   every : Bool := false
   deriving Inhabited
 
+/-- Which starts and states are a source, by their places in the tables -/
+structure Source where
+  fetch : UInt32 := 0
+  value : UInt32 := 0
+  updated : UInt32 := 0
+  old : UInt32 := 0
+  loading : UInt32 := 0
+  /-- 0 is none, and n is place n - 1. So is it in `keep`. -/
+  fresh : UInt32 := 0
+  keep : UInt32 := 0
+  changed : Array UInt32 := #[]
+  deriving Inhabited
+
 structure Module where
   types : Array Ty := #[]
   records : Array Record := #[]
@@ -126,6 +141,7 @@ structure Module where
   states : Array ScopeState := #[]
   effects : Array Effect := #[]
   starts : Array Start := #[]
+  sources : Array Source := #[]
   /-- The functions of each `Together` -/
   groups : Array (Array UInt32) := #[]
   ints : Array Int64 := #[]

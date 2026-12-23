@@ -454,6 +454,7 @@ mod tests {
                 name: "Account".into(),
                 parent: 0,
                 key: vec![0],
+                many: false,
             }],
             // Two lists
             states: vec![ScopeState {
@@ -475,6 +476,7 @@ mod tests {
                 after: false,
                 every: false,
             }],
+            sources: vec![],
             groups: vec![vec![7]],
             records: vec![record(vec![1, 0])],
             nums: vec![0.5],

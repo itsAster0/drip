@@ -19,8 +19,10 @@ impl<'t> Lower<'t> {
             Key::Same(ty) => {
                 self.gives(&Type::Bool);
                 let (a, b) = (self.input(&ty), self.input(&ty));
-                self.same_body(&ty, &a, &b);
+                self.same_body(&ty, &a, &b, false);
             }
+            Key::Alike(ty) => self.alike_body(&ty),
+            Key::Put(source, ty) => self.put_fields(source, &ty),
             Key::Message(kind) => {
                 self.gives(&Type::Text);
                 let error = self.input(&Type::named(kind, &[]));
@@ -36,14 +38,19 @@ impl<'t> Lower<'t> {
         }
     }
 
-    fn answer(&mut self, value: bool) {
+    pub(super) fn answer(&mut self, value: bool) {
         let value = self.bool(value);
         self.end(End::Give(vec![value]));
     }
 
     /// Goes on only when these are the same, and otherwise gives `false`.
-    fn need_same(&mut self, ty: &Type, a: &[Slot], b: &[Slot]) {
-        let test = self.same(a, ty, b, ty);
+    /// `deep`: also when the same is in another record.
+    pub(super) fn need_same(&mut self, ty: &Type, a: &[Slot], b: &[Slot], deep: bool) {
+        let test = if deep {
+            self.alike(ty, a, b)
+        } else {
+            self.same(a, ty, b, ty)
+        };
         let (yes, no) = (self.block(), self.block());
         self.end(End::If { test, yes, no });
         self.begin(no);
@@ -51,7 +58,7 @@ impl<'t> Lower<'t> {
         self.begin(yes);
     }
 
-    fn same_body(&mut self, ty: &Type, a: &[Slot], b: &[Slot]) {
+    pub(super) fn same_body(&mut self, ty: &Type, a: &[Slot], b: &[Slot], deep: bool) {
         match ty {
             Type::Maybe(of) => {
                 let (there, missing) = (self.block(), self.block());
@@ -69,13 +76,13 @@ impl<'t> Lower<'t> {
                 self.begin(one);
                 self.answer(false);
                 self.begin(both);
-                self.need_same(of, &first, &second);
+                self.need_same(of, &first, &second, deep);
                 self.answer(true);
             }
             Type::Named(id, of) => {
                 let cases = self.types.cases(*id, of);
                 let (first, second) = (self.case_of(a, &cases), self.case_of(b, &cases));
-                self.need_same(&Type::Int, &[first], &[second]);
+                self.need_same(&Type::Int, &[first], &[second], false);
                 for (case, values) in cases.values.iter().enumerate() {
                     if values.is_empty() {
                         continue;
@@ -83,7 +90,7 @@ impl<'t> Lower<'t> {
                     let no = self.when_case(first, case);
                     for (ty, places) in values {
                         let (a, b) = (self.part(a, &cases, places), self.part(b, &cases, places));
-                        self.need_same(ty, &a, &b);
+                        self.need_same(ty, &a, &b, deep);
                     }
                     self.answer(true);
                     self.begin(no);
