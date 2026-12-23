@@ -223,7 +223,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 - The name is the key. The file, the scope's `key` and a screen's inputs are part of it, so two never clash.
   In a `list`, a view's `saved` follows the `key` of its item, and doesn't build without one.
 - Everything that one event changes is saved together, or not at all. It's written soon after the event, and
-  at the latest when the app goes to the background.
+  at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
+  events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
 - A field with a `private` type goes to the phone's secure store, also when the rest of its record doesn't.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
