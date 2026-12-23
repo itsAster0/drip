@@ -75,7 +75,8 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 
 ## Rules for running
 
-**Numbers.** Scopes, tasks and versions get theirs from the engine, from 1 and never twice. The app is scope 1. Names, kinds and
+**Numbers.** Scopes, tasks and versions get theirs from the engine, never twice. The app is scope 1, and its first version is 0. Only a
+number that `begin` or `load` got and that didn't stay, because of `false` or "later", is used again. Names, kinds and
 states get theirs from the interpreter, the same in every version.
 
 **A task** has a stack of its own. `run` runs it until something of `Rest` comes up:
@@ -85,7 +86,7 @@ states get theirs from the interpreter, the same in every version.
 | `Ask` | Reads `asked`, does the effect, then `answer` and `run` |
 | `Single` | Joins the run of this start and scope when it has the same version and `same` says yes. With no run there: a new task with `begin_single`. Otherwise it waits until that run ends, and looks again. Then `pass` and `run` |
 | `Together` | `begin_part` for each, in order. Then `join` and `run` |
-| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open |
+| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open. When the scope around it is closed, the task is `Stopped` |
 | `Close` | Closes it and all inside, as below, then `run` |
 | `Undo` | `set` for each note it takes back, by the [rule for undo](live.md#rules), then `run` |
 | `Done` `Stopped` `Bug` | For a bug, `set` for the notes since the last pause. Then what waits for it, then `free` |
@@ -110,7 +111,9 @@ a record made since the last pause. So `Undo` doesn't change the fields of such 
 
 **After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
 in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
-at once in a scope. When it still runs, it runs once more after that. What these change starts none again. A task that waits is only
+at once in a scope. When it still runs, it runs once more after that. What these change starts none again, also in a `single fn`
+or a part that they start, or two of them could go on for ever. Opening or closing a scope is a change. So is taking back what was
+changed before the last pause, because an `after` has already seen it. A task that waits is only
 answered after them.
 
 **A new version** comes between runs. In this order:
@@ -121,7 +124,11 @@ answered after them.
 4. `fill`.
 5. Only then start or answer something.
 
-At the start of the app: `load`, then `open` for scope 1.
+At the start of the app: `load`, then `open` for scope 1. When that gives `false`, the app goes on, and what has no value is zero.
+
+**Saved values.** After each call from outside, all that it changed in a `saved` goes to [the files](saved.md) together. So an event
+that waits is saved in parts, one for each pause, as a bug takes them back. A later `else undo` is saved too. The key of a value is made
+of the names and keys of the scopes around it, and its own name. A first value isn't saved before something changes it.
 
 **When something from outside doesn't fit** its types, `begin` and `answer` give `false`. An event is dropped then. An answer ends the
 task as by a bug.
@@ -157,6 +164,8 @@ pub struct Code {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Kind {
     pub kind: u32,
+    /// What the script calls it.
+    pub name: u32,
     /// The kind around it. 0 is the app.
     pub parent: u32,
 }
@@ -172,6 +181,8 @@ pub struct State {
     pub first: u32,
     pub count: u32,
     pub saved: bool,
+    /// For a `saved`: a name whose text says all that `first` stands for. It's the same text in every release that can read the value.
+    pub means: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -185,6 +196,7 @@ pub struct Start {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,
@@ -198,6 +210,12 @@ pub enum Value {
     /// Its fields.
     Record(Vec<Value>),
     Scope(u64),
+}
+
+impl Value {
+    /// How many lists, maps and records can be inside each other. A record can lead to itself, and a value has an end. So one that is
+    /// deeper is [`Bug::Depth`](crate::Bug::Depth) at its `Ask`, and doesn't fit when it comes from outside.
+    pub const DEEPEST: usize = 100;
 }
 
 /// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
@@ -231,6 +249,9 @@ pub trait Engine {
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
+    /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it
+    /// when nothing is there or it doesn't have the types.
+    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
     /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
@@ -265,6 +286,11 @@ pub trait Interpreter {
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
+
+    /// The values behind the key of a scope.
+    fn key_values(&self, key: u64) -> Vec<Value>;
+    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
@@ -332,7 +358,11 @@ that concerns registers and marks.
 ## Left out for now
 
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
-- **`saved` on the disk.** The flag is there. Reading and writing [the files](saved.md) needs values as bytes.
+- **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
+  only has a new field. Its bytes stay until the script sets it.
+- **`private` fields of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
+  does, they would be in the files as they are. So an app with one must not give `Live` its files.
+- **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.

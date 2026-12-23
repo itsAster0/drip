@@ -31,6 +31,8 @@ pub struct Code {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Kind {
     pub kind: u32,
+    /// What the script calls it.
+    pub name: u32,
     /// The kind around it. 0 is the app.
     pub parent: u32,
 }
@@ -46,6 +48,8 @@ pub struct State {
     pub first: u32,
     pub count: u32,
     pub saved: bool,
+    /// For a `saved`: a name whose text says all that `first` stands for. It's the same text in every release that can read the value.
+    pub means: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,6 +63,7 @@ pub struct Start {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,
@@ -72,6 +77,12 @@ pub enum Value {
     /// Its fields.
     Record(Vec<Value>),
     Scope(u64),
+}
+
+impl Value {
+    /// How many lists, maps and records can be inside each other. A record can lead to itself, and a value has an end. So one that is
+    /// deeper is [`Bug::Depth`](crate::Bug::Depth) at its `Ask`, and doesn't fit when it comes from outside.
+    pub const DEEPEST: usize = 100;
 }
 
 /// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
@@ -105,6 +116,9 @@ pub trait Engine {
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
+    /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it
+    /// when nothing is there or it doesn't have the types.
+    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
     /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
@@ -139,6 +153,11 @@ pub trait Interpreter {
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
+
+    /// The values behind the key of a scope.
+    fn key_values(&self, key: u64) -> Vec<Value>;
+    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`

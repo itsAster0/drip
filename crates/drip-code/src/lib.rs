@@ -110,6 +110,9 @@
 //! same registers set. An input can also be lent. While such an instruction waits, the task stands at it with its inputs in their
 //! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
 //! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
+//!
+//! What an `Ask` gives to the outside is copied, also what is shared here. Each item and each record counts as a copy, and so do 8 bytes
+//! of a text. More lists, maps and records inside each other than [`border::Value::DEEPEST`] are [`Bug::Depth`].
 
 pub mod border;
 mod bytes;

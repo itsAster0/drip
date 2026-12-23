@@ -1,9 +1,74 @@
 //! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, and a source with
 //! inputs. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
-use crate::toy::{App, Ins, Module, number, said_text};
+use crate::toy::{App, Ins, Module, number};
+use drip_code::border::Value;
 use drip_engine::live::Out;
 use std::io::{self, Write};
+
+/// The app of an order.
+#[derive(Clone, Copy)]
+pub enum What<'a> {
+    /// Its version, and the shape of its source
+    Fetch(i64, u64),
+    /// How the event with two parts ends
+    Split(&'a str),
+}
+
+/// What an order needs from an app, whoever interprets it.
+pub trait Runs {
+    fn start(what: What) -> Self;
+    fn event(&mut self, scope: u64, func: u32);
+    fn answer(&mut self, call: u64, answer: Option<i64>);
+    fn refresh(&mut self, scope: u64, source: u32);
+    fn load(&mut self, what: What, now: bool);
+    fn cleanup(&mut self);
+    fn said(&mut self) -> Vec<Out>;
+    /// Number and kind of each open scope
+    fn scopes(&self) -> Vec<(u64, u32)>;
+    fn waits(&self) -> bool;
+    fn line(&self, said: &[Out]) -> String;
+}
+
+fn module(what: What) -> Module {
+    match what {
+        What::Fetch(version, shape) => app(version, shape),
+        What::Split(way) => splits(way),
+    }
+}
+
+impl Runs for App {
+    fn start(what: What) -> Self {
+        App::new(module(what))
+    }
+    fn event(&mut self, scope: u64, func: u32) {
+        self.event(scope, func, 0);
+    }
+    fn answer(&mut self, call: u64, answer: Option<i64>) {
+        self.answer(call, answer);
+    }
+    fn refresh(&mut self, scope: u64, source: u32) {
+        self.refresh(scope, source);
+    }
+    fn load(&mut self, what: What, now: bool) {
+        self.load(module(what), now);
+    }
+    fn cleanup(&mut self) {
+        self.cleanup();
+    }
+    fn said(&mut self) -> Vec<Out> {
+        self.said()
+    }
+    fn scopes(&self) -> Vec<(u64, u32)> {
+        self.live.scopes().collect()
+    }
+    fn waits(&self) -> bool {
+        self.live.tasks().count() > 0
+    }
+    fn line(&self, said: &[Out]) -> String {
+        format!("{} | {}", self.said_text(said), self.text(1))
+    }
+}
 
 const STEPS: [&str; 6] = ["refresh", "load", "move", "switch", "reopen", "answer"];
 
@@ -36,15 +101,15 @@ fn app(version: i64, shape: u64) -> Module {
             (3, keep),
             (10, fetch),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
-fn order(out: &mut impl Write, kind: &str, steps: &[&str]) -> io::Result<()> {
+fn order<A: Runs>(out: &mut impl Write, kind: &str, steps: &[&str]) -> io::Result<()> {
     writeln!(out, "{kind}: {}", steps.join(" "))?;
-    let mut app_now = App::new(app(1, 0));
-    app_now.event(1, 3, 0);
-    app_now.event(1, 1, 0);
+    let mut app_now = A::start(What::Fetch(1, 0));
+    app_now.event(1, 3);
+    app_now.event(1, 1);
     app_now.said();
     let mut key = 1;
     // The first call of the refresh, and the account that made it
@@ -52,17 +117,17 @@ fn order(out: &mut impl Write, kind: &str, steps: &[&str]) -> io::Result<()> {
     for &step in steps {
         match step {
             "refresh" => {
-                let account = app_now.live.scopes().find(|s| s.1 == 1).unwrap().0;
+                let account = app_now.scopes()[1].0;
                 app_now.refresh(account, 10);
             }
-            "load" => app_now.load(app(2, u64::from(kind != "same")), kind == "other"),
+            "load" => app_now.load(What::Fetch(2, u64::from(kind != "same")), kind == "other"),
             "move" => app_now.cleanup(),
             "switch" => {
-                app_now.event(1, 2, 0);
+                app_now.event(1, 2);
                 key = 2;
             }
             "reopen" => {
-                app_now.event(1, 1, 0);
+                app_now.event(1, 1);
                 key = 1;
             }
             _ => {
@@ -82,7 +147,7 @@ fn order(out: &mut impl Write, kind: &str, steps: &[&str]) -> io::Result<()> {
         line(out, step, &said, &app_now)?;
     }
     // What still waits gets its answer, so that everything ends. Only the refresh can wait.
-    if let Some((call, key)) = call.filter(|_| app_now.live.tasks().count() > 0) {
+    if let Some((call, key)) = call.filter(|_| app_now.waits()) {
         app_now.answer(call, Some(100 + key));
     }
     let said = app_now.said();
@@ -117,18 +182,18 @@ fn splits(way: &str) -> Module {
             (5, first),
             (6, second),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
-fn order_split(out: &mut impl Write, way: &str, steps: &[&str]) -> io::Result<()> {
+fn order_split<A: Runs>(out: &mut impl Write, way: &str, steps: &[&str]) -> io::Result<()> {
     writeln!(out, "{way}: {}", steps.join(" "))?;
-    let mut app = App::new(splits(way));
-    app.event(1, 1, 0);
+    let mut app = A::start(What::Split(way));
+    app.event(1, 1);
     app.said();
     // Each call with its effect
     let mut calls = Vec::new();
-    let answer = |app: &mut App, calls: &[(u64, u32)], wanted: u32| {
+    let answer = |app: &mut A, calls: &[(u64, u32)], wanted: u32| {
         for &(call, effect) in calls.iter().filter(|c| c.1 == wanted) {
             let fails = effect == 6 && way != "good";
             app.answer(call, (!fails).then_some(100 + i64::from(effect)));
@@ -136,12 +201,12 @@ fn order_split(out: &mut impl Write, way: &str, steps: &[&str]) -> io::Result<()
     };
     for &step in steps {
         match step {
-            "start" => app.event(3, 4, 0),
+            "start" => app.event(3, 4),
             "first" => answer(&mut app, &calls, 5),
             "second" => answer(&mut app, &calls, 6),
-            "load" => app.load(splits(way), false),
-            "close" => app.event(1, 2, 0),
-            _ => app.event(1, 3, 0),
+            "load" => app.load(What::Split(way), false),
+            "close" => app.event(1, 2),
+            _ => app.event(1, 3),
         }
         let said = app.said();
         for heard in &said {
@@ -167,7 +232,7 @@ fn seats() -> Module {
             (2, vec![Exit(0, 1), Done(0)]),
             (10, vec![Call(1, 7, 0, false), Done(1)]),
         ],
-        input: 0,
+        ..Module::default()
     }
 }
 
@@ -210,10 +275,12 @@ fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()
         }
         let said = app.said();
         for heard in &said {
-            if let Out::Start { call, input, .. } = *heard {
-                let key = input as i64 / 2;
+            if let Out::Start { call, inputs, .. } = heard {
+                let [Value::Int(key)] = inputs[..] else {
+                    panic!("the key of the source")
+                };
                 let before = calls.iter().filter(|c| c.1 / 100 == key).count() as i64;
-                calls.push((call, key * 100 + 1 + before));
+                calls.push((*call, key * 100 + 1 + before));
             }
         }
         line(out, step, &said, &app)?;
@@ -223,8 +290,8 @@ fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()
     line(out, "rest", &said, &app)
 }
 
-fn line(out: &mut impl Write, step: &str, said: &[Out], app: &App) -> io::Result<()> {
-    writeln!(out, "{step}: {} | {}", said_text(said), app.text(1))
+fn line(out: &mut impl Write, step: &str, said: &[Out], app: &impl Runs) -> io::Result<()> {
+    writeln!(out, "{step}: {}", app.line(said))
 }
 
 /// Calls `each` with every order of `left`, after what is in `steps`.
@@ -252,16 +319,22 @@ pub fn print(out: &mut impl Write) -> io::Result<()> {
             order_seats(out, how, steps)
         })?;
     }
+    splits_and_fetches::<App>(out)?;
+    out.flush()
+}
+
+/// All orders but those of a source with inputs.
+pub fn splits_and_fetches<A: Runs>(out: &mut impl Write) -> io::Result<()> {
     let steps = ["start", "first", "second", "load", "close", "other"];
     for way in ["good", "fails", "undone", "inside"] {
         orders(&mut Vec::new(), &steps, &mut |steps| {
-            order_split(out, way, steps)
+            order_split::<A>(out, way, steps)
         })?;
     }
     for kind in ["same", "other", "released"] {
         orders(&mut Vec::new(), &STEPS, &mut |steps| {
-            order(out, kind, steps)
+            order::<A>(out, kind, steps)
         })?;
     }
-    out.flush()
+    Ok(())
 }

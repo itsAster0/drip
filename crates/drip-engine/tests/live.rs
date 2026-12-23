@@ -4,8 +4,10 @@
 #[path = "../examples/live/toy.rs"]
 mod toy;
 
+use drip_code::border::Value;
 use drip_engine::live::APP;
-use toy::{App, Ins, Ins::*, Module, said_text};
+use drip_engine::saved::Saved;
+use toy::{App, Ins, Ins::*, Module};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
 const ACCOUNT: u32 = 1;
@@ -23,13 +25,15 @@ fn module(states: &[(u32, u32, u64)], funcs: &[(u32, &[Ins])]) -> Module {
         states: states.to_vec(),
         funcs: funcs.iter().map(|(n, code)| (*n, code.to_vec())).collect(),
         input: INT,
+        ..Module::default()
     }
 }
 
 impl App {
     #[track_caller]
     fn heard(&mut self, wanted: &str) {
-        assert_eq!(said_text(&self.said()), wanted);
+        let said = self.said();
+        assert_eq!(self.said_text(&said), wanted);
     }
 
     #[track_caller]
@@ -204,7 +208,7 @@ fn single_joins() {
     app.heard("ended 3 done 7, ended 2 done 7, ended 5 done 7, began 7 0, start 8 1 5");
 }
 
-/// A record that only a note still knows survives cleanup, and moves with it.
+/// A record that only a note still knows survives cleanup.
 #[test]
 fn notes_are_roots() {
     let keep = [
@@ -630,7 +634,7 @@ fn undo_after_the_scope_closed() {
     app.answer(5, None);
     app.heard("ended 4 undone");
     app.holds(APP, 5, 0);
-    assert!(app.phone.state.keys().all(|(scope, _)| *scope == APP));
+    assert!(app.has_state(APP) && !app.has_state(3));
 }
 
 /// A tap waits while its view goes. It goes on and still sees the state, which goes with it. An `on` is stopped.
@@ -643,7 +647,7 @@ fn view_is_gone() {
     let mut app = App::new(module(&states, &[(1, &tap), (2, &on)]));
     let view = app.live.show(&mut app.phone, APP, VIEW).unwrap();
     let other = app.live.show(&mut app.phone, APP, VIEW).unwrap();
-    app.live.on(&mut app.phone, view, 2, 0);
+    app.on(view, 2, 0);
     app.event(view, 1, 0);
     app.said();
     app.live.hide(&mut app.phone, view);
@@ -690,9 +694,9 @@ fn waits_for_on() {
         new
     };
     let mut app = App::new(version(INT));
-    app.live.on(&mut app.phone, APP, 1, 0);
-    app.live.on(&mut app.phone, APP, 1, 0);
-    app.live.on(&mut app.phone, APP, 1, 0);
+    app.on(APP, 1, 0);
+    app.on(APP, 1, 0);
+    app.on(APP, 1, 0);
     app.heard("began 2 0, start 3 1 0");
     app.load(version(INT), RELEASED);
     app.answer(3, Some(0));
@@ -700,4 +704,282 @@ fn waits_for_on() {
     app.load(version(TEXT), RELEASED);
     app.answer(6, Some(0));
     app.heard("loaded 7, ended 5 done 0");
+}
+
+// Rules that only docs/events.md has
+
+const OTHER: u32 = 6;
+
+/// Function 1 sets the likes to its input. Function 9 runs after each change of the app, and adds 1 to state 6.
+fn counts(event: &[Ins], after: &[Ins]) -> App {
+    let mut module = module(
+        &[(0, LIKES, INT), (0, OTHER, INT)],
+        &[(1, event), (9, after)],
+    );
+    module.after = vec![(0, 9)];
+    App::new(module)
+}
+
+const COUNT: [Ins; 3] = [Read(1, 0, OTHER), Add(1, 1, 1), Write(0, OTHER, 1)];
+
+/// It runs once after an event that changed something. What it changes itself starts it no more.
+#[test]
+fn after_a_change() {
+    let mut app = counts(&[Write(0, LIKES, 0), Write(0, LIKES, 0)], &COUNT);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, ended 2 done 3, began 3 0, ended 3 done 0");
+    app.holds(APP, OTHER, 1);
+}
+
+/// A bug and `else undo` in the same run leave nothing that changed.
+#[test]
+fn no_after_without_a_change() {
+    for (event, end) in [
+        (&[Num(1, 1)][..], "done 3"),
+        (&[Write(0, LIKES, 0), Bug], "bug"),
+        (&[Write(0, LIKES, 0), Undo], "done 3"),
+    ] {
+        let mut app = counts(event, &COUNT);
+        app.event(APP, 1, 3);
+        app.heard(&format!("began 2 0, ended 2 {end}"));
+        app.holds(APP, LIKES, 0);
+    }
+}
+
+/// It runs at the pause, and again when that change is taken back.
+#[test]
+fn after_an_undo() {
+    let mut app = counts(&[Write(0, LIKES, 0), Call(1, 1, 0, true)], &COUNT);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, start 3 1 3, began 4 0, ended 4 done 0");
+    app.answer(3, None);
+    app.heard("ended 2 undone, began 5 0, ended 5 done 0");
+    app.holds(APP, LIKES, 0);
+    app.holds(APP, OTHER, 2);
+}
+
+/// Two events come while it waits. It runs once more for both.
+#[test]
+fn after_that_still_runs() {
+    let mut app = counts(&[Write(0, LIKES, 0)], &[Call(1, 1, 0, false)]);
+    app.event(APP, 1, 1);
+    app.event(APP, 1, 2);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, ended 2 done 1, began 3 0, start 4 1 0, began 5 0, ended 5 done 2, began 6 0, ended 6 done 3");
+    app.answer(4, Some(0));
+    app.heard("ended 3 done 0, began 7 0, start 8 1 0");
+    app.answer(8, Some(0));
+    app.heard("ended 7 done 0");
+}
+
+/// It calls a `single fn` that changes something each time. That ends too.
+#[test]
+fn after_calls_a_single() {
+    let after = [Single(1, 2, 0, 0, false)];
+    let mut module = module(
+        &[(0, LIKES, INT)],
+        &[
+            (1, &[Write(0, LIKES, 0)]),
+            (2, &[Write(0, LIKES, 0)]),
+            (9, &after),
+        ],
+    );
+    module.after = vec![(0, 9)];
+    let mut app = App::new(module);
+    app.event(APP, 1, 1);
+    app.heard("began 2 0, ended 2 done 1, began 3 0, began 4 0, ended 4 done 0, ended 3 done 0");
+}
+
+/// The app comes first, then its scopes by number, and one that waits is answered after them.
+#[test]
+fn after_in_each_scope() {
+    let event = [Enter(0, ACCOUNT, 1), Single(1, 2, 0, 0, false)];
+    let mut module = module(
+        &[],
+        &[
+            (1, &event),
+            (2, &[Done(0)]),
+            (8, &[Num(0, 8)]),
+            (9, &[Num(0, 9)]),
+        ],
+    );
+    module.after = vec![(ACCOUNT, 8), (0, 9)];
+    let mut app = App::new(module);
+    app.event(APP, 1, 0);
+    app.heard("began 2 0, opened 3, began 4 0, began 5 0, ended 5 done 9, began 6 0, ended 6 done 8, ended 4 done 0, ended 2 done 0");
+}
+
+/// `Undo` takes back what the event changed before and after a pause, and what its parts did. Then the event goes on.
+#[test]
+fn undo_goes_on() {
+    let event = [
+        Num(1, 1),
+        Write(0, LIKES, 1),
+        Together(2, vec![(2, 0)], false),
+        Undo,
+        Num(1, 7),
+        Write(0, OTHER, 1),
+    ];
+    let part = [Num(1, 2), Write(0, LIKES, 1), Write(0, OTHER, 1)];
+    let states = [(0, LIKES, INT), (0, OTHER, INT)];
+    let mut app = App::new(module(&states, &[(1, &event), (2, &part)]));
+    app.event(APP, 1, 0);
+    app.heard("began 2 0, began 3 0, ended 3 done 0, ended 2 done 0");
+    app.holds(APP, LIKES, 0);
+    app.holds(APP, OTHER, 7);
+    assert_eq!(app.notes(), 0);
+}
+
+/// The first values of account 2 have a bug. Account 1 stays open, and what the event changed goes back.
+#[test]
+fn open_with_a_bug() {
+    let switch = [Num(1, 3), Write(0, LIKES, 1), Enter(0, ACCOUNT, 2)];
+    let states = [(0, LIKES, INT), (ACCOUNT, OTHER, INT)];
+    let mut module = module(&states, &[(1, &[Enter(0, ACCOUNT, 1)]), (2, &switch)]);
+    module.bad = Some(2);
+    let mut app = App::new(module);
+    app.event(APP, 1, 0);
+    app.event(APP, 2, 0);
+    app.heard("began 2 0, opened 3, ended 2 done 0, began 4 0, ended 4 bug");
+    app.holds(APP, LIKES, 0);
+    assert_eq!(
+        app.live.scopes().collect::<Vec<_>>(),
+        [(1, 0), (3, ACCOUNT)]
+    );
+}
+
+/// The new version has no accounts. The open one closes with the last task of the old version.
+#[test]
+fn kind_is_gone() {
+    let open = [Enter(0, ACCOUNT, 1), Call(1, 1, 0, false)];
+    let mut app = App::new(module(&[(ACCOUNT, OTHER, INT)], &[(1, &open)]));
+    app.event(APP, 1, 0);
+    let mut new = module(&[], &[]);
+    new.gone = vec![ACCOUNT];
+    app.load(new, RELEASED);
+    app.heard("began 2 0, opened 3, start 4 1 0, loaded 5");
+    app.answer(4, Some(0));
+    app.heard("ended 2 done 0, closed 3");
+}
+
+/// An answer of another type ends the task as a bug does, and an event with such an input is dropped.
+#[test]
+fn does_not_fit() {
+    let mut app = App::new(asks(INT));
+    app.live.event(&mut app.phone, APP, 1, vec![Value::Nil]);
+    app.event(APP, 1, 0);
+    app.live.answer(&mut app.phone, 3, vec![Value::Nil]);
+    app.heard("refused, began 2 0, start 3 1 0, ended 2 bug");
+}
+
+// States that are `saved`
+
+/// A folder for one test, new at the start and gone at the end.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let name = format!("drip-live-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).expect("a new folder");
+        Folder(path)
+    }
+
+    /// The app starts with what an earlier one left here.
+    fn start(&self, mut module: Module) -> App {
+        module.saved = vec![LIKES, OTHER];
+        App::with(module, Some(Saved::open(&self.0).expect("it opens")))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The app and each account have their own. With another type it counts as never saved, and the old value stays on the phone.
+#[test]
+fn saved_comes_back() {
+    let folder = Folder::new("comes-back");
+    let version = |shape| {
+        let states = [(0, LIKES, shape), (ACCOUNT, OTHER, INT)];
+        let funcs: [(u32, &[Ins]); 3] = [
+            (1, &[Write(0, LIKES, 0), Enter(0, ACCOUNT, 1)]),
+            (2, &[Write(0, OTHER, 0)]),
+            (3, &[Enter(0, ACCOUNT, 2)]),
+        ];
+        module(&states, &funcs)
+    };
+    let account = |app: &App| app.live.scopes().last().unwrap().0;
+    let mut app = folder.start(version(INT));
+    app.event(APP, 1, 4);
+    app.event(account(&app), 2, 7);
+    app.event(APP, 3, 0);
+    app.holds(account(&app), OTHER, 0);
+    app.event(APP, 1, 5);
+    app.holds(account(&app), OTHER, 7);
+    drop(app);
+
+    folder.start(version(TEXT)).holds(APP, LIKES, 0);
+    let mut app = folder.start(version(INT));
+    app.holds(APP, LIKES, 5);
+    app.event(APP, 1, 6);
+    app.holds(account(&app), OTHER, 7);
+}
+
+/// An event sets the value of its account, closes that and opens the same one again. The new one finds it.
+#[test]
+fn saved_before_it_closes() {
+    let folder = Folder::new("closes");
+    let again = [
+        Write(0, OTHER, 0),
+        Exit(1, ACCOUNT),
+        Enter(1, ACCOUNT, 1),
+        Bug,
+    ];
+    let funcs: [(u32, &[Ins]); 2] = [(1, &[Enter(0, ACCOUNT, 1)]), (2, &again)];
+    let mut app = folder.start(module(&[(ACCOUNT, OTHER, INT)], &funcs));
+    app.event(APP, 1, 0);
+    app.event(3, 2, 7);
+    app.heard("began 2 0, opened 3, ended 2 done 0, began 4 0, closed 3, opened 5, ended 4 bug");
+    app.holds(5, OTHER, 7);
+}
+
+/// What `else undo` and a bug take back isn't on the phone either.
+#[test]
+fn saved_and_taken_back() {
+    let folder = Folder::new("taken-back");
+    let version = || {
+        let like = [Write(0, LIKES, 0), Call(1, 1, 0, true)];
+        let bug = [Write(0, LIKES, 0), Bug];
+        let set = [Write(0, LIKES, 0)];
+        module(&[(0, LIKES, INT)], &[(1, &like), (2, &bug), (3, &set)])
+    };
+    let mut app = folder.start(version());
+    app.event(APP, 3, 1);
+    app.event(APP, 1, 2);
+    app.answer(4, None);
+    app.event(APP, 2, 3);
+    drop(app);
+    folder.start(version()).holds(APP, LIKES, 1);
+}
+
+/// Only a field of the record changes. Later a new version comes that has this state, after one without it.
+#[test]
+fn saved_records() {
+    let folder = Folder::new("records");
+    let make = [Make(1), Set(1, 20, 0), Write(0, LIKES, 1)];
+    let change = [Read(1, 0, LIKES), Set(1, 21, 0)];
+    let version = |states: &[_]| module(states, &[(1, &make), (2, &change)]);
+    let both = [(0, LIKES, INT), (0, OTHER, INT)];
+    let mut app = folder.start(version(&both));
+    app.event(APP, 1, 4);
+    app.event(APP, 2, 5);
+    drop(app);
+    let mut app = folder.start(version(&both[1..]));
+    let mut new = version(&both);
+    new.saved = vec![LIKES];
+    app.load(new, RELEASED);
+    assert_eq!(app.value(app.state(APP, LIKES), 1), "(4 5)");
 }

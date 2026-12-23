@@ -1,6 +1,8 @@
 //! What the bookkeeping costs by itself. Nothing is interpreted here.
 
-use drip_engine::live::{APP, Cell, Code, End, Func, Live, Out, Outside, Rest, Running, With};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Start, Value};
+use drip_code::{Checked, Module, check};
+use drip_engine::live::{Live, Out, Outside};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -18,103 +20,177 @@ const WAITS: u32 = 5;
 
 struct Fields {
     values: Vec<u64>,
-    call: u64,
+    /// The number of each task, its function, and how often it ran
+    tasks: Vec<(u64, u32, u32)>,
 }
 
-impl Fields {
-    fn write(&mut self, task: &mut Running, row: u32, value: u64) {
-        let cell = Cell::Field { column: 0, row };
-        task.changes(cell, self.values[row as usize]);
-        self.values[row as usize] = value;
+impl Interpreter for Fields {
+    fn load(&mut self, _: u64, _: Checked) -> Code {
+        let start = |name| Start {
+            name,
+            kind: 0,
+            inputs: 0,
+            after: false,
+        };
+        Code {
+            starts: (NOTHING..=WAITS).map(start).collect(),
+            ..Code::default()
+        }
     }
-}
 
-impl Outside for Fields {
-    fn run(&mut self, task: &mut Running, with: With) -> Rest {
-        let func = task.func();
-        let (cells, writes) = match func {
+    fn open(&mut self, _: u64, _: u64, _: u32, _: u64, _: &mut impl Engine) -> bool {
+        true
+    }
+
+    fn begin(&mut self, task: u64, _: u64, start: u32, _: u64, _: Vec<Value>) -> bool {
+        self.tasks.push((task, start, 0));
+        true
+    }
+
+    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+        let found = self.tasks.iter_mut().rev().find(|t| t.0 == task);
+        let (_, func, runs) = found.expect("it began");
+        *runs += 1;
+        match (*runs, *func) {
+            (2, _) => return Rest::Undo,
+            (3, _) => return Rest::Stopped,
+            _ => {}
+        }
+        let (cells, writes) = match *func {
             TAP | LIKE => (10, 10),
             SAME => (1, 10_000),
             MANY => (10_000, 10_000),
             _ => (1, 0),
         };
-        match with {
-            With::Start(input) => {
-                for n in 0..writes {
-                    self.write(task, n % cells, input + u64::from(n));
-                }
-                if func == LIKE || func == WAITS {
-                    Rest::Call {
-                        effect: 0,
-                        input: 0,
-                    }
-                } else {
-                    Rest::End(End::Done(0))
-                }
-            }
-            With::Answer(value) => Rest::End(End::Done(value)),
-            With::Failed => Rest::End(End::Undone),
-            With::Parts => unreachable!("no function here has parts"),
+        for n in 0..writes {
+            let row = n % cells;
+            let value = &mut self.values[row as usize];
+            engine.changes(Cell::Field { column: 0, row }, *value);
+            *value = task + u64::from(n);
+        }
+        match *func {
+            LIKE | WAITS => Rest::Ask { effect: 0 },
+            _ => Rest::Done,
         }
     }
 
-    fn part(&mut self, _: u64, _: u32, _: u64) {}
-
-    fn set(&mut self, cell: Cell, value: u64) {
+    fn set(&mut self, cell: Cell, old: u64) {
         if let Cell::Field { row, .. } = cell {
-            self.values[row as usize] = value;
+            self.values[row as usize] = old;
         }
     }
 
-    fn same(&self, _: u32, a: u64, b: u64) -> bool {
-        a == b
+    fn free(&mut self, task: u64) {
+        let at = self.tasks.iter().rposition(|t| t.0 == task);
+        self.tasks.remove(at.expect("it began"));
     }
 
-    fn forget(&mut self, _: u64, _: u32) {}
+    fn inside(&self, _: u64) -> Vec<u64> {
+        Vec::new()
+    }
 
-    fn unload(&mut self, _: u64) {}
+    fn asked(&self, _: u64) -> Vec<Value> {
+        Vec::new()
+    }
 
+    fn answer(&mut self, _: u64, _: Vec<Value>) -> bool {
+        true
+    }
+
+    // Nothing here comes to these.
+    fn name(&mut self, _: &str) -> u32 {
+        unreachable!()
+    }
+    fn text(&self, _: u32) -> &str {
+        unreachable!()
+    }
+    fn unload(&mut self, _: u64) {
+        unreachable!()
+    }
+    fn fill(&mut self, _: &mut impl Engine) -> usize {
+        unreachable!()
+    }
+    fn close(&mut self, _: u64) {
+        unreachable!()
+    }
+    fn forget(&mut self, _: u64, _: u32) {
+        unreachable!()
+    }
+    fn key_values(&self, _: u64) -> Vec<Value> {
+        unreachable!()
+    }
+    fn state_values(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+        unreachable!()
+    }
+    fn begin_single(&mut self, _: u64, _: u64) {
+        unreachable!()
+    }
+    fn begin_part(&mut self, _: u64, _: u64, _: u32) {
+        unreachable!()
+    }
+    fn opened(&mut self, _: u64, _: u64) {
+        unreachable!()
+    }
+    fn same(&self, _: u64, _: u64) -> bool {
+        unreachable!()
+    }
+    fn pass(&mut self, _: u64, _: u64) {
+        unreachable!()
+    }
+    fn failed(&self, _: u64) -> bool {
+        unreachable!()
+    }
+    fn join(&mut self, _: &[Option<u64>], _: u64) {
+        unreachable!()
+    }
+    fn clean(&mut self, _: usize, _: &impl Engine) -> bool {
+        unreachable!()
+    }
+}
+
+/// Remembers the last call.
+struct Phone(u64);
+
+impl Outside for Phone {
     fn say(&mut self, out: Out) {
         if let Out::Start { call, .. } = black_box(out) {
-            self.call = call;
+            self.0 = call;
         }
     }
 }
 
 /// An app where ten other tasks wait.
-fn app() -> (Live, Fields) {
-    let funcs = (NOTHING..=WAITS).map(|name| Func { name, input: 0 });
-    let mut live = Live::new(Code {
-        states: Vec::new(),
-        funcs: funcs.collect(),
-    });
-    let mut fields = Fields {
+fn app() -> (Live<Fields>, Phone) {
+    let fields = Fields {
         values: vec![0; 10_000],
-        call: 0,
+        tasks: Vec::new(),
     };
+    let mut phone = Phone(0);
+    let module = check(Module::default()).expect("an empty module");
+    let mut live = Live::new(fields, module, None, &mut phone);
     for _ in 0..10 {
-        live.event(&mut fields, APP, WAITS, 0);
+        live.event(&mut phone, APP, WAITS, Vec::new());
     }
-    (live, fields)
+    (live, phone)
 }
 
 pub fn taps(count: u64) {
-    let (mut live, mut fields) = app();
-    for n in 0..count {
-        live.event(&mut fields, APP, TAP, n);
+    let (mut live, mut phone) = app();
+    for _ in 0..count {
+        live.event(&mut phone, APP, TAP, Vec::new());
     }
 }
 
 fn measure(name: &str, func: u32, count: u64, parts: u64) {
-    let (mut live, mut fields) = app();
+    let (mut live, mut phone) = app();
     let mut best = f64::MAX;
     for _ in 0..7 {
         let start = Instant::now();
-        for n in 0..count {
-            live.event(&mut fields, APP, black_box(func), n);
+        for _ in 0..count {
+            live.event(&mut phone, APP, black_box(func), Vec::new());
             if func == LIKE {
-                let call = fields.call;
-                live.answer(&mut fields, call, None);
+                let call = phone.0;
+                live.answer(&mut phone, call, Vec::new());
             }
         }
         best = best.min(start.elapsed().as_nanos() as f64 / (count * parts) as f64);

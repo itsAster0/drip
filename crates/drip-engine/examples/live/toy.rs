@@ -1,11 +1,12 @@
-//! Runs the instructions of the model in `model/Drip/Live.lean`, so that the same app runs there and here. It also stands in
-//! for memory and the phone, and writes down what it hears in the form of docs/live.md.
+//! Runs the instructions of the model in `model/Drip/Live.lean`, so that the same app runs there and here. It stands in for the
+//! interpreter, with made-up steps, and writes down what the outside hears in the form of docs/live.md.
 
 #![allow(dead_code, reason = "the example and the tests each use a part of it")]
 
-use drip_engine::live::{
-    Cell, Code, End, Func, Live, Out, Outside, Rest, Root, Running, State, With,
-};
+use drip_code::border::{Cell, Code, Engine, Interpreter, Kind, Rest, Start, State, Value};
+use drip_code::{Checked, check};
+use drip_engine::live::{APP, End, Live, Out, Outside};
+use drip_engine::saved::Saved;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -46,6 +47,8 @@ pub enum Ins {
     Into(usize),
     /// Back from there.
     Back,
+    /// Not in the model. Takes back all that the event changed, and goes on.
+    Undo,
 }
 
 /// A slot is a number times two, or a row times two and one.
@@ -72,219 +75,632 @@ pub struct Module {
     pub funcs: Vec<(u32, Vec<Ins>)>,
     /// The shape of what each function takes
     pub input: u64,
+    /// The functions with `after`: kind of the scope, name
+    pub after: Vec<(u32, u32)>,
+    /// Kinds of scopes that this version doesn't have
+    pub gone: Vec<u32>,
+    /// The key of a scope whose first values have a bug
+    pub bad: Option<u64>,
+    /// The names of states that are `saved`
+    pub saved: Vec<u32>,
 }
 
-impl Module {
-    fn code(&self) -> Code {
-        let state = |&(kind, name, shape): &_| State { kind, name, shape };
-        let func = |(name, _): &(u32, _)| Func {
-            name: *name,
-            input: self.input,
-        };
-        Code {
-            states: self.states.iter().map(state).collect(),
-            funcs: self.funcs.iter().map(func).collect(),
+enum Next {
+    Go,
+    /// `else undo`
+    Undo,
+    Over(Rest),
+}
+
+/// How a task that is done ended.
+#[derive(Clone, Copy, PartialEq)]
+enum Result {
+    Good(u64),
+    Failed,
+    /// Failed after it took back everything
+    Undone,
+}
+
+struct Frame {
+    version: u64,
+    func: u32,
+    scope: u64,
+    /// Scopes whose functions it's in right now, called from outside of them.
+    inside: Vec<u64>,
+    place: usize,
+    regs: [u64; 8],
+    /// What it began with, for a run of a `single fn`
+    input: Option<u64>,
+    next: Next,
+    into: usize,
+    undo: bool,
+    /// Function and input of the `Single` or of each part that it waits for, or the input of the effect
+    wanted: Vec<(u32, u64)>,
+    single: u64,
+    result: Option<Result>,
+    /// For a part: the task that waits for it, and the place there.
+    around: Option<(u64, u32)>,
+}
+
+impl Frame {
+    /// Goes on with a value, or after a failure.
+    fn got(&mut self, value: Option<u64>) {
+        self.wanted.clear();
+        match value {
+            None if self.undo => self.next = Next::Undo,
+            value => self.regs[self.into] = value.unwrap_or(0),
         }
     }
 }
 
-struct Frame {
-    place: usize,
-    regs: [u64; 8],
-    into: usize,
-    undo: bool,
-}
-
 #[derive(Default)]
-pub struct Phone {
+pub struct Toy {
     modules: BTreeMap<u64, Rc<Module>>,
     /// Gets its number while it loads.
     new: Option<Rc<Module>>,
-    pub state: BTreeMap<(u64, u32), u64>,
-    rows: Vec<BTreeMap<u32, u64>>,
+    names: Vec<String>,
+    /// Kind, name and shape of each state. Its place is its number.
+    cells: Vec<(u32, u32, u64)>,
+    state: BTreeMap<(u64, u32), u64>,
+    rows: Vec<Option<BTreeMap<u32, u64>>>,
+    /// Parent, kind and key of each scope that isn't closed yet
+    scopes: BTreeMap<u64, (u64, u32, u64)>,
+    /// The kinds of scopes that hold a source with inputs
+    sources: BTreeSet<u32>,
     frames: BTreeMap<u64, Frame>,
-    said: Vec<Out>,
+    /// How each task ended that was ever done
+    results: BTreeMap<u64, Result>,
+    /// How many notes there were at the last cleanup
+    notes: usize,
 }
 
-impl Phone {
+impl Toy {
     fn get(&self, cell: Cell) -> u64 {
         let value = match cell {
-            Cell::State { scope, name } => self.state.get(&(scope, name)),
-            Cell::Field { column, row } => self.rows[row as usize].get(&column),
+            Cell::State { scope, value } => self.state.get(&(scope, value)),
+            Cell::Field { column, row } => self.row(row).get(&column),
         };
         value.copied().unwrap_or(0)
     }
 
-    fn write(&mut self, task: &mut Running, cell: Cell, value: u64) {
-        task.changes(cell, self.get(cell));
+    fn row(&self, row: u32) -> &BTreeMap<u32, u64> {
+        self.rows[row as usize].as_ref().expect("nobody freed it")
+    }
+
+    fn write(&mut self, engine: &mut impl Engine, cell: Cell, value: u64) {
+        engine.changes(cell, self.get(cell));
         self.set(cell, value);
     }
 
-    fn go(&mut self, task: &mut Running, frame: &mut Frame) -> Rest {
-        let module = self.modules[&task.version()].clone();
-        let (_, code) = module
-            .funcs
-            .iter()
-            .find(|f| f.0 == task.func())
-            .expect("the function is there");
-        loop {
-            let ins = code.get(frame.place).cloned().unwrap_or(Ins::Done(0));
-            frame.place += 1;
-            let regs = &mut frame.regs;
-            match ins {
-                Ins::Num(r, n) => regs[r] = number(n),
-                Ins::Add(r, a, n) => match as_number(regs[a]) {
-                    Some(x) => regs[r] = number(x + n),
-                    None => return Rest::End(End::Bug),
-                },
-                Ins::Read(r, up, name) => {
-                    let scope = task.scope(up);
-                    regs[r] = self.get(Cell::State { scope, name });
-                }
-                Ins::Peek(r, up, kind, key, name) => {
-                    let found = task.live().find(task.scope(up), kind, number(key as i64));
-                    regs[r] = found.map_or(0, |scope| self.get(Cell::State { scope, name }));
-                }
-                Ins::Write(up, name, a) => {
-                    let scope = task.scope(up);
-                    self.write(task, Cell::State { scope, name }, regs[a]);
-                }
-                Ins::Make(r) => {
-                    regs[r] = (self.rows.len() as u64) << 1 | 1;
-                    self.rows.push(BTreeMap::new());
-                }
-                Ins::Get(r, a, column) => match as_row(regs[a]) {
-                    Some(row) => regs[r] = self.get(Cell::Field { column, row }),
-                    None => return Rest::End(End::Bug),
-                },
-                Ins::Set(a, column, r) => match as_row(regs[a]) {
-                    Some(row) => self.write(task, Cell::Field { column, row }, regs[r]),
-                    None => return Rest::End(End::Bug),
-                },
-                Ins::Call(r, effect, a, undo) => {
-                    let input = regs[a];
-                    (frame.into, frame.undo) = (r, undo);
-                    return Rest::Call { effect, input };
-                }
-                Ins::Single(r, func, up, a, undo) => {
-                    let (scope, input) = (task.scope(up), regs[a]);
-                    (frame.into, frame.undo) = (r, undo);
-                    return Rest::Single { scope, func, input };
-                }
-                Ins::Together(r, parts, undo) => {
-                    (frame.into, frame.undo) = (r, undo);
-                    for (func, a) in parts {
-                        task.part(func, regs[a]);
-                    }
-                    return Rest::Together;
-                }
-                Ins::Enter(up, kind, key) => {
-                    task.open(self, task.scope(up), kind, key);
-                }
-                Ins::Exit(up, kind) => task.close(self, task.scope(up), kind),
-                Ins::Done(a) => return Rest::End(End::Done(regs[a])),
-                Ins::Fail => return Rest::End(End::Failed),
-                Ins::Bug => return Rest::End(End::Bug),
-                Ins::Into(a) => {
-                    let scope = as_number(regs[a]).expect("the number of a scope");
-                    if task.enter(scope as u64).is_err() {
-                        return Rest::End(End::Stopped);
-                    }
-                }
-                Ins::Back => task.leave(),
+    /// A record has fields 20 and 21.
+    fn outside(&self, value: u64, deep: usize) -> Option<Value> {
+        let Some(row) = as_row(value) else {
+            return as_number(value).map(Value::Int);
+        };
+        if deep > Value::DEEPEST {
+            return None;
+        }
+        let field = |column| self.outside(self.get(Cell::Field { column, row }), deep + 1);
+        Some(Value::Record(vec![field(20)?, field(21)?]))
+    }
+
+    fn slot(&mut self, value: &Value) -> u64 {
+        match value {
+            Value::Int(n) => number(*n),
+            Value::Record(fields) => {
+                let fields = [20, 21].into_iter().zip(fields);
+                let row = fields.map(|(column, v)| (column, self.slot(v))).collect();
+                self.rows.push(Some(row));
+                (self.rows.len() as u64 - 1) << 1 | 1
+            }
+            _ => panic!("no such value here"),
+        }
+    }
+
+    /// All are 0, apart from what the phone kept.
+    fn first_values(&mut self, scope: u64, engine: &impl Engine) {
+        let kind = self.scopes[&scope].1;
+        for first in 0..self.cells.len() as u32 {
+            if self.cells[first as usize].0 == kind
+                && !self.state.contains_key(&(scope, first))
+                && let Some(values) = engine.saved(scope, first)
+            {
+                let value = self.slot(&values[0]);
+                self.state.insert((scope, first), value);
             }
         }
     }
+
+    fn cell(&self, version: u64, scope: u64, name: u32) -> Option<Cell> {
+        let &(_, kind, _) = self.scopes.get(&scope)?;
+        let states = &self.modules[&version].states;
+        let state = states.iter().find(|s| (s.0, s.1) == (kind, name))?;
+        let value = self.cells.iter().position(|c| c == state)? as u32;
+        Some(Cell::State { scope, value })
+    }
+
+    fn up(&self, frame: &Frame, up: usize) -> u64 {
+        let own = *frame.inside.last().unwrap_or(&frame.scope);
+        (0..up).fold(own, |scope, _| self.scopes[&scope].0)
+    }
+
+    /// Whether the scope is still open. The interpreter only hears that it closed when no task runs.
+    fn is_open(&self, engine: &impl Engine, scope: u64) -> bool {
+        scope == APP
+            || self.scopes.get(&scope).is_some_and(|&(parent, kind, _)| {
+                let open = engine.current(parent, kind) == Some(scope);
+                open && self.is_open(engine, parent)
+            })
+    }
+
+    fn go(&mut self, frame: &mut Frame, engine: &mut impl Engine) -> Rest {
+        match frame.next {
+            Next::Go => {}
+            Next::Undo => {
+                // Whoever waits for a run of a `single fn` gets the failure.
+                frame.next = Next::Over(if frame.input.is_some() {
+                    frame.result = Some(Result::Undone);
+                    Rest::Done
+                } else {
+                    Rest::Stopped
+                });
+                return Rest::Undo;
+            }
+            Next::Over(rest) => return rest,
+        }
+        let module = self.modules[&frame.version].clone();
+        let mut funcs = module.funcs.iter();
+        let (_, code) = funcs.find(|f| f.0 == frame.func).expect("it's there");
+        loop {
+            let ins = code.get(frame.place).cloned().unwrap_or(Ins::Done(0));
+            frame.place += 1;
+            match ins {
+                Ins::Num(r, n) => frame.regs[r] = number(n),
+                Ins::Add(r, a, n) => match as_number(frame.regs[a]) {
+                    Some(x) => frame.regs[r] = number(x + n),
+                    None => return Rest::Bug,
+                },
+                Ins::Read(r, up, name) => {
+                    let cell = self.cell(frame.version, self.up(frame, up), name);
+                    frame.regs[r] = self.get(cell.expect("the state is there"));
+                }
+                Ins::Peek(r, up, kind, key, name) => {
+                    let parent = self.up(frame, up);
+                    let wanted = (parent, kind, number(key as i64));
+                    let mut scopes = self.scopes.iter();
+                    let found = scopes.find(|s| *s.1 == wanted).map(|s| *s.0);
+                    let found = found.filter(|_| self.is_open(engine, parent));
+                    let cell = found.and_then(|scope| self.cell(frame.version, scope, name));
+                    frame.regs[r] = cell.map_or(0, |cell| self.get(cell));
+                }
+                Ins::Write(up, name, a) => {
+                    let cell = self.cell(frame.version, self.up(frame, up), name);
+                    self.write(engine, cell.expect("the state is there"), frame.regs[a]);
+                }
+                Ins::Make(r) => {
+                    frame.regs[r] = (self.rows.len() as u64) << 1 | 1;
+                    self.rows.push(Some(BTreeMap::new()));
+                }
+                Ins::Get(r, a, column) => match as_row(frame.regs[a]) {
+                    Some(row) => frame.regs[r] = self.get(Cell::Field { column, row }),
+                    None => return Rest::Bug,
+                },
+                Ins::Set(a, column, r) => match as_row(frame.regs[a]) {
+                    Some(row) => self.write(engine, Cell::Field { column, row }, frame.regs[r]),
+                    None => return Rest::Bug,
+                },
+                Ins::Call(r, effect, a, undo) => {
+                    (frame.into, frame.undo) = (r, undo);
+                    frame.wanted = vec![(effect, frame.regs[a])];
+                    return Rest::Ask { effect };
+                }
+                Ins::Single(r, start, up, a, undo) => {
+                    let scope = self.up(frame, up);
+                    (frame.into, frame.undo, frame.single) = (r, undo, scope);
+                    frame.wanted = vec![(start, frame.regs[a])];
+                    return Rest::Single { start, scope };
+                }
+                Ins::Together(r, parts, undo) => {
+                    (frame.into, frame.undo) = (r, undo);
+                    let input = |(func, a): (u32, usize)| (func, frame.regs[a]);
+                    frame.wanted = parts.into_iter().map(input).collect();
+                    let parts = frame.wanted.len() as u32;
+                    return Rest::Together { parts };
+                }
+                Ins::Enter(up, kind, key) => {
+                    let parent = self.up(frame, up);
+                    // In the model nothing happens then. An app would be stopped.
+                    if self.is_open(engine, parent) {
+                        return Rest::Open { parent, kind, key };
+                    }
+                }
+                Ins::Exit(up, kind) => {
+                    if let Some(scope) = engine.current(self.up(frame, up), kind) {
+                        return Rest::Close { scope };
+                    }
+                }
+                Ins::Done(a) => {
+                    let value = frame.regs[a];
+                    // A source is fetched by the function with its name, which sets it at the end.
+                    if let Some(cell) = self.cell(frame.version, frame.scope, frame.func) {
+                        self.write(engine, cell, value);
+                    }
+                    frame.result = Some(Result::Good(value));
+                    return Rest::Done;
+                }
+                Ins::Fail => {
+                    frame.result = Some(Result::Failed);
+                    return Rest::Done;
+                }
+                Ins::Bug => return Rest::Bug,
+                Ins::Into(a) => {
+                    let scope = as_number(frame.regs[a]).expect("the number of a scope");
+                    if !self.scopes.contains_key(&(scope as u64)) {
+                        return Rest::Stopped;
+                    }
+                    frame.inside.push(scope as u64);
+                }
+                Ins::Back => {
+                    frame.inside.pop();
+                }
+                Ins::Undo => return Rest::Undo,
+            }
+        }
+    }
+
+    fn add(&mut self, task: u64, version: u64, func: u32, scope: u64, input: u64) -> &mut Frame {
+        let frame = Frame {
+            version,
+            func,
+            scope,
+            inside: Vec::new(),
+            place: 0,
+            regs: [input, 0, 0, 0, 0, 0, 0, 0],
+            input: None,
+            next: Next::Go,
+            into: 0,
+            undo: false,
+            wanted: Vec::new(),
+            single: 0,
+            result: None,
+            around: None,
+        };
+        assert!(self.frames.insert(task, frame).is_none(), "a new number");
+        self.frames.get_mut(&task).unwrap()
+    }
+
+    fn result(&self, task: u64) -> Result {
+        self.frames[&task].result.expect("it's done")
+    }
+
+    fn frame(&mut self, task: u64) -> &mut Frame {
+        self.frames.get_mut(&task).expect("it's there")
+    }
 }
 
-impl Outside for Phone {
-    fn run(&mut self, task: &mut Running, with: With) -> Rest {
-        let mut frame = match (with, self.frames.remove(&task.number())) {
-            (With::Start(input), None) => Frame {
-                place: 0,
-                regs: [input, 0, 0, 0, 0, 0, 0, 0],
-                into: 0,
-                undo: false,
-            },
-            (With::Answer(value), Some(mut frame)) => {
-                frame.regs[frame.into] = value;
-                frame
+impl Interpreter for Toy {
+    fn name(&mut self, text: &str) -> u32 {
+        let at = self.names.iter().position(|n| n == text);
+        at.unwrap_or_else(|| {
+            self.names.push(text.into());
+            self.names.len() - 1
+        }) as u32
+    }
+
+    fn text(&self, name: u32) -> &str {
+        &self.names[name as usize]
+    }
+
+    fn load(&mut self, version: u64, _: Checked) -> Code {
+        let module = self.new.take().expect("a module that loads");
+        // The numbers of the test come first, so that they are their own names.
+        for state in &module.states {
+            while self.names.len() <= state.1 as usize {
+                self.names.push(format!("state {}", self.names.len()));
             }
-            (With::Parts, Some(mut frame)) => {
-                frame.regs[frame.into] = number(1);
-                frame
+        }
+        let kinds = (1..10).filter(|k| !module.gone.contains(k));
+        let kinds = kinds.map(|kind| Kind {
+            kind,
+            name: self.name(&format!("kind {kind}")),
+            parent: 0,
+        });
+        let kinds = kinds.collect();
+        let state = |state: &(u32, u32, u64)| {
+            let means = self.name(&format!("type {}", state.2));
+            let known = self.cells.iter().position(|c| c == state);
+            let first = known.unwrap_or_else(|| {
+                self.cells.push(*state);
+                self.cells.len() - 1
+            });
+            State {
+                kind: state.0,
+                name: state.1,
+                first: first as u32,
+                count: 1,
+                saved: module.saved.contains(&state.1),
+                means,
             }
-            (With::Failed, Some(frame)) if frame.undo => return Rest::End(End::Undone),
-            (With::Failed, Some(mut frame)) => {
-                frame.regs[frame.into] = 0;
-                frame
-            }
-            _ => panic!("a task starts once, and gets answers after that"),
         };
-        let rest = self.go(task, &mut frame);
-        self.frames.insert(task.number(), frame);
-        rest
-    }
-
-    fn part(&mut self, task: u64, place: u32, value: u64) {
-        let frame = self.frames.get_mut(&task).expect("it waits");
-        frame.regs[frame.into + 1 + place as usize] = value;
-    }
-
-    fn set(&mut self, cell: Cell, value: u64) {
-        match cell {
-            Cell::State { scope, name } => self.state.insert((scope, name), value),
-            Cell::Field { column, row } => self.rows[row as usize].insert(column, value),
+        let states = module.states.iter().map(state).collect();
+        let after = |name| module.after.iter().find(|a| a.1 == name);
+        let start = |&(name, _): &(u32, _)| Start {
+            name,
+            kind: after(name).map_or(0, |a| a.0),
+            inputs: module.input as u32,
+            after: after(name).is_some(),
         };
-    }
-
-    fn same(&self, _: u32, a: u64, b: u64) -> bool {
-        a == b
-    }
-
-    fn forget(&mut self, scope: u64, name: u32) {
-        self.state.remove(&(scope, name));
+        let code = Code {
+            kinds,
+            states,
+            starts: module.funcs.iter().map(start).collect(),
+        };
+        self.modules.insert(version, module);
+        code
     }
 
     fn unload(&mut self, version: u64) {
         self.modules.remove(&version).expect("it was loaded");
+        assert!(self.frames.values().all(|f| f.version != version));
     }
 
-    fn say(&mut self, out: Out) {
-        match out {
-            Out::Loaded { version } => {
-                let new = self.new.take().expect("a module that loads");
-                self.modules.insert(version, new);
-            }
-            Out::Ended { task, .. } => {
-                self.frames.remove(&task);
-            }
-            _ => {}
+    fn open(
+        &mut self,
+        scope: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+        engine: &mut impl Engine,
+    ) -> bool {
+        self.scopes.insert(scope, (parent, kind, key));
+        self.first_values(scope, engine);
+        self.modules.values().all(|m| m.bad != Some(key))
+    }
+
+    fn fill(&mut self, engine: &mut impl Engine) -> usize {
+        for scope in self.scopes.keys().copied().collect::<Vec<_>>() {
+            self.first_values(scope, engine);
         }
+        0
+    }
+
+    fn close(&mut self, scope: u64) {
+        self.scopes.remove(&scope).expect("it was open");
+        self.state.retain(|&(s, _), _| s != scope);
+    }
+
+    fn set(&mut self, cell: Cell, value: u64) {
+        match cell {
+            Cell::State { scope, value: at } => {
+                assert!(self.scopes.contains_key(&scope), "the scope is there");
+                self.state.insert((scope, at), value);
+            }
+            Cell::Field { column, row } => {
+                let row = self.rows[row as usize].as_mut();
+                row.expect("nobody freed it").insert(column, value);
+            }
+        }
+    }
+
+    fn forget(&mut self, scope: u64, first: u32) {
+        self.state.remove(&(scope, first));
+    }
+
+    fn key_values(&self, key: u64) -> Vec<Value> {
+        vec![Value::Int(key as i64)]
+    }
+
+    fn state_values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
+        let value = self.get(Cell::State { scope, value });
+        Some(vec![self.outside(value, 0)?])
+    }
+
+    fn begin(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        inputs: Vec<Value>,
+    ) -> bool {
+        let (_, kind, key) = self.scopes[&scope];
+        let input = match inputs[..] {
+            [] if self.sources.contains(&kind) => key,
+            [] => 0,
+            [Value::Int(n)] => number(n),
+            _ => return false,
+        };
+        self.add(task, version, start, scope, input);
+        true
+    }
+
+    fn begin_single(&mut self, task: u64, caller: u64) {
+        let caller = &self.frames[&caller];
+        let (version, scope, (func, input)) = (caller.version, caller.single, caller.wanted[0]);
+        self.add(task, version, func, scope, input).input = Some(input);
+    }
+
+    fn begin_part(&mut self, task: u64, caller: u64, part: u32) {
+        let frame = &self.frames[&caller];
+        let (func, input) = frame.wanted[part as usize];
+        // In the model a part is in all scopes that the task around it is in.
+        let (version, scope, inside) = (frame.version, frame.scope, frame.inside.clone());
+        let new = self.add(task, version, func, scope, input);
+        (new.inside, new.around) = (inside, Some((caller, part)));
+    }
+
+    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+        let mut frame = self.frames.remove(&task).expect("it's there");
+        assert!(frame.wanted.is_empty(), "it got what it waited for");
+        assert!(frame.result.is_none() || matches!(frame.next, Next::Over(_)));
+        let rest = self.go(&mut frame, engine);
+        if rest == Rest::Done {
+            self.results.insert(task, frame.result.expect("it's done"));
+            frame.regs = [0; 8];
+        }
+        self.frames.insert(task, frame);
+        rest
+    }
+
+    fn inside(&self, task: u64) -> Vec<u64> {
+        let frame = &self.frames[&task];
+        let all = std::iter::once(&frame.scope).chain(&frame.inside);
+        all.copied().filter(|&s| s != APP).collect()
+    }
+
+    fn free(&mut self, task: u64) {
+        self.frames.remove(&task).expect("it's freed once");
+    }
+
+    fn asked(&self, task: u64) -> Vec<Value> {
+        let (_, input) = self.frames[&task].wanted[0];
+        vec![as_number(input).map_or(Value::Record(Vec::new()), Value::Int)]
+    }
+
+    fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
+        let value = match results[..] {
+            [Value::Bool(true), _] => None,
+            [Value::Bool(false), Value::Int(n)] => Some(number(n)),
+            _ => return false,
+        };
+        self.frame(task).got(value);
+        true
+    }
+
+    fn opened(&mut self, _: u64, scope: u64) {
+        assert!(self.scopes.contains_key(&scope));
+    }
+
+    /// Two records are compared too, because the model does it.
+    fn same(&self, run: u64, caller: u64) -> bool {
+        self.frames[&run].input == Some(self.frames[&caller].wanted[0].1)
+    }
+
+    fn pass(&mut self, run: u64, caller: u64) {
+        let value = match self.result(run) {
+            Result::Good(value) => Some(value),
+            _ => None,
+        };
+        self.frame(caller).got(value);
+    }
+
+    fn failed(&self, part: u64) -> bool {
+        !matches!(self.result(part), Result::Good(_))
+    }
+
+    fn join(&mut self, parts: &[Option<u64>], caller: u64) {
+        assert_eq!(parts.len(), self.frames[&caller].wanted.len());
+        let mut good = true;
+        for (place, part) in parts.iter().enumerate() {
+            // The model leaves what is in the register of one that was stopped.
+            match part.map(|part| self.result(part)) {
+                Some(Result::Good(value)) => {
+                    let frame = self.frame(caller);
+                    frame.regs[frame.into + 1 + place] = value;
+                }
+                _ => good = false,
+            }
+        }
+        self.frame(caller).got(good.then_some(number(1)));
+    }
+
+    /// Without work it only counts the notes. Otherwise it frees every row that nothing needs.
+    fn clean(&mut self, work: usize, engine: &impl Engine) -> bool {
+        let mut found: Vec<u32> = Vec::new();
+        self.notes = 0;
+        engine.notes(&mut |cell, old| {
+            self.notes += 1;
+            found.extend(as_row(old));
+            if let Cell::Field { row, .. } = cell {
+                found.push(row);
+            }
+        });
+        if work == 0 {
+            return true;
+        }
+        found.extend(self.state.values().copied().filter_map(as_row));
+        // The result of a part that is done takes the place of what its register held.
+        let mut taken = BTreeSet::new();
+        for frame in self.frames.values() {
+            if let (Some((caller, place)), Some(Result::Good(value))) = (frame.around, frame.result)
+            {
+                taken.insert((caller, self.frames[&caller].into + 1 + place as usize));
+                found.extend(as_row(value));
+            }
+        }
+        for (&task, frame) in &self.frames {
+            let regs = frame.regs.iter().enumerate();
+            let regs = regs.filter(|(at, _)| !taken.contains(&(task, *at)));
+            found.extend(regs.filter_map(|(_, &value)| as_row(value)));
+            found.extend(frame.input.and_then(as_row));
+        }
+        let mut needed = BTreeSet::new();
+        while let Some(row) = found.pop() {
+            if needed.insert(row) {
+                found.extend(self.row(row).values().copied().filter_map(as_row));
+            }
+        }
+        for (at, row) in self.rows.iter_mut().enumerate() {
+            if !needed.contains(&(at as u32)) {
+                *row = None;
+            }
+        }
+        false
+    }
+}
+
+#[derive(Default)]
+pub struct Phone {
+    said: Vec<Out>,
+}
+
+impl Outside for Phone {
+    fn say(&mut self, out: Out) {
         self.said.push(out);
     }
 }
 
+fn no_module() -> Checked {
+    check(drip_code::Module::default()).expect("an empty module")
+}
+
 /// An app that runs, and one method for each thing that can happen to it.
 pub struct App {
-    pub live: Live,
+    pub live: Live<Toy>,
     pub phone: Phone,
 }
 
 impl App {
     pub fn new(module: Module) -> Self {
-        let live = Live::new(module.code());
+        Self::with(module, None)
+    }
+
+    pub fn with(module: Module, saved: Option<Saved>) -> Self {
+        let vm = Toy {
+            new: Some(Rc::new(module)),
+            ..Toy::default()
+        };
         let mut phone = Phone::default();
-        phone.modules.insert(0, Rc::new(module));
+        let live = Live::new(vm, no_module(), saved, &mut phone);
         App { live, phone }
     }
 
     pub fn event(&mut self, scope: u64, func: u32, input: i64) {
-        self.live.event(&mut self.phone, scope, func, number(input));
+        let inputs = vec![Value::Int(input)];
+        self.live.event(&mut self.phone, scope, func, inputs);
+    }
+
+    pub fn on(&mut self, scope: u64, func: u32, input: i64) {
+        let inputs = vec![Value::Int(input)];
+        self.live.on(&mut self.phone, scope, func, inputs);
     }
 
     pub fn answer(&mut self, call: u64, answer: Option<i64>) {
-        self.live.answer(&mut self.phone, call, answer.map(number));
+        let results = vec![
+            Value::Bool(answer.is_none()),
+            Value::Int(answer.unwrap_or(0)),
+        ];
+        self.live.answer(&mut self.phone, call, results);
     }
 
     pub fn refresh(&mut self, scope: u64, source: u32) {
@@ -296,6 +712,7 @@ impl App {
     }
 
     pub fn source(&mut self, scope: u64, kind: u32, key: i64, shown: bool) -> Option<u64> {
+        self.live.vm.sources.insert(kind);
         self.live
             .source(&mut self.phone, scope, kind, number(key), shown)
     }
@@ -305,74 +722,19 @@ impl App {
     }
 
     pub fn load(&mut self, module: Module, now: bool) {
-        let code = module.code();
-        self.phone.new = Some(Rc::new(module));
-        self.live.load(&mut self.phone, code, now);
+        self.live.vm.new = Some(Rc::new(module));
+        self.live.load(&mut self.phone, no_module(), now);
     }
 
-    /// Moves every row that something still needs, and frees the rest.
+    /// Frees every row that nothing needs.
     pub fn cleanup(&mut self) {
-        let phone = &mut self.phone;
-        let mut found = Vec::new();
-        let mut find = |value: u64| found.extend(as_row(value));
-        phone.state.values().for_each(|&v| find(v));
-        phone
-            .frames
-            .values()
-            .flat_map(|f| f.regs)
-            .for_each(&mut find);
-        self.live.roots(|root| match root {
-            Root::Input { value, .. } | Root::Answer { value, .. } => find(*value),
-            Root::Old { cell, value } => {
-                find(*value);
-                if let Cell::Field { row, .. } = cell {
-                    find(u64::from(*row) << 1 | 1);
-                }
-            }
-        });
-        let mut needed = BTreeSet::new();
-        while let Some(row) = found.pop() {
-            if needed.insert(row) {
-                found.extend(
-                    phone.rows[row as usize]
-                        .values()
-                        .copied()
-                        .filter_map(as_row),
-                );
-            }
-        }
-        // The last one becomes the first, so that nearly every row gets another number.
-        let places: BTreeMap<u32, u32> = needed.iter().rev().copied().zip(0..).collect();
-        let place = |value: &mut u64| {
-            if let Some(row) = as_row(*value) {
-                *value = u64::from(places[&row]) << 1 | 1;
-            }
-        };
-        phone.rows = needed
-            .iter()
-            .rev()
-            .map(|&row| std::mem::take(&mut phone.rows[row as usize]))
-            .collect();
-        phone
-            .rows
-            .iter_mut()
-            .flat_map(BTreeMap::values_mut)
-            .for_each(place);
-        phone.state.values_mut().for_each(place);
-        phone
-            .frames
-            .values_mut()
-            .flat_map(|f| &mut f.regs)
-            .for_each(place);
-        self.live.roots(|root| match root {
-            Root::Input { value, .. } | Root::Answer { value, .. } => place(value),
-            Root::Old { cell, value } => {
-                place(value);
-                if let Cell::Field { row, .. } = cell {
-                    *row = places[row];
-                }
-            }
-        });
+        self.live.clean(1);
+    }
+
+    /// How many old values something can still go back to.
+    pub fn notes(&mut self) -> usize {
+        self.live.clean(0);
+        self.live.vm.notes
     }
 
     /// What the outside heard since the last time.
@@ -381,7 +743,7 @@ impl App {
     }
 
     pub fn rows(&self) -> usize {
-        self.phone.rows.len()
+        self.live.vm.rows.iter().flatten().count()
     }
 
     /// Records inside `deep` others are only called so.
@@ -389,15 +751,22 @@ impl App {
         match as_row(value) {
             Some(row) if deep > 0 => {
                 let field =
-                    |column| self.value(self.phone.get(Cell::Field { column, row }), deep - 1);
+                    |column| self.value(self.live.vm.get(Cell::Field { column, row }), deep - 1);
                 format!("({} {})", field(20), field(21))
             }
             _ => shown(value),
         }
     }
 
+    /// In the newest version that has it. 0 when the scope is gone.
     pub fn state(&self, scope: u64, name: u32) -> u64 {
-        self.phone.get(Cell::State { scope, name })
+        let mut versions = self.live.versions();
+        let cell = versions.find_map(|v| self.live.vm.cell(v, scope, name));
+        cell.map_or(0, |cell| self.live.vm.get(cell))
+    }
+
+    pub fn has_state(&self, scope: u64) -> bool {
+        self.live.vm.state.keys().any(|key| key.0 == scope)
     }
 
     /// Loaded versions, waiting tasks, and all state that a loaded version knows.
@@ -408,7 +777,7 @@ impl App {
         for (scope, kind) in self.live.scopes() {
             let mut names = Vec::new();
             for version in self.live.versions() {
-                for &(k, name, _) in &self.phone.modules[&version].states {
+                for &(k, name, _) in &self.live.vm.modules[&version].states {
                     if k == kind && !names.contains(&name) {
                         names.push(name);
                     }
@@ -426,6 +795,42 @@ impl App {
             state.join(" ")
         )
     }
+
+    /// In the form of docs/live.md. The results of a task are in the interpreter.
+    pub fn said_text(&self, said: &[Out]) -> String {
+        let text = |out: &Out| match out {
+            Out::Began { task, version } => format!("began {task} {version}"),
+            Out::Start {
+                call,
+                effect,
+                inputs,
+            } => match inputs[..] {
+                [Value::Int(n)] => format!("start {call} {effect} {n}"),
+                _ => format!("start {call} {effect} record"),
+            },
+            Out::Cancel { call } => format!("cancel {call}"),
+            Out::Dropped { call } => format!("dropped {call}"),
+            Out::Ended { task, end } => match end {
+                End::Done => match self.live.vm.results[task] {
+                    Result::Good(value) => format!("ended {task} done {}", shown(value)),
+                    Result::Failed => format!("ended {task} failed"),
+                    Result::Undone => format!("ended {task} undone"),
+                },
+                End::Undone => format!("ended {task} undone"),
+                End::Bug => format!("ended {task} bug"),
+                End::Stopped => format!("ended {task} stopped"),
+            },
+            Out::Opened { scope } => format!("opened {scope}"),
+            Out::Closed { scope } => format!("closed {scope}"),
+            Out::Loaded { version } => format!("loaded {version}"),
+            Out::Later => "later".into(),
+            Out::Joined { task } => format!("joined {task}"),
+            Out::Refused => "refused".into(),
+            Out::BadFirst => "bad first".into(),
+            Out::NotSaved(error) => format!("not saved: {error}"),
+        };
+        or_dash(said.iter().map(text).collect(), ", ")
+    }
 }
 
 fn or_dash(parts: Vec<String>, between: &str) -> String {
@@ -434,31 +839,4 @@ fn or_dash(parts: Vec<String>, between: &str) -> String {
     } else {
         parts.join(between)
     }
-}
-
-pub fn said_text(said: &[Out]) -> String {
-    let text = |out: &Out| match *out {
-        Out::Began { task, version } => format!("began {task} {version}"),
-        Out::Start {
-            call,
-            effect,
-            input,
-        } => format!("start {call} {effect} {}", shown(input)),
-        Out::Cancel { call } => format!("cancel {call}"),
-        Out::Dropped { call } => format!("dropped {call}"),
-        Out::Ended { task, end } => match end {
-            End::Done(value) => format!("ended {task} done {}", shown(value)),
-            End::Failed => format!("ended {task} failed"),
-            End::Undone => format!("ended {task} undone"),
-            End::Bug => format!("ended {task} bug"),
-            End::Stopped => format!("ended {task} stopped"),
-        },
-        Out::Opened { scope } => format!("opened {scope}"),
-        Out::Closed { scope } => format!("closed {scope}"),
-        Out::Loaded { version } => format!("loaded {version}"),
-        Out::Later => "later".into(),
-        Out::Joined { task } => format!("joined {task}"),
-        Out::Refused => "refused".into(),
-    };
-    or_dash(said.iter().map(text).collect(), ", ")
 }

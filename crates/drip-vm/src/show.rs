@@ -10,11 +10,11 @@ enum Part {
 }
 
 impl Vm {
-    /// Writes a value as `docs/module.md` says. `ty` is its type in the module.
+    /// Writes a value as `docs/module.md` says. `ty` is its type in the module of `Vm::new`.
     pub fn show(&self, value: u64, ty: u16) -> String {
         let mut out = String::new();
         // What still has to be written, last part first. Values can be nested deeper than Rust's own stack allows.
-        let mut parts = vec![Part::Value(value, ty, 0)];
+        let mut parts = vec![Part::Value(value, self.ty(ty), 0)];
         while let Some(part) = parts.pop() {
             match part {
                 Part::Word(word) => out.push_str(word),
@@ -29,7 +29,7 @@ impl Vm {
         let at = value as usize;
         let start = parts.len();
         // Writing to a `String` can't fail.
-        match self.module.types[usize::from(ty)] {
+        match self.heap.types[usize::from(ty)] {
             Type::Int | Type::Scope(_) => _ = write!(out, "{}", value.cast_signed()),
             Type::Bool => out.push_str(if value == 0 { "false" } else { "true" }),
             Type::Num if f64::from_bits(value).is_nan() => out.push_str("nan"),
@@ -65,8 +65,9 @@ impl Vm {
             Type::Record(_) if depth == 4 => out.push_str("(..)"),
             Type::Record(record) => {
                 out.push('(');
-                let first = self.heap.tables[usize::from(record)].first;
-                let fields = &self.module.records[usize::from(record)].fields;
+                let table = &self.heap.tables[usize::from(record)];
+                let first = table.first;
+                let fields = &self.heap.field_types[first..][..table.width];
                 for (&ty, column) in fields.iter().zip(&self.heap.columns[first..]) {
                     let value = column.get(at).copied().unwrap_or(0);
                     parts.push(Part::Value(value, ty, depth + 1));
