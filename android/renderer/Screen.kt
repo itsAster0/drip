@@ -212,7 +212,8 @@ internal class Screen(
         view.requestFocus()
         if (!root.hasWindowFocus()) return
         focus = null
-        if (view is InputPart) keyboard.showSoftInput(view, 0)
+        // Before Android 11 or so, the keyboard doesn't know of the new focus until the next message.
+        if (view is InputPart && !keyboard.showSoftInput(view, 0)) view.post { keyboard.showSoftInput(view, 0) }
     }
 
     /** A keyboard can only open in a window that has the focus, which a new one gets after its first frame. */
@@ -330,7 +331,8 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
             val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
             window(settings, bars.left, bars.top, bars.right, bars.bottom, keyboard)
         } else {
-            oldWindow(settings, insets)
+            // Android's own frame around this view has taken a part out of the others.
+            oldWindow(settings, rootWindowInsets ?: insets)
         }
         if (window == told) return
         told = window

@@ -4,20 +4,24 @@ import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.Window
 import android.view.WindowInsetsController
+import android.view.WindowManager
 import drip.renderer.PhoneView
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
 
 class DemoActivity : Activity() {
-    private lateinit var renderer: Renderer
+    lateinit var renderer: Renderer
     private val thread = HandlerThread("engine")
 
     override fun onCreate(state: Bundle?) {
+        requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(state)
-        actionBar?.hide()
         thread.start()
-        // The tests bring a renderer of their own.
+        // The tests bring a renderer of their own, but later than an app does. Android 8 wants to know this before.
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (intent.hasExtra("empty")) return
         val engine = Handler(thread.looper)
         lateinit var page: Page

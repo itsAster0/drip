@@ -34,7 +34,7 @@ class Renderer(
     /** The window, which is node 0. */
     val view: View get() = screen.root
 
-    /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back. */
+    /** Fills the activity's window, behind the bars and the keyboard too, and takes over its back. For `onCreate`. */
     fun open() {
         val window = activity.window
         @Suppress("DEPRECATION")

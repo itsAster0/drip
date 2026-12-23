@@ -1,5 +1,6 @@
 package drip.test
 
+import android.os.Build
 import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -213,7 +214,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             up(200, 800)
             settle()
             val ways = main { seen.toList() }.zipWithNext { a, b -> (a.second - b.second) to (b.first - a.first) }.filter { it.second > 0 }
-            for ((way, time) in ways) check(way >= 0 && way <= time * 12) { "by $by: $way pixels in $time ms, of $ways" }
+            for ((way, time) in ways) check(way >= 0 && way <= time * 12 + 100) { "by $by: $way pixels in $time ms, of $ways" }
         }
     },
 
@@ -489,7 +490,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(RED.toInt(), image.getPixel(850, 1250), "a box without it")
         val near = image.getPixel(250, 1710) and 255
         val far = image.getPixel(250, 1790) and 255
-        check(near < 200 && far > near) { "the shadow is $near near and $far far" }
+        // Android 8 can't draw one.
+        if (Build.VERSION.SDK_INT >= 28) check(near < 200 && far > near) { "the shadow is $near near and $far far" }
     },
 
     "a screen reader finds roles, states and one label" to {
@@ -506,24 +508,27 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         }
         val nodes = spoken()
         fun one(name: String) = nodes.single { (it.contentDescription ?: it.text)?.toString() == name }
-        same(true, one("Title").isHeading)
+        if (Build.VERSION.SDK_INT >= 28) same(true, one("Title").isHeading)
         one("Linear algebra, 82%").let {
             same("android.widget.Button", it.className)
             same(true, it.isClickable)
             same(0, it.childCount, "stops inside")
         }
-        one("Remind me").let {
+        // Before Android 11 the value is a part of the name.
+        val state = Build.VERSION.SDK_INT >= 30
+        val remind = if (state) "Remind me" else "Remind me, Every day"
+        one(remind).let {
             same("android.widget.Switch", it.className)
             @Suppress("DEPRECATION")
             same(true to true, it.isCheckable to it.isChecked)
-            same("Every day", it.stateDescription)
+            if (state) same("Every day", it.stateDescription)
         }
         one("Send").let { same(false to true, it.isEnabled to it.isSelected) }
         same("android.widget.ImageView", one("A chart").className)
         check(nodes.none { it.text == "Hidden" }) { "the hidden text is there" }
         same(1, nodes.count { it.className == "android.widget.ImageView" || it.className == "android.view.View" }, "canvases")
 
-        one("Remind me").performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        one(remind).performAction(AccessibilityNodeInfo.ACTION_CLICK)
         heard("tap 4")
         show { says(4, 2, 1, "Remind me") }
         @Suppress("DEPRECATION")

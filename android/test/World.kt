@@ -59,7 +59,10 @@ class World(private val runner: Runner) {
             val event = read(it)
             events += event
             answer(event)
-        }.also { it.open() }
+        }.also {
+            (activity as drip.demo.DemoActivity).renderer = it
+            it.open()
+        }
     }
 
     init {
