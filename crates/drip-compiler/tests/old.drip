@@ -1,0 +1,60 @@
+// What `tests/old.rs` shows, leaves and lets get old.
+use net
+
+source plain: text = load("plain")
+source news: text = load("news") fresh for 10m
+saved source kept: text = load("kept") fresh for 5m keep for 1d
+saved source opened: text = load("opened")
+source moving: text = load("moving") fresh for if boarding { 10s } else { 5m }
+source found(query: text): text = load(query)
+source likes: [Like] = fetch_likes()
+
+type Like { key id: int, count: int }
+
+state boarding = false
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+fn fetch_likes() -> [Like]! {
+  let body = load("likes") else fail
+  return [Like { id: 1, count: body.len }]
+}
+
+fn see(value: text?, old: bool, loading: bool, error: Error?) -> text {
+  var out = value ?? "nothing"
+  if old { out = "{out}, old" }
+  if loading { out = "{out}, loading" }
+  if let why = error { out = "{out}, {why.message}" }
+  return out
+}
+fn see_plain() -> text { see(plain.value, plain.is_old, plain.loading, plain.error) }
+fn see_news() -> text { see(news.value, news.is_old, news.loading, news.error) }
+fn see_kept() -> text { see(kept.value, kept.is_old, kept.loading, kept.error) }
+fn see_opened() -> text { see(opened.value, opened.is_old, opened.loading, opened.error) }
+fn see_moving() -> text { see(moving.value, moving.is_old, moving.loading, moving.error) }
+fn see_app() -> text { see(found("app").value, found("app").is_old, found("app").loading, found("app").error) }
+fn see_apple() -> text { see(found("apple").value, found("apple").is_old, found("apple").loading, found("apple").error) }
+fn see_likes() -> text { likes.value.map(it => "{it.count}").join(" ") }
+
+fn refresh_news() { news.refresh() }
+fn refresh_likes() { likes.refresh() }
+fn expire_news() { news.expire() }
+fn board() { boarding = true }
+fn get_news() -> text {
+  let body = news.get() else error { return "failed: {error.message}" }
+  return body
+}
+fn refresh_or_undo() {
+  news.refresh()
+  load("tap") else undo
+}
+fn like() {
+  if let one = likes.value.get(0) { one.count += 1 }
+  load("tap") else undo
+}
+fn many() {
+  for n in 0..40 { found("{n}").expire() }
+}
