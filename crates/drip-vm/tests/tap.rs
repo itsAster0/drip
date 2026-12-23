@@ -1,0 +1,124 @@
+//! A tap that an app does all the time makes no call to the system's allocator once it's warm.
+//! `cargo test --release -p drip-vm --test tap -- --nocapture` also shows how long one takes.
+
+use drip_code::{Func, Ins, Module, Op, Type, check};
+use drip_vm::{Limits, Vm};
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::time::Instant;
+
+struct Counted;
+
+thread_local! {
+    static CALLS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn count() {
+    CALLS.set(CALLS.get() + 1);
+}
+
+// SAFETY: passes everything on to the system's allocator.
+unsafe impl GlobalAlloc for Counted {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count();
+        // SAFETY: the caller keeps the rules of `alloc`.
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
+        count();
+        // SAFETY: the caller keeps the rules of `dealloc`.
+        unsafe { System.dealloc(block, layout) }
+    }
+    unsafe fn realloc(&self, block: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        count();
+        // SAFETY: the caller keeps the rules of `realloc`.
+        unsafe { System.realloc(block, layout, size) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counted = Counted;
+
+fn i(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
+    Ins { op, a, b, c, k }
+}
+
+const INT: u16 = 0;
+const TEXT: u16 = 1;
+const TEXTS: u16 = 2;
+const ROW: u16 = 3;
+const ROWS: u16 = 4;
+
+/// Makes 300 texts and a list of 100 of them, and gives back three records that hold the list and two of the texts.
+fn tap() -> Module {
+    // Registers: 0 the records of the last tap, 1 to 3 a new one, 4 n, 5 its end, 6 a text, 7 and 8 the words around it,
+    // 9 the texts, 10 a record, 11 the new records
+    let regs = [
+        ROWS, TEXT, TEXTS, INT, INT, INT, TEXT, TEXT, TEXT, TEXTS, ROW, ROWS,
+    ];
+    let code = [
+        i(Op::Int, 5, 0, 0, 100),
+        i(Op::Text, 7, 0, 0, 0),
+        i(Op::Text, 8, 0, 0, 1),
+        i(Op::IntT, 6, 4, 0, 0),
+        i(Op::Join, 6, 7, 6, 0),
+        i(Op::Join, 6, 6, 8, 0),
+        i(Op::Push, 9, 6, 0, 0),
+        i(Op::Loop, 4, 5, 0, 3),
+        i(Op::Move, 2, 9, 0, 0),
+        i(Op::New, 10, 1, 0, 0),
+        i(Op::Push, 11, 10, 0, 0),
+        i(Op::NewL, 2, 0, 0, 0),
+        i(Op::Move, 1, 6, 0, 0),
+        i(Op::New, 10, 1, 0, 0),
+        i(Op::Push, 11, 10, 0, 0),
+        i(Op::GetL, 1, 9, 3, 0),
+        i(Op::New, 10, 1, 0, 0),
+        i(Op::Push, 11, 10, 0, 0),
+        i(Op::Ret, 11, 0, 0, 0),
+    ];
+    Module {
+        types: vec![
+            Type::Int,
+            Type::Text,
+            Type::List(TEXT),
+            Type::Record(0),
+            Type::List(ROW),
+        ],
+        records: vec![vec![TEXT, TEXTS, INT]],
+        texts: vec!["Attended ".into(), " of 40 classes".into()],
+        funcs: vec![Func {
+            inputs: 1,
+            result: Some(ROWS),
+            regs: regs.to_vec(),
+            code: code.to_vec(),
+        }],
+        ..Module::default()
+    }
+}
+
+#[test]
+fn a_warm_tap_asks_the_system_for_nothing() {
+    let limits = Limits {
+        steps: 10_000,
+        depth: 200,
+        bytes: 16 << 20,
+        event: 1 << 20,
+    };
+    let mut vm = Vm::new(check(tap()).expect("a good module"), limits);
+    let slot = vm.add_slot(ROWS);
+    let mut taps = |n: u32| {
+        let (calls, start) = (CALLS.get(), Instant::now());
+        for _ in 0..n {
+            let rows = vm.run(0, &[vm.slot(slot)]).unwrap().unwrap();
+            vm.set_slot(slot, rows).unwrap();
+        }
+        (CALLS.get() - calls, start.elapsed() / n)
+    };
+    // Each cleanup ends at another point, so it takes a while until all tables have been as large as they get.
+    let cold = taps(10_000);
+    let warm = taps(5_000);
+    println!("cold: {cold:?}, warm: {warm:?}, calls to the allocator and time of one tap");
+    assert!(cold.0 > 0, "nothing was counted");
+    assert_eq!(warm.0, 0);
+}

@@ -136,6 +136,7 @@ fn main() {
         steps: 100_000_000,
         depth: 200,
         bytes: 64 << 20,
+        event: 1 << 20,
     };
     let mut vm = Vm::new(check(module).expect("a good module"), limits);
     let programs: [(&str, u64, Rust); 4] = [

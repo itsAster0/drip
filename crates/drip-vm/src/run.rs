@@ -1,21 +1,39 @@
-use crate::Vm;
-use crate::heap::{Heap, SOME_ZERO};
+use crate::heap::{Heap, Kind, Phase, ROW, SOME_ZERO};
 use crate::load::{Do, Func, SPARE, Step};
+use crate::{Slot, Vm, kept};
 use drip_code::Bug;
 
-/// What a small function gets without looking at how much it needs.
-pub const INPUTS: usize = 2;
+/// The registers that a call of a small function sets to zero after its inputs, without looking at how many it has.
 pub const ZEROS: usize = 8;
-const _: () = assert!(INPUTS <= SPARE && ZEROS <= SPARE);
+const _: () = assert!(ZEROS <= SPARE);
 
-const STEPS: u64 = u32::MAX as u64;
+/// The low half of `left`. Its first bit stays 0, and so does the first of the upper half, so that one test after
+/// taking a step and a call from them finds out if either was used up.
+const STEPS: u64 = i32::MAX as u64;
 const ONE_CALL: u64 = 1 << 32;
+const USED_UP: u64 = 1 << 63 | 1 << 31;
 
-/// Where the first function goes back to.
-const NOWHERE: u64 = u64::MAX;
+/// The first two steps of `Vm::code`. The first function goes back to these, as if the first was its `Call`. So going
+/// back needs no test for the end.
+pub const END: [Step; 2] = {
+    let first = Step {
+        op: Do::Stop,
+        a: 0,
+        b: 0,
+        c: 0,
+        k: 0,
+    };
+    [
+        first,
+        Step {
+            op: Do::End,
+            ..first
+        },
+    ]
+};
 
-/// The place of a `Call`, and how far it moves the registers. Both in one slot, so that going back waits for only one
-/// read.
+/// How many bytes a `Call` is after the start of the code, and how many it moves the registers. Both in one slot, so
+/// that going back waits for only one read.
 fn way_back(at: usize, size: usize) -> u64 {
     (size as u64) << 32 | at as u64
 }
@@ -33,11 +51,17 @@ impl Vm {
         let (ints, nums) = (self.module.ints.as_ptr(), self.module.nums.as_ptr());
         let code = self.code.as_ptr();
         let funcs = self.funcs.as_ptr();
-        self.stack[0] = NOWHERE;
+        let has_result = self.module.funcs[func].result.is_some();
+        self.stack[0] = way_back(0, 0);
         // Calls that may still go inside this one, and in the low half steps. Together they take one register, and the
         // loop has few. The other steps are in `later`. When cleanup is due, all of them go there, so that `Call`,
         // `Back` and `Loop` find out about it without a second test.
-        let mut left = u64::from(self.limits.depth - 1) << 32;
+        let mut left = u64::from(self.limits.depth - 1).min(STEPS) << 32;
+        let used = Used {
+            slots: &self.slots,
+            funcs: &self.funcs,
+            code: &self.code,
+        };
         let later = &mut self.later;
         *later = self.limits.steps;
 
@@ -98,6 +122,15 @@ impl Vm {
                     continue;
                 }};
             }
+            // What an instruction makes. If that fails, the inner loop ends.
+            macro_rules! make {
+                ($value:expr) => {
+                    match $value {
+                        Ok(value) => value,
+                        Err(bug) => break bug,
+                    }
+                };
+            }
             // Cleanup waits for the next step, where no instruction is half done.
             macro_rules! made {
                 () => {
@@ -114,7 +147,7 @@ impl Vm {
                             return Err(Bug::Time);
                         }
                         if heap.is_due() {
-                            clean(heap, &self.funcs, &self.code, i, r);
+                            clean(heap, &used, i, r, false)?;
                         }
                         let some = STEPS.min(*later);
                         *later -= some;
@@ -126,312 +159,345 @@ impl Vm {
                     }
                 };
             }
-            macro_rules! call {
+            // Everything but the registers of the new function. Gives the place of the inputs.
+            macro_rules! enter {
                 () => {{
-                    step!();
-                    if left < ONE_CALL {
-                        return Err(Bug::Depth);
+                    let after = left.wrapping_sub(ONE_CALL + 1);
+                    if after & USED_UP == 0 {
+                        left = after;
+                    } else {
+                        step!();
+                        if left < ONE_CALL {
+                            return Err(Bug::Depth);
+                        }
+                        left -= ONE_CALL;
                     }
-                    left -= ONE_CALL;
                     let from = r.add(usize::from((*i).b));
                     // Over the last register of this function and the place for the way back.
-                    let size = usize::from((*i).c) + 2;
-                    r = r.add(size);
-                    *r.sub(1) = way_back(i.offset_from_unsigned(code), size);
+                    let size = (usize::from((*i).c) + 2) * size_of::<u64>();
+                    r = r.byte_add(size);
+                    *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
                     i = i.offset((*i).k as isize);
-                    let head = i.sub(1);
-                    // One by one: a wide read of registers that were just written waits for those writes.
-                    *r = *from;
-                    *r.add(1) = *from.add(1);
-                    r.add(usize::from((*head).a))
-                        .cast::<[u64; ZEROS]>()
-                        .write([0; ZEROS]);
-                    if (*head).c != 0 {
-                        large_frame(from, r, head);
-                    }
+                    from
+                }};
+            }
+            // The inputs go one by one: a wide read of registers that were just written waits for those writes.
+            macro_rules! small_call {
+                ($($input:literal)*) => {{
+                    let from = enter!();
+                    $(*r.add($input) = *from.add($input);)*
+                    let inputs = [$($input),*].len();
+                    r.add(inputs).cast::<[u64; ZEROS]>().write([0; ZEROS]);
                     continue;
                 }};
+            }
+            macro_rules! back {
+                () => {
+                    let (at, size) = caller(*r.sub(1));
+                    left += ONE_CALL;
+                    i = code.byte_add(at);
+                    r = r.byte_sub(size);
+                };
             }
             macro_rules! ret {
                 ($value:expr) => {{
                     let value = $value;
-                    let back = *r.sub(1);
-                    if back == NOWHERE {
-                        return Ok(Some(value));
-                    }
-                    left += ONE_CALL;
-                    let (at, size) = caller(back);
-                    i = code.add(at);
-                    r = r.sub(size);
+                    back!();
                     a!() = value;
                 }};
             }
 
+            heap.try_again();
+            if heap.has_event() || heap.is_due() {
+                clean(heap, &used, i, r, true)?;
+            }
             loop {
-                match (*i).op {
-                    Do::Int => a!() = i64::from((*i).k).cast_unsigned(),
-                    Do::IntK => a!() = (*ints.add((*i).k as usize)).cast_unsigned(),
-                    Do::Num => set_num!(*nums.add((*i).k as usize)),
-                    Do::Bool => a!() = (*i).k as u64,
-                    // Place 0 is the empty text, and the module's own ones follow.
-                    Do::Text => a!() = (*i).k as u64 + 1,
-                    Do::Move => {
-                        let value = b!();
-                        heap.share((*i).c, value);
-                        a!() = value;
-                    }
-
-                    Do::AddI => set_int!(int!(b!()).checked_add(int!(c!()))),
-                    Do::SubI => set_int!(int!(b!()).checked_sub(int!(c!()))),
-                    Do::MulI => set_int!(int!(b!()).checked_mul(int!(c!()))),
-                    Do::DivI => {
-                        let (x, y) = (int!(b!()), int!(c!()));
-                        if y == 0 {
-                            return Err(Bug::DivZero);
+                let bug = loop {
+                    match (*i).op {
+                        Do::Int => a!() = i64::from((*i).k).cast_unsigned(),
+                        Do::IntK => a!() = (*ints.add((*i).k as usize)).cast_unsigned(),
+                        Do::Num => set_num!(*nums.add((*i).k as usize)),
+                        Do::Bool => a!() = (*i).k as u64,
+                        // Place 0 is the empty text, and the module's own ones follow.
+                        Do::Text => a!() = (*i).k as u64 + 1,
+                        Do::Move => {
+                            let value = b!();
+                            heap.share((*i).c, value);
+                            a!() = value;
                         }
-                        let Some(z) = x.checked_div(y) else {
-                            return Err(Bug::Overflow);
-                        };
-                        // Rust rounds towards zero.
-                        let less = x % y != 0 && (x < 0) != (y < 0);
-                        a!() = (z - i64::from(less)).cast_unsigned();
-                    }
-                    Do::RemI => {
-                        let (x, y) = (int!(b!()), int!(c!()));
-                        if y == 0 {
-                            return Err(Bug::DivZero);
+
+                        Do::AddI => set_int!(int!(b!()).checked_add(int!(c!()))),
+                        Do::SubI => set_int!(int!(b!()).checked_sub(int!(c!()))),
+                        Do::MulI => set_int!(int!(b!()).checked_mul(int!(c!()))),
+                        Do::DivI => {
+                            let (x, y) = (int!(b!()), int!(c!()));
+                            if y == 0 {
+                                return Err(Bug::DivZero);
+                            }
+                            let Some(z) = x.checked_div(y) else {
+                                return Err(Bug::Overflow);
+                            };
+                            // Rust rounds towards zero.
+                            let less = x % y != 0 && (x < 0) != (y < 0);
+                            a!() = (z - i64::from(less)).cast_unsigned();
                         }
-                        let z = x.wrapping_rem(y);
-                        let other = z != 0 && (z < 0) != (y < 0);
-                        a!() = (if other { z + y } else { z }).cast_unsigned();
-                    }
-                    Do::AddIK => set_int!(int!(b!()).checked_add(i64::from((*i).k))),
-                    Do::MulIK => set_int!(int!(b!()).checked_mul(i64::from((*i).k))),
-                    Do::RemIK => {
-                        let (x, y) = (b!(), (*i).k as u32);
-                        // Dividing 32 bits is much faster on many processors. The check wants k > 0.
-                        a!() = match u32::try_from(x) {
-                            Ok(x) if y != 0 => u64::from(x % y),
-                            _ => int!(x).wrapping_rem_euclid(i64::from(y)).cast_unsigned(),
-                        };
-                    }
-
-                    Do::AddN => set_num!(num!(b!()) + num!(c!())),
-                    Do::SubN => set_num!(num!(b!()) - num!(c!())),
-                    Do::MulN => set_num!(num!(b!()) * num!(c!())),
-                    Do::DivN => set_num!(num!(b!()) / num!(c!())),
-                    Do::ToNum => set_num!(int!(b!()) as f64),
-                    Do::Floor => {
-                        let x = num!(b!()).floor();
-                        // 2^63 is the first one too large, and nothing is true of not-a-number.
-                        if !(x >= i64::MIN as f64 && x < -(i64::MIN as f64)) {
-                            return Err(Bug::Overflow);
+                        Do::RemI => {
+                            let (x, y) = (int!(b!()), int!(c!()));
+                            if y == 0 {
+                                return Err(Bug::DivZero);
+                            }
+                            let z = x.wrapping_rem(y);
+                            let other = z != 0 && (z < 0) != (y < 0);
+                            a!() = (if other { z + y } else { z }).cast_unsigned();
                         }
-                        a!() = (x as i64).cast_unsigned();
-                    }
-                    Do::ScaleN => set_num!(int!(b!()) as f64 * num!(c!())),
-                    Do::MulAddN => set_num!(num!(a!()) * num!(b!()) + num!(c!())),
+                        Do::AddIK => set_int!(int!(b!()).checked_add(i64::from((*i).k))),
+                        Do::MulIK => set_int!(int!(b!()).checked_mul(i64::from((*i).k))),
+                        Do::RemIK => {
+                            let (x, y) = (b!(), (*i).k as u32);
+                            // Dividing 32 bits is much faster on many processors. The check wants k > 0.
+                            a!() = match u32::try_from(x) {
+                                Ok(x) if y != 0 => u64::from(x % y),
+                                _ => int!(x).wrapping_rem_euclid(i64::from(y)).cast_unsigned(),
+                            };
+                        }
 
-                    Do::EqI | Do::EqR => a!() = u64::from(b!() == c!()),
-                    Do::LtI => a!() = u64::from(int!(b!()) < int!(c!())),
-                    Do::LeI => a!() = u64::from(int!(b!()) <= int!(c!())),
-                    Do::EqN => a!() = u64::from(num!(b!()) == num!(c!())),
-                    Do::LtN => a!() = u64::from(num!(b!()) < num!(c!())),
-                    Do::LeN => a!() = u64::from(num!(b!()) <= num!(c!())),
-                    Do::EqT => a!() = u64::from(heap.same_text(b!(), c!())),
-                    Do::Not => a!() = b!() ^ 1,
+                        Do::AddN => set_num!(num!(b!()) + num!(c!())),
+                        Do::SubN => set_num!(num!(b!()) - num!(c!())),
+                        Do::MulN => set_num!(num!(b!()) * num!(c!())),
+                        Do::DivN => set_num!(num!(b!()) / num!(c!())),
+                        Do::ToNum => set_num!(int!(b!()) as f64),
+                        Do::Floor => {
+                            let x = num!(b!()).floor();
+                            // 2^63 is the first one too large, and nothing is true of not-a-number.
+                            if !(x >= i64::MIN as f64 && x < -(i64::MIN as f64)) {
+                                return Err(Bug::Overflow);
+                            }
+                            a!() = (x as i64).cast_unsigned();
+                        }
+                        Do::ScaleN => set_num!(int!(b!()) as f64 * num!(c!())),
+                        Do::MulAddN => set_num!(num!(a!()) * num!(b!()) + num!(c!())),
 
-                    Do::Jump => jump!(),
-                    Do::Back => {
-                        step!();
-                        jump!()
-                    }
-                    Do::JumpIf => {
-                        if a!() != 0 {
+                        Do::EqI | Do::EqR => a!() = u64::from(b!() == c!()),
+                        Do::LtI => a!() = u64::from(int!(b!()) < int!(c!())),
+                        Do::LeI => a!() = u64::from(int!(b!()) <= int!(c!())),
+                        Do::EqN => a!() = u64::from(num!(b!()) == num!(c!())),
+                        Do::LtN => a!() = u64::from(num!(b!()) < num!(c!())),
+                        Do::LeN => a!() = u64::from(num!(b!()) <= num!(c!())),
+                        Do::EqT => a!() = u64::from(heap.same_text(b!(), c!())),
+                        Do::Not => a!() = b!() ^ 1,
+
+                        Do::Jump => jump!(),
+                        Do::Back => {
+                            step!();
                             jump!()
                         }
-                    }
-                    Do::JumpNot => {
-                        if a!() == 0 {
-                            jump!()
+                        Do::JumpIf => {
+                            if a!() != 0 {
+                                jump!()
+                            }
                         }
-                    }
-                    Do::JumpLtI => {
-                        if int!(a!()) < int!(b!()) {
-                            jump!()
+                        Do::JumpNot => {
+                            if a!() == 0 {
+                                jump!()
+                            }
                         }
-                    }
-                    Do::JumpLeI => {
-                        if int!(a!()) <= int!(b!()) {
-                            jump!()
+                        Do::JumpLtI => {
+                            if int!(a!()) < int!(b!()) {
+                                jump!()
+                            }
                         }
-                    }
-                    Do::JumpLtIK => {
-                        if int!(a!()) < i64::from((*i).c) {
-                            jump!()
+                        Do::JumpLeI => {
+                            if int!(a!()) <= int!(b!()) {
+                                jump!()
+                            }
                         }
-                    }
-                    Do::Loop => {
-                        step!();
-                        set_int!(int!(a!()).checked_add(1));
-                        if int!(a!()) < int!(b!()) {
-                            jump!()
+                        Do::JumpLtIK => {
+                            if int!(a!()) < i64::from((*i).c) {
+                                jump!()
+                            }
                         }
-                    }
+                        Do::Loop => {
+                            step!();
+                            set_int!(int!(a!()).checked_add(1));
+                            if int!(a!()) < int!(b!()) {
+                                jump!()
+                            }
+                        }
 
-                    Do::Some => {
-                        let value = b!();
-                        heap.share((*i).c, value);
-                        a!() = if value == 0 { SOME_ZERO } else { value };
-                    }
-                    Do::Nil => a!() = 0,
-                    Do::JumpNil => {
-                        let value = b!();
-                        if value == 0 {
-                            jump!()
+                        Do::Some => {
+                            let value = b!();
+                            heap.share((*i).c, value);
+                            a!() = if value == 0 { SOME_ZERO } else { value };
                         }
-                        heap.share((*i).c, value);
-                        a!() = if value == SOME_ZERO { 0 } else { value };
-                    }
+                        Do::Nil => a!() = 0,
+                        Do::JumpNil => {
+                            let value = b!();
+                            if value == 0 {
+                                jump!()
+                            }
+                            heap.share((*i).c, value);
+                            a!() = if value == SOME_ZERO { 0 } else { value };
+                        }
 
-                    Do::Call => call!(),
-                    Do::AddCall => {
-                        set_int!(int!(b!()).checked_add(i64::from((*i).k)));
-                        i = i.add(1);
-                        call!()
-                    }
-                    Do::Ret => ret!(a!()),
-                    Do::AddRet => {
-                        let Some(sum) = int!(b!()).checked_add(int!(c!())) else {
-                            return Err(Bug::Overflow);
-                        };
-                        ret!(sum.cast_unsigned())
-                    }
-                    Do::RetNone => {
-                        let back = *r.sub(1);
-                        if back == NOWHERE {
-                            return Ok(None);
+                        Do::Call => {
+                            let from = enter!();
+                            large_frame(from, r, i.sub(1));
+                            continue;
                         }
-                        left += ONE_CALL;
-                        let (at, size) = caller(back);
-                        i = code.add(at);
-                        r = r.sub(size);
-                    }
-                    Do::Stop => return Err(Bug::Stop((*i).k)),
+                        Do::Call0 => {
+                            enter!();
+                            r.cast::<[u64; ZEROS]>().write([0; ZEROS]);
+                            continue;
+                        }
+                        Do::Call1 => small_call!(0),
+                        Do::Call2 => small_call!(0 1),
+                        Do::AddCall1 => {
+                            let Some(sum) = int!(b!()).checked_add(i64::from((*i).k)) else {
+                                return Err(Bug::Overflow);
+                            };
+                            a!() = sum.cast_unsigned();
+                            i = i.add(1);
+                            enter!();
+                            *r = sum.cast_unsigned();
+                            r.add(1).cast::<[u64; ZEROS]>().write([0; ZEROS]);
+                            continue;
+                        }
+                        Do::Ret => ret!(a!()),
+                        Do::AddRet => {
+                            let Some(sum) = int!(b!()).checked_add(int!(c!())) else {
+                                return Err(Bug::Overflow);
+                            };
+                            ret!(sum.cast_unsigned())
+                        }
+                        Do::RetNone => {
+                            back!();
+                        }
+                        Do::End => return Ok(has_result.then_some(*r)),
+                        Do::Stop => return Err(Bug::Stop((*i).k)),
 
-                    Do::New => {
-                        let record = (*i).k as usize;
-                        let width = heap.tables.get_unchecked(record).width;
-                        let fields = std::slice::from_raw_parts(r.add(usize::from((*i).b)), width);
-                        a!() = heap.new_row(record, fields)?;
-                        made!();
-                    }
-                    Do::GetF => {
-                        let column = heap.columns.get_unchecked((*i).k as usize);
-                        a!() = *column.get_unchecked(b!() as usize);
-                    }
-                    Do::SetF => {
-                        let (row, value) = (a!(), b!());
-                        if row == 0 {
-                            return Err(Bug::NoRecord);
-                        }
-                        heap.share((*i).c, value);
-                        let column = heap.columns.get_unchecked_mut((*i).k as usize);
-                        *column.get_unchecked_mut(row as usize) = value;
-                    }
-
-                    Do::NewL | Do::NewM => a!() = 0,
-                    Do::LenL => a!() = heap.lists.get_unchecked(b!() as usize).items.len() as u64,
-                    Do::GetL => {
-                        let list = heap.lists.get_unchecked(b!() as usize);
-                        let Some(&value) = list.items.get(c!() as usize) else {
-                            return Err(Bug::Range);
-                        };
-                        a!() = value;
-                    }
-                    Do::TryL => {
-                        let list = heap.lists.get_unchecked(b!() as usize);
-                        let Some(&value) = list.items.get(c!() as usize) else {
-                            jump!()
-                        };
-                        a!() = value;
-                    }
-                    Do::SetL => {
-                        let (at, value) = (b!() as usize, c!());
-                        let mut list = heap.lists.get_unchecked_mut(a!() as usize);
-                        if at >= list.items.len() {
-                            return Err(Bug::Range);
-                        }
-                        if list.shared {
-                            a!() = heap.copy_list(a!(), None)?;
-                            made!();
-                            list = heap.lists.get_unchecked_mut(a!() as usize);
-                        }
-                        *list.items.get_unchecked_mut(at) = value;
-                        let share = list.share;
-                        heap.share(share, value);
-                    }
-                    Do::Push => {
-                        let value = b!();
-                        let list = heap.lists.get_unchecked_mut(a!() as usize);
-                        let room = list.items.len() < list.items.capacity();
-                        if room && !list.shared && list.share == 0 {
-                            list.items.push(value);
-                        } else {
-                            a!() = heap.push(a!(), value, (*i).k as u16)?;
+                        Do::New => {
+                            let record = (*i).k as usize;
+                            let width = heap.tables.get_unchecked(record).width;
+                            let fields =
+                                std::slice::from_raw_parts(r.add(usize::from((*i).b)), width);
+                            a!() = make!(heap.new_row(record, fields));
                             made!();
                         }
-                    }
-                    Do::RemoveL => {
-                        a!() = heap.remove_item(a!(), b!() as usize)?;
-                        made!();
-                    }
+                        Do::GetF => {
+                            let column = heap.columns.get_unchecked((*i).k as usize);
+                            a!() = *column.get_unchecked(b!() as usize);
+                        }
+                        Do::SetF => {
+                            let (row, mut value) = (a!(), b!());
+                            if row == 0 {
+                                return Err(Bug::NoRecord);
+                            }
+                            if (*i).c != 0 && ((*i).c != ROW || heap.is_marking()) {
+                                value = make!(heap.store_field((*i).k as usize, value));
+                                made!();
+                            }
+                            let column = heap.columns.get_unchecked_mut((*i).k as usize);
+                            *column.get_unchecked_mut(row as usize) = value;
+                        }
 
-                    Do::LenM => a!() = heap.maps.get_unchecked(b!() as usize).keys.len() as u64,
-                    Do::TryM => {
-                        let Some(at) = heap.find(b!(), c!()) else {
-                            jump!()
-                        };
-                        let map = heap.maps.get_unchecked(b!() as usize);
-                        a!() = *map.values.get_unchecked(at);
-                    }
-                    Do::SetM => {
-                        a!() = heap.set_key(a!(), b!(), c!(), (*i).k as u16)?;
-                        made!();
-                    }
-                    Do::RemoveM => {
-                        a!() = heap.remove_key(a!(), b!())?;
-                        made!();
-                    }
-                    Do::KeyM => {
-                        let map = heap.maps.get_unchecked(b!() as usize);
-                        let Some(&key) = map.keys.get(c!() as usize) else {
-                            return Err(Bug::Range);
-                        };
-                        a!() = key;
-                    }
+                        Do::NewL | Do::NewM => a!() = 0,
+                        Do::LenL => {
+                            a!() = heap.lists.get_unchecked(b!() as usize).items.len() as u64
+                        }
+                        Do::GetL => {
+                            let list = heap.lists.get_unchecked(b!() as usize);
+                            let Some(&value) = list.items.get(c!() as usize) else {
+                                return Err(Bug::Range);
+                            };
+                            a!() = value;
+                        }
+                        Do::TryL => {
+                            let list = heap.lists.get_unchecked(b!() as usize);
+                            let Some(&value) = list.items.get(c!() as usize) else {
+                                jump!()
+                            };
+                            a!() = value;
+                        }
+                        Do::SetL => {
+                            let (at, value) = (b!() as usize, c!());
+                            let list = heap.lists.get_unchecked_mut(a!() as usize);
+                            match list.items.get_mut(at) {
+                                Some(item) if !list.shared && is_free(list.code, &heap.phase) => {
+                                    *item = value;
+                                }
+                                _ => {
+                                    a!() = make!(heap.set_item(a!(), at, value));
+                                    made!();
+                                }
+                            }
+                        }
+                        Do::Push => {
+                            let value = b!();
+                            let list = heap.lists.get_unchecked_mut(a!() as usize);
+                            let room = list.items.len() < list.items.capacity();
+                            if room && !list.shared && is_free(list.code, &heap.phase) {
+                                list.items.push(value);
+                            } else {
+                                a!() = make!(heap.push(a!(), value, (*i).k as u16));
+                                made!();
+                            }
+                        }
+                        Do::RemoveL => {
+                            a!() = make!(heap.remove_item(a!(), b!() as usize));
+                            made!();
+                        }
 
-                    Do::Join => {
-                        a!() = heap.join(b!(), c!())?;
-                        made!();
+                        Do::LenM => a!() = heap.maps.get_unchecked(b!() as usize).keys.len() as u64,
+                        Do::TryM => {
+                            let Some(at) = heap.find(b!(), c!()) else {
+                                jump!()
+                            };
+                            let map = heap.maps.get_unchecked(b!() as usize);
+                            a!() = *map.values.get_unchecked(at);
+                        }
+                        Do::SetM => {
+                            a!() = make!(heap.set_key(a!(), b!(), c!(), (*i).k as u16));
+                            made!();
+                        }
+                        Do::RemoveM => {
+                            a!() = make!(heap.remove_key(a!(), b!()));
+                            made!();
+                        }
+                        Do::KeyM => {
+                            let map = heap.maps.get_unchecked(b!() as usize);
+                            let Some(&key) = map.keys.get(c!() as usize) else {
+                                return Err(Bug::Range);
+                            };
+                            a!() = key;
+                        }
+
+                        Do::Join => {
+                            a!() = make!(heap.join(b!(), c!()));
+                            made!();
+                        }
+                        Do::LenT => a!() = heap.text_len(b!()) as u64,
+                        Do::IntT => {
+                            a!() = make!(heap.int_text(int!(b!())));
+                            made!();
+                        }
                     }
-                    Do::LenT => a!() = heap.text_len(b!()) as u64,
-                    Do::IntT => {
-                        a!() = heap.int_text(int!(b!()))?;
-                        made!();
-                    }
+                    i = i.add(1);
+                };
+                if bug != Bug::Memory {
+                    return Err(bug);
                 }
-                i = i.add(1);
+                // There was no memory. Cleans up and does the instruction again. Until it's done it changes no register, and
+                // in memory only what doesn't matter.
+                make_room(heap, &used, i, r)?;
             }
         }
     }
 }
 
-/// The part of a call that small functions don't need.
+/// The registers of a function that isn't small.
 ///
 /// # Safety
 /// `from` has the inputs that `head` tells of, and `to` room for all of its registers.
-#[cold]
 #[inline(never)]
 unsafe fn large_frame(from: *const u64, to: *mut u64, head: *const Step) {
     // SAFETY: the caller promises that this comes before a function.
@@ -444,14 +510,30 @@ unsafe fn large_frame(from: *const u64, to: *mut u64, head: *const Step) {
     }
 }
 
-/// Cleans up with the registers of all running functions as roots.
+/// Whether an item with this `Kind::code` goes into a list as it is. A number needs nothing but the first test.
+#[inline(always)]
+fn is_free(code: u8, phase: &Phase) -> bool {
+    code == 0 || code == ROW && *phase != Phase::Mark
+}
+
+/// What cleanup needs to find everything that is still used, besides the place where the script is.
+struct Used<'a> {
+    slots: &'a [Slot],
+    funcs: &'a [Func],
+    code: &'a [Step],
+}
+
+/// The registers of all running functions that point to memory.
 ///
 /// # Safety
-/// `i` points into `code`, and `r` to the registers of its function. Before each frame is the place of the `Call`
+/// `i` points into `used.code`, and `r` to the registers of its function. Before each frame is the place of the `Call`
 /// that made it.
-#[cold]
-#[inline(never)]
-unsafe fn clean(heap: &mut Heap, funcs: &[Func], code: &[Step], i: *const Step, r: *const u64) {
+unsafe fn roots(
+    used: &Used,
+    i: *const Step,
+    r: *mut u64,
+) -> impl Iterator<Item = (Kind, *mut u64)> + Clone {
+    let (funcs, code) = (used.funcs, used.code);
     let refs = |at: usize| {
         let after = funcs.partition_point(|func| func.start as usize <= at);
         funcs[after - 1].refs.iter()
@@ -460,15 +542,39 @@ unsafe fn clean(heap: &mut Heap, funcs: &[Func], code: &[Step], i: *const Step, 
     let at = unsafe { i.offset_from_unsigned(code.as_ptr()) };
     let frames = std::iter::successors(Some((r, at)), |&(r, _)| {
         // SAFETY: each frame has this place before it.
-        let back = unsafe { *r.sub(1) };
-        (back != NOWHERE).then(|| {
-            let (at, size) = caller(back);
+        let (at, size) = caller(unsafe { *r.sub(1) });
+        // The first function has no caller, and place 0 is in `END`.
+        (at != 0).then(|| {
             // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
-            (unsafe { r.sub(size) }, at)
+            (unsafe { r.byte_sub(size) }, at / size_of::<Step>())
         })
     });
-    heap.clean(frames.flat_map(|(r, at)| {
+    frames.flat_map(move |(r, at)| {
         // SAFETY: these registers belong to the function that runs in this frame.
-        refs(at).map(move |&(reg, kind)| (kind, unsafe { *r.add(usize::from(reg)) }))
-    }));
+        refs(at).map(move |&(reg, kind)| (kind, unsafe { r.add(usize::from(reg)) }))
+    })
+}
+
+/// # Safety
+/// As for `roots`.
+#[cold]
+#[inline(never)]
+unsafe fn clean(
+    heap: &mut Heap,
+    used: &Used,
+    i: *const Step,
+    r: *mut u64,
+    ends: bool,
+) -> Result<(), Bug> {
+    // SAFETY: registers always hold good values, and the loop waits while this changes them.
+    unsafe { heap.clean(roots(used, i, r), &kept(used.slots), ends) }
+}
+
+/// # Safety
+/// As for `roots`.
+#[cold]
+#[inline(never)]
+unsafe fn make_room(heap: &mut Heap, used: &Used, i: *const Step, r: *mut u64) -> Result<(), Bug> {
+    // SAFETY: as in `clean`.
+    unsafe { heap.make_room(roots(used, i, r), &kept(used.slots)) }
 }

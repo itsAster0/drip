@@ -10,6 +10,7 @@ pub fn load(module: Module) -> impl FnMut(i64) -> u64 {
         steps: 100_000_000,
         depth: 200,
         bytes: 64 << 20,
+        event: 1 << 20,
     };
     let mut vm = Vm::new(module, limits);
     move |n| {

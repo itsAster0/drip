@@ -92,8 +92,10 @@ needs its line in the model and in the proof, which is one more reason to have f
 
 ## Memory
 
-**Each event has an arena.** What it makes goes there, by moving a pointer. When the event ends, all of it is freed at once.
-A paused event keeps its arena. What is stored in a state is copied out, so only things that last need cleanup.
+**Each event has an arena.** The texts, lists and maps it makes go there, by moving a pointer. When the event ends, all of
+it is freed at once. What is stored in a state or a record is copied out, so only things that last need cleanup. Records
+always last. When the arena is full, what the event still uses moves out, and the arena starts again. A paused event is to
+keep its arena, which isn't built yet.
 
 One event with the system's allocator and with the arena, best of 3 rounds on a cloud machine. On a slower machine both
 took about twice as long, and the arena was still 2.7 and 4.6 times faster:
@@ -114,8 +116,8 @@ is faster, not how fast a phone is.
 | A tap | 28.7 µs | 3.9 µs | 7.4 times | None for either once warm |
 | Reading a page | 1.8 ms | 0.68 ms | 2.7 times | 20 and 8 for each page |
 
-Rust 1.100 made this simple: `Vec` and `Box` can use our arena, without a crate from outside. A full arena is an error
-that the interpreter turns into a bug at that line.
+Rust 1.100 made this simple: `Vec` and `Box` can use our arena, without a crate from outside. In the interpreter, a tap that
+makes 300 texts and keeps 100 asks the system for no memory at all once warm. Before the arena it did so 790 times.
 
 What lasts longer than an event:
 
@@ -126,11 +128,33 @@ What lasts longer than an event:
 | Text | A block that never changes |
 | Handles | A number and a version. The engine or a plugin owns the thing itself |
 
-- **Cleanup marks what is reachable and frees the rest.** It runs between events, when enough was stored since the last
-  time. In a long event it can also run at a loop or a call.
+- **Cleanup marks what is reachable and frees the rest**, once as much was stored as was left the last time. The engine asks
+  for pieces of it between events, and chooses how large they are. A long event does pieces at its loops and calls.
+- **It marks a table at a time.** Each table has bits for what was found and what was read, 64 rows in a word. A word waits
+  in a queue, and by its turn more of its rows were often found. Then it's read column by column.
+- **Nothing gets lost between two pieces.** While cleanup marks, what is stored in something that lasts is marked, and so is
+  everything new. Registers and states cost nothing extra: they are looked at once more, in one go, before anything is
+  freed. Storing a number never costs more.
+- **Pieces get larger when a script makes things faster than they clean up.** When there is no memory for something, cleanup
+  ends in one go and the instruction runs again. Only then it's a bug.
 - **No counting of references.** Counting would add work to nearly every instruction, and records can point to each other.
-- Cleanup can move rows back into the order of their list, so that work on columns stays fast.
 - Each screen, scope and app has a limit. Reaching it is a bug at that line, not a crash of the app.
+
+How long cleanup stops the script, median and longest in µs, on a cloud machine. A phone takes several times as long. Records
+have 8 fields, three of them texts, and are in a list in a mixed order. A piece is 40,000 units of work here, and a unit is
+about one field to read:
+
+| Still in use | One at a time, in one go | A table at a time, in one go | All pieces together | One piece |
+|---|---|---|---|---|
+| 1,000 records | 12, 23 | 7, 16 | 7, 27 | 7, 27 |
+| 10,000 records | 141, 171 | 78, 103 | 77, 112 | 62, 103 |
+| 100,000 records | 2100, 2733 | 901, 1088 | 904, 1034 | 83, 172 |
+| The same, and 100,000 texts to free | 3735, 5470 | 1469, 2143 | 1387, 2093 | 60, 364 |
+| A chain of 100,000 records | 365, 558 | 677, 962 | 876, 1164 | 67, 196 |
+| A chain in a mixed order | 963, 1102 | 1390, 2393 | 1538, 1812 | 121, 208 |
+
+Marking takes most of the time, and then freeing texts. A table at a time is slower only for long chains of records, which
+have to be found one by one. The program is [examples/cleanup.rs](../crates/drip-vm/examples/cleanup.rs).
 
 The speed trials had no cleanup at all. This is why step 1 of the plan measures with it.
 

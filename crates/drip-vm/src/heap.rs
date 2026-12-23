@@ -1,9 +1,28 @@
 //! Everything that a register can point to. A value is the number of its place in a table, never an address.
 //! Place 0 of each table is the empty text, list or map, or the zero row, and never changes.
+//!
+//! The next places of the texts, lists and maps are for what an event makes. Its blocks are in the arena, and all of it
+//! is gone when the event ends. The places after those last until cleanup. Records always last. Two rules hold:
+//! - Nothing that lasts holds something of the event. [`Heap::store`] copies it out first.
+//! - Only registers, and what the event made, lead to something of the event. So when the arena is full, moving what
+//!   the registers lead to is enough, and the arena can start again.
+//!
+//! Cleanup marks what is still used and frees the rest, in pieces between which the script goes on:
+//! - It starts from what the app keeps, and reads what it found until nothing new turns up.
+//! - Meanwhile [`Heap::store`] marks what is put into something that lasts, and what is made is marked from the start. So
+//!   something already read never leads to something that wasn't found.
+//! - Nothing keeps track of registers and of what the app keeps. Once there is nothing left to read, it looks at all of
+//!   them at once. If that finds something new, it goes on reading. Else nothing that isn't marked can be reached any more.
+//! - Then it frees that, also in pieces.
 
+use crate::Arena;
+use crate::space::{Block, Pool, Space, block_size};
 use drip_code::{Bug, Module, Type};
+use std::alloc::Allocator;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
+use std::io::Write;
+use std::rc::Rc;
 
 /// `Some` of a value that is zero, because zero is `nil`.
 pub const SOME_ZERO: u64 = u64::MAX;
@@ -18,42 +37,50 @@ pub enum Kind {
     Row(u16),
 }
 
-const LIST: u8 = 1;
-const MAP: u8 = 2;
+pub const ROW: u8 = 1;
+// An event can make those that follow. They can't go into something that lasts as they are.
+const LIST: u8 = 2;
+const MAP: u8 = 3;
+const TEXT: u8 = 4;
 
 impl Kind {
-    /// What [`Heap::share`] has to mark when such a value gets a second place.
-    pub fn share(self) -> u8 {
+    /// What an instruction has to know about a value: 0 when it points to nothing.
+    pub fn code(self) -> u8 {
         match self {
+            Kind::Plain => 0,
+            Kind::Row(_) => ROW,
             Kind::List => LIST,
             Kind::Map => MAP,
-            _ => 0,
+            Kind::Text => TEXT,
         }
     }
 }
 
 pub struct List {
-    pub items: Vec<u64>,
+    pub items: Block<u64>,
     ty: u16,
-    /// `Kind::share` of the items.
-    pub share: u8,
+    /// Of the items.
+    kind: Kind,
+    /// `Kind::code` of the items. The interpreter looks at it and `shared` before each store, and both are one read.
+    pub code: u8,
     /// It may be in a second place, so it has to be copied before a change. Everything inside a list, map or record is
     /// marked when it's put there, so taking it out or copying what is around it needs no mark.
     pub shared: bool,
 }
 
 pub struct Map {
-    pub keys: Vec<u64>,
-    pub values: Vec<u64>,
+    pub keys: Block<u64>,
+    pub values: Block<u64>,
     /// Empty while there are few keys. Else a hash table with places in `keys` plus 1, 0 where nothing ever was, and
     /// `GONE`. At most half of it is used.
-    index: Vec<u32>,
+    index: Block<u32>,
     /// Places in `index` that aren't 0.
     used: usize,
     ty: u16,
-    text_keys: bool,
-    pub share: u8,
-    pub shared: bool,
+    key_kind: Kind,
+    /// Of the values.
+    kind: Kind,
+    shared: bool,
 }
 
 const GONE: u32 = u32::MAX;
@@ -68,34 +95,59 @@ pub struct Table {
     refs: Vec<(usize, Kind)>,
 }
 
+/// Calls the function it's given with each value that the app keeps. All of these last, and cleanup doesn't change them.
+pub type Kept<'a> = &'a dyn Fn(&mut dyn FnMut(Kind, u64));
+
 pub struct Heap {
-    pub texts: Vec<Vec<u8>>,
+    pub texts: Vec<Block<u8>>,
     pub lists: Vec<List>,
     pub maps: Vec<Map>,
     /// One for each field of each record.
     pub columns: Vec<Vec<u64>>,
+    /// The kind of each column.
+    fields: Vec<Kind>,
     pub tables: Vec<Table>,
     /// The module's types, where equal ones have the number of the first.
     types: Vec<Type>,
     same: Vec<u16>,
     pub kinds: Vec<Kind>,
     marks: Marks,
+    pub phase: Phase,
     budget: Budget,
     hasher: RandomState,
-    /// Clean up at every chance.
-    #[cfg(test)]
-    always: bool,
     /// Bytes that were there from the start.
     #[cfg(test)]
     fixed: usize,
 }
 
-/// Counts the bytes of every block here.
+/// Counts the bytes that last, and gives out blocks.
 struct Budget {
     held: usize,
     limit: usize,
-    /// Clean up once this much is held.
+    /// Clean up, or do the next piece of it, once this much is held.
     next: usize,
+    /// Cleanup should have ended by the time that this much is held.
+    goal: usize,
+    /// While it runs: how many bytes are made between two pieces, and the work of one.
+    step: usize,
+    piece: usize,
+    /// Do a piece with this much work at every chance.
+    always: Option<usize>,
+    /// What was still in use after a cleanup that nothing interrupted, or 0 if the last one was in pieces.
+    in_use: usize,
+    event: Rc<Space>,
+    lasts: Rc<Space>,
+    /// The arena or the places for an event ran out. What didn't fit was made to last.
+    full: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Idle,
+    /// Finding what is used.
+    Mark,
+    /// Freeing the rest, in this table: texts, lists, maps, and then the records.
+    Sweep(usize),
 }
 
 /// Cleaning up less memory than this isn't worth it.
@@ -106,143 +158,357 @@ impl Budget {
         self.limit.saturating_sub(self.held)
     }
 
-    /// Makes room for exactly `more` items.
-    fn fit<T>(&mut self, list: &mut Vec<T>, more: usize) -> Result<(), Bug> {
+    /// Makes room for `more` items in a table, or in a block that lasts. It takes all that the block really has.
+    fn fit<T, A: Allocator>(&mut self, list: &mut Vec<T, A>, more: usize) -> Result<(), Bug> {
         let before = list.capacity();
-        let needed = list.len().saturating_add(more).saturating_sub(before);
-        if needed.saturating_mul(size_of::<T>()) > self.left() {
+        let needed = list.len().saturating_add(more);
+        if needed <= before {
+            return Ok(());
+        }
+        let size = block_size(needed.saturating_mul(size_of::<T>()));
+        let old = block_size(before * size_of::<T>());
+        if size - old > self.left() {
             return Err(Bug::Memory);
         }
-        list.try_reserve_exact(more).map_err(|_| Bug::Memory)?;
-        self.held += (list.capacity() - before) * size_of::<T>();
+        list.try_reserve_exact(size / size_of::<T>() - list.len())
+            .map_err(|_| Bug::Memory)?;
+        self.held += block_size(list.capacity() * size_of::<T>()) - old;
         Ok(())
     }
 
     /// Makes room for one more item, and for later ones too. Close to the limit it takes half of what is left, so
     /// that it neither fails early nor copies the list for each new item.
-    fn grow<T>(&mut self, list: &mut Vec<T>) -> Result<(), Bug> {
+    fn grow<T, A: Allocator>(&mut self, list: &mut Vec<T, A>) -> Result<(), Bug> {
         if list.len() < list.capacity() {
             return Ok(());
         }
+        self.grow_by(list, list.len())
+    }
+
+    fn grow_by<T, A: Allocator>(&mut self, list: &mut Vec<T, A>, more: usize) -> Result<(), Bug> {
         let half = self.left() / size_of::<T>() / 2;
-        self.fit(list, list.len().max(4).min(half).max(1))
+        self.fit(list, more.max(4).min(half).max(1))
     }
 
-    fn free<T>(&mut self, list: Vec<T>) {
-        self.held -= list.capacity() * size_of::<T>();
+    /// The same for a block that may be in the arena. When that is full, the block moves to where it lasts.
+    fn grow_block<T: Copy>(&mut self, list: &mut Block<T>) -> Result<(), Bug> {
+        if list.len() < list.capacity() {
+            return Ok(());
+        }
+        if matches!(**list.allocator(), Space::Event(_)) {
+            if list.try_reserve_exact(list.len().max(4)).is_ok() {
+                return Ok(());
+            }
+            self.full = true;
+            let mut moved = Vec::new_in(self.lasts.clone());
+            self.fit(&mut moved, list.len() + 1)?;
+            moved.extend_from_slice(list);
+            *list = moved;
+        }
+        self.grow(list)
     }
 
-    /// Cuts off the end of a table, and gives memory back when most of it is empty.
-    fn cut<T>(&mut self, table: &mut Vec<T>, len: usize) {
-        table.truncate(len);
-        let before = table.capacity();
-        if before > 64 && before / 4 > len {
-            table.shrink_to(len * 2);
-            self.held -= (before - table.capacity()) * size_of::<T>();
+    /// An empty block with room for `len` items. In the arena if it's for the event and still fits.
+    fn block<T>(&mut self, event: bool, len: usize) -> Result<Block<T>, Bug> {
+        if event {
+            let mut block = Vec::new_in(self.event.clone());
+            if block.try_reserve_exact(len).is_ok() {
+                return Ok(block);
+            }
+            self.full = true;
+        }
+        let mut block = Vec::new_in(self.lasts.clone());
+        self.fit(&mut block, len)?;
+        Ok(block)
+    }
+
+    /// Gives back a block and leaves an empty one.
+    fn free<T>(&mut self, block: &mut Block<T>) {
+        if matches!(**block.allocator(), Space::Lasts(_)) {
+            self.held -= block_size(block.capacity() * size_of::<T>());
+        }
+        *block = Vec::new_in(self.lasts.clone());
+    }
+
+    /// Gives memory back when a large table is mostly empty. A small one would only grow again until the next cleanup, so it
+    /// stays as it is unless little memory is left.
+    fn cut<T>(&mut self, table: &mut Vec<T>) {
+        let len = table.len();
+        let before = table.capacity() * size_of::<T>();
+        let small = if before > self.left() { 0 } else { PAUSE };
+        if before > small && table.capacity() / 4 > len {
+            table.shrink_to((len * 2).max(small / size_of::<T>()));
+            self.held -= block_size(before) - block_size(table.capacity() * size_of::<T>());
         }
     }
 
+    /// Cleanup ended.
     fn plan_next(&mut self) {
         let pause = self.held.max(PAUSE).min(self.left() / 2);
         // With little left, cleaning up all the time would cost more than it finds.
         self.next = self.held.saturating_add(pause.max(self.held / 16));
+        self.at_every_chance();
+    }
+
+    /// Cleanup starts. Reading 8 bytes is a unit of work, so all of it is hardly ever more than `held / 8`. The pieces are
+    /// large enough to do that while a quarter more is made.
+    fn plan_pieces(&mut self) {
+        let room = (self.held / 4).max(PAUSE / 4).min(self.left() / 2);
+        self.goal = self.held + room;
+        self.step = (room / 16).min(16 * 1024);
+        self.piece = (self.held / 8 / (room / self.step.max(1)).max(1)).max(1024);
+    }
+
+    /// The work of the next piece. More when the script makes things faster than was planned, and soon all of it.
+    fn work(&self) -> usize {
+        let late = self.held.saturating_sub(self.goal) / self.step.max(1);
+        let work = self.piece.saturating_mul(1 << late.min(40));
+        self.always.unwrap_or(work)
+    }
+
+    /// Cleanup goes on after a while.
+    fn plan_piece(&mut self) {
+        self.next = self.held + self.step;
+        self.at_every_chance();
+    }
+
+    fn at_every_chance(&mut self) {
+        if self.always.is_some() {
+            self.next = 0;
+        }
     }
 }
 
-/// Which places of a table are in use. While marking, those that were found but not yet read form a chain, so
-/// marking needs no memory of its own and no recursion.
+/// 64 places of a table, with one bit for each. A place that was found and not yet read holds something that cleanup
+/// still has to look at.
+#[derive(Clone, Copy, Default)]
+struct Word {
+    used: u64,
+    found: u64,
+    read: u64,
+    /// The next word with something to read.
+    next: u32,
+}
+
+/// The places of the bits that are set.
+fn bits(mut word: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let bit = word.trailing_zeros();
+        word &= word.wrapping_sub(1);
+        (bit < 64).then_some(bit as usize)
+    })
+}
+
+/// The same from the last to the first.
+fn bits_back(mut word: u64) -> impl Iterator<Item = usize> {
+    std::iter::from_fn(move || {
+        let bit = word.checked_ilog2()?;
+        word &= !(1 << bit);
+        Some(bit as usize)
+    })
+}
+
+/// Which places of a table are in use, and which of them cleanup found.
+///
+/// The words with something to read form a queue, so this needs no memory of its own and no recursion. A word is in it
+/// once at most, and by its turn it often has more places to read. So those that lie together are read together.
 struct Places {
-    /// `FREE`, `LIVE`, or already found: the next one in the chain, or 0 at its end.
-    link: Vec<u32>,
-    chain: u32,
+    /// For the places from `first`.
+    words: Vec<Word>,
+    /// How many places there are from `first`, used or free.
+    len: usize,
+    head: u32,
+    tail: u32,
+    /// Whether anything in this table can lead to something else.
+    leads: bool,
+    /// What is found goes into the queue: it leads to something, and cleanup is marking.
+    reads: bool,
+    /// Cleanup still has to free what it didn't find in the words before this one, so what is made there has to be marked.
+    /// All of them while it's marking, and none when there is no cleanup.
+    unswept: usize,
+    /// Where each thing of the event was copied to, or 0. For the places from `start` to `first`.
+    copied: Vec<u32>,
     /// The places before this one stay for ever.
+    start: usize,
+    /// How many of the places from `start` to `first` the event took so far.
+    taken: usize,
+    /// The first place that lasts.
     first: usize,
     free: usize,
-    /// No place before this one is free.
+    /// No word before this one has a free place.
     from: usize,
 }
 
-const FREE: u32 = u32::MAX;
-const LIVE: u32 = u32::MAX - 1;
+/// The end of the queue.
+const NONE: u32 = u32::MAX;
 
 impl Places {
-    fn new(first: usize) -> Self {
+    fn new(start: usize, event: usize, leads: bool) -> Self {
         Self {
-            link: vec![0; first],
-            chain: 0,
-            first,
+            words: Vec::new(),
+            len: 0,
+            head: NONE,
+            tail: NONE,
+            leads,
+            reads: false,
+            unswept: 0,
+            copied: vec![0; event],
+            start,
+            taken: 0,
+            first: start + event,
             free: 0,
-            from: first,
+            from: 0,
         }
+    }
+
+    /// Whether the event made this. `SOME_ZERO` and 0 are neither.
+    fn is_event(&self, value: u64) -> bool {
+        (value as usize).wrapping_sub(self.start) < self.first - self.start
+    }
+
+    fn has_room(&self) -> bool {
+        self.taken < self.first - self.start
+    }
+
+    /// The next place for the event, when `has_room`.
+    fn take(&mut self) -> usize {
+        self.taken += 1;
+        self.start + self.taken - 1
+    }
+
+    /// The event ends.
+    fn end(&mut self) -> std::ops::Range<usize> {
+        let taken = std::mem::take(&mut self.taken);
+        self.copied[..taken].fill(0);
+        self.start..self.start + taken
     }
 
     fn reuse(&mut self) -> Option<usize> {
         if self.free == 0 {
             return None;
         }
-        while self.link[self.from] != FREE {
+        while self.words[self.from].used == u64::MAX {
             self.from += 1;
         }
         self.free -= 1;
-        self.link[self.from] = LIVE;
-        Some(self.from)
-    }
-
-    fn add(&mut self, budget: &mut Budget) -> Result<(), Bug> {
-        if self.link.len() >= LIVE as usize {
-            return Err(Bug::Memory);
-        }
-        budget.grow(&mut self.link)?;
-        self.link.push(LIVE);
-        Ok(())
-    }
-
-    fn has(&self, value: u64) -> bool {
-        self.link.get(value as usize).is_some_and(|&l| l != FREE)
-    }
-
-    /// `SOME_ZERO` is outside of every table.
-    fn mark(&mut self, value: u64) {
-        if let Some(link) = self.link.get_mut(value as usize)
-            && *link == LIVE
-        {
-            *link = self.chain;
-            self.chain = value as u32;
-        }
-    }
-
-    fn next(&mut self) -> Option<usize> {
-        let place = self.chain as usize;
-        if place == 0 {
-            return None;
-        }
-        self.chain = self.link[place];
+        // The last word may have bits without a place. But the first free one has a place, because there is one.
+        let bit = self.words[self.from].used.trailing_ones() as usize;
+        self.words[self.from].used |= 1 << bit;
+        let place = self.first + self.from * 64 + bit;
+        self.made(self.from, place);
         Some(place)
     }
 
-    /// Frees every place that wasn't found. The table can be cut to the length that this returns.
-    fn sweep(&mut self, budget: &mut Budget, mut free: impl FnMut(&mut Budget, usize)) -> usize {
-        self.chain = 0;
-        self.free = 0;
-        let mut end = self.first;
-        for place in self.first..self.link.len() {
-            match self.link[place] {
-                FREE => self.free += 1,
-                LIVE => {
-                    free(budget, place);
-                    self.link[place] = FREE;
-                    self.free += 1;
-                }
-                _ => {
-                    self.link[place] = LIVE;
-                    end = place + 1;
-                }
-            }
+    fn add(&mut self, budget: &mut Budget) -> Result<(), Bug> {
+        // `copied` and the index of a map hold places in 32 bits.
+        if self.first + self.len >= u32::MAX as usize {
+            return Err(Bug::Memory);
         }
-        self.free -= self.link.len() - end;
-        self.from = self.first;
-        budget.cut(&mut self.link, end);
-        end
+        let (word, bit) = (self.len / 64, self.len % 64);
+        if word == self.words.len() {
+            budget.grow(&mut self.words)?;
+            self.words.push(Word::default());
+        }
+        self.words[word].used |= 1 << bit;
+        self.len += 1;
+        self.made(word, self.first + self.len - 1);
+        Ok(())
+    }
+
+    #[inline]
+    fn made(&mut self, word: usize, place: usize) {
+        if word < self.unswept {
+            self.find(place as u64);
+        }
+    }
+
+    /// Whether this place is in use. While `sweeping`, those that cleanup is about to free aren't any more.
+    fn has(&self, value: u64, sweeping: bool) -> bool {
+        let at = value as usize;
+        if at < self.first {
+            return at < self.start + self.taken;
+        }
+        let at = at - self.first;
+        let Some(word) = self.words.get(at / 64) else {
+            return false;
+        };
+        let goes = if sweeping && at / 64 < self.unswept {
+            !word.found
+        } else {
+            0
+        };
+        (word.used & !goes) >> (at % 64) & 1 == 1
+    }
+
+    /// Cleanup found this value. It does nothing for one of the event, 0 and `SOME_ZERO`.
+    #[inline]
+    fn find(&mut self, value: u64) {
+        let at = (value as usize).wrapping_sub(self.first);
+        if at >= self.len {
+            return;
+        }
+        let word = &mut self.words[at / 64];
+        let bit = 1 << (at % 64);
+        if word.found & bit != 0 {
+            return;
+        }
+        let waits = word.found != word.read;
+        word.found |= bit;
+        if self.reads && !waits {
+            word.next = NONE;
+            let at = (at / 64) as u32;
+            if self.head == NONE {
+                self.head = at;
+            } else {
+                self.words[self.tail as usize].next = at;
+            }
+            self.tail = at;
+        }
+    }
+
+    /// The next word with something to read: its first place, and which ones to read.
+    fn next_word(&mut self) -> Option<(usize, u64)> {
+        let at = self.head as usize;
+        // `NONE` is outside of every table.
+        let word = self.words.get_mut(at)?;
+        self.head = word.next;
+        let read = word.found & !word.read;
+        word.read = word.found;
+        Some((self.first + at * 64, read))
+    }
+
+    /// The next place to read.
+    fn next(&mut self) -> Option<usize> {
+        let at = self.head as usize;
+        let word = self.words.get_mut(at)?;
+        let bit = (word.found & !word.read).trailing_zeros();
+        word.read |= 1 << bit;
+        if word.read == word.found {
+            self.head = word.next;
+        }
+        Some(self.first + at * 64 + bit as usize)
+    }
+
+    /// Goes on with the last word that isn't swept yet. Gives its first place, and which ones to free. Then the table can
+    /// be cut to `first + len`: starting from the end, what isn't used there goes at once.
+    fn sweep(&mut self) -> Option<(usize, u64)> {
+        self.unswept = self.unswept.min(self.words.len());
+        let at = self.unswept.checked_sub(1)?;
+        self.unswept = at;
+        let word = &mut self.words[at];
+        let gone = word.used & !word.found;
+        *word = Word {
+            used: word.used & word.found,
+            ..Word::default()
+        };
+        self.free += gone.count_ones() as usize;
+        self.from = self.from.min(at);
+        if word.used == 0 && at + 1 == self.words.len() {
+            self.words.pop();
+            self.free -= self.len - at * 64;
+            self.len = at * 64;
+        }
+        Some((self.first + at * 64, gone))
     }
 }
 
@@ -251,31 +517,59 @@ struct Marks {
     lists: Places,
     maps: Places,
     rows: Vec<Places>,
-    /// The tables with a chain. Each is in here once at most, so it never grows.
+    /// The tables of records with something to read. Each is in here once at most, so it never grows.
     waiting: Vec<u16>,
     waits: Vec<bool>,
+    /// Copies that last, and may still hold something of the event. Each thing of the event is copied once, and
+    /// `copy_list` or `copy_map` can add one more. That is how much room it has, so it never grows.
+    copies: Vec<(Kind, usize)>,
+    /// A list or map that is partly read, and how many items from its start are left.
+    rest: Option<(Kind, usize, usize)>,
 }
 
 impl Marks {
-    fn mark(&mut self, kind: Kind, value: u64) {
-        match kind {
-            Kind::Plain => {}
-            Kind::Text => self.texts.mark(value),
-            Kind::List => self.lists.mark(value),
-            Kind::Map => self.maps.mark(value),
-            Kind::Row(record) => {
-                let at = usize::from(record);
-                self.rows[at].mark(value);
-                if self.rows[at].chain != 0 && !self.waits[at] {
-                    self.waits[at] = true;
-                    self.waiting.push(record);
-                }
-            }
+    /// Cleanup found these values, all of one kind.
+    #[inline]
+    fn find(&mut self, kind: Kind, values: impl Iterator<Item = u64>) {
+        let places = match kind {
+            Kind::Plain => return,
+            Kind::Text => &mut self.texts,
+            Kind::List => &mut self.lists,
+            Kind::Map => &mut self.maps,
+            Kind::Row(record) => &mut self.rows[usize::from(record)],
+        };
+        values.for_each(|value| places.find(value));
+        if let Kind::Row(record) = kind {
+            self.wait(record);
         }
+    }
+
+    /// Something in this table of records may have been found.
+    #[inline]
+    fn wait(&mut self, record: u16) {
+        let at = usize::from(record);
+        if self.rows[at].head != NONE && !std::mem::replace(&mut self.waits[at], true) {
+            self.waiting.push(record);
+        }
+    }
+
+    /// Whether all that was found is read.
+    fn all_read(&self) -> bool {
+        self.rest.is_none()
+            && self.lists.head == NONE
+            && self.maps.head == NONE
+            && self.waiting.is_empty()
+    }
+
+    /// The texts, lists and maps, and then the records.
+    fn tables(&mut self) -> impl Iterator<Item = &mut Places> {
+        [&mut self.texts, &mut self.lists, &mut self.maps]
+            .into_iter()
+            .chain(&mut self.rows)
     }
 }
 
-/// Puts something in a free place of its table, or in a new one.
+/// Puts something in a free place that lasts, or in a new one.
 fn place<T>(
     budget: &mut Budget,
     places: &mut Places,
@@ -286,14 +580,18 @@ fn place<T>(
         table[at] = value;
         return Ok(at);
     }
-    budget.grow(table)?;
+    if table.len() == table.capacity() {
+        // The places before `first` are no reason to take more.
+        budget.grow_by(table, table.len() - places.first)?;
+    }
     places.add(budget)?;
     table.push(value);
     Ok(table.len() - 1)
 }
 
 impl Heap {
-    pub fn new(module: &Module, limit: usize) -> Self {
+    /// The event may take `event` bytes, and has places for things of about the size that is usual.
+    pub fn new(module: &Module, limit: usize, event: usize) -> Self {
         let mut seen = HashMap::new();
         let (mut types, mut same, mut kinds) = (Vec::new(), Vec::<u16>::new(), Vec::<Kind>::new());
         for (at, &ty) in (0u16..=u16::MAX).zip(&module.types) {
@@ -316,9 +614,11 @@ impl Heap {
             same.push(*seen.entry(ty).or_insert(at));
         }
         let mut columns = Vec::new();
+        let mut field_kinds = Vec::new();
         let mut tables = Vec::new();
         for fields in &module.records {
             let kinds = fields.iter().map(|&ty| kinds[usize::from(ty)]);
+            field_kinds.extend(kinds.clone());
             tables.push(Table {
                 first: columns.len(),
                 width: fields.len(),
@@ -329,44 +629,62 @@ impl Heap {
             });
             columns.extend(fields.iter().map(|_| vec![0]));
         }
-        let mut texts = vec![Vec::new()];
-        texts.extend(module.texts.iter().map(|text| text.as_bytes().to_vec()));
         let mut budget = Budget {
             held: 0,
             limit,
             next: 0,
+            goal: 0,
+            step: 0,
+            piece: 0,
+            always: None,
+            in_use: 0,
+            event: Rc::new(Space::Event(Arena::new(event))),
+            lasts: Rc::new(Space::Lasts(Pool::new())),
+            full: false,
         };
+        let empty = || Vec::new_in(budget.lasts.clone());
+        let mut texts = vec![empty()];
+        for text in &module.texts {
+            let mut block = empty();
+            block.extend_from_slice(text.as_bytes());
+            texts.push(block);
+        }
+        let marks = Marks {
+            texts: Places::new(texts.len(), event / 512, false),
+            lists: Places::new(1, event / 2048, true),
+            maps: Places::new(1, event / 8192, true),
+            rows: tables
+                .iter()
+                .map(|table: &Table| Places::new(1, 0, !table.refs.is_empty()))
+                .collect(),
+            waiting: Vec::with_capacity(tables.len()),
+            waits: vec![false; tables.len()],
+            copies: Vec::with_capacity(event / 2048 + event / 8192 + 1),
+            rest: None,
+        };
+        texts.resize_with(marks.texts.first, empty);
+        let mut lists = Vec::new();
+        lists.resize_with(marks.lists.first, || List::new(&budget));
+        lists[0].shared = true;
+        let mut maps = Vec::new();
+        maps.resize_with(marks.maps.first, || Map::new(&budget));
+        maps[0].shared = true;
         budget.plan_next();
         #[cfg_attr(not(test), expect(unused_mut))]
         let mut heap = Self {
-            lists: vec![List {
-                items: Vec::new(),
-                ty: 0,
-                share: 0,
-                shared: true,
-            }],
-            maps: vec![Map {
-                shared: true,
-                ..Map::new(0, false, 0)
-            }],
-            marks: Marks {
-                texts: Places::new(texts.len()),
-                lists: Places::new(1),
-                maps: Places::new(1),
-                rows: tables.iter().map(|_| Places::new(1)).collect(),
-                waiting: Vec::with_capacity(tables.len()),
-                waits: vec![false; tables.len()],
-            },
+            lists,
+            maps,
+            marks,
             texts,
             columns,
+            fields: field_kinds,
             tables,
             types,
             same,
             kinds,
+            phase: Phase::Idle,
             budget,
             hasher: RandomState::new(),
-            #[cfg(test)]
-            always: false,
             #[cfg(test)]
             fixed: 0,
         };
@@ -381,82 +699,217 @@ impl Heap {
     pub fn has(&self, value: u64, ty: u16) -> bool {
         let ty = self.same[usize::from(ty)];
         let at = value as usize;
+        let has = |places: &Places| places.has(value, matches!(self.phase, Phase::Sweep(_)));
         match self.types[usize::from(ty)] {
             Type::Int | Type::Num => true,
             Type::Bool => value <= 1,
-            Type::Text => self.marks.texts.has(value),
-            Type::List(_) => value == 0 || self.marks.lists.has(value) && self.lists[at].ty == ty,
-            Type::Map(..) => value == 0 || self.marks.maps.has(value) && self.maps[at].ty == ty,
-            Type::Record(record) => self.marks.rows[usize::from(record)].has(value),
+            Type::Text => has(&self.marks.texts),
+            Type::List(_) => value == 0 || has(&self.marks.lists) && self.lists[at].ty == ty,
+            Type::Map(..) => value == 0 || has(&self.marks.maps) && self.maps[at].ty == ty,
+            Type::Record(record) => has(&self.marks.rows[usize::from(record)]),
             Type::Opt(inner) => value == SOME_ZERO || self.has(value, inner),
         }
     }
 
-    /// Marks a list or map that gets a second place. `how` is `Kind::share` of its type.
+    /// Marks a list or map that gets a second place. `code` is `Kind::code` of its type.
     #[inline]
-    pub fn share(&mut self, how: u8, value: u64) {
-        if how != 0 {
-            self.mark_shared(how, value);
+    pub fn share(&mut self, code: u8, value: u64) {
+        if code != 0 {
+            self.mark_shared(code, value);
         }
     }
 
-    fn mark_shared(&mut self, how: u8, value: u64) {
+    fn mark_shared(&mut self, code: u8, value: u64) {
         let at = value as usize;
         // `SOME_ZERO` isn't in the table.
-        match how {
+        match code {
             LIST => {
                 if let Some(list) = self.lists.get_mut(at) {
                     list.shared = true;
                 }
             }
-            _ => {
+            MAP => {
                 if let Some(map) = self.maps.get_mut(at) {
                     map.shared = true;
                 }
             }
+            _ => {}
+        }
+    }
+
+    // Copying out
+
+    /// Whether cleanup has to know about records that are put into something that lasts. [`Heap::store`] tells it.
+    #[inline]
+    pub fn is_marking(&self) -> bool {
+        self.phase == Phase::Mark
+    }
+
+    /// Gives what to put into something that lasts, instead of this value. Only for a record, `is_marking` can say that
+    /// this isn't needed.
+    #[inline(never)]
+    pub fn store(&mut self, kind: Kind, mut value: u64) -> Result<u64, Bug> {
+        self.mark_shared(kind.code(), value);
+        let stored = self.copy_out(kind, value);
+        if !self.marks.copies.is_empty() || stored.is_err() {
+            let settled = self.settle();
+            value = self.or_forget(stored.and_then(|value| settled.map(|()| value)))?;
+        } else {
+            value = stored?;
+        }
+        if self.is_marking() {
+            self.marks.find(kind, std::iter::once(value));
+        }
+        Ok(value)
+    }
+
+    /// The same for a column.
+    #[inline]
+    pub fn store_field(&mut self, column: usize, value: u64) -> Result<u64, Bug> {
+        self.store(self.fields[column], value)
+    }
+
+    /// The copy that lasts of something the event made. Each is copied only once, however often it's stored. What a new
+    /// copy holds is still of the event until `settle`.
+    fn copy_out(&mut self, kind: Kind, value: u64) -> Result<u64, Bug> {
+        let places = match kind {
+            Kind::Text => &self.marks.texts,
+            Kind::List => &self.marks.lists,
+            Kind::Map => &self.marks.maps,
+            Kind::Plain | Kind::Row(_) => return Ok(value),
+        };
+        if !places.is_event(value) {
+            return Ok(value);
+        }
+        let from = value as usize;
+        let at = from - places.start;
+        if places.copied[at] != 0 {
+            return Ok(u64::from(places.copied[at]));
+        }
+        // The first one stays as it is for the rest of the event: it can't change, or `store` marked it as shared, or
+        // the event's things are about to go.
+        let to = match kind {
+            Kind::Text => {
+                let to = self.place_text(false)?;
+                let mut text = self.budget.block(false, self.texts[from].len())?;
+                text.extend_from_slice(&self.texts[from]);
+                self.texts[to] = text;
+                self.marks.texts.copied[at] = to as u32;
+                to
+            }
+            Kind::List => {
+                let to = self.list_like(from, false)?;
+                self.lists[to].shared = self.lists[from].shared;
+                self.marks.lists.copied[at] = to as u32;
+                to
+            }
+            _ => {
+                let to = self.map_like(from, false)?;
+                self.maps[to].shared = self.maps[from].shared;
+                self.marks.maps.copied[at] = to as u32;
+                to
+            }
+        };
+        Ok(to as u64)
+    }
+
+    /// Copies out what the new copies hold, until nothing that lasts holds something of the event.
+    fn settle(&mut self) -> Result<(), Bug> {
+        while let Some((kind, at)) = self.marks.copies.pop() {
+            if kind == Kind::List {
+                let kind = self.lists[at].kind;
+                for n in 0..self.lists[at].items.len() {
+                    self.lists[at].items[n] = self.copy_out(kind, self.lists[at].items[n])?;
+                }
+            } else {
+                let (key, value) = (self.maps[at].key_kind, self.maps[at].kind);
+                for n in 0..self.maps[at].keys.len() {
+                    self.maps[at].keys[n] = self.copy_out(key, self.maps[at].keys[n])?;
+                    self.maps[at].values[n] = self.copy_out(value, self.maps[at].values[n])?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// After a failure, copies that aren't settled must not be found again. Nothing leads to them.
+    fn or_forget<T>(&mut self, result: Result<T, Bug>) -> Result<T, Bug> {
+        if result.is_err() {
+            let marks = &mut self.marks;
+            marks.copies.clear();
+            for places in [&mut marks.texts, &mut marks.lists, &mut marks.maps] {
+                places.copied.fill(0);
+            }
+        }
+        result
+    }
+
+    /// The kinds of the keys and values of a map. A list only has the second.
+    fn item_kinds(&self, ty: u16) -> (Kind, Kind) {
+        let kind = |ty: u16| self.kinds[usize::from(ty)];
+        match self.types[usize::from(ty)] {
+            Type::List(item) => (Kind::Plain, kind(item)),
+            Type::Map(key, value) => (kind(key), kind(value)),
+            _ => unreachable!("only lists and maps have items"),
         }
     }
 
     // Text
 
+    /// A place for a new text. It holds an empty one.
+    fn place_text(&mut self, event: bool) -> Result<usize, Bug> {
+        if event {
+            return Ok(self.marks.texts.take());
+        }
+        let empty = Vec::new_in(self.budget.lasts.clone());
+        place(
+            &mut self.budget,
+            &mut self.marks.texts,
+            &mut self.texts,
+            empty,
+        )
+    }
+
+    /// Whether the next thing is made for the event. If there is no place, it lasts.
+    fn for_event(budget: &mut Budget, places: &Places) -> bool {
+        let room = places.has_room();
+        // Without any places there is nothing to start again.
+        budget.full |= !room && places.first > places.start;
+        room
+    }
+
     #[inline(never)]
     pub fn join(&mut self, a: u64, b: u64) -> Result<u64, Bug> {
-        let (left, right) = (&self.texts[a as usize], &self.texts[b as usize]);
-        if left.is_empty() {
-            return Ok(b);
+        let (a, b) = (a as usize, b as usize);
+        if self.texts[a].is_empty() {
+            return Ok(b as u64);
         }
-        if right.is_empty() {
-            return Ok(a);
+        if self.texts[b].is_empty() {
+            return Ok(a as u64);
         }
-        let mut text = Vec::new();
-        self.budget.fit(&mut text, left.len() + right.len())?;
-        text.extend_from_slice(left);
-        text.extend_from_slice(right);
-        self.keep_text(text)
+        let event = Self::for_event(&mut self.budget, &self.marks.texts);
+        let to = self.place_text(event)?;
+        let len = self.texts[a].len() + self.texts[b].len();
+        let mut text = self.budget.block(event, len)?;
+        text.extend_from_slice(&self.texts[a]);
+        text.extend_from_slice(&self.texts[b]);
+        self.texts[to] = text;
+        Ok(to as u64)
     }
 
     #[inline(never)]
     pub fn int_text(&mut self, value: i64) -> Result<u64, Bug> {
-        let digits = value.to_string();
-        let mut text = Vec::new();
-        self.budget.fit(&mut text, digits.len())?;
-        text.extend_from_slice(digits.as_bytes());
-        self.keep_text(text)
-    }
-
-    /// The bytes of `text` are counted already.
-    fn keep_text(&mut self, text: Vec<u8>) -> Result<u64, Bug> {
-        let bytes = text.capacity();
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.texts,
-            &mut self.texts,
-            text,
-        );
-        if at.is_err() {
-            self.budget.held -= bytes;
-        }
-        at.map(|at| at as u64)
+        // `i64::MIN` has 20 characters.
+        let mut digits = [0; 20];
+        let mut rest = &mut digits[..];
+        write!(rest, "{value}").expect("there is room for every number");
+        let len = 20 - rest.len();
+        let event = Self::for_event(&mut self.budget, &self.marks.texts);
+        let to = self.place_text(event)?;
+        let mut text = self.budget.block(event, len)?;
+        text.extend_from_slice(&digits[..len]);
+        self.texts[to] = text;
+        Ok(to as u64)
     }
 
     #[inline(never)]
@@ -492,45 +945,75 @@ impl Heap {
             for (column, &field) in columns.iter_mut().zip(fields) {
                 column.push(field);
             }
-            places.link.len() - 1
+            places.first + places.len - 1
         };
+        self.marks.wait(record as u16);
         for at in 0..self.tables[record].refs.len() {
             let (field, kind) = self.tables[record].refs[at];
-            self.share(kind.share(), fields[field]);
+            // Cleanup reads the new row later, so it finds the records in it.
+            if kind.code() > ROW {
+                let value = self.store(kind, fields[field])?;
+                self.columns[self.tables[record].first + field][row] = value;
+            }
         }
         Ok(row as u64)
     }
 
     // Lists
 
+    /// A new list with the same items. If it lasts, `settle` has to come after this.
+    fn list_like(&mut self, list: usize, event: bool) -> Result<usize, Bug> {
+        let to = if event {
+            self.marks.lists.take()
+        } else {
+            let empty = List::new(&self.budget);
+            place(
+                &mut self.budget,
+                &mut self.marks.lists,
+                &mut self.lists,
+                empty,
+            )?
+        };
+        let mut items = self.budget.block(event, self.lists[list].items.len())?;
+        items.extend_from_slice(&self.lists[list].items);
+        let (ty, kind) = (self.lists[list].ty, self.lists[list].kind);
+        self.lists[to] = List {
+            items,
+            ty,
+            kind,
+            code: kind.code(),
+            shared: false,
+        };
+        if !event && kind.code() > ROW {
+            self.marks.copies.push((Kind::List, to));
+        }
+        Ok(to)
+    }
+
     /// A list with the same items that is in no second place. Only the empty one needs to be told its type.
     #[inline(never)]
     pub fn copy_list(&mut self, list: u64, ty: Option<u16>) -> Result<u64, Bug> {
-        let ty = ty.map_or(self.lists[list as usize].ty, |ty| {
-            self.same[usize::from(ty)]
-        });
-        let Type::List(item) = self.types[usize::from(ty)] else {
-            unreachable!("the check wants a list here")
-        };
-        let share = self.kinds[usize::from(item)].share();
-        let empty = List {
-            items: Vec::new(),
-            ty,
-            share,
-            shared: false,
-        };
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.lists,
-            &mut self.lists,
-            empty,
-        )?;
-        let mut items = Vec::new();
-        let old = &self.lists[list as usize].items;
-        self.budget.fit(&mut items, old.len())?;
-        items.extend_from_slice(old);
-        self.lists[at].items = items;
-        Ok(at as u64)
+        let event = Self::for_event(&mut self.budget, &self.marks.lists);
+        let to = self.list_like(list as usize, event);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            let ty = self.same[usize::from(ty)];
+            self.lists[to].ty = ty;
+            self.lists[to].kind = self.item_kinds(ty).1;
+            self.lists[to].code = self.lists[to].kind.code();
+        }
+        Ok(to as u64)
+    }
+
+    /// What to put into this list or map instead of `value`.
+    fn put_in(&mut self, lasts: bool, kind: Kind, value: u64) -> Result<u64, Bug> {
+        let code = kind.code();
+        if lasts && (code > ROW || code == ROW && self.is_marking()) {
+            return self.store(kind, value);
+        }
+        self.share(code, value);
+        Ok(value)
     }
 
     /// Gives back the list to use from now on.
@@ -539,11 +1022,26 @@ impl Heap {
         if self.lists[list as usize].shared {
             list = self.copy_list(list, Some(ty))?;
         }
+        let lasts = !self.marks.lists.is_event(list);
+        let item = self.put_in(lasts, self.lists[list as usize].kind, item)?;
         let to = &mut self.lists[list as usize];
-        self.budget.grow(&mut to.items)?;
+        self.budget.grow_block(&mut to.items)?;
         to.items.push(item);
-        let share = to.share;
-        self.share(share, item);
+        Ok(list)
+    }
+
+    /// Gives back the list to use from now on.
+    #[inline(never)]
+    pub fn set_item(&mut self, mut list: u64, at: usize, item: u64) -> Result<u64, Bug> {
+        if at >= self.lists[list as usize].items.len() {
+            return Err(Bug::Range);
+        }
+        if self.lists[list as usize].shared {
+            list = self.copy_list(list, None)?;
+        }
+        let lasts = !self.marks.lists.is_event(list);
+        let item = self.put_in(lasts, self.lists[list as usize].kind, item)?;
+        self.lists[list as usize].items[at] = item;
         Ok(list)
     }
 
@@ -562,9 +1060,9 @@ impl Heap {
 
     // Maps
 
-    fn hash(&self, text: bool, key: u64) -> usize {
-        let hash = if text {
-            self.hasher.hash_one(&self.texts[key as usize])
+    fn hash(&self, kind: Kind, key: u64) -> usize {
+        let hash = if kind == Kind::Text {
+            self.hasher.hash_one(&self.texts[key as usize][..])
         } else {
             self.hasher.hash_one(key)
         };
@@ -576,7 +1074,7 @@ impl Heap {
     pub fn find(&self, map: u64, key: u64) -> Option<usize> {
         let map = &self.maps[map as usize];
         let same = |other: u64| {
-            if map.text_keys {
+            if map.key_kind == Kind::Text {
                 self.same_text(other, key)
             } else {
                 other == key
@@ -586,7 +1084,7 @@ impl Heap {
             return map.keys.iter().position(|&other| same(other));
         }
         let mask = map.index.len() - 1;
-        let mut at = self.hash(map.text_keys, key) & mask;
+        let mut at = self.hash(map.key_kind, key) & mask;
         loop {
             match map.index[at] {
                 0 => return None,
@@ -598,33 +1096,55 @@ impl Heap {
         }
     }
 
-    fn copy_map(&mut self, map: u64, ty: u16) -> Result<u64, Bug> {
-        let ty = self.same[usize::from(ty)];
-        let Type::Map(key, value) = self.types[usize::from(ty)] else {
-            unreachable!("the check wants a map here")
+    /// A new map with the same items. If it lasts, `settle` has to come after this.
+    fn map_like(&mut self, map: usize, event: bool) -> Result<usize, Bug> {
+        let to = if event {
+            self.marks.maps.take()
+        } else {
+            let empty = Map::new(&self.budget);
+            place(
+                &mut self.budget,
+                &mut self.marks.maps,
+                &mut self.maps,
+                empty,
+            )?
         };
-        let text_keys = self.kinds[usize::from(key)] == Kind::Text;
-        let share = self.kinds[usize::from(value)].share();
-        let empty = Map::new(ty, text_keys, share);
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.maps,
-            &mut self.maps,
-            empty,
-        )?;
-        // In its place from the start, so that cleanup counts what a failure leaves behind.
+        // Each block is in its place at once, so that nothing is lost when the next one fails.
+        let len = self.maps[map].keys.len();
+        self.maps[to].keys = self.budget.block(event, len)?;
+        self.maps[to].values = self.budget.block(event, len)?;
+        self.maps[to].index = self.budget.block(event, self.maps[map].index.len())?;
         let [old, new] = self
             .maps
-            .get_disjoint_mut([map as usize, at])
+            .get_disjoint_mut([map, to])
             .expect("the new place was free");
-        self.budget.fit(&mut new.keys, old.keys.len())?;
         new.keys.extend_from_slice(&old.keys);
-        self.budget.fit(&mut new.values, old.values.len())?;
         new.values.extend_from_slice(&old.values);
-        self.budget.fit(&mut new.index, old.index.len())?;
         new.index.extend_from_slice(&old.index);
         new.used = old.used;
-        Ok(at as u64)
+        new.ty = old.ty;
+        new.key_kind = old.key_kind;
+        new.kind = old.kind;
+        new.shared = false;
+        if !event && old.key_kind.code().max(old.kind.code()) > ROW {
+            self.marks.copies.push((Kind::Map, to));
+        }
+        Ok(to)
+    }
+
+    /// A map with the same items that is in no second place. Only the empty one needs to be told its type.
+    fn copy_map(&mut self, map: u64, ty: Option<u16>) -> Result<u64, Bug> {
+        let event = Self::for_event(&mut self.budget, &self.marks.maps);
+        let to = self.map_like(map as usize, event);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            let ty = self.same[usize::from(ty)];
+            let (key, value) = self.item_kinds(ty);
+            let new = &mut self.maps[to];
+            (new.ty, new.key_kind, new.kind) = (ty, key, value);
+        }
+        Ok(to as u64)
     }
 
     /// Gives back the map to use from now on.
@@ -632,24 +1152,25 @@ impl Heap {
     pub fn set_key(&mut self, mut map: u64, key: u64, value: u64, ty: u16) -> Result<u64, Bug> {
         let found = self.find(map, key);
         if self.maps[map as usize].shared {
-            map = self.copy_map(map, ty)?;
+            map = self.copy_map(map, Some(ty))?;
         }
+        let lasts = !self.marks.maps.is_event(map);
+        let value = self.put_in(lasts, self.maps[map as usize].kind, value)?;
         if let Some(at) = found {
             self.maps[map as usize].values[at] = value;
-        } else {
-            let to = &mut self.maps[map as usize];
-            self.budget.grow(&mut to.keys)?;
-            self.budget.grow(&mut to.values)?;
-            self.index_room(map)?;
-            let to = &mut self.maps[map as usize];
-            to.keys.push(key);
-            to.values.push(value);
-            if !to.index.is_empty() {
-                self.index_last(map);
-            }
+            return Ok(map);
         }
-        let share = self.maps[map as usize].share;
-        self.share(share, value);
+        let key = self.put_in(lasts, self.maps[map as usize].key_kind, key)?;
+        let to = &mut self.maps[map as usize];
+        self.budget.grow_block(&mut to.keys)?;
+        self.budget.grow_block(&mut to.values)?;
+        self.index_room(map)?;
+        let to = &mut self.maps[map as usize];
+        to.keys.push(key);
+        to.values.push(value);
+        if !to.index.is_empty() {
+            self.index_key(map, self.maps[map as usize].keys.len() - 1);
+        }
         Ok(map)
     }
 
@@ -664,10 +1185,11 @@ impl Heap {
         if len >= GONE as usize - 1 {
             return Err(Bug::Memory);
         }
-        let mut index = Vec::new();
-        self.budget.fit(&mut index, size)?;
+        let event = self.marks.maps.is_event(map);
+        let mut index = self.budget.block(event, size)?;
         index.resize(size, 0);
-        self.budget.free(std::mem::replace(&mut to.index, index));
+        self.budget.free(&mut to.index);
+        to.index = index;
         to.used = 0;
         for place in 0..len {
             self.index_key(map, place);
@@ -675,13 +1197,9 @@ impl Heap {
         Ok(())
     }
 
-    fn index_last(&mut self, map: u64) {
-        self.index_key(map, self.maps[map as usize].keys.len() - 1);
-    }
-
     fn index_key(&mut self, map: u64, place: usize) {
         let from = &self.maps[map as usize];
-        let hash = self.hash(from.text_keys, from.keys[place]);
+        let hash = self.hash(from.key_kind, from.keys[place]);
         let to = &mut self.maps[map as usize];
         let mask = to.index.len() - 1;
         let mut at = hash & mask;
@@ -699,7 +1217,7 @@ impl Heap {
         };
         let from = &self.maps[map as usize];
         if from.shared {
-            map = self.copy_map(map, from.ty)?;
+            map = self.copy_map(map, None)?;
         }
         let to = &mut self.maps[map as usize];
         to.keys.remove(at);
@@ -719,13 +1237,13 @@ impl Heap {
 
     #[inline]
     pub fn is_due(&self) -> bool {
-        self.budget.held >= self.budget.next
+        self.budget.held >= self.budget.next || self.budget.full
     }
 
-    #[cfg(test)]
-    pub fn always(&mut self) {
-        self.always = true;
-        self.budget.next = 0;
+    /// Cleans up all the time, with a piece of this much work at every chance. Or, as usual, only when it's due.
+    pub fn always(&mut self, work: Option<usize>) {
+        self.budget.always = work;
+        self.budget.plan_next();
     }
 
     #[cfg(test)]
@@ -738,110 +1256,449 @@ impl Heap {
     pub fn count(&self) -> usize {
         let held = self.budget.held;
         assert_eq!(self.bytes(), held + self.fixed, "the count is wrong");
+        let marks = &self.marks;
+        for places in [&marks.texts, &marks.lists, &marks.maps]
+            .into_iter()
+            .chain(&marks.rows)
+        {
+            let used = places.words.iter().map(|word| word.used.count_ones());
+            assert_eq!(used.sum::<u32>() as usize + places.free, places.len);
+            let clean = |word: &Word| word.found == 0 && word.read == 0;
+            assert!(self.phase != Phase::Idle || places.words.iter().all(clean));
+        }
         held
     }
 
     #[cfg(test)]
     fn bytes(&self) -> usize {
-        fn bytes<T>(list: &Vec<T>) -> usize {
-            list.capacity() * size_of::<T>()
+        fn bytes<T, A: Allocator>(list: &Vec<T, A>) -> usize {
+            block_size(list.capacity() * size_of::<T>())
         }
-        // The text of the module is free.
-        let texts = &self.texts[self.marks.texts.first..];
-        let mut all = texts.iter().map(bytes).sum::<usize>();
-        all += self.lists.iter().map(|l| bytes(&l.items)).sum::<usize>();
+        fn lasts<T>(list: &Block<T>) -> usize {
+            match **list.allocator() {
+                Space::Event(_) => 0,
+                Space::Lasts(_) => bytes(list),
+            }
+        }
+        let mut all = self.texts.iter().map(lasts).sum::<usize>();
+        all += self.lists.iter().map(|l| lasts(&l.items)).sum::<usize>();
         let maps = self.maps.iter();
         all += maps
-            .map(|m| bytes(&m.keys) + bytes(&m.values) + bytes(&m.index))
+            .map(|m| lasts(&m.keys) + lasts(&m.values) + lasts(&m.index))
             .sum::<usize>();
         all += self.columns.iter().map(bytes).sum::<usize>();
         all += bytes(&self.texts) + bytes(&self.lists) + bytes(&self.maps);
         let marks = &self.marks;
         let places = [&marks.texts, &marks.lists, &marks.maps];
-        all += places.iter().map(|p| bytes(&p.link)).sum::<usize>();
-        all += marks.rows.iter().map(|p| bytes(&p.link)).sum::<usize>();
+        all += places.iter().map(|p| bytes(&p.words)).sum::<usize>();
+        all += marks.rows.iter().map(|p| bytes(&p.words)).sum::<usize>();
         all
     }
 
-    /// Frees everything that the roots don't lead to.
-    pub fn clean(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
-        let marks = &mut self.marks;
-        for (kind, value) in roots {
-            marks.mark(kind, value);
+    /// Whether an event left something that has to go before the next one.
+    pub fn has_event(&self) -> bool {
+        let marks = &self.marks;
+        marks.texts.taken + marks.lists.taken + marks.maps.taken > 0
+    }
+
+    /// Does what is due: moves what the event still uses out of the arena if that is full or the event `ends`, and goes on
+    /// with cleanup.
+    ///
+    /// # Safety
+    /// The roots and what is kept are good values, and all that is still used. Nothing else uses the roots meanwhile.
+    pub unsafe fn clean(
+        &mut self,
+        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
+        kept: Kept,
+        ends: bool,
+    ) -> Result<(), Bug> {
+        // SAFETY: the caller promises the same.
+        unsafe {
+            if ends || self.budget.full {
+                self.empty_arena(roots.clone())?;
+            }
+            if self.budget.held >= self.budget.next {
+                self.piece(roots.clone(), kept, None)?;
+            }
+            if self.budget.held > self.budget.limit {
+                self.make_room(roots, kept)?;
+            }
         }
-        let kind = |ty: u16| self.kinds[usize::from(ty)];
+        Ok(())
+    }
+
+    /// A new event starts, so other things may be in use than when memory ran out.
+    pub fn try_again(&mut self) {
+        self.budget.in_use = 0;
+    }
+
+    /// There was no memory for something. Finishes the cleanup that runs, or else does a whole one. An error if the last one
+    /// was whole too, and hardly anything was made since: then it's better to stop than to clean up all the time.
+    ///
+    /// # Safety
+    /// As for `clean`.
+    pub unsafe fn make_room(
+        &mut self,
+        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
+        kept: Kept,
+    ) -> Result<(), Bug> {
         loop {
-            if let Some(at) = marks.lists.next() {
-                let list = &self.lists[at];
-                if let Type::List(item) = self.types[usize::from(list.ty)]
-                    && kind(item) != Kind::Plain
-                {
-                    for &value in &list.items {
-                        marks.mark(kind(item), value);
-                    }
+            let whole = self.phase == Phase::Idle;
+            let in_use = self.budget.in_use;
+            if whole && self.budget.held.saturating_sub(in_use) <= in_use / 16 {
+                return Err(Bug::Memory);
+            }
+            // SAFETY: the caller promises the same.
+            unsafe { self.piece(roots.clone(), kept, Some(usize::MAX))? };
+            if whole {
+                self.budget.in_use = self.budget.held;
+            }
+            if self.budget.held <= self.budget.limit {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Between two events: the last one is over, and only what is kept leads to anything. Does this much work if cleanup is
+    /// due, and says whether there is more.
+    ///
+    /// # Safety
+    /// What is kept are good values, and all that is still used.
+    pub unsafe fn clean_between(&mut self, kept: Kept, work: usize) -> bool {
+        self.try_again();
+        // SAFETY: the caller promises the same, and there are no roots.
+        let done = unsafe {
+            self.empty_arena(std::iter::empty()).and_then(|()| {
+                if self.phase == Phase::Idle && self.budget.held < self.budget.next {
+                    return Ok(());
                 }
-            } else if let Some(at) = marks.maps.next() {
-                let map = &self.maps[at];
-                if let Type::Map(key, item) = self.types[usize::from(map.ty)] {
-                    for (&k, &v) in map.keys.iter().zip(&map.values) {
-                        marks.mark(kind(key), k);
-                        marks.mark(kind(item), v);
-                    }
+                self.piece(std::iter::empty(), kept, Some(work))
+            })
+        };
+        done.expect("nothing had to move");
+        self.phase != Phase::Idle
+    }
+
+    /// Moves what the roots lead to out of the arena, and starts it again.
+    ///
+    /// # Safety
+    /// As for `clean`.
+    unsafe fn empty_arena(
+        &mut self,
+        mut roots: impl Iterator<Item = (Kind, *mut u64)>,
+    ) -> Result<(), Bug> {
+        // This may go over the limit for a moment, because there may be a lot to free.
+        let limit = std::mem::replace(&mut self.budget.limit, usize::MAX);
+        let mut moved = roots.try_for_each(|(kind, root)| {
+            // SAFETY: the caller promises that these are good, and only ours.
+            unsafe { *root = self.copy_out(kind, *root)? };
+            Ok(())
+        });
+        moved = moved.and_then(|()| self.settle());
+        self.budget.limit = limit;
+        self.or_forget(moved)?;
+        let (marks, budget) = (&mut self.marks, &mut self.budget);
+        for text in &mut self.texts[marks.texts.end()] {
+            budget.free(text);
+        }
+        for list in &mut self.lists[marks.lists.end()] {
+            budget.free(&mut list.items);
+        }
+        for map in &mut self.maps[marks.maps.end()] {
+            budget.free(&mut map.keys);
+            budget.free(&mut map.values);
+            budget.free(&mut map.index);
+        }
+        if let Space::Event(arena) = &*budget.event {
+            // SAFETY: only places of the event have blocks from here, and all of those were just emptied.
+            unsafe { arena.clear() };
+        }
+        budget.full = false;
+        Ok(())
+    }
+
+    /// Starts cleanup if none runs, and does this much of it, or as much as is planned.
+    ///
+    /// # Safety
+    /// As for `clean`.
+    unsafe fn piece(
+        &mut self,
+        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
+        kept: Kept,
+        work: Option<usize>,
+    ) -> Result<(), Bug> {
+        if self.phase == Phase::Idle {
+            self.phase = Phase::Mark;
+            for places in self.marks.tables() {
+                places.reads = places.leads;
+                places.unswept = usize::MAX;
+            }
+            self.budget.plan_pieces();
+            kept(&mut |kind, value| self.marks.find(kind, std::iter::once(value)));
+        }
+        let mut work = work.unwrap_or_else(|| self.budget.work());
+        while self.phase == Phase::Mark {
+            self.read(&mut work);
+            if !self.marks.all_read() {
+                self.budget.plan_piece();
+                return Ok(());
+            }
+            // The last look. What the event made can lead to things too, so it moves out and is read like the rest.
+            // SAFETY: the caller promises the same.
+            unsafe {
+                self.empty_arena(roots.clone())?;
+                for (kind, root) in roots.clone() {
+                    self.marks.find(kind, std::iter::once(*root));
+                }
+            }
+            kept(&mut |kind, value| self.marks.find(kind, std::iter::once(value)));
+            if self.marks.all_read() {
+                #[cfg(test)]
+                // SAFETY: as above.
+                self.compare(
+                    roots.clone().map(|(kind, root)| (kind, unsafe { *root })),
+                    kept,
+                );
+                self.phase = Phase::Sweep(0);
+                for places in self.marks.tables() {
+                    places.reads = false;
+                }
+            }
+        }
+        self.sweep(&mut work);
+        if self.phase == Phase::Idle {
+            self.budget.in_use = 0;
+            self.budget.plan_next();
+        } else {
+            self.budget.plan_piece();
+        }
+        Ok(())
+    }
+
+    /// Reads what was found, and finds what that leads to, until there is no more or `work` is used up. Each value it reads
+    /// is one unit of work, and going to the next word of records takes as long as 4.
+    fn read(&mut self, work: &mut usize) {
+        let marks = &mut self.marks;
+        while *work > 0 {
+            let whole = |kind| move |at| (kind, at, usize::MAX);
+            let next = (marks.rest.take())
+                .or_else(|| marks.lists.next().map(whole(Kind::List)))
+                .or_else(|| marks.maps.next().map(whole(Kind::Map)));
+            if let Some((kind, at, left)) = next {
+                // From the end to the start. If the script removes an item in between, those after it move towards the
+                // start, so none can move from what is left to what was read.
+                let some = |len: usize| left.min(len).saturating_sub(*work)..left.min(len);
+                let read = if kind == Kind::List {
+                    let list = &self.lists[at];
+                    let read = some(if list.kind == Kind::Plain {
+                        0
+                    } else {
+                        list.items.len()
+                    });
+                    marks.find(list.kind, list.items[read.clone()].iter().copied());
+                    read
+                } else {
+                    let map = &self.maps[at];
+                    let read = some(map.keys.len());
+                    marks.find(map.key_kind, map.keys[read.clone()].iter().copied());
+                    marks.find(map.kind, map.values[read.clone()].iter().copied());
+                    read
+                };
+                *work = work.saturating_sub(read.len() + 1);
+                if read.start > 0 {
+                    marks.rest = Some((kind, at, read.start));
                 }
             } else if let Some(record) = marks.waiting.pop() {
-                let table = &self.tables[usize::from(record)];
-                while let Some(row) = marks.rows[usize::from(record)].next() {
+                let at = usize::from(record);
+                let table = &self.tables[at];
+                while *work > 0
+                    && let Some((first, read)) = marks.rows[at].next_word()
+                {
+                    *work = work.saturating_sub(4 + read.count_ones() as usize * table.refs.len());
+                    if read.is_power_of_two() {
+                        let row = first + read.trailing_zeros() as usize;
+                        for &(field, kind) in &table.refs {
+                            let value = self.columns[table.first + field][row];
+                            if value != 0 {
+                                marks.find(kind, std::iter::once(value));
+                            }
+                        }
+                        continue;
+                    }
                     for &(field, kind) in &table.refs {
-                        marks.mark(kind, self.columns[table.first + field][row]);
+                        let column = &self.columns[table.first + field];
+                        if let (u64::MAX, Some(all)) = (read, column.get(first..first + 64)) {
+                            marks.find(kind, all.iter().copied());
+                        } else {
+                            marks.find(kind, bits(read).map(|bit| column[first + bit]));
+                        }
                     }
                 }
-                marks.waits[usize::from(record)] = false;
+                marks.waits[at] = false;
+                marks.wait(record);
             } else {
                 break;
             }
         }
-        let budget = &mut self.budget;
-        let texts = &mut self.texts;
-        let end = marks.texts.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut texts[at]));
-        });
-        budget.cut(texts, end);
-        let lists = &mut self.lists;
-        let end = marks.lists.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut lists[at].items));
-        });
-        budget.cut(lists, end);
-        let maps = &mut self.maps;
-        let end = marks.maps.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut maps[at].keys));
-            budget.free(std::mem::take(&mut maps[at].values));
-            budget.free(std::mem::take(&mut maps[at].index));
-        });
-        budget.cut(maps, end);
-        for (table, rows) in self.tables.iter().zip(&mut marks.rows) {
-            let end = rows.sweep(budget, |_, _| {});
-            for column in &mut self.columns[table.first..][..table.width] {
-                budget.cut(column, end);
+    }
+
+    /// Frees what wasn't found, until that is done or `work` is used up. Each word is one unit of work. So is each 4 KB that
+    /// goes back, and freeing one thing takes as long as 4. It strictly goes from the end to the start, because the processor
+    /// guesses then what comes next.
+    fn sweep(&mut self, work: &mut usize) {
+        let (marks, budget) = (&mut self.marks, &mut self.budget);
+        while *work > 0
+            && let Phase::Sweep(at) = self.phase
+        {
+            let held = budget.held;
+            let places = match at {
+                0 => &mut marks.texts,
+                1 => &mut marks.lists,
+                2 => &mut marks.maps,
+                _ => &mut marks.rows[at - 3],
+            };
+            let word = places.sweep();
+            let (first, gone) = word.unwrap_or_default();
+            let len = places.first + places.len;
+            match at {
+                0 => {
+                    for bit in bits_back(gone) {
+                        budget.free(&mut self.texts[first + bit]);
+                    }
+                    self.texts.truncate(len);
+                }
+                1 => {
+                    for bit in bits_back(gone) {
+                        budget.free(&mut self.lists[first + bit].items);
+                    }
+                    self.lists.truncate(len);
+                }
+                2 => {
+                    for bit in bits_back(gone) {
+                        let map = &mut self.maps[first + bit];
+                        budget.free(&mut map.keys);
+                        budget.free(&mut map.values);
+                        budget.free(&mut map.index);
+                    }
+                    self.maps.truncate(len);
+                }
+                _ => {
+                    let table = &self.tables[at - 3];
+                    for column in &mut self.columns[table.first..][..table.width] {
+                        column.truncate(len);
+                    }
+                }
+            }
+            if word.is_none() {
+                // The end of this table.
+                budget.cut(&mut places.words);
+                match at {
+                    0 => budget.cut(&mut self.texts),
+                    1 => budget.cut(&mut self.lists),
+                    2 => budget.cut(&mut self.maps),
+                    _ => {
+                        let table = &self.tables[at - 3];
+                        for column in &mut self.columns[table.first..][..table.width] {
+                            budget.cut(column);
+                        }
+                    }
+                }
+                self.phase = if at + 1 < 3 + marks.rows.len() {
+                    Phase::Sweep(at + 1)
+                } else {
+                    Phase::Idle
+                };
+            }
+            let done = 1 + gone.count_ones() as usize * 4 + (held - budget.held) / 4096;
+            *work = work.saturating_sub(done);
+        }
+    }
+
+    /// Goes through everything that the roots and what is kept lead to a second time, in the simplest way, and wants all of it to be
+    /// marked.
+    #[cfg(test)]
+    fn compare(&self, roots: impl Iterator<Item = (Kind, u64)>, kept: Kept) {
+        let marks = &self.marks;
+        for places in [&marks.lists, &marks.maps].into_iter().chain(&marks.rows) {
+            let read = |word: &Word| word.found == word.read || !places.leads;
+            assert!(places.head == NONE && places.words.iter().all(read));
+        }
+        let mut left: Vec<_> = roots.collect();
+        kept(&mut |kind, value| left.push((kind, value)));
+        let mut seen: Vec<_> = (0..3 + self.tables.len()).map(|_| Vec::new()).collect();
+        while let Some((kind, value)) = left.pop() {
+            let marks = &self.marks;
+            let (table, places) = match kind {
+                Kind::Plain => continue,
+                Kind::Text => (0, &marks.texts),
+                Kind::List => (1, &marks.lists),
+                Kind::Map => (2, &marks.maps),
+                Kind::Row(record) => {
+                    let record = usize::from(record);
+                    (3 + record, &marks.rows[record])
+                }
+            };
+            let at = value as usize;
+            if at < places.start || value == SOME_ZERO {
+                continue;
+            }
+            let seen = &mut seen[table];
+            seen.resize(seen.len().max(at + 1), false);
+            if std::mem::replace(&mut seen[at], true) {
+                continue;
+            }
+            assert!(at >= places.first, "{kind:?} {at} is still of the event");
+            let (word, bit) = ((at - places.first) / 64, (at - places.first) % 64);
+            let word = places.words[word];
+            assert!(word.used >> bit & 1 == 1, "{kind:?} {at} is free");
+            assert!(word.found >> bit & 1 == 1, "{kind:?} {at} was not found");
+            match kind {
+                Kind::List => {
+                    let list = &self.lists[at];
+                    left.extend(list.items.iter().map(|&item| (list.kind, item)));
+                }
+                Kind::Map => {
+                    let map = &self.maps[at];
+                    left.extend(map.keys.iter().map(|&key| (map.key_kind, key)));
+                    left.extend(map.values.iter().map(|&item| (map.kind, item)));
+                }
+                Kind::Row(record) => {
+                    let table = &self.tables[usize::from(record)];
+                    for (field, column) in self.columns[table.first..][..table.width]
+                        .iter()
+                        .enumerate()
+                    {
+                        left.push((self.fields[table.first + field], column[at]));
+                    }
+                }
+                _ => {}
             }
         }
-        budget.plan_next();
-        #[cfg(test)]
-        if self.always {
-            budget.next = 0;
+    }
+}
+
+impl List {
+    fn new(budget: &Budget) -> Self {
+        Self {
+            items: Vec::new_in(budget.lasts.clone()),
+            ty: 0,
+            kind: Kind::Plain,
+            code: 0,
+            shared: false,
         }
     }
 }
 
 impl Map {
-    fn new(ty: u16, text_keys: bool, share: u8) -> Self {
+    fn new(budget: &Budget) -> Self {
         Self {
-            keys: Vec::new(),
-            values: Vec::new(),
-            index: Vec::new(),
+            keys: Vec::new_in(budget.lasts.clone()),
+            values: Vec::new_in(budget.lasts.clone()),
+            index: Vec::new_in(budget.lasts.clone()),
             used: 0,
-            ty,
-            text_keys,
-            share,
+            ty: 0,
+            key_kind: Kind::Plain,
+            kind: Kind::Plain,
             shared: false,
         }
     }
