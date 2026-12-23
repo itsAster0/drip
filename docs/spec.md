@@ -612,6 +612,16 @@ A theme can change three things, from small to large: **values**, **looks** and 
 
 - `Http.get(url)` starts with a capital because the script may pause there. Other events go on. State can
   be different afterwards.
+- **The build warns when an old value is written back after a pause:**
+
+```
+let left = account.balance - 100
+Http.post(url) else fail                 // others may change the balance meanwhile
+account.balance = left                   // warning: worked out before the pause on the line above
+```
+
+  The message shows the read, the pause and the write, also when the pause is inside another function. Read the value again
+  after the pause, or use `account.balance -= 100`.
 - A function that may pause can't be called while drawing. The compiler follows this through every call.
 - `needs Http("example.com")` at the top of a file says what the file may use. Anything else is refused.
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.

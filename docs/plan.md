@@ -68,12 +68,19 @@ more, and damaged source never crashes it.
 
 - [ ] Working out types, `T?`, `T!`, kinds of errors, functions for any type
 - [ ] What may pause or change state, followed through every call
+- [ ] A warning when a value read before a possible pause is written back to the same field after it. It follows
+      expressions, branches, loops, helpers, functions passed in and plugin calls, and other names for the same record
+      where that is certain. It costs nothing while running
 - [ ] Private values
 - [ ] Fields that only their own file can set
 - [ ] An error message for each rule in the spec, with a way to fix it
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
+
+The warning about old values has tests for both sides. It warns for a pause inside a helper and for one that only happens in
+a branch. It stays quiet for a value read again after the pause, another field, an input that can't change, and a copy
+that is kept on purpose and not written back.
 
 Then **someone who hasn't seen Drip** gets ten broken programs and only the messages. If they can't fix eight, the messages
 come first.
@@ -99,7 +106,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
-[Getting old](spec.md#getting-old) has a test that moves the clock, and stopping the program at any point while
+[Getting old](spec.md#getting-old) has a test that moves the clock, a late answer for the search "app" never replaces the
+results for "apple", and stopping the program at any point while
 saving leaves either all of an event's changes or none.
 
 ## 7. Screens, without a phone
