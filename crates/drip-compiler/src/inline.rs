@@ -8,8 +8,9 @@ use crate::lower::types::Types;
 use drip_code::Type as Raw;
 use std::collections::{HashMap, VecDeque};
 
-/// A function with at most about this many instructions, and this many inputs, is small.
-const SMALL: usize = 32;
+/// A function with at most about this many instructions, and this many inputs, is small. With twice as many nothing measured got
+/// faster, and the module of the attendance example got a quarter larger.
+const SMALL: usize = 16;
 /// How many instructions may come into one function in all.
 const MOST: usize = 800;
 

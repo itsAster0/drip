@@ -306,20 +306,20 @@ fn a_call_stays_when_there_is_no_register_left() {
             .map(|at| format!("  let a{at} = {at} + n\n"))
             .collect();
         let sum: String = (0..count).map(|at| format!("  sum += a{at}\n")).collect();
-        let inside: String = (0..6)
+        let inside: String = (0..5)
             .map(|at| format!("  let b{at} = n + {at}\n"))
             .collect();
-        let all: Vec<String> = (0..6).map(|at| format!("b{at}")).collect();
+        let all: Vec<String> = (0..5).map(|at| format!("b{at}")).collect();
         let all = all.join(" + ");
         format!(
             "fn main() -> int {{\n  let n = zero_of(1)\n{lets}  var sum = small(n)\n{sum}  return sum\n}}\nfn zero_of(n: int) -> int {{ n - n }}\nfn small(n: int) -> int {{\n{inside}  return {all}\n}}"
         )
     };
-    // 15 is what the small one gives.
+    // 10 is what the small one gives.
     assert_eq!(calls(&built(&program(200)).0), 0);
-    assert_eq!(run(&program(200)), (199 * 100 + 15).to_string());
+    assert_eq!(run(&program(200)), (199 * 100 + 10).to_string());
     assert!(calls(&built(&program(253)).0) > 0);
-    assert_eq!(run(&program(253)), (252 * 253 / 2 + 15).to_string());
+    assert_eq!(run(&program(253)), (252 * 253 / 2 + 10).to_string());
 }
 
 /// The list that a function makes is the caller's own. Were it marked as shared, each `push` would copy it.
