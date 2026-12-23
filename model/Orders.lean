@@ -1,7 +1,7 @@
 import Drip.Live.Cases
 
-/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, prints a trace for each and
-fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
+/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, of an event with two parts, and of
+a source with inputs. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
 each of the simpler rules for undo. `drip-live run` runs apps from standard input. The form of a trace is in `docs/live.md`. -/
 
 open Drip.Live
@@ -198,9 +198,232 @@ def orders [DecidableEq α] : Nat → List α → List (List α)
   | 0, _ => [[]]
   | n + 1, xs => if xs.isEmpty then [[]] else xs.flatMap fun x => (orders n (xs.erase x)).map (x :: ·)
 
+/-! ## Several things at once
+
+An event of the account sets state 12 of the app to 1 and has two parts, which set it to 2 and 3 and ask for something. After
+them, it sets state 10 of the account to 4. -/
+
+inductive Turn where
+  | start | first | second | load | close | other
+  deriving DecidableEq, Repr
+
+def Turn.name : Turn → String
+  | .start => "start" | .first => "first" | .second => "second" | .load => "load" | .close => "close" | .other => "other"
+
+/-- What the second answer does: it's good, it fails and the event goes on, it fails with `else undo` around the parts, or with
+`else undo` in the part -/
+inductive Way where
+  | good | fails | undone | inside
+  deriving DecidableEq
+
+def Way.name : Way → String
+  | .good => "good" | .fails => "fails" | .undone => "undone" | .inside => "inside"
+
+def splits (way : Way) : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨1, 10, 0⟩]
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (3, [.num 1 9, .write 0 12 1, .done 0]),
+      (4, [.num 1 1, .write 1 12 1, .together 2 [(5, 0), (6, 0)] (way = .undone), .num 1 4, .write 0 10 1, .done 2]),
+      (5, [.num 1 2, .write 1 12 1, .call 1 5 0 false, .done 1]),
+      (6, [.num 1 3, .write 1 12 1, .call 1 6 0 (way = .inside), if way = .good then .done 1 else .fail])] }
+
+/-- What has to be there, worked out without tasks or notes. `without` is state 12 if the event had never been. -/
+structure RightSplit where
+  opened : Bool := true
+  waits : Bool := false
+  first : Bool := false
+  second : Bool := false
+  /-- The new version came while the event waited. -/
+  old : Bool := false
+  now : Int := 0
+  without : Int := 0
+  after : Int := 0
+
+def RightSplit.does (r : RightSplit) (way : Way) : Turn → RightSplit
+  | .start => if r.opened then { r with waits := true, now := 3 } else r
+  | .first => if !r.waits then r else if r.second then { r with waits := false, after := 4 } else { r with first := true }
+  | .second =>
+    if !r.waits then r else match way with
+      | .good => if r.first then { r with waits := false, after := 4 } else { r with second := true }
+      | .fails => { r with waits := false, after := 4 }
+      | _ => { r with waits := false, now := r.without }
+  | .load => { r with old := r.waits }
+  | .close => { r with opened := false, waits := false }
+  | .other => { r with now := 9, without := 9 }
+
+def RightSplit.isIn (r : RightSplit) (e : Engine) : Bool :=
+  let k := e.control
+  look (.slot 1 12) e.mem.cells = .num r.now &&
+  k.tasks.length = (if r.waits then 3 - r.first.toNat - r.second.toNat else 0) &&
+  k.code.length = (if r.waits && r.old then 2 else 1) &&
+  match e.account with
+  | some s => r.opened && look (.slot s.num 10) e.mem.cells = .num r.after
+  | none => !r.opened
+
+def orderSplit (way : Way) (acts : List Turn) : List String × List String := Id.run do
+  let mut w : World := { engine := Cases.after (splits way) [.event 1 1 0] }
+  let mut right : RightSplit := {}
+  let mut calls : List (Nat × Nat) := []
+  let mut lines := [s!"{way.name}: {" ".intercalate (acts.map (·.name))}"]
+  let mut wrong := []
+  let answer (calls : List (Nat × Nat)) (effect : Nat) : List Step := calls.filterMap fun (call, asked) =>
+    if asked ≠ effect then none else some (.answer call (if effect = 6 && way ≠ .good then none else some (100 + effect)))
+  for a in acts do
+    let steps := match a with
+      | .start => [Step.event 3 4 0]
+      | .first => answer calls 5
+      | .second => answer calls 6
+      | .load => [.load (splits way) false]
+      | .close => [.event 1 2 0]
+      | .other => [.event 1 3 0]
+    -- An answer to a request that nobody made yet is nothing.
+    if !steps.isEmpty then right := right.does way a
+    let (next, outs, line) := w.does a.name steps
+    w := next
+    lines := lines ++ [line]
+    for o in outs do if let .start call effect _ := o then calls := calls ++ [(call, effect)]
+    if !right.isIn w.engine then wrong := wrong ++ [s!"{a.name} gives the wrong state"]
+  -- All answers come, some of them again.
+  let (last, _, line) := w.does "rest" (answer calls 5 ++ answer calls 6)
+  lines := lines ++ [line]
+  if !((right.does way .first).does way .second).isIn last.engine then wrong := wrong ++ ["the end is wrong"]
+  if !last.engine.control.tasks.isEmpty then wrong := wrong ++ ["something still waits"]
+  if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
+  return (lines, wrong)
+
+/-! ## Sources with inputs
+
+The account has a source with one input. A screen shows it for 5 and for 6, and `back` shows 5 once more. -/
+
+inductive Show where
+  | five | six | answers | leave5 | leave6 | ends | back
+  deriving DecidableEq
+
+def Show.name : Show → String
+  | .five => "five" | .six => "six" | .answers => "answers" | .leave5 => "leave5" | .leave6 => "leave6" | .ends => "ends" | .back => "back"
+
+/-- What `ends` does: forgets all that nobody shows, or all but one, or closes the account -/
+inductive Ends where
+  | none | one | close
+  deriving DecidableEq
+
+def Ends.name : Ends → String
+  | .none => "none" | .one => "one" | .close => "close"
+
+def seats : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨1, 10, 0⟩, ⟨2, 10, 0⟩]
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (10, [.call 1 7 0 false, .done 1])] }
+
+/-- One set of inputs, worked out without scopes or tasks -/
+structure Seats where
+  kept : Bool := false
+  shown : Bool := false
+  /-- Which request is on its way, counted from 1 -/
+  asked : Option Nat := none
+  count : Nat := 0
+  value : Int := 0
+  /-- When it left -/
+  since : Nat := 0
+
+def Seats.show (s : Seats) : Seats :=
+  let s := if s.kept then s else { s with kept := true, value := 0 }
+  match s.asked with
+  | some _ => { s with shown := true }
+  | none => { s with shown := true, count := s.count + 1, asked := some (s.count + 1) }
+
+def Seats.answer (s : Seats) (key : Int) : Seats := match s.asked with
+  | some n => { s with asked := none, value := key * 100 + n }
+  | none => s
+
+def Seats.leave (s : Seats) (now : Nat) : Seats := if s.shown then { s with shown := false, asked := none, since := now } else s
+
+def Seats.gone (s : Seats) : Seats := { s with kept := false, shown := false, asked := none }
+
+structure RightSeats where
+  opened : Bool := true
+  five : Seats := {}
+  six : Seats := {}
+
+def RightSeats.does (r : RightSeats) (how : Ends) (now : Nat) : Show → RightSeats
+  | .five | .back => if r.opened then { r with five := r.five.show } else r
+  | .six => if r.opened then { r with six := r.six.show } else r
+  | .answers => { r with five := r.five.answer 5, six := r.six.answer 6 }
+  | .leave5 => { r with five := r.five.leave now }
+  | .leave6 => { r with six := r.six.leave now }
+  | .ends =>
+    let away (s : Seats) := s.kept && !s.shown
+    let both := away r.five && away r.six
+    let goes (s other : Seats) := away s && (how = .none || both && s.since < other.since)
+    if how = .close then { opened := false, five := r.five.gone, six := r.six.gone }
+    else { r with
+      five := if goes r.five r.six then r.five.gone else r.five
+      six := if goes r.six r.five then r.six.gone else r.six }
+
+def Drip.Live.Engine.seats (e : Engine) (key : Nat) : Option Scope :=
+  e.control.scopes.find? fun s => s.live && s.kind = 2 && s.key = key
+
+def RightSeats.isIn (r : RightSeats) (e : Engine) : Bool :=
+  let one (s : Seats) (key : Nat) := match e.seats key with
+    | some x => s.kept && look (.slot x.num 10) e.mem.cells = .num s.value
+    | none => !s.kept
+  one r.five 5 && one r.six 6 && e.account.isSome = r.opened &&
+  e.control.scopes.length = 1 + r.opened.toNat + r.five.kept.toNat + r.six.kept.toNat &&
+  e.control.tasks.length = r.five.asked.toList.length + r.six.asked.toList.length
+
+def orderSeats (how : Ends) (shows : List Show) : List String × List String := Id.run do
+  let mut w : World := { engine := Cases.after seats [.event 1 1 0] }
+  let account := (w.engine.account.map (·.num)).getD 0
+  let mut right : RightSeats := {}
+  -- Each call with its answer: the input, and how many there were for it
+  let mut calls : List (Nat × Int) := []
+  let mut lines := [s!"{how.name}: {" ".intercalate (shows.map (·.name))}"]
+  let mut wrong := []
+  let mut now := 0
+  let answers (calls : List (Nat × Int)) := calls.reverse.map fun (call, a) => Step.answer call (some a)
+  for s in shows do
+    let e := w.engine
+    let show_ (key : Nat) := [Step.entry account 2 key true, .refresh (((e.seats key).map (·.num)).getD e.control.next) 10]
+    let leave (key : Nat) := (e.seats key).toList.map fun x => Step.leave x.num 10
+    let steps := match s with
+      | .five | .back => show_ 5
+      | .six => show_ 6
+      | .answers => answers calls
+      | .leave5 => leave 5
+      | .leave6 => leave 6
+      | .ends => match how with | .none => [.forget 0] | .one => [.forget 1] | .close => [.event 1 2 0]
+    now := now + 1
+    right := right.does how now s
+    let (next, outs, line) := w.does s.name steps
+    w := next
+    lines := lines ++ [line]
+    for o in outs do if let .start call _ (some key) := o then
+      calls := calls ++ [(call, key * 100 + 1 + (calls.filter (·.2 / 100 = key)).length)]
+    if !right.isIn w.engine then wrong := wrong ++ [s!"{s.name} gives the wrong state"]
+  -- All answers come again.
+  let (last, _, line) := w.does "rest" (answers calls)
+  lines := lines ++ [line]
+  if !(right.does how now .answers).isIn last.engine then wrong := wrong ++ ["the end is wrong"]
+  if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
+  return (lines, wrong)
+
 def printOrders : IO UInt32 := do
   let mut bad := 0
   let mut count := 0
+  for how in [Ends.none, .one, .close] do
+    for shows in orders 7 [Show.five, .six, .answers, .leave5, .leave6, .ends, .back] do
+      let (lines, wrong) := orderSeats how shows
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{how.name}: {" ".intercalate (shows.map (·.name))}: {w}"
+        bad := bad + 1
+  for way in [Way.good, .fails, .undone, .inside] do
+    for acts in orders 6 [Turn.start, .first, .second, .load, .close, .other] do
+      let (lines, wrong) := orderSplit way acts
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{way.name}: {" ".intercalate (acts.map (·.name))}: {w}"
+        bad := bad + 1
   for kind in [Kind.same, .other, .released] do
     for dos in orders 6 [Do.refresh, .load, .move, .switch, .reopen, .answer] do
       let (lines, wrong) := order kind dos
@@ -265,6 +488,8 @@ def readIns : Read Ins := do
   | 10 => return .exit (← nat) (← nat)
   | 11 => return .done (← nat)
   | 12 => return .fail
+  | 15 => return .peek (← nat) (← nat) (← nat) (← nat) (← nat)
+  | 14 => return .together (← nat) (← many (return (← nat, ← nat))) (← yes)
   | _ => return .bug
 
 def readModule : Read Module :=
@@ -279,6 +504,8 @@ def readStep (modules : List Module) : Read (String × (Engine → List Step)) :
   | 3 => let s := Step.refresh (← nat) (← nat); return ("refresh", fun _ => [s])
   | 4 => let s := Step.leave (← nat) (← nat); return ("leave", fun _ => [s])
   | 5 => let s := Step.load (modules.getD (← nat) ⟨[], []⟩) (← yes); return ("load", fun _ => [s])
+  | 7 => let s := Step.entry (← nat) (← nat) (← nat) (← yes); return ("source", fun _ => [s])
+  | 8 => let s := Step.forget (← nat); return ("forget", fun _ => [s])
   | _ => return ("move", Engine.cleanup)
 
 /-- Goes on until every task waits, in the order of `Cases.settled`, but without its limit. -/

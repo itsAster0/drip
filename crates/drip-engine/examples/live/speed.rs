@@ -54,8 +54,11 @@ impl Outside for Fields {
             }
             With::Answer(value) => Rest::End(End::Done(value)),
             With::Failed => Rest::End(End::Undone),
+            With::Parts => unreachable!("no function here has parts"),
         }
     }
+
+    fn part(&mut self, _: u64, _: u32, _: u64) {}
 
     fn set(&mut self, cell: Cell, value: u64) {
         if let Cell::Field { row, .. } = cell {

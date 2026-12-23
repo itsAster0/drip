@@ -76,6 +76,8 @@ def settle (task : Nat) : List Cell → List Note → List Note
     else if n.cell ∈ final then settle task final rest
     else n :: settle task final rest
 
+def Note.give (task to part : Nat) (n : Note) : Note := if n.task = task then { n with task := to, part } else n
+
 /-- Everything that the engine does to memory, apart from cleanup. -/
 inductive Op where
   | write (task part : Nat) (c : Cell) (v : Val)
@@ -84,6 +86,8 @@ inductive Op where
   /-- Takes back what the task changed from this part on -/
   | back (task part : Nat)
   | settle (task : Nat)
+  /-- What the task changed belongs to that part of another one from now on -/
+  | give (task to part : Nat)
   /-- Drops the state that isn't there any more. `keep` gets a scope and a name. -/
   | keep (keep : Nat → Nat → Bool)
 
@@ -96,6 +100,7 @@ def Mem.act (m : Mem) : Op → Mem
   | .make => { m with rows := m.rows + 1 }
   | .back task part => m.back fun n => n.task = task && part ≤ n.part
   | .settle task => { m with notes := Live.settle task [] m.notes }
+  | .give task to part => { m with notes := m.notes.map (·.give task to part) }
   | .keep keep => { m with
       cells := m.cells.filter (·.1.kept keep)
       notes := m.notes.filter (·.cell.kept keep) }

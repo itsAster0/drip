@@ -17,12 +17,17 @@ inductive Ins where
   | read (r up name : Nat)
   | write (up name a : Nat)
   | make (r : Nat)
+  /-- State of the source with inputs of this kind and key right inside that scope. 0 when it isn't kept -/
+  | peek (r up kind key name : Nat)
   | get (r a name : Nat)
   | set (a name r : Nat)
   /-- Asks the phone or a plugin, and waits. `undo` stands for `else undo`. Without it, a failure gives 0. -/
   | call (r effect a : Nat) (undo : Bool)
   /-- Calls the `single fn` of this name in that scope, and waits -/
   | single (r name up a : Nat) (undo : Bool)
+  /-- Starts a function for each part, with the input in that register, and waits for all of them. Then r is 1 and the
+  answers are in the registers after it. When one fails, r is 0. -/
+  | together (r : Nat) (parts : List (Nat × Nat)) (undo : Bool)
   /-- Opens a scope inside that one, and closes the one of its kind that was open there -/
   | enter (up kind key : Nat)
   | exit (up kind : Nat)
@@ -55,6 +60,8 @@ def Module.fits (old new : Module) : Bool :=
 inductive Answer where
   | ok (v : Val)
   | failed
+  /-- `else undo` in a part. The whole event goes back, whatever stands after `else` around it. -/
+  | undone
   | bug
   deriving DecidableEq, Repr
 
@@ -66,12 +73,16 @@ inductive Wait where
   | run (task : Nat)
   /-- Until that task is over. Then it asks again -/
   | turn (task : Nat)
+  /-- For all of its parts -/
+  | parts
   deriving DecidableEq, Repr
 
 inductive Job where
   | event
   | source (name : Nat)
   | single (name : Nat) (input : Val)
+  /-- One of those that a `together` started, and which one -/
+  | part (place : Nat)
   deriving DecidableEq, Repr
 
 structure Task where
@@ -90,6 +101,18 @@ structure Task where
   /-- Where the answer goes, and what a failure does -/
   into : Nat := 0
   undo : Bool := false
+  /-- For a part: the task that waits for it, then those around that one -/
+  outers : List Nat := []
+  deriving DecidableEq, Repr
+
+/-- Who keeps a scope. A source with inputs has a scope of its own for each set of inputs, which is its key. Many of one
+kind can be open. Nobody closes them, so they are forgotten at some time after no screen shows them. -/
+inductive Stay where
+  /-- A usual scope -/
+  | always
+  | shown
+  /-- No screen shows it. The number grows with time -/
+  | left (since : Nat)
   deriving DecidableEq, Repr
 
 structure Scope where
@@ -100,6 +123,7 @@ structure Scope where
   chain : List Nat
   /-- A closed scope stays until the running task pauses or ends. -/
   live : Bool := true
+  stay : Stay := .always
   deriving DecidableEq, Repr
 
 /-- Everything apart from memory. -/
@@ -186,46 +210,96 @@ def Task.free (over : List Nat) (a : Answer) (t : Task) : Task :=
   | .turn n => if n ∈ over then { t with wait := .got (.ok (.num 0)) } else t
   | _ => t
 
+/-- The task that began it all. All tasks with the same one are one event. -/
+def Task.root (t : Task) : Nat := t.outers.getLast?.getD t.id
+
+/-- A part of that task, or a part of a part -/
+def Task.isIn (o : Nat) (t : Task) : Bool := t.outers.contains o
+
 def Task.stopped (t : Task) : List Out :=
   match t.wait with
   | .call n => [.cancel n, .ended t.id .stopped none]
   | _ => [.ended t.id .stopped none]
 
-/-- Stops waiting tasks. What they changed before they paused stays. -/
+/-- Some task of its event is picked. -/
+def Control.whole (k : Control) (which : Task → Bool) (t : Task) : Bool := k.tasks.any fun x => which x && x.root = t.root
+
+/-- Stops waiting tasks, always all of an event. What they changed before they paused stays. -/
 def Control.stop (k : Control) (which : Task → Bool) : Plan :=
-  let gone := k.tasks.filter which
-  { control := { k with tasks := (k.tasks.filter (!which ·)).map (Task.free (gone.map (·.id)) .bug) }
+  let gone := k.tasks.filter (k.whole which)
+  { control := { k with tasks := (k.tasks.filter (!k.whole which ·)).map (Task.free (gone.map (·.id)) .bug) }
     ops := gone.map (.settle ·.id)
     outs := gone.flatMap Task.stopped }
 
-/-- The running task is over. -/
-def Control.over (k : Control) (t : Task) (a : Answer) : Control :=
-  { k with running := none, tasks := k.tasks.map (Task.free [t.id] a) }
+def Answer.good : Answer → Bool
+  | .ok _ => true
+  | _ => false
+
+/-- What other events hear of it -/
+def Answer.outside : Answer → Answer
+  | .undone => .failed
+  | a => a
+
+def Job.place : Job → Nat
+  | .part place => place
+  | _ => 0
+
+/-- Task `o` hears from a part. It can go on when none is left, or when this one failed. -/
+def Task.hears (o place : Nat) (left : Bool) (a : Answer) (t : Task) : Task :=
+  if t.id = o then match a with
+    | .ok v => { t with regs := t.regs.set (t.into + 1 + place) v, wait := if left then t.wait else .got (.ok (.num 1)) }
+    | _ => { t with wait := .got a }
+  else t
+
+/-- The task that waits for this part, if it's still there -/
+def Control.outer (k : Control) (t : Task) : Option Task := t.outers.head?.bind fun o => k.tasks.find? (·.id = o)
+
+/-- The running task is over, after `ops`. **What a part changed belongs to the task around it from now on**, to the time
+before that one goes on. When a part fails, the others are cancelled first, and what they changed goes the same way. -/
+def Control.over (k : Control) (t : Task) (a : Answer) (ops : List Op) (out : Out) : Plan :=
+  match k.outer t with
+  | some o =>
+    let gone := k.tasks.filter fun x => !a.good && x.isIn o.id
+    { control := { k with
+        running := none
+        tasks := (k.tasks.filter fun x => a.good || !x.isIn o.id).map
+          (Task.hears o.id t.job.place (k.tasks.any (·.isIn o.id)) a) }
+      ops := ops ++ (t :: gone).map (.give ·.id o.id (o.part - 1))
+      outs := out :: gone.flatMap Task.stopped }
+  | none =>
+    { control := { k with running := none, tasks := k.tasks.map (Task.free [t.id] a.outside) }
+      ops := ops ++ [.settle t.id]
+      outs := [out] }
 
 def endDone (k : Control) (t : Task) (v : Val) : Plan :=
-  { control := k.over t (.ok v)
-    ops := (match t.job, t.scopes with
-      | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
-      | _, _ => []) ++ [.settle t.id]
-    outs := [.ended t.id .done v.shown] }
+  k.over t (.ok v) (match t.job, t.scopes with
+    | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
+    | _, _ => []) (.ended t.id .done v.shown)
 
-def endFailed (k : Control) (t : Task) : Plan :=
-  { control := k.over t .failed, ops := [.settle t.id], outs := [.ended t.id .failed none] }
+def endFailed (k : Control) (t : Task) : Plan := k.over t .failed [] (.ended t.id .failed none)
 
 /-- `else undo`: everything since the start goes back. -/
-def endUndone (k : Control) (t : Task) : Plan :=
-  { control := k.over t .failed, ops := [.back t.id 0, .settle t.id], outs := [.ended t.id .undone none] }
+def endUndone (k : Control) (t : Task) : Plan := k.over t .undone [.back t.id 0] (.ended t.id .undone none)
 
 /-- Only what it changed since its last pause goes back. Those that wait for it have the bug too. -/
-def endBug (k : Control) (t : Task) : Plan :=
-  { control := k.over t .bug, ops := [.back t.id t.part, .settle t.id], outs := [.ended t.id .bug none] }
+def endBug (k : Control) (t : Task) : Plan := k.over t .bug [.back t.id t.part] (.ended t.id .bug none)
+
+/-- Its scopes are open, and nobody stopped the event that it's a part of. -/
+def Control.canWait (k : Control) (t : Task) : Bool :=
+  t.scopes.all k.isLive && t.outers.all fun o => k.tasks.any (·.id = o)
+
+/-- The running task can't wait, so it's stopped with the rest of its event. -/
+def endStopped (k : Control) (t : Task) : Plan :=
+  let p := ({ k with running := none } : Control).stop (·.root = t.root)
+  { control := { p.control with tasks := p.control.tasks.map (Task.free [t.id] .bug) }
+    ops := .settle t.id :: p.ops
+    outs := .ended t.id .stopped none :: p.outs }
 
 /-- The running task waits. In a scope that is closed, it is stopped instead. -/
 def pause (k : Control) (t : Task) (outs : List Out) : Plan :=
-  if t.scopes.all k.isLive then
+  if k.canWait t then
     { control := { k with running := none, tasks := k.tasks ++ [{ t with part := t.part + 1 }] }, outs }
-  else
-    { control := k.over t .bug, ops := [.settle t.id], outs := [.ended t.id .stopped none] }
+  else endStopped k t
 
 /-- Goes on with an answer. -/
 def resume (k : Control) (t : Task) : Answer → Plan
@@ -233,6 +307,7 @@ def resume (k : Control) (t : Task) : Answer → Plan
   | .failed =>
     if t.undo then endUndone k t
     else { control := { k with running := some { t with regs := t.regs.set t.into (.num 0) } } }
+  | .undone => endUndone k t
   | .bug => endBug k t
 
 def newRegs (input : Val) : List Val := input :: List.replicate 7 (.num 0)
@@ -264,6 +339,44 @@ def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :
         scopes := p.control.scopes ++ [{ num := k.next, kind, key, chain := k.next :: chain }] }
       outs := p.outs ++ [.opened k.next] }
 
+/-! ## Sources with inputs -/
+
+/-- The one with this key right inside `chain` -/
+def Control.find (k : Control) (chain : List Nat) (kind key : Nat) : Option Scope :=
+  k.scopes.find? fun s => s.live && s.isIn chain kind && s.key = key
+
+def Control.mark (k : Control) (scope : Nat) (stay : Stay) : Control :=
+  { k with scopes := k.scopes.map fun s => if s.num = scope then { s with stay } else s }
+
+/-- Finds the scope for these inputs, or adds it. **The others of its kind stay.** `shown` says that a screen shows it. -/
+def Control.entry (k : Control) (scope kind key : Nat) (shown : Bool) : Plan :=
+  match k.scopes.find? fun s => s.num = scope && s.live with
+  | none => { control := k, outs := [.refused] }
+  | some home => match k.find home.chain kind key with
+    | some s => { control := if shown then k.mark s.num .shown else k }
+    | none =>
+      { control := { k with
+          next := k.next + 1
+          scopes := k.scopes ++ [{ num := k.next, kind, key, chain := k.next :: home.chain
+                                   stay := if shown then .shown else .left k.next }] }
+        outs := [.opened k.next] }
+
+/-- Some task waits in this scope, or in one inside it. -/
+def Control.isBusy (k : Control) (s : Scope) : Bool :=
+  k.tasks.any fun t => t.scopes.any fun n => k.scopes.any fun c => c.num = n && c.chain.contains s.num
+
+def Scope.since (s : Scope) : Nat := match s.stay with
+  | .left n => n
+  | _ => 0
+
+/-- Nobody shows it, and no task needs it. -/
+def Control.isIdle (k : Control) (s : Scope) : Bool :=
+  s.live && (match s.stay with | .left _ => true | _ => false) && !k.isBusy s
+
+/-- Of the sources with inputs that nobody needs, the `kept` that were left last stay. -/
+def Control.forget (k : Control) (kept : Nat) : Plan :=
+  k.shut fun s => k.isIdle s && kept ≤ (k.scopes.filter fun o => k.isIdle o && s.since < o.since).length
+
 /-! ## Steps -/
 
 /-- It's the run of this `single fn` in that scope. -/
@@ -271,6 +384,13 @@ def Task.runs (name : Nat) (home : List Nat) (t : Task) : Bool :=
   match t.job with
   | .single x _ => x = name && t.scopes = home
   | _ => false
+
+/-- A task for each function and its input. The first one gets the number `id`. -/
+def Task.split (t : Task) (id place : Nat) : List (Nat × Val) → List Task
+  | [] => []
+  | (fn, input) :: rest =>
+    { id, job := .part place, scopes := t.scopes, ver := t.ver, fn, regs := newRegs input, wait := .got (.ok input)
+      outers := t.id :: t.outers } :: t.split (id + 1) (place + 1) rest
 
 /-- One step of the running task. `k` is the control without it running. -/
 def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
@@ -290,6 +410,9 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
     | some scope => go next [.write t.id t.part (.slot scope name) (reg a)]
     | none => endBug k t
   | .make r => go (put r (.row m.rows)) [.make]
+  | .peek r up kind key name => match k.find (t.scopes.drop up) kind key with
+    | some s => go (put r (look (.slot s.num name) m.cells))
+    | none => go (put r (.num 0))
   | .get r a name => match reg a with
     | .row x => go (put r (look (.field x name) m.cells))
     | .num _ => endBug k t
@@ -315,6 +438,13 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
             regs := newRegs (reg a), wait := .got (.ok (reg a)) }
         pause { k with next := k.next + 1, tasks := k.tasks ++ [new] } { next with wait := .run k.next, into := r, undo }
           [.began k.next t.ver]
+  | .together r parts undo =>
+    if parts.isEmpty || !(k.code.any fun c => c.1 = t.ver && parts.all fun x => c.2.funs.any (·.1 = x.1)) then endBug k t
+    else if !k.canWait t then endStopped k t
+    else
+      let new := t.split k.next 0 (parts.map fun x => (x.1, reg x.2))
+      pause { k with next := k.next + parts.length, tasks := k.tasks ++ new } { next with wait := .parts, into := r, undo }
+        (new.map fun x => .began x.id t.ver)
   | .enter up kind key =>
     let p := k.openScope (t.scopes.drop up) kind key
     { p with control := { p.control with running := some next } }
@@ -344,6 +474,10 @@ inductive Step where
   | refresh (scope name : Nat)
   /-- No screen shows the source any more -/
   | leave (scope name : Nat)
+  /-- A source with inputs is shown, or asked for without a screen. Its number is for `refresh` and `leave` -/
+  | entry (scope kind key : Nat) (shown : Bool)
+  /-- Forgets sources with inputs that nobody needs, apart from so many -/
+  | forget (kept : Nat)
   /-- A new version. `now` is for developing: it stops tasks that are in the way -/
   | load (new : Module) (now : Bool)
   /-- Cleanup: two rows change places -/
@@ -364,12 +498,46 @@ def Control.start (k : Control) (scope fn : Nat) (job : Job) (input : Val) : Pla
     else { control := k, outs := [.refused] }
   | _, _ => { control := k, outs := [.refused] }
 
+/-- What a fetch starts with: the inputs, if the source has some -/
+def Control.keyOf (k : Control) (scope : Nat) : Int :=
+  ((k.scopes.find? fun s => s.num = scope && s.stay ≠ .always).map (·.key)).getD 0
+
 def Task.fetches (scope name : Nat) (t : Task) : Bool := t.job = .source name && t.scopes.head? = some scope
 
 /-- Runs `more` after `first`. -/
 def Plan.andThen (first : Plan) (more : Control → Plan) : Plan :=
   let p := more first.control
   { p with ops := first.ops ++ p.ops, outs := first.outs ++ p.outs }
+
+/-- Its fetch is cancelled. What it holds stays. -/
+def Control.leave (k : Control) (scope name : Nat) : Plan :=
+  let p := k.stop (·.fetches scope name)
+  if k.scopes.any fun s => s.num = scope && s.stay = .shown then
+    { p with control := { p.control.mark scope (.left k.next) with next := k.next + 1 } }
+  else p
+
+/-! What these steps leave alone -/
+
+theorem entry_tasks (k : Control) (scope kind key : Nat) (shown : Bool) :
+    (k.entry scope kind key shown).control.tasks = k.tasks ∧ (k.entry scope kind key shown).control.running = k.running ∧
+    (k.entry scope kind key shown).control.code = k.code ∧ k.next ≤ (k.entry scope kind key shown).control.next ∧
+    (k.entry scope kind key shown).ops = [] := by
+  unfold Control.entry
+  split
+  · exact ⟨rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+  · split
+    · split <;> exact ⟨rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+    · exact ⟨rfl, rfl, rfl, Nat.le_succ _, rfl⟩
+
+theorem leave_ops (k : Control) (scope name : Nat) :
+    (k.leave scope name).ops = (k.stop (·.fetches scope name)).ops ∧
+    (k.leave scope name).control.tasks = (k.stop (·.fetches scope name)).control.tasks ∧
+    (k.leave scope name).control.running = k.running ∧ k.next ≤ (k.leave scope name).control.next := by
+  unfold Control.leave
+  simp only
+  split
+  · exact ⟨rfl, rfl, rfl, Nat.le_succ _⟩
+  · exact ⟨rfl, rfl, rfl, Nat.le_refl _⟩
 
 /-- A new version comes between events. At most two stay: the newest, and one that tasks still need. -/
 def Control.load (k : Control) (new : Module) (now : Bool) : Plan :=
@@ -402,9 +570,11 @@ def Control.outside (k : Control) : Step → Plan
   | .refresh scope name => match k.tasks.find? (·.fetches scope name) with
     | some t =>
       if k.code.head?.map (·.1) = some t.ver then { control := k, outs := [.joined t.id] }
-      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num 0)).tidy
-    | none => k.start scope name (.source name) (.num 0)
-  | .leave scope name => (k.stop (·.fetches scope name)).tidy
+      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num (k.keyOf scope))).tidy
+    | none => k.start scope name (.source name) (.num (k.keyOf scope))
+  | .leave scope name => (k.leave scope name).tidy
+  | .entry scope kind key shown => k.entry scope kind key shown
+  | .forget kept => (k.forget kept).tidy
   | .load new now => (k.load new now).tidy
   | _ => { control := k }
 
@@ -423,6 +593,7 @@ def plan (k : Control) (m : Mem) (s : Step) : Plan :=
 def Answer.move (p : Nat → Nat) : Answer → Answer
   | .ok v => .ok (v.move p)
   | .failed => .failed
+  | .undone => .undone
   | .bug => .bug
 
 def Wait.move (p : Nat → Nat) : Wait → Wait
@@ -430,11 +601,13 @@ def Wait.move (p : Nat → Nat) : Wait → Wait
   | .call n => .call n
   | .run n => .run n
   | .turn n => .turn n
+  | .parts => .parts
 
 def Job.move (p : Nat → Nat) : Job → Job
   | .event => .event
   | .source name => .source name
   | .single name input => .single name (input.move p)
+  | .part place => .part place
 
 def Task.move (p : Nat → Nat) (t : Task) : Task :=
   { t with job := t.job.move p, regs := t.regs.map (·.move p), wait := t.wait.move p }

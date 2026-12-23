@@ -14,6 +14,7 @@ def Job.key : Job → Option (Bool × Nat)
   | .event => none
   | .source name => some (false, name)
   | .single name _ => some (true, name)
+  | .part _ => none
 
 def Control.all (k : Control) : List Task := k.running.toList ++ k.tasks
 
@@ -30,6 +31,10 @@ structure TasksGood (next : Nat) (code : List (Nat × Module)) (tasks : List Tas
   known : ∀ t ∈ tasks, Known next code t
   apart : tasks.Pairwise Apart
 
+/-- Not two open ones for the same key in the same place -/
+def Differ (a b : Scope) : Prop :=
+  a.live = true → b.live = true → ¬(a.kind = b.kind ∧ a.chain.drop 1 = b.chain.drop 1 ∧ a.key = b.key)
+
 structure Good (k : Control) : Prop where
   tasks : TasksGood k.next k.code k.all
   live : ∀ t ∈ k.tasks, ∀ n ∈ t.scopes, k.isLive n
@@ -39,6 +44,8 @@ structure Good (k : Control) : Prop where
   scopesOld : ∀ s ∈ k.scopes, s.num < k.next
   scopesChain : ∀ s ∈ k.scopes, s.chain.head? = some s.num
   scopesNums : k.scopes.Pairwise (·.num ≠ ·.num)
+  scopesDown : ∀ s ∈ k.scopes, ∀ n ∈ s.chain.drop 1, n < s.num
+  scopesOne : k.scopes.Pairwise Differ
 
 /-- The same task, somewhat later -/
 def Same (a b : Task) : Prop :=
@@ -164,13 +171,30 @@ theorem free_from (over : List Nat) (a : Answer) (t : Task) : From t (t.free ove
 
 /-! ## The pieces of a step -/
 
-/-- What `stop` does to the tasks -/
-theorem stop_tasks (k : Control) (which : Task → Bool) : ∃ f : Task → Task, (∀ t, From t (f t)) ∧
-    (k.stop which).control = { k with tasks := (k.tasks.filter (!which ·)).map f } :=
-  ⟨_, free_from _ _, rfl⟩
+theorem hears_from (o place : Nat) (left : Bool) (a : Answer) (t : Task) : From t (t.hears o place left a) := by
+  unfold Task.hears
+  split
+  · split
+    · refine ⟨.rfl, fun c hc => ?_⟩
+      cases left <;> simp at hc
+      exact hc
+    · exact ⟨.rfl, by simp⟩
+  · exact ⟨.rfl, fun _ h => h⟩
 
-theorem stop_sub (k : Control) (which : Task → Bool) :
-    (k.running.toList ++ k.tasks.filter (!which ·)).Sublist k.all :=
+theorem From.trans (h : From a b) (h' : From b c) : From a c := ⟨h.1.trans h'.1, fun n hn => h.2 n (h'.2 n hn)⟩
+
+/-- What `stop` does to the tasks -/
+theorem stop_tasks (k : Control) (which : Task → Bool) : ∃ (f : Task → Task) (q : Task → Bool), (∀ t, From t (f t)) ∧
+    (∀ t ∈ k.tasks, q t = true → which t = false) ∧
+    (k.stop which).control = { k with tasks := (k.tasks.filter q).map f } := by
+  refine ⟨_, (!k.whole which ·), free_from _ _, fun t ht hq => ?_, rfl⟩
+  cases hw : which t with
+  | false => rfl
+  | true =>
+    have : k.whole which t = true := List.any_eq_true.mpr ⟨t, ht, by simp [hw]⟩
+    simp [this] at hq
+
+theorem stop_sub (k : Control) (q : Task → Bool) : (k.running.toList ++ k.tasks.filter q).Sublist k.all :=
   List.Sublist.append (List.Sublist.refl _) List.filter_sublist
 
 theorem all_map (run : Option Task) (l : List Task) (f : Task → Task) (hf : ∀ t, From t (f t))
@@ -186,11 +210,11 @@ theorem all_map (run : Option Task) (l : List Task) (f : Task → Task) (hf : �
     exact (hp.1 y hy).from ⟨.rfl, fun _ h => h⟩ (hf y)
 
 theorem stop_good (h : Good k) (which : Task → Bool) : Good (k.stop which).control ∧ After k (k.stop which).control := by
-  obtain ⟨f, hf, he⟩ := stop_tasks k which
+  obtain ⟨f, q, hf, _, he⟩ := stop_tasks k which
   rw [he]
   constructor
   · refine { h with tasks := ?_, live := ?_ }
-    · exact all_map k.running _ f hf (h.tasks.sub (stop_sub k which))
+    · exact all_map k.running _ f hf (h.tasks.sub (stop_sub k q))
     · intro t ht n hn
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
       exact h.live x (List.mem_filter.mp hx).1 n ((hf x).1.2.2.1 ▸ hn)
@@ -207,21 +231,52 @@ theorem stop_good (h : Good k) (which : Task → Bool) : Good (k.stop which).con
 /-- `k` with `t` running -/
 abbrev Control.with (k : Control) (t : Task) : Control := { k with running := some t }
 
-theorem over_good (h : Good (k.with t)) (a : Answer) : Good (k.over t a) ∧ After (k.with t) (k.over t a) := by
-  have hf := free_from [t.id] a
+/-- The running task is gone, and maybe some that waited. -/
+theorem fewer_good (h : Good (k.with t)) (q : Task → Bool) (f : Task → Task) (hf : ∀ t, From t (f t)) :
+    Good { k with running := none, tasks := (k.tasks.filter q).map f } ∧
+      After (k.with t) { k with running := none, tasks := (k.tasks.filter q).map f } := by
   constructor
   · refine { h with tasks := ?_, live := ?_ }
-    · exact (h.tasks.sub (l' := k.tasks) (List.sublist_cons_self _ _)).map _ hf
+    · exact (h.tasks.sub (l' := k.tasks.filter q) (List.filter_sublist.trans (List.sublist_cons_self _ _))).map _ hf
     · intro x hx n hn
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-      exact h.live y hy n ((hf y).1.2.2.1 ▸ hn)
+      exact h.live y (List.mem_filter.mp hy).1 n ((hf y).1.2.2.1 ▸ hn)
   · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
     · intro x hx
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-      exact .inl ⟨y, List.mem_cons_of_mem _ hy, (hf y).1⟩
+      exact .inl ⟨y, List.mem_cons_of_mem _ (List.mem_filter.mp hy).1, (hf y).1⟩
     · intro x hx c hc
       obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-      exact .inl ⟨y, hy, (hf y).2 c hc, (hf y).1⟩
+      exact .inl ⟨y, (List.mem_filter.mp hy).1, (hf y).2 c hc, (hf y).1⟩
+
+/-- What `over` does to the tasks -/
+theorem over_tasks (k : Control) (t : Task) (a : Answer) (ops : List Op) (out : Out) : ∃ (f : Task → Task) (q : Task → Bool),
+    (∀ t, From t (f t)) ∧ (k.over t a ops out).control = { k with running := none, tasks := (k.tasks.filter q).map f } := by
+  unfold Control.over
+  split
+  · exact ⟨_, _, hears_from _ _ _ _, rfl⟩
+  · exact ⟨_, fun _ => true, free_from _ _, by rw [List.filter_eq_self.mpr fun _ _ => rfl]⟩
+
+theorem over_good (h : Good (k.with t)) (a : Answer) (ops : List Op) (out : Out) :
+    Good (k.over t a ops out).control ∧ After (k.with t) (k.over t a ops out).control := by
+  obtain ⟨f, q, hf, he⟩ := over_tasks k t a ops out
+  exact he ▸ fewer_good h q f hf
+
+theorem stopped_tasks (k : Control) (t : Task) : ∃ (f : Task → Task) (q : Task → Bool),
+    (∀ t, From t (f t)) ∧ (endStopped k t).control = { k with running := none, tasks := (k.tasks.filter q).map f } := by
+  obtain ⟨f, q, hf, _, he⟩ := stop_tasks { k with running := none } (·.root = t.root)
+  refine ⟨_, q, fun x => (hf x).trans (free_from [t.id] .bug (f x)), ?_⟩
+  unfold endStopped
+  simp only [he, List.map_map]
+  rfl
+
+theorem stopped_good (h : Good (k.with t)) : Good (endStopped k t).control ∧ After (k.with t) (endStopped k t).control := by
+  obtain ⟨f, q, hf, he⟩ := stopped_tasks k t
+  exact he ▸ fewer_good h q f hf
+
+theorem canWait_live (h : k.canWait t = true) : ∀ n ∈ t.scopes, k.isLive n := by
+  simp only [Control.canWait, Bool.and_eq_true] at h
+  exact List.all_eq_true.mp h.1
 
 /-- The running task went on, without a new call. -/
 theorem same_good (h : Good (k.with t)) (hf : From t t') : Good (k.with t') ∧ After (k.with t) (k.with t') := by
@@ -259,7 +314,7 @@ theorem pause_good (h : Good (k.with t)) (hold : ∀ c, t.wait ≠ .call c) (out
       · exact h.live x hx n hn
       · simp only [List.mem_singleton] at hx
         subst hx
-        exact List.all_eq_true.mp hl n hn
+        exact canWait_live hl n hn
     · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
       · intro x (hx : x ∈ k.tasks ++ [_])
         rcases List.mem_append.mp hx with hx | hx
@@ -272,7 +327,7 @@ theorem pause_good (h : Good (k.with t)) (hold : ∀ c, t.wait ≠ .call c) (out
         · simp only [List.mem_singleton] at hx
           subst hx
           exact absurd hc (hold c)
-  · exact over_good h .bug
+  · exact stopped_good h
 
 /-- Pausing with a new call -/
 theorem call_good (h : Good (k.with t)) (outs : List Out) (hw : From { t with wait := .got .bug } { t' with wait := .got .bug })
@@ -307,7 +362,7 @@ theorem call_good (h : Good (k.with t)) (outs : List Out) (hw : From { t with wa
       · exact h.live x hx n hn
       · simp only [List.mem_singleton] at hx
         subst hx
-        exact List.all_eq_true.mp hl n hn
+        exact canWait_live hl n hn
     · refine ⟨Nat.le_succ _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
       · intro x (hx : x ∈ k.tasks ++ [_])
         rcases List.mem_append.mp hx with hx | hx
@@ -322,7 +377,7 @@ theorem call_good (h : Good (k.with t)) (outs : List Out) (hw : From { t with wa
           rw [show ({ t' with part := t'.part + 1 } : Task).wait = t'.wait from rfl, ht] at hc
           cases hc
           exact .inr (Nat.le_refl _)
-  · have ho := over_good hg .bug
+  · have ho := stopped_good hg
     refine ⟨ho.1, ?_⟩
     have : After (k.with t) (({ k with next := k.next + 1 } : Control).with t') := by
       refine ⟨Nat.le_succ _, ?_, fun x hx c hc => .inl ⟨x, hx, hc, .rfl⟩, fun _ h => .inl h, fun _ h => .inl h⟩
@@ -381,17 +436,19 @@ theorem shut_good (h : Good k) (which : Scope → Bool) : Good (k.shut which).co
   have num (s : Scope) : (close s).num = s.num := by unfold close; split <;> rfl
   have chain (s : Scope) : (close s).chain = s.chain := by unfold close; split <;> rfl
   have live (s : Scope) : (close s).live = true → s.live = true := by unfold close; split <;> simp
+  have kind (s : Scope) : (close s).kind = s.kind := by unfold close; split <;> rfl
+  have key (s : Scope) : (close s).key = s.key := by unfold close; split <;> rfl
   let k1 : Control := { k with scopes := k.scopes.map close }
   show Good (k1.stop fun t => !t.scopes.all k1.isLive).control ∧ After k (k1.stop fun t => !t.scopes.all k1.isLive).control
-  obtain ⟨f, hf, he⟩ := stop_tasks k1 fun t => !t.scopes.all k1.isLive
+  obtain ⟨f, q, hf, hq, he⟩ := stop_tasks k1 fun t => !t.scopes.all k1.isLive
   rw [he]
   constructor
-  · refine ⟨?_, ?_, h.codeNums, h.codeOld, h.agree, ?_, ?_, ?_⟩
+  · refine ⟨?_, ?_, h.codeNums, h.codeOld, h.agree, ?_, ?_, ?_, ?_, ?_⟩
     · exact all_map k.running _ f hf (h.tasks.sub (stop_sub k _))
     · intro t ht n hn
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
-      have hx := (List.mem_filter.mp hx).2
-      rw [Bool.not_not, List.all_eq_true] at hx
+      have hx := hq x (List.mem_filter.mp hx).1 (List.mem_filter.mp hx).2
+      rw [Bool.not_eq_eq_eq_not, Bool.not_false, List.all_eq_true] at hx
       exact hx n ((hf x).1.2.2.1 ▸ hn)
     · intro s hs
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
@@ -402,6 +459,13 @@ theorem shut_good (h : Good k) (which : Scope → Bool) : Good (k.shut which).co
       rw [num, chain]
       exact h.scopesChain x hx
     · exact List.pairwise_map.mpr (h.scopesNums.imp fun hab => by rwa [num, num])
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
+      rw [num, chain]
+      exact h.scopesDown x hx
+    · refine List.pairwise_map.mpr (h.scopesOne.imp fun hab ha hb => ?_)
+      rw [kind, kind, chain, chain, key, key]
+      exact hab (live _ ha) (live _ hb)
   · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, ?_⟩
     · intro t ht
       rcases List.mem_append.mp ht with ht | ht
@@ -416,49 +480,145 @@ theorem shut_good (h : Good k) (which : Scope → Bool) : Good (k.shut which).co
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
       exact .inl (isLive_iff.mpr ⟨x, hx, num x ▸ hsn, live x hsl⟩)
 
+/-- One more scope inside open ones, for a key that isn't open there -/
+theorem grow_good (h : Good k) {chain : List Nat} {kind key : Nat} {stay : Stay} (hc : ∀ n ∈ chain, n < k.next)
+    (hone : ∀ s ∈ k.scopes, s.live = true → ¬(s.kind = kind ∧ s.chain.drop 1 = chain ∧ s.key = key)) :
+    let k' : Control := { k with
+      next := k.next + 1
+      scopes := k.scopes ++ [{ num := k.next, kind, key, chain := k.next :: chain, stay }] }
+    Good k' ∧ After k k' := by
+  intro k'
+  have hn := next_good (n := k.next + 1) h (Nat.le_succ _)
+  constructor
+  · refine ⟨hn.1.tasks, fun t ht n hl => ?_, hn.1.codeNums, hn.1.codeOld, hn.1.agree, ?_, ?_, ?_, ?_, ?_⟩
+    · obtain ⟨s, hs, h⟩ := isLive_iff.mp (h.live t ht n hl)
+      exact isLive_iff.mpr ⟨s, List.mem_append.mpr (.inl hs), h⟩
+    · intro s hs
+      rcases List.mem_append.mp hs with hs | hs
+      · exact hn.1.scopesOld s hs
+      · rw [List.mem_singleton.mp hs]; exact Nat.lt_succ_self _
+    · intro s hs
+      rcases List.mem_append.mp hs with hs | hs
+      · exact h.scopesChain s hs
+      · rw [List.mem_singleton.mp hs]; rfl
+    · refine List.pairwise_append.mpr ⟨h.scopesNums, by simp, fun a ha b hb => ?_⟩
+      rw [List.mem_singleton.mp hb]
+      exact Nat.ne_of_lt (h.scopesOld a ha)
+    · intro s hs
+      rcases List.mem_append.mp hs with hs | hs
+      · exact h.scopesDown s hs
+      · rw [List.mem_singleton.mp hs]; exact hc
+    · refine List.pairwise_append.mpr ⟨h.scopesOne, by simp, fun a ha b hb hl _ => ?_⟩
+      rw [List.mem_singleton.mp hb]
+      exact hone a ha hl
+  · refine ⟨Nat.le_succ _, hn.2.tasks, hn.2.calls, hn.2.code, fun n hl => ?_⟩
+    obtain ⟨s, hs, hsn, hsl⟩ := isLive_iff.mp hl
+    rcases List.mem_append.mp hs with hs | hs
+    · exact .inl (isLive_iff.mpr ⟨s, hs, hsn, hsl⟩)
+    · rw [List.mem_singleton.mp hs] at hsn
+      exact .inr (hsn ▸ Nat.le_refl _)
+
+theorem live_old (h : Good k) (hl : k.isLive n) : n < k.next := by
+  obtain ⟨s, hs, hn, _⟩ := isLive_iff.mp hl
+  exact hn ▸ h.scopesOld s hs
+
+/-- Those that are open after some closed were open before. -/
+theorem shut_scopes (k : Control) (which : Scope → Bool) : ∀ s ∈ (k.shut which).control.scopes, s.live = true → s ∈ k.scopes := by
+  intro s hs hl
+  obtain ⟨x, hx, he⟩ := List.mem_map.mp (show s ∈ (k.closing which).scopes from hs)
+  split at he
+  · rw [← he] at hl; cases hl
+  · exact he ▸ hx
+
 theorem open_good (h : Good k) (chain : List Nat) (kind key : Nat) :
     Good (k.openScope chain kind key).control ∧ After k (k.openScope chain kind key).control := by
   unfold Control.openScope
   split
   · exact ⟨h, .rfl⟩
-  · split
+  · next hc =>
+    split
     · exact ⟨h, .rfl⟩
-    · have hs := shut_good h (·.isIn chain kind)
-      have hnext : (k.shut (·.isIn chain kind)).control.next = k.next := rfl
-      have hn := next_good (n := k.next + 1) hs.1 (hnext ▸ Nat.le_succ _)
-      show Good { (k.shut (·.isIn chain kind)).control with next := k.next + 1, scopes := _ ++ [_] } ∧
-        After k { (k.shut (·.isIn chain kind)).control with next := k.next + 1, scopes := _ ++ [_] }
-      generalize (k.shut (·.isIn chain kind)).control = k1 at *
-      have grow (n : Nat) (hl : k1.isLive n) (new : Scope) :
-          ({ k1 with next := k.next + 1, scopes := k1.scopes ++ [new] } : Control).isLive n := by
-        obtain ⟨s, hs, h⟩ := isLive_iff.mp hl
-        exact isLive_iff.mpr ⟨s, List.mem_append.mpr (.inl hs), h⟩
-      constructor
-      · refine ⟨hn.1.tasks, fun t ht n hn => grow n (hs.1.live t ht n hn) _, hn.1.codeNums, hn.1.codeOld, hn.1.agree,
-          ?_, ?_, ?_⟩
-        · intro s hs
-          rcases List.mem_append.mp hs with hs | hs
-          · exact hn.1.scopesOld s hs
-          · simp only [List.mem_singleton] at hs
-            subst hs
-            exact Nat.lt_succ_self _
-        · intro s hs
-          rcases List.mem_append.mp hs with hs | hs
-          · exact hn.1.scopesChain s hs
-          · simp only [List.mem_singleton] at hs
-            exact hs ▸ rfl
-        · refine List.pairwise_append.mpr ⟨hs.1.scopesNums, by simp, ?_⟩
-          intro a ha b hb
-          simp only [List.mem_singleton] at hb
-          exact hb ▸ Nat.ne_of_lt (hnext ▸ hs.1.scopesOld a ha)
-      · refine hs.2.trans ⟨hnext ▸ Nat.le_succ _, hn.2.tasks, hn.2.calls, hn.2.code, ?_⟩
-        intro n hl
-        obtain ⟨s, hs, hsn, hsl⟩ := isLive_iff.mp hl
-        rcases List.mem_append.mp hs with hs | hs
-        · exact .inl (isLive_iff.mpr ⟨s, hs, hsn, hsl⟩)
-        · simp only [List.mem_singleton] at hs
-          subst hs
-          exact .inr (hnext ▸ hsn ▸ Nat.le_refl _)
+    · next hnew =>
+      have hs := shut_good h (·.isIn chain kind)
+      have hg := grow_good (stay := .always) hs.1 (chain := chain) (kind := kind) (key := key) (fun n hn => by
+        simp only [Bool.or_eq_true, not_or, Bool.not_eq_true', Bool.not_eq_false] at hc
+        show n < k.next
+        exact live_old h (List.all_eq_true.mp hc.1 n hn)) (fun s hm hl he => hnew (by
+        refine List.any_eq_true.mpr ⟨s, shut_scopes k _ s hm hl, ?_⟩
+        simp [Scope.isIn, hl, he.1, he.2.1, he.2.2]))
+      exact ⟨hg.1, hs.2.trans hg.2⟩
+
+/-- Who keeps a scope matters to nobody but `forget`. -/
+theorem mark_good (h : Good k) (scope : Nat) (stay : Stay) : Good (k.mark scope stay) ∧ After k (k.mark scope stay) := by
+  let f (s : Scope) : Scope := if s.num = scope then { s with stay } else s
+  have same (s : Scope) : (f s).num = s.num ∧ (f s).kind = s.kind ∧ (f s).key = s.key ∧ (f s).chain = s.chain ∧ (f s).live = s.live := by
+    unfold f; split <;> exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+  have live (n : Nat) : (k.mark scope stay).isLive n = k.isLive n := by
+    show (k.scopes.map f).any _ = _
+    rw [List.any_map]
+    congr 1
+    funext s
+    simp only [Function.comp, (same s).1, (same s).2.2.2.2]
+  constructor
+  · refine ⟨h.tasks, fun t ht n hn => by rw [live]; exact h.live t ht n hn, h.codeNums, h.codeOld, h.agree, ?_, ?_, ?_, ?_, ?_⟩
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (show s ∈ k.scopes.map f from hs)
+      rw [(same x).1]; exact h.scopesOld x hx
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (show s ∈ k.scopes.map f from hs)
+      rw [(same x).1, (same x).2.2.2.1]; exact h.scopesChain x hx
+    · exact List.pairwise_map.mpr (h.scopesNums.imp fun {a b} hab => by rwa [(same a).1, (same b).1])
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp (show s ∈ k.scopes.map f from hs)
+      rw [(same x).1, (same x).2.2.2.1]; exact h.scopesDown x hx
+    · refine List.pairwise_map.mpr (h.scopesOne.imp fun {a b} hab => ?_)
+      obtain ⟨_, a2, a3, a4, a5⟩ := same a
+      obtain ⟨_, b2, b3, b4, b5⟩ := same b
+      unfold Differ
+      rw [a2, a3, a4, a5, b2, b3, b4, b5]
+      exact hab
+  · exact { After.rfl (k := k) with live := fun n hn => .inl (live n ▸ hn) }
+
+theorem entry_good (h : Good k) (scope kind key : Nat) (shown : Bool) :
+    Good (k.entry scope kind key shown).control ∧ After k (k.entry scope kind key shown).control := by
+  unfold Control.entry
+  split
+  · exact ⟨h, .rfl⟩
+  · next home hf =>
+    have hm := List.mem_of_find?_eq_some hf
+    split
+    · split
+      · exact mark_good h _ _
+      · exact ⟨h, .rfl⟩
+    · next hnew =>
+      refine grow_good h (fun n hn => ?_) fun s hs hl he => ?_
+      · have hc := h.scopesChain home hm
+        cases hh : home.chain with
+        | nil => rw [hh] at hn; cases hn
+        | cons a rest =>
+          have hd := h.scopesDown home hm
+          rw [hh] at hc hn hd
+          simp only [List.head?_cons, Option.some.injEq] at hc
+          have ho := h.scopesOld home hm
+          rcases List.mem_cons.mp hn with rfl | hn
+          · exact hc ▸ ho
+          · exact Nat.lt_trans (hd n hn) ho
+      · have := List.find?_eq_none.mp hnew s hs
+        simp [Scope.isIn, hl, he.1, he.2.1, he.2.2] at this
+
+theorem leave_good (h : Good k) (scope name : Nat) :
+    Good (k.leave scope name).control ∧ After k (k.leave scope name).control := by
+  have hs := stop_good h (·.fetches scope name)
+  unfold Control.leave
+  simp only
+  split
+  · have hm := mark_good hs.1 scope (.left k.next)
+    have hn := next_good (n := k.next + 1) hm.1 (Nat.le_succ _)
+    exact ⟨hn.1, hs.2.trans (hm.2.trans hn.2)⟩
+  · exact hs
+
+theorem leave_code (k : Control) (scope name : Nat) : (k.leave scope name).control.code = k.code := by
+  unfold Control.leave; simp only; split <;> rfl
 
 /-- Opening doesn't look at the running task. -/
 theorem open_with (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
@@ -474,13 +634,20 @@ theorem open_with (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
     · rw [ite_eq_right h2, ite_eq_right h2]
       rfl
 
-/-! ## A step of a task -/
+theorem open_with_ops (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
+    ((k.with t).openScope chain kind key).ops = (k.openScope chain kind key).ops := by
+  have live : (k.with t).isLive = k.isLive := rfl
+  unfold Control.openScope
+  rw [live]
+  by_cases h1 : (!chain.all k.isLive || chain.isEmpty) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+  · rw [ite_eq_right h1, ite_eq_right h1]
+    by_cases h2 : (k.scopes.any fun s => s.live && s.isIn chain kind && s.key = key) = true
+    · rw [ite_eq_left h2, ite_eq_left h2]
+    · rw [ite_eq_right h2, ite_eq_right h2]
+      rfl
 
-theorem over_same (h : Good (k.with t)) (hf : From t t') (a : Answer) :
-    Good (k.over t' a) ∧ After (k.with t) (k.over t' a) := by
-  have h' := same_good h hf
-  have ho := over_good h'.1 a
-  exact ⟨ho.1, h'.2.trans ho.2⟩
+/-! ## A step of a task -/
 
 theorem resume_good (h : Good (k.with t)) (a : Answer) :
     Good (resume k t a).control ∧ After (k.with t) (resume k t a).control := by
@@ -489,9 +656,10 @@ theorem resume_good (h : Good (k.with t)) (a : Answer) :
   | failed =>
     simp only [resume]
     split
-    · exact over_good h _
+    · exact over_good h _ _ _
     · exact same_good h ⟨.rfl, fun _ h => h⟩
-  | bug => exact over_good h _
+  | undone => exact over_good h _ _ _
+  | bug => exact over_good h _ _ _
 
 theorem wait_good (h : Good (k.with t)) (hs : Same t t') (hw : ∀ c, t'.wait ≠ .call c) (outs : List Out) :
     Good (pause k t' outs).control ∧ After (k.with t) (pause k t' outs).control := by
@@ -499,19 +667,75 @@ theorem wait_good (h : Good (k.with t)) (hs : Same t t') (hw : ∀ c, t'.wait �
   have hp := pause_good h'.1 hw outs
   exact ⟨hp.1, h'.2.trans hp.2⟩
 
+/-- The parts of a task, which all have numbers of their own -/
+theorem split_good (h : Good (k.with t)) (parts : List (Nat × Val)) (place : Nat) (by_ : Task) (hs : ∀ n ∈ by_.scopes, k.isLive n)
+    (hv : ∃ m, (by_.ver, m) ∈ k.code ∧ ∀ x ∈ parts, m.funs.any (·.1 = x.1) = true) :
+    let k' : Control := { k with next := k.next + parts.length, tasks := k.tasks ++ by_.split k.next place parts }
+    Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
+  induction parts generalizing k place with
+  | nil => simp only [Task.split, List.append_nil]; exact ⟨h, .rfl⟩
+  | cons x rest ih =>
+    obtain ⟨m, hm, hf⟩ := hv
+    have ha := add_good
+      (new := { id := k.next, job := .part place, scopes := by_.scopes, ver := by_.ver, fn := x.1, regs := newRegs x.2
+                wait := .got (.ok x.2), outers := by_.id :: by_.outers })
+      h rfl (by simp) ⟨m, hm, hf x (by simp)⟩ hs (by simp [Job.key])
+    have hr := ih ha.1 (place + 1) hs ⟨m, hm, fun y hy => hf y (by simp [hy])⟩
+    simp only [List.append_assoc, List.cons_append, List.nil_append] at hr
+    simp only [Task.split, List.length_cons, Nat.add_comm rest.length 1, ← Nat.add_assoc]
+    exact ⟨hr.1, ha.2.trans hr.2⟩
+
+theorem yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
+
+/-- The new run of a `single fn` that nobody runs -/
+theorem single_adds (h : Good (k.with t)) {v : Val} (hf : (t :: k.tasks).find? (·.runs name (t.scopes.drop up)) = none)
+    (hc : ¬((t.scopes.drop up).isEmpty || !(t.scopes.drop up).all k.isLive ||
+      !(k.code.any fun c => c.1 = t.ver && c.2.funs.any (·.1 = name))) = true) :
+    let new : Task := { id := k.next, job := .single name v, scopes := t.scopes.drop up, ver := t.ver, fn := name
+                        regs := newRegs v, wait := .got (.ok v) }
+    let k' : Control := { k with next := k.next + 1, tasks := k.tasks ++ [new] }
+    Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
+  rw [Bool.or_eq_true, Bool.or_eq_true, not_or, not_or] at hc
+  have hl := List.all_eq_true.mp (yes hc.1.2)
+  obtain ⟨⟨v, m⟩, hc, hv⟩ := List.any_eq_true.mp (yes hc.2)
+  rw [Bool.and_eq_true, decide_eq_true_eq] at hv
+  refine add_good h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl ?_
+  intro x hx _ hk hs
+  have := List.find?_eq_none.mp hf x hx
+  cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
+  exact this hk.symm hs.symm
+
+/-- The parts of the running task -/
+theorem together_adds (h : Good (k.with t)) {parts : List (Nat × Nat)} (f : Nat → Val)
+    (hc : ¬(parts.isEmpty || !(k.code.any fun c => c.1 = t.ver && parts.all fun x => c.2.funs.any (·.1 = x.1))) = true)
+    (hw : k.canWait t = true) :
+    let k' : Control := { k with
+      next := k.next + parts.length, tasks := k.tasks ++ t.split k.next 0 (parts.map fun x => (x.1, f x.2)) }
+    Good (k'.with t) ∧ After (k.with t) (k'.with t) := by
+  rw [Bool.or_eq_true, not_or] at hc
+  obtain ⟨⟨v, m⟩, hm, hv⟩ := List.any_eq_true.mp (yes hc.2)
+  rw [Bool.and_eq_true, decide_eq_true_eq] at hv
+  have hs := split_good h (parts.map fun x => (x.1, f x.2)) 0 t (canWait_live hw)
+    ⟨m, hv.1 ▸ hm, by
+      intro x hx
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact List.all_eq_true.mp hv.2 y hy⟩
+  simpa only [List.length_map] using hs
+
 theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
     Good (exec k m t i).control ∧ After (k.with t) (exec k m t i).control := by
   have go {t' : Task} (hs : Same t t') (hw : t'.wait = t.wait) : Good (k.with t') ∧ After (k.with t) (k.with t') :=
     same_good h ⟨hs, fun c hc => hw ▸ hc⟩
-  have over (a : Answer) := over_good h a
+  have over (a : Answer) (ops : List Op) (out : Out) := over_good h a ops out
   cases i with
   | num r n => exact go .rfl rfl
-  | add r a n => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
-  | read r up name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
-  | write up name a => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | add r a n => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
+  | read r up name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
+  | peek r up kind key name => simp only [exec]; split <;> exact go .rfl rfl
+  | write up name a => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
   | make r => exact go .rfl rfl
-  | get r a name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
-  | set a name r => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | get r a name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
+  | set a name r => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _ _ _
   | call r effect a undo => exact call_good h _ ⟨.rfl, fun _ h => h⟩ rfl
   | single r name up a undo =>
     simp only [exec]
@@ -521,25 +745,25 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
       · refine wait_good h ?_ ?_ _ <;> first | exact .rfl | simp
     · next hf =>
       split
-      · exact over _
+      · exact over _ _ _
       · next hc =>
-        have yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
-        rw [Bool.or_eq_true, Bool.or_eq_true, not_or, not_or] at hc
-        have hl := List.all_eq_true.mp (yes hc.1.2)
-        obtain ⟨⟨v, m⟩, hc, hv⟩ := List.any_eq_true.mp (yes hc.2)
-        rw [Bool.and_eq_true, decide_eq_true_eq] at hv
-        have ha := add_good
-          (new :=
-            { id := k.next, job := .single name (t.regs.getD a (.num 0)), scopes := t.scopes.drop up, ver := t.ver
-              fn := name, regs := newRegs (t.regs.getD a (.num 0)), wait := .got (.ok (t.regs.getD a (.num 0))) })
-          h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl (by
-            intro x hx _ hk hs
-            have := List.find?_eq_none.mp hf x hx
-            cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
-            exact this hk.symm hs.symm)
+        have ha := single_adds (v := t.regs.getD a (.num 0)) h hf hc
         have hw := wait_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }) ha.1 .rfl
           (by simp) [.began k.next t.ver]
         exact ⟨hw.1, ha.2.trans hw.2⟩
+  | together r parts undo =>
+    simp only [exec]
+    split
+    · exact over _ _ _
+    · next hc =>
+      split
+      · exact stopped_good h
+      · next hw =>
+        have hw : k.canWait t = true := by simpa using hw
+        have hs := together_adds h (fun a => t.regs.getD a (.num 0)) hc hw
+        have hw := wait_good (t' := { t with place := t.place + 1, wait := .parts, into := r, undo := undo }) hs.1 .rfl
+          (by simp) ((t.split k.next 0 (parts.map fun x => (x.1, t.regs.getD x.2 (.num 0)))).map fun x => .began x.id t.ver)
+        exact ⟨hw.1, hs.2.trans hw.2⟩
   | enter up kind key =>
     have h1 := open_good h (t.scopes.drop up) kind key
     rw [open_with] at h1
@@ -550,9 +774,9 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
     have h2 := same_good (t := t) (t' := { t with place := t.place + 1 })
       (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) h1.1 ⟨.rfl, fun _ h => h⟩
     exact ⟨h2.1, h1.2.trans h2.2⟩
-  | done a => exact over _
-  | fail => exact over _
-  | bug => exact over _
+  | done a => exact over _ _ _
+  | fail => exact over _ _ _
+  | bug => exact over _ _ _
 
 /-! ## Between events -/
 
@@ -580,7 +804,8 @@ theorem tidy_good (h : Good k) (hr : k.running = none) : Good k.tidy ∧ After k
   constructor
   · refine ⟨⟨?_, h.tasks.apart⟩, ?_, h.codeNums.sublist (tidy_code k), fun c hc => h.codeOld c ((tidy_code k).subset hc),
       h.agree.sublist (tidy_code k), fun s hs => h.scopesOld s (List.mem_filter.mp hs).1,
-      fun s hs => h.scopesChain s (List.mem_filter.mp hs).1, h.scopesNums.sublist List.filter_sublist⟩
+      fun s hs => h.scopesChain s (List.mem_filter.mp hs).1, h.scopesNums.sublist List.filter_sublist,
+      fun s hs => h.scopesDown s (List.mem_filter.mp hs).1, h.scopesOne.sublist List.filter_sublist⟩
     · intro t ht
       rw [hall] at ht
       obtain ⟨h1, h2, m, hm, hf⟩ := h.tasks.known t ht
@@ -687,16 +912,14 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
     have hnum : (k.stop which).control.next = k.next := rfl
     have hcode : (k.stop which).control.code = k.code := rfl
     have stays : ∀ t ∈ (k.stop which).control.tasks, which t = false := by
-      obtain ⟨f, hf, he⟩ := stop_tasks k which
+      obtain ⟨f, q, hf, hq, he⟩ := stop_tasks k which
       rw [he]
       intro t ht
       obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
-      have hx := (List.mem_filter.mp hx).2
+      have hx := hq x (List.mem_filter.mp hx).1 (List.mem_filter.mp hx).2
       have hv := (hf x).1.2.2.2.1
       simp only [which, ← hv]
-      cases hw : which x
-      · exact hw
-      · rw [hw] at hx; cases hx
+      exact hx
     have hn := next_good (n := k.next + 1) hs.1 (hnum ▸ Nat.le_succ _)
     let k2 (k1 : Control) (ops outs) : Plan :=
       ⟨{ k1 with next := k.next + 1, code := (k.next, new) :: k.code }, ops, outs⟩
@@ -723,7 +946,7 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
       rw [hcode2]; exact List.filter_sublist.cons_cons _
     have hall : k2.tidy.all = k1.tasks := by subst hk2; simp [Control.all, Control.tidy]
     have hall1 : k1.all = k1.tasks := by simp [Control.all, hsr]
-    refine ⟨⟨⟨⟨?_, ?_⟩, ?_, hnums.sublist hsub, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩, ?_, ?_⟩
+    refine ⟨⟨⟨⟨?_, ?_⟩, ?_, hnums.sublist hsub, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩, ?_, ?_⟩
     · intro t ht
       rw [hall, ← hall1] at ht
       obtain ⟨h1, h2, m, hm, hf⟩ := hn.1.tasks.known t ht
@@ -761,6 +984,12 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
       exact hs.1.scopesChain s hs'
     · subst hk2
       exact hs.1.scopesNums.sublist List.filter_sublist
+    · intro s hs'
+      have hs' := (List.mem_filter.mp hs').1
+      subst hk2
+      exact hs.1.scopesDown s hs'
+    · subst hk2
+      exact hs.1.scopesOne.sublist List.filter_sublist
     · have hnext : k2.tidy.next = k.next + 1 := by subst hk2; rfl
       refine ⟨hnext ▸ Nat.le_succ _, ?_, ?_, ?_, ?_⟩
       · intro t ht
@@ -821,6 +1050,9 @@ theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Modu
 
 /-! ## Every step -/
 
+theorem over_code (k : Control) (t : Task) (a : Answer) (ops : List Op) (out : Out) :
+    (k.over t a ops out).control.code = k.code := by unfold Control.over; split <;> rfl
+
 theorem exec_code (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).control.code = k.code := by
   have pause (k : Control) (t : Task) (outs : List Out) : (pause k t outs).control.code = k.code := by
     unfold Live.pause; split <;> rfl
@@ -828,19 +1060,24 @@ theorem exec_code (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).
     unfold Control.openScope; split
     · rfl
     · split <;> rfl
-  cases i <;> simp only [exec] <;> try rfl
-  all_goals try (split <;> rfl)
+  cases i <;> simp only [exec] <;> try first | rfl | exact over_code ..
+  all_goals try (split <;> first | rfl | exact over_code ..)
   · exact pause _ _ _
   · split
     · split <;> exact pause _ _ _
+    · split
+      · exact over_code ..
+      · exact pause _ _ _
+  · split
+    · exact over_code ..
     · split
       · rfl
       · exact pause _ _ _
   · exact openScope _ _ _ _
 
 theorem resume_code (k : Control) (t : Task) (a : Answer) : (resume k t a).control.code = k.code := by
-  cases a <;> simp only [resume] <;> try rfl
-  split <;> rfl
+  cases a <;> simp only [resume] <;> try first | rfl | exact over_code ..
+  split <;> first | rfl | exact over_code ..
 
 theorem fetches_iff {t : Task} : t.fetches scope name = true ↔ t.job = .source name ∧ t.scopes.head? = some scope := by
   simp [Task.fetches]
@@ -903,11 +1140,11 @@ theorem outside_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Ste
     · split
       · exact same
       · have hs := stop_good h (·.fetches scope name)
-        have h2 := start_good hs.1 hr scope name (.source name) (.num 0) (source_free hs.1 fun x hx => by
-          obtain ⟨f, hf, he⟩ := stop_tasks k (·.fetches scope name)
+        have h2 := start_good hs.1 hr scope name (.source name) (.num (k.keyOf scope)) (source_free hs.1 fun x hx => by
+          obtain ⟨f, q, hf, hq, he⟩ := stop_tasks k (·.fetches scope name)
           rw [he] at hx
           obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-          have hy := (List.mem_filter.mp hy).2
+          have hy := hq y (List.mem_filter.mp hy).1 (List.mem_filter.mp hy).2
           cases hx : (f y).fetches scope name
           · rfl
           · have hx := fetches_iff.mp hx
@@ -918,16 +1155,25 @@ theorem outside_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Ste
               rw [hx.1] at hk
               cases hj : y.job <;> simp [hj, Job.key] at hk ⊢
               exact hk
-            simp [this] at hy)
+            rw [this] at hy; cases hy)
         exact plan_tidy h2.1 (hs.2.trans h2.2) (by
           show ((k.stop _).control.start _ _ _ _).control.code.length ≤ 2
           rw [start_code]
           exact ht.two)
     · next hf =>
-      exact ⟨start_good h hr scope name (.source name) (.num 0) (source_free h fun x hx => by
+      exact ⟨start_good h hr scope name (.source name) (.num (k.keyOf scope)) (source_free h fun x hx => by
         simpa using List.find?_eq_none.mp hf x hx), start_tidy ht ..⟩
   | leave scope name =>
-    have hs := stop_good h (·.fetches scope name)
+    have hs := leave_good h scope name
+    exact plan_tidy hs.1 hs.2 (by rw [leave_code]; exact ht.two)
+  | entry scope kind key shown =>
+    have hs := entry_good h scope kind key shown
+    have he := entry_tasks k scope kind key shown
+    exact ⟨hs, by show (k.entry ..).control.code.length ≤ 2; rw [he.2.2.1]; exact ht.two, fun hn => by
+      show ∀ c ∈ (k.entry ..).control.code.drop 1, (k.entry ..).control.tasks.any _ = true
+      rw [he.1, he.2.2.1]; exact ht.used (he.2.1 ▸ hn)⟩
+  | forget kept =>
+    have hs := shut_good h fun s => k.isIdle s && kept ≤ (k.scopes.filter fun o => k.isIdle o && s.since < o.since).length
     exact plan_tidy hs.1 hs.2 ht.two
   | load new now => exact load_good h ht hr new now
   | go => exact same
@@ -1011,6 +1257,6 @@ theorem run_good {e : Engine} (h : Good e.control) (ht : Tidy e.control) (steps 
     exact ⟨⟨hr.1.1, hs.1.2.trans hr.1.2⟩, hr.2⟩
 
 theorem begin_good (m : Module) : Good (Engine.begin m).control ∧ Tidy (Engine.begin m).control := by
-  refine ⟨⟨⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [Engine.begin, Control.all]
+  refine ⟨⟨⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [Engine.begin, Control.all]
 
 end Drip.Live
