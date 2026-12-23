@@ -132,7 +132,8 @@ what to write.
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   The starters of the four that need no screens, state or effects are made, with hidden tests
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
-- [ ] A bug such as a place outside a list shows its line too. Now only the reason is known
+- [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
+      [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
@@ -142,7 +143,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing are `every`, `after:` and what needs a screen
+      else is drawn again. Missing is what needs a screen
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`. Missing is `Account.forget`

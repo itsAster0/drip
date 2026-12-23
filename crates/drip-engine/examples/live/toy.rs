@@ -84,6 +84,8 @@ pub struct Module {
     pub input: u64,
     /// The functions with `after`: kind of the scope, name
     pub after: Vec<(u32, u32)>,
+    /// The same for `every`
+    pub every: Vec<(u32, u32)>,
     /// Kind, name and first value of a state, or none when working it out has a bug. All others start as zero.
     pub firsts: Vec<(u32, u32, Option<i64>)>,
     /// Kinds of scopes that this version doesn't have
@@ -442,12 +444,13 @@ impl Interpreter for Toy {
             }
         };
         let states = module.states.iter().map(state).collect();
-        let after = |name| module.after.iter().find(|a| a.1 == name);
+        let of = |all: &[(u32, u32)], name| all.iter().find(|a| a.1 == name).map(|a| a.0);
         let start = |&(name, _): &(u32, _)| Start {
             name,
-            kind: after(name).map_or(0, |a| a.0),
+            kind: (of(&module.after, name).or(of(&module.every, name))).unwrap_or(0),
             inputs: module.input as u32,
-            after: after(name).is_some(),
+            after: of(&module.after, name).is_some(),
+            every: of(&module.every, name).is_some(),
         };
         let code = Code {
             kinds,
@@ -752,6 +755,7 @@ fn module_of(toy: &Module) -> Checked {
             name: format!("state {name}"),
             means: String::new(),
             saved: toy.saved.contains(&name).then_some(shape as u16),
+            private: false,
             first: place as u32,
         });
         module.funcs.push(Func {

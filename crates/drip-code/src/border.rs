@@ -61,6 +61,7 @@ pub struct Start {
     /// Equal for equal types of all inputs.
     pub inputs: u32,
     pub after: bool,
+    pub every: bool,
 }
 
 /// A `source`: the name of its fetch, and each of its states by [`State::first`]. See [`crate::Source`].

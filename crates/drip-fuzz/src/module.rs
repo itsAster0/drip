@@ -101,6 +101,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             name: format!("state {at}"),
             means: String::new(),
             saved: None,
+            private: false,
             first: sigs.len() as u32,
         });
         let inputs: Vec<u16> = (kind > 0).then(|| scoped(kind)).into_iter().collect();
@@ -132,6 +133,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             name: format!("start {func}"),
             func: func as u32,
             after: false,
+            every: false,
         })
         .collect();
     // This engine doesn't fetch, but the bytes and the check know sources.
@@ -146,6 +148,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 name: format!("source {at}"),
                 means: String::new(),
                 saved: None,
+                private: false,
                 first: sigs.len() as u32,
             });
             sigs.push(Sig {

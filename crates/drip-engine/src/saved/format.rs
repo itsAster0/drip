@@ -90,9 +90,10 @@ pub fn size_of(key: &[u8], value: &[u8]) -> usize {
     9 + key.len() + value.len()
 }
 
-/// Without a value, the key is removed.
-pub fn put_change(out: &mut Vec<u8>, key: &[u8], value: Option<&[u8]>) {
-    out.push(u8::from(value.is_some()));
+/// A value, and whether it's sealed. Without one, the key is removed.
+pub fn put_change(out: &mut Vec<u8>, key: &[u8], value: Option<(&[u8], bool)>) {
+    out.push(value.map_or(0, |(_, private)| 1 + u8::from(private)));
+    let value = value.map(|it| it.0);
     out.extend((key.len() as u32).to_le_bytes());
     if let Some(value) = value {
         out.extend((value.len() as u32).to_le_bytes());
@@ -103,7 +104,7 @@ pub fn put_change(out: &mut Vec<u8>, key: &[u8], value: Option<&[u8]>) {
 
 pub struct Reader<'a>(pub &'a [u8]);
 
-pub type Read<'a> = (&'a [u8], Option<&'a [u8]>);
+pub type Read<'a> = (&'a [u8], Option<(&'a [u8], bool)>);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, count: usize) -> Option<&'a [u8]> {
@@ -124,20 +125,20 @@ impl<'a> Reader<'a> {
     pub fn changes(mut self) -> Option<Vec<Read<'a>>> {
         let mut out = Vec::new();
         while !self.0.is_empty() {
-            let set = match self.take(1)? {
-                [0] => false,
-                [1] => true,
+            let private = match self.take(1)? {
+                [0] => None,
+                [1] => Some(false),
+                [2] => Some(true),
                 _ => return None,
             };
             let key = self.u32()? as usize;
-            let value = if set {
-                Some(self.u32()? as usize)
-            } else {
-                None
+            let value = match private {
+                Some(private) => Some((self.u32()? as usize, private)),
+                None => None,
             };
             let key = self.take(key)?;
             let value = match value {
-                Some(length) => Some(self.take(length)?),
+                Some((length, private)) => Some((self.take(length)?, private)),
                 None => None,
             };
             out.push((key, value));

@@ -609,15 +609,12 @@ theme Base { view Bar(name: text) { card { text(name) } } }
 --- right
 view Bar(title: text) { text(title) }
 theme Base { view Bar(title: text) { card { text(title) } } }
-=== E077 Something private can't be saved yet
-It belongs in the phone's secure store, which isn't built yet. A file would hold it as it is.
+=== E077 A saved value in a scope with a private key
+What is private in a `saved` is sealed by the phone's secure store. The key of its scope isn't, because the file finds the value by it.
 --- wrong
-type Login { user: text, password: private text }
-saved login: Login? = nil
+scope Account(key token: private text) { saved dark = false }
 --- right
-type Login { user: text, password: private text }
-state login: Login? = nil
-saved user = ""
+scope Account(key number: text) { saved token: private text? = nil }
 === E080 The file doesn't say what it uses
 `needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
 --- wrong

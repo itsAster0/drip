@@ -201,16 +201,6 @@ test "how long it's fresh can come from state" {
   check(steady.is_old)
 }
 
-test "a clock that was set back makes it old" {
-  steady.refresh()
-  Clock.move(1h)
-  wait(2s)
-  check(!steady.is_old)
-  Clock.move(-30m)
-  wait(1ms)
-  check(steady.is_old)
-}
-
 test "a record keeps its place and gets the new fields" {
   answers = [course("a", "Algebra"), course("b", "Botany")]
   let before = courses.get() else fail

@@ -5,7 +5,7 @@ mod items;
 
 use drip_code::border::{APP, Interpreter, Value};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::Saved;
+use drip_engine::saved::{Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::path::Path;
 use std::time::Instant;
@@ -35,7 +35,7 @@ impl Outside for Phone {
 }
 
 fn open(folder: &Path) -> Live<Vm> {
-    let saved = Saved::open(folder).expect("it opens");
+    let saved = Saved::open(folder, ToyVault::default()).expect("it opens");
     Live::new(Vm::empty(LIMITS), items::module(), Some(saved), &mut Phone)
 }
 

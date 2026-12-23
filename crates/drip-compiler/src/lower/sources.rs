@@ -89,7 +89,7 @@ impl<'t> Lower<'t> {
         let at = self.tables.sources.len();
         self.source_at.insert(id, at);
         let name = format!("fetch {}", self.types.path(id));
-        let fetch = self.start_of(fetch, name, false);
+        let fetch = self.start_of(fetch, name);
         self.tables.sources.push(Source {
             fetch,
             value: 0,
@@ -243,7 +243,9 @@ impl<'t> Lower<'t> {
         }
         let func = self.function(Key::Age(source, own));
         let name = format!("{} {name}", self.types.path(source));
-        Some(self.start_of(func, name, true))
+        let at = self.start_of(func, name);
+        self.tables.starts[at].after = true;
+        Some(at)
     }
 
     pub(super) fn age(&mut self, id: FuncId, source: Id, own: Own) {
@@ -521,7 +523,7 @@ impl<'t> Lower<'t> {
     pub(super) fn changed_start(&mut self, on: Id) -> (usize, FuncId) {
         let func = self.function(Key::Changed(on));
         let name = format!("{} changed", self.on_name(on));
-        (self.start_of(func, name, false), func)
+        (self.start_of(func, name), func)
     }
 
     /// Takes the changes that wait, and gives them to the `on`.

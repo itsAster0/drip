@@ -2,11 +2,11 @@
 
 use crate::app::{App, load};
 use crate::count;
-use crate::live::{self, Outcome};
-use drip_code::Bug;
+use crate::live::{self, MadeUp, Outcome, Time};
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Spot, Why, build_to_run, place, show_place};
+use drip_compiler::{Built, Error, Lines, Spot, Why, build_to_run, show_place};
 use drip_vm::{Failure, Limits};
+use std::time::{Duration, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
 const LIMITS: Limits = Limits {
@@ -35,38 +35,47 @@ fn show_errors(app: &App, errors: &[Error]) {
 }
 
 /// How often a test may wait. Its steps only count up to a pause.
-const PAUSES: usize = 100_000;
+const PAUSES: usize = 1_000_000;
 
-/// How many callers of a bug are shown.
-const CALLERS: usize = 8;
+/// The time of this computer, for `drip run`.
+struct Real;
 
-/// What went wrong, with its line and those of the callers.
+impl Time for Real {
+    fn sleep(&mut self, time: Duration) -> bool {
+        std::thread::sleep(time);
+        true
+    }
+
+    fn now(&self, _: Duration) -> i64 {
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        now.map_or(0, |now| now.as_millis() as i64)
+    }
+}
+
 fn show_bug(app: &App, built: &Built, failure: &Failure) {
-    let why = match failure.bug {
-        Bug::Overflow => "A whole number got too large",
-        Bug::DivZero => "Something was divided by zero",
-        Bug::Range => "There is no item at this place of a list",
-        Bug::NoRecord => "A record that isn't there was changed",
-        Bug::Time => "It ran for too long",
-        Bug::Memory => "It used too much memory",
-        Bug::Depth => "Too many functions called each other",
-        Bug::Stop(number) => built.stop(number).unwrap_or("The compiler lost its way"),
+    let places: Vec<_> = failure.places.iter().map(|it| (it.func, it.at)).collect();
+    print!("{}", built.lines(&app.shown()).show(failure.bug, &places));
+}
+
+/// `drip bug <file of lines> <report>`: the line of a bug on a phone.
+pub fn bug(file: &str, report: &str) -> bool {
+    let lines = match std::fs::read(file) {
+        Ok(bytes) => Lines::decode(&bytes),
+        Err(error) => {
+            eprintln!("{file}: {error}");
+            return false;
+        }
     };
-    let lines = built.lines(failure.places.iter().map(|it| (it.func, it.at)));
-    let Some(first) = lines.first() else {
-        return println!("{why}");
+    let Some(lines) = lines else {
+        eprintln!("{file} isn't a file with the lines of a release");
+        return false;
     };
-    show_at(app, first.place, why);
-    println!("  in `{}`", built.name(first.decl));
-    let shown = app.shown();
-    for line in lines.iter().skip(1).take(CALLERS) {
-        let (file, text) = shown[line.place.file];
-        let (row, _) = place(text, line.place.span.start);
-        println!("  called at {file}:{row} in `{}`", built.name(line.decl));
-    }
-    if lines.len() > CALLERS + 1 {
-        println!("  ..");
-    }
+    let Some(text) = lines.explain(report) else {
+        eprintln!("`{report}` isn't what a phone tells of a bug, such as `Range 12:34 7:5`");
+        return false;
+    };
+    print!("{text}");
+    true
 }
 
 /// Why a run ended without results and without a bug.
@@ -74,7 +83,8 @@ fn why_not(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Needs(effect) => format!("`{effect}` works only on a phone"),
         Outcome::TooLong => format!("It waited {PAUSES} times and still didn't end"),
-        _ => "It was stopped: by an `else undo`, or because its scope closed".into(),
+        _ => "An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap"
+            .into(),
     }
 }
 
@@ -117,16 +127,7 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match live::run(
-        built.module.clone(),
-        &start,
-        LIMITS,
-        Some(live::clock()),
-        |time| {
-            std::thread::sleep(time);
-            true
-        },
-    ) {
+    let results = match live::run(built.module.clone(), &start, LIMITS, &mut Real) {
         Outcome::Gave(results) => results,
         Outcome::Bug(failure) => {
             show_bug(app, &built, &failure);
@@ -187,18 +188,9 @@ pub fn test(files: &[&String]) -> bool {
                 show_errors(app, errors);
                 continue;
             }
-            let mut pauses = 0;
-            // Its time is made up, so nothing has to wait for it.
-            let outcome = live::run(
-                built.module.clone(),
-                &built.runs[at].start,
-                LIMITS,
-                None,
-                |_| {
-                    pauses += 1;
-                    pauses < PAUSES
-                },
-            );
+            let mut time = MadeUp { left: PAUSES };
+            let start = &built.runs[at].start;
+            let outcome = live::run(built.module.clone(), start, LIMITS, &mut time);
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,

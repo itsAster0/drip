@@ -6,7 +6,7 @@ use drip_code::border::{APP, Interpreter, Value};
 use drip_code::{Checked, Is, Module, Shape, Type};
 use drip_compiler::{GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::Saved;
+use drip_engine::saved::{Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -54,7 +54,7 @@ pub fn module(text: &str) -> (Checked, HashMap<String, String>) {
         assert!(run.func.is_ok(), "{:?}", run.func);
     }
     let starts = built.runs.iter();
-    let starts = starts.map(|run| (built.name(run.decl).to_string(), run.start.clone()));
+    let starts = starts.map(|run| (app.decls[run.decl].name.clone(), run.start.clone()));
     (keeps(&built.module), starts.collect())
 }
 
@@ -201,6 +201,11 @@ impl App {
         self.does(|live, out| live.answer(out, call, vec![Value::Text(body.into())]));
     }
 
+    /// An answer that comes for a call from before, also for one that was cancelled.
+    pub fn answers_late(&mut self, call: u64, body: &str) {
+        self.does(|live, out| live.answer(out, call, vec![Value::Text(body.into())]));
+    }
+
     /// The scope of the inputs that were opened last.
     pub fn last_place(&self) -> u64 {
         self.live.scopes().last().unwrap().0
@@ -218,7 +223,7 @@ impl Folder {
     }
 
     pub fn open(&self) -> Saved {
-        Saved::open(&self.0).unwrap()
+        Saved::open(&self.0, ToyVault::default()).unwrap()
     }
 }
 

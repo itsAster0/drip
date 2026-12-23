@@ -114,6 +114,8 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 - That the Rust engine does this. The traces below test it.
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
 - That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
+- Starts with `every`. For the model they are events like any other: the engine begins one, and it asks something first.
+  [Time](events.md#time) has their rules, and tests of the engine and of whole apps check them.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
 - Merging lists by `key`, `saved`, events that wait for an `on`, `get()`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.

@@ -40,8 +40,12 @@ fn without_fetched(state: &State) -> State {
 }
 
 fn set(key: &str, value: impl AsRef<[u8]>, fetched: bool) -> (Bytes, Option<Value>) {
-    let bytes = value.as_ref().into();
-    (key.as_bytes().into(), Some(Value { bytes, fetched }))
+    let value = Value {
+        bytes: value.as_ref().into(),
+        fetched,
+        private: false,
+    };
+    (key.as_bytes().into(), Some(value))
 }
 
 fn kept(key: &str, value: impl AsRef<[u8]>) -> Changes {
@@ -473,13 +477,13 @@ fn a_newer_version_is_refused_and_not_changed() {
         disk.world().bytes(&name)[..16].copy_from_slice(&header(VERSION + 1));
         let before: Vec<_> = disk.world().all_bytes().concat();
         let steps = disk.world().steps;
-        let error = Saved::open_on(disk.clone()).err();
+        let error = Saved::open_on(disk.clone(), ToyVault::default()).err();
         assert_eq!(error, Some(Error::Newer(VERSION + 1)));
         assert_eq!(disk.world().steps, steps);
         assert_eq!(disk.world().all_bytes().concat(), before);
         *disk.world().bytes(&name) = good;
     }
-    assert!(Saved::open_on(disk).is_ok());
+    assert!(Saved::open_on(disk, ToyVault::default()).is_ok());
 }
 
 #[test]
@@ -500,7 +504,7 @@ fn the_thread_writes_whole_events() {
         let disk = Pretend::new(rng.bits());
         disk.world().left = rng.below(80);
         disk.world().part = rng.below(101);
-        let mut saved = Saved::open_on(disk.clone()).unwrap();
+        let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
         let mut promised = 0;
         let count = 1 + rng.below(40);
         for i in 1..=count {
@@ -519,7 +523,7 @@ fn the_thread_writes_whole_events() {
         let everything = !disk.world().stopped;
         disk.world().restart();
         disk.world().lose_power();
-        let saved = Saved::open_on(disk).unwrap();
+        let saved = Saved::open_on(disk, ToyVault::default()).unwrap();
         assert_eq!(saved.get(b"a"), saved.get(b"b"));
         let found = saved.get(b"a").map_or(0, |value| {
             let text = str::from_utf8(value).unwrap();
@@ -534,7 +538,7 @@ fn the_thread_writes_whole_events() {
 #[test]
 fn held_values_reach_the_disk_only_once_they_may() {
     let disk = Pretend::new(0);
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     let before = [set("a|x", "1", false), set("a|f", "2", true)];
     saved.write(before.into(), false).unwrap();
     saved.flush().unwrap();
@@ -551,14 +555,14 @@ fn held_values_reach_the_disk_only_once_they_may() {
 
     // The release never shows a screen. Not even closing the app writes anything.
     let bytes = disk.world().all_bytes().concat();
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     saved.hold();
     change(&mut saved);
     assert_eq!(saved.flush(), Err(Error::Held));
     drop(saved);
     assert_eq!(disk.world().all_bytes().concat(), bytes);
 
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     assert_eq!(saved.get(b"a|x"), Some(&b"1"[..]));
     saved.hold();
     change(&mut saved);
@@ -576,7 +580,7 @@ fn held_values_reach_the_disk_only_once_they_may() {
 #[test]
 fn write_does_not_wait_for_the_disk() {
     let disk = Pretend::new(0);
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     {
         // The writer can't do anything while this is held.
         let _world = disk.world();
@@ -592,7 +596,7 @@ fn write_does_not_wait_for_the_disk() {
 #[test]
 fn a_change_is_synced_without_a_flush() {
     let disk = Pretend::new(0);
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     saved.write(kept("a", "1"), false).unwrap();
     saved.flush().unwrap();
     saved.write(kept("a", "a later value"), false).unwrap();
@@ -611,7 +615,7 @@ fn a_change_is_synced_without_a_flush() {
 #[test]
 fn a_full_disk_loses_nothing() {
     let disk = Pretend::new(0);
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     saved.write(kept("a", "1"), false).unwrap();
     saved.write(fetched("f", [7; 5000]), false).unwrap();
     saved.flush().unwrap();
@@ -630,7 +634,7 @@ fn a_full_disk_loses_nothing() {
     saved.flush().unwrap();
     assert_eq!(saved.trouble(), None);
     drop(saved);
-    let saved = Saved::open_on(disk).unwrap();
+    let saved = Saved::open_on(disk, ToyVault::default()).unwrap();
     assert_eq!(saved.get(b"a"), Some(&b"1"[..]));
     assert_eq!(saved.get(b"b"), Some(&[1; 1000][..]));
     assert_eq!(saved.get(b"f"), None);
@@ -639,7 +643,7 @@ fn a_full_disk_loses_nothing() {
 #[test]
 fn sizes_have_a_limit() {
     let disk = Pretend::new(0);
-    let mut saved = Saved::open_on(disk.clone()).unwrap();
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
     let most = MAX_VALUE - size_of(b"00", b"");
     let mut two = kept("00", vec![0; most + 1]);
     two.extend(kept("small", "1"));
@@ -667,7 +671,7 @@ fn sizes_have_a_limit() {
     saved.write(more, false).unwrap();
     saved.flush().unwrap();
     drop(saved);
-    let saved = Saved::open_on(disk).unwrap();
+    let saved = Saved::open_on(disk, ToyVault::default()).unwrap();
     assert_eq!(saved.get(b"small"), Some(&b"1"[..]));
     assert_eq!(saved.get(b"00"), None);
 }
@@ -701,13 +705,13 @@ impl Drop for RealFolder {
 #[test]
 fn on_a_real_disk() {
     let folder = RealFolder::new("saved");
-    let mut saved = Saved::open(&folder.0).unwrap();
+    let mut saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
     saved.write(kept("1|a", "one"), false).unwrap();
     saved.write(fetched("1|b", "two"), false).unwrap();
     saved.write(kept("12|a", "three"), false).unwrap();
     drop(saved);
 
-    let mut saved = Saved::open(&folder.0).unwrap();
+    let mut saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
     assert_eq!(saved.unread(), 0);
     assert_eq!(saved.get(b"1|a"), Some(&b"one"[..]));
     assert_eq!(saved.get(b"1|b"), Some(&b"two"[..]));
@@ -718,7 +722,7 @@ fn on_a_real_disk() {
     assert!(!bytes.windows(2).any(|w| w == b"1|"));
     drop(saved);
 
-    let saved = Saved::open(&folder.0).unwrap();
+    let saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
     assert_eq!(saved.get(b"1|a"), None);
     assert_eq!(saved.get(b"12|a"), Some(&b"three"[..]));
 }
@@ -738,7 +742,7 @@ fn measure() {
         );
     }
     let folder = RealFolder::new("measure");
-    let mut saved = Saved::open(&folder.0).unwrap();
+    let mut saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
     let key = |i: usize| format!("Account|23BCE0001|courses|{i:05}");
     for i in 0..10_000 {
         let value = vec![i as u8; 500];
@@ -756,14 +760,14 @@ fn measure() {
     let mut times = Vec::new();
     for _ in 0..200 {
         let start = Instant::now();
-        let saved = Saved::open(&folder.0).unwrap();
+        let saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
         times.push(start.elapsed());
         assert_eq!(saved.values.kept.map.len(), 5_000);
         assert_eq!(saved.values.fetched.map.len(), 5_000);
     }
     show("open", times);
 
-    let mut saved = Saved::open(&folder.0).unwrap();
+    let mut saved = Saved::open(&folder.0, ToyVault::default()).unwrap();
     for (name, count, pause) in [
         ("write 1 value, one every 2 ms", 1, 2),
         ("write 1 value, without a pause", 1, 0),
@@ -808,4 +812,89 @@ fn measure() {
         "forget 10,000 values: {given:?}, then flush {:?}",
         start.elapsed()
     );
+}
+
+fn private(key: &str, value: &str) -> Changes {
+    let mut changes = kept(key, value);
+    let values = changes.values_mut().flatten();
+    values.for_each(|value| value.private = true);
+    changes
+}
+
+fn holds(disk: &Pretend, text: &str) -> bool {
+    let world = disk.world();
+    let files = world.all_bytes();
+    let mut windows = files.iter().flat_map(|file| file.windows(text.len()));
+    windows.any(|bytes| bytes == text.as_bytes())
+}
+
+#[test]
+fn what_is_private_is_sealed() {
+    let disk = Pretend::new(0);
+    let mut saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+    // The files are written anew several times on the way.
+    for i in 0..5_000 {
+        let mut changes = private("login", &format!("secret {i}"));
+        changes.extend(kept("dark", format!("plain {i}")));
+        saved.write(changes, false).unwrap();
+        if i % 100 == 0 {
+            saved.flush().unwrap();
+        }
+    }
+    assert_eq!(saved.get(b"login"), Some(&b"secret 4999"[..]));
+    drop(saved);
+    assert!(holds(&disk, "plain 4999") && holds(&disk, "login") && !holds(&disk, "secret"));
+
+    let saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+    assert_eq!(saved.get(b"login"), Some(&b"secret 4999"[..]));
+    assert!(saved.is_private(b"login") && !saved.is_private(b"dark"));
+    drop(saved);
+
+    // Another phone gets a copy of the files, but not the key.
+    let saved = Saved::open_on(disk, ToyVault::new(1)).unwrap();
+    assert_eq!(saved.get(b"login"), None);
+    assert_eq!(saved.get(b"dark"), Some(&b"plain 4999"[..]));
+}
+
+/// A secure store that fails while this is set
+struct Flaky(Arc<std::sync::atomic::AtomicBool>, ToyVault);
+
+impl Vault for Flaky {
+    fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        let broken = self.0.load(Ordering::Relaxed);
+        self.1.seal(value).filter(|_| !broken)
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.1.open(sealed)
+    }
+}
+
+#[test]
+fn a_secure_store_that_fails_loses_nothing() {
+    let disk = Pretend::new(0);
+    let broken = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let vault = || Flaky(broken.clone(), ToyVault::default());
+    let mut saved = Saved::open_on(disk.clone(), vault()).unwrap();
+    saved.write(private("login", "secret 1"), false).unwrap();
+    saved.flush().unwrap();
+
+    broken.store(true, Ordering::Relaxed);
+    let mut changes = private("login", "secret 2");
+    changes.extend(kept("a", "1"));
+    saved.write(changes, false).unwrap();
+    assert_eq!(saved.flush(), Err(Error::Vault));
+    assert_eq!(saved.trouble(), Some(Error::Vault));
+    assert!(!holds(&disk, "secret"));
+    // What one event changed is on the disk as a whole or not at all.
+    let (files, _) = Files::open(disk.clone(), SMALL).unwrap();
+    assert_eq!(files.values().get(b"a"), None);
+
+    broken.store(false, Ordering::Relaxed);
+    saved.flush().unwrap();
+    assert_eq!(saved.trouble(), None);
+    drop(saved);
+    let saved = Saved::open_on(disk, vault()).unwrap();
+    assert_eq!(saved.get(b"login"), Some(&b"secret 2"[..]));
+    assert_eq!(saved.get(b"a"), Some(&b"1"[..]));
 }

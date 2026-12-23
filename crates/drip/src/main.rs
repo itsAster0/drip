@@ -20,6 +20,7 @@ drip check <files> [--json]                Finds mistakes in files and in those 
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
+drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
 drip release <app.drip> <manifest>         Makes an update for each app build in use, or says why the store is needed.
@@ -60,6 +61,7 @@ fn main() -> ExitCode {
         }
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
+        ("bug", [file, report]) => Some(run::bug(file, report)),
         ("test", [_, ..]) => Some(run::test(&rest)),
         _ => None,
     };

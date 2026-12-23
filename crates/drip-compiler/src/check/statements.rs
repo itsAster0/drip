@@ -316,8 +316,8 @@ impl<'a> Checker<'a> {
                 self.error(
                     "E077",
                     span,
-                    format!("`{name}` can't be saved yet, because the key of `{shown}` is private"),
-                    "the key would be in the file with it. Use `state`, or a key that isn't private",
+                    format!("`{name}` can't be saved, because the key of `{shown}` is private"),
+                    "the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private",
                 );
                 return;
             }
@@ -331,13 +331,6 @@ impl<'a> Checker<'a> {
                 span,
                 format!("`{name}` can't be saved, because it holds {part}"),
                 "functions and what the engine owns can't be saved. Use `state`, or leave that part out",
-            );
-        } else if let Some(part) = self.private_part(ty) {
-            self.error(
-                "E077",
-                span,
-                format!("`{name}` can't be saved yet, because it holds {part}"),
-                "it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part",
             );
         }
     }

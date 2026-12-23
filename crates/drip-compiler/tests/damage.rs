@@ -88,11 +88,8 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
                     event: 1 << 13,
                 };
                 // A bug is fine, and so is running out of steps.
-                let mut pauses = 0;
-                let _ = live::run(built.module.clone(), &run.start, limits, None, |_| {
-                    pauses += 1;
-                    pauses < 100
-                });
+                let mut time = live::MadeUp { left: 100 };
+                let _ = live::run(built.module.clone(), &run.start, limits, &mut time);
             }
             Ok(_) => {}
             Err(errors) => {

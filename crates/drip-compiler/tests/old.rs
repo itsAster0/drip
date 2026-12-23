@@ -137,6 +137,25 @@ fn how_long_it_is_fresh_follows_state() {
     );
 }
 
+#[test]
+fn how_long_it_is_kept_follows_state() {
+    let mut app = new();
+    app.show("passing");
+    app.answers("passing", "one");
+    app.hide("passing");
+    app.moves(MINUTE);
+    assert_eq!(app.see("passing"), "one");
+    app.call("board");
+    assert_eq!(app.see("passing"), "nothing");
+    app.show("passing");
+    app.answers("passing", "two");
+    app.hide("passing");
+    app.moves(10 * SECOND - 1);
+    assert_eq!(app.see("passing"), "two");
+    app.moves(1);
+    assert_eq!(app.see("passing"), "nothing");
+}
+
 /// After a failure it waits longer each time.
 #[test]
 fn after_a_failure_it_waits_longer_each_time() {
@@ -213,6 +232,24 @@ fn a_late_answer_stays_with_its_inputs() {
     app.answers("app", "app pie");
     assert_eq!(app.see("apple"), "apple pie");
     assert_eq!(app.see("app"), "app pie");
+}
+
+/// Typing on leaves the search for "app". Its answer comes all the same, and changes nothing.
+#[test]
+fn an_answer_that_nobody_waits_for_changes_nothing() {
+    let mut app = new();
+    app.see("app");
+    let first = app.last_place();
+    app.look(first, "found", true);
+    let call = app.asked[0].0;
+    app.look(first, "found", false);
+    app.see("apple");
+    let second = app.last_place();
+    app.look(second, "found", true);
+    app.answers("apple", "apple pie");
+    app.answers_late(call, "app pie");
+    assert_eq!(app.see("apple"), "apple pie");
+    assert_eq!(app.see("app"), "nothing");
 }
 
 /// The 32 that were left last stay, and what a screen shows does too.

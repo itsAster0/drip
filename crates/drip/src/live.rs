@@ -3,10 +3,12 @@
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::without_hosts;
-use drip_compiler::{GAVE, TIME};
+use drip_compiler::{EVENT, GAVE};
 use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::timers::Timers;
 use drip_vm::{Failure, Limits, Vm};
-use std::time::{Duration, SystemTime};
+use std::collections::HashMap;
+use std::time::Duration;
 
 /// How a run ended.
 pub enum Outcome {
@@ -21,6 +23,31 @@ pub enum Outcome {
     Needs(String),
 }
 
+/// Where the time of a run comes from.
+pub trait Time {
+    /// Lets this much time go by, and says whether to go on after it.
+    fn sleep(&mut self, time: Duration) -> bool;
+    /// What `Clock.now()` gives, in milliseconds, after this much time went by in the run.
+    fn now(&self, run: Duration) -> i64;
+}
+
+/// The time of a test. It's made up, starts at 0, and nothing has to wait for it.
+pub struct MadeUp {
+    /// How often it may still go on.
+    pub left: usize,
+}
+
+impl Time for MadeUp {
+    fn sleep(&mut self, _: Duration) -> bool {
+        self.left = self.left.saturating_sub(1);
+        self.left > 0
+    }
+
+    fn now(&self, run: Duration) -> i64 {
+        run.as_millis() as i64
+    }
+}
+
 #[derive(Default)]
 struct Said(Vec<Out>);
 
@@ -30,95 +57,92 @@ impl Outside for Said {
     }
 }
 
-/// `start` is the name of a start that tells what it gave. `clock` is what time it is, in milliseconds since 1970, or nothing for a
-/// test, which says so itself. `sleep` lets time go by, and says whether to go on after it.
-pub fn run(
-    module: Checked,
-    start: &str,
-    limits: Limits,
-    clock: Option<i64>,
-    mut sleep: impl FnMut(Duration) -> bool,
-) -> Outcome {
+/// Starts an event of the app, and gives its task.
+fn event(live: &mut Live<Vm>, said: &mut Said, start: u32) -> Option<u64> {
+    let before = said.0.len();
+    live.event(said, APP, start, vec![]);
+    match said.0.get(before) {
+        Some(Out::Began { task, .. }) => Some(*task),
+        _ => None,
+    }
+}
+
+/// `start` is the name of a start that tells what it gave.
+pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -> Outcome {
     let mut said = Said::default();
     let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
     let start = live.vm.name(start);
-    if let Some(time) = time(clock, Duration::ZERO) {
-        live.tick(&mut said, time);
-    }
-    if said.0.is_empty() {
-        live.event(&mut said, APP, start, vec![]);
-    }
     let mut own = None;
-    // Time only goes on while everything sleeps, so the order never depends on how fast this computer is.
+    if !said.0.contains(&Out::BadFirst) {
+        live.tick(&mut said, time.now(Duration::ZERO));
+        own = event(&mut live, &mut said, start);
+    }
+    // Time only goes on while everything waits, so the order never depends on how fast this computer is.
     let mut now = Duration::ZERO;
-    let mut sleeping: Vec<(Duration, u64)> = vec![];
+    let mut timers = Timers::default();
+    // The calls of `event { }` with the task of each, and whether that came to its end.
+    let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
     loop {
         let out = std::mem::take(&mut said.0);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
-            let failure = live
-                .vm
-                .failure()
-                .expect("the interpreter keeps the last bug");
-            return Outcome::Bug(failure.1.clone());
+            // The first one may have led to the others. There is none when a closed scope is used.
+            let mut failures = live.vm.failures().into_iter();
+            return failures
+                .next()
+                .map_or(Outcome::Stopped, |it| Outcome::Bug(it.1));
         }
-        let mut answers = vec![];
-        let mut told = None;
         for out in out {
+            if timers.hear(&live.vm, &out, now) {
+                continue;
+            }
             match out {
-                Out::Began { task, .. } => own = own.or(Some(task)),
                 Out::Ended { task, .. } if own == Some(task) => return Outcome::Stopped,
+                Out::Ended { task, end } => {
+                    let event = events.values_mut().find(|it| it.0 == task);
+                    if let Some(event) = event {
+                        event.1 = end == End::Done;
+                    }
+                }
                 Out::Start {
                     call,
                     effect,
                     inputs,
                 } => match (live.vm.text(effect), &*inputs) {
                     (GAVE, _) => return Outcome::Gave(inputs),
-                    ("wait", [Value::Int(time)]) => {
-                        let time = Duration::from_millis(u64::try_from(*time).unwrap_or(0));
-                        sleeping.push((now + time, call));
-                    }
-                    (TIME, [Value::Int(time)]) => {
-                        told = Some(*time);
-                        answers.push((call, vec![]));
-                    }
                     ("Clock.now", _) => {
-                        answers.push((call, vec![Value::Int(self::clock())]));
+                        let now = Value::Int(time.now(now));
+                        live.answer(&mut said, call, vec![now]);
+                    }
+                    (EVENT, _) => {
+                        let start = live.vm.name(EVENT);
+                        if let Some(task) = event(&mut live, &mut said, start) {
+                            events.insert(call, (task, false));
+                        }
+                        timers.quiet(call, now);
                     }
                     (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
                 _ => {}
             }
         }
-        if answers.is_empty() {
-            let Some(next) = (0..sleeping.len()).min_by_key(|&at| sleeping[at]) else {
-                return Outcome::Stopped;
-            };
-            let (time, call) = sleeping.remove(next);
-            if !sleep(time - now) {
-                return Outcome::TooLong;
-            }
-            now = time;
-            told = self::time(clock, now);
-            answers.push((call, vec![]));
+        if !said.0.is_empty() {
+            continue;
         }
-        if let Some(time) = told {
-            live.tick(&mut said, time);
+        let Some(next) = timers.next() else {
+            return Outcome::Stopped;
+        };
+        if !time.sleep(next.saturating_sub(now)) {
+            return Outcome::TooLong;
         }
-        for (call, results) in answers {
-            live.answer(&mut said, call, results);
-        }
+        now = now.max(next);
+        live.tick(&mut said, time.now(now));
+        let call = timers.over(now).expect("it was due next");
+        let results = match events.remove(&call) {
+            Some((_, done)) => vec![Value::Bool(done)],
+            None => vec![],
+        };
+        live.answer(&mut said, call, results);
     }
-}
-
-/// `now` counts from the start.
-fn time(clock: Option<i64>, now: Duration) -> Option<i64> {
-    clock.map(|clock| clock + now.as_millis() as i64)
-}
-
-/// What time it is, in milliseconds since 1970.
-pub fn clock() -> i64 {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-    now.map_or(0, |now| now.as_millis() as i64)
 }

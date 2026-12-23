@@ -92,6 +92,9 @@ impl<'t> Lower<'t> {
             }
             return (vec![], Type::Nil);
         }
+        if self.is_language(id, "event") {
+            return (self.event(call, span), Type::Bool);
+        }
         if self.is_change(id) {
             self.change(call, id);
             return (vec![], Type::Nil);
@@ -408,8 +411,10 @@ impl<'t> Lower<'t> {
             let raw = self.raw(raw);
             return self.zero(raw);
         };
-        let plain =
-            function.kind == FnKind::Plain && !self.is_language(id, "check") && !self.is_change(id);
+        let special = ["check", "event"]
+            .iter()
+            .any(|name| self.is_language(id, name));
+        let plain = function.kind == FnKind::Plain && !special && !self.is_change(id);
         let of = self.types_of(id, &want).filter(|_| plain);
         let Some(of) = of else {
             self.cannot(

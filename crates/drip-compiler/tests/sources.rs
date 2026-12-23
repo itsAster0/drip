@@ -47,7 +47,12 @@ fn everything_passes() {
             continue;
         }
         let start = built.runs[at].start.clone();
-        match live::run(built.module.clone(), &start, LIMITS, None, |_| true) {
+        match live::run(
+            built.module.clone(),
+            &start,
+            LIMITS,
+            &mut live::MadeUp { left: 100_000 },
+        ) {
             Outcome::Gave(results) => {
                 if let Some((place, why)) = built.failed(id, &results) {
                     let line = text[..place.span.start].lines().count();

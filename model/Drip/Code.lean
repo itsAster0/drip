@@ -118,6 +118,7 @@ structure Start where
   name : String := ""
   func : UInt32 := 0
   after : Bool := false
+  every : Bool := false
   deriving Inhabited
 
 /-- Which starts and states are a source, by their places in the tables -/

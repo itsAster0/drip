@@ -149,6 +149,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &state.name);
         text(out, &state.means);
         maybe(out, state.saved.as_ref(), u16_out);
+        out.push(u8::from(state.private));
         u32_out(out, &state.first);
     });
     list(&mut out, &module.shapes, |out, shape| {
@@ -203,6 +204,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &start.name);
         u32_out(out, &start.func);
         out.push(start.after.into());
+        out.push(start.every.into());
     });
     list(&mut out, &module.sources, |out, source| {
         for at in [source.fetch, source.value, source.updated] {
@@ -289,12 +291,13 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 many: r.bool()?,
             })
         })?,
-        states: r.list(15, |r| {
+        states: r.list(16, |r| {
             Ok(ScopeState {
                 scope: r.u16()?,
                 name: r.text()?,
                 means: r.text()?,
                 saved: r.maybe(Reader::u16)?,
+                private: r.bool()?,
                 first: r.u32()?,
             })
         })?,
@@ -311,11 +314,12 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 results: r.list(2, Reader::u16)?,
             })
         })?,
-        starts: r.list(9, |r| {
+        starts: r.list(10, |r| {
             Ok(Start {
                 name: r.text()?,
                 func: r.u32()?,
                 after: r.bool()?,
+                every: r.bool()?,
             })
         })?,
         sources: r.list(32, |r| {
@@ -534,6 +538,7 @@ mod tests {
                 name: "login".into(),
                 means: "Login?".into(),
                 saved: Some(0x0102),
+                private: true,
                 first: 0x0102_0304,
             }],
             shapes: shapes(),
@@ -547,11 +552,19 @@ mod tests {
                     name: "tap".into(),
                     func: 1,
                     after: false,
+                    every: false,
                 },
                 Start {
                     name: "change".into(),
                     func: 2,
                     after: true,
+                    every: false,
+                },
+                Start {
+                    name: "tick".into(),
+                    func: 3,
+                    after: false,
+                    every: true,
                 },
             ],
             sources: vec![Source {
@@ -682,6 +695,7 @@ mod tests {
                 name: "s".into(),
                 means: "m".into(),
                 saved: Some(0x0102),
+                private: true,
                 first: 3,
             }],
             shapes: shapes(),
@@ -694,6 +708,7 @@ mod tests {
                 name: "t".into(),
                 func: 4,
                 after: true,
+                every: false,
             }],
             sources: vec![Source {
                 fetch: 1,
@@ -731,7 +746,7 @@ mod tests {
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
-            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x03\0\0\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x03\0\0\0",
             b"\x06\0\0\0",
             b"\x01\0\0\0\x04\0\x00\x03\0\0\0int",
             b"\0\0\0\0\x01\x05\0",
@@ -743,7 +758,7 @@ mod tests {
             b"\0\0\0\0\x05\x01\0\0\0E\x01\x01\0\0\0",
             b"\x01\0\0\0C\x01\0\0\0\x05\0\x02\0\0\0\x02\x03",
             b"\x01\0\0\0\x01\0\0\0e\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
-            b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01",
+            b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
             b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",

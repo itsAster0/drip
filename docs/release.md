@@ -143,7 +143,7 @@ keys before the first time. The manifest is the finished one, which the build of
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
-| `sent/` | The list of every release. Never remove one, because phones can still hold what it saved |
+| `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. And which line each instruction comes from, with the sources, so it never goes to the server |
 
 `builds` and `sent` belong in git. Decided here:
 
@@ -182,6 +182,29 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 - With the command: move `.keys/release.pem` away, call `drip keys`, and give `drip release` the file of the second key once, after the
   manifest.
 
+## The line of a bug
+
+A module has no lines, so the app never loads them. The developer keeps them in a file for each module: which place in the source
+each instruction comes from, the names of functions, and the sources as they were at that release. `Built::lines` makes it.
+
+A phone tells of a bug with a short text: what it is, and the number of the function and instruction, first where it was and then
+of up to 31 callers. `drip bug` shows the same as `drip run` would:
+
+```text
+$ drip bug release/sent/3-1f0c.lines "Range 3:7 0:2"
+stops.drip:12:9: There is no item at this place of a list
+  12 |   let a = stops[at]
+     |           ^^^^^^^^^
+  in `nearest`
+  called at stops.drip:4 in `main`
+```
+
+- **No value is in the text**, so nothing private can leave the phone this way. That also means that a bug has to be repeated to see why.
+- **The file never goes to the server or into the app**, because the sources are in it.
+- The numbers fit only their own module. So `drip release` writes one file for each list in `sent`, with the same name and `.lines` at the
+  end, and the phone tells the number and the short name of its release too.
+- The interpreter keeps the last 32 bugs until the app takes them (`Vm::failures`), so that one event with several tells all.
+
 ## Who can do what
 
 | Attacker with | Can | Can't |
@@ -215,6 +238,7 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 
 ## Still open
 
+- How the text of a bug reaches the developer. Now that is up to the app.
 - Screens in `drip release`. Until they run, an app starts at `fn main()`, and one with a screen is refused. `needs` on a screen and
   parts from plugins belong to that too.
 - The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.

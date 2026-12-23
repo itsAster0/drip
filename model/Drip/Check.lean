@@ -399,7 +399,7 @@ def Module.checkTables (m : Module) : Bool :=
   m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
     e.results.size ≤ 8) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
-    !s.after || f.inputs.toNat == f.inside.toNat && f.results.size == 0) &&
+    !(s.after && s.every) && (!(s.after || s.every) || f.inputs.toNat == f.inside.toNat && f.results.size == 0)) &&
   (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch))) &&
   m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
     (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool)

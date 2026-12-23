@@ -9,6 +9,7 @@ use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, plan};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -136,7 +137,14 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     for release in air.into_iter().chain(inside) {
         let list = &release.list;
         let name = format!("{}-{}.list", list.number, list.made_for);
-        write(&kept.folder.join("sent").join(name), &bytes_of(list)?)?;
+        let sent = kept.folder.join("sent").join(name);
+        // First the lines, so that no list of a release is without them.
+        for module in release.modules.keys() {
+            if let Some(lines) = scripts.lines.borrow().get(module) {
+                write(&sent.with_extension("lines"), lines)?;
+            }
+        }
+        write(&sent, &bytes_of(list)?)?;
     }
     if let Some(store) = &plan.store {
         let native = now.native.iter();
@@ -171,6 +179,8 @@ struct Scripts<'a> {
     /// The permissions that a part of an effect needs.
     permissions: HashMap<(Id, usize), Vec<String>>,
     native: BTreeMap<String, Name>,
+    /// Which line each instruction comes from, for each module that was made.
+    lines: RefCell<BTreeMap<Name, Vec<u8>>>,
 }
 
 /// Something in the scripts that needs a permission.
@@ -221,6 +231,7 @@ impl<'a> Scripts<'a> {
             doers,
             permissions: HashMap::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
+            lines: RefCell::default(),
         };
         let files: BTreeSet<usize> = scripts.doers.values().copied().collect();
         let mut problems = vec![];
@@ -409,7 +420,10 @@ impl<'a> Scripts<'a> {
         for id in built.saved() {
             add_saved(&mut list, self.typed, id);
         }
-        let modules = vec![encode(&built.module)];
+        let module = encode(&built.module);
+        let lines = built.lines(&shown).encode();
+        self.lines.borrow_mut().insert(sha256(&module), lines);
+        let modules = vec![module];
         Ok((Made { list, modules }, needs))
     }
 

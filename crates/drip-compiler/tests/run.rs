@@ -1,6 +1,6 @@
 //! Programs and what they give: from source to a module, through its check, and through the interpreter.
 
-use drip_compiler::{Source, build, build_to_run, check, typed::DeclKind};
+use drip_compiler::{Lines, Source, build, build_to_run, check, typed::DeclKind};
 use drip_vm::Limits;
 use live::Outcome;
 
@@ -48,12 +48,12 @@ fn run_with(text: &str, limits: Limits) -> String {
     if let Err(errors) = &built.runs[0].func {
         return shown(errors);
     }
+    let mut time = live::MadeUp { left: 1000 };
     match live::run(
         built.module.clone(),
         &built.runs[0].start,
         limits,
-        None,
-        |_| true,
+        &mut time,
     ) {
         Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
         Outcome::Gave(results) => match built.show(main, &results) {
@@ -213,20 +213,30 @@ fn calls(module: &drip_code::Module) -> usize {
     code.filter(|ins| ins.op == drip_code::Op::Call).count()
 }
 
-/// The lines and functions that led to the first instruction of this kind.
-fn lines(text: &str, op: drip_code::Op) -> Vec<(usize, String)> {
+/// What a phone's report of a bug in the first instruction of this kind says, from the file of lines.
+fn explained(text: &str, bug: &str, op: drip_code::Op) -> String {
     with_built(text, |built| {
         let funcs = built.module.funcs.iter().enumerate();
         let mut all = funcs.flat_map(|(func, it)| (0..it.code.len()).map(move |at| (func, at)));
-        let place = all
+        let (func, at) = all
             .find(|(func, at)| built.module.funcs[*func].code[*at].op == op)
             .unwrap();
-        let lines = built.lines([place]);
-        let shown = lines.iter().map(|line| {
-            let row = text[..line.place.span.start].lines().count();
-            (row, built.name(line.decl).to_string())
-        });
-        shown.collect()
+        let bytes = built.lines(&[("main.drip", text)]).encode();
+        // A file that is damaged says so or shows another place, but never stops the tool.
+        for at in 0..bytes.len() {
+            assert!(Lines::decode(&bytes[..at]).is_none());
+            let mut bytes = bytes.clone();
+            bytes[at] ^= 1 << (at % 8);
+            if let Some(lines) = Lines::decode(&bytes) {
+                lines.explain(&format!("{bug} {func}:{at}")).unwrap();
+            }
+        }
+        let lines = Lines::decode(&bytes).unwrap();
+        assert_eq!(lines, built.lines(&[("main.drip", text)]));
+        for wrong in ["", "Rang 0:0", "Range 0", "Range 0:a", "Stop()"] {
+            assert_eq!(lines.explain(wrong), None);
+        }
+        lines.explain(&format!("{bug} {func}:{at}")).unwrap()
     })
 }
 
@@ -248,9 +258,15 @@ fn part(a: int, b: int) -> int {
     assert_eq!(run(program), "bug DivZero");
     let (module, gone) = built(program);
     assert_eq!((module.funcs.len(), gone), (1, 2));
-    let want = [(11, "part"), (6, "outer"), (3, "main")];
-    let want = want.map(|(row, name)| (row, name.to_string()));
-    assert_eq!(lines(program, drip_code::Op::DivI), want);
+    let want = "\
+main.drip:11:10: Something was divided by zero
+  11 |   return div(more, b)
+     |          ^^^^^^^^^^^^
+  in `part`
+  called at main.drip:6 in `outer`
+  called at main.drip:3 in `main`
+";
+    assert_eq!(explained(program, "DivZero", drip_code::Op::DivI), want);
 }
 
 /// Not one item is copied, so nothing here is shared.

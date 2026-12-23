@@ -369,7 +369,7 @@ pub effect App { on active: nil  on background: nil }
 pub effect Clock {
   now() -> time
   zone() -> Zone
-  /// Only for tests: moves the time on.
+  /// Only for tests: moves the time on. Everything that is due until then happens.
   move(by: duration)
 }
 pub effect Random {
@@ -396,6 +396,13 @@ pub fn span<T>(name: text, run: () -> T) -> T { run() }
 pub fn check(good: bool) { touched += 1 }
 pub fn shows(what: text) -> bool { }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }
+/// Does this as an event of its own, like a tap. Goes on when nothing happens any more without time going by, and says whether the
+/// event came to its end.
+pub fn event(run: () -> nil) -> bool {
+  Engine.wait()
+  run()
+  return true
+}
 
 // Looks and themes.
 
