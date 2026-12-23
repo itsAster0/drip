@@ -181,6 +181,11 @@ impl Views {
         }
     }
 
+    /// The node around this one.
+    pub fn parent(&self, node: Id) -> Option<Id> {
+        self.tree.as_ref()?.parent(node)
+    }
+
     /// Something is about to change, or a scope opens or closes.
     pub(super) fn change(&mut self, cell: Cell) {
         if !self.screens.is_empty() {

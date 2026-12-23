@@ -1,8 +1,8 @@
 //! The window of a test: it shows what a phone would, with letters of a fixed size, and taps what a person would find there.
 
 use crate::layout::{
-    Content, Id, InputKind, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears, read_questions,
-    write_answers,
+    Content, Id, InputKind, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears,
+    read_questions, write_answers,
 };
 
 const WIDTH: i32 = 400;
@@ -102,8 +102,13 @@ impl Window {
     }
 
     /// The event of a tap on what shows this text, or says it to a screen reader. With `by`, on the one that is closest to that text: the one
-    /// that has the smallest part of the screen in common with it.
-    pub fn press(&self, what: &str, by: &str) -> Option<Vec<u8>> {
+    /// that has the smallest part of the screen in common with it. Only the engine knows all of these parts, and `parent` asks it.
+    pub fn press(
+        &self,
+        what: &str,
+        by: &str,
+        parent: impl Fn(Id) -> Option<Id>,
+    ) -> Option<Vec<u8>> {
         let is = |id: Id, what: &str| {
             let node = &self.screen.nodes[&id];
             text(node).is_some_and(|text| text == what) || node.says.label == what
@@ -118,9 +123,10 @@ impl Window {
         found.sort_by_key(|&id| self.middle(id).map(|it| it[1]));
         let mut found: Vec<Id> = found.into_iter().filter_map(|id| self.hears(id)).collect();
         found.dedup();
+        let holders = |id| std::iter::successors(Some(id), |&id| parent(id));
         let distance = |id: Id| {
             let to = near.iter().map(|&other| {
-                let common = self.around(id).filter(|&it| self.is_in(other, it));
+                let common = holders(id).filter(|&it| holders(other).any(|other| other == it));
                 let (Some([x, y]), Some([a, b])) = (self.middle(id), self.middle(other)) else {
                     return (0, i32::MAX);
                 };
@@ -138,10 +144,6 @@ impl Window {
     /// A node and those around it.
     fn around(&self, id: Id) -> impl Iterator<Item = Id> {
         std::iter::successors(Some(id), |id| self.screen.nodes[id].parent)
-    }
-
-    fn is_in(&self, id: Id, outer: Id) -> bool {
-        self.around(id).any(|it| it == outer)
     }
 
     /// What takes a tap on this node.

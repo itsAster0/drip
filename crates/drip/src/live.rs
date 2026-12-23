@@ -136,7 +136,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                     }
                     ("screen.press", [Value::Text(what), Value::Text(by)]) => {
                         draw(&mut live, &mut said, &mut window);
-                        let tap = window.press(what, by);
+                        let tap = window.press(what, by, |node| live.views.parent(node));
                         if let Some(tap) = &tap {
                             live.deliver(&mut said, tap).expect("it's there");
                         }

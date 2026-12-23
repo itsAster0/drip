@@ -9,10 +9,10 @@ mod notes;
 mod scopes;
 mod shape;
 mod store;
-mod told;
-mod views;
 #[cfg(test)]
 mod tests;
+mod told;
+mod views;
 
 use crate::saved::{self, Saved};
 use drip_code::Checked;
@@ -479,11 +479,11 @@ impl<I: Interpreter> Live<I> {
             self.fetch(out, scope);
         }
         let engine = &mut here(
-                &self.scopes,
-                &mut self.notes,
-                &mut self.store,
-                &mut self.views,
-            );
+            &self.scopes,
+            &mut self.notes,
+            &mut self.store,
+            &mut self.views,
+        );
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
         }
@@ -531,11 +531,11 @@ impl<I: Interpreter> Live<I> {
     /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
     pub fn clean(&mut self, work: usize) -> bool {
         let engine = &here(
-                &self.scopes,
-                &mut self.notes,
-                &mut self.store,
-                &mut self.views,
-            );
+            &self.scopes,
+            &mut self.notes,
+            &mut self.store,
+            &mut self.views,
+        );
         self.vm.clean(work, engine)
     }
 
@@ -559,11 +559,11 @@ impl<I: Interpreter> Live<I> {
             if let Some((version, funcs)) = store.missing(scope, first) {
                 for func in funcs {
                     let engine = &mut here(
-                &self.scopes,
-                &mut self.notes,
-                &mut self.store,
-                &mut self.views,
-            );
+                        &self.scopes,
+                        &mut self.notes,
+                        &mut self.store,
+                        &mut self.views,
+                    );
                     defaults.insert(func, self.vm.default_value(version, func, engine));
                 }
             }
@@ -1128,11 +1128,11 @@ impl<I: Interpreter> Live<I> {
         }
         self.fetch(out, scope);
         let engine = &mut here(
-                &self.scopes,
-                &mut self.notes,
-                &mut self.store,
-                &mut self.views,
-            );
+            &self.scopes,
+            &mut self.notes,
+            &mut self.store,
+            &mut self.views,
+        );
         let good = self.vm.open(scope, parent, kind, key, engine);
         if let Some(store) = &mut self.store {
             if good || scope == APP {
@@ -1263,7 +1263,11 @@ impl<I: Interpreter> Live<I> {
             }
             for at in 0..self.scopes.0.len() {
                 let Scope { kind, stage, .. } = self.scopes.0[at];
-                let known = kind == 0 || self.versions.iter().any(|v| v.kinds.iter().any(|k| k.kind == kind));
+                let known = kind == 0
+                    || self
+                        .versions
+                        .iter()
+                        .any(|v| v.kinds.iter().any(|k| k.kind == kind));
                 if stage == Stage::Open && !known {
                     self.scopes.0[at].stage = Stage::Closing;
                     self.close_marked(out, at);

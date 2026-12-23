@@ -86,7 +86,10 @@ impl Views {
             }
             let inside = self.dress_part(tree, v, part, worn);
             if part.means == Means::List {
-                self.lists[part.of as usize].as_mut().expect("its rows").worn = inside;
+                self.lists[part.of as usize]
+                    .as_mut()
+                    .expect("its rows")
+                    .worn = inside;
                 for row in 0..self.rows(part.of).len() {
                     self.wear(tree, self.rows(part.of).view(row), inside);
                 }
@@ -176,7 +179,11 @@ impl Views {
         }
         tree.set_values(part.node, values).expect("it's there");
         let time = set.int("transition").unwrap_or(0).clamp(0, 60_000);
-        let motion = if time == 0 { 0 } else { tree.motion_for(ease(time)) };
+        let motion = if time == 0 {
+            0
+        } else {
+            tree.motion_for(ease(time))
+        };
         tree.set_motion(part.node, motion).expect("it's there");
 
         if matches!(part.means, Means::Text | Means::Button) {
@@ -275,6 +282,35 @@ impl Views {
     pub(super) fn tapped(&self, v: u32, at: usize) -> Id {
         let parts = &self.view(v).parts;
         around(parts, at).map_or_else(|| self.holder(v).0, |it| parts[it].node)
+    }
+
+    /// Takes a view out of the tree, with those inside it. Their state stays. Says whether there is any.
+    pub(super) fn sleep(&mut self, tree: &mut Tree, v: u32) -> bool {
+        let view = self.view_mut(v);
+        view.stale = true;
+        let mut any = view.scope.is_some();
+        let _ = tree.remove(std::mem::replace(&mut view.root, NONE));
+        for at in 0..self.view(v).parts.len() {
+            let part = &mut self.view_mut(v).parts[at];
+            let (node, of, means) = (part.node, part.of, part.means);
+            part.node = NONE;
+            let _ = tree.remove(node);
+            if of == NONE {
+                continue;
+            }
+            if means == Means::View {
+                any |= self.sleep(tree, of);
+                continue;
+            }
+            let rows = self.lists[of as usize].as_mut().expect("its rows");
+            (rows.node, rows.list) = (NONE, None);
+            for row in 0..rows.len() {
+                let view = self.rows(of).view(row);
+                any |= view != NONE && self.sleep(tree, view);
+            }
+        }
+        self.taps.retain(|it| it.1 != v);
+        any
     }
 
     /// What holds for the whole window.

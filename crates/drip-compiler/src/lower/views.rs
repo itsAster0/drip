@@ -40,7 +40,11 @@ impl<'t> Lower<'t> {
             unreachable!("only a screen or a view is drawn");
         };
         let state = self.has_state(id);
-        self.runs_in(if state { Some(id) } else { self.app.decls[id].scope });
+        self.runs_in(if state {
+            Some(id)
+        } else {
+            self.app.decls[id].scope
+        });
         self.f.view = true;
         self.gives(&Type::Nil);
         let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
@@ -299,11 +303,7 @@ impl<'t> Lower<'t> {
             ("fonts", Type::Named(id, of)) => {
                 let row = self.types.row(*id, of);
                 self.report_type();
-                let slots = vec![
-                    self.text_of(""),
-                    self.num(number as f64),
-                    self.bool(false),
-                ];
+                let slots = vec![self.text_of(""), self.num(number as f64), self.bool(false)];
                 let raw = self.raw(Raw::Record(row.record));
                 vec![self.fresh(What::New(vec![0, 1, 2]), raw, slots)]
             }
@@ -325,7 +325,12 @@ impl<'t> Lower<'t> {
             From::Plugin => 1,
             From::App => 2,
         };
-        let is = |id: &Id| matches!(app.decls[*id].kind, DeclKind::Theme { .. } | DeclKind::Look(_));
+        let is = |id: &Id| {
+            matches!(
+                app.decls[*id].kind,
+                DeclKind::Theme { .. } | DeclKind::Look(_)
+            )
+        };
         let mut all: Vec<Id> = (0..app.decls.len()).filter(is).collect();
         all.sort_by_key(from);
         for (at, id) in all.into_iter().enumerate() {
@@ -374,7 +379,14 @@ impl<'t> Lower<'t> {
     }
 
     fn told_value(&mut self, id: Id, value: &'t ThemeValue) {
-        let ty = self.types.stored(&value.value.block.value.as_ref().map_or(Type::Nil, |it| it.ty.clone()));
+        let ty = self.types.stored(
+            &value
+                .value
+                .block
+                .value
+                .as_ref()
+                .map_or(Type::Nil, |it| it.ty.clone()),
+        );
         let slots = self.default(&value.value, id, &[].into(), &ty);
         let name = self.int(named(&value.name));
         let mut from = vec![name];
@@ -392,14 +404,20 @@ impl<'t> Lower<'t> {
             }
             (group, ty) => {
                 from.extend(self.adapt(slots, ty, &Type::Num));
-                let name = if group == "corners" { "theme.corner" } else { "theme.space" };
+                let name = if group == "corners" {
+                    "theme.corner"
+                } else {
+                    "theme.space"
+                };
                 self.tell(name, from, vec![]);
             }
         }
     }
 
     fn look(&mut self, look: &'t Look, theme: Slot) {
-        let part = look.part.map_or(String::new(), |part| self.types.path(part));
+        let part = look
+            .part
+            .map_or(String::new(), |part| self.types.path(part));
         let number = match &look.name {
             Some(name) => number_of(&format!("{part}.{name}")),
             None => number_of(&part),
@@ -497,7 +515,10 @@ impl<'t> Lower<'t> {
             }
             _ => {
                 let what = self.expr_as(input(0)?, &Type::Text);
-                Some((self.ask("screen.shows".into(), what, &Type::Bool), Type::Bool))
+                Some((
+                    self.ask("screen.shows".into(), what, &Type::Bool),
+                    Type::Bool,
+                ))
             }
         }
     }

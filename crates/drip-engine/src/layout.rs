@@ -650,6 +650,11 @@ impl Tree {
         Ok(())
     }
 
+    pub fn parent(&self, id: Id) -> Option<Id> {
+        let parent = self.nodes[self.known(id).ok()?].parent;
+        (parent != NOBODY).then_some(parent)
+    }
+
     pub fn content_of(&self, id: Id) -> Option<&Content> {
         self.paint[self.known(id).ok()?].content.now.as_ref()
     }

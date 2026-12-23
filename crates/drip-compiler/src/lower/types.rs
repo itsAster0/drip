@@ -204,9 +204,7 @@ impl<'t> Types<'t> {
                 self.stored(result).into(),
             ),
             Type::View => Type::Fn([].into(), Type::Nil.into()),
-            Type::Named(id, _) if Some(*id) == self.screen => {
-                Type::Fn([].into(), Type::Nil.into())
-            }
+            Type::Named(id, _) if Some(*id) == self.screen => Type::Fn([].into(), Type::Nil.into()),
             Type::Named(id, of) => Type::Named(*id, of.iter().map(|ty| self.stored(ty)).collect()),
             Type::Wrong => Type::Never,
             ty => ty.clone(),
@@ -318,7 +316,8 @@ impl<'t> Types<'t> {
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
-        self.app.files[decl.file].from != From::Language || ["Image", "Theme", "Zone"].contains(&&*decl.name)
+        self.app.files[decl.file].from != From::Language
+            || ["Image", "Theme", "Zone"].contains(&&*decl.name)
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still

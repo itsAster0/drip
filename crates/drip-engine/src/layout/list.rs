@@ -140,6 +140,10 @@ impl List {
         make: &mut dyn FnMut(&mut Tree, usize, Id),
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
+        if self.rows.is_empty() {
+            // Inside something that is only as large as it needs, there would be no place for a first row.
+            self.set_rest(tree);
+        }
         tree.layout(measure)?;
         self.learn(tree, self.anchor(tree));
         let wanted = self.wanted(tree);

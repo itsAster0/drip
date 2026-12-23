@@ -126,12 +126,25 @@ impl Phone {
         let bytes = self.live.present(&mut self.said, &mut Letters).unwrap();
         self.window.apply(&bytes).unwrap();
         let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
-        assert!(!self.said.0.iter().any(bug), "{:?}", self.live.vm.failures());
+        assert!(
+            !self.said.0.iter().any(bug),
+            "{:?}",
+            self.live.vm.failures()
+        );
         self.live.views.drawn - before
     }
 
+    /// Whether a text is there that is exactly this.
+    fn has(&self, what: &str) -> bool {
+        let screen = self.window.screen.to_string();
+        screen.contains(&format!(" {what:?} size"))
+    }
+
     fn press(&mut self, what: &str, by: &str) -> usize {
-        let tap = self.window.press(what, by).expect(what);
+        let tap = self
+            .window
+            .press(what, by, |node| self.live.views.parent(node));
+        let tap = tap.expect(what);
         self.live.deliver(&mut self.said, &tap).unwrap();
         self.draw()
     }
@@ -182,12 +195,12 @@ fn only_the_changed_row_is_drawn_again() {
     // The screen and its view, and for each row that is near the row and its view.
     assert!((40..200).contains(&all), "{all}");
     assert_eq!(phone.draw(), 0);
-    assert!(phone.window.shows("7 seats"));
+    assert!(phone.has("7 seats"));
     assert_eq!(phone.press("Take", "Course 7"), 1);
-    assert!(phone.window.shows("6 seats"));
-    assert!(!phone.window.shows("7 seats"));
+    assert!(phone.has("6 seats"));
+    assert!(!phone.has("7 seats"));
     assert_eq!(phone.press("More", "Course 5"), 1);
-    assert!(phone.window.shows("About Course 5"));
+    assert!(phone.has("About Course 5"));
 }
 
 #[test]
@@ -195,9 +208,9 @@ fn a_row_that_goes_draws_no_other_one() {
     let mut phone = Phone::new(MANY);
     // The screen, because it shows how many there are, and the row that comes in at the end with its view.
     assert!(phone.press("Drop", "") <= 3);
-    assert!(phone.window.shows("999 courses"));
-    assert!(!phone.window.shows("Course 3"));
-    assert!(phone.window.shows("Course 4"));
+    assert!(phone.has("999 courses"));
+    assert!(!phone.has("Course 3"));
+    assert!(phone.has("Course 4"));
 }
 
 #[test]
@@ -205,9 +218,9 @@ fn a_row_far_away_keeps_its_state() {
     let mut phone = Phone::new(MANY);
     phone.press("More", "Course 5");
     phone.scroll(10_000);
-    assert!(!phone.window.shows("Course 5"));
+    assert!(!phone.has("Course 5"));
     // A few rows further are there already.
     assert_eq!(phone.scroll(10_010), 0);
     phone.scroll(0);
-    assert!(phone.window.shows("About Course 5"));
+    assert!(phone.has("About Course 5"));
 }

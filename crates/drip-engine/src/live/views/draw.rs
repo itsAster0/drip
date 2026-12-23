@@ -226,8 +226,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let Some((&top, others)) = self.views.screens.split_last() else {
             return Ok(());
         };
-        for screen in others.to_vec() {
-            self.sleep(out, tree, screen);
+        let others = others.len();
+        for at in 0..others {
+            let screen = self.views.screens[at];
+            self.views.sleep(tree, screen);
         }
         if self.views.view(top).root == NONE {
             let page = self.views.page(tree);
@@ -264,11 +266,9 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             let told = std::mem::take(&mut self.views.told);
             let mut looks = std::mem::take(&mut self.views.looks);
-            looks.learn(&told, |effect| {
-                match self.views.means(&self.vm, effect) {
-                    Means::Look(kind) => Some(kind),
-                    _ => None,
-                }
+            looks.learn(&told, |effect| match self.views.means(&self.vm, effect) {
+                Means::Look(kind) => Some(kind),
+                _ => None,
             });
             self.views.looks = looks;
             self.views.told = told;
@@ -278,7 +278,13 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
-    fn run_told(&mut self, out: &mut impl Outside, start: u32, scope: u64, inputs: &[Held]) -> bool {
+    fn run_told(
+        &mut self,
+        out: &mut impl Outside,
+        start: u32,
+        scope: u64,
+        inputs: &[Held],
+    ) -> bool {
         self.views.told.clear();
         self.views.reads.clear();
         let (number, version) = (self.next, self.versions[0].number);
@@ -375,7 +381,12 @@ impl<I: Interpreter + Draws> Live<I> {
     fn hear_taps(&mut self, tree: &mut Tree, v: u32) {
         let views = &mut self.views;
         // A button always does.
-        let was: Vec<Id> = views.taps.iter().filter(|it| it.1 == v).map(|it| it.0).collect();
+        let was: Vec<Id> = views
+            .taps
+            .iter()
+            .filter(|it| it.1 == v)
+            .map(|it| it.0)
+            .collect();
         views.taps.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
@@ -564,7 +575,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.drop_view(out, view);
         }
         for view in moved {
-            self.sleep(out, tree, view);
+            self.views.sleep(tree, view);
         }
         for row in 0..self.views.rows(of).len() {
             let rows = self.views.rows(of);
@@ -609,7 +620,7 @@ impl<I: Interpreter + Draws> Live<I> {
         for row in 0..rows.len() {
             let rows = self.views.rows(at);
             let view = rows.view(row);
-            if view != NONE && !rows.is_made(row) && !self.sleep(out, tree, view) {
+            if view != NONE && !rows.is_made(row) && !self.views.sleep(tree, view) {
                 self.drop_view(out, view);
                 let rows = self.views.lists[at as usize].as_mut();
                 rows.expect("its rows").set_view(row, NONE);
@@ -631,39 +642,10 @@ impl<I: Interpreter + Draws> Live<I> {
             let rows = self.views.lists[at as usize].as_mut();
             rows.expect("its rows").set_view(row, view);
         } else {
-            self.sleep(out, tree, view);
+            self.views.sleep(tree, view);
         }
         let one = self.views.view_mut(view);
         (one.root, one.worn) = (node, worn);
         self.redraw(out, tree, view, false);
-    }
-
-    /// Takes a view out of the tree, with those inside it. Their state stays. Says whether there is any.
-    fn sleep(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32) -> bool {
-        let view = self.views.view_mut(v);
-        view.stale = true;
-        let mut any = view.scope.is_some();
-        let _ = tree.remove(std::mem::replace(&mut view.root, NONE));
-        for at in 0..self.views.view(v).parts.len() {
-            let part = &mut self.views.view_mut(v).parts[at];
-            let (node, of, means) = (part.node, part.of, part.means);
-            part.node = NONE;
-            let _ = tree.remove(node);
-            if of == NONE {
-                continue;
-            }
-            if means == Means::View {
-                any |= self.sleep(out, tree, of);
-                continue;
-            }
-            let rows = self.views.lists[of as usize].as_mut().expect("its rows");
-            (rows.node, rows.list) = (NONE, None);
-            for row in 0..rows.len() {
-                let view = self.views.rows(of).view(row);
-                any |= view != NONE && self.sleep(out, tree, view);
-            }
-        }
-        self.views.taps.retain(|it| it.1 != v);
-        any
     }
 }

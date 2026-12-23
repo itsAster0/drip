@@ -406,9 +406,7 @@ impl<'t> Lower<'t> {
             Hidden::Answer(asked) => (format!("answer for {}", self.asked_name(asked)), None),
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
-            Hidden::View(id, local, keeps) => {
-                (self.kept_type(*id, *local, keeps).1, Some(*id))
-            }
+            Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
         };
         let mut saved = false;
         let mut after = None;
