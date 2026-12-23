@@ -1,0 +1,519 @@
+//! The tree of a file, as it was written. Types and names aren't worked out yet.
+
+use crate::error::Span;
+
+#[derive(Clone, Debug)]
+pub struct File {
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Name {
+    pub text: String,
+    pub span: Span,
+}
+
+/// `Course` or `vtop.Course`.
+#[derive(Clone, Debug)]
+pub struct Path {
+    pub names: Vec<Name>,
+    pub span: Span,
+}
+
+/// Something at the top of a file or in a scope.
+#[derive(Clone, Debug)]
+pub struct Item {
+    /// The `///` lines above it.
+    pub doc: Option<String>,
+    pub public: bool,
+    pub kind: ItemKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ItemKind {
+    Use(Name),
+    /// `needs Http("example.com")`
+    Needs(Expr),
+    /// `answer Http with http_android`
+    Answer {
+        effect: Path,
+        with: Path,
+    },
+    Let(Let),
+    State(State),
+    Source(Source),
+    Scope(Scope),
+    Fn(Fn),
+    Type(Type),
+    Enum(Enum),
+    Effect(Effect),
+    Screen(Screen),
+    View(View),
+    Look(Look),
+    Theme(Theme),
+    Behavior(Behavior),
+    On(On),
+    Test(Test),
+    Word(Word),
+    /// Only from `read_fragment`.
+    Statement(Stmt),
+}
+
+/// `let` or `var`, at the top of a file or in a function.
+#[derive(Clone, Debug)]
+pub struct Let {
+    pub var: bool,
+    /// More than one only with `together`.
+    pub names: Vec<Name>,
+    pub ty: Option<Ty>,
+    pub value: Expr,
+    pub handler: Option<Handler>,
+}
+
+/// `state` or `saved`.
+#[derive(Clone, Debug)]
+pub struct State {
+    pub saved: bool,
+    pub name: Name,
+    pub ty: Option<Ty>,
+    pub value: Expr,
+    /// `for query`: starts again when this changes.
+    pub restart: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Source {
+    pub saved: bool,
+    pub name: Name,
+    pub inputs: Vec<Field>,
+    pub ty: Option<Ty>,
+    pub value: Expr,
+    pub fresh_for: Option<Expr>,
+    pub keep_for: Option<Expr>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Scope {
+    pub name: Name,
+    pub inputs: Vec<Field>,
+    pub within: Option<Path>,
+    /// `State`, `Source`, `On` and `Word`.
+    pub items: Vec<Item>,
+}
+
+/// An input of a function, or a field of a type.
+#[derive(Clone, Debug)]
+pub struct Field {
+    pub doc: Option<String>,
+    pub key: bool,
+    pub name: Name,
+    pub ty: Ty,
+    pub default: Option<Expr>,
+    pub span: Span,
+}
+
+/// `T: Key`
+#[derive(Clone, Debug)]
+pub struct Generic {
+    pub name: Name,
+    pub ability: Option<Name>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FnKind {
+    Plain,
+    /// `single fn`
+    Single,
+    /// `word fn`
+    Word,
+}
+
+#[derive(Clone, Debug)]
+pub struct Fn {
+    pub kind: FnKind,
+    pub name: Name,
+    pub generics: Vec<Generic>,
+    pub inputs: Vec<Field>,
+    pub result: Option<Ty>,
+    pub within: Option<Path>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct Type {
+    pub name: Name,
+    pub generics: Vec<Generic>,
+    pub kind: TypeKind,
+}
+
+#[derive(Clone, Debug)]
+pub enum TypeKind {
+    Record(Vec<Field>),
+    /// `= new text`
+    New(Ty),
+}
+
+#[derive(Clone, Debug)]
+pub struct Enum {
+    pub name: Name,
+    pub cases: Vec<Case>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Case {
+    pub doc: Option<String>,
+    pub name: Name,
+    pub values: Vec<CaseValue>,
+    /// The text of an error.
+    pub message: Option<Expr>,
+    pub span: Span,
+}
+
+/// `session: Session` or only `Error`.
+#[derive(Clone, Debug)]
+pub struct CaseValue {
+    pub name: Option<Name>,
+    pub ty: Ty,
+}
+
+#[derive(Clone, Debug)]
+pub struct Effect {
+    pub name: Name,
+    pub inputs: Vec<Field>,
+    pub parts: Vec<EffectPart>,
+}
+
+#[derive(Clone, Debug)]
+pub struct EffectPart {
+    pub doc: Option<String>,
+    pub name: Name,
+    pub kind: EffectKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum EffectKind {
+    Call {
+        inputs: Vec<Field>,
+        result: Option<Ty>,
+    },
+    /// `on opened: Note`
+    Event(Ty),
+}
+
+#[derive(Clone, Debug)]
+pub struct Screen {
+    pub name: Name,
+    pub inputs: Vec<Field>,
+    pub result: Option<Ty>,
+    pub within: Option<Path>,
+    pub needs: Option<Path>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct View {
+    pub name: Name,
+    pub generics: Vec<Generic>,
+    pub inputs: Vec<Field>,
+    pub within: Option<Path>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct Behavior {
+    pub name: Name,
+    pub inputs: Vec<Field>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct Look {
+    /// `button.main`. Nothing for the `look { }` in a behaviour.
+    pub of: Option<Path>,
+    pub entries: Vec<Entry>,
+}
+
+/// `pad: 12`, or `pressed { scale: 0.97 }`.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub name: Name,
+    pub value: EntryValue,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum EntryValue {
+    Value(Expr),
+    Group(Vec<Entry>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Theme {
+    pub name: Name,
+    pub from: Option<Path>,
+    pub parts: Vec<ThemePart>,
+}
+
+#[derive(Clone, Debug)]
+pub enum ThemePart {
+    /// `colors { }`, `dark { }` and so on.
+    Values(Entry),
+    Look(Look),
+    View(View),
+}
+
+#[derive(Clone, Debug)]
+pub struct On {
+    /// A name, a member or a call.
+    pub event: Expr,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct Test {
+    pub name: String,
+    pub body: Block,
+}
+
+/// `job CheckForChanges(every: 2h) { }`
+#[derive(Clone, Debug)]
+pub struct Word {
+    pub word: Path,
+    pub name: Name,
+    pub inputs: Vec<Arg>,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ty {
+    pub kind: TyKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum TyKind {
+    Nil,
+    Named {
+        path: Path,
+        of: Vec<Ty>,
+    },
+    List(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    /// `T?`
+    Maybe(Box<Ty>),
+    /// `T!` or `T!LoginError`
+    OrError(Box<Ty>, Option<Path>),
+    Fn {
+        inputs: Vec<Ty>,
+        result: Box<Ty>,
+    },
+    Private(Box<Ty>),
+    Paren(Box<Ty>),
+}
+
+/// `{ a, b => .. }`. The names are only in a block after a call or an event.
+#[derive(Clone, Debug)]
+pub struct Block {
+    pub names: Vec<Name>,
+    pub statements: Vec<Stmt>,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: StmtKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum StmtKind {
+    Let(Let),
+    /// Only right inside a screen, a view or a behaviour, as are `Source` and `On`.
+    State(State),
+    Source(Source),
+    On(On),
+    /// Only right inside a behaviour.
+    Look(Look),
+    Set {
+        to: Expr,
+        /// `Add` for `+=`.
+        with: Option<Binary>,
+        value: Expr,
+        handler: Option<Handler>,
+    },
+    Return(Option<Expr>),
+    Break,
+    Continue,
+    For {
+        names: Vec<Name>,
+        over: Expr,
+        body: Block,
+    },
+    While {
+        condition: Expr,
+        body: Block,
+    },
+    /// Only a call has a handler.
+    Expr {
+        value: Expr,
+        handler: Option<Handler>,
+    },
+}
+
+/// What comes after `else` when something is `nil` or fails.
+#[derive(Clone, Debug)]
+pub struct Handler {
+    pub kind: HandlerKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum HandlerKind {
+    Fail,
+    Undo,
+    Block { error: Option<Name>, body: Block },
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum ExprKind {
+    Nil,
+    Bool(bool),
+    Int(i64),
+    Num(f64),
+    /// In milliseconds.
+    Duration(i64),
+    /// `0xRRGGBB`
+    Color(u32),
+    Text(Vec<Piece>),
+    Name(String),
+    /// `.small`: a case, a look or a field of something that is known from around it.
+    Dot(Name),
+    Member {
+        of: Box<Expr>,
+        name: Name,
+    },
+    Index {
+        of: Box<Expr>,
+        index: Box<Expr>,
+    },
+    Call {
+        of: Box<Expr>,
+        inputs: Vec<Arg>,
+        block: Option<Block>,
+    },
+    /// `Item { }` also when it turns out to be a behaviour with an empty block.
+    Record {
+        path: Path,
+        from: Option<Box<Expr>>,
+        fields: Vec<RecordField>,
+    },
+    List(Vec<Expr>),
+    Map(Vec<(Expr, Expr)>),
+    Unary(Unary, Box<Expr>),
+    Binary(Binary, Box<Expr>, Box<Expr>),
+    Small {
+        names: Vec<Name>,
+        body: SmallBody,
+    },
+    If {
+        branches: Vec<Branch>,
+        otherwise: Option<Block>,
+    },
+    Match {
+        value: Box<Expr>,
+        arms: Vec<Arm>,
+    },
+    /// `has Camera.scan`
+    Has(Path),
+    /// `fail("why")`
+    Fail(Box<Expr>),
+    Paren(Box<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub enum Piece {
+    Text(String),
+    Value(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arg {
+    pub name: Option<Name>,
+    pub value: Expr,
+}
+
+#[derive(Clone, Debug)]
+pub struct RecordField {
+    pub name: Name,
+    /// Nothing for `Item { id }`, which is short for `id: id`.
+    pub value: Option<Expr>,
+}
+
+/// The right side of `=>`.
+#[derive(Clone, Debug)]
+pub enum SmallBody {
+    Expr(Box<Expr>),
+    Block(Block),
+}
+
+#[derive(Clone, Debug)]
+pub struct Branch {
+    pub condition: Condition,
+    pub body: Block,
+}
+
+#[derive(Clone, Debug)]
+pub enum Condition {
+    Is(Expr),
+    /// `if let name = value`
+    Let(Name, Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub pattern: Pattern,
+    pub body: SmallBody,
+    pub span: Span,
+}
+
+#[derive(Clone, Debug)]
+pub enum Pattern {
+    /// `.Failed(why)`. A name can be `_`.
+    Case { name: Name, values: Vec<Name> },
+    /// `_`
+    Any,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Unary {
+    Not,
+    Minus,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Binary {
+    Mul,
+    Div,
+    Rem,
+    Add,
+    Sub,
+    Range,
+    Less,
+    LessEqual,
+    More,
+    MoreEqual,
+    Equal,
+    NotEqual,
+    And,
+    Or,
+    /// `??`
+    OrElse,
+}

@@ -1,0 +1,683 @@
+//! Everything that stands at the top of a file.
+
+use super::{Place, Reader, Res, Stop};
+use crate::tree::*;
+use crate::words::Kind;
+
+impl Reader<'_> {
+    pub(super) fn item(&mut self) -> Res<Item> {
+        let (doc, start) = (self.doc(), self.at);
+        let public = self.is("pub")
+            && matches!(self.ahead(1), Kind::Name | Kind::Fn | Kind::Let | Kind::Var);
+        if public {
+            self.bump();
+        }
+        let kind = self.nested(Self::item_kind)?;
+        if public {
+            let private = matches!(
+                kind,
+                ItemKind::Use(_)
+                    | ItemKind::Needs(_)
+                    | ItemKind::Answer { .. }
+                    | ItemKind::On(_)
+                    | ItemKind::Test(_)
+                    | ItemKind::Word(_)
+                    | ItemKind::Statement(_)
+            );
+            if private {
+                self.error_at(
+                    self.word_span(start),
+                    "`pub` means nothing here",
+                    "leave it out",
+                );
+            }
+        }
+        Ok(Item {
+            doc,
+            public,
+            kind,
+            span: self.span(start),
+        })
+    }
+
+    fn item_kind(&mut self) -> Res<ItemKind> {
+        let next = self.ahead(1);
+        // A word means something only before a name. A wrong name is still meant as one.
+        let named = next == Kind::Name
+            || crate::words::reserved(self.text(self.at + 1)).is_some() && next != Kind::Line;
+        let word = if self.kind() == Kind::Name {
+            self.text(self.at)
+        } else {
+            ""
+        };
+        match word {
+            "use" if named => {
+                self.bump();
+                Ok(ItemKind::Use(self.lower("a file or a plugin")?))
+            }
+            "needs" if named => {
+                self.bump();
+                Ok(ItemKind::Needs(
+                    self.event("something that the phone does")?,
+                ))
+            }
+            "answer" if next == Kind::Name => {
+                self.bump();
+                let effect = self.path("an effect")?;
+                if !self.is("with") {
+                    return Err(self.expected("`with` and the plugin that does it"));
+                }
+                self.bump();
+                Ok(ItemKind::Answer {
+                    effect,
+                    with: self.path("a plugin")?,
+                })
+            }
+            "state" | "saved" | "source" if named => self.state_or_source(),
+            "scope" if named => self.scope(),
+            "single" | "word" if next == Kind::Fn => {
+                let kind = if word == "single" {
+                    FnKind::Single
+                } else {
+                    FnKind::Word
+                };
+                self.bump();
+                self.function(kind)
+            }
+            "type" if named => self.type_(),
+            "enum" if named => self.enum_(),
+            "effect" if named => self.effect(),
+            "screen" if named => self.screen(),
+            "view" if named => Ok(ItemKind::View(self.view()?)),
+            "look" if named => Ok(ItemKind::Look(self.look()?)),
+            "theme" if named => self.theme(),
+            "behavior" if named => self.behavior(),
+            "on" if named => Ok(ItemKind::On(self.on()?)),
+            "test" if next == Kind::Quote => self.test(),
+            "type" | "enum" | "effect" | "screen" | "scope" | "theme" | "behavior"
+                if next == Kind::BraceOpen =>
+            {
+                let word = word.to_string();
+                self.bump();
+                Err(self.error(format!("This `{word}` needs a name"), ""))
+            }
+            _ => match self.kind() {
+                Kind::Fn => self.function(FnKind::Plain),
+                Kind::Let => {
+                    let let_ = self.let_()?;
+                    if let (Some(handler), false) = (&let_.handler, self.fragment) {
+                        let message = "A `let` at the top of a file is worked out by the build, so it can't use `else`";
+                        self.error_at(handler.span, message, "");
+                    }
+                    Ok(ItemKind::Let(let_))
+                }
+                Kind::Var if !self.fragment => Err(self.error(
+                    "A `var` can only be in a function",
+                    "use `let` for a value that never changes, or `state` for one that does",
+                )),
+                _ if self.names_something() => self.plugin_word(),
+                _ if self.fragment => Ok(ItemKind::Statement(self.statement(Place::Fragment)?)),
+                Kind::Name
+                | Kind::If
+                | Kind::Match
+                | Kind::For
+                | Kind::While
+                | Kind::Return
+                | Kind::Fail => {
+                    self.other_language()?;
+                    Err(self.error(
+                        "Only declarations can be at the top of a file",
+                        "put this in a function, a screen, an `on` or a `test`",
+                    ))
+                }
+                _ => Err(self.expected("a declaration, such as `fn` or `screen`")),
+            },
+        }
+    }
+
+    /// Words from other languages, before a name.
+    pub(super) fn other_language(&mut self) -> Res<()> {
+        if self.kind() != Kind::Name || self.ahead(1) != Kind::Name {
+            return Ok(());
+        }
+        let word = self.text(self.at).to_string();
+        let ours = match word.as_str() {
+            "function" | "func" | "fun" | "def" => "fn",
+            "class" | "struct" | "record" | "interface" => "type",
+            "import" | "require" | "include" => "use",
+            "const" | "val" | "local" => "let",
+            "component" => "view",
+            _ => return Ok(()),
+        };
+        Err(self.error(format!("There is no `{word}`"), &format!("write `{ours}`")))
+    }
+
+    /// `job CheckForChanges`: a word from a plugin and a name with a capital letter.
+    fn names_something(&self) -> bool {
+        let mut at = 0;
+        while self.ahead(at) == Kind::Name && self.ahead(at + 1) == Kind::Dot {
+            at += 2;
+        }
+        let capital = |text: &str| text.starts_with(|c: char| c.is_ascii_uppercase());
+        self.ahead(at) == Kind::Name
+            && !capital(self.text(self.at + at))
+            && self.ahead(at + 1) == Kind::Name
+            && capital(self.text(self.at + at + 1))
+            && (at > 0
+                || !matches!(
+                    self.text(self.at),
+                    "function" | "class" | "struct" | "interface" | "component"
+                ))
+    }
+
+    fn plugin_word(&mut self) -> Res<ItemKind> {
+        let word = self.path("a word")?;
+        let name = self.capital("what this makes")?;
+        if self.kind() != Kind::ParenOpen {
+            let (found, word) = (self.found(), self.text(self.at.max(2) - 2).to_string());
+            let message = format!("Expected the inputs in `( )`, but found {found}");
+            return Err(self.error(
+                message,
+                &format!(
+                    "a word from a plugin is written `{word} {}() {{ }}`",
+                    name.text
+                ),
+            ));
+        }
+        let inputs = self.call_inputs();
+        Ok(ItemKind::Word(Word {
+            word,
+            name,
+            inputs,
+            body: self.block(Place::Function, true)?,
+        }))
+    }
+
+    /// `state`, `saved`, `source` or `saved source`.
+    pub(super) fn state_or_source(&mut self) -> Res<ItemKind> {
+        let saved = self.is("saved");
+        let source =
+            self.is("source") || self.text(self.at + 1) == "source" && self.ahead(2) == Kind::Name;
+        self.bump();
+        if source {
+            if saved {
+                self.bump();
+            }
+            return Ok(ItemKind::Source(self.source(saved)?));
+        }
+        let name = self.lower("a state")?;
+        let ty = self.optional_type()?;
+        if self.kind() != Kind::Set {
+            let (found, name) = (self.found(), &name.text);
+            let fix = format!("write `{name} = 0`, or whatever it starts with");
+            return Err(self.error(
+                format!("`{name}` needs a value to start with, but found {found}"),
+                &fix,
+            ));
+        }
+        self.bump();
+        self.join();
+        let value = self.value()?;
+        let restart = if self.kind() == Kind::For {
+            if saved {
+                self.error(
+                    "A `saved` value can't start again with `for`",
+                    "use `state`, or leave out the `for`",
+                );
+            }
+            self.bump();
+            Some(self.value()?)
+        } else {
+            None
+        };
+        Ok(ItemKind::State(State {
+            saved,
+            name,
+            ty,
+            value,
+            restart,
+        }))
+    }
+
+    pub(super) fn optional_type(&mut self) -> Res<Option<Ty>> {
+        if !self.eat(Kind::Colon) {
+            return Ok(None);
+        }
+        self.join();
+        self.ty().map(Some)
+    }
+
+    fn source(&mut self, saved: bool) -> Res<Source> {
+        let name = self.lower("a source")?;
+        let inputs = if self.kind() == Kind::ParenOpen {
+            self.inputs(false)?
+        } else {
+            vec![]
+        };
+        let ty = self.optional_type()?;
+        self.expect(Kind::Set, "`=` and the function that fetches it")?;
+        self.join();
+        let value = self.value()?;
+        let fresh_for = self.age("fresh")?;
+        let keep_for = self.age("keep")?;
+        if self.is("fresh") && self.ahead(1) == Kind::For {
+            let message = if fresh_for.is_some() {
+                "There are two `fresh for`"
+            } else {
+                "`fresh for` goes before `keep for`"
+            };
+            return Err(self.error(message, ""));
+        }
+        Ok(Source {
+            saved,
+            name,
+            inputs,
+            ty,
+            value,
+            fresh_for,
+            keep_for,
+        })
+    }
+
+    /// `fresh for 6h`
+    fn age(&mut self, word: &str) -> Res<Option<Expr>> {
+        if !self.is(word) {
+            return Ok(None);
+        }
+        if self.ahead(1) != Kind::For {
+            self.bump();
+            let found = self.found();
+            return Err(self.error(
+                format!("Expected `for`, but found {found}"),
+                &format!("write `{word} for 6h`"),
+            ));
+        }
+        self.bump();
+        self.bump();
+        self.value().map(Some)
+    }
+
+    fn within(&mut self) -> Res<Option<Path>> {
+        if self.eat(Kind::In) {
+            self.path("a scope").map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    fn scope(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let head = self.attempt(|r| Ok((r.capital("a scope")?, r.inputs(true)?, r.within()?)))?;
+        let items = self.braces(|r| {
+            let at = r.at;
+            let item = r.item()?;
+            let span = r.word_span(at);
+            match item.kind {
+                ItemKind::State(_) | ItemKind::Source(_) | ItemKind::On(_) | ItemKind::Word(_) => {}
+                ItemKind::Fn(_) | ItemKind::Screen(_) | ItemKind::View(_) => {
+                    let fix = "put it after the scope and write `in` and the scope's name before its `{`";
+                    r.error_at(span, "Functions, screens and views aren't written inside a scope", fix);
+                }
+                _ => {
+                    r.error_at(span, "A scope holds only `state`, `saved`, `source`, `on` and words from plugins", "");
+                }
+            }
+            Ok(item)
+        })?;
+        let (name, inputs, within) = head.ok_or(Stop)?;
+        Ok(ItemKind::Scope(Scope {
+            name,
+            inputs,
+            within,
+            items,
+        }))
+    }
+
+    /// Reads what comes before a block. Nothing when it has a mistake but the block can be read.
+    fn attempt<T>(&mut self, read: impl FnOnce(&mut Self) -> Res<T>) -> Res<Option<T>> {
+        let head = read(self);
+        self.skip_to_brace(head)
+    }
+
+    /// Things in braces, each on its line or after two spaces.
+    fn braces<T>(&mut self, read: impl FnMut(&mut Self) -> Res<T>) -> Res<Vec<T>> {
+        let open = self.expect(Kind::BraceOpen, "a `{`")?;
+        Ok(self.sequence(Some(open), read))
+    }
+
+    fn function(&mut self, kind: FnKind) -> Res<ItemKind> {
+        self.bump();
+        let head = self.attempt(|r| {
+            let name = r.lower("a function")?;
+            let (generics, inputs) = (r.generics()?, r.inputs(false)?);
+            Ok((name, generics, inputs, r.result()?, r.within()?))
+        })?;
+        let body = self.block(Place::Function, false)?;
+        let (name, generics, inputs, result, within) = head.ok_or(Stop)?;
+        Ok(ItemKind::Fn(Fn {
+            kind,
+            name,
+            generics,
+            inputs,
+            result,
+            within,
+            body,
+        }))
+    }
+
+    fn result(&mut self) -> Res<Option<Ty>> {
+        if self.kind() == Kind::Colon {
+            return Err(self.error(
+                "What a function gives comes after `->`",
+                "write `->` in place of `:`",
+            ));
+        }
+        if !self.eat(Kind::Arrow) {
+            return Ok(None);
+        }
+        self.join();
+        self.ty().map(Some)
+    }
+
+    fn type_(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let name = self.capital("a type")?;
+        let generics = self.generics()?;
+        if self.eat(Kind::Set) {
+            self.join();
+            if !self.is("new") {
+                let fix = format!("write `type {} = new text`", name.text);
+                return Err(self.error("A type can't be a second name for another type", &fix));
+            }
+            self.bump();
+            return Ok(ItemKind::Type(Type {
+                name,
+                generics,
+                kind: TypeKind::New(self.ty()?),
+            }));
+        }
+        if self.kind() != Kind::BraceOpen {
+            return Err(self.expected("the fields in `{ }`, or `= new` and a type"));
+        }
+        let fields = self.list(Kind::BraceClose, |r| r.field("a field", true));
+        Ok(ItemKind::Type(Type {
+            name,
+            generics,
+            kind: TypeKind::Record(fields),
+        }))
+    }
+
+    fn enum_(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let name = self.capital("an enum")?;
+        if self.kind() != Kind::BraceOpen {
+            return Err(self.expected("the cases in `{ }`"));
+        }
+        let cases = self.list(Kind::BraceClose, |r| {
+            let (doc, start) = (r.doc(), r.at);
+            if r.kind() == Kind::Dot {
+                return Err(r.error("A case is declared without a dot", "leave out the `.`"));
+            }
+            let name = r.capital("a case")?;
+            let mut values = vec![];
+            if r.kind() == Kind::ParenOpen {
+                r.tighten();
+                values = r.list(Kind::ParenClose, |r| {
+                    let named = r.kind() == Kind::Name && r.ahead(1) == Kind::Colon;
+                    let name = if named {
+                        Some(r.lower("a value")?)
+                    } else {
+                        None
+                    };
+                    if named {
+                        r.bump();
+                        r.join();
+                    }
+                    Ok(CaseValue { name, ty: r.ty()? })
+                });
+            }
+            let message = if r.kind() == Kind::Quote {
+                Some(r.text_value()?)
+            } else {
+                None
+            };
+            Ok(Case {
+                doc,
+                name,
+                values,
+                message,
+                span: r.span(start),
+            })
+        });
+        Ok(ItemKind::Enum(Enum { name, cases }))
+    }
+
+    fn effect(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let name = self.capital("an effect")?;
+        let inputs = if self.kind() == Kind::ParenOpen {
+            self.inputs(false)?
+        } else {
+            vec![]
+        };
+        let parts = self.braces(|r| {
+            let (doc, start) = (r.doc(), r.at);
+            let event = r.is("on") && r.ahead(1) == Kind::Name;
+            if event {
+                r.bump();
+            }
+            let name = r.lower(if event { "an event" } else { "a function" })?;
+            let kind = if event {
+                r.expect(Kind::Colon, "`:` and the type of what it sends")?;
+                r.join();
+                EffectKind::Event(r.ty()?)
+            } else {
+                EffectKind::Call {
+                    inputs: r.inputs(false)?,
+                    result: r.result()?,
+                }
+            };
+            if r.kind() == Kind::BraceOpen {
+                let fix = "leave out the block. The plugin's native code does the work";
+                return Err(r.error("An effect only says what it looks like", fix));
+            }
+            Ok(EffectPart {
+                doc,
+                name,
+                kind,
+                span: r.span(start),
+            })
+        })?;
+        Ok(ItemKind::Effect(Effect {
+            name,
+            inputs,
+            parts,
+        }))
+    }
+
+    fn screen(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let head = self.attempt(|r| {
+            let (name, inputs) = (r.capital("a screen")?, r.inputs(false)?);
+            let (result, within) = (r.result()?, r.within()?);
+            let needs = if r.is("needs") {
+                r.bump();
+                Some(r.path("something that the phone does")?)
+            } else {
+                None
+            };
+            Ok((name, inputs, result, within, needs))
+        })?;
+        let body = self.block(Place::View, false)?;
+        let (name, inputs, result, within, needs) = head.ok_or(Stop)?;
+        Ok(ItemKind::Screen(Screen {
+            name,
+            inputs,
+            result,
+            within,
+            needs,
+            body,
+        }))
+    }
+
+    fn view(&mut self) -> Res<View> {
+        self.bump();
+        // The parts of a kit are views in lower case, such as `card`, so any name is right.
+        let head = self.attempt(|r| {
+            Ok((
+                r.name("the name of a view")?,
+                r.generics()?,
+                r.inputs(false)?,
+                r.within()?,
+            ))
+        })?;
+        let body = self.block(Place::View, false)?;
+        let (name, generics, inputs, within) = head.ok_or(Stop)?;
+        Ok(View {
+            name,
+            generics,
+            inputs,
+            within,
+            body,
+        })
+    }
+
+    fn behavior(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let head = self.attempt(|r| Ok((r.capital("a behaviour")?, r.inputs(false)?)))?;
+        let body = self.block(Place::Behavior, false)?;
+        let (name, inputs) = head.ok_or(Stop)?;
+        Ok(ItemKind::Behavior(Behavior { name, inputs, body }))
+    }
+
+    pub(super) fn look(&mut self) -> Res<Look> {
+        self.bump();
+        let of = if self.kind() == Kind::BraceOpen {
+            None
+        } else {
+            Some(self.path("a part")?)
+        };
+        Ok(Look {
+            of,
+            entries: self.entries()?,
+        })
+    }
+
+    /// `{ pad: 12  pressed { scale: 0.97 } }`
+    fn entries(&mut self) -> Res<Vec<Entry>> {
+        self.nested(|r| {
+            r.braces(|r| {
+                let start = r.at;
+                let name = r.lower("a value")?;
+                let value = if r.kind() == Kind::BraceOpen {
+                    EntryValue::Group(r.entries()?)
+                } else {
+                    if r.kind() != Kind::Colon {
+                        let (found, name) = (r.found(), &name.text);
+                        let message = format!("Expected `:` and a value, but found {found}");
+                        return Err(
+                            r.error(message, &format!("write `{name}: 12`, or whatever it is"))
+                        );
+                    }
+                    r.bump();
+                    r.join();
+                    EntryValue::Value(r.value()?)
+                };
+                Ok(Entry {
+                    name,
+                    value,
+                    span: r.span(start),
+                })
+            })
+        })
+    }
+
+    fn theme(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let name = self.capital("a theme")?;
+        let from = if self.is("from") {
+            self.bump();
+            Some(self.path("a theme")?)
+        } else {
+            None
+        };
+        self.theme = true;
+        let parts = self.braces(|r| {
+            let start = r.at;
+            if r.is("look") && r.ahead(1) == Kind::Name {
+                return Ok(ThemePart::Look(r.look()?));
+            }
+            if r.is("view") && r.ahead(1) == Kind::Name {
+                return Ok(ThemePart::View(r.view()?));
+            }
+            let name = r.lower("a group of values")?;
+            if r.kind() != Kind::BraceOpen {
+                return Err(r.expected("the values in `{ }`"));
+            }
+            let value = EntryValue::Group(r.entries()?);
+            Ok(ThemePart::Values(Entry {
+                name,
+                value,
+                span: r.span(start),
+            }))
+        });
+        self.theme = false;
+        Ok(ItemKind::Theme(Theme {
+            name,
+            from,
+            parts: parts?,
+        }))
+    }
+
+    pub(super) fn on(&mut self) -> Res<On> {
+        self.bump();
+        let head = self.attempt(|r| r.event("an event"))?;
+        let body = self.block(Place::Function, true)?;
+        Ok(On {
+            event: head.ok_or(Stop)?,
+            body,
+        })
+    }
+
+    /// A name, a member or a call, before a block or the end of the line.
+    fn event(&mut self, what: &str) -> Res<Expr> {
+        let start = self.at;
+        if self.kind() != Kind::Name {
+            return Err(self.expected(what));
+        }
+        let event = self.before_brace(Self::value)?;
+        if !matches!(
+            event.kind,
+            ExprKind::Name(_) | ExprKind::Member { .. } | ExprKind::Call { .. }
+        ) {
+            return Err(self.error_at(self.span(start), format!("This isn't {what}"), ""));
+        }
+        Ok(event)
+    }
+
+    fn test(&mut self) -> Res<ItemKind> {
+        self.bump();
+        let at = self.at;
+        let text = self.text_value()?;
+        let name = match text.kind {
+            ExprKind::Text(pieces) => match pieces.as_slice() {
+                [Piece::Text(name)] => name.clone(),
+                [] => String::new(),
+                _ => {
+                    let span = self.span(at);
+                    self.error_at(
+                        span,
+                        "The name of a test has no values in it",
+                        "write `\\{` for a brace",
+                    );
+                    String::new()
+                }
+            },
+            _ => String::new(),
+        };
+        Ok(ItemKind::Test(Test {
+            name,
+            body: self.block(Place::Function, false)?,
+        }))
+    }
+}
