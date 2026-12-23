@@ -245,6 +245,15 @@ impl<'a> Checker<'a> {
     }
 
     fn does_not_fit(&mut self, value: &Expr, want: &Type, role: Role) {
+        // Part of it comes from a mistake that is already reported.
+        let mut broken = false;
+        value.ty.with(&mut |ty| {
+            broken |= matches!(ty, Type::Wrong);
+            None
+        });
+        if broken {
+            return;
+        }
         let span = value.span;
         let (got, shown) = (self.show(&value.ty), self.show(want));
         let source = self.source(span);

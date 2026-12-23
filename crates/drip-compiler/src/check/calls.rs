@@ -259,7 +259,15 @@ impl<'a> Checker<'a> {
                         given.push(format!("{}: {value}", name.text));
                     }
                 }
-                let fix = if given.is_empty() || given.len() < args.len() {
+                let unknown = args.iter().filter_map(|arg| arg.name.as_ref()).any(|name| {
+                    let known = |field: &tree::Field| field.name.text == name.text;
+                    !fields.iter().any(known)
+                });
+                let fix = if unknown {
+                    let all = fields.iter().map(|it| format!("{}: ..", it.name.text));
+                    let all = all.collect::<Vec<_>>().join(", ");
+                    format!("write `{shown} {{ {all} }}`. Those are its fields")
+                } else if given.is_empty() || given.len() < args.len() {
                     format!("write `{shown} {{ .. }}`")
                 } else {
                     format!("write `{shown} {{ {} }}`", given.join(", "))
@@ -270,7 +278,7 @@ impl<'a> Checker<'a> {
                     format!("A record is made with braces, not with `{shown}( )`"),
                     fix,
                 );
-                if named && !it.name.text.is_empty() && source.ends_with(')') {
+                if named && !unknown && !it.name.text.is_empty() && source.ends_with(')') {
                     let open = Span {
                         start: name.end,
                         end: name.end + 1,

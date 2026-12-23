@@ -487,6 +487,33 @@ app:2:18: E021: A record is made with braces, not with `Item( )`
   2 | fn f() -> Item { Item(1, "a") }
     |                  ^^^^^^^^^^^^
   Fix: write `Item { id: 1, name: "a" }`
+=== Records: the fields are named when one is wrong, and a mistake is only reported once
+--- good
+type Item { id: int }
+fn f() -> int { g([Item { id: 1 }]) }
+fn g(all: [Item]) -> int { all.len }
+--- bad
+type Item { id: int }
+fn f() -> int {
+  let all = [Item(number: 1)]
+  return g(all)
+}
+fn g(all: [Item]) -> int { all.len }
+--- says
+app:3:14: E021: A record is made with braces, not with `Item( )`
+  3 |   let all = [Item(number: 1)]
+    |              ^^^^^^^^^^^^^^^
+  Fix: write `Item { id: .. }`. Those are its fields
+=== Times: a number needs a unit before it's compared
+--- good
+fn f(t: duration) -> bool { t < 60s }
+--- bad
+fn f(t: duration) -> bool { t < 60 }
+--- says
+app:1:29: E028: `<` doesn't work on a `duration` and an `int`
+  1 | fn f(t: duration) -> bool { t < 60 }
+    |                             ^^^^^^
+  Fix: write `60s`, or the unit that you mean
 === Records: only the file that declares a type can set its fields
 --- good
 use shop
