@@ -1,0 +1,22 @@
+// A stand-in for what reads VTOP's attendance.
+use http
+needs Http("vtop.vitap.ac.in")
+
+pub type Course {
+  key id: text
+  name: text
+  faculty: text
+  attended: int
+  total: int
+  reported: num?
+  is_lab: bool
+}
+
+pub saved source courses: [Course] = fetch_courses() fresh for 6h
+
+pub fn fetch_courses() -> [Course]! {
+  let page = Http.get("/attendance") else fail
+  return [Course { id: page.body, name: "", faculty: "", attended: 0, total: 0, reported: nil, is_lab: false }]
+}
+
+pub screen CourseDetail(course: Course) { text(course.name) }

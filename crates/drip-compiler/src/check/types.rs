@@ -1,0 +1,313 @@
+//! What a type is called, what it can do and what fits where.
+
+use super::{Checker, Node};
+use crate::typed::{Ability, Generic, Id, Type};
+use std::rc::Rc;
+
+impl Type {
+    pub fn list(of: Type) -> Type {
+        Type::List(Rc::new(of))
+    }
+
+    /// `private` goes to the outside, because what holds a private value is private.
+    pub fn maybe(of: Type) -> Type {
+        match of {
+            Type::Private(of) => Type::private(Type::maybe((*of).clone())),
+            Type::Maybe(_) | Type::Wrong => of,
+            of => Type::Maybe(Rc::new(of)),
+        }
+    }
+
+    pub fn private(of: Type) -> Type {
+        match of {
+            Type::Private(_) | Type::Wrong | Type::Never => of,
+            of => Type::Private(Rc::new(of)),
+        }
+    }
+
+    pub fn named(id: Id, of: &[Type]) -> Type {
+        Type::Named(id, of.into())
+    }
+
+    /// The type without `private`, and whether it had one.
+    pub fn open(&self) -> (&Type, bool) {
+        match self {
+            Type::Private(of) => (of, true),
+            of => (of, false),
+        }
+    }
+
+    pub fn is_wrong(&self) -> bool {
+        matches!(self, Type::Wrong | Type::Never)
+    }
+
+    /// Whether some part of it does this.
+    pub fn any(&self, test: &mut impl FnMut(&Type) -> bool) -> bool {
+        if test(self) {
+            return true;
+        }
+        match self {
+            Type::List(of) | Type::Maybe(of) | Type::OrError(of, _) | Type::Private(of) => {
+                of.any(test)
+            }
+            Type::Map(key, value) => key.any(test) || value.any(test),
+            Type::Fn(inputs, result) => inputs.iter().any(|ty| ty.any(test)) || result.any(test),
+            Type::Named(_, of) => of.iter().any(|ty| ty.any(test)),
+            _ => false,
+        }
+    }
+
+    /// A copy where `change` says what some parts become.
+    pub fn with(&self, change: &mut impl FnMut(&Type) -> Option<Type>) -> Type {
+        if let Some(new) = change(self) {
+            return new;
+        }
+        match self {
+            Type::List(of) => Type::list(of.with(change)),
+            Type::Maybe(of) => Type::maybe(of.with(change)),
+            Type::OrError(of, kind) => Type::OrError(Rc::new(of.with(change)), *kind),
+            Type::Private(of) => Type::private(of.with(change)),
+            Type::Map(key, value) => {
+                Type::Map(Rc::new(key.with(change)), Rc::new(value.with(change)))
+            }
+            Type::Fn(inputs, result) => Type::Fn(
+                inputs.iter().map(|ty| ty.with(change)).collect(),
+                Rc::new(result.with(change)),
+            ),
+            Type::Named(id, of) if !of.is_empty() => {
+                Type::Named(*id, of.iter().map(|ty| ty.with(change)).collect())
+            }
+            same => same.clone(),
+        }
+    }
+
+    /// With these types for the `T`s of a declaration.
+    pub fn fill(&self, owner: Id, types: &[Type]) -> Type {
+        if types.is_empty() {
+            return self.clone();
+        }
+        self.with(&mut |ty| match ty {
+            Type::Generic(id, at) if *id == owner => types.get(*at).cloned(),
+            _ => None,
+        })
+    }
+
+    pub fn has_open(&self) -> bool {
+        self.any(&mut |ty| matches!(ty, Type::Open(_)))
+    }
+}
+
+impl Checker<'_> {
+    /// How a type is written in the file that is being checked.
+    pub fn show(&self, ty: &Type) -> String {
+        match ty {
+            Type::Wrong | Type::Never => "?".into(),
+            Type::Nil => "nil".into(),
+            Type::Int => "int".into(),
+            Type::Num => "num".into(),
+            Type::Bool => "bool".into(),
+            Type::Text => "text".into(),
+            Type::Duration => "duration".into(),
+            Type::Time => "time".into(),
+            Type::Date => "date".into(),
+            Type::View => "view".into(),
+            Type::List(of) => format!("[{}]", self.show(of)),
+            Type::Map(key, value) => format!("[{}: {}]", self.show(key), self.show(value)),
+            Type::Maybe(of) if matches!(**of, Type::Fn(..)) => format!("({})?", self.show(of)),
+            Type::Maybe(of) => format!("{}?", self.show(of)),
+            Type::OrError(of, kind) if *kind == self.known.error => format!("{}!", self.show(of)),
+            Type::OrError(of, kind) => format!("{}!{}", self.show(of), self.path_of(*kind)),
+            Type::Private(of) => format!("private {}", self.show(of)),
+            Type::Fn(inputs, result) => {
+                let inputs: Vec<_> = inputs.iter().map(|ty| self.show(ty)).collect();
+                format!("({}) -> {}", inputs.join(", "), self.show(result))
+            }
+            Type::Named(id, of) if of.is_empty() => self.path_of(*id),
+            Type::Named(id, of) => {
+                let of: Vec<_> = of.iter().map(|ty| self.show(ty)).collect();
+                format!("{}<{}>", self.path_of(*id), of.join(", "))
+            }
+            Type::Look(_) => "look".into(),
+            Type::Generic(id, at) => self
+                .generics(*id)
+                .get(*at)
+                .map_or("?".into(), |generic| generic.name.clone()),
+            Type::Open(at) => match self.opens.get(*at) {
+                Some(Some(ty)) => self.show(ty),
+                _ => "?".into(),
+            },
+        }
+    }
+
+    /// The name of a declaration, with its file when that is another one.
+    pub fn path_of(&self, id: Id) -> String {
+        let decl = &self.decls[id];
+        if decl.file == self.ctx.file || decl.file == self.language {
+            decl.name.clone()
+        } else {
+            format!("{}.{}", self.files[decl.file].name, decl.name)
+        }
+    }
+
+    /// The type with everything that is known by now.
+    pub fn known(&self, ty: &Type) -> Type {
+        if !ty.has_open() {
+            return ty.clone();
+        }
+        ty.with(&mut |ty| match ty {
+            Type::Open(at) => self.opens[*at].as_ref().map(|ty| self.known(ty)),
+            _ => None,
+        })
+    }
+
+    /// Learns what the open parts of `want` are from a value of type `got`.
+    pub fn learn(&mut self, want: &Type, got: &Type) {
+        // A `nil` alone can be the start of any `T?`. Inside another type it's an answer.
+        if *got != Type::Nil || !matches!(want, Type::Open(_) | Type::Maybe(_)) {
+            self.learn_parts(want, got);
+        }
+    }
+
+    fn learn_parts(&mut self, want: &Type, got: &Type) {
+        if !want.has_open() || *got == Type::Never {
+            return;
+        }
+        match (want, got) {
+            // After a mistake everything that depends on it is wrong too, so that it isn't reported again.
+            (_, Type::Wrong) => {
+                want.any(&mut |ty| {
+                    if let Type::Open(at) = ty {
+                        self.opens[*at].get_or_insert(Type::Wrong);
+                    }
+                    false
+                });
+            }
+            (Type::Open(at), _) => match self.opens[*at].clone() {
+                None => {
+                    // A type can't stand for itself.
+                    let itself = Type::Open(*at);
+                    let got = self.known(got);
+                    if !got.any(&mut |ty| *ty == itself) {
+                        self.opens[*at] = Some(got);
+                    }
+                }
+                Some(Type::Int) if *got == Type::Num => self.opens[*at] = Some(Type::Num),
+                Some(old) => self.learn_parts(&old, got),
+            },
+            (Type::Maybe(want), Type::Maybe(got))
+            | (Type::List(want), Type::List(got))
+            | (Type::Private(want), Type::Private(got))
+            | (Type::OrError(want, _), Type::OrError(got, _)) => self.learn_parts(want, got),
+            (Type::Maybe(want) | Type::Private(want) | Type::OrError(want, _), got) => {
+                self.learn(want, got);
+            }
+            (Type::Map(k, v), Type::Map(k2, v2)) => {
+                self.learn_parts(k, k2);
+                self.learn_parts(v, v2);
+            }
+            (Type::Fn(inputs, result), Type::Fn(inputs2, result2)) => {
+                for (want, got) in inputs.iter().zip(inputs2.iter()) {
+                    self.learn_parts(want, got);
+                }
+                self.learn_parts(result, result2);
+            }
+            (Type::Named(id, of), Type::Named(id2, of2)) if id == id2 => {
+                for (want, got) in of.iter().zip(of2.iter()) {
+                    self.learn_parts(want, got);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn generics(&self, id: Id) -> Rc<[Generic]> {
+        self.generics.get(&id).cloned().unwrap_or_default()
+    }
+
+    pub fn has_ability(&self, ty: &Type, ability: Ability) -> bool {
+        let inside = |ty: &Type| self.has_ability(ty, ability);
+        match (ty, ability) {
+            (Type::Wrong | Type::Never | Type::Open(_), _) => true,
+            (Type::Generic(id, at), _) => {
+                let own = self.generics(*id).get(*at).and_then(|g| g.ability);
+                own == Some(ability)
+                    // What can be a key or put in order can also be compared.
+                    || ability == Ability::Equal && matches!(own, Some(Ability::Key | Ability::Order | Ability::Number))
+                    || ability == Ability::Order && own == Some(Ability::Number)
+            }
+            (Type::Private(of), _) => inside(of),
+            (Type::Fn(..) | Type::View | Type::Look(_), _) => false,
+            (Type::Maybe(of) | Type::List(of), Ability::Equal | Ability::Save) => inside(of),
+            (Type::Map(key, value), Ability::Equal | Ability::Save) => inside(key) && inside(value),
+            (Type::Named(id, _), _) => match (&self.nodes[*id], ability) {
+                (Node::New(_), Ability::Order | Ability::Number) => false,
+                (Node::New(_), _) => match self.inside.get(id) {
+                    Some(of) => inside(of),
+                    None => true,
+                },
+                (Node::Enum(tree), Ability::Key) => {
+                    tree.cases.iter().all(|case| case.values.is_empty())
+                }
+                // Records are compared by which one it is. Their fields are asked about when they are saved.
+                (_, Ability::Equal) => true,
+                (Node::Record(_) | Node::Enum(_), Ability::Save) => {
+                    !self.is_handle(*id) && self.unsaved_part(ty, &mut vec![]).is_none()
+                }
+                _ => false,
+            },
+            (_, Ability::Equal | Ability::Save) => true,
+            (
+                Type::Int | Type::Num | Type::Text | Type::Date | Type::Time | Type::Duration,
+                Ability::Order,
+            ) => true,
+            (Type::Int | Type::Text, Ability::Key) => true,
+            (Type::Int | Type::Num | Type::Duration, Ability::Number) => true,
+            _ => false,
+        }
+    }
+
+    pub fn is_handle(&self, id: Id) -> bool {
+        matches!(&self.nodes[id], Node::Record(tree) if matches!(&tree.kind, crate::tree::TypeKind::Record(fields) if fields.is_empty()))
+            || matches!(self.nodes[id], Node::Scope(_))
+    }
+
+    /// The part of a type that can't be saved, such as a function in a field, as `field: type`.
+    pub fn unsaved_part(&self, ty: &Type, seen: &mut Vec<Id>) -> Option<String> {
+        match ty {
+            Type::Fn(..) | Type::View | Type::Look(_) => Some(format!("`{}`", self.show(ty))),
+            Type::List(of) | Type::Maybe(of) | Type::Private(of) => self.unsaved_part(of, seen),
+            Type::Map(key, value) => self
+                .unsaved_part(key, seen)
+                .or_else(|| self.unsaved_part(value, seen)),
+            // A theme holds only values and looks, and the spec lets it be saved.
+            Type::Named(id, _) if *id == self.known.theme => None,
+            Type::Named(id, _) if self.is_handle(*id) => {
+                Some(format!("`{}`, which the engine owns", self.path_of(*id)))
+            }
+            Type::Named(id, of) if !seen.contains(id) => {
+                seen.push(*id);
+                of.iter()
+                    .find_map(|ty| self.unsaved_part(ty, seen))
+                    .or_else(|| {
+                        self.parts_of(*id).iter().find_map(|(name, ty)| {
+                            let part = self.unsaved_part(&ty.fill(*id, of), seen)?;
+                            Some(format!("{part} in `{}.{name}`", self.path_of(*id)))
+                        })
+                    })
+            }
+            Type::Generic(..) if !self.has_ability(ty, Ability::Save) => {
+                Some(format!("`{}`, which can be anything", self.show(ty)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The first `T?` in a list or a map, or inside another `T?`.
+    pub fn badly_nested(&self, ty: &Type) -> bool {
+        ty.any(&mut |ty| match ty {
+            Type::List(of) => matches!(of.open().0, Type::Maybe(_)),
+            Type::Map(_, of) => matches!(of.open().0, Type::Maybe(_)),
+            _ => false,
+        })
+    }
+}

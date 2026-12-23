@@ -1,6 +1,6 @@
 //! The pages of `drip guide`: they are printed, short, and their code is right.
 
-use drip_compiler::{Error, format};
+use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
 const TOPICS: [&str; 9] = [
@@ -187,4 +187,73 @@ fn wrong_habits_are_wrong_as_the_page_says() {
     for (wrong, _) in pairs("Reads fine, but is wrong") {
         assert!(format_line(&wrong).is_ok(), "{wrong} can't be read");
     }
+}
+
+/// Stand-ins for the plugins of the examples, and for a file of the app that knows about buses.
+const OTHERS: [(&str, &str, bool); 6] = [
+    (
+        "http",
+        include_str!("../../drip-compiler/tests/plugins/http.drip"),
+        true,
+    ),
+    (
+        "alerts",
+        include_str!("../../drip-compiler/tests/plugins/alerts.drip"),
+        true,
+    ),
+    (
+        "push",
+        include_str!("../../drip-compiler/tests/plugins/push.drip"),
+        true,
+    ),
+    (
+        "camera",
+        include_str!("../../drip-compiler/tests/plugins/camera.drip"),
+        true,
+    ),
+    (
+        "background",
+        include_str!("../../drip-compiler/tests/plugins/background.drip"),
+        true,
+    ),
+    (
+        "bus",
+        include_str!("../../drip-compiler/tests/plugins/bus.drip"),
+        false,
+    ),
+];
+
+/// Everything that is wrong in a file with these plugins.
+fn mistakes(file: &str, code: &str) -> String {
+    let mut sources = vec![Source {
+        name: file,
+        text: code,
+        plugin: false,
+    }];
+    for (name, text, plugin) in OTHERS {
+        sources.push(Source { name, text, plugin });
+    }
+    let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+    let errors = check(&sources).errors;
+    errors
+        .iter()
+        .map(|error| error.show_in(&files) + "\n")
+        .collect()
+}
+
+/// A block is a file of its own, or goes on where the ones before it on the page ended.
+#[test]
+fn blocks_have_right_names_and_types() {
+    let mut shown = String::new();
+    for name in TOPICS.iter().chain(&["guide"]) {
+        let mut before = String::new();
+        for (line, code) in blocks(&page(name)) {
+            let file = format!("{name}.md, block at {line}");
+            before = format!("{before}{code}\n");
+            if !mistakes(&file, &code).is_empty() {
+                shown += &mistakes(&file, &before);
+            }
+        }
+    }
+    assert!(shown.is_empty(), "{shown}");
 }

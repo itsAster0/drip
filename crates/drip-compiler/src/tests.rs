@@ -352,3 +352,8 @@ fn deep_source_does_not_use_up_the_stack() {
     });
     run.unwrap().join().unwrap();
 }
+
+#[test]
+fn the_language_has_no_mistakes() {
+    assert_eq!(crate::check::check_language(), "");
+}

@@ -1,0 +1,1223 @@
+//! What may pause and what changes state, followed through every call.
+//!
+//! First each body says what it does itself and what it calls, and where: while drawing, in an event and so on. Then the
+//! distance from each function to the nearest pause and the nearest change is worked out. So a forbidden call can show the
+//! shortest way to what makes it forbidden.
+
+use super::walk::{Part, PartMut, each_expr, each_expr_mut, in_expr};
+use super::{Checker, Node};
+use crate::error::{Note, Span};
+use crate::tree::FnKind;
+use crate::typed::*;
+use std::collections::{HashMap, HashSet};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Act {
+    Pause,
+    Change,
+    /// Uses state or a source.
+    Read,
+    /// Keeps something `saved` in a view.
+    Save,
+}
+
+const ACTS: [Act; 4] = [Act::Pause, Act::Change, Act::Read, Act::Save];
+
+/// Where something happens, which decides what is allowed.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Place {
+    /// It counts towards the function around it.
+    Here,
+    /// An event, a test or a fetch, where everything is allowed.
+    Event,
+    OnChange,
+    Draw,
+    Let,
+    Build,
+    Theme,
+    First,
+    Default,
+    Age,
+    Wait,
+    Kept,
+    Word,
+    /// The same as `Kept`, but only when this function keeps this input.
+    IfKept(Id, usize),
+}
+
+impl Place {
+    /// As in "it can't be used here".
+    fn shown(self) -> &'static str {
+        match self {
+            Place::Draw => "while drawing",
+            Place::Let => "in a `let` of a file, which the build works out",
+            Place::Build => "here, because the build works this out",
+            Place::Theme => "in a theme",
+            Place::First => "in the first value of a state",
+            Place::Default => "in the default of an input or a field",
+            Place::Age => "in `fresh for` or `keep for`",
+            Place::Wait => "in what an `on` waits for",
+            Place::Kept | Place::IfKept(..) => "in a function that is kept in a value",
+            Place::OnChange => "in `on change`",
+            Place::Word => "in a `word fn`",
+            Place::Here | Place::Event => "here",
+        }
+    }
+
+    fn forbids(self, act: Act) -> bool {
+        match (self, act) {
+            (Place::Here | Place::Event, _) | (_, Act::Save) => false,
+            (Place::OnChange, act) => act == Act::Change,
+            (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
+            (_, act) => act != Act::Read,
+        }
+    }
+
+    fn fix(self, act: Act) -> &'static str {
+        match (self, act) {
+            (Place::Draw, Act::Pause) => {
+                "keep the answer in a `source` or a `state`, and show that"
+            }
+            (Place::Draw, _) => "do it in an event, such as `button(..) { }` or `on open { }`",
+            (Place::First, _) => {
+                "start with a plain value, and set it in an event such as `on open { }`"
+            }
+            (Place::Let, _) => {
+                "use a `state` and set it in an event, or write a function that works it out"
+            }
+            (Place::Kept | Place::IfKept(..), _) => {
+                "keep only what it needs, and call the function where that is used"
+            }
+            (Place::OnChange, _) => {
+                "work the value out where it's shown, or set it in the event that changes the other one"
+            }
+            (Place::Wait, _) => "work it out before, and use the name of the value here",
+            (Place::Word, _) => "do it in the block that the word gets",
+            _ => "use only constants and functions that work something out",
+        }
+    }
+}
+
+/// One thing that a body does, or one call.
+struct Step {
+    act: Option<Act>,
+    to: Option<Id>,
+    /// What stands in the code, such as `courses.refresh`.
+    name: String,
+    file: usize,
+    span: Span,
+    place: Place,
+    /// The calls around it that run it, by their address. The tree doesn't move until they get their answer.
+    calls: Vec<usize>,
+}
+
+enum Need {
+    Scope(Id),
+    /// Whatever this function needs.
+    Of(Id),
+}
+
+/// A name that works only in a scope.
+struct ScopeNeed {
+    need: Need,
+    name: String,
+    span: Span,
+    /// The scopes that are opened around it.
+    covered: Vec<Id>,
+}
+
+#[derive(Default)]
+struct Unit {
+    file: usize,
+    steps: Vec<Step>,
+    needs: Vec<ScopeNeed>,
+    /// Inputs that hold functions and are kept in a value, or given to a function that does.
+    keeps: Vec<(usize, Option<(Id, usize)>)>,
+}
+
+/// What each function does, as the number of calls to the nearest place that does it.
+#[derive(Default)]
+pub(crate) struct Acts {
+    units: Vec<Unit>,
+    far: HashMap<(Id, Act), usize>,
+}
+
+/// Every call in a block.
+pub(crate) fn each_call<'t>(block: &'t Block, f: &mut dyn FnMut(&'t Call, Span)) {
+    each_expr(Part::Block(block), &mut |value| {
+        if let ExprKind::Call(call) = &value.kind {
+            f(call, value.span);
+        }
+    });
+}
+
+fn address(call: &Call) -> usize {
+    std::ptr::from_ref(call).addr()
+}
+
+/// Whether what `to` stands for is state: a record can always be in a state too, so its fields count.
+pub(crate) fn is_state(to: &Expr, locals: &[Local]) -> bool {
+    match &to.kind {
+        ExprKind::Local(id) => matches!(locals[*id].kind, LocalKind::State | LocalKind::Source),
+        ExprKind::Decl(..) | ExprKind::ScopeInput(..) => true,
+        ExprKind::Field(of, _) => matches!(of.ty.open().0, Type::Named(..)),
+        ExprKind::Index(of, _) | ExprKind::Open(of) | ExprKind::Some(of) => is_state(of, locals),
+        _ => false,
+    }
+}
+
+struct Scan<'c, 'a, 't> {
+    c: &'c Checker<'a>,
+    id: Id,
+    unit: Unit,
+    locals: &'t [Local],
+    /// Functions with a name of their own. What they do counts where they are called.
+    bound: HashMap<LocalId, &'t Expr>,
+    calls: Vec<usize>,
+    covered: Vec<Id>,
+    /// Calls with `else undo`.
+    undone: Vec<(usize, usize, Span)>,
+}
+
+impl<'t> Scan<'_, '_, 't> {
+    fn name(&self, span: Span) -> String {
+        let text = &self.c.texts[self.unit.file][span.start..span.end];
+        let name = text.split(['(', '{']).next().unwrap_or("").trim();
+        if name.is_empty() || name.contains('\n') {
+            "this".into()
+        } else {
+            name.into()
+        }
+    }
+
+    fn step(&mut self, act: Option<Act>, to: Option<Id>, span: Span, place: Place) {
+        let step = Step {
+            act,
+            to,
+            name: self.name(span),
+            file: self.unit.file,
+            span,
+            place,
+            calls: if matches!(place, Place::IfKept(..)) {
+                vec![]
+            } else {
+                self.calls.clone()
+            },
+        };
+        self.unit.steps.push(step);
+    }
+
+    fn need(&mut self, need: Need, span: Span) {
+        let (name, covered) = (self.name(span), self.covered.clone());
+        self.unit.needs.push(ScopeNeed {
+            need,
+            name,
+            span,
+            covered,
+        });
+    }
+
+    fn body(&mut self, body: &'t Body, place: Place) {
+        self.locals = &body.locals;
+        self.bound.clear();
+        self.block(&body.block, place);
+    }
+
+    fn block(&mut self, block: &'t Block, place: Place) {
+        for statement in &block.statements {
+            self.statement(statement, place);
+        }
+        if let Some(value) = &block.value {
+            self.value(value, place);
+        }
+    }
+
+    fn handler(&mut self, value: Option<&'t Expr>, handler: &'t Handler, place: Place) {
+        match &handler.kind {
+            HandlerKind::Block { body, .. } => self.block(body, place),
+            HandlerKind::Undo => {
+                if let Some(Expr {
+                    kind: ExprKind::Call(call),
+                    span,
+                    ..
+                }) = value
+                {
+                    self.undone.push((address(call), self.unit.file, *span));
+                }
+            }
+            HandlerKind::Fail(_) => {}
+        }
+    }
+
+    fn statement(&mut self, statement: &'t Stmt, place: Place) {
+        match &statement.kind {
+            StmtKind::Let {
+                local,
+                value,
+                handler,
+            } => {
+                let named = matches!(
+                    value.kind,
+                    ExprKind::Small { .. }
+                        | ExprKind::Fn(_)
+                        | ExprKind::If { .. }
+                        | ExprKind::Match { .. }
+                ) && matches!(value.ty, Type::Fn(..));
+                if named && self.locals[*local].kind == LocalKind::Let {
+                    self.bound.insert(*local, value);
+                } else {
+                    self.value(value, place);
+                }
+                if let Some(handler) = handler {
+                    self.handler(Some(value), handler, place);
+                }
+            }
+            StmtKind::Together { calls, handler, .. } => {
+                for call in calls {
+                    self.value(call, place);
+                }
+                self.handler(calls.first(), handler, place);
+            }
+            StmtKind::State {
+                saved,
+                value,
+                restart,
+                ..
+            } => {
+                self.value(value, Place::First);
+                if let Some(restart) = restart {
+                    self.value(restart, Place::Draw);
+                }
+                if *saved {
+                    self.step(Some(Act::Save), None, value.span, place);
+                }
+            }
+            StmtKind::Source {
+                saved,
+                fetch,
+                fresh_for,
+                keep_for,
+                ..
+            } => {
+                self.value(fetch, Place::Event);
+                for age in [fresh_for, keep_for].into_iter().flatten() {
+                    self.value(age, Place::Age);
+                }
+                if *saved {
+                    self.step(Some(Act::Save), None, fetch.span, place);
+                }
+            }
+            StmtKind::On { event, body, .. } => self.on(event, body),
+            StmtKind::Look(look) => self.look(&look.entries, Place::Draw),
+            StmtKind::Set {
+                to, value, handler, ..
+            } => {
+                self.value(value, place);
+                if is_state(to, self.locals) {
+                    self.step(Some(Act::Change), None, to.span, place);
+                }
+                self.value(to, place);
+                if let Some(handler) = handler {
+                    self.handler(Some(value), handler, place);
+                }
+            }
+            StmtKind::Return(Some(value)) => self.value(value, place),
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::For { over, body, .. } => {
+                self.value(over, place);
+                self.block(body, place);
+            }
+            StmtKind::While { condition, body } => {
+                self.value(condition, place);
+                self.block(body, place);
+            }
+            StmtKind::Expr { value, handler } => {
+                self.value(value, place);
+                if let Some(handler) = handler {
+                    self.handler(Some(value), handler, place);
+                }
+            }
+        }
+    }
+
+    fn on(&mut self, event: &'t Event, body: &'t Block) {
+        let mut place = Place::Event;
+        if let Event::Value(value) = event {
+            self.value(value, Place::Wait);
+            if matches!(&value.kind, ExprKind::Call(Call { to: Target::Decl(id), .. }) if *id == self.c.known.change)
+            {
+                place = Place::OnChange;
+            }
+        }
+        self.block(body, place);
+    }
+
+    fn look(&mut self, entries: &'t [Entry], place: Place) {
+        for entry in entries {
+            match entry {
+                Entry::Value(_, value) => self.value(value, place),
+                Entry::When(_, entries) => self.look(entries, place),
+            }
+        }
+    }
+
+    /// A value that is worked out. A function in it is kept, and not called here.
+    fn value(&mut self, value: &'t Expr, place: Place) {
+        let span = value.span;
+        match &value.kind {
+            ExprKind::Call(call) => return self.call(value, call, place),
+            ExprKind::Small { .. } | ExprKind::Fn(_) => return self.function(value, Place::Kept),
+            ExprKind::Local(id) if matches!(value.ty.open().0, Type::Fn(..)) => {
+                if self.bound.contains_key(id) {
+                    self.function(value, Place::Kept);
+                } else if let Some(at) = self.input(*id) {
+                    self.unit.keeps.push((at, None));
+                }
+            }
+            ExprKind::Decl(id, scope) => {
+                if matches!(self.c.nodes[*id], Node::State(_)) {
+                    self.step(Some(Act::Read), None, span, place);
+                }
+                if scope.is_none()
+                    && self.c.decls[*id].member
+                    && let Some(scope) = self.c.decls[*id].scope
+                {
+                    self.need(Need::Scope(scope), span);
+                }
+            }
+            ExprKind::Source { of, scope, .. } => {
+                self.step(Some(Act::Read), None, span, place);
+                if scope.is_none()
+                    && self.c.decls[*of].member
+                    && let Some(scope) = self.c.decls[*of].scope
+                {
+                    self.need(Need::Scope(scope), span);
+                }
+            }
+            ExprKind::ScopeInput(scope, _, of) => {
+                self.step(Some(Act::Read), None, span, place);
+                if of.is_none() {
+                    self.need(Need::Scope(*scope), span);
+                }
+            }
+            ExprKind::Current(_) => self.step(Some(Act::Read), None, span, place),
+            _ => {}
+        }
+        in_expr(value, &mut |part| match part {
+            Part::Expr(value) => self.value(value, place),
+            Part::Block(block) => self.block(block, place),
+        });
+    }
+
+    /// The place of an input of the function around this, whose locals start with its inputs.
+    fn input(&self, id: LocalId) -> Option<usize> {
+        let (DeclKind::Fn(function)
+        | DeclKind::View(function)
+        | DeclKind::Screen(function)
+        | DeclKind::Behavior(function)) = &self.c.decls[self.id].kind
+        else {
+            return None;
+        };
+        (id < function.inputs.len()).then_some(id)
+    }
+
+    /// A function that is called, or may be called, at this place.
+    fn function(&mut self, value: &'t Expr, place: Place) {
+        match &value.kind {
+            ExprKind::Small { body, .. } => self.block(body, place),
+            ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
+            ExprKind::Fn(Target::Effect(..)) => {
+                self.step(Some(Act::Pause), None, value.span, place)
+            }
+            ExprKind::Local(id) => {
+                if let Some(bound) = self.bound.get(id).copied() {
+                    return self.function(bound, place);
+                }
+                let Some(at) = self.input(*id) else { return };
+                if let Place::IfKept(to, input) = place {
+                    self.unit.keeps.push((at, Some((to, input))));
+                    return;
+                }
+                // Whoever uses a view decides what its events do. For a `fn` that counts at each call of it.
+                if !matches!(self.c.nodes[self.id], Node::Fn(_)) && gives_nothing(&value.ty) {
+                    self.step(Some(Act::Pause), None, value.span, place);
+                }
+            }
+            ExprKind::Some(of) | ExprKind::Open(of) => self.function(of, place),
+            ExprKind::If {
+                branches,
+                otherwise,
+            } => {
+                for branch in branches {
+                    match &branch.condition {
+                        Condition::Is(value) | Condition::Let(_, value) => self.value(value, place),
+                    }
+                    self.function_block(&branch.body, place);
+                }
+                if let Some(block) = otherwise {
+                    self.function_block(block, place);
+                }
+            }
+            ExprKind::Match { value, arms } => {
+                self.value(value, place);
+                for arm in arms {
+                    self.function_block(&arm.body, place);
+                }
+            }
+            // It comes out of a value, and what is kept there only works something out.
+            _ => self.value(value, place),
+        }
+    }
+
+    fn function_block(&mut self, block: &'t Block, place: Place) {
+        for statement in &block.statements {
+            self.statement(statement, place);
+        }
+        if let Some(value) = &block.value {
+            self.function(value, place);
+        }
+    }
+
+    fn reach(&mut self, id: Id, span: Span, place: Place) {
+        self.step(None, Some(id), span, place);
+        if !matches!(self.c.nodes[id], Node::Screen(_)) {
+            self.need(Need::Of(id), span);
+        }
+    }
+
+    fn call(&mut self, value: &'t Expr, call: &'t Call, place: Place) {
+        let span = value.span;
+        self.calls.push(address(call));
+        if let Some(scope) = &call.scope {
+            self.value(scope, place);
+        }
+        match &call.to {
+            Target::Decl(id) => self.call_decl(*id, call, span, place),
+            Target::Effect(..) => {
+                self.values(call, place);
+                self.step(Some(Act::Pause), None, span, place);
+            }
+            Target::Value(value) => {
+                self.values(call, place);
+                self.function(value, place);
+            }
+            Target::Scope(id, _) => {
+                self.covered.push(*id);
+                for input in call.inputs.iter().flatten() {
+                    // The block that fills in sources runs right away.
+                    if matches!(input.kind, ExprKind::Small { .. }) {
+                        self.function(input, place);
+                    } else {
+                        self.value(input, place);
+                    }
+                }
+                self.covered.pop();
+                self.step(Some(Act::Change), None, span, place);
+            }
+            Target::Answer => {
+                // The call that is answered doesn't happen here.
+                if let Some(Some(with)) = call.inputs.get(1) {
+                    if matches!(with.ty, Type::Fn(..)) {
+                        self.function(with, Place::Event);
+                    } else {
+                        self.value(with, place);
+                    }
+                }
+            }
+            Target::Calls => {}
+            Target::Back => {
+                self.values(call, place);
+                self.step(Some(Act::Change), None, span, place);
+            }
+        }
+        self.calls.pop();
+    }
+
+    /// Inputs of something that isn't a declaration with a body. Functions among them are called.
+    fn values(&mut self, call: &'t Call, place: Place) {
+        for input in call.inputs.iter().flatten() {
+            if matches!(input.ty.open().0, Type::Fn(..) | Type::View) {
+                self.function(input, place);
+            } else {
+                self.value(input, place);
+            }
+        }
+    }
+
+    fn call_decl(&mut self, id: Id, call: &'t Call, span: Span, place: Place) {
+        let c = self.c;
+        let (DeclKind::Fn(function)
+        | DeclKind::View(function)
+        | DeclKind::Screen(function)
+        | DeclKind::Behavior(function)) = &c.decls[id].kind
+        else {
+            return;
+        };
+        let is_fn = matches!(c.nodes[id], Node::Fn(_));
+        let is_word = function.kind == FnKind::Word;
+        for (at, input) in call.inputs.iter().enumerate() {
+            let Some(input) = input else { continue };
+            let ty = function.inputs.get(at).map_or(&input.ty, |input| &input.ty);
+            if *ty == Type::View {
+                self.function(input, Place::Draw);
+            } else if !matches!(ty.open().0, Type::Fn(..)) {
+                self.value(input, place);
+            } else if is_word || !is_fn && gives_nothing(ty) {
+                // It runs later, as an event of its own.
+                let calls = std::mem::take(&mut self.calls);
+                self.function(input, Place::Event);
+                self.calls = calls;
+            } else {
+                self.function(input, place);
+                if is_fn {
+                    self.function(input, Place::IfKept(id, at));
+                }
+            }
+        }
+        for (_, value) in &call.looks {
+            self.value(value, place);
+        }
+        if let Some(look) = &call.look {
+            self.value(look, place);
+        }
+        // `items.push(x)` changes what is before the dot.
+        if c.decls[id].file == c.language && function.result == Type::Nil && is_fn {
+            let first = function.inputs.first();
+            if first.is_some_and(|input| matches!(input.ty, Type::List(_) | Type::Map(..)))
+                && let Some(Some(items)) = call.inputs.first()
+            {
+                if is_state(items, self.locals) {
+                    self.step(Some(Act::Change), None, span, place);
+                }
+                return;
+            }
+        }
+        self.step(None, Some(id), span, place);
+        if call.scope.is_none() && !matches!(c.nodes[id], Node::Screen(_)) {
+            self.need(Need::Of(id), span);
+        }
+    }
+
+    /// Everything of one declaration.
+    fn decl(&mut self, decl: &'t Decl) {
+        let one = |c: &mut Self, body: &'t Option<Body>, place| {
+            if let Some(body) = body {
+                c.body(body, place);
+            }
+        };
+        match &decl.kind {
+            DeclKind::Let(value) => self.body(&value.body, Place::Let),
+            DeclKind::State { value, restart, .. } => {
+                self.body(&value.body, Place::First);
+                one(self, restart, Place::First);
+            }
+            DeclKind::Source {
+                inputs,
+                fetch,
+                fresh_for,
+                keep_for,
+                ..
+            } => {
+                self.defaults(inputs);
+                self.body(fetch, Place::Event);
+                one(self, fresh_for, Place::Age);
+                one(self, keep_for, Place::Age);
+            }
+            DeclKind::Scope { inputs, .. } => self.defaults(inputs),
+            DeclKind::Record { fields, .. } => self.defaults(fields),
+            DeclKind::Effect { inputs, calls } => {
+                self.defaults(inputs);
+                for call in calls {
+                    if let EffectKind::Call { inputs, .. } = &call.kind {
+                        self.defaults(inputs);
+                    }
+                }
+            }
+            DeclKind::Fn(function) => {
+                self.defaults(&function.inputs);
+                let word = function.kind == FnKind::Word;
+                one(
+                    self,
+                    &function.body,
+                    if word { Place::Word } else { Place::Here },
+                );
+            }
+            DeclKind::Screen(function)
+            | DeclKind::View(function)
+            | DeclKind::Behavior(function) => {
+                self.defaults(&function.inputs);
+                one(self, &function.body, Place::Draw);
+            }
+            DeclKind::Theme {
+                values,
+                looks,
+                views,
+                ..
+            } => {
+                for value in values {
+                    self.body(&value.value, Place::Theme);
+                }
+                for look in looks {
+                    self.locals = &[];
+                    self.look(&look.entries, Place::Theme);
+                }
+                for (_, function) in views {
+                    one(self, &function.body, Place::Draw);
+                }
+            }
+            DeclKind::Look(look) => self.look(&look.entries, Place::Theme),
+            DeclKind::On(on) => {
+                self.locals = &on.body.locals;
+                self.on(&on.event, &on.body.block);
+            }
+            DeclKind::Test(body) => self.body(body, Place::Event),
+            DeclKind::Word(value) => self.body(&value.body, Place::Build),
+            DeclKind::Needs { inputs, .. } => {
+                for body in inputs {
+                    one(self, body, Place::Build);
+                }
+            }
+            DeclKind::New(_)
+            | DeclKind::Handle(_)
+            | DeclKind::Enum { .. }
+            | DeclKind::Answer { .. } => {}
+        }
+    }
+
+    fn defaults(&mut self, inputs: &'t [Input]) {
+        for input in inputs {
+            if let Some(body) = input.default.get() {
+                self.body(body, Place::Default);
+            }
+        }
+    }
+}
+
+fn gives_nothing(ty: &Type) -> bool {
+    match ty.open().0 {
+        Type::Fn(_, result) => match &**result {
+            Type::OrError(of, _) => **of == Type::Nil,
+            result => *result == Type::Nil,
+        },
+        _ => false,
+    }
+}
+
+impl Checker<'_> {
+    pub(super) fn what_it_does(&mut self) {
+        let mut undone = vec![];
+        let mut units = vec![];
+        for id in 0..self.decls.len() {
+            let mut scan = Scan {
+                c: self,
+                id,
+                unit: Unit {
+                    file: self.decls[id].file,
+                    ..Unit::default()
+                },
+                locals: &[],
+                bound: HashMap::new(),
+                calls: vec![],
+                covered: vec![],
+                undone: vec![],
+            };
+            scan.decl(&self.decls[id]);
+            undone.extend(scan.undone);
+            units.push(scan.unit);
+        }
+        self.acts = Acts {
+            far: distances(&units),
+            units,
+        };
+        self.forbidden();
+        self.scopes_needed();
+        let does = self.does_of_calls();
+        for (call, file, span) in undone {
+            if !does.get(&call).is_some_and(|does| does.pauses) {
+                let name = self.texts[file][span.start..span.end]
+                    .split('(')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                self.error_in(
+                    file,
+                    "E043",
+                    span,
+                    format!(
+                        "`{name}` never uses an effect, so there is nothing to wait for and to undo"
+                    ),
+                    "write `else err { }` and say what happens then",
+                );
+            }
+        }
+        self.answered_can_pause();
+        self.saved_in_rows();
+        self.same_drag();
+        for id in 0..self.decls.len() {
+            let own = Does {
+                pauses: self.does(id, Act::Pause),
+                changes: self.does(id, Act::Change),
+                ..Does::default()
+            };
+            let mut kind = std::mem::replace(&mut self.decls[id].kind, DeclKind::New(Type::Nil));
+            if let DeclKind::Fn(function) = &mut kind {
+                function.does = Does {
+                    fails: function.does.fails,
+                    ..own
+                };
+            }
+            each_body(&mut kind, &mut |body| {
+                each_expr_mut(PartMut::Block(body), &mut |value| {
+                    if let ExprKind::Call(call) = &mut value.kind
+                        && let Some(does) = does.get(&address(call))
+                    {
+                        call.does = Does {
+                            fails: call.does.fails,
+                            ..*does
+                        };
+                    }
+                });
+            });
+            self.decls[id].kind = kind;
+        }
+    }
+
+    pub(super) fn does(&self, id: Id, act: Act) -> bool {
+        self.acts.far.contains_key(&(id, act))
+    }
+
+    /// What every call does, by its address.
+    fn does_of_calls(&self) -> HashMap<usize, Does> {
+        let mut all: HashMap<usize, Does> = HashMap::new();
+        for step in self.acts.units.iter().flat_map(|unit| &unit.steps) {
+            let has = |act| step.act == Some(act) || step.to.is_some_and(|to| self.does(to, act));
+            for call in &step.calls {
+                let does = all.entry(*call).or_default();
+                does.pauses |= has(Act::Pause);
+                does.changes |= has(Act::Change);
+            }
+        }
+        all
+    }
+
+    // What isn't allowed.
+
+    fn forbidden(&mut self) {
+        let keeps = self.kept_inputs();
+        let mut found = vec![];
+        for unit in &self.acts.units {
+            // The language is right about itself, and in it empty bodies do the work.
+            if unit.file == self.language {
+                continue;
+            }
+            let mut seen = HashSet::new();
+            for step in &unit.steps {
+                if let Place::IfKept(id, at) = step.place
+                    && !keeps.contains(&(id, at))
+                {
+                    continue;
+                }
+                let act = ACTS.into_iter().find(|&act| {
+                    let has = step.act == Some(act) || step.to.is_some_and(|to| self.does(to, act));
+                    has && step.place.forbids(act)
+                });
+                if let Some(act) = act
+                    && seen.insert(step.span)
+                {
+                    found.push((
+                        step.file,
+                        step.span,
+                        step.name.clone(),
+                        step.to,
+                        step.place,
+                        act,
+                    ));
+                }
+            }
+        }
+        for (file, span, name, to, place, act) in found {
+            let code = match (place, act) {
+                (Place::Draw, Act::Pause) => "E050",
+                (Place::Draw, _) => "E052",
+                (Place::Word, _) => "E054",
+                (_, Act::Read) => "E055",
+                (_, Act::Pause) => "E051",
+                _ => "E053",
+            };
+            let does = match (act, to) {
+                (Act::Pause, _) => "may pause",
+                (Act::Change, Some(_)) => "changes state",
+                (Act::Change, None) => "is state that changes here",
+                _ if to.is_some() => "uses state",
+                _ => "is state",
+            };
+            let message = match act {
+                Act::Change if to.is_none() => format!("`{name}` can't change {}", place.shown()),
+                _ => format!("`{name}` {does}, so it can't be used {}", place.shown()),
+            };
+            let notes = to.map_or(vec![], |to| self.way_to(to, act));
+            self.error_in(file, code, span, message, place.fix(act))
+                .notes = notes;
+        }
+    }
+
+    /// The calls from a function to the nearest place that pauses or changes state.
+    pub(super) fn way_to(&self, from: Id, act: Act) -> Vec<Note> {
+        let mut notes = vec![];
+        let mut next = Some(from);
+        while let Some(id) = next.take() {
+            let unit = &self.acts.units[id];
+            // What the language does inside is no news.
+            if unit.file == self.language {
+                break;
+            }
+            let Some(left) = self.acts.far.get(&(id, act)) else {
+                break;
+            };
+            let name = self.decls[id].name.clone();
+            let step = unit
+                .steps
+                .iter()
+                .filter(|step| counts(step, act))
+                .find(|step| match step.to {
+                    Some(to) => self
+                        .acts
+                        .far
+                        .get(&(to, act))
+                        .is_some_and(|far| far + 1 == *left),
+                    None => step.act == Some(act) && *left == 0,
+                });
+            let Some(step) = step else { break };
+            let ends = step
+                .to
+                .is_none_or(|to| self.acts.units[to].file == self.language);
+            let message = match (act, ends) {
+                (Act::Pause, true) => format!("`{name}` pauses here, at `{}`", step.name),
+                (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
+                (Act::Read, true) => format!("`{name}` uses the state `{}` here", step.name),
+                (Act::Save, true) => format!("`{name}` keeps a `saved` value here"),
+                (_, false) => format!("`{name}` calls `{}` here", step.name),
+            };
+            notes.push(Note {
+                file: step.file,
+                span: step.span,
+                message,
+            });
+            next = step.to;
+        }
+        notes
+    }
+
+    /// Where a function is used that forbids pausing, when there is such a place.
+    pub fn why_not(&self, id: Id) -> Option<&'static str> {
+        let mut seen = HashSet::from([id]);
+        let mut now = vec![id];
+        while let Some(id) = now.pop() {
+            for (caller, unit) in self.acts.units.iter().enumerate() {
+                for step in unit.steps.iter().filter(|step| step.to == Some(id)) {
+                    if step.place.forbids(Act::Pause) && !matches!(step.place, Place::IfKept(..)) {
+                        return Some(step.place.shown());
+                    }
+                    if step.place == Place::Here && seen.insert(caller) {
+                        now.push(caller);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    /// Inputs with functions that end up in a value.
+    fn kept_inputs(&self) -> HashSet<(Id, usize)> {
+        let mut kept = HashSet::new();
+        loop {
+            let before = kept.len();
+            for (id, unit) in self.acts.units.iter().enumerate() {
+                // What a word makes is known to the engine, which runs its function later.
+                if matches!(self.nodes[id], Node::Fn(it) if it.kind == FnKind::Word) {
+                    continue;
+                }
+                for (at, via) in &unit.keeps {
+                    if via.is_none_or(|via| kept.contains(&via)) {
+                        kept.insert((id, *at));
+                    }
+                }
+            }
+            if before == kept.len() {
+                return kept;
+            }
+        }
+    }
+
+    // Scopes.
+
+    fn scopes_needed(&mut self) {
+        let mut needed: HashMap<Id, Vec<Id>> = HashMap::new();
+        for id in 0..self.decls.len() {
+            // A function without `pub` that doesn't say so takes on what it uses.
+            if let (Some(scope), Node::Fn(_) | Node::View(_)) =
+                (self.decls[id].scope, self.nodes[id])
+            {
+                needed.insert(id, vec![scope]);
+            }
+        }
+        let worked_out = |c: &Self, id: Id| {
+            matches!(c.nodes[id], Node::Fn(_)) && !c.decls[id].public && c.decls[id].scope.is_none()
+        };
+        let mut errors = vec![];
+        loop {
+            let mut more = false;
+            errors.clear();
+            for (id, unit) in self.acts.units.iter().enumerate() {
+                let around = self.scopes_around(self.decls[id].scope);
+                for need in &unit.needs {
+                    let scopes = match need.need {
+                        Need::Scope(scope) => vec![scope],
+                        Need::Of(to) => needed.get(&to).cloned().unwrap_or_default(),
+                    };
+                    for scope in scopes {
+                        let covered = need
+                            .covered
+                            .iter()
+                            .any(|&c| self.scopes_around(Some(c)).contains(&scope));
+                        if around.contains(&scope) || covered {
+                            continue;
+                        }
+                        if worked_out(self, id) {
+                            let all = needed.entry(id).or_default();
+                            if !all.contains(&scope) {
+                                all.push(scope);
+                                more = true;
+                            }
+                        } else {
+                            errors.push((id, need.name.clone(), need.span, scope));
+                        }
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+        for (id, name, span, scope) in errors {
+            let file = self.decls[id].file;
+            let shown = self.within(id, |c| c.path_of(scope));
+            let can_say = matches!(
+                self.nodes[id],
+                Node::Fn(_) | Node::Screen(_) | Node::View(_)
+            );
+            let fix = match (can_say, self.decls[id].scope) {
+                (true, None) => {
+                    format!(
+                        "write `in {shown}` before the `{{` of `{}`",
+                        self.decls[id].name
+                    )
+                }
+                _ => {
+                    format!("ask for the open one: `if let one = {shown}.current {{ one.{name} }}`")
+                }
+            };
+            self.error_in(
+                file,
+                "E060",
+                span,
+                format!("`{name}` works only in the scope `{shown}`"),
+                fix,
+            );
+        }
+        for (id, scopes) in needed {
+            if self.decls[id].scope.is_none() {
+                // The one inside the others.
+                let inner = scopes
+                    .iter()
+                    .copied()
+                    .max_by_key(|&scope| self.scopes_around(Some(scope)).len());
+                self.decls[id].scope = inner;
+            }
+        }
+    }
+
+    // Checks that need to know what a function does.
+
+    fn answered_can_pause(&mut self) {
+        for (id, file, span) in std::mem::take(&mut self.answered) {
+            if self.does(id, Act::Pause) {
+                continue;
+            }
+            let name = self.decls[id].name.clone();
+            self.error_in(
+                file,
+                "E081",
+                span,
+                format!("`{name}` never pauses, so a test can't answer for it"),
+                "call it as it is, or answer the effect that it depends on",
+            );
+        }
+    }
+
+    fn saved_in_rows(&mut self) {
+        for (id, file, span) in std::mem::take(&mut self.rows) {
+            if !self.does(id, Act::Save) {
+                continue;
+            }
+            let name = self.decls[id].name.clone();
+            let notes = self.way_to(id, Act::Save);
+            self.error_in(
+                file,
+                "E073",
+                span,
+                format!("`{name}` keeps a `saved` value, but the items of this list have no `key` to keep it by"),
+                "write `key` before the field that tells the items apart",
+            )
+            .notes = notes;
+        }
+    }
+
+    /// Two behaviours on one part can't both follow the finger the same way.
+    fn same_drag(&mut self) {
+        let mut ways: HashMap<Id, Vec<usize>> = HashMap::new();
+        for id in 0..self.decls.len() {
+            if let DeclKind::Behavior(Function {
+                body: Some(body), ..
+            }) = &self.decls[id].kind
+            {
+                each_call(&body.block, &mut |call, _| {
+                    if let (
+                        Target::Decl(to),
+                        Some(Some(Expr {
+                            kind: ExprKind::Case { case, .. },
+                            ..
+                        })),
+                    ) = (&call.to, call.inputs.first())
+                        && *to == self.known.drag
+                    {
+                        ways.entry(id).or_default().push(*case);
+                    }
+                });
+            }
+        }
+        let mut found = vec![];
+        for decl in &self.decls {
+            let (DeclKind::View(function) | DeclKind::Screen(function)) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            let mut look = |block: &Block| {
+                let mut seen: Vec<(usize, Id, Span)> = vec![];
+                for statement in &block.statements {
+                    let StmtKind::Expr {
+                        value:
+                            Expr {
+                                kind: ExprKind::Call(call),
+                                span,
+                                ..
+                            },
+                        ..
+                    } = &statement.kind
+                    else {
+                        continue;
+                    };
+                    let Target::Decl(id) = call.to else { continue };
+                    for way in ways.get(&id).into_iter().flatten() {
+                        match seen.iter().find(|(other, ..)| other == way) {
+                            Some((_, first, place)) => {
+                                found.push((decl.file, id, *span, *first, *place))
+                            }
+                            None => seen.push((*way, id, *span)),
+                        }
+                    }
+                }
+            };
+            look(&body.block);
+            each_expr(Part::Block(&body.block), &mut |value| {
+                if let ExprKind::Small { body, .. } = &value.kind {
+                    look(body);
+                }
+            });
+        }
+        for (file, second, span, first, place) in found {
+            let (second, first) = (
+                self.decls[second].name.clone(),
+                self.decls[first].name.clone(),
+            );
+            self.error_in(
+                file,
+                "E072",
+                span,
+                format!("`{first}` and `{second}` want the same drag on one part"),
+                "leave out one of them, or put it on a part inside this one",
+            )
+            .note(file, place, "the first one is here");
+        }
+    }
+}
+
+/// Whether a step says something about the function it's in. A view keeps what the views in it keep.
+fn counts(step: &Step, act: Act) -> bool {
+    matches!(step.place, Place::Here | Place::Word) || act == Act::Save
+}
+
+/// For each function and act, how many calls it takes to get there. Counted from the end, so each step is looked at once.
+fn distances(units: &[Unit]) -> HashMap<(Id, Act), usize> {
+    let mut callers: HashMap<Id, Vec<(Id, &Step)>> = HashMap::new();
+    for (id, unit) in units.iter().enumerate() {
+        for step in &unit.steps {
+            if let Some(to) = step.to {
+                callers.entry(to).or_default().push((id, step));
+            }
+        }
+    }
+    let mut far = HashMap::new();
+    for act in ACTS {
+        let mut now: Vec<Id> = (0..units.len())
+            .filter(|&id| {
+                units[id]
+                    .steps
+                    .iter()
+                    .any(|step| step.act == Some(act) && counts(step, act))
+            })
+            .collect();
+        let mut distance = 0;
+        while !now.is_empty() {
+            let mut next = vec![];
+            for id in now {
+                if far.contains_key(&(id, act)) {
+                    continue;
+                }
+                far.insert((id, act), distance);
+                for (caller, step) in callers.get(&id).into_iter().flatten() {
+                    if counts(step, act) {
+                        next.push(*caller);
+                    }
+                }
+            }
+            now = next;
+            distance += 1;
+        }
+    }
+    far
+}
+
+/// Every body of a declaration. Defaults can't call anything that pauses or changes state, so they are left out.
+fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
+    let mut one = |body: &mut Option<Body>| {
+        if let Some(body) = body {
+            f(&mut body.block);
+        }
+    };
+    match kind {
+        DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) | DeclKind::Behavior(it) => {
+            one(&mut it.body);
+        }
+        DeclKind::Source { fetch, .. } => f(&mut fetch.block),
+        DeclKind::On(on) => f(&mut on.body.block),
+        DeclKind::Test(body) => f(&mut body.block),
+        DeclKind::Word(value) => f(&mut value.body.block),
+        DeclKind::Theme { views, .. } => {
+            for (_, function) in views {
+                one(&mut function.body);
+            }
+        }
+        _ => {}
+    }
+}

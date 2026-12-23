@@ -1,14 +1,19 @@
-//! The compiler of Drip. For now it reads source into a tree and formats it.
+//! The compiler of Drip. It reads source into a tree, formats it, and works out its names and types.
 
+mod at;
+mod check;
 mod error;
 mod format;
 mod read;
 #[cfg(test)]
 mod tests;
 pub mod tree;
+pub mod typed;
 mod words;
 
-pub use error::{Error, Span};
+pub use at::{Fit, Place, at};
+pub use check::{Checked, Source, check};
+pub use error::{Edit, Error, Note, Span};
 pub use format::format;
 
 /// What was read. The tree is whole only when there are no errors.

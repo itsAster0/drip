@@ -1,0 +1,21 @@
+// A stand-in for what reads VTOP's pages.
+use http
+
+pub type Landing { csrf: private text, image: Image }
+pub type Session { number: text, csrf: private text }
+pub type Otp { csrf: private text, sent_at: time }
+
+pub enum Step {
+  SignedIn(session: Session)
+  NeedsCode(otp: Otp)
+}
+
+pub fn landing(page: http.Page) -> Landing! { fail("No sign-in page: {page.status}") }
+pub fn after_login(page: http.Page) -> Step?! { fail(page.body) }
+pub fn after_code(page: http.Page) -> Session! { fail(page.body) }
+pub fn new_code(page: http.Page) -> Otp! { fail(page.body) }
+pub fn is_login(page: http.Page) -> bool { page.status == 401 }
+
+// The pages for the test.
+pub fn signed_out_then_page(url: text) -> http.Page! { http.Page { body: url, status: 401 } }
+pub fn signed_in_page(url: text, form: private [text: text]) -> http.Page! { http.Page { body: url, status: 200 } }

@@ -1,0 +1,1081 @@
+//! Operators, choices and failing.
+
+use super::values::{Role, a, capital, expr, wrong};
+use super::{Checker, Node, all_of, count};
+use crate::error::Span;
+use crate::tree::{self, Binary, ExprKind as Tree, Unary};
+use crate::typed::*;
+
+pub(crate) fn sign(with: Binary) -> &'static str {
+    match with {
+        Binary::Mul => "*",
+        Binary::Div => "/",
+        Binary::Rem => "%",
+        Binary::Add => "+",
+        Binary::Sub => "-",
+        Binary::Range => "..",
+        Binary::Less => "<",
+        Binary::LessEqual => "<=",
+        Binary::More => ">",
+        Binary::MoreEqual => ">=",
+        Binary::Equal => "==",
+        Binary::NotEqual => "!=",
+        Binary::And => "&&",
+        Binary::Or => "||",
+        Binary::OrElse => "??",
+    }
+}
+
+impl<'a> Checker<'a> {
+    pub fn unary(
+        &mut self,
+        with: Unary,
+        of: &'a tree::Expr,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        if with == Unary::Not {
+            let of = self.condition(of);
+            let ty = of.ty.clone();
+            return expr(ExprKind::Unary(with, Box::new(of)), ty, span);
+        }
+        let of = self.plain(of, hint);
+        let ty = self.known(&of.ty);
+        match (&of.kind, ty.open().0) {
+            (ExprKind::Int(number), _) => expr(ExprKind::Int(number.wrapping_neg()), ty, span),
+            (ExprKind::Num(number), _) => expr(ExprKind::Num(-number), ty, span),
+            (_, Type::Wrong | Type::Never) => wrong(span),
+            (_, Type::Int | Type::Num | Type::Duration) => {
+                expr(ExprKind::Unary(with, Box::new(of)), ty, span)
+            }
+            _ => {
+                let shown = self.show(&ty);
+                self.error(
+                    "E028",
+                    span,
+                    format!("`-` works on numbers, and this is {}", a(&shown)),
+                    "",
+                );
+                wrong(span)
+            }
+        }
+    }
+
+    /// A value that has to be a `bool`. It can be private: what an `if` does then isn't followed.
+    pub fn condition(&mut self, tree: &'a tree::Expr) -> Expr {
+        let value = self.infer(tree, Some(&Type::Bool));
+        if value.ty == Type::private(Type::Bool) {
+            return value;
+        }
+        self.fit(value, &Type::Bool, Role::Condition)
+    }
+
+    pub fn binary(
+        &mut self,
+        with: Binary,
+        left: &'a tree::Expr,
+        right: &'a tree::Expr,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        match with {
+            Binary::And | Binary::Or => {
+                let left = self.condition(left);
+                // The right side counts only when the left is true, or false for `||`.
+                let there = self.ctx.there.len();
+                let facts = self.facts(&left, with == Binary::And);
+                self.ctx.there.extend(facts);
+                let right = self.condition(right);
+                self.ctx.there.truncate(there);
+                let private = left.ty.open().1 || right.ty.open().1;
+                return self.sign(with, left, right, Type::Bool, private, span);
+            }
+            Binary::Range => {
+                let role = Role::Other("a range goes over whole numbers, so this has to be");
+                let left = self.value(left, &Type::Int, role);
+                let right = self.value(right, &Type::Int, role);
+                return self.sign(with, left, right, Type::list(Type::Int), false, span);
+            }
+            Binary::OrElse => return self.or_else(left, right, hint, span),
+            _ => {}
+        }
+        // `.Failed == err`: the side that says the type goes first.
+        let swap = matches!(left.kind, Tree::Dot(_));
+        let (first, second) = if swap { (right, left) } else { (left, right) };
+        let first = self.plain(first, None);
+        let compares = matches!(with, Binary::Equal | Binary::NotEqual);
+        let hint = Some(self.known(&first.ty)).filter(|ty| compares || !ty.is_wrong());
+        let second = self.plain(second, hint.as_ref().filter(|_| compares));
+        let (left, right) = if swap {
+            (second, first)
+        } else {
+            (first, second)
+        };
+        let private = left.ty.open().1 || right.ty.open().1;
+        let (l, r) = (left.ty.open().0.clone(), right.ty.open().0.clone());
+        if l.is_wrong() || r.is_wrong() {
+            return wrong(span);
+        }
+        if compares {
+            return self.compare(with, left, right, private, span);
+        }
+        for side in [&left, &right] {
+            if matches!(side.ty.open().0, Type::Maybe(_) | Type::Nil) {
+                let source = self.source(side.span);
+                self.error(
+                    "E013",
+                    side.span,
+                    format!(
+                        "`{source}` can be `nil`, and `{}` needs a value",
+                        sign(with)
+                    ),
+                    format!(
+                        "write `({source} ?? 0)` for another value, or look inside with `if let`"
+                    ),
+                );
+                return wrong(span);
+            }
+        }
+        let number = |ty: &Type| matches!(ty, Type::Int | Type::Num);
+        let result = match (with, &l, &r) {
+            (Binary::Less | Binary::LessEqual | Binary::More | Binary::MoreEqual, l, r) => {
+                let same = l == r || number(l) && number(r);
+                (same && self.has_ability(l, Ability::Order)).then_some(Type::Bool)
+            }
+            (Binary::Div, l, r) if number(l) && number(r) => Some(Type::Num),
+            (Binary::Add | Binary::Sub | Binary::Mul | Binary::Rem, Type::Int, Type::Int) => {
+                Some(Type::Int)
+            }
+            (_, l, r) if number(l) && number(r) => Some(Type::Num),
+            (Binary::Sub, Type::Time, Type::Time)
+            | (Binary::Add | Binary::Sub | Binary::Rem, Type::Duration, Type::Duration) => {
+                Some(Type::Duration)
+            }
+            (Binary::Add | Binary::Sub, Type::Time, Type::Duration)
+            | (Binary::Add, Type::Duration, Type::Time) => Some(Type::Time),
+            (Binary::Mul, Type::Duration, r) if number(r) => Some(Type::Duration),
+            (Binary::Mul, l, Type::Duration) if number(l) => Some(Type::Duration),
+            (Binary::Div, Type::Duration, r) if number(r) => Some(Type::Duration),
+            (Binary::Div, Type::Duration, Type::Duration) => Some(Type::Num),
+            _ => None,
+        };
+        let Some(result) = result else {
+            self.wrong_sign(with, &left, &right, span);
+            return wrong(span);
+        };
+        // Numbers of two kinds become `num`, and `/` works on those only.
+        let as_num =
+            number(&l) && number(&r) && (with == Binary::Div || l == Type::Num || r == Type::Num);
+        let (left, right) = if as_num {
+            (self.as_num(left), self.as_num(right))
+        } else {
+            (left, right)
+        };
+        self.sign(with, left, right, result, private, span)
+    }
+
+    fn as_num(&self, value: Expr) -> Expr {
+        let (ty, private) = value.ty.open();
+        if *ty != Type::Int {
+            return value;
+        }
+        let want = if private {
+            Type::private(Type::Num)
+        } else {
+            Type::Num
+        };
+        self.convert(value, &want).unwrap_or_else(|value| value)
+    }
+
+    fn sign(
+        &self,
+        with: Binary,
+        left: Expr,
+        right: Expr,
+        ty: Type,
+        private: bool,
+        span: Span,
+    ) -> Expr {
+        let ty = if private { Type::private(ty) } else { ty };
+        expr(
+            ExprKind::Binary(with, Box::new(left), Box::new(right)),
+            ty,
+            span,
+        )
+    }
+
+    fn compare(
+        &mut self,
+        with: Binary,
+        left: Expr,
+        right: Expr,
+        private: bool,
+        span: Span,
+    ) -> Expr {
+        // Both become the type of the one that takes the other: `num` for an `int`, `T?` for a `T`.
+        let plain = |value: Expr| {
+            let ty = value.ty.open().0.clone();
+            Expr { ty, ..value }
+        };
+        let (left, right) = (plain(left), plain(right));
+        let (l, r) = (left.ty.clone(), right.ty.clone());
+        for (ty, side) in [(&l, &left), (&r, &right)] {
+            if !self.has_ability(ty, Ability::Equal) {
+                let shown = self.show(ty);
+                let fix = if matches!(ty, Type::Generic(..)) {
+                    format!("write `{shown}: Equal` where `{shown}` is declared")
+                } else {
+                    String::new()
+                };
+                self.error(
+                    "E019",
+                    side.span,
+                    format!(
+                        "{} can't be compared with `{}`",
+                        capital(&a(&shown)),
+                        sign(with)
+                    ),
+                    fix,
+                );
+                return wrong(span);
+            }
+        }
+        if matches!((&l, &r), (Type::Nil, ty) | (ty, Type::Nil) if !matches!(ty, Type::Maybe(_) | Type::Nil))
+        {
+            let side = if l == Type::Nil { &right } else { &left };
+            let source = self.source(side.span);
+            let always = if with == Binary::Equal {
+                "false"
+            } else {
+                "true"
+            };
+            self.error(
+                "E028",
+                span,
+                format!("`{source}` is never `nil`, so this is always `{always}`"),
+                "leave out the test",
+            );
+            return wrong(span);
+        }
+        let (left, right) = match self.convert(right, &l) {
+            Ok(right) => (left, right),
+            Err(right) => match self.convert(left, &r) {
+                Ok(left) => (left, right),
+                Err(left) => {
+                    let (l, r) = (self.show(&l), self.show(&r));
+                    let (first, second) = (self.source(left.span), self.source(right.span));
+                    let mut fix = String::new();
+                    let inside = |c: &Self, ty: &Type| match ty {
+                        Type::Named(id, _) => c.inside.get(id).cloned(),
+                        _ => None,
+                    };
+                    if inside(self, &left.ty).as_ref() == Some(&right.ty) {
+                        fix = format!("write `{l}({second})`, or `{first}.raw`");
+                    } else if inside(self, &right.ty).as_ref() == Some(&left.ty) {
+                        fix = format!("write `{r}({first})`, or `{second}.raw`");
+                    }
+                    self.error(
+                        "E010",
+                        span,
+                        format!("{} and {} are never equal", capital(&a(&l)), a(&r)),
+                        fix,
+                    );
+                    return wrong(span);
+                }
+            },
+        };
+        self.sign(with, left, right, Type::Bool, private, span)
+    }
+
+    fn wrong_sign(&mut self, with: Binary, left: &Expr, right: &Expr, span: Span) {
+        let (l, r) = (left.ty.open().0, right.ty.open().0);
+        let shown = sign(with);
+        if with == Binary::Add && (*l == Type::Text || *r == Type::Text) {
+            let text = self
+                .joined(left)
+                .zip(self.joined(right))
+                .map(|(l, r)| format!("\"{l}{r}\""));
+            let fix = match &text {
+                Some(text) => format!("write `{text}`"),
+                None => "write `\"{a}{b}\"`".to_string(),
+            };
+            let error = self.error("E028", span, "`+` doesn't join text", fix);
+            if let Some(text) = text {
+                error.edit(span, text);
+            }
+            return;
+        }
+        let (left_type, right_type) = (self.show(l), self.show(r));
+        let fix = match (with, l, r) {
+            (_, Type::Time, Type::Time) => "`time - time` gives a `duration`".to_string(),
+            (_, Type::Duration, Type::Int | Type::Num)
+            | (_, Type::Int | Type::Num, Type::Duration) => {
+                "say which unit the number has, as in `300ms`".to_string()
+            }
+            (_, Type::Generic(..), _) => {
+                format!("write `{left_type}: Order`, or take a function that gives a number")
+            }
+            _ if self.inside.contains_key(&id_of(l)) || self.inside.contains_key(&id_of(r)) => {
+                "take the value inside with `.raw`".to_string()
+            }
+            _ => String::new(),
+        };
+        let message = if left_type == right_type {
+            format!("`{shown}` doesn't work on two values of the type `{left_type}`")
+        } else {
+            format!(
+                "`{shown}` doesn't work on {} and {}",
+                a(&left_type),
+                a(&right_type)
+            )
+        };
+        self.error("E028", span, message, fix);
+    }
+
+    /// The value as a part of a text: `Hello ` for `"Hello "` and `{name}` for a name.
+    fn joined(&self, value: &Expr) -> Option<String> {
+        let source = self.source(value.span);
+        if source.contains('\n') {
+            return None;
+        }
+        if matches!(value.kind, ExprKind::Text(_)) && source.len() >= 2 && source.starts_with('"') {
+            return Some(source[1..source.len() - 1].to_string());
+        }
+        let plain = matches!(
+            value.ty.open().0,
+            Type::Text
+                | Type::Int
+                | Type::Num
+                | Type::Bool
+                | Type::Duration
+                | Type::Time
+                | Type::Date
+        );
+        plain.then(|| format!("{{{source}}}"))
+    }
+
+    fn or_else(
+        &mut self,
+        left: &'a tree::Expr,
+        right: &'a tree::Expr,
+        hint: Option<&Type>,
+        span: Span,
+    ) -> Expr {
+        let left_hint = hint.map(|ty| Type::maybe(ty.clone()));
+        let left = self.plain(left, left_hint.as_ref());
+        let ty = self.known(&left.ty);
+        let (inner, private) = ty.open();
+        let of = match inner {
+            Type::Maybe(of) => (**of).clone(),
+            ty if ty.is_wrong() => {
+                self.plain(right, Some(&Type::Wrong));
+                return wrong(span);
+            }
+            _ => {
+                let source = self.source(left.span);
+                self.error(
+                    "E015",
+                    span,
+                    format!("`{source}` is never `nil`, so `??` does nothing"),
+                    "leave out the `??` and what follows",
+                )
+                .edit(
+                    Span {
+                        start: left.span.end,
+                        end: span.end,
+                    },
+                    "",
+                );
+                return wrong(span);
+            }
+        };
+        let right = self.plain(right, Some(&of));
+        let other = self.known(&right.ty);
+        let private = private || other.open().1;
+        // `a ?? b ?? 0`: the middle one can be missing too.
+        let other = other.open().0.clone();
+        let mut left = left;
+        let of = match (&of, &other) {
+            (Type::Int, Type::Num) => {
+                // An `int` that may be missing becomes a `num` that may be.
+                let ty = Type::maybe(Type::Num);
+                left = expr(ExprKind::ToNum(Box::new(left)), ty, span);
+                Type::Num
+            }
+            _ => of,
+        };
+        let want = if matches!(other, Type::Maybe(_) | Type::Nil) {
+            Type::maybe(of)
+        } else {
+            of
+        };
+        let want = if private { Type::private(want) } else { want };
+        let role = Role::Other("what stands before the `??` is");
+        let right = self.fit(right, &want, role);
+        if right.ty.is_wrong() {
+            return wrong(span);
+        }
+        self.sign(Binary::OrElse, left, right, want, false, span)
+    }
+
+    // What a test shows.
+
+    /// Locals of the type `T?` that are there when this is true, or when it's false. Only what can't change meanwhile: a `let`
+    /// and an input. A proposal from the plan. To take it out, give back nothing here.
+    pub fn facts(&self, value: &Expr, when: bool) -> Vec<LocalId> {
+        match &value.kind {
+            ExprKind::Binary(with @ (Binary::Equal | Binary::NotEqual), left, right) => {
+                let local = match (&left.kind, &right.kind) {
+                    (ExprKind::Local(id), ExprKind::Nil) | (ExprKind::Nil, ExprKind::Local(id)) => {
+                        *id
+                    }
+                    _ => return vec![],
+                };
+                let fixed = matches!(
+                    self.ctx.locals[local].kind,
+                    LocalKind::Let | LocalKind::Input
+                );
+                if fixed && (*with == Binary::NotEqual) == when {
+                    vec![local]
+                } else {
+                    vec![]
+                }
+            }
+            ExprKind::Binary(Binary::And, left, right) if when => {
+                let mut facts = self.facts(left, when);
+                facts.extend(self.facts(right, when));
+                facts
+            }
+            ExprKind::Binary(Binary::Or, left, right) if !when => {
+                let mut facts = self.facts(left, when);
+                facts.extend(self.facts(right, when));
+                facts
+            }
+            ExprKind::Unary(Unary::Not, of) => self.facts(of, !when),
+            _ => vec![],
+        }
+    }
+
+    // Choices.
+
+    /// `gives` says that a value is wanted from it.
+    pub fn if_(
+        &mut self,
+        branches: &'a [tree::Branch],
+        otherwise: Option<&'a tree::Block>,
+        hint: Option<&Type>,
+        gives: bool,
+        span: Span,
+    ) -> Expr {
+        let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
+        let mut done = vec![];
+        for branch in branches {
+            let scope = (self.ctx.visible.len(), self.ctx.there.len());
+            let condition = match &branch.condition {
+                tree::Condition::Is(value) => Condition::Is(self.condition(value)),
+                tree::Condition::Let(name, value) => {
+                    let value = self.plain(value, None);
+                    let ty = self.known(&value.ty);
+                    let of = match ty.open() {
+                        (Type::Maybe(of), true) => Type::private((**of).clone()),
+                        (Type::Maybe(of), false) => (**of).clone(),
+                        (ty, _) if ty.is_wrong() => Type::Wrong,
+                        _ => {
+                            let source = self.source(value.span);
+                            self.error(
+                                "E015",
+                                value.span,
+                                format!("`{source}` is never `nil`, so `if let` asks nothing"),
+                                format!("write `let {} = {source}`", name.text),
+                            );
+                            Type::Wrong
+                        }
+                    };
+                    let local = self.add_local(name, of, LocalKind::Let);
+                    Condition::Let(local.unwrap_or(0), value)
+                }
+            };
+            let (yes, no) = match &condition {
+                Condition::Is(value) => (self.facts(value, true), self.facts(value, false)),
+                Condition::Let(..) => (vec![], vec![]),
+            };
+            self.ctx.there.extend(yes);
+            let body = self.branch(&branch.body, hint, gives);
+            self.ctx.visible.truncate(scope.0);
+            self.ctx.there.truncate(scope.1);
+            // What comes after knows that this one was false.
+            self.ctx.there.extend(no);
+            done.push(Branch { condition, body });
+        }
+        let otherwise = otherwise.map(|block| self.branch(block, hint, gives));
+        self.ctx.visible.truncate(visible);
+        self.ctx.there.truncate(there);
+        if !gives {
+            let leaves = done
+                .iter()
+                .all(|branch| super::statements::leaves(&branch.body))
+                && otherwise.as_ref().is_some_and(super::statements::leaves);
+            let ty = if leaves { Type::Never } else { Type::Nil };
+            let kind = ExprKind::If {
+                branches: done,
+                otherwise,
+            };
+            return expr(kind, ty, span);
+        }
+        let Some(mut last) = otherwise else {
+            let word = Span {
+                start: span.start,
+                end: span.start + 2,
+            };
+            self.error(
+                "E044",
+                word,
+                "This `if` has to give a value, but it has no `else`",
+                "add `else { .. }` with the value for every other case",
+            );
+            return wrong(span);
+        };
+        let mut blocks: Vec<&mut Block> = done
+            .iter_mut()
+            .map(|branch| &mut branch.body)
+            .chain([&mut last])
+            .collect();
+        let ty = self.join_blocks(&mut blocks, hint);
+        let kind = ExprKind::If {
+            branches: done,
+            otherwise: Some(last),
+        };
+        expr(kind, ty, span)
+    }
+
+    /// A branch of an `if` or a `match`. When a value is wanted, it's one expression or it leaves.
+    fn branch(&mut self, block: &'a tree::Block, hint: Option<&Type>, gives: bool) -> Block {
+        if !gives {
+            return self.block(block);
+        }
+        if let [
+            tree::Stmt {
+                kind:
+                    tree::StmtKind::Expr {
+                        value,
+                        handler: None,
+                    },
+                ..
+            },
+        ] = block.statements.as_slice()
+        {
+            let value = self.branch_value(value, hint);
+            return Block {
+                statements: vec![],
+                value: Some(Box::new(value)),
+                span: block.span,
+            };
+        }
+        let done = self.block(block);
+        if !super::statements::leaves(&done) {
+            let end = Span {
+                start: block.span.start,
+                end: block.span.start + 1,
+            };
+            let empty = block.statements.is_empty();
+            self.error(
+                "E044",
+                end,
+                if empty {
+                    "This branch is empty, but it has to give a value"
+                } else {
+                    "This branch has to give a value, so it's one expression or it leaves"
+                },
+                "write only the value, or work it out before the `if`",
+            );
+            return Block {
+                value: Some(Box::new(wrong(block.span))),
+                ..done
+            };
+        }
+        done
+    }
+
+    fn branch_value(&mut self, value: &'a tree::Expr, hint: Option<&Type>) -> Expr {
+        match hint {
+            // What a function gives may fail: the call in a branch hands its error on.
+            Some(want @ Type::OrError(..)) => self.result_value(value, want),
+            Some(want) if !want.has_open() => self.value(value, want, Role::Result),
+            _ => self.plain(value, hint),
+        }
+    }
+
+    /// Makes the values of all branches one type.
+    fn join_blocks(&mut self, blocks: &mut [&mut Block], hint: Option<&Type>) -> Type {
+        if let Some(want) = hint
+            && !want.has_open()
+        {
+            // Each was fitted already, so only a branch that never ends has another type.
+            let all_leave = blocks.iter().all(|block| {
+                block
+                    .value
+                    .as_ref()
+                    .is_none_or(|value| value.ty == Type::Never)
+            });
+            return if all_leave { Type::Never } else { want.clone() };
+        }
+        let mut values = vec![];
+        for block in blocks.iter_mut() {
+            values.push(
+                block
+                    .value
+                    .take()
+                    .map_or(expr(ExprKind::Wrong, Type::Never, block.span), |value| {
+                        *value
+                    }),
+            );
+        }
+        let had: Vec<bool> = values
+            .iter()
+            .map(|value| value.ty != Type::Never || !matches!(value.kind, ExprKind::Wrong))
+            .collect();
+        let values = self.join(values, Role::Branch);
+        let ty = values
+            .iter()
+            .find(|value| !value.ty.is_wrong())
+            .map(|value| value.ty.clone());
+        let any_wrong = values.iter().any(|value| value.ty == Type::Wrong);
+        for ((block, value), had) in blocks.iter_mut().zip(values).zip(had) {
+            if had {
+                block.value = Some(Box::new(value));
+            }
+        }
+        match ty {
+            Some(ty) => ty,
+            None if any_wrong => Type::Wrong,
+            None => Type::Never,
+        }
+    }
+
+    pub fn match_(
+        &mut self,
+        value: &'a tree::Expr,
+        arms: &'a [tree::Arm],
+        hint: Option<&Type>,
+        gives: bool,
+        span: Span,
+    ) -> Expr {
+        let value = self.plain(value, None);
+        let ty = self.known(&value.ty);
+        let (inner, private) = ty.open();
+        let (id, types) = match inner {
+            Type::Named(id, of) if matches!(self.nodes[*id], Node::Enum(_)) => (*id, of.clone()),
+            ty if ty.is_wrong() => {
+                // The arms may hold mistakes of their own.
+                for arm in arms {
+                    self.arm_body(arm, &[], hint, gives);
+                }
+                return wrong(span);
+            }
+            _ => {
+                let (source, shown) = (self.source(value.span), self.show(&ty));
+                let fix = match inner {
+                    Type::Maybe(of) if matches!(**of, Type::Named(..)) => {
+                        format!("write `if let x = {source} {{ match x {{ }} }}`")
+                    }
+                    Type::Maybe(_) => format!("write `if let x = {source} {{ }}`"),
+                    _ => "use `if`".to_string(),
+                };
+                self.error(
+                    "E010",
+                    value.span,
+                    format!(
+                        "`match` goes over the cases of an `enum`, but `{source}` is {}",
+                        a(&shown)
+                    ),
+                    fix,
+                );
+                return wrong(span);
+            }
+        };
+        let cases = self.cases(id);
+        let shown = self.path_of(id);
+        let mut seen: Vec<usize> = vec![];
+        let mut rest: Option<Span> = None;
+        let mut done = vec![];
+        let mut good = true;
+        for arm in arms {
+            if let Some(first) = rest {
+                let file = self.ctx.file;
+                self.error(
+                    "E025",
+                    arm.span,
+                    "This is never reached, because `_` before it takes every case",
+                    "put the `_` last",
+                )
+                .note(file, first, "the `_` is here");
+                break;
+            }
+            let (case, types) = match &arm.pattern {
+                tree::Pattern::Any => {
+                    rest = Some(arm.span);
+                    (None, vec![])
+                }
+                tree::Pattern::Case { name, values } => {
+                    let Some(at) = cases.iter().position(|case| case.name == name.text) else {
+                        good = false;
+                        let names: Vec<String> = cases
+                            .iter()
+                            .enumerate()
+                            .filter(|(at, _)| !seen.contains(at))
+                            .map(|(_, case)| case.name.clone())
+                            .collect();
+                        let close = super::closest(&name.text, names.iter().map(String::as_str))
+                            .map(str::to_string);
+                        let fix = match &close {
+                            Some(close) => format!("write `.{close}`"),
+                            None => format!("it has {}", all_of(&names[..names.len().min(8)])),
+                        };
+                        let error = self.error(
+                            "E006",
+                            name.span,
+                            format!("`{shown}` has no case `{}`", name.text),
+                            fix,
+                        );
+                        if let Some(close) = close {
+                            error.edit(name.span, close);
+                        }
+                        self.arm_body(arm, &[], hint, gives);
+                        continue;
+                    };
+                    if seen.contains(&at) {
+                        self.error(
+                            "E025",
+                            name.span,
+                            format!("`.{}` is here twice, and only the first counts", name.text),
+                            "leave out one of them",
+                        );
+                    }
+                    seen.push(at);
+                    let case = &cases[at];
+                    let mut types: Vec<Type> = case
+                        .values
+                        .iter()
+                        .map(|(_, ty)| ty.fill(id, &types))
+                        .collect();
+                    if private {
+                        types = types.into_iter().map(Type::private).collect();
+                    }
+                    if !values.is_empty() && values.len() != types.len() {
+                        self.error(
+                            "E025",
+                            name.span,
+                            format!(
+                                "`.{}` holds {}, but {} named here",
+                                name.text,
+                                count(types.len(), "value"),
+                                if values.len() == 1 {
+                                    "1 is".to_string()
+                                } else {
+                                    format!("{} are", values.len())
+                                }
+                            ),
+                            if types.is_empty() {
+                                format!("write only `.{}`", name.text)
+                            } else {
+                                "write a name for each, or `_` for one you don't use".to_string()
+                            },
+                        );
+                        types = vec![Type::Wrong; values.len()];
+                    }
+                    (Some(at), types)
+                }
+            };
+            let (names, body) = self.arm_body(arm, &types, hint, gives);
+            done.push(Arm { case, names, body });
+        }
+        let missing: Vec<String> = cases
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| !seen.contains(at))
+            .map(|(_, case)| format!(".{}", case.name))
+            .collect();
+        let word = Span {
+            start: span.start,
+            end: span.start + 5,
+        };
+        let outside = self.files[self.decls[id].file].from != From::App
+            && self.decls[id].file != self.ctx.file;
+        if rest.is_none() && good {
+            if !missing.is_empty() {
+                let some = &missing[..missing.len().min(6)];
+                let more = missing.len() - some.len();
+                let names = if more > 0 {
+                    format!("{} and {more} more", all_of(some))
+                } else {
+                    all_of(some)
+                };
+                self.error(
+                    "E023",
+                    word,
+                    format!("This `match` doesn't cover {names}"),
+                    format!(
+                        "add `{} => ..`, or `_ => ..` for every other case",
+                        missing[0]
+                    ),
+                );
+            } else if outside {
+                let from = if self.decls[id].file == self.language {
+                    "the engine".to_string()
+                } else {
+                    format!("the plugin `{}`", self.files[self.decls[id].file].name)
+                };
+                self.error(
+                    "E024",
+                    word,
+                    format!("`{shown}` comes from {from}, and a newer one can add a case"),
+                    "add `_ => ..` for cases that don't exist yet",
+                );
+            }
+        }
+        let mut blocks: Vec<&mut Block> = done.iter_mut().map(|arm| &mut arm.body).collect();
+        let ty = if !gives {
+            let leaves =
+                !blocks.is_empty() && blocks.iter().all(|block| super::statements::leaves(block));
+            if leaves { Type::Never } else { Type::Nil }
+        } else {
+            self.join_blocks(&mut blocks, hint)
+        };
+        let value = Box::new(value);
+        expr(ExprKind::Match { value, arms: done }, ty, span)
+    }
+
+    fn arm_body(
+        &mut self,
+        arm: &'a tree::Arm,
+        types: &[Type],
+        hint: Option<&Type>,
+        gives: bool,
+    ) -> (Vec<Option<LocalId>>, Block) {
+        let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
+        let mut names = vec![None; types.len()];
+        if let tree::Pattern::Case { values, .. } = &arm.pattern {
+            for (at, name) in values.iter().enumerate() {
+                let ty = types.get(at).cloned().unwrap_or(Type::Wrong);
+                let local = self.add_local(name, ty, LocalKind::Let);
+                if let Some(place) = names.get_mut(at) {
+                    *place = local;
+                }
+            }
+        }
+        let body = match &arm.body {
+            tree::SmallBody::Block(block) => self.branch(block, hint, gives),
+            tree::SmallBody::Expr(value) if gives => {
+                let value = self.branch_value(value, hint);
+                Block {
+                    statements: vec![],
+                    span: value.span,
+                    value: Some(Box::new(value)),
+                }
+            }
+            tree::SmallBody::Expr(value) => Block {
+                statements: vec![self.statement_value(value, None)],
+                value: None,
+                span: value.span,
+            },
+        };
+        self.ctx.visible.truncate(visible);
+        self.ctx.there.truncate(there);
+        (names, body)
+    }
+
+    // Failing.
+
+    /// How an error of the kind `from` goes on as one of the kind `to`.
+    pub fn pass(&self, from: Id, to: Id) -> Option<Pass> {
+        if from == to {
+            Some(Pass::Same)
+        } else if to == self.known.error {
+            Some(Pass::Plain)
+        } else {
+            self.case_with_error(to).map(Pass::Inside)
+        }
+    }
+
+    pub fn fail(
+        &mut self,
+        why: &'a tree::Expr,
+        message: Option<&'a tree::Expr>,
+        span: Span,
+    ) -> Expr {
+        let never = |kind: ExprKind| expr(kind, Type::Never, span);
+        let word = Span {
+            start: span.start,
+            end: span.start + 4,
+        };
+        let kind = match &self.ctx.result {
+            Some(Type::OrError(_, kind)) => *kind,
+            Some(Type::Wrong) => {
+                self.plain(why, Some(&Type::Wrong));
+                return never(ExprKind::Wrong);
+            }
+            result => {
+                let result = result.clone();
+                self.cannot_fail(
+                    word,
+                    result.as_ref(),
+                    "`fail` ends a function that gives a `T!`",
+                );
+                self.infer(why, Some(&Type::Wrong));
+                return never(ExprKind::Wrong);
+            }
+        };
+        let want = Type::named(kind, &[]);
+        let value = self.plain(why, Some(&want));
+        let ty = self.known(&value.ty);
+        let shown = self.path_of(kind);
+        let pass = match ty.open() {
+            (ty, _) if ty.is_wrong() => return never(ExprKind::Wrong),
+            (Type::Text, false) => {
+                self.kind_is_lost(&value, why);
+                match self.pass(self.known.error, kind) {
+                    Some(pass) => pass,
+                    None => {
+                        self.error(
+                            "E040",
+                            span,
+                            format!("`{shown}` has no case that holds an `Error`, so `fail` with a text can't become one"),
+                            format!("name a case, as in `fail(.{})`, or add `Other(Error)` to `{shown}`", self.cases(kind).first().map_or("Name", |case| &case.name)),
+                        );
+                        return never(ExprKind::Wrong);
+                    }
+                }
+            }
+            (Type::Named(from, _), false) if matches!(self.nodes[*from], Node::Enum(_)) => {
+                match self.pass(*from, kind) {
+                    Some(pass) if self.case_without_message(*from).is_none() => pass,
+                    _ => {
+                        self.kinds_differ(*from, kind, value.span);
+                        return never(ExprKind::Wrong);
+                    }
+                }
+            }
+            _ => {
+                let role = Role::Other("`fail` takes a text or an error, not");
+                let got = self.show(&ty);
+                if ty.open().1 {
+                    self.fit(value, &Type::Text, Role::Message);
+                } else {
+                    self.error(
+                        "E010",
+                        value.span,
+                        format!("{role} {}", a(&got)),
+                        "say why it failed, as in `fail(\"There is no network\")`",
+                    );
+                }
+                return never(ExprKind::Wrong);
+            }
+        };
+        let is_text = *ty.open().0 == Type::Text;
+        let message = message.map(|text| Box::new(self.value(text, &Type::Text, Role::Message)));
+        if let Some(text) = &message
+            && is_text
+        {
+            self.error(
+                "E020",
+                text.span,
+                "A second text says nothing more",
+                "write one text, or an error and a text: `fail(err, \"why\")`",
+            );
+        }
+        never(ExprKind::Fail {
+            why: Box::new(value),
+            pass,
+            message,
+        })
+    }
+
+    /// Points at the line where an error becomes only a text, because its kind can't be found out after that.
+    fn kind_is_lost(&mut self, value: &Expr, tree: &'a tree::Expr) {
+        let found = match &value.kind {
+            ExprKind::Message(of) => Some((of, true)),
+            ExprKind::Text(pieces) => pieces.iter().find_map(|piece| match piece {
+                Piece::Value(Expr {
+                    kind: ExprKind::Message(of),
+                    ..
+                }) => Some((of, false)),
+                _ => None,
+            }),
+            _ => None,
+        };
+        let Some((of, whole)) = found else { return };
+        let ExprKind::Local(_) = of.kind else { return };
+        let Type::Named(from, _) = of.ty else { return };
+        let kind = match &self.ctx.result {
+            Some(Type::OrError(_, kind)) => *kind,
+            _ => return,
+        };
+        if self.pass(from, kind).is_none() {
+            return;
+        }
+        let err = self.source(of.span).to_string();
+        let text = self.source(tree.span).to_string();
+        let first = self
+            .cases(from)
+            .first()
+            .map_or(String::new(), |case| case.name.clone());
+        let right = if whole {
+            err.clone()
+        } else {
+            format!("{err}, {text}")
+        };
+        self.error(
+            "W02",
+            tree.span,
+            format!("Only the text of `{err}` goes on from here. Whoever calls this can no longer tell its kind, such as `.{first}`"),
+            format!("write `fail({right})`"),
+        )
+        .edit(tree.span, right);
+    }
+
+    pub fn kinds_differ(&mut self, from: Id, to: Id, span: Span) {
+        let (left, right) = (self.path_of(from), self.path_of(to));
+        self.error(
+            "E040",
+            span,
+            format!("An error of the kind `{left}` can't become a `{right}` by itself"),
+            format!("handle it with `else err {{ }}` and pick a case of `{right}`, or add `Other(Error)` to `{right}`"),
+        );
+    }
+
+    /// `fail` or `else fail` where nobody would get the error.
+    pub fn cannot_fail(&mut self, span: Span, result: Option<&Type>, message: &str) {
+        let owner = self.ctx.owner.filter(|_| self.ctx.depth == 0);
+        let function = owner.and_then(|id| match self.nodes[id] {
+            Node::Fn(it) => Some(it),
+            _ => None,
+        });
+        match (function, result) {
+            (Some(it), Some(result)) => {
+                let shown = self.show(result);
+                let name = &it.name.text;
+                self.error(
+                    "E041",
+                    span,
+                    format!("{message}, but `{name}` gives `{shown}`"),
+                    format!("write `-> {shown}!` as the result of `{name}`"),
+                );
+            }
+            _ => {
+                self.error(
+                    "E041",
+                    span,
+                    format!("{message}, and here nobody would get the error"),
+                    "handle it here: show `err.message`, and leave with `return`",
+                );
+            }
+        }
+    }
+}
+
+fn id_of(ty: &Type) -> Id {
+    match ty {
+        Type::Named(id, _) => *id,
+        _ => usize::MAX,
+    }
+}

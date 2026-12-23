@@ -59,8 +59,7 @@ on stops.changed { changes =>
   for change in changes {
     match change {
       .Added(stop) => { alerts.show("New stop: {stop.name}") }
-      .Removed(_) => { }
-      .Changed(_, _) => { }
+      _ => { }
     }
   }
 }
