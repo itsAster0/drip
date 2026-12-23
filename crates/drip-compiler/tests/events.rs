@@ -53,7 +53,9 @@ fn outcome(text: &str, name: &str) -> String {
                 Some(_) => "failed".into(),
                 None => "passed".into(),
             },
-            _ => built.show(id, &results).unwrap_or_else(|why| format!("error {why}")),
+            _ => built
+                .show(id, &results)
+                .unwrap_or_else(|why| format!("error {why}")),
         },
         Outcome::Bug(failure) => match failure.bug {
             drip_code::Bug::Stop(number) => built.stop(number).unwrap_or("").into(),
@@ -87,13 +89,29 @@ fn text(module: &Module) -> String {
         of => module.scopes[usize::from(of) - 1].name.clone(),
     };
     for scope in &module.scopes {
-        out += &format!("scope {} in {}, key {}\n", scope.name, kind(scope.parent), scope.key.len());
+        out += &format!(
+            "scope {} in {}, key {}\n",
+            scope.name,
+            kind(scope.parent),
+            scope.key.len()
+        );
     }
     for state in &module.states {
-        out += &format!("state {}: {} in {} = {}\n", state.name, state.means, kind(state.scope), state.first);
+        out += &format!(
+            "state {}: {} in {} = {}\n",
+            state.name,
+            state.means,
+            kind(state.scope),
+            state.first
+        );
     }
     for effect in &module.effects {
-        out += &format!("effect {} {} -> {}\n", effect.name, effect.inputs.len(), effect.results.len());
+        out += &format!(
+            "effect {} {} -> {}\n",
+            effect.name,
+            effect.inputs.len(),
+            effect.results.len()
+        );
     }
     for start in &module.starts {
         let after = if start.after { "after " } else { "" };
@@ -104,7 +122,11 @@ fn text(module: &Module) -> String {
     }
     for (at, func) in module.funcs.iter().enumerate() {
         let mut line = format!("{at}:");
-        for (flag, name) in [(func.inside, "inside"), (func.pauses, "pauses"), (func.sets, "sets")] {
+        for (flag, name) in [
+            (func.inside, "inside"),
+            (func.pauses, "pauses"),
+            (func.sets, "sets"),
+        ] {
             if flag {
                 line += &format!(" {name}");
             }
@@ -119,7 +141,9 @@ fn text(module: &Module) -> String {
                 Op::Open | Op::Current => format!(" {:?} {}", ins.op, kind(ins.k as u16)),
                 Op::Call | Op::Together => format!(" {:?} {k}", ins.op),
                 Op::Ret => format!(" Ret {}", func.results.len()),
-                Op::Move | Op::Take | Op::Int | Op::Bool | Op::Text | Op::NoRow | Op::Nil => continue,
+                Op::Move | Op::Take | Op::Int | Op::Bool | Op::Text | Op::NoRow | Op::Nil => {
+                    continue;
+                }
                 op => format!(" {op:?}"),
             };
         }
@@ -154,7 +178,11 @@ fn the_module_is_what_the_table_says() {
         }
     }
     if std::env::var_os("DRIP_WRITE").is_some() {
-        std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/events.txt"), all).unwrap();
+        std::fs::write(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/events.txt"),
+            all,
+        )
+        .unwrap();
         return;
     }
     assert!(wrong.is_empty(), "{wrong}");
@@ -163,12 +191,36 @@ fn the_module_is_what_the_table_says() {
 #[test]
 fn what_ends_a_run_says_why() {
     let cases = [
-        ("test \"a\" { check(Random.int(1, 2) == 1) }", "a", "This effect has no answer. Give it one with `answer(..)`"),
-        ("use http\nneeds Http(\"a.com\")\nfn main() { Http.get(\"/\") else { return } }", "main", "needs http.Http.get"),
-        ("state n = 1\nfn late() -> nil! {\n  wait(1ms)\n  fail(\"no\")\n}\nfn inner() { late() else undo }\nfn main() -> int {\n  n = 2\n  inner()\n  return n\n}", "main", "stopped"),
-        ("scope A(key n: int) { state x = 1 }\nfn main() -> int in A { x }", "main", "The scope that this needs isn't open"),
-        ("scope A(key n: int) { state x = 1 }\nfn main() -> int {\n  let a = A.open(1)\n  A.close()\n  return go_on(a)\n}\nfn go_on(a: A) -> int {\n  wait(1ms)\n  return a.x\n}", "main", "stopped"),
-        ("state n = 1 % zero()\nfn zero() -> int { 0 }\nfn main() -> int { n }", "main", "DivZero"),
+        (
+            "test \"a\" { check(Random.int(1, 2) == 1) }",
+            "a",
+            "This effect has no answer. Give it one with `answer(..)`",
+        ),
+        (
+            "use http\nneeds Http(\"a.com\")\nfn main() { Http.get(\"/\") else { return } }",
+            "main",
+            "needs http.Http.get",
+        ),
+        (
+            "state n = 1\nfn late() -> nil! {\n  wait(1ms)\n  fail(\"no\")\n}\nfn inner() { late() else undo }\nfn main() -> int {\n  n = 2\n  inner()\n  return n\n}",
+            "main",
+            "stopped",
+        ),
+        (
+            "scope A(key n: int) { state x = 1 }\nfn main() -> int in A { x }",
+            "main",
+            "The scope that this needs isn't open",
+        ),
+        (
+            "scope A(key n: int) { state x = 1 }\nfn main() -> int {\n  let a = A.open(1)\n  A.close()\n  return go_on(a)\n}\nfn go_on(a: A) -> int {\n  wait(1ms)\n  return a.x\n}",
+            "main",
+            "stopped",
+        ),
+        (
+            "state n = 1 % zero()\nfn zero() -> int { 0 }\nfn main() -> int { n }",
+            "main",
+            "DivZero",
+        ),
     ];
     for (text, name, want) in cases {
         assert_eq!(outcome(text, name), want, "{text}");

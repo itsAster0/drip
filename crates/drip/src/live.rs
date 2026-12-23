@@ -35,7 +35,7 @@ pub fn run(
     mut sleep: impl FnMut(Duration) -> bool,
 ) -> Outcome {
     let mut said = Said::default();
-    let mut live = Live::new(Vm::empty(limits), module, &mut said);
+    let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
     let start = live.vm.name(start);
     if said.0.is_empty() {
         live.event(&mut said, APP, start, vec![]);
