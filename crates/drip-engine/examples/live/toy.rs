@@ -6,6 +6,7 @@
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kind, Rest, Start, State, Value};
 use drip_code::{Checked, check};
 use drip_engine::live::{APP, End, Live, Out, Outside};
+use drip_engine::saved::Saved;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -80,6 +81,8 @@ pub struct Module {
     pub gone: Vec<u32>,
     /// The key of a scope whose first values have a bug
     pub bad: Option<u64>,
+    /// The names of states that are `saved`
+    pub saved: Vec<u32>,
 }
 
 enum Next {
@@ -167,6 +170,45 @@ impl Toy {
     fn write(&mut self, engine: &mut impl Engine, cell: Cell, value: u64) {
         engine.changes(cell, self.get(cell));
         self.set(cell, value);
+    }
+
+    /// A record has fields 20 and 21.
+    fn outside(&self, value: u64, deep: usize) -> Option<Value> {
+        let Some(row) = as_row(value) else {
+            return as_number(value).map(Value::Int);
+        };
+        if deep == 100 {
+            return None;
+        }
+        let field = |column| self.outside(self.get(Cell::Field { column, row }), deep + 1);
+        Some(Value::Record(vec![field(20)?, field(21)?]))
+    }
+
+    fn slot(&mut self, value: &Value) -> u64 {
+        match value {
+            Value::Int(n) => number(*n),
+            Value::Record(fields) => {
+                let fields = [20, 21].into_iter().zip(fields);
+                let row = fields.map(|(column, v)| (column, self.slot(v))).collect();
+                self.rows.push(Some(row));
+                (self.rows.len() as u64 - 1) << 1 | 1
+            }
+            _ => panic!("no such value here"),
+        }
+    }
+
+    /// All are 0, apart from what the phone kept.
+    fn first_values(&mut self, scope: u64, engine: &impl Engine) {
+        let kind = self.scopes[&scope].1;
+        for first in 0..self.cells.len() as u32 {
+            if self.cells[first as usize].0 == kind
+                && !self.state.contains_key(&(scope, first))
+                && let Some(values) = engine.saved(scope, first)
+            {
+                let value = self.slot(&values[0]);
+                self.state.insert((scope, first), value);
+            }
+        }
     }
 
     fn cell(&self, version: u64, scope: u64, name: u32) -> Option<Cell> {
@@ -351,9 +393,21 @@ impl Interpreter for Toy {
 
     fn load(&mut self, version: u64, _: Checked) -> Code {
         let module = self.new.take().expect("a module that loads");
-        let kind = |kind| Kind { kind, parent: 0 };
-        let kinds = (1..10).filter(|k| !module.gone.contains(k)).map(kind);
+        // The numbers of the test come first, so that they are their own names.
+        for state in &module.states {
+            while self.names.len() <= state.1 as usize {
+                self.names.push(format!("state {}", self.names.len()));
+            }
+        }
+        let kinds = (1..10).filter(|k| !module.gone.contains(k));
+        let kinds = kinds.map(|kind| Kind {
+            kind,
+            name: self.name(&format!("kind {kind}")),
+            parent: 0,
+        });
+        let kinds = kinds.collect();
         let state = |state: &(u32, u32, u64)| {
+            let means = self.name(&format!("type {}", state.2));
             let known = self.cells.iter().position(|c| c == state);
             let first = known.unwrap_or_else(|| {
                 self.cells.push(*state);
@@ -364,7 +418,8 @@ impl Interpreter for Toy {
                 name: state.1,
                 first: first as u32,
                 count: 1,
-                saved: false,
+                saved: module.saved.contains(&state.1),
+                means,
             }
         };
         let states = module.states.iter().map(state).collect();
@@ -376,7 +431,7 @@ impl Interpreter for Toy {
             after: after(name).is_some(),
         };
         let code = Code {
-            kinds: kinds.collect(),
+            kinds,
             states,
             starts: module.funcs.iter().map(start).collect(),
         };
@@ -389,12 +444,16 @@ impl Interpreter for Toy {
         assert!(self.frames.values().all(|f| f.version != version));
     }
 
-    fn open(&mut self, scope: u64, parent: u64, kind: u32, key: u64, _: &mut impl Engine) -> bool {
+    fn open(&mut self, scope: u64, parent: u64, kind: u32, key: u64, engine: &mut impl Engine) -> bool {
         self.scopes.insert(scope, (parent, kind, key));
+        self.first_values(scope, engine);
         self.modules.values().all(|m| m.bad != Some(key))
     }
 
-    fn fill(&mut self, _: &mut impl Engine) -> usize {
+    fn fill(&mut self, engine: &mut impl Engine) -> usize {
+        for scope in self.scopes.keys().copied().collect::<Vec<_>>() {
+            self.first_values(scope, engine);
+        }
         0
     }
 
@@ -418,6 +477,15 @@ impl Interpreter for Toy {
 
     fn forget(&mut self, scope: u64, first: u32) {
         self.state.remove(&(scope, first));
+    }
+
+    fn key(&self, key: u64) -> Vec<Value> {
+        vec![Value::Int(key as i64)]
+    }
+
+    fn values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
+        let value = self.get(Cell::State { scope, value });
+        Some(vec![self.outside(value, 0)?])
     }
 
     fn begin(
@@ -597,12 +665,16 @@ pub struct App {
 
 impl App {
     pub fn new(module: Module) -> Self {
+        Self::with(module, None)
+    }
+
+    pub fn with(module: Module, saved: Option<Saved>) -> Self {
         let vm = Toy {
             new: Some(Rc::new(module)),
             ..Toy::default()
         };
         let mut phone = Phone::default();
-        let live = Live::new(vm, no_module(), &mut phone);
+        let live = Live::new(vm, no_module(), saved, &mut phone);
         App { live, phone }
     }
 
@@ -748,6 +820,7 @@ impl App {
             Out::Joined { task } => format!("joined {task}"),
             Out::Refused => "refused".into(),
             Out::BadFirst => "bad first".into(),
+            Out::NotSaved(error) => format!("not saved: {error}"),
         };
         or_dash(said.iter().map(text).collect(), ", ")
     }

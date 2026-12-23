@@ -6,6 +6,7 @@ mod toy;
 
 use drip_code::border::Value;
 use drip_engine::live::APP;
+use drip_engine::saved::Saved;
 use toy::{App, Ins, Ins::*, Module};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
@@ -857,4 +858,111 @@ fn does_not_fit() {
     app.event(APP, 1, 0);
     app.live.answer(&mut app.phone, 3, vec![Value::Nil]);
     app.heard("refused, began 2 0, start 3 1 0, ended 2 bug");
+}
+
+// States that are `saved`
+
+/// A folder for one test, new at the start and gone at the end.
+struct Folder(std::path::PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let name = format!("drip-live-{}-{name}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir(&path).expect("a new folder");
+        Folder(path)
+    }
+
+    /// The app starts with what an earlier one left here.
+    fn start(&self, mut module: Module) -> App {
+        module.saved = vec![LIKES, OTHER];
+        App::with(module, Some(Saved::open(&self.0).expect("it opens")))
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The app and each account have their own. With another type it counts as never saved, and the old value stays on the phone.
+#[test]
+fn saved_comes_back() {
+    let folder = Folder::new("comes-back");
+    let version = |shape| {
+        let states = [(0, LIKES, shape), (ACCOUNT, OTHER, INT)];
+        let funcs: [(u32, &[Ins]); 3] = [
+            (1, &[Write(0, LIKES, 0), Enter(0, ACCOUNT, 1)]),
+            (2, &[Write(0, OTHER, 0)]),
+            (3, &[Enter(0, ACCOUNT, 2)]),
+        ];
+        module(&states, &funcs)
+    };
+    let account = |app: &App| app.live.scopes().last().unwrap().0;
+    let mut app = folder.start(version(INT));
+    app.event(APP, 1, 4);
+    app.event(account(&app), 2, 7);
+    app.event(APP, 3, 0);
+    app.holds(account(&app), OTHER, 0);
+    app.event(APP, 1, 5);
+    app.holds(account(&app), OTHER, 7);
+    drop(app);
+
+    folder.start(version(TEXT)).holds(APP, LIKES, 0);
+    let mut app = folder.start(version(INT));
+    app.holds(APP, LIKES, 5);
+    app.event(APP, 1, 6);
+    app.holds(account(&app), OTHER, 7);
+}
+
+/// An event sets the value of its account, closes that and opens the same one again. The new one finds it.
+#[test]
+fn saved_before_it_closes() {
+    let folder = Folder::new("closes");
+    let again = [Write(0, OTHER, 0), Exit(1, ACCOUNT), Enter(1, ACCOUNT, 1), Bug];
+    let funcs: [(u32, &[Ins]); 2] = [(1, &[Enter(0, ACCOUNT, 1)]), (2, &again)];
+    let mut app = folder.start(module(&[(ACCOUNT, OTHER, INT)], &funcs));
+    app.event(APP, 1, 0);
+    app.event(3, 2, 7);
+    app.heard("began 2 0, opened 3, ended 2 done 0, began 4 0, closed 3, opened 5, ended 4 bug");
+    app.holds(5, OTHER, 7);
+}
+
+/// What `else undo` and a bug take back isn't on the phone either.
+#[test]
+fn saved_and_taken_back() {
+    let folder = Folder::new("taken-back");
+    let version = || {
+        let like = [Write(0, LIKES, 0), Call(1, 1, 0, true)];
+        let bug = [Write(0, LIKES, 0), Bug];
+        let set = [Write(0, LIKES, 0)];
+        module(&[(0, LIKES, INT)], &[(1, &like), (2, &bug), (3, &set)])
+    };
+    let mut app = folder.start(version());
+    app.event(APP, 3, 1);
+    app.event(APP, 1, 2);
+    app.answer(4, None);
+    app.event(APP, 2, 3);
+    drop(app);
+    folder.start(version()).holds(APP, LIKES, 1);
+}
+
+/// Only a field of the record changes. Later a new version comes that has this state, after one without it.
+#[test]
+fn saved_records() {
+    let folder = Folder::new("records");
+    let make = [Make(1), Set(1, 20, 0), Write(0, LIKES, 1)];
+    let change = [Read(1, 0, LIKES), Set(1, 21, 0)];
+    let version = |states: &[_]| module(states, &[(1, &make), (2, &change)]);
+    let both = [(0, LIKES, INT), (0, OTHER, INT)];
+    let mut app = folder.start(version(&both));
+    app.event(APP, 1, 4);
+    app.event(APP, 2, 5);
+    drop(app);
+    let mut app = folder.start(version(&both[1..]));
+    let mut new = version(&both);
+    new.saved = vec![LIKES];
+    app.load(new, RELEASED);
+    assert_eq!(app.value(app.state(APP, LIKES), 1), "(4 5)");
 }

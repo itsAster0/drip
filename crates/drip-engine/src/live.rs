@@ -6,12 +6,15 @@
 
 mod notes;
 mod scopes;
+mod store;
 
+use crate::saved::{self, Saved};
 use drip_code::Checked;
 pub use drip_code::border::APP;
 use drip_code::border::{Cell, Code, Engine, Interpreter, Rest, Start, State, Value};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
+use store::Store;
 
 /// What the engine tells the app.
 pub trait Outside {
@@ -72,6 +75,8 @@ pub enum Out {
     Refused,
     /// The first value of a state has a bug. In the app or after a new version, the state is zero. Any other scope didn't open.
     BadFirst,
+    /// What the last event changed in a `saved` stays in memory only.
+    NotSaved(saved::Error),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -206,6 +211,7 @@ impl Version {
 struct Here<'a> {
     scopes: &'a Scopes,
     notes: &'a mut Notes,
+    store: &'a mut Option<Store>,
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
 }
@@ -214,11 +220,18 @@ impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
         if let Some(task) = &mut self.task {
             (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
+            if let Some(store) = &mut self.store {
+                store.touch(cell);
+            }
         }
     }
 
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         self.scopes.current(parent, kind).map(|s| s.number)
+    }
+
+    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        self.store.as_ref()?.read(scope, first)
     }
 
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
@@ -243,12 +256,13 @@ pub struct Live<I> {
     /// Something changed since `after` was filled.
     changed: bool,
     notes: Notes,
+    store: Option<Store>,
 }
 
 /// What happens from outside.
 impl<I: Interpreter> Live<I> {
-    /// The app starts. Its first version is 0.
-    pub fn new(vm: I, module: Checked, out: &mut impl Outside) -> Self {
+    /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
+    pub fn new(vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
         let mut live = Live {
             vm,
             next: APP + 1,
@@ -259,8 +273,10 @@ impl<I: Interpreter> Live<I> {
             after: Vec::new(),
             changed: false,
             notes: Notes::new(),
+            store: saved.map(Store::new),
         };
         let code = live.vm.load(0, module);
+        live.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(APP, 0, 0, 0) {
             out.say(Out::BadFirst);
@@ -377,7 +393,8 @@ impl<I: Interpreter> Live<I> {
     pub fn load(&mut self, out: &mut impl Outside, module: Checked, now: bool) {
         // The number is only taken when the version stays.
         let number = self.next;
-        let new = Version::new(number, self.vm.load(number, module));
+        let code = self.vm.load(number, module);
+        let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
         let full = self.versions.len() == 2 && self.versions.iter().all(|v| self.needs(v.number));
         if !(now || fits && !full) {
@@ -396,8 +413,15 @@ impl<I: Interpreter> Live<I> {
         self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
         self.tidy(out);
-        if self.vm.fill(&mut here(&self.scopes, &mut self.notes)) > 0 {
+        self.learn(&code);
+        let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+        if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
+        }
+        if let Some(store) = &mut self.store {
+            for scope in &self.scopes.0 {
+                store.opened(scope.number, &self.vm);
+            }
         }
         self.settle(out);
     }
@@ -429,15 +453,32 @@ impl<I: Interpreter> Live<I> {
 
     /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
     pub fn clean(&mut self, work: usize) -> bool {
-        self.vm.clean(work, &here(&self.scopes, &mut self.notes))
+        let engine = &here(&self.scopes, &mut self.notes, &mut self.store);
+        self.vm.clean(work, engine)
+    }
+
+    /// For `hold`, `let_go`, `flush` and the like.
+    pub fn saved(&mut self) -> Option<&mut Saved> {
+        self.store.as_mut().map(|store| &mut store.saved)
+    }
+
+    fn learn(&mut self, code: &Code) {
+        if let Some(store) = &mut self.store {
+            store.learn(code, &self.vm);
+        }
     }
 }
 
 /// For what runs in no task.
-fn here<'a>(scopes: &'a Scopes, notes: &'a mut Notes) -> Here<'a> {
+fn here<'a>(
+    scopes: &'a Scopes,
+    notes: &'a mut Notes,
+    store: &'a mut Option<Store>,
+) -> Here<'a> {
     Here {
         scopes,
         notes,
+        store,
         task: None,
     }
 }
@@ -579,6 +620,7 @@ impl<I: Interpreter> Live<I> {
             let mut here = Here {
                 scopes: &self.scopes,
                 notes: &mut self.notes,
+                store: &mut self.store,
                 task: Some(task),
             };
             let rest = self.vm.run(number, &mut here);
@@ -612,11 +654,15 @@ impl<I: Interpreter> Live<I> {
     }
 
     fn back(&mut self, task: &mut Task, from: u32) {
-        let (vm, changed) = (&mut self.vm, &mut self.changed);
+        let (vm, changed, store) = (&mut self.vm, &mut self.changed, &mut self.store);
         // Others may have seen what it changed before its last pause.
         let took = |part| *changed |= part < task.part && !task.quiet;
-        self.notes
-            .back(&mut task.notes, from, took, |cell, old| vm.set(cell, old));
+        self.notes.back(&mut task.notes, from, took, |cell, old| {
+            vm.set(cell, old);
+            if let Some(store) = store {
+                store.touch(cell);
+            }
+        });
     }
 
     /// Starts all parts of a task, which waits for them.
@@ -674,7 +720,13 @@ impl<I: Interpreter> Live<I> {
                 let event = self.queue.remove(at);
                 self.start(out, Job::On, false, event.scope, event.start, event.inputs);
             } else {
-                return;
+                break;
+            }
+        }
+        if let Some(store) = &mut self.store {
+            store.collect(&self.vm);
+            if let Err(error) = store.write() {
+                out.say(Out::NotSaved(error));
             }
         }
     }
@@ -860,8 +912,22 @@ impl<I: Interpreter> Live<I> {
 impl<I: Interpreter> Live<I> {
     /// Gives all states of a new scope their first values.
     fn open_states(&mut self, scope: u64, parent: u64, kind: u32, key: u64) -> bool {
-        let engine = &mut here(&self.scopes, &mut self.notes);
-        self.vm.open(scope, parent, kind, key, engine)
+        if let Some(store) = &mut self.store {
+            // One with the same key may have closed just now.
+            store.collect(&self.vm);
+            let key = if kind == 0 { Vec::new() } else { self.vm.key(key) };
+            store.open(scope, parent, kind, &key);
+        }
+        let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+        let good = self.vm.open(scope, parent, kind, key, engine);
+        if let Some(store) = &mut self.store {
+            if good || scope == APP {
+                store.opened(scope, &self.vm);
+            } else {
+                store.close(scope);
+            }
+        }
+        good
     }
 
     fn add_scope(
@@ -947,6 +1013,14 @@ impl<I: Interpreter> Live<I> {
 
     /// Between runs, versions and scopes go that nothing needs any more, and their state with them.
     fn tidy(&mut self, out: &mut impl Outside) {
+        let all_stays =
+            self.versions.len() == 1 && self.scopes.0.iter().all(|s| s.stage == Stage::Open);
+        if all_stays {
+            return;
+        }
+        if let Some(store) = &mut self.store {
+            store.collect(&self.vm);
+        }
         let mut old = Vec::new();
         for at in (1..self.versions.len()).rev() {
             if !self.needs(self.versions[at].number) {
@@ -987,6 +1061,9 @@ impl<I: Interpreter> Live<I> {
                 }
             }
             self.vm.close(number);
+            if let Some(store) = &mut self.store {
+                store.close(number);
+            }
             self.scopes.0.remove(at);
         }
         // Also state whose type changed: it starts again.

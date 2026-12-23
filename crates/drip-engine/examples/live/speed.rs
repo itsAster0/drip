@@ -116,6 +116,12 @@ impl Interpreter for Fields {
     fn forget(&mut self, _: u64, _: u32) {
         unreachable!()
     }
+    fn key(&self, _: u64) -> Vec<Value> {
+        unreachable!()
+    }
+    fn values(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+        unreachable!()
+    }
     fn begin_single(&mut self, _: u64, _: u64) {
         unreachable!()
     }
@@ -161,7 +167,7 @@ fn app() -> (Live<Fields>, Phone) {
     };
     let mut phone = Phone(0);
     let module = check(Module::default()).expect("an empty module");
-    let mut live = Live::new(fields, module, &mut phone);
+    let mut live = Live::new(fields, module, None, &mut phone);
     for _ in 0..10 {
         live.event(&mut phone, APP, WAITS, Vec::new());
     }
