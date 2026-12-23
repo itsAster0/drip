@@ -8,6 +8,8 @@ version = "0.0.0"
 dependencies = [
  "drip-code",
  "drip-compiler",
+ "drip-engine",
+ "drip-release",
  "drip-vm",
 ]
 
@@ -27,6 +29,7 @@ name = "drip-compiler"
 version = "0.0.0"
 dependencies = [
  "drip-code",
+ "drip-engine",
  "drip-vm",
 ]
 

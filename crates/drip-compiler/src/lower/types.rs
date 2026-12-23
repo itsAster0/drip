@@ -345,12 +345,7 @@ impl<'t> Types<'t> {
 
     /// A name that no other file has.
     pub fn path(&self, id: Id) -> String {
-        let decl = &self.app.decls[id];
-        let file = &self.app.files[decl.file];
-        match file.from {
-            From::Language => decl.name.clone(),
-            _ => format!("{}.{}", file.name, decl.name),
-        }
+        self.app.path(id)
     }
 
     /// A type with everything in it that an old value depends on: also the cases of each `enum`. A record is only named, because

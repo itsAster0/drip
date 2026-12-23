@@ -595,10 +595,33 @@ impl<'t> Lower<'t> {
     // Effects.
 
     fn effect_name(&self, id: Id, at: usize) -> String {
+        self.app.effect_name(id, at)
+    }
+
+    /// The effect with all of its parts, or only this one.
+    pub(super) fn has(&self, id: Id, part: Option<usize>) -> bool {
         let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
-            return String::new();
+            return false;
         };
-        format!("{}.{}", self.types.path(id), calls[at].name)
+        let mut parts = part.map_or(0..calls.len(), |at| at..at + 1);
+        parts.all(|at| (self.has)(id, at))
+    }
+
+    /// The addresses that this file may reach with an effect.
+    fn hosts(&self, effect: Id) -> Vec<&'t str> {
+        let of = |decl: &'t Decl| match &decl.kind {
+            DeclKind::Needs { effect: of, inputs } if *of == effect => inputs.first(),
+            _ => None,
+        };
+        let here = self.app.decls.iter();
+        let here = here
+            .filter(|decl| decl.file == self.f.code.file)
+            .filter_map(of);
+        let values = here.flatten().filter_map(|body| body.block.value.as_ref());
+        let mut hosts: Vec<&str> = values.filter_map(|value| written(value)).collect();
+        hosts.sort_unstable();
+        hosts.dedup();
+        hosts
     }
 
     fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
@@ -631,6 +654,7 @@ impl<'t> Lower<'t> {
         if name == "Clock.move" {
             self.cannot(span, "`Clock.move` works only in a test", "");
         }
+        let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
         (self.ask(name, given.concat(), &result), result)
     }
 

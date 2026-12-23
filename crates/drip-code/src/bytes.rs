@@ -6,7 +6,8 @@ use crate::{
 };
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 4;
+/// Of the instructions and their bytes.
+pub const VERSION: u32 = 4;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [

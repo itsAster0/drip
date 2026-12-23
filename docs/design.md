@@ -261,25 +261,24 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
 
 ### What a plugin needs from the phone
 
-Each plugin has a `plugin.drip` that says so. The form isn't final:
+A plugin with a native half is a folder: `plugins/camera/camera.drip`, its code in `plugins/camera/native`, and a `plugin.drip` that says
+what the code needs. Its name is that of the folder:
 
 ```
-name: "camera"
-version: "1.2.0"
 android {
   permission: "android.permission.CAMERA" for Camera.photo, Camera.scan
   min: 24
 }
 ```
 
-`drip build` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after
+`drip release` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after
 Android has merged all the libraries into it.
 
 | Found | Result |
 |---|---|
-| A used feature lacks its permission | The build fails, names the script's line and shows the line to add. `drip fix` adds it |
+| A used feature lacks its permission | The build fails, names the script's line and shows the line to add |
 | A permission that nothing uses | A warning, because the store asks about it |
-| The app supports older Android versions than the plugin | The build fails, unless the code checks `has` first |
+| The app supports older Android versions than the plugin | The build fails. `has` can't help, because it's worked out for an app build and not for a phone |
 
 - A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
 - The same will hold for `Info.plist` on iPhone.
@@ -361,7 +360,7 @@ An example. Build 41 is in use, and the app gets a scanner:
 
 1. Add the plugin `camera` and send build 42 to the store. Its list has `Camera.scan`. The list of 41 doesn't.
 2. Write the screen: `if has Camera.scan { ScanButton() } else { TypeTheCode() }`. Without the `else`, the build fails and
-   names build 41.
+   names build 41 and the line.
 3. Release over the air. It's made twice: 42 gets the button, and 41 gets the text field without any trace of the scanner.
 4. When nobody uses 41 any more, take it off the list. The build then says that the `else` can go.
 

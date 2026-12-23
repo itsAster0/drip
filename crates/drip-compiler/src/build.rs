@@ -4,8 +4,9 @@ use crate::emit;
 use crate::error::Error;
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
-use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, Tables, apply, lower};
-use crate::typed::{App, Id};
+use crate::lower::{Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
+use crate::typed::{App, Decl, DeclKind, Event, Id, On};
+use drip_code::needs::without_hosts;
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -38,17 +39,49 @@ pub struct Run {
 ///
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, false)
+    build_all(app, wanted, Tells::Nothing, &|_, _| true)
+}
+
+/// The same, for an app build that has only some parts of the effects. `has X { }` is worked out here, and nothing of the other
+/// branch gets into the module. An `on` for something that the build lacks is left out, because it can never happen there.
+/// [`Built::asks`] says what is still used.
+pub fn build_for<'t>(
+    app: &'t App,
+    wanted: &[Id],
+    has: &'t dyn Fn(Id, usize) -> bool,
+) -> Result<Built<'t>, Vec<Error>> {
+    let mut wanted = wanted.to_vec();
+    wanted.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
+        let (effect, part) = event_of(decl)?;
+        has(effect, part).then_some(id)
+    }));
+    build_all(app, &wanted, Tells::Changes, has)
+}
+
+/// What an `on Push.opened` waits for.
+fn event_of(decl: &Decl) -> Option<(Id, usize)> {
+    match &decl.kind {
+        DeclKind::On(On {
+            event: Event::Effect(effect, part),
+            ..
+        }) => Some((*effect, *part)),
+        _ => None,
+    }
 }
 
 /// The same, to run them on this computer. Each function without inputs and each test gets a start that asks for the effect
 /// [`GAVE`](crate::GAVE) with its results, and every `on change` goes along.
 pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
-    build_all(app, wanted, true)
+    build_all(app, wanted, Tells::All, &|_, _| true)
 }
 
-fn build_all<'t>(app: &'t App, wanted: &[Id], tells: bool) -> Result<Built<'t>, Vec<Error>> {
-    let (mut made, starts) = lower(app, wanted, tells);
+fn build_all<'t>(
+    app: &'t App,
+    wanted: &[Id],
+    tells: Tells,
+    has: Has<'t>,
+) -> Result<Built<'t>, Vec<Error>> {
+    let (mut made, starts) = lower(app, wanted, tells, has);
     let mut ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
     ids.extend(&made.others);
     let all = made.reached(&good(&made, &ids));
@@ -298,7 +331,67 @@ fn good(made: &Made, ids: &[FuncId]) -> Vec<FuncId> {
         .collect()
 }
 
+/// A place where a module asks for something that the engine or a plugin does.
+pub struct Ask {
+    /// As the engine knows it, without addresses.
+    pub name: String,
+    /// The effect and its part. Nothing for what only the language has, such as `wait`.
+    pub of: Option<(Id, usize)>,
+    /// The web addresses that it may reach.
+    pub hosts: Vec<String>,
+    pub place: Place,
+}
+
 impl Built<'_> {
+    /// Everything that the module asks for, in the order of its functions.
+    pub fn asks(&self) -> Vec<Ask> {
+        let decls = self.app.decls.iter().enumerate();
+        let parts = decls.flat_map(|(id, decl)| match &decl.kind {
+            DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (id, at)).collect(),
+            _ => vec![],
+        });
+        let known: HashMap<String, (Id, usize)> = parts
+            .map(|(id, at)| (self.app.effect_name(id, at), (id, at)))
+            .collect();
+        let mut asks = vec![];
+        for (func, places) in self.module.funcs.iter().zip(&self.places) {
+            for (ins, &place) in func.code.iter().zip(places) {
+                if ins.op == Op::Ask {
+                    let name = &self.module.effects[ins.k as usize].name;
+                    // What follows the name of a screen isn't a host.
+                    let (name, hosts) = match name.starts_with("ask ") {
+                        true => (&**name, vec![]),
+                        false => without_hosts(name),
+                    };
+                    asks.push(Ask {
+                        name: name.into(),
+                        of: known.get(name).copied(),
+                        hosts: hosts.into_iter().map(String::from).collect(),
+                        place,
+                    });
+                }
+            }
+        }
+        asks
+    }
+
+    /// The events that something in the module waits for: each effect with its part.
+    pub fn events(&self) -> Vec<(Id, usize)> {
+        let runs = self.runs.iter();
+        runs.filter_map(|run| event_of(&self.app.decls[run.decl]))
+            .collect()
+    }
+
+    /// The states of the module that stay on the phone.
+    pub fn saved(&self) -> Vec<Id> {
+        let states = self.module.states.iter();
+        let names: HashSet<&str> = states.map(|it| &*it.name).collect();
+        (0..self.app.decls.len())
+            .filter(|&id| matches!(self.app.decls[id].kind, DeclKind::State { saved: true, .. }))
+            .filter(|&id| names.contains(&*self.app.path(id)))
+            .collect()
+    }
+
     /// Where an instruction of the module comes from.
     pub fn place(&self, func: usize, at: usize) -> Option<Place> {
         self.places.get(func)?.get(at).copied()

@@ -665,6 +665,18 @@ answer Http
 >>> http_test plugin
 use http
 answer Http
+=== E084 This address can't be used
+`needs` says which hosts a file may ask, and the engine compares each address with them. So a host is written there as a plain text,
+and an effect for the web takes `host: text`, with `url: text` as the first input of its functions. `*.example.com` stands for
+everything that ends with `.example.com`.
+--- wrong
+use http
+needs Http("https://a.com/")
+fn f() { Http.get("/") else { return } }
+--- right
+use http
+needs Http("a.com")
+fn f() { Http.get("/") else { return } }
 === E090 A private value would get out
 What is `private` goes only to places that say so. That holds for everything made from it as well.
 --- wrong

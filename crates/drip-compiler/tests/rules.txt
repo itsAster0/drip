@@ -2333,3 +2333,80 @@ fn f() -> int { items.len }
 app:2:17: E006: There is no name called `items`
   2 | fn f() -> int { items.len }
     |                 ^^^^^
+=== The web: a file says which addresses it needs
+--- good
+use http
+needs Http("a.com")
+needs Http("*.b.com")
+fn f() { Http.get("https://x.b.com/") else { return } }
+--- bad
+use http
+let host = "a.com"
+needs Http(host)
+fn f() { Http.get("/") else { return } }
+--- says
+app:3:12: E084: This address is only known later
+  3 | needs Http(host)
+    |            ^^^^
+  Fix: write it here as a text, so that everyone can see where the file sends something
+=== The web: only the host of an address
+--- good
+use http
+needs Http("a.com:8443")
+fn f() { Http.get("/") else { return } }
+--- bad
+use http
+needs Http("https://a.com")
+fn f() { Http.get("/") else { return } }
+--- says
+app:2:12: E084: `https://a.com` can't be an address here: it takes only the host, without `https://` and without what follows
+  2 | needs Http("https://a.com")
+    |            ^^^^^^^^^^^^^^^
+  Fix: write it like `"example.com"`
+=== The web: a host has small letters
+--- good
+use http
+needs Http("localhost")
+fn f() { Http.get("/") else { return } }
+--- bad
+use http
+needs Http("A.com")
+fn f() { Http.get("/") else { return } }
+--- says
+app:2:12: E084: `A.com` can't be an address here: a host has only small letters without accents, digits, `-` and `.`
+  2 | needs Http("A.com")
+    |            ^^^^^^^
+  Fix: write it like `"example.com"`
+=== The web: an effect for it takes each address first
+--- good
+pub effect Web(host: text) { get(url: text) -> text!  on lost: nil }
+--- bad
+pub effect Web(host: text) { get(path: text) -> text! }
+--- says
+app:1:30: E084: The first input of `get` isn't `url: text`
+  1 | pub effect Web(host: text) { get(path: text) -> text! }
+    |                              ^^^
+  Fix: the engine compares it with the `host` that a file needs
+=== The web: an effect asks only for hosts
+--- good
+pub effect Files { read(folder: text, name: text) -> text! }
+--- bad
+pub effect Files(folder: text) { read(name: text) -> text! }
+--- says
+app:1:18: E084: An effect can only ask for `host: text`
+  1 | pub effect Files(folder: text) { read(name: text) -> text! }
+    |                  ^^^^^^
+  Fix: leave the other inputs to its functions
+=== The web: the file of an effect needs its addresses too
+--- good
+effect Web(host: text) { get(url: text) -> text! }
+needs Web("a.com")
+fn f() -> text! { Web.get("/") }
+--- bad
+effect Web(host: text) { get(url: text) -> text! }
+fn f() -> text! { Web.get("/") }
+--- says
+app:2:19: E080: This file doesn't say that it needs `Web`
+  2 | fn f() -> text! { Web.get("/") }
+    |                   ^^^^^^^^^^^^
+  Fix: write `needs Web(host: ..)` at the top of the file

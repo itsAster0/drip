@@ -25,7 +25,7 @@
 //! Worth knowing: a call of an input that is a function says nothing in `does`, because only its callers know. Each effect counts
 //! as a pause, also the clock. [`Decl::scope`] is worked out for functions without `pub` that use the names of a scope.
 //!
-//! Not checked here: an `enum` that holds itself, the address in `needs`, whether an engine has a feature, whether a plugin
+//! Not checked here: an `enum` that holds itself, whether a plugin
 //! does each effect, and whether the scope of a screen is open where it's opened.
 
 use crate::error::Span;
@@ -73,6 +73,28 @@ pub enum Type {
 pub struct App {
     pub files: Vec<File>,
     pub decls: Vec<Decl>,
+}
+
+impl App {
+    /// The path of a declaration, as it's in the module: `http.Page`.
+    pub fn path(&self, id: Id) -> String {
+        let decl = &self.decls[id];
+        let file = &self.files[decl.file];
+        match file.from {
+            From::Language => decl.name.clone(),
+            _ => format!("{}.{}", file.name, decl.name),
+        }
+    }
+
+    /// What the module calls a part of an effect, without the addresses that it may reach.
+    pub fn effect_name(&self, effect: Id, part: usize) -> String {
+        match &self.decls[effect].kind {
+            DeclKind::Effect { calls, .. } => {
+                format!("{}.{}", self.path(effect), calls[part].name)
+            }
+            _ => String::new(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -386,6 +408,18 @@ pub enum HandlerKind {
         error: Option<LocalId>,
         body: Block,
     },
+}
+
+/// A text without anything that is only known later.
+pub(crate) fn written(value: &Expr) -> Option<&str> {
+    match &value.kind {
+        ExprKind::Text(pieces) => match &**pieces {
+            [] => Some(""),
+            [Piece::Text(text)] => Some(text),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// How an error of one kind becomes one of another.
