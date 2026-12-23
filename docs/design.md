@@ -282,8 +282,9 @@ A native half with a repaired bug but the same functions also needs the store. U
 A plugin's own version follows the same rule: `drip plugin check` compares it with its last release and says whether its
 native half changed, and whether an app that uses it would break.
 
-**An update never gets more rights than the store build has.** A new permission needs the store. A new web address in `needs`
-needs it too, unless the user agrees to it in the app first.
+**A new Android permission always needs the store.** A new web address in `needs` may come over the air, and `drip release`
+lists it so that nobody adds one by accident. The risk: somebody with the update key could send data anywhere. This can
+become stricter later, by asking the user or needing the store.
 
 An example. Build 41 is in use, and the app gets a scanner:
 
