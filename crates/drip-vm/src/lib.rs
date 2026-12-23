@@ -14,7 +14,7 @@ mod world;
 
 pub use arena::Arena;
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Rest};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Rest, Value};
 use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
@@ -87,6 +87,9 @@ struct Nobody;
 impl Engine for Nobody {
     fn changes(&mut self, _: Cell, _: u64) {}
     fn current(&self, _: u64, _: u32) -> Option<u64> {
+        None
+    }
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
         None
     }
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}

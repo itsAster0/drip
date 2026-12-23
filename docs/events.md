@@ -126,6 +126,10 @@ answered after them.
 
 At the start of the app: `load`, then `open` for scope 1. When that gives `false`, the app goes on, and what has no value is zero.
 
+**Saved values.** After each call from outside, all that it changed in a `saved` goes to [the files](saved.md) together. So an event
+that waits is saved in parts, one for each pause, as a bug takes them back. A later `else undo` is saved too. The key of a value is made
+of the names and keys of the scopes around it, and its own name. A first value isn't saved before something changes it.
+
 **When something from outside doesn't fit** its types, `begin` and `answer` give `false`. An event is dropped then. An answer ends the
 task as by a bug.
 
@@ -160,6 +164,8 @@ pub struct Code {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Kind {
     pub kind: u32,
+    /// What the script calls it.
+    pub name: u32,
     /// The kind around it. 0 is the app.
     pub parent: u32,
 }
@@ -175,6 +181,8 @@ pub struct State {
     pub first: u32,
     pub count: u32,
     pub saved: bool,
+    /// For a `saved`: a name whose text says all that `first` stands for. It's the same text in every release that can read the value.
+    pub means: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -188,7 +196,7 @@ pub struct Start {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
-/// The record that nobody may write is `Nil` too: its fields can hold it again, so written out it would never end.
+/// `Nil` is also the record that nobody may write, so that a result that doesn't count needs no made-up fields.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,
@@ -241,6 +249,9 @@ pub trait Engine {
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
+    /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it
+    /// when nothing is there or it doesn't have the types.
+    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
     /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
@@ -275,6 +286,11 @@ pub trait Interpreter {
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
+
+    /// The values behind the key of a scope.
+    fn key_values(&self, key: u64) -> Vec<Value>;
+    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
@@ -342,7 +358,11 @@ that concerns registers and marks.
 ## Left out for now
 
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
-- **`saved` on the disk.** The flag is there. Reading and writing [the files](saved.md) needs values as bytes.
+- **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
+  only has a new field. Its bytes stay until the script sets it.
+- **`private` fields of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
+  does, they would be in the files as they are. So an app with one must not give `Live` its files.
+- **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
