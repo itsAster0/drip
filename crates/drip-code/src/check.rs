@@ -1,5 +1,6 @@
 use crate::states::{Flow, State, give_away};
-use crate::{Func, Ins, Module, Op, Type};
+use crate::{Effect, Func, Ins, Module, Op, Scope, ScopeState, Start, Type};
+use std::collections::HashSet;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
 ///
@@ -25,7 +26,8 @@ impl Checked {
         flow.expect("the function was accepted").before(at)
     }
 
-    /// The states while function `func` waits for its `Call` at `at`. Only of the registers before `a`: the rest belong to
+    /// The states while function `func` waits for its `Call` at `at`. One that asks the engine there stands at its instruction, and
+    /// [`states`](Self::states) tells its registers. Only of the registers before `a`: the rest belong to
     /// the called function, and what was lent from them is `Unset`.
     pub fn waiting(&self, func: usize, at: usize) -> Vec<State> {
         let ins = self.0.funcs[func].code[at];
@@ -57,12 +59,36 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
     for at in 0..module.types.len() {
         type_entry(&module, at).map_err(refused(0, at))?;
     }
-    for (at, fields) in module.records.iter().enumerate() {
-        record(&module, fields).map_err(refused(0, at))?;
+    for (at, record) in module.records.iter().enumerate() {
+        fields(&module, &record.fields).map_err(refused(0, at))?;
+    }
+    let mut names = HashSet::new();
+    for (at, scope) in module.scopes.iter().enumerate() {
+        kind(&module, at, scope).map_err(refused(0, at))?;
+        let new = names.insert((scope.parent, &*scope.name));
+        need(new, TWICE).map_err(refused(0, at))?;
     }
     // All of these come before any code, because a call relies on the inputs and results of another function.
     for (func, f) in module.funcs.iter().enumerate() {
         shape(&module, f).map_err(refused(func, 0))?;
+    }
+    names.clear();
+    for (at, state) in module.states.iter().enumerate() {
+        first(&module, state).map_err(refused(0, at))?;
+        let new = names.insert((state.scope, &*state.name));
+        need(new, TWICE).map_err(refused(0, at))?;
+    }
+    for (at, effect) in module.effects.iter().enumerate() {
+        asked(&module, effect).map_err(refused(0, at))?;
+    }
+    names.clear();
+    for (at, it) in module.starts.iter().enumerate() {
+        start(&module, it).map_err(refused(0, at))?;
+        let new = names.insert((0, &*it.name));
+        need(new, TWICE).map_err(refused(0, at))?;
+    }
+    for (at, parts) in module.groups.iter().enumerate() {
+        group(&module, parts).map_err(refused(0, at))?;
     }
     for (func, f) in module.funcs.iter().enumerate() {
         for (at, ins) in f.code.iter().enumerate() {
@@ -102,13 +128,74 @@ fn type_entry(m: &Module, at: usize) -> Rule {
             );
             need(ok, "an Opt isn't of Text, List, Map or Record")
         }
+        Type::Scope(kind) => need(m.scope(kind).is_some(), "a type names an unknown scope"),
     }
 }
 
-fn record(m: &Module, fields: &[u16]) -> Rule {
+/// The app and another version know these by their names. Two with one name could have different types.
+const TWICE: &str = "two of a kind have the same name";
+
+fn fields(m: &Module, fields: &[u16]) -> Rule {
     need(fields.len() <= 256, "a record has more than 256 fields")?;
     let known = fields.iter().all(|&t| usize::from(t) < m.types.len());
     need(known, "a field has an unknown type")
+}
+
+fn kind(m: &Module, at: usize, scope: &Scope) -> Rule {
+    // The kind before it has the number `at`.
+    let outer = usize::from(scope.parent) <= at;
+    need(outer, "a scope is inside one that isn't before it")?;
+    let plain = |&t: &u16| {
+        let t = m.types.get(usize::from(t));
+        matches!(t, Some(Type::Int | Type::Bool | Type::Text))
+    };
+    need(
+        scope.key.iter().all(plain),
+        "a scope's key isn't Int, Bool or Text",
+    )
+}
+
+fn func(m: &Module, k: u32) -> Rule<&Func> {
+    let f = m.funcs.get(k as usize);
+    f.ok_or("a table names an unknown function")
+}
+
+fn first(m: &Module, state: &ScopeState) -> Rule {
+    let known = state.scope == 0 || m.scope(state.scope).is_some();
+    need(known, "a state is in an unknown scope")?;
+    let f = func(m, state.first)?;
+    need(!f.pauses && !f.sets, "a first value pauses or sets state")?;
+    need(!f.results.is_empty(), "a state holds nothing")?;
+    let takes = match state.scope {
+        0 => f.inputs == 0,
+        kind => f.inputs == 1 && m.types[usize::from(f.regs[0])] == Type::Scope(kind),
+    };
+    need(takes, "a first value takes something else than its scope")
+}
+
+fn asked(m: &Module, effect: &Effect) -> Rule {
+    let all = effect.inputs.iter().chain(&effect.results);
+    let known = all.copied().all(|t| usize::from(t) < m.types.len());
+    need(known, "an effect has an unknown type")?;
+    need(effect.results.len() <= 8, "more than 8 results")
+}
+
+fn start(m: &Module, start: &Start) -> Rule {
+    let f = func(m, start.func)?;
+    let alone = f.inputs == u8::from(f.inside) && f.results.is_empty();
+    need(
+        !start.after || alone,
+        "a function that runs after events takes or gives something",
+    )
+}
+
+fn group(m: &Module, parts: &[u32]) -> Rule {
+    need(!parts.is_empty(), "a group is empty")?;
+    parts.iter().try_for_each(|&k| {
+        let failed = func(m, k)?.results.first();
+        let ok = failed.is_some_and(|&t| m.types[usize::from(t)] == Type::Bool);
+        need(ok, "a part of a group doesn't say whether it failed")
+    })
 }
 
 fn shape(m: &Module, f: &Func) -> Rule {
@@ -127,20 +214,32 @@ fn shape(m: &Module, f: &Func) -> Rule {
     )?;
     let lendable = |(lent, t): (&bool, &u16)| !lent || m.can_lend(m.types[usize::from(*t)]);
     need(f.lent.iter().zip(&f.regs).all(lendable), CANT_LEND)?;
+    let scoped = || f.inputs > 0 && matches!(m.types[usize::from(f.regs[0])], Type::Scope(_));
+    need(
+        !f.inside || scoped(),
+        "a function is inside something else than a scope",
+    )?;
     let last = f.code.last().map(|ins| ins.op);
-    let ends = matches!(last, Some(Op::Ret | Op::Stop | Op::Back | Op::Jump));
+    let ends = matches!(
+        last,
+        Some(Op::Ret | Op::Stop | Op::Quit | Op::Back | Op::Jump)
+    );
     need(ends, "the code can run past its end")
 }
 
 const CANT_LEND: &str = "something else than a list, a map or an Opt of one is lent";
 
+const OUTSIDE: &str = "k is outside its table";
+
 /// `k` as a place in a table of `len` things.
 fn index(k: i32, len: usize) -> Rule<usize> {
     let k = usize::try_from(k).ok().filter(|&k| k < len);
-    k.ok_or("k is outside its table")
+    k.ok_or(OUTSIDE)
 }
 
 const WRONG: &str = "a register has the wrong type";
+const NO_SETS: &str = "a function changes state and doesn't say so";
+const NO_PAUSES: &str = "a function pauses and doesn't say so";
 
 struct Place<'a> {
     m: &'a Module,
@@ -169,11 +268,46 @@ impl Place<'_> {
     }
 
     /// `first`, `first + 1`, .. have these types.
+    fn all_of(&self, first: usize, types: &[Type]) -> Rule {
+        types
+            .iter()
+            .enumerate()
+            .try_for_each(|(i, &t)| need(self.ty(first + i)? == t, WRONG))
+    }
+
+    /// The same for types by their numbers.
     fn row(&self, first: usize, types: &[u16]) -> Rule {
         types.iter().enumerate().try_for_each(|(i, &t)| {
             let same = self.ty(first + i)? == self.m.types[usize::from(t)];
             need(same, WRONG)
         })
+    }
+
+    /// The kind of the scope in `r`.
+    fn scope(&self, r: u8) -> Rule<u16> {
+        match self.ty(r.into())? {
+            Type::Scope(kind) => Ok(kind),
+            _ => Err("a register isn't a scope"),
+        }
+    }
+
+    /// `r` is a scope of this kind. For the app, `r` says nothing.
+    fn of_kind(&self, r: u8, kind: u16) -> Rule {
+        need(kind == 0 || self.scope(r)? == kind, WRONG)
+    }
+
+    fn state(&self, k: i32) -> Rule<&ScopeState> {
+        Ok(&self.m.states[index(k, self.m.states.len())?])
+    }
+
+    fn may(&self, pauses: bool, sets: bool) -> Rule {
+        need(self.f.pauses || !pauses, NO_PAUSES)?;
+        need(self.f.sets || !sets, NO_SETS)
+    }
+
+    /// The function here may do all that this one may.
+    fn may_all(&self, f: &Func) -> Rule {
+        self.may(f.pauses, f.sets)
     }
 
     fn list(&self, r: u8) -> Rule<u16> {
@@ -199,7 +333,7 @@ impl Place<'_> {
 
     fn fields(&self, r: u8) -> Rule<&[u16]> {
         match self.ty(r.into())? {
-            Type::Record(at) => Ok(&self.m.records[usize::from(at)]),
+            Type::Record(at) => Ok(&self.m.records[usize::from(at)].fields),
             _ => Err("a register isn't a record"),
         }
     }
@@ -208,7 +342,7 @@ impl Place<'_> {
     fn item_field(&self, r: u8, k: i32) -> Rule<u16> {
         match self.m.types[usize::from(self.list(r)?)] {
             Type::Record(at) => {
-                let fields = &self.m.records[usize::from(at)];
+                let fields = &self.m.records[usize::from(at)].fields;
                 Ok(fields[index(k, fields.len())?])
             }
             _ => Err("a list isn't of records"),
@@ -283,7 +417,8 @@ impl Place<'_> {
 
             Op::EqI => {
                 let t = self.ty(b.into())?;
-                need(matches!(t, Int | Bool), "EqI isn't of Int or Bool")?;
+                let plain = matches!(t, Int | Bool | Type::Scope(_));
+                need(plain, "EqI isn't of Int, Bool or Scope")?;
                 self.is(c, t)?;
                 self.is(a, Bool)
             }
@@ -332,23 +467,70 @@ impl Place<'_> {
                 self.holds(a, self.opt(b)?)
             }
 
-            Op::Call => {
-                let f = &m.funcs[index(k, m.funcs.len())?];
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open => {
+                let row = m.row(Ins { op, a, b, c, k }).ok_or(OUTSIDE)?;
                 let a = usize::from(a);
                 self.ty(a)?;
-                self.row(a, &f.results)?;
-                self.row(a + f.before_inputs(), &f.regs[..usize::from(f.inputs)])
+                self.all_of(a, &row.results)?;
+                self.all_of(a + row.before_inputs(), &row.inputs)?;
+                self.may(!matches!(op, Op::Call | Op::Open), op == Op::Open)?;
+                let k = k as usize;
+                match op {
+                    Op::Call => self.may_all(&m.funcs[k]),
+                    Op::Single => self.may_all(&m.funcs[m.starts[k].func as usize]),
+                    Op::Together => m.groups[k]
+                        .iter()
+                        .try_for_each(|&f| self.may_all(&m.funcs[f as usize])),
+                    _ => Ok(()),
+                }
             }
             Op::Ret => self.row(a.into(), &self.f.results),
             Op::Stop => Ok(()),
 
+            Op::GetS => {
+                let state = self.state(k)?;
+                self.of_kind(b, state.scope)?;
+                self.row(a.into(), m.holds(state))
+            }
+            Op::SetS => {
+                let state = self.state(k)?;
+                self.may(false, true)?;
+                self.of_kind(b, state.scope)?;
+                self.row(a.into(), m.holds(state))
+            }
+            Op::KeyS => {
+                let kind = self.scope(b)?;
+                let key = &m.scope(kind).expect("the types are right").key;
+                self.holds(a, key[index(k, key.len())?])
+            }
+            Op::Outer => {
+                let kind = self.scope(b)?;
+                let outer = m.scope(kind).expect("the types are right").parent;
+                need(outer != 0, "a scope is right inside the app")?;
+                self.is(a, Type::Scope(outer))
+            }
+            Op::Current => {
+                let kind = u16::try_from(k).map_err(|_| OUTSIDE)?;
+                self.of_kind(b, m.scope(kind).ok_or(OUTSIDE)?.parent)?;
+                self.all_of(a.into(), &[Bool, Type::Scope(kind)])
+            }
+            Op::Close => {
+                self.may(false, true)?;
+                self.scope(a).map(drop)
+            }
+            Op::Undo | Op::Quit => self.may(false, true),
+
             Op::New => self.row(b.into(), self.fields(a)?),
-            Op::NoRow => self.fields(a).map(drop),
+            Op::NoRow => {
+                let zero = matches!(self.ty(a.into())?, Type::Record(_) | Type::Scope(_));
+                need(zero, "a register isn't a record or a scope")
+            }
             Op::GetF => {
                 let fields = self.fields(b)?;
                 self.holds(a, fields[index(k, fields.len())?])
             }
             Op::SetF => {
+                self.may(false, true)?;
                 let fields = self.fields(a)?;
                 self.holds(b, fields[index(k, fields.len())?])
             }
@@ -455,7 +637,7 @@ impl Place<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::OPS;
+    use crate::{OPS, Record, Row};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
         Ins { op, a, b, c, k }
@@ -479,9 +661,20 @@ mod tests {
     /// The result of a call of function 1. Its inputs, an Int and a Text, are the next two.
     const CALL: u8 = 14;
     const LIST2: u8 = 17;
-    const FROM: u8 = 18;
+    const ACCOUNT: u8 = 18;
+    /// A scope inside an account.
+    const TERM: u8 = 19;
+    /// A Bool and a term.
+    const FOUND: u8 = 20;
+    /// A term, then the account and the Text that it's opened with.
+    const OPENED: u8 = 22;
+    /// A Bool and a Text, then the Text that the effect takes.
+    const ASKED: u8 = 25;
+    /// Two times a Bool, then two times an Int.
+    const BOTH: u8 = 28;
+    const FROM: u8 = 32;
     /// The last one, an Int like `FROM`.
-    const TO: u8 = 19;
+    const TO: u8 = 33;
 
     const JUMP: &str = "a jump doesn't go forward to an instruction";
     const LOOP: &str = "a loop doesn't go back to an instruction";
@@ -505,13 +698,27 @@ mod tests {
             ins(Op::Int, CALL + 1, 0, 0, 0),
             ins(Op::Text, CALL + 2, 0, 0, 0),
             ins(Op::NewL, LIST2, 0, 0, 0),
+            ins(Op::NoRow, ACCOUNT, 0, 0, 0),
+            ins(Op::NoRow, TERM, 0, 0, 0),
+            ins(Op::Bool, FOUND, 0, 0, 0),
+            ins(Op::NoRow, FOUND + 1, 0, 0, 0),
+            ins(Op::NoRow, OPENED, 0, 0, 0),
+            ins(Op::NoRow, OPENED + 1, 0, 0, 0),
+            ins(Op::Text, OPENED + 2, 0, 0, 0),
+            ins(Op::Bool, ASKED, 0, 0, 0),
+            ins(Op::Text, ASKED + 1, 0, 0, 0),
+            ins(Op::Text, ASKED + 2, 0, 0, 0),
+            ins(Op::Bool, BOTH, 0, 0, 0),
+            ins(Op::Bool, BOTH + 1, 0, 0, 0),
+            ins(Op::Int, BOTH + 2, 0, 0, 0),
+            ins(Op::Int, BOTH + 3, 0, 0, 0),
             ins(Op::Int, FROM, 0, 0, 0),
             ins(Op::Int, TO, 0, 0, 0),
         ]
     }
 
     /// The place of the instruction in `with`, and the one after it, which is the last.
-    const AT: usize = 18;
+    const AT: usize = 32;
     const HERE: i32 = AT as i32;
     const NEXT: i32 = HERE + 1;
 
@@ -532,8 +739,35 @@ mod tests {
                 Type::Opt(3),
                 Type::List(6),
                 Type::Opt(4),
+                Type::Scope(1),
+                Type::Scope(2),
             ],
-            records: vec![vec![0, 3], vec![3, 0]],
+            records: vec![record(vec![0, 3]), record(vec![3, 0])],
+            scopes: vec![
+                Scope {
+                    name: "Account".into(),
+                    parent: 0,
+                    key: vec![3, 0],
+                },
+                Scope {
+                    name: "Term".into(),
+                    parent: 1,
+                    key: vec![3],
+                },
+            ],
+            // A Text and a Num of the account, and an Int of the app
+            states: vec![state(1, "login", 4), state(0, "count", 5)],
+            effects: vec![Effect {
+                name: "http.get".into(),
+                inputs: vec![3],
+                results: vec![2, 3],
+            }],
+            starts: vec![Start {
+                name: "sign_in".into(),
+                func: 1,
+                after: false,
+            }],
+            groups: vec![vec![3, 3]],
             ints: vec![1 << 40],
             nums: vec![0.5],
             texts: vec!["a".into()],
@@ -542,8 +776,14 @@ mod tests {
                     inputs: 2,
                     lent: vec![true, true],
                     results: vec![3],
-                    regs: vec![4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0, 9, 10, 1, 0, 3, 4, 0, 0],
+                    regs: vec![
+                        4, 5, 0, 3, 1, 2, 4, 5, 6, 7, 8, 0, 9, 10, 1, 0, 3, 4, 11, 12, 2, 12, 12,
+                        11, 3, 2, 3, 3, 2, 2, 0, 0, 0, 0,
+                    ],
                     code,
+                    pauses: true,
+                    sets: true,
+                    inside: false,
                 },
                 Func {
                     inputs: 2,
@@ -551,15 +791,42 @@ mod tests {
                     results: vec![1],
                     regs: vec![0, 3, 1],
                     code: vec![ins(Op::Num, 2, 0, 0, 0), ins(Op::Ret, 2, 0, 0, 0)],
+                    ..only(&[], &[])
                 },
-                Func {
-                    inputs: 0,
-                    lent: vec![],
-                    results: vec![],
-                    regs: vec![],
-                    code: vec![ins(Op::Ret, 0, 0, 0, 0)],
-                },
+                only(&[], &[]),
+                only(&[0], &[2]),
+                only(&[11], &[3, 1]),
+                only(&[], &[0]),
             ],
+        }
+    }
+
+    fn record(fields: Vec<u16>) -> Record {
+        let name = String::new();
+        Record { name, fields }
+    }
+
+    fn state(scope: u16, name: &str, first: u32) -> ScopeState {
+        ScopeState {
+            scope,
+            name: name.into(),
+            means: String::new(),
+            saved: false,
+            first,
+        }
+    }
+
+    /// A function that ends right away, with these inputs and results.
+    fn only(inputs: &[u16], results: &[u16]) -> Func {
+        Func {
+            inputs: inputs.len() as u8,
+            lent: vec![false; inputs.len()],
+            results: results.to_vec(),
+            regs: inputs.to_vec(),
+            code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+            pauses: false,
+            sets: false,
+            inside: false,
         }
     }
 
@@ -650,6 +917,18 @@ mod tests {
             (ins(Op::FindT, INT, TEXT, TEXT, 0), "abc"),
             (ins(Op::CutT, TEXT, TEXT, FROM, 0), "abc"),
             (ins(Op::SplitT, LIST, TEXT, TEXT, 0), "abc"),
+            (ins(Op::GetS, TEXT, ACCOUNT, 0, 0), "ab"),
+            (ins(Op::SetS, TEXT, ACCOUNT, 0, 0), "ab"),
+            (ins(Op::KeyS, INT, ACCOUNT, 0, 1), "ab"),
+            (ins(Op::Outer, ACCOUNT, TERM, 0, 0), "ab"),
+            (ins(Op::Current, FOUND, ACCOUNT, 0, 2), "ab"),
+            (ins(Op::Open, OPENED, 0, 0, 2), "a"),
+            (ins(Op::Close, TERM, 0, 0, 0), "a"),
+            (ins(Op::Ask, ASKED, 0, 0, 0), "a"),
+            (ins(Op::Single, CALL, 0, 0, 0), "a"),
+            (ins(Op::Together, BOTH, 0, 0, 0), "a"),
+            (ins(Op::Undo, 0, 0, 0, 0), ""),
+            (ins(Op::Quit, 0, 0, 0, 0), ""),
         ]
     }
 
@@ -681,11 +960,21 @@ mod tests {
                 let kind = |t: u16| std::mem::discriminant(&types[usize::from(t)]);
                 let any = matches!(
                     one.op,
-                    Op::Nil | Op::NoRow | Op::NewL | Op::LenL | Op::RemoveL | Op::NewM | Op::LenM
+                    Op::Nil
+                        | Op::NoRow
+                        | Op::NewL
+                        | Op::LenL
+                        | Op::RemoveL
+                        | Op::NewM
+                        | Op::LenM
+                        | Op::Close
                 );
                 let others = (0..=255).filter(|r| match regs.get(usize::from(*r)) {
                     // These take every type of the same kind.
-                    Some(&t) if any => kind(t) != kind(was),
+                    Some(&t) if any => {
+                        let scope = matches!(types[usize::from(t)], Type::Scope(_));
+                        kind(t) != kind(was) && !(one.op == Op::NoRow && scope)
+                    }
                     t => t != Some(&was),
                 });
                 for r in others {
@@ -724,8 +1013,22 @@ mod tests {
             assert_eq!(why(with(ins(Op::GetLF, TEXT, RECS, INT, k))), TABLE);
             assert_eq!(why(with(ins(Op::SumF, INT, RECS, 0, k))), TABLE);
         }
-        for k in [-1, 3] {
-            assert_eq!(why(with(ins(Op::Call, 0, 0, 0, k))), TABLE);
+        for (op, a, b, bad) in [
+            (Op::Call, 0, 0, [-1, 6]),
+            (Op::GetS, TEXT, ACCOUNT, [-1, 2]),
+            (Op::SetS, TEXT, ACCOUNT, [-1, 2]),
+            (Op::KeyS, TEXT, ACCOUNT, [-1, 2]),
+            (Op::Current, FOUND, ACCOUNT, [0, 3]),
+            (Op::Current, FOUND, ACCOUNT, [-1, 1 << 16 | 2]),
+            (Op::Open, OPENED, 0, [0, 3]),
+            (Op::Open, OPENED, 0, [-1, 1 << 16 | 2]),
+            (Op::Ask, ASKED, 0, [-1, 1]),
+            (Op::Single, CALL, 0, [-1, 1]),
+            (Op::Together, BOTH, 0, [-1, 1]),
+        ] {
+            for k in bad {
+                assert_eq!(why(with(ins(op, a, b, 0, k))), TABLE, "{op:?} {k}");
+            }
         }
     }
 
@@ -802,11 +1105,9 @@ mod tests {
     #[test]
     fn only_lists_maps_and_opts_of_them_are_lent() {
         assert!(check(with(ins(Op::Lend, MAP, MAP_IN, 0, 0))).is_ok());
-        let mut m = with(ins(Op::Lend, OPT_LIST, OPT_LIST + 7, 0, 0));
+        let mut m = with(ins(Op::Lend, OPT_LIST, TO + 1, 0, 0));
         m.funcs[0].regs.push(10);
-        m.funcs[0]
-            .code
-            .insert(0, ins(Op::Nil, OPT_LIST + 7, 0, 0, 0));
+        m.funcs[0].code.insert(0, ins(Op::Nil, TO + 1, 0, 0, 0));
         assert!(check(m).is_ok());
         for r in [INT, TEXT, NUM, BOOL, REC, OPT] {
             assert_eq!(why(with(ins(Op::Lend, r, r, 0, 0))), CANT_LEND);
@@ -827,6 +1128,7 @@ mod tests {
                 results: vec![],
                 regs: vec![t],
                 code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+                ..only(&[], &[])
             };
             assert_eq!(check(m).err().map(|r| r.why), (!good).then_some(CANT_LEND));
         }
@@ -866,7 +1168,7 @@ mod tests {
             lent: vec![false],
             results: vec![0, 3],
             regs: vec![1],
-            code: vec![ins(Op::Stop, 0, 0, 0, 0)],
+            ..only(&[], &[])
         };
         assert!(check(m.clone()).is_ok());
         m.funcs[1].regs = vec![3];
@@ -882,19 +1184,21 @@ mod tests {
         // With 256 registers, the one after 255 isn't register 0.
         let mut m = with(ins(Op::New, REC, 255, 0, 0));
         m.funcs[0].regs.resize(256, 0);
-        m.records[0] = vec![0, 4];
+        m.records[0].fields = vec![0, 4];
         let last = m.funcs[0].code.len() - 2;
         m.funcs[0].code.insert(last, ins(Op::Int, 255, 0, 0, 0));
         assert_eq!(why(m), "there is no such register");
         // The second one has another type.
         let mut m = with(ins(Op::New, REC, INT, 0, 0));
-        m.records[0][1] = 1;
+        m.records[0].fields[1] = 1;
         assert_eq!(why(m), WRONG);
     }
 
     #[test]
     fn comparing_needs_two_of_one_type() {
         assert!(check(with(ins(Op::EqI, BOOL, BOOL, BOOL, 0))).is_ok());
+        assert!(check(with(ins(Op::EqI, BOOL, TERM, TERM, 0))).is_ok());
+        assert!(check(with(ins(Op::EqI, BOOL, TERM, ACCOUNT, 0))).is_err());
         assert!(check(with(ins(Op::EqI, BOOL, BOOL, INT, 0))).is_err());
         assert!(check(with(ins(Op::EqI, BOOL, NUM, NUM, 0))).is_err());
         assert!(check(with(ins(Op::EqR, BOOL, REC2, REC2, 0))).is_ok());
@@ -906,7 +1210,7 @@ mod tests {
     fn types_only_name_ones_before_them() {
         let table = |types: &[Type]| Module {
             types: types.to_vec(),
-            records: vec![vec![0]],
+            records: vec![record(vec![0])],
             ..Module::default()
         };
         for good in [
@@ -923,7 +1227,7 @@ mod tests {
         }
         // A record can hold itself, and types after it.
         let mut own = table(&[Type::Record(0), Type::List(0)]);
-        own.records[0] = vec![0, 1];
+        own.records[0].fields = vec![0, 1];
         assert!(check(own).is_ok());
 
         let before = "a type names one that isn't before it";
@@ -943,6 +1247,9 @@ mod tests {
             (&[Type::Bool, Type::Opt(0)], opt),
             (&[Type::Text, Type::Opt(0), Type::Opt(1)], opt),
             (&[Type::Record(1)], "a type names an unknown record"),
+            // The app is kind 0, and never a value.
+            (&[Type::Scope(0)], "a type names an unknown scope"),
+            (&[Type::Scope(1)], "a type names an unknown scope"),
         ] {
             assert_eq!(why(table(bad)), reason, "{bad:?}");
         }
@@ -950,17 +1257,14 @@ mod tests {
 
     #[test]
     fn records_have_known_fields_and_at_most_256() {
-        let record = |fields| Module {
+        let with = |fields| Module {
             types: vec![Type::Int],
-            records: vec![fields],
+            records: vec![record(fields)],
             ..Module::default()
         };
-        assert!(check(record(vec![0; 256])).is_ok());
-        assert_eq!(
-            why(record(vec![0; 257])),
-            "a record has more than 256 fields"
-        );
-        assert_eq!(why(record(vec![0, 1])), "a field has an unknown type");
+        assert!(check(with(vec![0; 256])).is_ok());
+        assert_eq!(why(with(vec![0; 257])), "a record has more than 256 fields");
+        assert_eq!(why(with(vec![0, 1])), "a field has an unknown type");
     }
 
     #[test]
@@ -973,6 +1277,7 @@ mod tests {
                 results,
                 regs,
                 code: code.iter().map(|&op| ins(op, 0, 0, 0, 0)).collect(),
+                ..only(&[], &[])
             }],
             ..Module::default()
         };
@@ -1007,6 +1312,10 @@ mod tests {
         let end = "the code can run past its end";
         assert!(check(func(1, vec![0], vec![0], &[Op::Ret])).is_ok());
         assert!(check(func(0, vec![], vec![0], &[Op::Stop])).is_ok());
+        let mut ends = func(0, vec![], vec![0], &[Op::Quit]);
+        ends.funcs[0].sets = true;
+        assert!(check(ends).is_ok());
+        assert_eq!(why(func(0, vec![], vec![0], &[Op::Undo])), end);
         assert!(check(func(0, vec![], vec![0], &[Op::Back])).is_ok());
         assert_eq!(why(func(0, vec![], vec![0], &[])), end);
         assert_eq!(why(func(0, vec![], vec![0], &[Op::Int])), end);
@@ -1025,11 +1334,235 @@ mod tests {
                 results: vec![],
                 regs: vec![a, b],
                 code: vec![ins(Op::Move, 0, 1, 0, 0), ins(Op::Ret, 0, 0, 0, 0)],
+                ..only(&[], &[])
             }],
             ..Module::default()
         };
         assert!(check(twice(0, 1)).is_ok());
         assert_eq!(why(twice(2, 3)), WRONG);
+    }
+
+    /// Changes one thing in a good module, and says why it's refused then.
+    fn wrong(change: impl FnOnce(&mut Module)) -> Option<&'static str> {
+        let mut m = with(ins(Op::Stop, 0, 0, 0, 0));
+        change(&mut m);
+        check(m).err().map(|refused| refused.why)
+    }
+
+    #[test]
+    fn scopes_are_inside_ones_before_them_and_have_plain_keys() {
+        assert_eq!(wrong(|m| m.scopes[1].parent = 0), None);
+        let outer = Some("a scope is inside one that isn't before it");
+        for parent in [2, 3] {
+            assert_eq!(wrong(|m| m.scopes[1].parent = parent), outer);
+        }
+        assert_eq!(wrong(|m| m.scopes[1].key = vec![]), None);
+        assert_eq!(wrong(|m| m.scopes[1].key = vec![0, 2, 3]), None);
+        let key = Some("a scope's key isn't Int, Bool or Text");
+        for t in [1, 4, 6, 11, 99] {
+            assert_eq!(wrong(|m| m.scopes[1].key = vec![0, t]), key, "{t}");
+        }
+        let map = wrong(|m| m.types.push(Type::Map(11, 0)));
+        assert_eq!(map, Some("a map's key isn't Int, Bool or Text"));
+        let opt = wrong(|m| m.types.push(Type::Opt(11)));
+        assert_eq!(opt, Some("an Opt isn't of Text, List, Map or Record"));
+    }
+
+    /// Two states with one name could have two types, and the interpreter finds them by their names.
+    #[test]
+    fn names_are_there_once() {
+        let one = |parent| Scope {
+            name: "Account".into(),
+            parent,
+            key: vec![],
+        };
+        assert_eq!(wrong(|m| m.scopes.push(one(1))), None);
+        assert_eq!(wrong(|m| m.scopes.push(one(0))), Some(TWICE));
+        assert_eq!(wrong(|m| m.states.push(state(0, "login", 5))), None);
+        assert_eq!(wrong(|m| m.states.push(state(0, "count", 5))), Some(TWICE));
+        let start = |name: &str| Start {
+            name: name.into(),
+            func: 2,
+            after: false,
+        };
+        assert_eq!(wrong(|m| m.starts.push(start("login"))), None);
+        assert_eq!(wrong(|m| m.starts.push(start("sign_in"))), Some(TWICE));
+    }
+
+    #[test]
+    fn a_first_value_only_works_something_out() {
+        let kind = Some("a state is in an unknown scope");
+        assert_eq!(wrong(|m| m.states[0].scope = 3), kind);
+        let func = Some("a table names an unknown function");
+        assert_eq!(wrong(|m| m.states[0].first = 6), func);
+        let does = Some("a first value pauses or sets state");
+        assert_eq!(wrong(|m| m.funcs[5].pauses = true), does);
+        assert_eq!(wrong(|m| m.funcs[5].sets = true), does);
+        assert_eq!(wrong(|m| m.funcs[4].inside = true), None);
+        assert_eq!(
+            wrong(|m| m.funcs[5] = only(&[], &[])),
+            Some("a state holds nothing")
+        );
+
+        let takes = Some("a first value takes something else than its scope");
+        assert_eq!(wrong(|m| m.funcs[4] = only(&[], &[3, 1])), takes);
+        assert_eq!(wrong(|m| m.funcs[4] = only(&[12], &[3, 1])), takes);
+        assert_eq!(wrong(|m| m.funcs[4] = only(&[11, 0], &[3, 1])), takes);
+        assert_eq!(wrong(|m| m.funcs[5] = only(&[11], &[0])), takes);
+    }
+
+    #[test]
+    fn effects_have_known_types_and_at_most_8_results() {
+        let unknown = Some("an effect has an unknown type");
+        assert_eq!(wrong(|m| m.effects[0].inputs = vec![0, 13]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].results = vec![13]), unknown);
+        assert_eq!(wrong(|m| m.effects[0].results = vec![0; 8]), None);
+        assert_eq!(
+            wrong(|m| m.effects[0].results = vec![0; 9]),
+            Some("more than 8 results")
+        );
+    }
+
+    #[test]
+    fn what_runs_after_events_takes_only_its_scope() {
+        let start = |f: Func, after| {
+            wrong(|m| {
+                m.funcs.push(f);
+                m.starts.push(Start {
+                    name: "change".into(),
+                    func: 6,
+                    after,
+                });
+            })
+        };
+        let inside = |inputs, results| Func {
+            inside: true,
+            ..only(inputs, results)
+        };
+        assert_eq!(start(only(&[], &[]), true), None);
+        assert_eq!(start(inside(&[11], &[]), true), None);
+        let why = Some("a function that runs after events takes or gives something");
+        for f in [
+            only(&[0], &[]),
+            only(&[11], &[]),
+            only(&[], &[0]),
+            inside(&[11, 0], &[]),
+        ] {
+            assert_eq!(start(f.clone(), true), why);
+            assert_eq!(start(f, false), None);
+        }
+        let func = Some("a table names an unknown function");
+        assert_eq!(wrong(|m| m.starts[0].func = 6), func);
+    }
+
+    #[test]
+    fn every_part_of_a_group_says_whether_it_failed() {
+        assert_eq!(wrong(|m| m.groups.push(vec![])), Some("a group is empty"));
+        let func = Some("a table names an unknown function");
+        assert_eq!(wrong(|m| m.groups[0] = vec![3, 6]), func);
+        let failed = Some("a part of a group doesn't say whether it failed");
+        for k in [1, 2, 4] {
+            assert_eq!(wrong(|m| m.groups[0] = vec![3, k]), failed);
+        }
+    }
+
+    #[test]
+    fn a_function_says_what_it_does() {
+        for (one, _) in good() {
+            let pauses = matches!(one.op, Op::Ask | Op::Single | Op::Together);
+            let sets = matches!(
+                one.op,
+                Op::SetF | Op::SetS | Op::Open | Op::Close | Op::Undo | Op::Quit
+            );
+            let mut m = with(one);
+            m.funcs[0].pauses = false;
+            assert_eq!(
+                check(m).err().map(|r| r.why),
+                pauses.then_some(NO_PAUSES),
+                "{one:?}"
+            );
+            let mut m = with(one);
+            m.funcs[0].sets = false;
+            assert_eq!(
+                check(m).err().map(|r| r.why),
+                sets.then_some(NO_SETS),
+                "{one:?}"
+            );
+        }
+        // Also through others. Function 1 is the one that `Call` and `Single` reach, and 3 both parts of the group.
+        for (one, func) in [
+            (ins(Op::Call, CALL, 0, 0, 1), 1),
+            (ins(Op::Single, CALL, 0, 0, 0), 1),
+            (ins(Op::Together, BOTH, 0, 0, 0), 3),
+        ] {
+            let mut m = with(one);
+            (m.funcs[func].pauses, m.funcs[func].sets) = (true, true);
+            assert!(check(m.clone()).is_ok());
+            m.funcs[0].sets = false;
+            assert_eq!(why(m.clone()), NO_SETS);
+            (m.funcs[0].sets, m.funcs[0].pauses) = (true, false);
+            assert_eq!(why(m), NO_PAUSES);
+        }
+    }
+
+    #[test]
+    fn a_function_is_only_inside_a_scope() {
+        let inside = |inputs: &[u16]| {
+            let f = Func {
+                inside: true,
+                ..only(inputs, &[])
+            };
+            wrong(|m| m.funcs.push(f))
+        };
+        assert_eq!(inside(&[11]), None);
+        assert_eq!(inside(&[12, 0]), None);
+        let why = Some("a function is inside something else than a scope");
+        for inputs in [&[][..], &[0], &[0, 11]] {
+            assert_eq!(inside(inputs), why);
+        }
+    }
+
+    #[test]
+    fn b_says_nothing_for_the_app() {
+        for (op, a, k) in [(Op::GetS, INT, 1), (Op::SetS, INT, 1)] {
+            for b in [INT, TEXT, 255] {
+                assert!(check(with(ins(op, a, b, 0, k))).is_ok());
+            }
+        }
+        // An account is right inside the app.
+        let mut m = with(ins(Op::Current, FOUND, 255, 0, 1));
+        m.funcs[0].regs[usize::from(FOUND) + 1] = 11;
+        assert!(check(m).is_ok());
+        let outer = ins(Op::Outer, ACCOUNT, ACCOUNT, 0, 0);
+        assert_eq!(why(with(outer)), "a scope is right inside the app");
+    }
+
+    #[test]
+    fn rows_have_the_results_first() {
+        use Type::{Bool, Int, Num, Text};
+        let m = with(ins(Op::Stop, 0, 0, 0, 0));
+        let row = |op, k| {
+            m.row(ins(op, 0, 0, 0, k))
+                .map(|row| (row.results, row.inputs))
+        };
+        let some = |results: &[Type], inputs: &[Type]| Some((results.to_vec(), inputs.to_vec()));
+        assert_eq!(row(Op::Call, 1), some(&[Num], &[Int, Text]));
+        assert_eq!(row(Op::Single, 0), some(&[Num], &[Int, Text]));
+        assert_eq!(row(Op::Ask, 0), some(&[Bool, Text], &[Text]));
+        assert_eq!(row(Op::Together, 0), some(&[Bool, Bool], &[Int, Int]));
+        // The app isn't an input.
+        assert_eq!(row(Op::Open, 1), some(&[Type::Scope(1)], &[Text, Int]));
+        let term = [Type::Scope(1), Text];
+        assert_eq!(row(Op::Open, 2), some(&[Type::Scope(2)], &term));
+        assert_eq!(row(Op::Open, 0), None);
+        assert_eq!(row(Op::Move, 0), None);
+        for results in [0, 1, 2] {
+            let row = Row {
+                results: vec![Int; results],
+                inputs: vec![],
+            };
+            assert_eq!(row.before_inputs(), results.max(1));
+        }
     }
 
     #[test]

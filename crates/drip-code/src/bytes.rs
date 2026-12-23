@@ -1,9 +1,9 @@
 //! A module as bytes, by `docs/module.md`.
 
-use crate::{Func, Ins, Module, Op, Refused, Type};
+use crate::{Effect, Func, Ins, Module, Op, Record, Refused, Scope, ScopeState, Start, Type};
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -86,6 +86,18 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::FindT,
     Op::CutT,
     Op::SplitT,
+    Op::GetS,
+    Op::SetS,
+    Op::KeyS,
+    Op::Outer,
+    Op::Current,
+    Op::Open,
+    Op::Close,
+    Op::Ask,
+    Op::Single,
+    Op::Together,
+    Op::Undo,
+    Op::Quit,
 ];
 
 const _: () = {
@@ -111,21 +123,49 @@ pub fn encode(module: &Module) -> Vec<u8> {
             Type::Map(key, value) => (5, key, value),
             Type::Record(r) => (6, r, 0),
             Type::Opt(t) => (7, t, 0),
+            Type::Scope(kind) => (8, kind, 0),
         };
         out.push(case);
         u16_out(out, &x);
         u16_out(out, &y);
     });
-    list(&mut out, &module.records, |out, r| list(out, r, u16_out));
+    list(&mut out, &module.records, |out, r| {
+        text(out, &r.name);
+        list(out, &r.fields, u16_out);
+    });
+    list(&mut out, &module.scopes, |out, scope| {
+        text(out, &scope.name);
+        u16_out(out, &scope.parent);
+        list(out, &scope.key, u16_out);
+    });
+    list(&mut out, &module.states, |out, state| {
+        u16_out(out, &state.scope);
+        text(out, &state.name);
+        text(out, &state.means);
+        out.push(state.saved.into());
+        u32_out(out, &state.first);
+    });
+    list(&mut out, &module.effects, |out, effect| {
+        text(out, &effect.name);
+        list(out, &effect.inputs, u16_out);
+        list(out, &effect.results, u16_out);
+    });
+    list(&mut out, &module.starts, |out, start| {
+        text(out, &start.name);
+        u32_out(out, &start.func);
+        out.push(start.after.into());
+    });
+    list(&mut out, &module.groups, |out, parts| {
+        list(out, parts, u32_out);
+    });
     list(&mut out, &module.ints, |out, n| out.extend(n.to_le_bytes()));
     list(&mut out, &module.nums, |out, n| {
         out.extend(n.to_bits().to_le_bytes());
     });
-    list(&mut out, &module.texts, |out, text| {
-        list(out, text.as_bytes(), |out, byte| out.push(*byte));
-    });
+    list(&mut out, &module.texts, |out, it| text(out, it));
     list(&mut out, &module.funcs, |out, f| {
         out.push(f.inputs);
+        out.extend([f.pauses, f.sets, f.inside].map(u8::from));
         list(out, &f.lent, |out, lent| out.push(u8::from(*lent)));
         list(out, &f.results, u16_out);
         list(out, &f.regs, u16_out);
@@ -139,6 +179,14 @@ pub fn encode(module: &Module) -> Vec<u8> {
 
 fn u16_out(out: &mut Vec<u8>, n: &u16) {
     out.extend(n.to_le_bytes());
+}
+
+fn u32_out(out: &mut Vec<u8>, n: &u32) {
+    out.extend(n.to_le_bytes());
+}
+
+fn text(out: &mut Vec<u8>, text: &str) {
+    list(out, text.as_bytes(), |out, byte| out.push(*byte));
 }
 
 fn list<T>(out: &mut Vec<u8>, items: &[T], mut item: impl FnMut(&mut Vec<u8>, &T)) {
@@ -160,11 +208,47 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
     // The fields are read in the order in which they are written here.
     let module = Module {
         types: r.list(5, Reader::type_entry)?,
-        records: r.list(4, |r| r.list(2, Reader::u16))?,
+        records: r.list(8, |r| {
+            Ok(Record {
+                name: r.text()?,
+                fields: r.list(2, Reader::u16)?,
+            })
+        })?,
+        scopes: r.list(10, |r| {
+            Ok(Scope {
+                name: r.text()?,
+                parent: r.u16()?,
+                key: r.list(2, Reader::u16)?,
+            })
+        })?,
+        states: r.list(15, |r| {
+            Ok(ScopeState {
+                scope: r.u16()?,
+                name: r.text()?,
+                means: r.text()?,
+                saved: r.bool()?,
+                first: r.u32()?,
+            })
+        })?,
+        effects: r.list(12, |r| {
+            Ok(Effect {
+                name: r.text()?,
+                inputs: r.list(2, Reader::u16)?,
+                results: r.list(2, Reader::u16)?,
+            })
+        })?,
+        starts: r.list(9, |r| {
+            Ok(Start {
+                name: r.text()?,
+                func: r.u32()?,
+                after: r.bool()?,
+            })
+        })?,
+        groups: r.list(4, |r| r.list(4, Reader::u32))?,
         ints: r.list(8, |r| Ok(i64::from_le_bytes(r.take()?)))?,
         nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
         texts: r.list(4, Reader::text)?,
-        funcs: r.list(17, Reader::func)?,
+        funcs: r.list(20, Reader::func)?,
     };
     if r.at != bytes.len() {
         return Err(r.refused("something follows the module"));
@@ -236,7 +320,8 @@ impl Reader<'_> {
             (5, key, value) => Type::Map(key, value),
             (6, r, 0) => Type::Record(r),
             (7, t, 0) => Type::Opt(t),
-            (0..=7, ..) => return Err(self.refused("an unused part of a type isn't 0")),
+            (8, kind, 0) => Type::Scope(kind),
+            (0..=8, ..) => return Err(self.refused("an unused part of a type isn't 0")),
             _ => return Err(self.refused("a type is unknown")),
         })
     }
@@ -254,18 +339,21 @@ impl Reader<'_> {
         let [inputs] = self.take()?;
         Ok(Func {
             inputs,
-            lent: self.list(1, Self::lent)?,
+            pauses: self.bool()?,
+            sets: self.bool()?,
+            inside: self.bool()?,
+            lent: self.list(1, Self::bool)?,
             results: self.list(2, Self::u16)?,
             regs: self.list(2, Self::u16)?,
             code: self.list(8, Self::ins)?,
         })
     }
 
-    fn lent(&mut self) -> Result<bool, Refused> {
+    fn bool(&mut self) -> Result<bool, Refused> {
         match self.take()? {
             [0] => Ok(false),
             [1] => Ok(true),
-            _ => Err(self.refused("a lent input isn't marked with 0 or 1")),
+            _ => Err(self.refused("a yes or no isn't 1 or 0")),
         }
     }
 
@@ -294,8 +382,48 @@ mod tests {
                 Type::Map(3, 0x1234),
                 Type::Record(1),
                 Type::Opt(3),
+                Type::Scope(0x0203),
             ],
-            records: vec![vec![], vec![0, 6]],
+            records: vec![
+                Record {
+                    name: "".into(),
+                    fields: vec![],
+                },
+                Record {
+                    name: "Kurs é".into(),
+                    fields: vec![0, 6],
+                },
+            ],
+            scopes: vec![Scope {
+                name: "Account".into(),
+                parent: 7,
+                key: vec![3, 0x0102],
+            }],
+            states: vec![ScopeState {
+                scope: 1,
+                name: "login".into(),
+                means: "Login?".into(),
+                saved: true,
+                first: 0x0102_0304,
+            }],
+            effects: vec![Effect {
+                name: "http.get".into(),
+                inputs: vec![3],
+                results: vec![2, 3],
+            }],
+            starts: vec![
+                Start {
+                    name: "tap".into(),
+                    func: 1,
+                    after: false,
+                },
+                Start {
+                    name: "change".into(),
+                    func: 2,
+                    after: true,
+                },
+            ],
+            groups: vec![vec![], vec![1, 0x0102_0304]],
             ints: vec![i64::MIN, -1],
             nums: vec![-0.0, f64::INFINITY],
             texts: vec!["".into(), "é🙂".into()],
@@ -315,6 +443,9 @@ mod tests {
                             k: -2,
                         })
                         .collect(),
+                    pauses: true,
+                    sets: false,
+                    inside: true,
                 },
                 Func {
                     inputs: 0,
@@ -322,12 +453,15 @@ mod tests {
                     results: vec![],
                     regs: vec![],
                     code: vec![],
+                    pauses: false,
+                    sets: true,
+                    inside: false,
                 },
             ],
         }
     }
 
-    /// An empty module: the start and six empty lists.
+    /// An empty module: the start and eleven empty lists.
     fn empty() -> Vec<u8> {
         encode(&Module::default())
     }
@@ -352,7 +486,33 @@ mod tests {
     fn has_the_bytes_of_the_document() {
         let module = Module {
             types: vec![Type::Map(3, 0x0102)],
-            records: vec![vec![5]],
+            records: vec![Record {
+                name: "R".into(),
+                fields: vec![5],
+            }],
+            scopes: vec![Scope {
+                name: "A".into(),
+                parent: 0x0102,
+                key: vec![3],
+            }],
+            states: vec![ScopeState {
+                scope: 0x0102,
+                name: "s".into(),
+                means: "m".into(),
+                saved: true,
+                first: 3,
+            }],
+            effects: vec![Effect {
+                name: "e".into(),
+                inputs: vec![1],
+                results: vec![2],
+            }],
+            starts: vec![Start {
+                name: "t".into(),
+                func: 4,
+                after: true,
+            }],
+            groups: vec![vec![6]],
             ints: vec![-2],
             nums: vec![1.0],
             texts: vec!["é".into()],
@@ -368,16 +528,24 @@ mod tests {
                     c: 4,
                     k: -1,
                 }],
+                pauses: true,
+                sets: false,
+                inside: true,
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x02\0\0\0",
+            b"DRIP\x03\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
-            b"\x01\0\0\0\x01\0\0\0\x05\0",
+            b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
+            b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x03\0\0\0",
+            b"\x01\0\0\0\x01\0\0\0e\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
+            b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01",
+            b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
             b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
             b"\x01\0\0\0\x02\0\0\0\xc3\xa9",
-            b"\x01\0\0\0\x01",
+            b"\x01\0\0\0\x01\x01\0\x01",
             b"\x01\0\0\0\x01",
             b"\x02\0\0\0\x02\x01\x05\0",
             b"\x01\0\0\0\x07\0",
@@ -418,25 +586,33 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        for version in [1, 3] {
+        for version in [2, 4] {
             assert_eq!(why(&set(4, &[version, 0, 0, 0])), "the version is unknown");
         }
         assert_eq!(
-            why(&set(8, &[1, 0, 0, 0, 8, 0, 0, 0, 0])),
+            why(&set(8, &[1, 0, 0, 0, 9, 0, 0, 0, 0])),
             "a type is unknown"
         );
-        for unused in [[0, 1, 0, 0, 0], [3, 0, 0, 1, 0], [4, 0, 0, 0, 1]] {
+        for unused in [
+            [0, 1, 0, 0, 0],
+            [3, 0, 0, 1, 0],
+            [4, 0, 0, 0, 1],
+            [8, 0, 0, 1, 0],
+        ] {
             let one = [&[1, 0, 0, 0][..], &unused].concat();
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(24, &text)), "a text isn't UTF-8");
-        let mut lent = vec![1, 0, 0, 0, 1, 1, 0, 0, 0, 2];
-        lent.extend([0; 12]);
-        assert_eq!(
-            why(&set(28, &lent)),
-            "a lent input isn't marked with 0 or 1"
-        );
+        assert_eq!(why(&set(44, &text)), "a text isn't UTF-8");
+        // pauses, sets, inside and the first of `lent`
+        for wrong in [1, 2, 3, 8] {
+            let mut func = [0; 21];
+            func[0] = 1;
+            func[4] = 1;
+            func[wrong] = 2;
+            let one = [&[1, 0, 0, 0][..], &func].concat();
+            assert_eq!(why(&set(48, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+        }
         let mut code = encode(&Module {
             funcs: vec![Func {
                 inputs: 0,
@@ -450,6 +626,9 @@ mod tests {
                     c: 0,
                     k: 0,
                 }],
+                pauses: false,
+                sets: false,
+                inside: false,
             }],
             ..Module::default()
         });
@@ -458,10 +637,10 @@ mod tests {
         assert_eq!(why(&code), "an instruction is unknown");
     }
 
-    /// Each of the six lists says it has four billion items. Reserving that would end the test.
+    /// Each of the eleven lists says it has four billion items. Reserving that would end the test.
     #[test]
     fn a_wrong_length_reserves_nothing() {
-        for list in 0..6 {
+        for list in 0..11 {
             let mut bytes = empty();
             let at = 8 + list * 4;
             bytes[at..at + 4].fill(0xff);

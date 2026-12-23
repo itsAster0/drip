@@ -20,6 +20,9 @@ fn func(result: u16, regs: &[u16], code: &[Ins]) -> Func {
         results: vec![result],
         regs: regs.to_vec(),
         code: code.to_vec(),
+        pauses: false,
+        sets: true,
+        inside: false,
     }
 }
 

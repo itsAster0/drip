@@ -598,6 +598,18 @@ impl Vm {
                             a!() = make!(heap.split(b!(), c!(), (*i).k as u16));
                             made!();
                         }),
+                        Do::GetS
+                        | Do::SetS
+                        | Do::KeyS
+                        | Do::Outer
+                        | Do::Current
+                        | Do::Open
+                        | Do::Close
+                        | Do::Ask
+                        | Do::Single
+                        | Do::Together
+                        | Do::Undo
+                        | Do::Quit => todo!("docs/events.md"),
                     }
                 };
                 // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in

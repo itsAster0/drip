@@ -67,6 +67,11 @@ pub fn module(
     let mut module = Module {
         types: vec![],
         records: vec![],
+        scopes: vec![],
+        states: vec![],
+        effects: vec![],
+        starts: vec![],
+        groups: vec![],
         ints: consts.ints,
         nums: consts.nums,
         texts: consts.texts,
@@ -273,6 +278,9 @@ pub fn finish(
         results: it.func.results.clone(),
         regs: registers.types,
         code,
+        pauses: false,
+        sets: true,
+        inside: false,
     };
     let sites = it.func.sites.clone();
     Some(Code {
@@ -334,7 +342,10 @@ fn used_types(module: &mut Module, types: &Types) {
         .iter()
         .zip(&records)
         .filter(|(_, used)| **used)
-        .map(|(fields, _)| fields.iter().map(|&of| ty(of)).collect())
+        .map(|(fields, _)| drip_code::Record {
+            name: String::new(),
+            fields: fields.iter().map(|&of| ty(of)).collect(),
+        })
         .collect();
     for func in &mut module.funcs {
         for of in func.regs.iter_mut().chain(&mut func.results) {

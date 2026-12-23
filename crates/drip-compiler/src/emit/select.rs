@@ -262,7 +262,7 @@ impl Select<'_> {
             Raw::List(_) => (Op::NewL, 0),
             Raw::Map(..) => (Op::NewM, 0),
             Raw::Opt(_) => (Op::Nil, 0),
-            Raw::Record(_) => (Op::NoRow, 0),
+            Raw::Record(_) | Raw::Scope(_) => (Op::NoRow, 0),
         };
         self.push(Low {
             a: Some(out),

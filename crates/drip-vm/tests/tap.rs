@@ -1,7 +1,7 @@
 //! A tap that an app does all the time makes no call to the system's allocator once it's warm.
 //! `cargo test --release -p drip-vm --test tap -- --nocapture` also shows how long one takes.
 
-use drip_code::{Func, Ins, Module, Op, Type, check};
+use drip_code::{Func, Ins, Module, Op, Record, Type, check};
 use drip_vm::{Limits, Vm};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -90,7 +90,10 @@ fn tap() -> Module {
             Type::Record(0),
             Type::List(ROW),
         ],
-        records: vec![vec![TEXT, TEXTS, INT]],
+        records: vec![Record {
+            name: String::new(),
+            fields: vec![TEXT, TEXTS, INT],
+        }],
         texts: vec!["Attended ".into(), " of 40 classes".into(), String::new()],
         funcs: vec![Func {
             inputs: 1,
@@ -98,6 +101,9 @@ fn tap() -> Module {
             results: vec![ROWS],
             regs: regs.to_vec(),
             code: code.to_vec(),
+            pauses: false,
+            sets: true,
+            inside: false,
         }],
         ..Module::default()
     }

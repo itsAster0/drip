@@ -1,0 +1,211 @@
+//! What the interpreter and the engine ask of each other. Neither crate knows the other one, so that each can be built and tested
+//! alone. `docs/events.md` says in which order the calls come.
+//!
+//! The interpreter owns every value. The engine decides what runs, and sees a value only as a `u64` that it gives back as it is.
+//! Tasks, scopes and versions get their numbers from the engine, starting at 1 and never twice. Names, kinds of scopes and states
+//! get theirs from the interpreter, and equal ones have the same number in every version.
+
+use crate::Checked;
+
+/// The scope of the whole app. Its kind is 0.
+pub const APP: u64 = 1;
+
+/// One value that `Undo` and bugs can put back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cell {
+    /// A state has a `value` for each of its values, by [`State::first`].
+    State { scope: u64, value: u32 },
+    /// Each field of each record type has a column of its own.
+    Field { column: u32, row: u32 },
+}
+
+/// What the engine has to know about a version.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Code {
+    /// All kinds of scopes but the app.
+    pub kinds: Vec<Kind>,
+    pub states: Vec<State>,
+    pub starts: Vec<Start>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kind {
+    pub kind: u32,
+    /// The kind around it. 0 is the app.
+    pub parent: u32,
+}
+
+/// Two versions fit when a state with the same kind and name has the same `first` in both. That number stands for the name, the
+/// types and [`ScopeState::means`](crate::ScopeState::means) together. So a cell never holds a value of another type, whatever the
+/// engine does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct State {
+    pub kind: u32,
+    pub name: u32,
+    /// Its values are `first`, `first + 1`, .., as many as `count`.
+    pub first: u32,
+    pub count: u32,
+    pub saved: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Start {
+    pub name: u32,
+    /// The kind of scope that it runs in. 0 is the app.
+    pub kind: u32,
+    /// Equal for equal types of all inputs.
+    pub inputs: u32,
+    pub after: bool,
+}
+
+/// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Value {
+    Nil,
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+    List(Vec<Value>),
+    /// In its order. No key is there twice.
+    Map(Vec<(Value, Value)>),
+    /// Its fields.
+    Record(Vec<Value>),
+    Scope(u64),
+}
+
+/// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rest {
+    /// The name of an effect. Goes on after [`Interpreter::answer`].
+    Ask { effect: u32 },
+    /// The name of a `single fn` and the scope that it runs in. Goes on after [`Interpreter::pass`].
+    Single { start: u32, scope: u64 },
+    /// How many functions start at once. Goes on after [`Interpreter::join`].
+    Together { parts: u32 },
+
+    /// Opens a scope. No pause. Goes on after [`Interpreter::opened`].
+    Open { parent: u64, kind: u32, key: u64 },
+    /// Closes a scope. No pause. The next `run` goes on.
+    Close { scope: u64 },
+    /// Takes back all that this task changed. No pause. The next `run` goes on.
+    Undo,
+
+    /// It's over, and its results are there until [`Interpreter::free`].
+    Done,
+    /// It's over without results: `Quit`, or its scope is gone.
+    Stopped,
+    /// It's over. The interpreter keeps the bug and its place until the next `run`, for whoever owns it to show.
+    Bug,
+}
+
+/// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
+pub trait Engine {
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    fn changes(&mut self, cell: Cell, old: u64);
+    /// The open scope of this kind right inside `parent`.
+    fn current(&self, parent: u64, kind: u32) -> Option<u64>;
+    /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
+    fn notes(&self, each: &mut dyn FnMut(Cell, u64));
+}
+
+/// All that the engine needs to run scripts.
+pub trait Interpreter {
+    // Names and versions
+    fn name(&mut self, text: &str) -> u32;
+    fn text(&self, name: u32) -> &str;
+    /// Changes no state and runs nothing.
+    fn load(&mut self, version: u64, module: Checked) -> Code;
+    /// No task needs this version any more.
+    fn unload(&mut self, version: u64);
+
+    // Scopes and states
+    /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
+    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    fn open(
+        &mut self,
+        scope: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+        engine: &mut impl Engine,
+    ) -> bool;
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
+    /// stays zero. Gives how many of those there are.
+    fn fill(&mut self, engine: &mut impl Engine) -> usize;
+    /// The scope goes, with its states. Its number stays known to be closed.
+    fn close(&mut self, scope: u64);
+    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    fn set(&mut self, cell: Cell, old: u64);
+    /// No loaded version has this state any more. All its values in this scope go.
+    fn forget(&mut self, scope: u64, first: u32);
+
+    // Tasks. Each has a stack of its own, until `free`
+    /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
+    /// are the others. Gives `false`, and makes no task, when they don't fit.
+    fn begin(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        inputs: Vec<Value>,
+    ) -> bool;
+    /// A new task for the `Single` that `caller` waits at.
+    fn begin_single(&mut self, task: u64, caller: u64);
+    /// A new task for one of the functions of the `Together` that `caller` waits at, counted from 0.
+    fn begin_part(&mut self, task: u64, caller: u64, part: u32);
+    /// Runs the task until something of [`Rest`] comes up.
+    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest;
+    /// The scopes that its functions are inside of right now.
+    fn inside(&self, task: u64) -> Vec<u64>;
+    fn free(&mut self, task: u64);
+
+    // What a task waits for
+    /// The inputs of the `Ask` that it waits at.
+    fn asked(&self, task: u64) -> Vec<Value>;
+    /// The results of that `Ask`. When they don't have its types, gives `false` and changes nothing.
+    fn answer(&mut self, task: u64, results: Vec<Value>) -> bool;
+    /// The result of its `Open`, which is a scope of that kind.
+    fn opened(&mut self, task: u64, scope: u64);
+    /// Whether `caller` waits at a `Single` with the inputs that `run` began with. Only when all are Int, Num, Bool, Text or
+    /// Scope, or there are none.
+    fn same(&self, run: u64, caller: u64) -> bool;
+    /// The results of `run`, which is done, are those of the `Single` that `caller` waits at.
+    fn pass(&mut self, run: u64, caller: u64);
+    /// Whether a part that is done gave `true` as its first result.
+    fn failed(&self, part: u64) -> bool;
+    /// The results of the parts, in their order, are those of the `Together` that `caller` waits at. `None` was stopped, and
+    /// gives zeros.
+    fn join(&mut self, parts: &[Option<u64>], caller: u64);
+
+    // Memory
+    /// Does some cleanup between runs, and says whether there is more to do.
+    fn clean(&mut self, work: usize, engine: &impl Engine) -> bool;
+}
+
+#[cfg(test)]
+mod tests {
+    /// The calls in the document are the ones here, in the same order.
+    #[test]
+    fn the_document_has_every_call() {
+        let calls = |text: &str| -> Vec<String> {
+            let text: String = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect();
+            let calls = text.split("fn ").skip(1).map(|rest| {
+                let call = rest.split(';').next().unwrap();
+                let call: String = call.chars().filter(|c| !c.is_whitespace()).collect();
+                call.replace(",)", ")")
+            });
+            calls.collect()
+        };
+        let (code, _) = include_str!("border.rs")
+            .split_once("#[cfg(test)]")
+            .unwrap();
+        let doc = include_str!("../../../docs/events.md");
+        let blocks: Vec<_> = doc.split("```").skip(1).step_by(2).collect();
+        assert_eq!(calls(&blocks.concat()), calls(code));
+    }
+}

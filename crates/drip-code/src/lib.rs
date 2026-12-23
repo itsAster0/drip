@@ -1,5 +1,6 @@
 //! The instructions of Drip and the module that holds them. The compiler writes it, `check` accepts or
-//! refuses it, and the interpreter runs what was accepted. The model in `model/` says the same in Lean.
+//! refuses it, and the interpreter runs what was accepted. The model in `model/` says the same in Lean. What the interpreter and
+//! the engine ask of each other is in [`border`].
 //!
 //! # Values
 //!
@@ -7,7 +8,8 @@
 //! `0`, `0.0`, `false`, an empty text, list or map, `nil`, and for a record the row that nobody may write. That row's
 //! fields read as zero, and setting one is [`Bug::NoRecord`].
 //!
-//! Two types are the same when their entries in [`Module::types`] are equal.
+//! Two types are the same when their entries in [`Module::types`] are equal. Types of two versions of a module are the same when
+//! they look the same all the way down, with the names of records and scopes. The interpreter works that out.
 //!
 //! Every instruction reads its registers before it sets one, so they may be the same register unless it says otherwise.
 //! What it doesn't name of `a`, `b`, `c` and `k` is ignored.
@@ -34,7 +36,8 @@
 //!   while something is lent from it.
 //! - Where two ways through the code meet, a register whose states differ is `Unset`.
 //! - An instruction that no way leads to is only checked for its types, constants and jumps. A way is every jump, whatever its
-//!   condition, and going on after everything except `Jump`, `Back`, `Ret` and `Stop`.
+//!   condition, and going on after everything except `Jump`, `Back`, `Ret`, `Stop` and
+//!   `Quit`.
 //!
 //! # Frames
 //!
@@ -64,7 +67,7 @@
 //!
 //! | Instruction | Steps |
 //! |---|---|
-//! | `Back`, `Loop`, `Each`, `Call` | 1, also when a `Loop` or `Each` doesn't jump |
+//! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
 //! | `SplitT`, `FindT`, `CutT` | The bytes of `b` / 512, rounded down |
@@ -75,7 +78,40 @@
 //!
 //! The interpreter also counts the items it copies because a list or map is shared. Too many are [`Bug::Time`] as well. The
 //! model has no copies, so the two are compared without this limit.
+//!
+//! # Scopes and states
+//!
+//! A scope is something that is opened and closed while the app runs, such as an account. Its kinds are in
+//! [`Module::scopes`]. The app itself is kind 0. It's always open, isn't in that table, and is never a value.
+//!
+//! - A register of the type [`Type::Scope`] holds the number of a scope of that kind. Numbers start at 1 and are never used
+//!   again. 0 is no scope. Only the engine makes such a number, so it is always of the right kind.
+//! - A state belongs to a kind of scope, and is there once for each open scope of it. It holds several values at once, those
+//!   that [`ScopeState::first`] gives. An instruction names the state by `k` and the scope by the register b. For a state of
+//!   the app b is ignored.
+//! - An instruction that uses a scope whose states are gone ends the task, without a bug. What it changed stays.
+//! - Every list or map in a state, a field, an item or a note for `Undo` has the mark. So none is ever changed in place.
+//! - A function with [`Func::inside`] runs in the scope of its first input: when that closes, the task that waits in it is
+//!   stopped. Nothing may set, take or give away register 0 there, so that the interpreter can always read it.
+//!
+//! # What a function may do
+//!
+//! [`Func::pauses`] and [`Func::sets`] say what it may do, also through others. `Call`, `Single` and `Together` of a function
+//! that may do more are refused. What draws, and what gives a state its first value, may do neither.
+//!
+//! | Needs | Instructions |
+//! |---|---|
+//! | `pauses` | `Ask`, `Single`, `Together` |
+//! | `sets` | `SetF`, `SetS`, `Open`, `Close`, `Undo`, `Quit` |
+//!
+//! # Asking the engine
+//!
+//! `Ask`, `Single`, `Together` and `Open` have their results and inputs in a row like `Call`, by [`Module::row`], and leave the
+//! same registers set. An input can also be lent. While such an instruction waits, the task stands at it with its inputs in their
+//! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
+//! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
 
+pub mod border;
 mod bytes;
 mod check;
 #[cfg(test)]
@@ -101,6 +137,8 @@ pub enum Type {
     Record(u16),
     /// `nil` or a value. Only of `Text`, `List`, `Map` or `Record`; the others use a second register.
     Opt(u16),
+    /// An open scope of this kind, or one that has closed since. Never of the app, which is kind 0.
+    Scope(u16),
 }
 
 /// An instruction is 8 bytes.
@@ -176,7 +214,7 @@ pub enum Op {
     MulAddN,
 
     // Comparing. a: Bool
-    /// b and c are Int or Bool, of the same type
+    /// b and c are Int, Bool or Scope, of the same type
     EqI,
     LtI,
     LeI,
@@ -231,7 +269,7 @@ pub enum Op {
     // Records
     /// a: Record = a new one, with its fields from b, b + 1, .. Shares lists and maps
     New,
-    /// a: Record = the row that nobody may write
+    /// a: Record = the row that nobody may write. Or a: Scope = 0, which is no scope
     NoRow,
     /// a = b.field k. Shares a list or map
     GetF,
@@ -300,10 +338,42 @@ pub enum Op {
     /// a: List(Text) = the parts of b: Text between each c: Text, found from the start and never overlapping. Without any c in
     /// b, that is b alone. An empty c gives each character of b, so nothing for an empty b
     SplitT,
+
+    // Scopes and states. See "Scopes and states" above
+    /// a, a + 1, .. = the values of state k of the scope in b. Shares lists and maps
+    GetS,
+    /// The values of state k of the scope in b = a, a + 1, .. Shares lists and maps
+    SetS,
+    /// a = part k of the key of the scope in b
+    KeyS,
+    /// a: Scope = the one around the scope in b. Not when that is the app
+    Outer,
+    /// a: Bool = whether a scope of kind k is open right inside the scope in b, and a + 1: Scope(k) = that one, or 0. When kind k
+    /// is right inside the app, b is ignored
+    Current,
+    /// a: Scope(k) = a scope of kind k that is open now. The inputs are the scope around it, unless that is the app, and then
+    /// its key. When one with this key is open there, that is it. Otherwise the one that was open there closes, and all
+    /// states of the new one get their first values
+    Open,
+    /// Closes the scope in a and all inside it. This task still has their states until it waits or ends
+    Close,
+
+    // Asking the engine. See "Asking the engine" above
+    /// Effect k. The task goes on with its results
+    Ask,
+    /// The `single fn` starts[k], as a task of its own. The task goes on with its results
+    Single,
+    /// All functions of groups[k] at once, as parts of this task. The results of all are in a row, and so are the inputs. It
+    /// goes on when each has ended, or when one gave `true` as its first result. The rest are stopped, and give zeros
+    Together,
+    /// Everything that the task changed since it started goes back. It goes on with its registers as they are
+    Undo,
+    /// Ends the task, in any function, without results and without a bug. Tasks that wait for its results are stopped
+    Quit,
 }
 
 impl Op {
-    pub const COUNT: u8 = Op::SplitT as u8 + 1;
+    pub const COUNT: u8 = Op::Quit as u8 + 1;
 }
 
 /// At most 256 registers. The first `inputs` ones are the inputs.
@@ -317,8 +387,14 @@ pub struct Func {
     pub results: Vec<u16>,
     /// The type of each register, as an index in [`Module::types`].
     pub regs: Vec<u16>,
-    /// The last one is `Ret`, `Stop`, `Back` or `Jump`, so that nothing runs past the end.
+    /// The last one is `Ret`, `Stop`, `Quit`, `Back` or `Jump`, so that nothing runs past the end.
     pub code: Vec<Ins>,
+    /// It may wait for the engine.
+    pub pauses: bool,
+    /// It may change states and fields, and open and close scopes.
+    pub sets: bool,
+    /// It runs in the scope of its first input.
+    pub inside: bool,
 }
 
 impl Func {
@@ -328,19 +404,147 @@ impl Func {
     }
 }
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Record {
+    /// All that makes two records of different versions the same besides the types below: what the language calls it, and the
+    /// name and type of each field, with the cases of an `enum`. No instruction looks at it.
+    pub name: String,
+    /// The type of each field. At most 256.
+    pub fields: Vec<u16>,
+}
+
+/// A kind of scope. Its number is its place in [`Module::scopes`] plus 1.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Scope {
+    /// No other kind right inside the same one has it.
+    pub name: String,
+    /// The kind it's inside of, which has a lower number. 0 is the app.
+    pub parent: u16,
+    /// Each is `Int`, `Bool` or `Text`.
+    pub key: Vec<u16>,
+}
+
+/// A `state` or `saved`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct ScopeState {
+    /// The kind of scope it belongs to. 0 is the app.
+    pub scope: u16,
+    /// No other state of this kind has it.
+    pub name: String,
+    /// The type as the language has it, with the cases of an `enum`. A state goes on in a new version only when this and the types
+    /// are the same.
+    pub means: String,
+    /// It stays on the phone after the app closes.
+    pub saved: bool,
+    /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
+    /// for the app. Those of one scope run in the order of the table.
+    pub first: u32,
+}
+
+/// Something that a plugin or the engine does.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Effect {
+    pub name: String,
+    pub inputs: Vec<u16>,
+    /// At most 8. A `T!` is whether it failed, then the error, then the value.
+    pub results: Vec<u16>,
+}
+
+/// A function that the engine can start as a task: an event, a fetch or a `single fn`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Start {
+    /// The same in every version, with the types of the inputs as the language has them. No other one has it.
+    pub name: String,
+    pub func: u32,
+    /// It runs after each event that changed something, once for each open scope of its kind. Then it takes only the scope, or
+    /// nothing for the app, and has no results.
+    pub after: bool,
+}
+
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Module {
     /// A type only names ones before it, except through a record.
     pub types: Vec<Type>,
-    /// The types of the fields of each record. At most 256.
-    pub records: Vec<Vec<u16>>,
+    pub records: Vec<Record>,
+    pub scopes: Vec<Scope>,
+    pub states: Vec<ScopeState>,
+    pub effects: Vec<Effect>,
+    pub starts: Vec<Start>,
+    /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
+    pub groups: Vec<Vec<u32>>,
     pub ints: Vec<i64>,
     pub nums: Vec<f64>,
     pub texts: Vec<String>,
     pub funcs: Vec<Func>,
 }
 
+/// The registers of a `Call`, `Ask`, `Single`, `Together` or `Open`, from its `a` on.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Row {
+    pub results: Vec<Type>,
+    pub inputs: Vec<Type>,
+}
+
+impl Row {
+    /// How far the first input is after `a`.
+    pub fn before_inputs(&self) -> usize {
+        self.results.len().max(1)
+    }
+}
+
 impl Module {
+    /// Nothing for another instruction, or when `k` is outside its table.
+    pub fn row(&self, ins: Ins) -> Option<Row> {
+        let k = usize::try_from(ins.k).ok()?;
+        let types = |of: &[u16]| of.iter().map(|&t| self.types[usize::from(t)]).collect();
+        let of = |func: &Func| Row {
+            results: types(&func.results),
+            inputs: types(&func.regs[..usize::from(func.inputs)]),
+        };
+        Some(match ins.op {
+            Op::Call => of(self.funcs.get(k)?),
+            Op::Single => of(&self.funcs[self.starts.get(k)?.func as usize]),
+            Op::Ask => {
+                let effect = self.effects.get(k)?;
+                Row {
+                    results: types(&effect.results),
+                    inputs: types(&effect.inputs),
+                }
+            }
+            Op::Together => {
+                let parts = self.groups.get(k)?.iter();
+                let parts: Vec<Row> = parts.map(|&f| of(&self.funcs[f as usize])).collect();
+                Row {
+                    results: parts.iter().flat_map(|row| row.results.clone()).collect(),
+                    inputs: parts.iter().flat_map(|row| row.inputs.clone()).collect(),
+                }
+            }
+            Op::Open => {
+                let kind = u16::try_from(k).ok()?;
+                let scope = self.scope(kind)?;
+                let mut inputs = types(&scope.key);
+                if scope.parent != 0 {
+                    inputs.insert(0, Type::Scope(scope.parent));
+                }
+                Row {
+                    results: vec![Type::Scope(kind)],
+                    inputs,
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// Nothing for the app, which is kind 0, and for a kind that isn't there.
+    pub fn scope(&self, kind: u16) -> Option<&Scope> {
+        self.scopes.get(usize::from(kind).checked_sub(1)?)
+    }
+
+    /// The types of the values of a state.
+    pub fn holds(&self, state: &ScopeState) -> &[u16] {
+        &self.funcs[state.first as usize].results
+    }
+
     /// Whether this type is a list, a map or an `Opt` of one. A type names known ones.
     fn can_lend(&self, t: Type) -> bool {
         let t = match t {

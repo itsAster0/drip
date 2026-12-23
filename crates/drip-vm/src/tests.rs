@@ -1,7 +1,7 @@
 use crate::heap::Kind;
 use crate::load::Do;
 use crate::{Failure, Limits, Place, Results, Vm};
-use drip_code::{Bug, Checked, Func, Ins, Module, Op, Type, check};
+use drip_code::{Bug, Checked, Func, Ins, Module, Op, Record, Type, check};
 
 /// A small one, so that it's often full.
 const EVENT: usize = 32 << 10;
@@ -51,6 +51,9 @@ fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
         results: result.into_iter().collect(),
         regs: regs.to_vec(),
         code: code.to_vec(),
+        pauses: false,
+        sets: true,
+        inside: false,
     }
 }
 
@@ -76,7 +79,12 @@ fn module(funcs: Vec<Func>) -> Module {
             Type::List(INT),
             Type::List(NODE),
         ],
-        records: vec![vec![INTS, GROUPS, MAYBE], vec![INT, NUM]],
+        records: [vec![INTS, GROUPS, MAYBE], vec![INT, NUM]]
+            .map(|fields| Record {
+                name: String::new(),
+                fields,
+            })
+            .into(),
         ints: vec![i64::MAX, i64::MIN, 1 << 40],
         nums: vec![
             0.5,
@@ -89,6 +97,7 @@ fn module(funcs: Vec<Func>) -> Module {
         ],
         texts: vec!["ab".into(), String::new(), "né€😀".into(), "k".into()],
         funcs,
+        ..Module::default()
     }
 }
 
@@ -105,6 +114,7 @@ fn checked(mut m: Module) -> Checked {
                 Type::List(_) => Op::NewL,
                 Type::Map(..) => Op::NewM,
                 Type::Record(_) => Op::NoRow,
+                Type::Scope(_) => Op::NoRow,
                 Type::Opt(_) => Op::Nil,
             };
             let k = match op {
