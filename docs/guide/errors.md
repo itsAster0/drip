@@ -1,0 +1,74 @@
+# Nothing, errors and bugs
+
+| What | Type | What to do |
+|---|---|---|
+| It may not be there | `T?` | `else`, `??` or `if let` |
+| It may go wrong, such as no network | `T!` | `else`, always |
+| A mistake in the code, such as `xs[99]` | | Repair the code. It stops the event and undoes its changes since the last pause |
+
+## Handing an error on
+
+```
+use http
+needs Http("bus.example.com")
+
+fn load(path: text) -> text! {
+  let page = Http.get(path) else fail // as it is
+  return page.body
+}
+
+state offline = false
+
+fn load_stops() -> text! {
+  let body = load("/stops") else err {
+    if err == .Offline { offline = true }
+    fail(err) // still `.Offline`
+  }
+  return body
+}
+```
+
+- **Keep the kind:** `else fail`, `fail(err)` and `fail(err, "why")` all do. The last one changes the message.
+  `fail(err.message)` and `fail("why")` make a new error of the kind `.Failed`.
+- A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`.
+- `else` goes after the value of a `let` or an `=`, or after a call on its own line. Its block leaves with `return`, `break`,
+  `continue` or `fail`.
+
+## Kinds of your own
+
+```
+enum BuyError {
+  SoldOut "There are no tickets left"
+  Other(Error)
+}
+
+fn buy(stop: text) -> text!BuyError {
+  let page = Http.post("/buy", form: ["stop": stop]) else fail // becomes `Other`
+  if page.body == "sold out" { fail(.SoldOut) }
+  return page.body
+}
+
+view Buy(stop: text) {
+  state sold_out = false
+  state problem = ""
+
+  button("Buy") {
+    buy(stop) else err {
+      if err == .SoldOut { sold_out = true }
+      problem = err.message
+      return
+    }
+  }
+  if sold_out { text("Sold out") } else { text(problem) }
+}
+```
+
+- `err.message` always works. A case without a text uses the message of the error inside it.
+- `else fail` works when the kinds are the same, when the function gives a plain `T!`, or when its `enum` has a case that holds
+  an `Error`. Otherwise it doesn't build.
+- A `match` on an `enum` from the engine or a plugin needs a `_`.
+
+## Taking a change back
+
+`Http.post(url) else undo` reverses what this event changed in state since it started, and ends the event. A value that
+something else has changed since stays. What was sent to the phone or the network can't be taken back.

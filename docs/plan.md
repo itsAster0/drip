@@ -29,9 +29,10 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] The instructions for numbers, jumps, calls, text, lists, maps and records
 - [x] The check, and random and damaged modules for tests
 - [x] The model in Lean: the instructions, the check and a simple interpreter
-- [ ] The fast interpreter, with limits on time, memory and depth
-- [ ] Memory that lasts: tables, the shared mark on lists, cleanup
-- [ ] The trials from [trials](../trials), run against Luau on the same machine
+- [x] The fast interpreter, with limits on time, memory and depth
+- [x] Memory that lasts: tables, the shared mark on lists, cleanup
+- [x] The trials from [trials](../trials), run against Luau on the same machine
+- [ ] The arena in the interpreter, and values that stay between runs
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
@@ -39,6 +40,19 @@ Programs are written by hand as instructions. There is no source yet.
 - 1,000,000 random programs that pass the check give the same answer in Rust and in the model
 - a warm tap makes no call to the system's allocator
 - 1,000,000 damaged modules are refused or run safely
+
+So far, on three cloud machines with AMD processors, in µs. Every answer was the same:
+
+| Trial | Drip | Luau interpreter | Luau native code | Rust | Against Luau's interpreter | Against Rust |
+|---|---|---|---|---|---|---|
+| Calls | 3,208 to 3,747 | 8,229 to 8,734 | 6,198 to 7,100 | 414 to 509 | 0.38 to 0.43 | **6.3 to 9.1** |
+| Whole numbers | 3,128 to 3,873 | 5,436 to 5,725 | 2,634 to 2,955 | 856 to 1,134 | 0.57 to 0.68 | 2.8 to 4.3 |
+| Sorting | 1,119 to 1,251 | 1,724 to 1,836 | 675 to 749 | 105 to 160 | 0.65 to 0.68 | 7.0 to 10.9 |
+| Decimals | 3,943 to 4,397 | 5,651 to 6,222 | 3,234 to 3,713 | 1,296 to 1,499 | 0.64 to 0.76 | 2.6 to 3.4 |
+| One field of 10,000 records | 42 to 51 | 48 to 69 | 34 to 38 | 1.3 to 1.5 | 0.60 to 0.94 | 32 to 34 |
+
+Not reached yet: calls take more than 6 times as long as Rust, and a text made in an event still asks the system for memory.
+The programs with the same answer in Rust and in the model are 2,000,000 by now, a quarter of them damaged.
 
 ## 2. Live swap
 
@@ -60,7 +74,7 @@ shows up in the other, and the old code is gone from memory.
 - [x] The tree for everything in the [spec](spec.md)
 - [x] Errors that show the line and go on to find the next one
 - [x] `drip fmt`
-- [ ] The first page of `drip guide`. Every example in it and in the spec has to be readable
+- [x] `drip guide` with its topics. Every example in it and in the spec has to be readable
 
 **Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
 more, and damaged source never crashes it.
@@ -109,11 +123,13 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 ## 6. State and events
 
-- [ ] `state` and `on`
+- [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
+      else is drawn again
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
-- [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
+- [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
+- [ ] `saved` itself, and which fetched answers go first when the limit is near
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
@@ -198,6 +214,17 @@ size and lines of code. **That table decides which of the two goes on.**
 | Lists and maps as values. This is new since the first draft | 1 | Yes. A change to a list can't surprise code elsewhere, and `==` works on them |
 | Only a type's own file can set its fields. Also new | 4 | Yes |
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
+| `if course != nil { course.name }`: after a test, the compiler knows that it's there | 4 | Yes for a `let` and an input. Not for a field or a state, because something else may change it. `if let` is there for those |
+| When does a second call of a `single fn` join the first? Records are the same only when they are the same record, and one can change during a pause | 4 | Only without inputs, or when all of them are plain values such as `int`, `text` and ids. With anything else it waits its turn and then runs. Never across a scope |
+| The order in which things happen | 4 | Written down in the spec: from left to right, each input once, `&&` `\|\|` `??` stop early, `sort` keeps the order of equal ones, a `for` goes over the list as it was at the start. Every improvement has to keep it |
+| More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three. A case with an `if` doesn't count as covered |
+| Inputs that have to be named, for ones that are easily swapped | 4 | Try it: two neighbours of the same type get a warning when they aren't named |
+| What the guide couldn't say, because the spec doesn't: tapping and typing in a test, the inputs of `toggle`, `select` and `toast`, how an app picks its first theme | 7 | |
+| Reading JSON, and splitting a text | 5 | Splitting is built in. JSON is a plugin that fills a record type that the script names |
+| Whether `Http.get` takes a path or a whole address | 10 | A whole address, checked against `needs` |
+| Whether another file can make a record of a type | 4 | Yes, but only its own file can change one |
+| Whether what a source fetches with may change state | 6 | Yes, because signing in again does. It counts as an event of its own |
+| Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The name | A public release | Drip until then |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
@@ -205,5 +232,5 @@ size and lines of code. **That table decides which of the two goes on.**
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
-| How much an app may save, and what happens when the phone is full | 6 | |
+| How much an app may save, and what happens when the phone is full | 6 | 1 MB for a value and 32 MB together, because all of it is in memory. When the phone is full, fetched answers go first, and the app hears of it |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |

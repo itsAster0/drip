@@ -15,6 +15,11 @@ later breaks no code.
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
 | Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
+| Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
+| A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
+| Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | The rules on records above. It's the same idea |
+| Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
+| Taking a record apart | `let { attended, total } = course` | The same |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | iPhone | A renderer for UIKit, with the same three calls | The Android app working |
@@ -50,6 +55,9 @@ wrong. The code here is only an example of how it could look.
 | 10 | Links to a place in the app | A notification opens one mark. A friend opens a shared timetable | `go(Detail(item))` with typed inputs, scopes | Links from a screen's inputs, and a check of the account when one is opened |
 | 11 | Gestures that work together | A week that is swiped while attendance is fetched | [Behaviours](spec.md#behaviours), and the renderer moves what a finger holds | A pager in the renderer's contract that says where it came to rest |
 | 12 | Many reads with a limit | Wrapped, or the attendance history of ten courses | [`together`](spec.md#several-things-at-once), scopes that cancel | A function in the library, in Drip alone |
+| 13 | A field for a code from a message | Signing in: a new code empties the field and its error | [`state .. for ..`](spec.md#state) does the emptying | A plugin with the field and its looks. Reading the message needs a native one |
+| 14 | Pages that read like what they show | `section("Academic") { detail("Programme", student.programme) }` on the profile | Views that take views, looks, themes | A design system with `page`, `section` and `detail` |
+| 15 | Settings | `toggle("Dark mode", bind: dark_mode)` and `choice("Refresh every", bind: refresh_interval, options: [1h, 3h, 6h, 12h])` | `saved` | The parts of 14, and `bind` through a public `Binding<T>`, an [open question](plan.md#decisions-still-needed) |
 
 What each has to get right:
 
@@ -73,5 +81,10 @@ What each has to get right:
 11. The finger wins: new data doesn't move the page back. A tap on another day during a swipe wins over the swipe. If the day is
     gone, it goes to the nearest.
 12. It gives what worked and what didn't. Trying again reads only what failed. It's for reads: a write goes through number 7.
+13. A new code empties the field and its error together. Nothing else does.
+14. Space, scrolling, fonts, lines between rows and what a screen reader says are right without being told. An app or a theme can
+    change each of them through looks and views.
+15. A setting is an ordinary `saved` value, without a syntax of its own. A row only shows and sets it. Permissions and jobs that
+    follow from one belong to the plugins for these.
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.

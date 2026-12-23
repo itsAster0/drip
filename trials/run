@@ -1,0 +1,12 @@
+#!/bin/sh
+# Prints the table of the five trials: Drip, Luau and plain Rust. Run it in a sandbox, because it downloads Luau there.
+set -eu
+cd "$(dirname "$0")/.."
+version=0.751
+to=target/luau-$version
+if [ ! -x "$to/luau" ]; then
+  mkdir -p "$to"
+  curl -fsSL -o "$to/luau.zip" "https://github.com/luau-lang/luau/releases/download/$version/luau-ubuntu.zip"
+  unzip -oq "$to/luau.zip" -d "$to"
+fi
+cargo run --release --quiet -p drip-trials -- "$to/luau"

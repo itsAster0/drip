@@ -1,11 +1,15 @@
 //! The `drip` command.
 
+mod guide;
+
 use drip_compiler::{Error, format, read};
+use std::io::Write;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
 drip fmt <files> [--check]   Formats files. With --check it only says which ones it would change
-drip check <files>           Finds mistakes";
+drip check <files>           Finds mistakes
+drip guide [topic]           Explains the language";
 
 /// More errors than this at once help nobody.
 const SHOWN: usize = 20;
@@ -15,6 +19,9 @@ fn main() -> ExitCode {
     let (command, rest) = args
         .split_first()
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
+    if command == "guide" && rest.len() <= 1 {
+        return print_guide(rest.first().map(String::as_str));
+    }
     let only_check = command == "fmt" && rest.iter().any(|arg| arg == "--check");
     let files: Vec<&String> = rest
         .iter()
@@ -54,6 +61,20 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+fn print_guide(topic: Option<&str>) -> ExitCode {
+    match guide::page(topic) {
+        Ok(page) => {
+            // A reader such as `head` may stop early, which is no mistake.
+            let _ = std::io::stdout().write_all(page.as_bytes());
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprint!("{message}");
+            ExitCode::from(2)
+        }
     }
 }
 

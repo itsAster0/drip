@@ -1,0 +1,70 @@
+# The files of `saved`
+
+How [saved values](spec.md#saved-values) are kept on the phone. The code is in
+[saved.rs](../crates/drip-engine/src/saved.rs). Keys and values are bytes here.
+
+The engine has every value in memory. After each event it hands over what changed and goes on, and a thread of its own
+writes that. Events that come while the disk is busy are joined and written together, never a part of one.
+
+## The two files
+
+| File | Holds |
+|---|---|
+| `saved` | Plain `saved` values. It also says which `fetched` file belongs to it, and how much of that counts |
+| `fetched-7` | Values of a `saved source`, which can be fetched again. The number goes up with each new file |
+| `saved.new` | The next `saved`, while it's being written |
+
+Both are logs: a change is added at the end. When a file holds more old data than values, and 64 KB on top, a new one with
+only the values takes its place.
+
+## Bytes
+
+Numbers are little-endian. A file starts with 16 bytes, which stay like this in every version: `SAVE`, the version as
+`u32`, now 1, and the checksum of these 8 bytes as `u64`. Then come records:
+
+| Part | Bytes |
+|---|---|
+| Length | `u32`, of what follows the checksum |
+| Checksum | `u64`, CRC-64/XZ of the checksum before it, the length and the rest. The first one starts from the version |
+| Link | Only in `saved`: the number of the `fetched` file and how many of its bytes count, both `u64`. 0 bytes is no file |
+| Changes | Any number of them |
+
+A change is `1`, the lengths of key and value as `u32`, the key and the value. Or it's `0`, the length of the key as `u32`
+and the key, which removes it.
+
+## All or nothing
+
+A write goes in this order, and counts from the moment its record in `saved` is whole:
+
+1. What can be fetched again goes to the end of `fetched-7`, or to a new file. Then it's synced.
+2. The rest goes to the end of `saved` with the new link. Or `saved.new` is written, synced and renamed to `saved`.
+3. When there is a new `fetched` file, the old one is removed, but only once `saved` is synced.
+
+`forget` writes both files anew, so nothing old stays in them. Memory chips can keep old blocks for a while, and only the
+phone's own encryption helps against that. `clear_fetched` removes the `fetched` file before anything else, so it needs no
+space. It doesn't wait for earlier events, so after a crash it can be done while they are lost.
+
+## What can be lost
+
+| What happens | At most this is lost |
+|---|---|
+| The app crashes or is closed | The events that weren't written yet, usually those of the last few milliseconds |
+| The phone loses power | Those, and the ones since the last sync. A sync comes at most 1 second after a write, and at each `flush` |
+| Either, after a `flush` that went well | Nothing |
+| The disk is full, or a write fails | Nothing. The error is in `trouble()`, and the change stays in memory. The next `write` or `flush` tries all of it again, with new files |
+| Bytes in `saved` are damaged | Every change from the damaged record on. What comes before it is kept |
+| Bytes in `fetched-7` are damaged | The same, but only for values that can be fetched again |
+| `fetched-7` is gone | Only its values. This isn't an error, because the phone may clear them |
+| The files are from a newer version | Nothing. `open` refuses them and doesn't change them |
+
+- After damage, a value can be an older one, and a key that was removed later can be back. `unread()` says how many bytes
+  couldn't be read. After a crash that is normal, because the last record may be half there. The next write replaces the
+  damaged file, and then the rest of it is gone.
+- Damage is never read as a value, except by a chance of 1 in 2^64.
+- One gap is left: a sync fails, the app crashes before it could write a new file, and then the power goes too. The system
+  doesn't tell the restarted app about the failed sync, so a `flush` after that can promise too much.
+
+## Limits
+
+A value and its key take at most 1 MB, and everything together 32 MB, because all of it is in memory. An event that goes
+over a limit is refused as a whole, with an error that says the size.

@@ -1,1 +1,268 @@
-//! Comes in step 6 of docs/plan.md.
+//! The files behind `saved`. Keys and values are bytes here. `docs/saved.md` has the format, and what a crash can lose.
+//!
+//! [`Saved`] belongs to the engine's thread. It has every value in memory, and hands what changed to a thread that writes.
+
+mod disk;
+mod files;
+mod format;
+#[cfg(test)]
+mod tests;
+mod values;
+
+use std::fmt;
+use std::io::{self, ErrorKind};
+use std::mem;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use disk::{Disk, Folder};
+use files::Files;
+use format::size_of;
+use values::{Batch, Values};
+pub use values::{Bytes, Changes, Value};
+
+/// The most that a value may take together with its key.
+pub const MAX_VALUE: usize = 1 << 20;
+/// The most that all values may take together with their keys. All of them are in memory.
+pub const MAX_STORE: usize = 32 << 20;
+
+/// A change is safe from a loss of power at most this long after it was written.
+const SYNC_AFTER: Duration = Duration::from_secs(1);
+const PIECE: usize = 64 << 10;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Error {
+    /// The files are from a release with this version of the format. They stay as they are.
+    Newer(u32),
+    /// A value would take this many bytes, more than [`MAX_VALUE`].
+    ValueTooLarge(usize),
+    /// All values would take this many bytes, more than [`MAX_STORE`].
+    StoreTooLarge(usize),
+    /// `StorageFull` when the phone has no space left.
+    Disk(ErrorKind),
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Error::Disk(error.kind())
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Error::Newer(version) => write!(
+                f,
+                "a newer release of the app wrote the saved values, in version {version} of the format"
+            ),
+            Error::ValueTooLarge(size) => write!(
+                f,
+                "a saved value takes {size} bytes with its key, and {MAX_VALUE} is the most"
+            ),
+            Error::StoreTooLarge(size) => write!(
+                f,
+                "the saved values take {size} bytes together, and {MAX_STORE} is the most"
+            ),
+            Error::Disk(kind) => write!(f, "the saved values can't be read or written: {kind}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+pub struct Saved {
+    values: Values,
+    unread: usize,
+    shared: Arc<Shared>,
+    writer: Option<JoinHandle<()>>,
+}
+
+#[derive(Default)]
+struct Shared {
+    inbox: Mutex<Inbox>,
+    /// The writer has something to do.
+    work: Condvar,
+    /// A flush is done.
+    done: Condvar,
+}
+
+#[derive(Default)]
+struct Inbox {
+    batch: Batch,
+    flush: bool,
+    flushed: Option<Result<(), Error>>,
+    close: bool,
+    trouble: Option<Error>,
+}
+
+impl Shared {
+    /// It's only held for a moment, never while the disk works.
+    fn inbox(&self) -> MutexGuard<'_, Inbox> {
+        self.inbox
+            .lock()
+            .expect("nothing panics while it holds this")
+    }
+}
+
+impl Saved {
+    /// Reads everything. Damaged files are no error: see [`Saved::unread`].
+    pub fn open(folder: &Path) -> Result<Self, Error> {
+        Self::open_on(Folder::new(folder)?)
+    }
+
+    fn open_on(disk: impl Disk) -> Result<Self, Error> {
+        let (files, unread) = Files::open(disk, PIECE)?;
+        let values = files.values().clone();
+        let shared = Arc::new(Shared::default());
+        let theirs = shared.clone();
+        let writer = thread::Builder::new().name("saved".into());
+        let writer = writer.spawn(move || run(&theirs, files))?;
+        Ok(Saved {
+            values,
+            unread,
+            shared,
+            writer: Some(writer),
+        })
+    }
+
+    /// How many bytes at the end of the files `open` couldn't read. After a crash that is what was being written. More
+    /// than that is damage, and every change from there on is lost.
+    pub fn unread(&self) -> usize {
+        self.unread
+    }
+
+    pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
+        self.values.get(key).map(|value| &**value)
+    }
+
+    /// Takes everything that one event changed. After an error, which is always about a size, nothing has changed. This
+    /// doesn't wait for the disk; what goes wrong there is in [`Saved::trouble`].
+    pub fn write(&mut self, changes: Changes) -> Result<(), Error> {
+        for (key, change) in &changes {
+            let size = change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
+            if size > MAX_VALUE {
+                return Err(Error::ValueTooLarge(size));
+            }
+        }
+        let size = self.values.size_after(&changes);
+        if size > MAX_STORE && size > self.values.size() {
+            return Err(Error::StoreTooLarge(size));
+        }
+        self.give(changes, |_| ());
+        Ok(())
+    }
+
+    /// Removes every key that starts with `prefix`, and writes new files so that nothing of them stays in there either.
+    /// They are gone from the disk after a `flush` that went well. End the prefix so that `1` doesn't also mean `12`.
+    pub fn forget(&mut self, prefix: &[u8]) {
+        let changes = self.values.without_prefix(prefix);
+        self.give(changes, |batch| batch.forget = true);
+    }
+
+    /// Removes every value that can be fetched again. It frees space first and needs none for that, so it also works when
+    /// the phone is full.
+    pub fn clear_fetched(&mut self) {
+        let changes = self.values.without_fetched();
+        self.give(changes, |batch| batch.clear_fetched = true);
+    }
+
+    fn give(&mut self, changes: Changes, mark: impl FnOnce(&mut Batch)) {
+        self.values.apply(&changes);
+        let mut inbox = self.shared.inbox();
+        if inbox.batch.changes.is_empty() {
+            inbox.batch.changes = changes;
+        } else {
+            inbox.batch.changes.extend(changes);
+        }
+        mark(&mut inbox.batch);
+        drop(inbox);
+        self.shared.work.notify_one();
+    }
+
+    /// Waits until everything given so far is on the disk, also after a loss of power. After an error nothing that was on
+    /// the disk is lost, the rest is still in memory, and the next `write` or `flush` tries all of it again.
+    pub fn flush(&mut self) -> Result<(), Error> {
+        let mut inbox = self.shared.inbox();
+        inbox.flush = true;
+        self.shared.work.notify_one();
+        loop {
+            if let Some(result) = inbox.flushed.take() {
+                return result;
+            }
+            let woken = self.shared.done.wait(inbox);
+            inbox = woken.expect("nothing panics while it holds this");
+        }
+    }
+
+    /// Why the last write failed, or `None` once a later one went well and wrote that too.
+    pub fn trouble(&self) -> Option<Error> {
+        self.shared.inbox().trouble
+    }
+}
+
+/// Writes what is left, and waits for it.
+impl Drop for Saved {
+    fn drop(&mut self) {
+        self.shared.inbox().close = true;
+        self.shared.work.notify_one();
+        if let Some(writer) = self.writer.take() {
+            // It only fails when the writer panicked, and there is nothing left to save then.
+            let _ = writer.join();
+        }
+    }
+}
+
+/// The writer's thread.
+fn run(shared: &Shared, mut files: Files<impl Disk>) {
+    if let Err(error) = files.settle() {
+        shared.inbox().trouble = Some(error.into());
+    }
+    let mut sync_at: Option<Instant> = None;
+    loop {
+        let mut inbox = shared.inbox();
+        let due = loop {
+            let left = sync_at.map(|at| at.saturating_duration_since(Instant::now()));
+            let due = left == Some(Duration::ZERO);
+            if due || !inbox.batch.is_empty() || inbox.flush || inbox.close {
+                break due;
+            }
+            let woken = match left {
+                Some(left) => shared.work.wait_timeout(inbox, left).map(|w| w.0).ok(),
+                None => shared.work.wait(inbox).ok(),
+            };
+            inbox = woken.expect("nothing panics while it holds this");
+        };
+        let batch = mem::take(&mut inbox.batch);
+        let flush = mem::take(&mut inbox.flush);
+        let close = inbox.close;
+        drop(inbox);
+
+        let write = flush || close || !batch.is_empty();
+        let mut result = Ok(());
+        if write {
+            result = files.write(&batch);
+        }
+        if flush || close || due {
+            result = result.and(files.sync());
+        }
+        sync_at = files
+            .unsynced
+            .then(|| sync_at.unwrap_or_else(|| Instant::now() + SYNC_AFTER));
+
+        let result = result.map_err(Error::from);
+        let mut inbox = shared.inbox();
+        // A sync that went well says nothing about a write that failed before it.
+        if write || result.is_err() {
+            inbox.trouble = result.err();
+        }
+        if flush {
+            inbox.flushed = Some(result);
+            shared.done.notify_one();
+        }
+        if close {
+            return;
+        }
+    }
+}

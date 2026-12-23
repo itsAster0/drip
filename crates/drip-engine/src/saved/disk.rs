@@ -1,0 +1,83 @@
+//! The few things the store asks of a disk, so that tests can put a pretend one in its place.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+/// Files in one folder, by name. What was written is only safe from a loss of power after `sync`, and a new name, a
+/// changed one or a removed one only after `sync_folder`.
+pub trait Disk: Send + 'static {
+    fn read(&self, name: &str) -> io::Result<Vec<u8>>;
+    fn names(&self) -> io::Result<Vec<String>>;
+    /// Makes an empty file, also when there is one already.
+    fn create(&mut self, name: &str) -> io::Result<()>;
+    /// After an error, a part of `bytes` may be there.
+    fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()>;
+    fn sync(&mut self, name: &str) -> io::Result<()>;
+    fn sync_folder(&mut self) -> io::Result<()>;
+    /// Replaces `to`, which is always either the old file or the new one.
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()>;
+    fn remove(&mut self, name: &str) -> io::Result<()>;
+}
+
+pub struct Folder {
+    path: PathBuf,
+    /// The folder is new, so its own name isn't safe yet.
+    new: bool,
+}
+
+impl Folder {
+    pub fn new(path: &Path) -> io::Result<Self> {
+        let new = !path.exists();
+        fs::create_dir_all(path)?;
+        let path = path.canonicalize()?;
+        Ok(Folder { path, new })
+    }
+}
+
+impl Disk for Folder {
+    fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+        fs::read(self.path.join(name))
+    }
+
+    fn names(&self) -> io::Result<Vec<String>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.path)? {
+            // A name that isn't text isn't one of ours.
+            names.extend(entry?.file_name().into_string().ok());
+        }
+        Ok(names)
+    }
+
+    fn create(&mut self, name: &str) -> io::Result<()> {
+        File::create(self.path.join(name)).map(|_| ())
+    }
+
+    fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let path = self.path.join(name);
+        OpenOptions::new().append(true).open(path)?.write_all(bytes)
+    }
+
+    fn sync(&mut self, name: &str) -> io::Result<()> {
+        File::open(self.path.join(name))?.sync_all()
+    }
+
+    fn sync_folder(&mut self) -> io::Result<()> {
+        File::open(&self.path)?.sync_all()?;
+        if self.new
+            && let Some(parent) = self.path.parent()
+        {
+            File::open(parent)?.sync_all()?;
+        }
+        self.new = false;
+        Ok(())
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        fs::rename(self.path.join(from), self.path.join(to))
+    }
+
+    fn remove(&mut self, name: &str) -> io::Result<()> {
+        fs::remove_file(self.path.join(name))
+    }
+}
