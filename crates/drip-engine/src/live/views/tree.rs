@@ -1,12 +1,29 @@
 //! From parts to nodes: what each one looks like, and where it goes in the tree.
 
-use super::super::looks::{DARK, Got, LESS_MOTION, PRESSED, Set};
+use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, Set};
 use super::*;
 use crate::layout::{
-    Align, Color, Content, Kind, Look, Motion, Paragraph, Piece, Pressed, Role, Says, Size, Style,
-    TextAlign, Values, hears,
+    Align, Color, Content, Input, InputKind, Justify, Kind, Look, Motion, Paragraph, Piece,
+    Pressed, Role, Says, Size, Style, TextAlign, Values, hears,
 };
 use drip_code::views::{Told, named, number_of};
+
+/// Where the inputs of a field are.
+const VALUE: usize = 2;
+const KEYBOARD: usize = 3;
+const HINT: usize = 4;
+const SECRET: usize = 5;
+const IS_DISABLED: usize = 6;
+pub(super) const AUTOFOCUS: usize = 7;
+
+/// The kinds of docs/screen.md for `Keyboard`, in the order of its cases.
+const KEYBOARDS: [InputKind; 5] = [
+    InputKind::Text,
+    InputKind::Number,
+    InputKind::Email,
+    InputKind::Phone,
+    InputKind::Web,
+];
 
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
@@ -14,6 +31,7 @@ fn inputs(means: Means) -> usize {
         Means::Text | Means::Button => 4,
         Means::Space | Means::Tap | Means::Themed => 3,
         Means::List => 5,
+        Means::Input => 10,
         _ => 2,
     }
 }
@@ -28,6 +46,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Text => "text",
         Means::Space => "space",
         Means::Button => "button",
+        Means::Input => "input",
         Means::List => "list",
         _ => "",
     }
@@ -56,6 +75,17 @@ impl Views {
                 let label = tree.add_leaf(text());
                 tree.insert(node, 0, label).expect("both are new");
                 tree.set_hears(node, hears::TAP).expect("a box hears taps");
+                node
+            }
+            Means::Input => {
+                let node = tree.add(Kind::Box);
+                let field = tree.add_leaf(Content::Input(Input::default()));
+                tree.insert(node, 0, field).expect("both are new");
+                let values = Values {
+                    size: [Size::Fill(1.0), Size::Fit],
+                    ..Values::default()
+                };
+                tree.set_values(field, values).expect("it was just made");
                 node
             }
             Means::List => {
@@ -148,8 +178,14 @@ impl Views {
         looks.read(&mut tale.inputs(line).skip(inputs(part.means)), &mut own);
         let (kind, name) = (number_of(part_name(part.means)), tale.int(line, 1));
         let (mut set, mut pressed) = (own, own);
-        looks.fill(&mut set, worn.theme, kind, name, looks.now);
-        looks.fill(&mut pressed, worn.theme, kind, name, looks.now | PRESSED);
+        let mut now = looks.now;
+        if part.means == Means::Input {
+            let on = |is: bool, bit| if is { bit } else { 0 };
+            now |= on(tree.kids(part.node)[0] == self.focused, FOCUSED);
+            now |= on(tale.is_true(line, IS_DISABLED), DISABLED);
+        }
+        looks.fill(&mut set, worn.theme, kind, name, now);
+        looks.fill(&mut pressed, worn.theme, kind, name, now | PRESSED);
         let mut inside = Worn {
             theme: worn.theme,
             ink: set.int("ink").unwrap_or(worn.ink),
@@ -194,7 +230,7 @@ impl Views {
         if matches!(part.means, Means::Text | Means::Button) {
             let words = Words {
                 text: tale.text(line, 2),
-                bold: part.means == Means::Text && tale.input(line, 3) == Told::Bool(true),
+                bold: part.means == Means::Text && tale.is_true(line, 3),
                 set: &set,
                 worn: inside,
             };
@@ -211,6 +247,36 @@ impl Views {
                 node = tree.kids(node)[0];
             }
             dress_text(tree, node, looks, self.font_scale, &words);
+        }
+        if part.means == Means::Input {
+            let field = tree.kids(part.node)[0];
+            let Some(Content::Input(old)) = tree.content_of(field) else {
+                unreachable!("a field has one");
+            };
+            // As long as its block runs, it keeps what was typed.
+            let typing = self.typing.iter().any(|it| it.0 == field);
+            let value = if typing {
+                &old.value
+            } else {
+                tale.text(line, VALUE)
+            };
+            let kind = usize::try_from(tale.int(line, KEYBOARD)).unwrap_or(0);
+            let secret = tale.is_true(line, SECRET);
+            let input = Input {
+                run: old.run,
+                value: value.to_owned(),
+                hint: tale.text(line, HINT).to_owned(),
+                style: style(looks, tree.unit() * self.font_scale, inside, false),
+                hint_color: looks.color_of(worn.theme, named("hint")),
+                kind: match KEYBOARDS.get(kind) {
+                    Some(&kind) if !secret => kind,
+                    _ => InputKind::Password,
+                },
+                lines: set.int("lines").unwrap_or(1).clamp(0, 1000) as u16,
+                on: !tale.is_true(line, IS_DISABLED),
+            };
+            let good = tree.set_content(field, Content::Input(input));
+            good.expect("it's a field");
         }
         if !matches!(part.means, Means::Text | Means::List | Means::Space) {
             let look = look(looks, tree.unit(), worn.theme, &set, &pressed);
@@ -315,8 +381,63 @@ impl Views {
                 any |= view != NONE && self.sleep(tree, view);
             }
         }
-        self.taps.retain(|it| it.1 != v);
+        self.hears.retain(|it| it.1 != v);
         any
+    }
+
+    /// The view that hears of this node, the line that says so, and what that is.
+    pub(super) fn heard_by(&self, node: Id) -> Option<(u32, u32, Means)> {
+        let &(_, v, line) = self.hears.iter().find(|it| it.0 == node)?;
+        let part = self.view(v).parts.iter().find(|it| it.line == line)?;
+        Some((v, line, part.means))
+    }
+
+    /// The number of the screen that a view is on, or 0.
+    pub(super) fn screen_of(&self, mut v: u32) -> u64 {
+        while self.view(v).parent != NONE {
+            v = self.view(v).parent;
+        }
+        let screen = self.screens.iter().find(|it| it.view == v);
+        screen.map_or(0, |it| it.number)
+    }
+
+    /// A field shows its value again, instead of what was typed.
+    pub(super) fn show_told(&mut self, field: Id) {
+        let Some((v, line, _)) = self.heard_by(field) else {
+            return;
+        };
+        let mut tree = self.tree.take().expect("it's there between frames");
+        let value = self.view(v).tale.text(line as usize, VALUE);
+        if let Some(Content::Input(input)) = tree.content_of(field)
+            && input.value != value
+        {
+            let mut input = input.clone();
+            input.value = value.to_owned();
+            let good = tree.set_content(field, Content::Input(input));
+            good.expect("it's a field");
+        }
+        self.tree = Some(tree);
+    }
+
+    /// A toast lies over the page, at the bottom of the window.
+    pub(super) fn place_toast(&mut self, tree: &mut Tree, v: u32) {
+        if self.view(v).root == NONE {
+            let node = tree.add(Kind::Column);
+            let values = Values {
+                pad: [[16.0; 2], [32.0; 2]],
+                size: [Size::Fill(1.0); 2],
+                align: Some(Align::Centre),
+                justify: Justify::End,
+                ..Values::default()
+            };
+            tree.set_values(node, values).expect("it was just made");
+            self.view_mut(v).root = node;
+        }
+        let node = self.view(v).root;
+        if tree.kids(WINDOW).last() != Some(&node) {
+            tree.insert(WINDOW, usize::MAX, node)
+                .expect("the window has room");
+        }
     }
 
     /// What holds for the whole window.
@@ -373,11 +494,20 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
     look
 }
 
+fn style(looks: &mut Looks, unit: f32, worn: Worn, bold: bool) -> Style {
+    let color = looks.color_of(worn.theme, worn.ink);
+    let (font, size, heavy) = looks.font_of(worn.theme, worn.font);
+    Style {
+        font: font.to_owned(),
+        size: size * unit,
+        weight: if bold || heavy { 700 } else { 400 },
+        color,
+        ..Style::default()
+    }
+}
+
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {
-    let color = looks.color_of(words.worn.theme, words.worn.ink);
-    let (font, size, heavy) = looks.font_of(words.worn.theme, words.worn.font);
-    let size = size * tree.unit() * font_scale;
-    let weight = if words.bold || heavy { 700 } else { 400 };
+    let style = style(looks, tree.unit() * font_scale, words.worn, words.bold);
     let align = match words.set.int("text_align") {
         Some(1) => TextAlign::Centre,
         Some(2) => TextAlign::End,
@@ -388,18 +518,10 @@ fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, wor
     if let Some(Content::Text(old)) = tree.content_of(node)
         && let [piece] = &*old.pieces
         && (old.align, old.lines, &*piece.text) == (align, lines, words.text)
-        && (piece.style.size, piece.style.weight) == (size, weight)
-        && (piece.style.color, &*piece.style.font) == (color, font)
+        && piece.style == style
     {
         return;
     }
-    let style = Style {
-        font: font.to_owned(),
-        size,
-        weight,
-        color,
-        ..Style::default()
-    };
     let text = Content::Text(Paragraph {
         style: style.clone(),
         align,

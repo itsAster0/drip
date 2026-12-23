@@ -236,7 +236,7 @@ impl<'a> Checker<'a> {
             Some(close) => format!("write `{close}`"),
             None => {
                 let names: Vec<String> =
-                    names.iter().take(8).map(|name| name.to_string()).collect();
+                    names.iter().take(12).map(|name| name.to_string()).collect();
                 format!(
                     "there is {}. A new name goes in the theme without `from`",
                     all_of(&names)

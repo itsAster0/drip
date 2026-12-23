@@ -73,6 +73,9 @@ fn every_test_ends_as_it_says() {
                 "Nothing on the screen that can be pressed shows this text"
             }
             "a bug while drawing fails the test" => "Range",
+            "a field that is off takes nothing" => {
+                "There is no such field on the screen to write into"
+            }
             _ => "passed",
         };
         if end != want {
@@ -709,6 +712,71 @@ fn a_covered_screen_starts_no_fetch() {
     assert!(phone.waits().is_empty());
     phone.back();
     assert_eq!(phone.waits().len(), 1);
+}
+
+#[test]
+fn a_field_keeps_what_is_typed_while_its_block_runs() {
+    let text = r#"
+state query = ""
+screen Search() {
+  text("query {query}")
+  input(value: query, autofocus: true) { new =>
+    wait(1s)
+    query = new
+  }
+}
+look input { focused { border: 3 } }
+fn main() { go(Search()) }
+"#;
+    let mut phone = Phone::new(text);
+    let field = phone.window.screen.focus;
+    assert_ne!(field, 0, "the field took the focus");
+    let mut focus = vec![7];
+    focus.extend(field.to_le_bytes());
+    focus.push(1);
+    assert!(!phone.window.screen.to_string().contains("border=3"));
+    phone.live.deliver(&mut phone.said, &focus).unwrap();
+    phone.draw();
+    assert!(phone.window.screen.to_string().contains("border=3"));
+
+    let typed = phone.window.write("ab", "", |_| None).unwrap();
+    phone.live.deliver(&mut phone.said, &typed).unwrap();
+    phone.draw();
+    assert!(phone.window.shows("ab") && phone.has("query "));
+    phone.answer();
+    assert!(phone.window.shows("ab") && phone.has("query ab"));
+}
+
+#[test]
+fn the_way_back_answers_nothing() {
+    let text = r#"
+state answer = "none"
+screen Home() {
+  text("answer {answer}")
+  button("Ask") { answer = ask(Sure()) ?? "left" }
+}
+screen Sure() -> text { button("Yes") { back("yes") } }
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    phone.press("Ask", "");
+    assert_eq!(phone.live.tasks().count(), 1);
+    phone.back();
+    assert!(phone.has("answer left"));
+    assert_eq!(phone.live.tasks().count(), 0);
+
+    // A new version where the question has another answer: the old one can't be taken.
+    phone.press("Ask", "");
+    let other = text
+        .replace("-> text", "-> int")
+        .replace("back(\"yes\")", "back(1)");
+    let other = other.replace("ask(Sure()) ?? \"left\"", "\"{ask(Sure()) ?? 0}\"");
+    phone.update(&other);
+    phone.press("Yes", "");
+    assert!(phone.has("answer left"));
+    phone.press("Ask", "");
+    phone.press("Yes", "");
+    assert!(phone.has("answer 1"));
 }
 
 /// Each row shows a source of its own, and there are more of them than are kept without a screen.

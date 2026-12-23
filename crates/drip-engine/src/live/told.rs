@@ -104,6 +104,10 @@ impl Tale {
         }
     }
 
+    pub fn is_true(&self, line: usize, at: usize) -> bool {
+        self.input(line, at) == Told::Bool(true)
+    }
+
     pub fn held(&self, line: usize, at: usize) -> Option<Held> {
         match self.input(line, at) {
             Told::Held(held) => Some(held),

@@ -1,6 +1,6 @@
 # Tests
 
-`drip test stops.drip` runs the tests of a file.
+`drip test stops.drip` runs the tests of a file. Keep the working out in a `fn` and test that directly. Then the screen needs few tests.
 
 ```
 use http
@@ -43,11 +43,12 @@ test "old stops are fetched again" {
 | Call | What it does |
 |---|---|
 | `check(a == b)` | Fails the test when it's false |
-| `answer(f, value)` | What `f` gives back in this test. For effects, and for any function that may pause |
-| `answer(f, fail("why"))` | Makes it fail |
+| `answer(f, value)` | What `f` gives back in this test. For effects, and for any function that may pause. With `fail("why")` it fails |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
 | `open(Stops())` | Opens a screen |
+| `press("Add")` | Taps what shows this text. `press("Pin", by: "Harbour")` takes the closest one to another text |
+| `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it. Without `by`, into the first one |
 | `shows("text")` | Whether the screen shows it |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` of the app |
@@ -75,6 +76,5 @@ test "without network a like goes back" {
 
 - `event { }` gives `false` when the block still waits, or when `else undo` or a closed scope ended it. A bug inside fails the test.
 - Answers come in the order of their times, and at the same time in the order of the calls. So two events at once can be tested.
-- Test plain functions directly. Keep the working out in a `fn`, and the screen needs few tests.
 - A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it. In `event { }` not.
 - `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.

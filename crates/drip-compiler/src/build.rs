@@ -363,11 +363,7 @@ impl Built<'_> {
             for (ins, &place) in func.code.iter().zip(places) {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
-                    // What follows the name of a screen isn't a host.
-                    let (name, hosts) = match name.starts_with("ask ") {
-                        true => (&**name, vec![]),
-                        false => without_hosts(name),
-                    };
+                    let (name, hosts) = without_hosts(name);
                     asks.push(Ask {
                         name: name.into(),
                         of: known.get(name).copied(),

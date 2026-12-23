@@ -14,9 +14,14 @@ use list::Rows;
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
+/// The one for the block of a field.
+const TYPED: &str = "call (text) -> nil";
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
+
+/// How many milliseconds a toast stays.
+const TOAST: i64 = 4_000;
 
 /// The most views at once, and the most inside each other. One that draws itself would never end.
 const MOST_VIEWS: usize = 20_000;
@@ -37,6 +42,7 @@ enum Means {
     Text,
     Space,
     Button,
+    Input,
     Tap,
     List,
     /// A view of the app, which has a start of the same name.
@@ -45,7 +51,9 @@ enum Means {
     Theme,
     Go,
     Open,
+    Ask,
     Back,
+    Toast,
     Nothing,
 }
 
@@ -67,6 +75,7 @@ fn means(name: &str) -> Means {
         "draw.text" => Means::Text,
         "draw.space" => Means::Space,
         "draw.button" => Means::Button,
+        "draw.input" => Means::Input,
         "draw.tap" => Means::Tap,
         "draw.list" => Means::List,
         "theme" => Means::Look(LookKind::Theme),
@@ -80,7 +89,9 @@ fn means(name: &str) -> Means {
         "draw.themed" => Means::Themed,
         "screen.go" => Means::Go,
         "screen.open" => Means::Open,
+        "screen.ask" => Means::Ask,
         "screen.back" => Means::Back,
+        "screen.toast" => Means::Toast,
         _ if name.starts_with("view ") => Means::View,
         _ => Means::Nothing,
     }
@@ -142,8 +153,12 @@ struct View {
 
 #[derive(Clone, Copy)]
 struct Screen {
+    /// No other one ever has it.
+    number: u64,
     view: u32,
     is: Is,
+    /// The call that waits for its answer.
+    call: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -161,6 +176,12 @@ pub struct Views {
     lists: Vec<Option<Rows>>,
     /// The open screens. Only the last one is drawn.
     screens: Vec<Screen>,
+    /// The number of the last screen.
+    last: u64,
+    /// The screen that a task just asked, which waits for its answer next. 0 when none could open.
+    pub(super) asked: Option<u64>,
+    /// What lies over the screen for a moment, and when it goes.
+    toast: Option<(Screen, i64)>,
     /// Without one, everything has to be drawn for the first time.
     tree: Option<Tree>,
     /// What the run told so far.
@@ -179,8 +200,12 @@ pub struct Views {
     font_scale: f32,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
-    /// Which nodes hear a tap: the view and its line.
-    taps: Vec<(Id, u32, u32)>,
+    /// Which nodes hear something: the view and its line.
+    hears: Vec<(Id, u32, u32)>,
+    /// Fields that someone typed into, and the task that hears of it.
+    typing: Vec<(Id, u64)>,
+    /// The field with the keyboard.
+    focused: Id,
     /// A button and the task that it began.
     busy: Vec<(Id, u64)>,
     /// Views that are gone have left their scopes.
@@ -206,6 +231,9 @@ impl Views {
             free: Vec::new(),
             lists: Vec::new(),
             screens: Vec::new(),
+            last: 0,
+            asked: None,
+            toast: None,
             tree: Some(Tree::new()),
             told: Tale::default(),
             reads: Vec::new(),
@@ -216,7 +244,9 @@ impl Views {
             dress: false,
             font_scale: 1.0,
             meanings: Vec::new(),
-            taps: Vec::new(),
+            hears: Vec::new(),
+            typing: Vec::new(),
+            focused: NONE,
             busy: Vec::new(),
             left: false,
             drawn: 0,
@@ -289,7 +319,18 @@ impl Views {
 
     /// Whether a screen that was asked for still needs this version.
     pub(super) fn waits_for(&self, version: u64) -> bool {
-        self.screens.iter().any(|it| it.is == Is::Asked(version))
+        let toast = self.toast.iter().map(|it| &it.0);
+        let mut all = self.screens.iter().chain(toast);
+        all.any(|it| it.is == Is::Asked(version))
+    }
+
+    /// Whether a screen gives the answer to this call.
+    pub(super) fn answers(&self, call: u64) -> bool {
+        self.screens.iter().any(|it| it.call == Some(call))
+    }
+
+    pub(super) fn toast_ends(&self) -> Option<i64> {
+        self.toast.map(|it| it.1)
     }
 
     pub(super) fn forget_told(&mut self) {

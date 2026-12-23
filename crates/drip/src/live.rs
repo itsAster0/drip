@@ -78,7 +78,8 @@ fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window) {
 /// What a test asked of its screen, which gets its answer when nothing else is due now.
 enum Asked {
     Shows(String),
-    Pressed(bool),
+    /// Whether there was something to press or to write into.
+    Found(bool),
     Drawn,
 }
 
@@ -144,13 +145,22 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         asked.insert(call, Asked::Shows(what.clone()));
                         timers.quiet(call, now);
                     }
-                    ("screen.press", [Value::Text(what), Value::Text(by)]) => {
+                    (
+                        does @ ("screen.press" | "screen.write"),
+                        [Value::Text(what), Value::Text(by)],
+                    ) => {
+                        let types = does == "screen.write";
                         draw(&mut live, &mut said, &mut window);
-                        let tap = window.press(what, by, |node| live.views.parent(node));
-                        if let Some(tap) = &tap {
-                            live.deliver(&mut said, tap).expect("it's there");
+                        let parent = |node| live.views.parent(node);
+                        let event = if types {
+                            window.write(what, by, parent)
+                        } else {
+                            window.press(what, by, parent)
+                        };
+                        if let Some(event) = &event {
+                            live.deliver(&mut said, event).expect("it's there");
                         }
-                        asked.insert(call, Asked::Pressed(tap.is_some()));
+                        asked.insert(call, Asked::Found(event.is_some()));
                         timers.quiet(call, now);
                     }
                     (EVENT, _) => {
@@ -188,7 +198,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         let results = match (events.remove(&call), asked.remove(&call)) {
             (Some((_, done)), _) => vec![Value::Bool(done)],
             (_, Some(Asked::Shows(what))) => vec![Value::Bool(window.shows(&what))],
-            (_, Some(Asked::Pressed(good))) => vec![Value::Bool(good)],
+            (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
             _ => vec![],
         };
         live.answer(&mut said, call, results);

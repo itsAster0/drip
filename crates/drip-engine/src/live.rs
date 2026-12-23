@@ -143,6 +143,8 @@ struct Task {
     /// The one it began in.
     scope: u64,
     start: u32,
+    /// The screen whose button or field began it, for `back`. 0 for any other.
+    screen: u64,
     /// Counts its pauses.
     part: u32,
     job: Job,
@@ -724,6 +726,7 @@ impl<I: Interpreter> Live<I> {
             version,
             scope,
             start,
+            screen: 0,
             part: 0,
             job,
             quiet: false,
@@ -746,7 +749,7 @@ impl<I: Interpreter> Live<I> {
             if rest == Rest::Bug || undone {
                 self.views.forget_told();
             }
-            self.heard(out, task.version);
+            self.heard(out, task.version, task.screen);
         }
         // A bug takes back what this run changed.
         if rest != Rest::Bug && self.notes.has(task.notes, task.part) {
@@ -755,7 +758,10 @@ impl<I: Interpreter> Live<I> {
         match rest {
             Rest::Ask { effect } => {
                 let (number, call) = (task.number, self.number());
-                if self.pause(out, task, Wait::Call(call)) {
+                if let Some(screen) = self.views.asked.take() {
+                    self.pause(out, task, Wait::Call(call));
+                    self.wait_for_screen(screen, call);
+                } else if self.pause(out, task, Wait::Call(call)) {
                     let inputs = self.vm.asked(number);
                     out.say(Out::Start {
                         call,
@@ -862,6 +868,7 @@ impl<I: Interpreter> Live<I> {
             let mut part = self.task(Job::Part, version, task.scope, 0);
             self.vm.begin_part(part.number, task.number, place);
             part.quiet = task.quiet;
+            part.screen = task.screen;
             part.inside = self.vm.inside(part.number);
             part.outers.push(task.number);
             part.outers.extend(&task.outers);
@@ -972,6 +979,7 @@ impl<I: Interpreter> Live<I> {
                 let number = run.number;
                 self.vm.begin_single(number, task.number);
                 run.quiet = task.quiet && !fetches;
+                run.screen = task.screen;
                 run.inside = self.vm.inside(number);
                 self.tasks.push(run);
                 if fetches {
@@ -1129,7 +1137,9 @@ impl<I: Interpreter> Live<I> {
         while at < self.tasks.len() {
             if which(&self.tasks[at]) {
                 let task = self.tasks.remove(at);
-                if let Wait::Call(call) = task.wait {
+                if let Wait::Call(call) = task.wait
+                    && !self.views.answers(call)
+                {
                     out.say(Out::Cancel { call });
                 }
                 self.end(out, task, End::Stopped);

@@ -1,6 +1,7 @@
 //! What the bookkeeping costs by itself. Nothing is interpreted here.
 
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Row, Start, Value};
+use drip_code::views::Held;
 use drip_code::{Checked, Module, check};
 use drip_engine::live::{Live, Out, Outside};
 use std::hint::black_box;
@@ -100,6 +101,9 @@ impl Interpreter for Fields {
     }
 
     // Nothing here comes to these.
+    fn answer_held(&mut self, _: u64, _: Held) -> bool {
+        unreachable!()
+    }
     fn name(&mut self, _: &str) -> u32 {
         unreachable!()
     }

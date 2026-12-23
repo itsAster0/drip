@@ -407,6 +407,8 @@ pub trait Interpreter {
     fn asked(&self, task: u64) -> Vec<Value>;
     /// The results of that `Ask`. When they don't have its types, gives `false` and changes nothing.
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool;
+    /// The same for one result that the engine kept: what a screen answered.
+    fn answer_held(&mut self, task: u64, held: Held) -> bool;
     /// The result of its `Open`, which is a scope of that kind.
     fn opened(&mut self, task: u64, scope: u64);
     /// Whether `caller` waits at a `Single` with the inputs that `run` began with. Only when all are Int, Num, Bool, Text or

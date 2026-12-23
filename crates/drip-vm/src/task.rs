@@ -804,6 +804,24 @@ impl Interpreter for Vm {
         true
     }
 
+    fn answer_held(&mut self, task: u64, held: Held) -> bool {
+        let waits = self.world.task(task);
+        assert_eq!(waits.wait, Wait::Answer, "it doesn't wait for an effect");
+        let row = self.row(waits);
+        // Another version can have another type for it.
+        if row.gives != [held.ty] {
+            return false;
+        }
+        // A value of the engine is good, because `held` gives it to cleanup. This finds a mistake there.
+        let good = self.world.has(&self.heap, held.value, held.ty);
+        assert!(good, "not a value that was kept");
+        let mut task = self.take(task);
+        (self.heap).share(self.heap.kinds[usize::from(held.ty)].code(), held.value);
+        task.stack[row.results] = held.value;
+        self.goes_on(task);
+        true
+    }
+
     fn opened(&mut self, task: u64, scope: u64) {
         let mut task = self.take(task);
         let row = self.row(&task);

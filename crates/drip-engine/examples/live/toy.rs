@@ -6,6 +6,7 @@
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
+use drip_code::views::Held;
 use drip_code::{Checked, Field, Func, Is, Op, Record, Scope, ScopeState, Shape, Type, check};
 use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
@@ -614,6 +615,10 @@ impl Interpreter for Toy {
         };
         self.frame(task).got(value);
         true
+    }
+
+    fn answer_held(&mut self, _: u64, _: Held) -> bool {
+        unreachable!("it has no screens")
     }
 
     fn opened(&mut self, _: u64, scope: u64) {

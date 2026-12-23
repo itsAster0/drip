@@ -383,10 +383,12 @@ pub fn wait(time: duration) { Engine.wait() }
 pub fn every(time: duration) -> Event<nil> { }
 pub fn change<T: Equal>(value: T, after: duration = 0ms) -> Event<nil> { }
 pub fn go<T>(to: Screen<T>) { touched += 1 }
+/// Opens the screen and waits for its answer, which is `nil` when the user leaves without one or no screen is open.
 pub fn ask<T>(screen: Screen<T>) -> T? {
   Engine.wait()
   return nil
 }
+/// Shows a few words above the screen for 4 seconds. The next one takes the place of the last.
 pub fn toast(message: text) { touched += 1 }
 /// Gives the work inside a name when tracing.
 pub fn span<T>(name: text, run: () -> T) -> T { run() }
@@ -397,6 +399,8 @@ pub fn check(good: bool) { touched += 1 }
 pub fn shows(what: text) -> bool { }
 /// Taps what shows this text, or the closest one to where `by` is shown.
 pub fn press(what: text, by: text = "") { touched += 1 }
+/// Writes this into the first field, or into the one that shows `by`, such as its hint, or that is closest to that text.
+pub fn write(what: text, by: text = "") { touched += 1 }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }
 /// Does this as an event of its own, like a tap. Goes on when nothing happens any more without time going by, and says whether the
 /// event came to its end.
@@ -493,6 +497,7 @@ theme Plain {
     ink: #16181D
     accent: #1F5AE0
     on_accent: #FFFFFF
+    hint: #5F6673
     good: #1B7F4B
     bad: #C0322B
   }
@@ -502,6 +507,7 @@ theme Plain {
     ink: #F2F3F5
     accent: #8FB0FF
     on_accent: #0F1115
+    hint: #9AA1AD
     good: #6FD3A0
     bad: #FF9A93
   }
@@ -521,6 +527,8 @@ pub look toggle.knob { }
 // Large enough for a finger.
 pub look button { pad: .medium  corners: .button }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
+pub look input { pad: .medium  corners: .button  border: 1  width: .fill  disabled { opacity: 0.5 } }
+pub look row.toast { fill: .ink  ink: .page  pad: .medium  corners: .button }
 
 // Parts. The kit is built from the basic ones in step 7. Until then these say only what goes in.
 
@@ -529,7 +537,19 @@ pub view text(value: private text, bold: bool = false) { }
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
 pub enum Keyboard { Text, Number, Email, Phone, Web }
-pub view input(value: private text, keyboard: Keyboard = .Text, hint: text = "", secret: bool = false, set: (text) -> nil) { }
+fn nothing() { return }
+/// A field to type into. `submit` runs when the enter key is pressed, and with `autofocus` the keyboard is there right away. When the
+/// block of the field is over, it shows `value` again.
+pub view input(
+  value: private text
+  keyboard: Keyboard = .Text
+  hint: text = ""
+  secret: bool = false
+  disabled: bool = false
+  autofocus: bool = false
+  submit: () -> nil = nothing
+  set: (text) -> nil
+) { }
 pub view scroll(body: view) { }
 
 pub view column(body: view) { }
@@ -575,6 +595,8 @@ pub view menu(open: bool, close: () -> nil, body: view) { }
 pub view popover(open: bool, close: () -> nil, body: view) { }
 pub view sheet(open: bool, close: () -> nil, body: view) { }
 pub view tooltip(about: text, body: view) { }
+
+view toast_shown(message: text) { row(.toast) { text(message) } }
 
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }

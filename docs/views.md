@@ -64,13 +64,28 @@ new one would change the interpreter, the model and the format.
   doesn't hang.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
-the open screens in a row and draws only the last one, and the one below while a finger drags back. `ask(Sure())` tells `open` and then
-waits for an effect without inputs. `back(true)` tells the answer.
+the open screens in a row and draws only the last one, and the one below while a finger drags back.
+
+**`ask(Sure())`** tells the engine to open the screen, and then waits for the effect `screen.answer`. `back(true)` tells the answer: a record with
+the slots of a `bool?`, which the engine keeps for a moment and gives on as it is. So any type can be an answer.
+
+- Leaving without an answer gives the record that reads as `nil`. So does a new version in which the screen or the type of its answer is another one,
+  and `ask` when no screen is open.
+- When nobody waits any more, because the account closed or the other part of a `together` failed, the question closes too.
+- **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
+  dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
+
+**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds. A new one takes the place of the last, because a row of them
+would tell about things that are long over. Its look is `row.toast`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
+
+**A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
+the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
+it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
 
 ## Lists and pages
 
@@ -219,7 +234,9 @@ test "a tap adds one" {
 
 - **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
   by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
-- **`open`, `press` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
+- **`write("Ada", by: "Your name")`** types into the field that shows this text, such as its hint, or else into the one closest to it. Without
+  `by`, it's the first one. It replaces what is there, and a field that is `disabled` stops the test.
+- **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
   screen in the next line.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
 
@@ -235,9 +252,11 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `input`, `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
+- **Parts:** `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
 - **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
-- **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.
-- **Looks:** for views of one's own, `gradient`, `glass`, `selected`, `focused`, `disabled` and `wide`. A `view` in a theme, and `Base.with`.
+- **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
+- **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
+  a field is for and for the name of the enter key come in step 9.
+- **Looks:** for views of one's own, `gradient`, `glass`, `selected` and `wide`. `focused` and `disabled` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#motion):** all of it, and `list(scroll:)`.
 - **Not checked yet:** that a warm redraw asks for no memory.

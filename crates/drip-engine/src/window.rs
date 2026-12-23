@@ -115,20 +115,74 @@ impl Window {
         by: &str,
         parent: impl Fn(Id) -> Option<Id>,
     ) -> Option<Vec<u8>> {
-        let is = |id: Id, what: &str| {
-            let node = &self.screen.nodes[&id];
-            text(node).is_some_and(|text| text == what) || node.says.label == what
+        let mut found = self.showing(what);
+        found = found.into_iter().filter_map(|id| self.hears(id)).collect();
+        found.dedup();
+        let node = self.closest(&found, by, parent)?;
+        let mut bytes = vec![1];
+        bytes.extend(node.to_le_bytes());
+        Some(bytes)
+    }
+
+    /// Types this into the field that shows `by`, or into the one that is closest to that text as for [`press`](Self::press). Without `by`,
+    /// it's the first one. The field shows it at once, as on a phone.
+    pub fn write(
+        &mut self,
+        what: &str,
+        by: &str,
+        parent: impl Fn(Id) -> Option<Id>,
+    ) -> Option<Vec<u8>> {
+        let input = |id: Id| match &self.screen.nodes[&id].content {
+            Some(Content::Input(input)) => Some(input),
+            _ => None,
         };
-        let all = || self.screen.nodes.keys().copied();
-        let near: Vec<Id> = all().filter(|&id| !by.is_empty() && is(id, by)).collect();
-        if near.is_empty() && !by.is_empty() {
+        let named = self.showing(by);
+        let named = named.into_iter().find(|&id| input(id).is_some());
+        let node = named.or_else(|| {
+            let fields = self.in_order(|&id| input(id).is_some_and(|it| it.on));
+            self.closest(&fields, by, parent)
+        })?;
+        let content = &mut self.screen.nodes.get_mut(&node)?.content;
+        let Some(Content::Input(input)) = content else {
+            return None;
+        };
+        if !input.on {
             return None;
         }
-        let mut found: Vec<Id> = all().filter(|&id| is(id, what)).collect();
-        // A person sees the first one first.
+        input.run += 1;
+        input.value = what.to_owned();
+        let mut bytes = vec![5];
+        bytes.extend(node.to_le_bytes());
+        bytes.extend(input.run.to_le_bytes());
+        bytes.extend((what.len() as u32).to_le_bytes());
+        bytes.extend(what.as_bytes());
+        Some(bytes)
+    }
+
+    /// A person sees the first one first.
+    fn in_order(&self, is: impl Fn(&Id) -> bool) -> Vec<Id> {
+        let mut found: Vec<Id> = self.screen.nodes.keys().copied().filter(is).collect();
         found.sort_by_key(|&id| self.middle(id).map(|it| it[1]));
-        let mut found: Vec<Id> = found.into_iter().filter_map(|id| self.hears(id)).collect();
-        found.dedup();
+        found
+    }
+
+    /// What shows exactly this text, or says it to a screen reader.
+    fn showing(&self, what: &str) -> Vec<Id> {
+        self.in_order(|id| {
+            let node = &self.screen.nodes[id];
+            text(node).is_some_and(|text| text == what) || node.says.label == what
+        })
+    }
+
+    /// The one that is closest to this text, or the first one without a text.
+    fn closest(&self, found: &[Id], by: &str, parent: impl Fn(Id) -> Option<Id>) -> Option<Id> {
+        if by.is_empty() {
+            return found.first().copied();
+        }
+        let near = self.showing(by);
+        if near.is_empty() {
+            return None;
+        }
         let holders = |id| std::iter::successors(Some(id), |&id| parent(id));
         let distance = |id: Id| {
             let to = near.iter().map(|&other| {
@@ -141,10 +195,7 @@ impl Window {
             });
             to.min()
         };
-        let node = found.into_iter().min_by_key(|&id| distance(id))?;
-        let mut bytes = vec![1];
-        bytes.extend(node.to_le_bytes());
-        Some(bytes)
+        found.iter().copied().min_by_key(|&id| distance(id))
     }
 
     /// A node and those around it.
@@ -172,12 +223,12 @@ impl Window {
     }
 }
 
-/// What someone can read there. A password can't be read.
+/// What someone can read there. A password can't be read, but its hint can.
 fn text(node: &Shown) -> Option<String> {
     match node.content.as_ref()? {
         Content::Text(paragraph) => Some(paragraph.pieces.iter().map(|it| &*it.text).collect()),
-        Content::Input(input) if input.kind == InputKind::Password => None,
         Content::Input(input) if input.value.is_empty() => Some(input.hint.clone()),
+        Content::Input(input) if input.kind == InputKind::Password => None,
         Content::Input(input) => Some(input.value.clone()),
         _ => None,
     }

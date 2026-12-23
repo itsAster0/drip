@@ -58,7 +58,7 @@ pub(super) struct Sources {
     /// The scope and `value` of those that the phone kept in a type that can't become the one it has now.
     misfits: Vec<(u64, u32)>,
     /// Milliseconds since 1970, as of the last `tick`.
-    now: i64,
+    pub(super) now: i64,
     /// Nothing gets old before that.
     due: i64,
     /// There can be more places than are kept.
@@ -208,11 +208,15 @@ impl<I: Interpreter> Live<I> {
             self.touch_sources();
             self.settle(out);
         }
+        if self.views.toast_ends().is_some_and(|end| now >= end) {
+            self.end_toast(out);
+        }
     }
 
-    /// When something gets old, or is tried again.
+    /// When something gets old or is tried again, or a toast goes.
     pub fn next_tick(&self) -> Option<i64> {
-        Some(self.sources.due).filter(|&due| due != i64::MAX)
+        let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
+        due.into_iter().chain(self.views.toast_ends()).min()
     }
 
     /// The network is back, so nothing waits after a failure any more.

@@ -9,6 +9,8 @@ const FIELDS: usize = LOOK.len();
 
 /// The bits of `WHENS`.
 pub const PRESSED: i64 = 1;
+pub const FOCUSED: i64 = 1 << 1;
+pub const DISABLED: i64 = 1 << 3;
 pub const DARK: i64 = 1 << 4;
 pub const LESS_MOTION: i64 = 1 << 6;
 const _: () = assert!(WHENS.len() == 7);
