@@ -160,6 +160,7 @@ pub trait Interpreter {
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
     /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
+    /// So is the `key` of a view, whose kind has none.
     fn open(
         &mut self,
         scope: u64,

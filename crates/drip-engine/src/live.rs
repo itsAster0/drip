@@ -4,21 +4,28 @@
 //! It decides and keeps count. It never looks at a value: the [`Interpreter`] owns them all and runs the instructions, as
 //! docs/events.md says. Each call here goes on until every task waits for something.
 
+mod looks;
 mod notes;
 mod scopes;
 mod shape;
 mod store;
+mod told;
+mod views;
 #[cfg(test)]
 mod tests;
 
 use crate::saved::{self, Saved};
 use drip_code::Checked;
 pub use drip_code::border::APP;
-use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Start, State, Value};
+use drip_code::border::{
+    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
+};
+use drip_code::views::{Hears, Held, Told, open_in};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use store::Store;
+use views::Views;
 
 /// What the engine tells the app.
 pub trait Outside {
@@ -71,6 +78,8 @@ pub enum Out {
     },
     /// The new version has to wait for the next start of the app.
     Later,
+    /// `back` without a screen to go back to.
+    Leave,
     /// The run that is there already is the answer.
     Joined {
         task: u64,
@@ -178,7 +187,7 @@ struct Version {
     /// Those with `after`, in the order of the module
     after: Vec<Start>,
     every: Vec<Start>,
-    kinds: Vec<u32>,
+    kinds: Vec<Kind>,
 }
 
 impl Version {
@@ -193,7 +202,7 @@ impl Version {
             starts: code.starts,
             after,
             every,
-            kinds: code.kinds.iter().map(|k| k.kind).collect(),
+            kinds: code.kinds,
         }
     }
 
@@ -227,14 +236,24 @@ struct Here<'a> {
     scopes: &'a Scopes,
     notes: &'a mut Notes,
     store: &'a mut Option<Store>,
+    views: &'a mut Views,
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
 }
 
-impl drip_code::views::Hears for Here<'_> {}
+impl Hears for Here<'_> {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+        self.views.told.add(effect, inputs);
+    }
+
+    fn held(&self, each: &mut dyn FnMut(Held)) {
+        self.views.each_held(each);
+    }
+}
 
 impl Engine for Here<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
+        self.views.change(cell);
         if let Some(task) = &mut self.task {
             let new = (self.notes).add(&mut task.notes, task.number, task.part, cell, old);
             if let Some(store) = &mut self.store
@@ -282,6 +301,8 @@ pub struct Live<I> {
     changed: bool,
     notes: Notes,
     store: Option<Store>,
+    /// What is on the screen.
+    pub views: Views,
 }
 
 /// What happens from outside.
@@ -299,6 +320,7 @@ impl<I: Interpreter> Live<I> {
             changed: false,
             notes: Notes::new(),
             store: saved.map(Store::new),
+            views: Views::new(),
         };
         let shapes = Shapes::new(&module);
         let saved = saved_states(&module);
@@ -456,7 +478,12 @@ impl<I: Interpreter> Live<I> {
         for &scope in &scopes {
             self.fetch(out, scope);
         }
-        let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+        let engine = &mut here(
+                &self.scopes,
+                &mut self.notes,
+                &mut self.store,
+                &mut self.views,
+            );
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
         }
@@ -483,6 +510,11 @@ impl<I: Interpreter> Live<I> {
     /// A screen or view is gone. Its `on`s and sources stop. Other events there go on, and its state stays until the last
     /// one that sees it ends.
     pub fn hide(&mut self, out: &mut impl Outside, scope: u64) {
+        self.leave_scope(out, scope);
+        self.settle(out);
+    }
+
+    fn leave_scope(&mut self, out: &mut impl Outside, scope: u64) {
         for at in 0..self.scopes.0.len() {
             let Scope { number, stage, .. } = self.scopes.0[at];
             if stage == Stage::Open && self.scopes.is_in(number, scope) {
@@ -494,12 +526,16 @@ impl<I: Interpreter> Live<I> {
             matches!(t.job, Job::On | Job::Source) && live.scopes.is_in(t.scope, scope)
         });
         self.drop_queued();
-        self.settle(out);
     }
 
     /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
     pub fn clean(&mut self, work: usize) -> bool {
-        let engine = &here(&self.scopes, &mut self.notes, &mut self.store);
+        let engine = &here(
+                &self.scopes,
+                &mut self.notes,
+                &mut self.store,
+                &mut self.views,
+            );
         self.vm.clean(work, engine)
     }
 
@@ -522,7 +558,12 @@ impl<I: Interpreter> Live<I> {
             let mut defaults = Defaults::new();
             if let Some((version, funcs)) = store.missing(scope, first) {
                 for func in funcs {
-                    let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+                    let engine = &mut here(
+                &self.scopes,
+                &mut self.notes,
+                &mut self.store,
+                &mut self.views,
+            );
                     defaults.insert(func, self.vm.default_value(version, func, engine));
                 }
             }
@@ -543,11 +584,17 @@ fn saved_states(module: &Checked) -> Vec<Option<(u16, bool)>> {
 }
 
 /// For what runs in no task.
-fn here<'a>(scopes: &'a Scopes, notes: &'a mut Notes, store: &'a mut Option<Store>) -> Here<'a> {
+fn here<'a>(
+    scopes: &'a Scopes,
+    notes: &'a mut Notes,
+    store: &'a mut Option<Store>,
+    views: &'a mut Views,
+) -> Here<'a> {
     Here {
         scopes,
         notes,
         store,
+        views,
         task: None,
     }
 }
@@ -666,6 +713,13 @@ impl<I: Interpreter> Live<I> {
     fn go(&mut self, out: &mut impl Outside, mut task: Task) {
         let quiet = task.quiet;
         let (rest, undone) = self.run(out, &mut task);
+        if self.views.has_told() {
+            // After a bug or an `Undo` it never happened.
+            if rest == Rest::Bug || undone {
+                self.views.forget_told();
+            }
+            self.heard(out);
+        }
         // A bug takes back what this run changed.
         if rest != Rest::Bug && self.notes.has(task.notes, task.part) {
             self.changed = true;
@@ -707,6 +761,7 @@ impl<I: Interpreter> Live<I> {
                 scopes: &self.scopes,
                 notes: &mut self.notes,
                 store: &mut self.store,
+                views: &mut self.views,
                 task: Some(task),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
@@ -726,7 +781,10 @@ impl<I: Interpreter> Live<I> {
                     }
                     self.forget_saved(out, parent, kind, key);
                 }
-                Rest::Undo => self.undo(task),
+                Rest::Undo => {
+                    self.views.forget_told();
+                    self.undo(task);
+                }
                 rest => return (rest, undone),
             }
         }
@@ -748,10 +806,12 @@ impl<I: Interpreter> Live<I> {
 
     fn back(&mut self, task: &mut Task, from: u32) {
         let (vm, changed, store) = (&mut self.vm, &mut self.changed, &mut self.store);
+        let views = &mut self.views;
         // Others may have seen what it changed before its last pause.
         let took = |part| *changed |= part < task.part && !task.quiet;
         self.notes.back(&mut task.notes, from, took, |cell, old| {
             vm.set(cell, old);
+            views.change(cell);
             if let Some(store) = store {
                 store.touch(cell);
             }
@@ -1058,7 +1118,8 @@ impl<I: Interpreter> Live<I> {
         if let Some(store) = &mut self.store {
             // One with the same key may have closed just now.
             store.collect(&self.vm);
-            let key = if kind == 0 {
+            // The app has no key, and a view neither.
+            let key = if key == 0 {
                 Vec::new()
             } else {
                 self.vm.key_values(key)
@@ -1066,7 +1127,12 @@ impl<I: Interpreter> Live<I> {
             store.open(scope, parent, kind, &key);
         }
         self.fetch(out, scope);
-        let engine = &mut here(&self.scopes, &mut self.notes, &mut self.store);
+        let engine = &mut here(
+                &self.scopes,
+                &mut self.notes,
+                &mut self.store,
+                &mut self.views,
+            );
         let good = self.vm.open(scope, parent, kind, key, engine);
         if let Some(store) = &mut self.store {
             if good || scope == APP {
@@ -1092,6 +1158,7 @@ impl<I: Interpreter> Live<I> {
             return None;
         }
         self.scopes.add(number, parent, kind, key);
+        self.views.change(open_in(parent, kind));
         out.say(Out::Opened { scope: number });
         self.repeat(number, kind);
         Some(number)
@@ -1124,6 +1191,7 @@ impl<I: Interpreter> Live<I> {
             self.close(out, old.number);
         }
         self.scopes.add(number, parent, kind, key);
+        self.views.change(open_in(parent, kind));
         out.say(Out::Opened { scope: number });
         self.repeat(number, kind);
         self.changed = true;
@@ -1159,6 +1227,7 @@ impl<I: Interpreter> Live<I> {
         for s in &mut self.scopes.0[at..] {
             if s.stage == Stage::Closing {
                 s.stage = Stage::Closed;
+                self.views.change(open_in(s.parent, s.kind));
                 out.say(Out::Closed { scope: s.number });
             }
         }
@@ -1194,7 +1263,7 @@ impl<I: Interpreter> Live<I> {
             }
             for at in 0..self.scopes.0.len() {
                 let Scope { kind, stage, .. } = self.scopes.0[at];
-                let known = kind == 0 || self.versions.iter().any(|v| v.kinds.contains(&kind));
+                let known = kind == 0 || self.versions.iter().any(|v| v.kinds.iter().any(|k| k.kind == kind));
                 if stage == Stage::Open && !known {
                     self.scopes.0[at].stage = Stage::Closing;
                     self.close_marked(out, at);

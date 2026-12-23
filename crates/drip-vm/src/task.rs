@@ -549,7 +549,8 @@ impl Interpreter for Vm {
             let right = self.world.is_open(parent) && self.world.is_scope(parent, of.parent);
             assert!(right, "a scope is opened inside another kind than its own");
             let known = |it: &Key| it.number == key && u32::from(it.kind) == kind;
-            assert!(self.world.keys.iter().any(known), "an unknown key");
+            let good = key == 0 && of.key.is_empty() || self.world.keys.iter().any(known);
+            assert!(good, "an unknown key");
         }
         let new = Scope {
             kind: kind as u16,
