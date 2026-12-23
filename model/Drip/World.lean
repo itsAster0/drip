@@ -406,7 +406,7 @@ theorem setState_good (h : WorldGood w) (hold : StateFits w g old) (hnew : State
 
 /-- A kind, and the kinds around it -/
 theorem path_kind {k : Nat} {kind : Kind} (hk : m.kind? k = some kind) (hp : m.path k = some p) :
-    ∃ rest, p = (kind.name, kind.key.map m.ty) :: rest ∧ m.path kind.parent.toNat = some rest := by
+    ∃ rest, p = ((kind.name, kind.many), kind.key.map m.ty) :: rest ∧ m.path kind.parent.toNat = some rest := by
   unfold Module.kind? at hk
   split at hk
   · cases hk

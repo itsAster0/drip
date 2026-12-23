@@ -35,16 +35,18 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
   is set, and each field, item and key, holds a value of its type (`set_holds`).
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
+- An `Ask` of an effect that tells is no pause here either: the run goes on in the same step.
 
 ## Proved, for tasks that wait and for several versions
 
 An app starts tasks, answers them, stops them and loads versions, in any order (`Move` in [Tasks](Drip/Tasks.lean)). While a task
-waits, others may change everything they can reach.
+waits, others may change everything they can reach. The steps that a task may still take can be any number at any time, so the limit for
+a whole event changes nothing here.
 
 - **No task ever reads a value of the wrong type, or a register that holds nothing** (`never_wrong_tasks`). An answer has to have
   the types that the module says. Nothing else is assumed about it.
-- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). So what
-  one version puts there, the other can read (`state_read`, `state_write`).
+- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). So what one version
+  puts there, the other can read (`state_read`, `state_write`). Two kinds of scope aren't the same when many of only one can be open.
 - Loading a version leaves all values good for the older ones (`load_good`).
 
 Two rules can't be weaker, and `Wrong` has the smallest app for each: the types in the key of a scope belong to what a state means, and a
@@ -72,6 +74,11 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 
 ## Not proved
 
+- What the engine does by `every`, `Forget` and the times of a source. `Live` would need a clock and a phone that keeps values, and each
+  proof about state would have to know them. [Live swap](../docs/live.md) lists all that it lacks.
+- What an engine with screens does: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
+  and gives to a new task is any input of the right type for the proof, so `never_wrong_tasks` holds for it.
+- Anything about shapes: the check has them, but not what the engine reads and writes by them.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
 - Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records. For `GetS`, `SetS`,

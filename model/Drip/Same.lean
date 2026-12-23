@@ -5,15 +5,16 @@ back to itself, so this goes by a relation between the records of both that hold
 
 namespace Drip
 
-/-- What a kind of scope is in every version: its name and the types of its key, then the same for the kinds around it. -/
-abbrev Path := List (String × Array (Option Ty))
+/-- What a kind of scope is in every version: its name, whether many can be open, and the types of its key, then the same for the
+kinds around it. -/
+abbrev Path := List ((String × Bool) × Array (Option Ty))
 
 /-- The app is `[]`. -/
 def Module.path (m : Module) (kind : Nat) : Option Path :=
   if kind = 0 then some [] else match m.scopes[kind - 1]? with
     | none => none
     | some s =>
-      if s.parent.toNat < kind then (m.path s.parent.toNat).map ((s.name, s.key.map m.ty) :: ·) else none
+      if s.parent.toNat < kind then (m.path s.parent.toNat).map (((s.name, s.many), s.key.map m.ty) :: ·) else none
 termination_by kind
 
 /-! ## What it means -/

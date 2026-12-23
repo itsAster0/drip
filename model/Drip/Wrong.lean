@@ -11,7 +11,7 @@ gives the length of its key, which has to be a text for that. -/
 def version (key : UInt16) (code : Array Ins) : Module := {
   types := #[.int, .text, .scope 1]
   scopes := #[{ name := "Account", parent := 0, key := #[key] }]
-  states := #[{ scope := 0, name := "last", means := "", saved := false, first := 0 }]
+  states := #[{ scope := 0, name := "last", means := "", first := 0 }]
   starts := #[{ name := "go", func := 1, after := false }]
   funcs := #[
     { results := #[2], regs := #[2], code := #[i .NoRow, i .Ret] },

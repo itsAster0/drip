@@ -59,12 +59,14 @@ inductive Move : Tasks → Tasks → Prop where
       Move a { a.set n ⟨m, f, .over results⟩ with world := w }
   | waits : a.task n = some ⟨m, f, .runs s⟩ → m.step { s with world := a.world } = .error (.rest what s') →
       Move a { a.set n ⟨m, f, .waits what s'⟩ with world := s'.world }
+  /-- How many steps it may still take: all of them again after a pause, or fewer when its event used them up -/
+  | steps : a.task n = some ⟨m, f, .runs s⟩ → Move a (a.set n ⟨m, f, .runs { s with steps }⟩)
   /-- At any time, whether it runs or waits -/
   | stop : a.task n = some ⟨m, f, status⟩ → Move a (a.set n ⟨m, f, .stopped⟩)
   /-- After `Close` and `Undo`, once the engine did its part -/
   | goOn : a.task n = some ⟨m, f, .waits what s⟩ → (∀ op k inputs, what ≠ .asks op k inputs) →
       Move a (a.set n ⟨m, f, .runs s⟩)
-  /-- An answer from outside, or the scope of an `Open`: of the right types -/
+  /-- An answer from outside, the scope of an `Open`, or nothing for a `Forget`: of the right types -/
   | answer : a.task n = some ⟨m, f, .waits what s⟩ → s.func.code[s.pc]? = some i → m.row i = some row →
       Fit m a.world row.results results → s.answer m results = some s' → Move a (a.set n ⟨m, f, .runs s'⟩)
   /-- The results of a run go to a `Single` that waits, also to one that didn't start it. **It has to be the same version.** -/
@@ -240,6 +242,9 @@ theorem move_good (h : a.Good) (hs : Move a b) : b.Good := by
     rw [hs] at this
     obtain ⟨⟨st, hk, g⟩, hq⟩ := this
     exact h.set g.grows g.world ⟨hm, Good.grow ⟨st, hk, g⟩ Grows.rfl g.world, hq⟩
+  | steps ht =>
+    obtain ⟨hm, st, hk, g⟩ := h.tasks _ _ ht
+    exact h.set Grows.rfl h.world ⟨hm, st, hk, g.steps _⟩
   | stop ht => exact h.set Grows.rfl h.world ⟨(h.tasks _ _ ht).1, trivial⟩
   | goOn ht _ => exact h.set Grows.rfl h.world ⟨(h.tasks _ _ ht).1, (h.tasks _ _ ht).2.1⟩
   | answer ht hi hr hf he =>

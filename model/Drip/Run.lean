@@ -121,7 +121,8 @@ structure State where
 
 /-- What a task asks of the engine -/
 inductive Rest where
-  /-- `Ask`, `Single`, `Together` or `Open`, with its `k` and inputs. It stands at that instruction until `State.answer`. -/
+  /-- `Ask`, `Single`, `Together`, `Open` or `Forget`, with its `k` and inputs. It stands at that instruction until
+  `State.answer`, which has no results for a `Forget`. -/
   | asks (op : Op) (k : Nat) (inputs : Array Value)
   /-- Stands after its instruction already, like `undo`. -/
   | close (scope : Nat)
@@ -286,6 +287,15 @@ def Module.values (m : Module) (w : World) (scope place : Nat) (types : Array UI
 
 /-- At most this many functions inside each other, the first one too. -/
 def maxDepth : Nat := 200
+
+/-- What it asked for is there: the results come where a call would leave them, and it goes on. `none` when it asked for
+nothing, or for another number of them. -/
+def State.answer (m : Module) (s : State) (results : Array Value) : Option State := do
+  let i ← s.func.code[s.pc]?
+  let row ← m.row i
+  if results.size = row.results.size then
+    some { s with pc := s.pc + 1, regs := fill (s.regs.extract 0 i.a.toNat ++ results) s.regs.size }
+  else none
 
 @[inline] def Module.step (m : Module) (s : State) : Run State :=
   match s.func.code[s.pc]? with
@@ -572,7 +582,8 @@ def maxDepth : Nat := 200
       let s ← s.useSteps 1
       let row ← need (m.row i)
       let inputs ← s.span (i.a.toNat + row.beforeInputs) row.inputs.size
-      .error (.rest (.asks i.op i.at inputs) s)
+      if i.op = .Ask && (m.effects[i.at]?).any (·.tells) then need (s.answer m #[])
+      else .error (.rest (.asks i.op i.at inputs) s)
     | .Single => do
       let s ← s.useSteps 1
       let row ← need (m.row i)
@@ -585,7 +596,7 @@ def maxDepth : Nat := 200
           let _ ← s.use n
           .error (.rest (.asks i.op i.at inputs) s)
         | _ => wrong
-    | .Open => do
+    | .Open | .Forget => do
       let s ← s.useSteps 1
       let row ← need (m.row i)
       let kind ← need (m.kind? i.at)
@@ -597,15 +608,6 @@ def maxDepth : Nat := 200
           let _ ← s.use n
           .error (.rest (.asks i.op i.at inputs) s)
         | _ => wrong
-
-/-- What it asked for is there: the results come where a call would leave them, and it goes on. `none` when it asked for
-nothing, or for another number of them. -/
-def State.answer (m : Module) (s : State) (results : Array Value) : Option State := do
-  let i ← s.func.code[s.pc]?
-  let row ← m.row i
-  if results.size = row.results.size then
-    some { s with pc := s.pc + 1, regs := fill (s.regs.extract 0 i.a.toNat ++ results) s.regs.size }
-  else none
 
 /-- Runs until the end or a pause. `none` would mean that it never ends, which the steps don't allow, but that isn't proved. -/
 def Module.run (m : Module) (s : State) : Option End :=
