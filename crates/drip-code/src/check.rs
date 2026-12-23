@@ -1194,6 +1194,27 @@ mod tests {
         assert_eq!(why(m), WRONG);
     }
 
+    /// Damaged modules found this one: the register of the first field was read although there is none.
+    #[test]
+    fn a_record_without_fields_can_name_any_register() {
+        let m = Module {
+            types: vec![Type::Record(0)],
+            records: vec![record(vec![])],
+            funcs: vec![Func {
+                inputs: 0,
+                lent: vec![],
+                results: vec![],
+                regs: vec![0],
+                code: vec![ins(Op::New, 0, 255, 0, 0), ins(Op::Ret, 0, 0, 0, 0)],
+                pauses: false,
+                sets: false,
+                inside: false,
+            }],
+            ..Module::default()
+        };
+        assert!(check(m).is_ok());
+    }
+
     #[test]
     fn comparing_needs_two_of_one_type() {
         assert!(check(with(ins(Op::EqI, BOOL, BOOL, BOOL, 0))).is_ok());

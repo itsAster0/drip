@@ -344,9 +344,10 @@ struct Next {
 const NOT_SET: &str = "a register isn't set on every way here";
 const OWN_SCOPE: &str = "a function loses the scope that it's inside of";
 
+/// Without any `len`, `first` can be outside of the registers.
 fn read_row(regs: &[State], first: usize, len: usize) -> Rule {
-    let row = &regs[first..][..len];
-    need(!row.contains(&State::Unset), NOT_SET)
+    let mut row = regs.iter().skip(first).take(len);
+    need(row.all(|state| *state != State::Unset), NOT_SET)
 }
 
 fn read(regs: &[State], which: &[u8]) -> Rule {

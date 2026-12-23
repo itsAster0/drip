@@ -423,8 +423,10 @@ impl Vm {
                         Do::Call => call!(),
                         Do::Ret => {
                             // The results of the caller end where this frame starts, so the two don't overlap. Each is read
-                            // before the way back is lost, which is in the place of the last one.
-                            let (from, results) = (r.add(usize::from((*i).a)), usize::from((*i).b));
+                            // before the way back is lost, which is in the place of the last one. Without results, a can be
+                            // any register.
+                            let (from, results) =
+                                (r.wrapping_add(usize::from((*i).a)), usize::from((*i).b));
                             let way_back = *r.sub(1);
                             for at in 0..results {
                                 *r.sub(results - at) = *from.add(at);
@@ -453,8 +455,11 @@ impl Vm {
                         Do::New => {
                             let record = (*i).k as usize;
                             let width = heap.tables.get_unchecked(record).width;
-                            let fields =
-                                std::slice::from_raw_parts(r.add(usize::from((*i).b)), width);
+                            // Without fields, b can be any register, also one after the stack.
+                            let fields = std::slice::from_raw_parts(
+                                r.wrapping_add(usize::from((*i).b)),
+                                width,
+                            );
                             a!() = make!(heap.new_row(record, fields));
                             made!();
                         }
