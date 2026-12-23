@@ -139,6 +139,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] Words, behaviours and design systems from plugins
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
 - [ ] The list of what an app build can do, `has` and `needs`
+- [ ] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
+- [ ] `drip release`, which decides between over the air and the store
 - [ ] Signed releases, downloading only what changed, going back
 
 **Done when**
@@ -147,6 +149,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - one release runs on an app build with a new native plugin and on one without it, and each gets the version that fits
 - a release that uses something without `else` doesn't build, and one made for the wrong build is refused by the phone
 - a bad release goes back by itself
+- using the camera without its permission doesn't build, and the message shows the line to add
+- `drip release` picks the right way for a change in Drip code, in a native half and in a permission
+- an update with a new permission is refused by the build and by the phone
 
 ## 11. A real screen
 
@@ -165,7 +170,6 @@ size and lines of code. **That table decides which of the two goes on.**
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
 | How a fetched record says that a field was left out | 6 | |
-| May an update over the air use a new web address or phone feature that the store build didn't list? | 10 | Only after the user is asked, or with a new store build. Never silently |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |

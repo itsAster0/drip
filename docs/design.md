@@ -224,6 +224,33 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
   Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
 - Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
 
+### What a plugin needs from the phone
+
+Each plugin has a `plugin.drip` that says so. The form isn't final:
+
+```
+name: "camera"
+version: "1.2.0"
+android {
+  permission: "android.permission.CAMERA" for Camera.photo, Camera.scan
+  min: 24
+}
+```
+
+`drip build` puts together what the app's scripts really use, and compares it with the finished `AndroidManifest.xml`, after
+Android has merged all the libraries into it.
+
+| Found | Result |
+|---|---|
+| A used feature lacks its permission | The build fails, names the script's line and shows the line to add. `drip fix` adds it |
+| A permission that nothing uses | A warning, because the store asks about it |
+| The app supports older Android versions than the plugin | The build fails, unless the code checks `has` first |
+
+- A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
+- **Being in the manifest isn't enough for the camera and the like.** The engine asks the user at the first use. A no is the
+  error `.Denied`, so the code already has to handle it.
+- The same will hold for `Info.plist` and its reasons on iPhone.
+
 ## Updates
 
 - A release is a set of modules, each named by what it contains. A phone downloads those it lacks and swaps all at once.
@@ -235,13 +262,28 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
 ### When a plugin adds native code
 
 Every app build that goes to the store saves a **list of what it can do**: each instruction, effect, part and event, with its
-types. Later releases are built against the lists of all app builds still in use.
+types, and the permissions in its manifest. Later releases are built against the lists of all app builds still in use.
 
 | Change | Way to the phone |
 |---|---|
 | Drip code, looks, themes, or a plugin that is only Drip | Over the air, to every build |
 | A plugin with a new native half | A new app build. Older ones don't have it |
 | Code that uses it | Over the air, to every build. Each gets the version that fits |
+
+**Nobody has to work out which one it is.** `drip release` compares the app with the last store build:
+
+| What changed since then | `drip release` does |
+|---|---|
+| Only Drip code, also inside plugins | Sends it over the air. The app's build number stays |
+| A native half, a permission, the engine, or a new plugin that has one of these | Says which plugin it was, raises the build number and makes the app for the store |
+| Both | Sends what older builds can run, and makes the app for the store |
+
+A native half with a repaired bug but the same functions also needs the store. Until then, both builds get the same updates.
+A plugin's own version follows the same rule: `drip plugin check` compares it with its last release and says whether its
+native half changed, and whether an app that uses it would break.
+
+**An update never gets more rights than the store build has.** A new permission needs the store. A new web address in `needs`
+needs it too, unless the user agrees to it in the app first.
 
 An example. Build 41 is in use, and the app gets a scanner:
 
