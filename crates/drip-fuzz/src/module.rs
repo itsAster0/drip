@@ -68,8 +68,10 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
     let scoped = |kind: u16| m.types.len() as u16 - 3 + kind;
     let any = m.types.len();
 
+    // Most of the time in Miri goes to making and checking the module.
+    let more = if cfg!(miri) { 1 } else { 4 };
     let mut sigs = vec![];
-    for at in 0..4 + rng.below(4) {
+    for at in 0..4 + rng.below(more) {
         let mut sig = random_sig(&mut rng, &m);
         // The last two can be parts, and nothing but those after them is called from one.
         if at < 2 {
@@ -89,7 +91,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         sig.results.insert(0, BOOL);
     }
     let tasks = sigs.len();
-    for at in 0..3 + rng.below(4) {
+    for at in 0..3 + rng.below(more) {
         let kind = if at < 3 { at } else { rng.below(3) } as u16;
         m.states.push(ScopeState {
             scope: kind,
@@ -330,7 +332,6 @@ struct Body<'a> {
 
 impl<'a> Body<'a> {
     fn new(rng: &'a mut Rng, m: &'a Module, sigs: &'a [Sig], me: usize, asks: bool) -> Self {
-        // Most of the time in Miri goes to making and checking the module.
         let left = 6 + rng.below(if cfg!(miri) { 4 } else { 25 });
         let mut body = Body {
             rng,

@@ -96,18 +96,20 @@ belongs to. When one of them is closed, the task is stopped and nothing is asked
 inside it, or inside a scope in it, is stopped.
 
 **Closing.** Other tasks stop at once. `close` comes when the running task waits or ends, so it still sees its states until then.
-After `close`, whatever uses that scope is `Stopped`.
+After `close`, whatever uses that scope is `Stopped`, also a `Single` in it.
 
 **Single.** The run is a task of its own, with its own notes. It goes on when its callers are gone. `Done`: `pass` to each that joined.
 `Bug` or `Stopped`: they are stopped too. So a `single fn` that may reach a `Quit` doesn't build. Waiting for itself doesn't either.
 
 **Together.** The parts and the task that waits for them are one event. A part that is
-`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. A `Bug` or `Stopped`
+`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. Their results are zeros, so their first Bool says that they didn't fail: the
+code looks at the first Bool of every part before it uses a value of any. A `Bug` or `Stopped`
 in one ends them all. A bug takes back what its own part changed since that part's last pause, and `Undo` in a part what all of
 them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
 
 **Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
-a record made since the last pause. So `Undo` doesn't change the fields of such a record.
+a record that the task made itself since its last pause. So `Undo` doesn't change the fields of such a record. One that a first value made
+while the task opened a scope isn't its own.
 
 **After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
 in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
@@ -245,7 +247,7 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
@@ -268,7 +270,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
     fn open(
         &mut self,
         scope: u64,
@@ -277,12 +279,12 @@ pub trait Interpreter {
         key: u64,
         engine: &mut impl Engine,
     ) -> bool;
-    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
-    /// stays zero. Gives how many of those there are.
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug,
+    /// or uses a closed scope, stays zero. Gives how many of those there are.
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
@@ -387,7 +389,9 @@ The compiler also has to:
   wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
 
-## What the model has to add
+## What the model added
+
+`model/README.md` says what is proved, and [live](live.md) has the rules of the engine.
 
 | File | |
 |---|---|

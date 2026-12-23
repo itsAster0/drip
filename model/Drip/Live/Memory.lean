@@ -90,6 +90,9 @@ inductive Op where
   | give (task to part : Nat)
   /-- Drops the state that isn't there any more. `keep` gets a scope and a name. -/
   | keep (keep : Nat → Nat → Bool)
+  /-- The first value of a state. Nobody can take it back. When a note still stands for this state, it isn't new, and nothing
+  happens. -/
+  | first (scope name : Nat) (n : Int)
 
 def Cell.kept (keep : Nat → Nat → Bool) : Cell → Bool
   | .slot scope name => keep scope name
@@ -104,6 +107,8 @@ def Mem.act (m : Mem) : Op → Mem
   | .keep keep => { m with
       cells := m.cells.filter (·.1.kept keep)
       notes := m.notes.filter (·.cell.kept keep) }
+  | .first scope name n =>
+    if m.notes.any (·.cell = .slot scope name) then m else { m with cells := put (.slot scope name) (.num n) m.cells }
 
 /-! ## Cleanup
 

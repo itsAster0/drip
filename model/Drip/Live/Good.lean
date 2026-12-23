@@ -10,10 +10,11 @@ namespace Drip.Live
 /-! ## What is true -/
 
 /-- What a job has to be the only one of -/
-def Job.key : Job → Option (Bool × Nat)
+def Job.key : Job → Option (Nat × Nat)
   | .event => none
-  | .source name => some (false, name)
-  | .single name _ => some (true, name)
+  | .source name => some (0, name)
+  | .single name _ => some (1, name)
+  | .on name => some (2, name)
   | .part _ => none
 
 def Control.all (k : Control) : List Task := k.running.toList ++ k.tasks
@@ -59,6 +60,13 @@ structure After (k k' : Control) : Prop where
   live : ∀ n, k'.isLive n → k.isLive n ∨ k.next ≤ n
 
 variable {k : Control} {t t' new : Task}
+
+/-- What has to run after a task doesn't matter here. -/
+theorem Good.known (h : Good k) {k' : Control} (hn : k'.next = k.next) (hc : k'.code = k.code) (hs : k'.scopes = k.scopes)
+    (ht : k'.tasks = k.tasks) (hr : k'.running = k.running) : Good k' := by
+  cases k; cases k'
+  cases hn; cases hc; cases hs; cases ht; cases hr
+  exact ⟨h.tasks, h.live, h.codeNums, h.codeOld, h.agree, h.scopesOld, h.scopesChain, h.scopesNums, h.scopesDown, h.scopesOne⟩
 
 theorem Same.rfl : Same t t := ⟨Eq.refl _, Eq.refl _, Eq.refl _, Eq.refl _, Eq.refl _⟩
 
@@ -765,15 +773,28 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
           (by simp) ((t.split k.next 0 (parts.map fun x => (x.1, t.regs.getD x.2 (.num 0)))).map fun x => .began x.id t.ver)
         exact ⟨hw.1, hs.2.trans hw.2⟩
   | enter up kind key =>
-    have h1 := open_good h (t.scopes.drop up) kind key
-    rw [open_with] at h1
-    have h2 := same_good (t' := { t with place := t.place + 1 }) h1.1 ⟨.rfl, fun _ h => h⟩
-    exact ⟨h2.1, h1.2.trans h2.2⟩
+    simp only [exec]
+    split
+    · exact stopped_good h
+    · split
+      · have hn := next_good (n := k.next + 1) h (Nat.le_succ _)
+        have ho := over_good (k := { k with next := k.next + 1 }) hn.1 .bug [.back t.id t.part] (.ended t.id .bug none)
+        exact ⟨ho.1, hn.2.trans ho.2⟩
+      · have h1 := open_good h (t.scopes.drop up) kind key
+        rw [open_with] at h1
+        have h2 := same_good (t' := { t with place := t.place + 1 }) h1.1 ⟨.rfl, fun _ h => h⟩
+        exact ⟨h2.1, h1.2.trans h2.2⟩
   | exit up kind =>
     have h1 := shut_good h (·.isIn (t.scopes.drop up) kind)
     have h2 := same_good (t := t) (t' := { t with place := t.place + 1 })
       (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) h1.1 ⟨.rfl, fun _ h => h⟩
     exact ⟨h2.1, h1.2.trans h2.2⟩
+  | undo => exact go .rfl rfl
+  | quit =>
+    simp only [exec]
+    split
+    · exact over_good h _ _ _
+    · exact stopped_good h
   | done a => exact over _ _ _
   | fail => exact over _ _ _
   | bug => exact over _ _ _
@@ -1073,7 +1094,11 @@ theorem exec_code (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).
     · split
       · rfl
       · exact pause _ _ _
-  · exact openScope _ _ _ _
+  · split
+    · rfl
+    · split
+      · exact over_code ..
+      · exact openScope _ _ _ _
 
 theorem resume_code (k : Control) (t : Task) (a : Answer) : (resume k t a).control.code = k.code := by
   cases a <;> simp only [resume] <;> try first | rfl | exact over_code ..
@@ -1093,6 +1118,18 @@ theorem source_free (h : Good k) (hf : ∀ x ∈ k.tasks, x.fetches scope name =
   have := fetches_iff.mpr ⟨this, hc⟩
   rw [hf x hx] at this
   cases this
+
+/-- No other run of an `after` that can start is there. -/
+theorem after_free (h : Good k) (hf : k.canStart (scope, name) = true) :
+    ∀ s ∈ k.scopes, s.num = scope → ∀ x ∈ k.tasks, (Job.on name).key ≠ none →
+      (Job.on name).key = x.job.key → s.chain ≠ x.scopes := by
+  intro s hs hn x hx _ hk he
+  have hc := h.scopesChain s hs
+  rw [he, hn] at hc
+  have : x.job = .on name := by cases hj : x.job <;> simp [hj, Job.key] at hk ⊢; exact hk.symm
+  have : (k.tasks.any fun t => t.job = .on name && t.scopes.head? = some scope) = true :=
+    List.any_eq_true.mpr ⟨x, hx, by simp [this, hc]⟩
+  simp [Control.canStart, this] at hf
 
 theorem start_tidy (h : Tidy k) (scope fn : Nat) (job : Job) (input : Val) : Tidy (k.start scope fn job input).control := by
   unfold Control.start
@@ -1180,10 +1217,10 @@ theorem outside_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Ste
   | move i j => exact same
   | cut n => exact same
 
-theorem plan_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
-    (Good (plan k m s).control ∧ After k (plan k m s).control) ∧ Tidy (plan k m s).control := by
+theorem act_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
+    (Good (act k m s).control ∧ After k (act k m s).control) ∧ Tidy (act k m s).control := by
   have same : (Good k ∧ After k k) ∧ Tidy k := ⟨⟨h, .rfl⟩, ht⟩
-  unfold plan
+  unfold act
   split
   · next t hr =>
     split
@@ -1195,7 +1232,22 @@ theorem plan_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
         exact plan_tidy he.1 he.2 (by rw [exec_code]; exact ht.two)
       · exact same
     · exact same
-  · next hr => exact outside_good h ht hr s
+  · next hr =>
+    split
+    · next scope fn hn =>
+      split
+      · let k' : Control := { k with due := k.due.erase (scope, fn) }
+        have h' : Good k' := h.known rfl rfl rfl rfl rfl
+        have hs := start_good h' hr scope fn (.on fn) (.num 0) (after_free h' (List.find?_some hn))
+        exact ⟨⟨hs.1, ⟨hs.2.next, hs.2.tasks, hs.2.calls, hs.2.code, hs.2.live⟩⟩, start_tidy (k := k') ⟨ht.two, ht.used⟩ ..⟩
+      · exact same
+    · exact outside_good h ht hr s
+
+theorem plan_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
+    (Good (plan k m s).control ∧ After k (plan k m s).control) ∧ Tidy (plan k m s).control := by
+  have ha := act_good h ht m s
+  exact ⟨⟨ha.1.1.known rfl rfl rfl rfl rfl, ⟨ha.1.2.next, ha.1.2.tasks, ha.1.2.calls, ha.1.2.code, ha.1.2.live⟩⟩,
+    ⟨ha.2.two, ha.2.used⟩⟩
 
 /-! ## Cleanup -/
 

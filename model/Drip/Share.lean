@@ -803,6 +803,9 @@ theorem Both.known {P : α → β → Prop} {x : Run α} {y : Drip.Run β} (h : 
     | done xs rows => cases x with
       | ok a => exact h.elim
       | error e => cases e <;> first | exact Both.leftOut | exact h | exact h.elim
+    | stopped | rest => cases x with
+      | ok a => exact h.elim
+      | error e => cases e <;> first | exact Both.leftOut | exact h.elim
 
 theorem Both.bind {P : α → β → Prop} {Q : γ → δ → Prop} {x : Run α} {y : Drip.Run β} {f : α → Run γ}
     {g : β → Drip.Run δ} (h : Both P x y) (hf : ∀ a b, P a b → Both Q (f a) (g b)) : Both Q (x >>= f) (y >>= g) := by
@@ -818,6 +821,9 @@ theorem Both.bind {P : α → β → Prop} {Q : γ → δ → Prop} {x : Run α}
     | done xs rows => cases x with
       | ok a => exact h.elim
       | error e => cases e <;> first | exact Both.leftOut | exact h | exact h.elim
+    | stopped | rest => cases x with
+      | ok a => exact h.elim
+      | error e => cases e <;> first | exact Both.leftOut | exact h.elim
 
 variable {m : Module} {o : State} {s : Drip.State} {st : States} {fs : List Frm} {cells : Cells}
 
@@ -866,7 +872,7 @@ theorem same_span (h : Frm.Same cells ⟨st, o.regs, s.regs⟩) (hr : ∀ j, j <
 /-- Going on at an instruction where the check knows no more than what is true -/
 theorem goOn {func : Func} (hf : m.checkFunc func = true) (hk : fits (m.known func) pc st = true)
     (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (hw : Waits m func.results stack stack' fs) :
-    Together m ⟨func, pc, regs, stack, depth, steps, cells⟩ ⟨func, pc, vals, stack', depth, steps, rows⟩ := by
+    Together m ⟨func, pc, regs, stack, depth, steps, cells⟩ ⟨func, pc, vals, stack', depth, steps, rows, places⟩ := by
   unfold fits at hk
   split at hk
   · next old e =>
@@ -882,7 +888,7 @@ theorem same_put {func : Func} {a : UInt8} (hf : m.checkFunc func = true) (hk : 
     (hw : Waits m func.results stack stack' fs) (hsize : regs.size = vals.size)
     (h : a.toNat < regs.size → Inv cells (⟨st', regs.setIfInBounds a.toNat v, vals.setIfInBounds a.toNat x⟩ :: fs)) :
     Both (Together m) (State.put ⟨func, pc, regs, stack, depth, steps, cells⟩ a v)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, rows⟩ a x) := by
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, rows, places⟩ a x) := by
   unfold State.put Drip.State.put
   by_cases hlt : a.toNat < regs.size
   · simp only [hlt, hsize ▸ hlt, ite_true]
@@ -896,7 +902,7 @@ theorem same_change {func : Func} {a : UInt8} (hf : m.checkFunc func = true)
     (h : Inv cells (⟨st, regs, vals⟩ :: fs)) (ho : Frm.Owns ⟨st, regs, vals⟩ a.toNat p) (hc : cells[p]? = some c)
     (hi : ∀ v ∈ ys, Marked cells v) (hx : ShowsAll cells ys xs) :
     Both (Together m) (State.change ⟨func, pc, regs, stack, depth, steps, cells⟩ a p ys)
-      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, rows⟩ a (.list xs)) := by
+      (Drip.State.put ⟨func, pc, vals, stack', depth, steps, rows, places⟩ a (.list xs)) := by
   have hsize := (h.same _ (.head _)).1
   simp only [State.change, hc]
   split
@@ -949,7 +955,7 @@ theorem same_leave (ho : o.func = s.func) (hd : o.depth = s.depth) (hst : o.step
     Both (Together m) (o.leave (o.regs.extract b (b + s.func.results.size)))
       (s.leave (s.regs.extract b (b + s.func.results.size))) := by
   obtain ⟨func, pc, regs, stack, depth, steps, cells⟩ := o
-  obtain ⟨func', pc', vals, stack', depth', steps', rows⟩ := s
+  obtain ⟨func', pc', vals, stack', depth', steps', rows, places⟩ := s
   dsimp only at ho hd hst h hw hr hsize hx ⊢
   subst ho hd hst
   unfold State.leave Drip.State.leave
@@ -1013,16 +1019,16 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
   obtain ⟨func, pc, regs, stack, depth, steps, cells⟩ := o
   have hregs : s.func.regs.size = s.regs.size := by obtain ⟨_, _, g⟩ := g; exact g.regs.1
   clear g
-  obtain ⟨func', pc', vals, stack', depth', steps', rows⟩ := s
+  obtain ⟨func', pc', vals, stack', depth', steps', rows, places⟩ := s
   obtain ⟨e1, e2, e3, e4, hf, st, fs, hknown, h, hw⟩ := h
   dsimp only at e1 e2 e3 e4 hf hknown h hw hregs
   subst e1 e2 e3 e4
-  obtain ⟨i, hi, hc, hl⟩ := func_ins hf hknown
+  obtain ⟨i, hi, hc, _, hl⟩ := func_ins hf hknown
   have hs := h.same _ (.head _)
   have hsize : regs.size = vals.size := hs.1
   unfold step Module.step
   simp only [hi]
-  unfold Module.ways at hl
+  unfold Module.waysOn at hl
   cases hop : i.op <;> simp only [hop] at hl ⊢ <;>
     try simp only [Bool.and_eq_true, bne_iff_ne, leads_if, leads_nil, leads_one, leads_two] at hl
   case Int => exact same_put hf hl hw hsize fun hlt => h.putMarked .int hlt fun _ e => by cases e
@@ -1073,7 +1079,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
         have hgood := func_good hm hg
         have ha : (vals.extract 0 i.a.toNat).size = i.a.toNat := by
           simp only [Module.checkIns, hop, hg, Bool.and_eq_true] at hc
-          obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp hc.2.1.1
+          obtain ⟨_, ha⟩ := Option.isSome_iff_exists.mp hc.2.1.1.1
           have := reg_lt ha
           rw [Array.size_extract]; omega
         exact goOn hgood (func_entry hgood) (h.call hgive hc')
@@ -1084,7 +1090,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
     refine (same_span hs fun j hj => by rw [isSet_iff, ho j hj]; simp).bind fun vs xs ⟨e1, e2, hc, hx⟩ => ?_
     subst e1 e2
     exact same_leave (o := ⟨func, pc, regs, stack, depth, steps, cells⟩)
-      (s := ⟨func, pc, vals, stack', depth, steps, rows⟩) rfl rfl rfl h hw ho hc hx
+      (s := ⟨func, pc, vals, stack', depth, steps, rows, places⟩) rfl rfl rfl h hw ho hc hx
   case Stop => exact rfl
   case NewL =>
     exact same_put hf hl hw hsize fun hlt => h.fresh (by simp) ⟨rfl, by simp⟩ hlt
@@ -1161,7 +1167,7 @@ results that show the same values. -/
 theorem unseen (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h0 : f.inputs = 0) (steps n : Nat) :
     match after m (start f steps) n with
     | .ok o => ∃ s, m.after (m.start f steps) n = .ok s ∧ Together m o s
-    | .error (.done vs cells) => ∃ xs rows, m.after (m.start f steps) n = .error (.done xs rows) ∧ ShowsAll cells vs xs
+    | .error (.done vs cells) => ∃ xs w, m.after (m.start f steps) n = .error (.done xs w) ∧ ShowsAll cells vs xs
     | .error (.bug b) => m.after (m.start f steps) n = .error (.bug b)
     | .error .wrong => False
     | .error .leftOut => True := by
@@ -1195,6 +1201,10 @@ theorem unseen (hm : m.check = true) {k : Nat} (h : m.funcs[k]? = some f) (h0 : 
         | done vs cells => exact ⟨xs, rows, rfl, hs⟩
         | leftOut => trivial
         | _ => exact hs.elim
+    | stopped | rest =>
+      cases ex : after m (start f steps) n with
+      | ok o => rw [ex] at hs; exact hs.elim
+      | error e => rw [ex] at hs; cases e <;> first | trivial | exact hs.elim
 
 /-- A list without the mark is never owned by two registers, in one function or in two, and never inside another list.
 `Together` has this `Inv` at each moment. -/

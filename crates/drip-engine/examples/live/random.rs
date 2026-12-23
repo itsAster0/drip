@@ -20,6 +20,8 @@ const STATES: [u32; 4] = [20, 21, 22, 23];
 const SOURCES: [u32; 2] = [30, 31];
 /// Functions that run as parts. They can have parts too, but only later ones, or there would be no end.
 const PARTS: [u32; 3] = [40, 41, 42];
+/// Functions with `after`
+const AFTERS: [u32; 2] = [5, 6];
 
 const NUMBERS: [usize; 4] = [0, 1, 2, 3];
 const RECORDS: [usize; 3] = [4, 5, 6];
@@ -51,7 +53,7 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         } else {
             rng.pick(&made)
         };
-        let ins = match rng.below(110) {
+        let ins = match rng.below(114) {
             0..=7 => Ins::Num(n, rng.below(10) as i64),
             8..=17 => Ins::Add(n, rng.pick(&NUMBERS), 1 + rng.below(5) as i64),
             18..=24 => Ins::Read(n, up, there + rng.pick(&[20, 22, 30])),
@@ -133,6 +135,9 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
                 let kind = rng.pick(&inner);
                 Ins::Peek(n, up, kind, 1 + rng.below(3) as u64, kind * 100 + 30)
             }
+            110..=112 => Ins::Undo,
+            113 if exit_after_undo(&code) => continue,
+            113 => Ins::Quit,
             _ => {
                 let later: Vec<u32> = PARTS.into_iter().filter(|&p| p > name).collect();
                 if later.is_empty() {
@@ -159,6 +164,26 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         rng.pick(&RECORDS)
     }));
     code
+}
+
+/// Since an `Undo` it only closed scopes, or tried to. When none was open, the engine says `undone` at a `Quit` here and otherwise
+/// `stopped`. The model can't tell from the code, and only that word would differ.
+fn exit_after_undo(code: &[Ins]) -> bool {
+    let mut exits = false;
+    for ins in code.iter().rev() {
+        match ins {
+            Ins::Undo => return exits,
+            Ins::Exit(..) => exits = true,
+            Ins::Num(..)
+            | Ins::Add(..)
+            | Ins::Read(..)
+            | Ins::Peek(..)
+            | Ins::Make(_)
+            | Ins::Get(..) => {}
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// The first version, or the next one with a few changes.
@@ -190,14 +215,16 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             .chain(SINGLES)
             .chain(SOURCES)
             .chain(PARTS)
+            .chain(AFTERS)
         {
             let name = kind * 100 + short;
             let exists = match short {
                 10..20 => singles.contains(&name),
                 // They are here only to be fetched, with their parts.
-                0..4 if INPUTS.contains(&kind) => false,
+                0..10 if INPUTS.contains(&kind) => false,
                 30..40 => has(&name),
                 40.. => true,
+                5..7 => rng.percent(50),
                 _ => rng.percent(97),
             };
             if !exists {
@@ -220,27 +247,40 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
                 code
             });
             new.funcs.push((name, code));
+            if AFTERS.contains(&short) {
+                new.after.push((kind, name));
+            }
         }
     }
-    // Nor can a `single fn` with parts that use `else undo`: that would end it without results for its callers.
+    // Only states with numbers have a first value here. Sources with inputs have none in the model.
+    for &(kind, name, _) in &new.states {
+        if !INPUTS.contains(&kind) && [20, 22].contains(&(name % 100)) && rng.percent(40) {
+            let bug = kind != 0 && rng.percent(3);
+            new.firsts
+                .push((kind, name, (!bug).then(|| 1 + rng.below(9) as i64)));
+        }
+    }
+    // Nor can a `single fn` with `Quit`, or with parts that use `else undo`: that would end it without results for its callers.
     let undoes: Vec<u32> = (new.funcs.iter().map(|f| f.0))
         .filter(|&name| part_undoes(&new, name))
         .collect();
     for (_, code) in new.funcs.iter_mut().filter(|f| singles.contains(&f.0)) {
         code.retain(|ins| match ins {
             Ins::Together(_, parts, _) => !parts.iter().any(|p| undoes.contains(&p.0)),
+            Ins::Quit => false,
             _ => true,
         });
     }
     new
 }
 
-/// The function has an `else undo`, or one of its parts does.
+/// The function has a `Quit` or an `else undo`, or one of its parts does.
 fn part_undoes(module: &Module, name: u32) -> bool {
     let func = module.funcs.iter().find(|f| f.0 == name);
     func.is_some_and(|(_, code)| {
         code.iter().any(|ins| match ins {
             Ins::Call(.., undo) | Ins::Single(.., undo) => *undo,
+            Ins::Quit => true,
             Ins::Together(_, parts, undo) => {
                 *undo || parts.iter().any(|p| part_undoes(module, p.0))
             }
@@ -334,7 +374,9 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
             }
         };
         steps.push(step);
-        let said = app.said();
+        // The model doesn't say when a new version's first value has a bug.
+        let mut said = app.said();
+        said.retain(|out| !matches!(out, Out::BadFirst));
         for out in &said {
             match *out {
                 Out::Start { call, .. } => {
@@ -401,9 +443,22 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Done(a) => write!(to, " 11 {a}"),
                 Ins::Fail => write!(to, " 12"),
                 Ins::Bug => write!(to, " 13"),
-                Ins::Into(_) | Ins::Back | Ins::Undo => unreachable!("not in the model"),
+                Ins::Undo => write!(to, " 16"),
+                Ins::Quit => write!(to, " 17"),
+                Ins::Into(_) | Ins::Back => unreachable!("not in the model"),
             }?;
         }
+    }
+    write!(to, " {}", module.firsts.len())?;
+    for (kind, name, first) in &module.firsts {
+        match first {
+            Some(n) => write!(to, " {kind} {name} 1 {n}")?,
+            None => write!(to, " {kind} {name} 0")?,
+        }
+    }
+    write!(to, " {}", module.after.len())?;
+    for (kind, name) in &module.after {
+        write!(to, " {kind} {name}")?;
     }
     Ok(())
 }

@@ -440,9 +440,20 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
           rw [List.any_append, this]
           rfl
   | enter up kind key =>
-    have := open_nested h hr (t.scopes.drop up) kind key
-    exact go_nest this.1 this.2 .rfl
+    simp only [exec]
+    split
+    · exact stopped_nest h t
+    · split
+      · exact over_nest (k := { k with next := k.next + 1 }) (h.mono (Nat.le_succ _)) t ..
+      · have := open_nested h hr (t.scopes.drop up) kind key
+        exact go_nest this.1 this.2 .rfl
   | exit up kind => exact go_nest (k := (k.shut _).control) (shut_nested h _) (shut_runs hr _) .rfl
+  | undo => exact go .rfl
+  | quit =>
+    simp only [exec]
+    split
+    · exact over_nest h ..
+    · exact stopped_nest h t
   | done => exact over _ _ _
   | fail => exact over _ _ _
   | bug => exact over _ _ _
@@ -548,8 +559,8 @@ theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.o
   | move => exact h
   | cut => exact h
 
-theorem plan_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (plan k m s).control := by
-  unfold plan
+theorem act_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (act k m s).control := by
+  unfold act
   split
   · next t hr =>
     split
@@ -558,7 +569,16 @@ theorem plan_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (plan k
         exact tidy_nest (exec_nest (k := { k with running := none }) (hk ▸ hg) h.waits (h.runs t hr) m _)
       · exact h
     · exact h
-  · next hr => exact outside_nest h hr s
+  · next hr =>
+    split
+    · split
+      · next scope fn _ _ => exact start_nest (k := { k with due := k.due.erase (scope, fn) }) ⟨h.waits, h.runs⟩ ..
+      · exact h
+    · exact outside_nest h hr s
+
+theorem plan_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (plan k m s).control :=
+  have ha := act_nest hg h m s
+  ⟨ha.waits, ha.runs⟩
 
 theorem move_placed (p : Nat → Nat) (t : Task) : Placed t (t.move p) := .rfl
 

@@ -16,6 +16,7 @@ steps: [Live.lean](../model/Drip/Live.lean). Names in `code` below are theorems 
 | When a task ends, its notes go (this page, before it had parts) | A part sets 2 and ends, then the event fails. If the part's notes went with it, 2 would stay (`part_settles`) | What a part changed belongs to the task around it |
 | A scope opens one key at a time, and a refresh joins the fetch that runs. Both taken for `seats(bus)` | Two rows show bus 5 and 6: one closes the other (`input_closes`). Or 6 joins the fetch for 5 and shows its seats (`input_shared`) | A small scope for each set of inputs, and many can be open |
 | A second call of a `single fn` joins the first | It runs in the old version, new code calls it and gets the old type (`single_waits`) | Join only a run of the same version |
+| `else undo` in a part: the part takes back its own, then the one around it does | An `after` runs in between and sees half of it (`after_undo_part`) | All of the event at once |
 
 ## Rules
 
@@ -42,6 +43,8 @@ its event, a bug those since the last pause.
 - Notes are one list, newest first: task, part, cell, old value. A part ends at each pause.
 - Before a write, a note is made, unless the newest note for that cell is from the same part of the same task.
 - Taking back a note: if a newer one for the cell exists, that one gets its old value. Otherwise the cell does.
+- `undo` goes on after it. What comes later in the event stays (`undo_goes_on`). `quit` ends the whole event and takes nothing back, so
+  `else undo` is both (`undo_from_part` `quit_stays`).
 - When an event ends, its notes go, and all older notes for the same cells with them.
 - An answer from the server counts as a write for each field it brings, also when the value is the same (`same_forgets`).
 
@@ -71,6 +74,17 @@ an answer for bus 5 never reaches bus 6 (`inputs_apart`). It differs from other 
 An event may ask for one that no screen shows. It counts as left from then on. Reading the value of inputs that nobody asked for
 gives the empty value and makes nothing (`input_read`). When the scope around it closes, all of them go.
 
+**First values.** A new scope gets them before anyone sees it (`first_each`). They aren't a change of the event: nothing takes them back. When one
+has a bug, the scope doesn't open, and the event that wanted it ends with that bug (`first_bug`). A new version gives them to the states that
+are new or have another type, and the others keep what they hold (`first_load` `first_type`). With two versions open, the newest one says
+what a state starts with, also when it gives none.
+
+**Starts with `after`.** When a task comes to a pause or an end and something changed, all of them have to run, once in each open scope of their kind.
+- They come before any other event or answer (`after_changes`).
+- Each runs once at a time. One that still waits runs again when it's over, once for all changes (`after_once`).
+- Taking back what others may have seen before a pause is a change too (`after_undo`).
+- What they change themselves, or what a task that they start changes, starts none again. So there is no circle.
+
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
@@ -87,6 +101,10 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | The rule for undo | `state_is_history` `undo_leaves_others` |
 | While a part is there, the task around it waits for its parts, in the same scopes and version. When a task goes on, none is left | `waits_for_parts` `parts_are_over` |
 | `else undo` leaves nothing that the event or any of its parts ever wrote. One in a part goes outwards | `undo_is_whole` `undo_goes_out` |
+| After `undo` nothing of the event is left, and the task goes on | `undo_goes_on` |
+| While a start with `after` has to run and can, every other step changes nothing | `after_is_first` |
+| When a task comes to a pause or an end and something changed, all of them have to run | `changes_are_seen` |
+| What a start with `after` changes, or a task that it starts, makes none of them run | `quiet_starts_none` `quiet_passes_on` `after_is_quiet` |
 | Each set of inputs has one place. What a task for one of them does never reaches another | `one_input` `input_stays_apart` |
 | Forgetting stops no task. What a screen shows stays, and so do those that left last | `forget_stops_nobody` `forget_keeps` |
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
@@ -95,7 +113,9 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 
 - That the Rust engine does this. The traces below test it.
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
-- Merging lists by `key`, `saved`, `on` with its queue, `get()`, state of views, and limits on time and memory.
+- That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
+- First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
+- Merging lists by `key`, `saved`, events that wait for an `on`, `get()`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
 - When a value is old, `fresh for` and `keep for`. Each set of inputs has its own `updated`, and the clock is outside.
 - That no more than the wanted number stay after forgetting. The traces test it.
