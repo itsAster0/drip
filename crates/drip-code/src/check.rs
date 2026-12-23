@@ -1496,6 +1496,18 @@ mod tests {
     }
 
     #[test]
+    fn an_effect_that_tells_is_no_pause() {
+        let ask = Op::Ask;
+        let mut m = with(good().into_iter().find(|(one, _)| one.op == ask).unwrap().0);
+        m.funcs[0].pauses = false;
+        m.effects[0].tells = true;
+        let why = check(m.clone()).err().map(|refused| refused.why);
+        assert_eq!(why, Some("an effect that only tells has results"));
+        m.effects[0].results.clear();
+        assert!(check(m).is_ok());
+    }
+
+    #[test]
     fn a_function_says_what_it_does() {
         for (one, _) in good() {
             let pauses = matches!(one.op, Op::Ask | Op::Single | Op::Together);

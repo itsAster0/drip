@@ -11,7 +11,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 |---|---|
 | Start | `DRIP`, then the version as `u32`, now 3 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
-| `records` | A list. Each is its `name`, and `fields` as a list of `u16` |
+| `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name, or for a function one that begins with `(`. No script changes those, so two are the same when their fields are |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as `u8`, and `first` as `u32` |
 | `effects` | A list. Each is its `name`, `tells` as `u8`, then `inputs` and `results` as lists of `u16` |

@@ -23,6 +23,14 @@ pub enum Told<'a> {
     Kept(Kept),
 }
 
+/// Stands for which scope of this kind is open right inside `parent`. No state has such a number.
+pub fn open_in(parent: u64, kind: u32) -> Cell {
+    Cell::State {
+        scope: parent,
+        value: u32::MAX - kind,
+    }
+}
+
 /// What an engine hears in the middle of a run. One without screens leaves all of it out.
 pub trait Hears {
     /// Whether it wants [`reads`](Self::reads). Without it, a run does nothing for them.
