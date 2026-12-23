@@ -1,4 +1,5 @@
 use crate::heap::Kind;
+use crate::load::Do;
 use crate::{Failure, Limits, Place, Results, Vm};
 use drip_code::{Bug, Checked, Func, Ins, Module, Op, Type, check};
 
@@ -203,9 +204,25 @@ fn run_way(
 ) -> Result<String, Failure> {
     let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
     vm.always_clean(always);
+    if (always, event) == WAYS[WAYS.len() - 1] {
+        take_apart(&mut vm);
+    }
     let results = vm.run(0, &[]);
     vm.heap.count();
     results.map(|results| shown(&vm, module, 0, results))
+}
+
+/// Undoes what `load` joined, so that the last of the `WAYS` compares both.
+fn take_apart(vm: &mut Vm) {
+    for step in &mut vm.code {
+        step.op = match step.op {
+            Do::AddRet => Do::AddI,
+            Do::AddCall => Do::AddIK,
+            Do::LtRet => Do::JumpLtIK,
+            Do::EachF => Do::Each,
+            op => op,
+        };
+    }
 }
 
 fn shown(vm: &Vm, module: &Checked, func: usize, results: Results) -> String {
@@ -599,6 +616,47 @@ fn joined_steps() {
     // Adding comes before the step of the call.
     assert_eq!(run(2, 0, [i64::MAX, 0]), Err(Bug::Overflow));
     assert_eq!(run(2, 1, [1, i64::MAX]), Err(Bug::Overflow));
+
+    // An early return, also of another register than the one it looks at. And going on instead.
+    let guard = [
+        i(Op::Int, 1, 0, 0, 7),
+        i(Op::JumpLtIK, 0, 0, 2, 4),
+        i(Op::Int, 1, 0, 0, 8),
+        i(Op::Ret, 0, 0, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let mut vm = plain_vm(vec![func(1, Some(INT), &[INT, INT], &guard)], LIMITS);
+    assert_eq!(
+        [-1i64, 1, 2].map(|x| first(&mut vm, 0, &[x.cast_unsigned()])),
+        [Ok(7), Ok(7), Ok(2)]
+    );
+
+    // The item is still there after the loop, and the field is read once more.
+    let sum = [
+        i(Op::Int, 0, 0, 0, 0),
+        i(Op::Int, 4, 0, 0, -1),
+        i(Op::Jump, 0, 0, 0, 5),
+        i(Op::GetF, 3, 2, 0, 0),
+        i(Op::AddI, 0, 0, 3, 0),
+        i(Op::Each, 2, 6, 4, 3),
+        i(Op::GetF, 3, 2, 0, 0),
+        i(Op::AddI, 0, 0, 3, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    assert_eq!(pairs(5, &sum, INT).unwrap(), "14");
+
+    // Each of these is really joined, and with nothing in between.
+    let joined = |code: &[Ins], op: Do| {
+        let vm = plain_vm(vec![func(1, Some(INT), &[INT; 4], code)], LIMITS);
+        vm.code.iter().any(|step| step.op == op)
+    };
+    let add = i(Op::AddI, 1, 0, 0, 0);
+    assert!(joined(&[add, i(Op::Ret, 1, 0, 0, 0)], Do::AddRet));
+    assert!(!joined(&[add, i(Op::Ret, 0, 0, 0, 0)], Do::AddRet));
+    let more = i(Op::AddIK, 2, 0, 0, 1);
+    let call = [more, i(Op::Call, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)];
+    assert!(joined(&call, Do::AddCall));
+    assert!(joined(&guard, Do::LtRet));
 }
 
 #[test]

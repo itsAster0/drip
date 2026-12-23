@@ -13,6 +13,16 @@ macro_rules! steps {
             /// `SumF` of Int and of Num.
             SumI,
             SumN,
+            /// `Ret` with one result.
+            Ret1,
+            /// `AddI`, and then `Ret1` of its sum.
+            AddRet,
+            /// `JumpLtIK` to a `Ret1`.
+            LtRet,
+            /// `Each`, and then the `GetF` of its item that it jumps to.
+            EachF,
+            /// `AddIK`, and then the `Call` after it.
+            AddCall,
             /// After the first function.
             End,
         }
@@ -67,8 +77,20 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
     }
     for (at, step) in code.iter_mut().enumerate() {
         if step.op == Do::Call {
-            step.k = funcs[step.k as usize].start as i32 - at as i32;
+            step.k = funcs[step.k as usize].start as i32 - at as i32 - 1;
         }
+    }
+    // Two in one. The second one stays where it is, because something else may lead to it.
+    for at in 0..code.len() - 1 {
+        let (step, next) = (code[at], code[at + 1]);
+        let target = || code[(at as i32 + step.k + 1) as usize];
+        code[at].op = match step.op {
+            Do::AddI if next.op == Do::Ret1 && next.a == step.a => Do::AddRet,
+            Do::AddIK if next.op == Do::Call => Do::AddCall,
+            Do::JumpLtIK if target().op == Do::Ret1 => Do::LtRet,
+            Do::Each if target().op == Do::GetF && target().b == step.a => Do::EachF,
+            op => op,
+        };
     }
     // The way back of a call holds a place in bytes in 32 bits.
     assert!(
@@ -117,9 +139,9 @@ fn rewrite(mut ins: Ins, at: i32, func: &Code, module: &Checked, heap: &Heap) ->
         Op::Move | Op::Some => ins.c = share(ins.b),
         Op::JumpNil => {
             ins.c = share(ins.a);
-            ins.k -= at;
+            ins.k -= at + 1;
         }
-        // Jumps count from where they are.
+        // Jumps go to the one before, because `run` goes on with the next one from there.
         Op::Jump
         | Op::Back
         | Op::JumpIf
@@ -130,12 +152,13 @@ fn rewrite(mut ins: Ins, at: i32, func: &Code, module: &Checked, heap: &Heap) ->
         | Op::Loop
         | Op::TryL
         | Op::Each
-        | Op::TryM => ins.k -= at,
+        | Op::TryM => ins.k -= at + 1,
         // How far the new frame is after this one, less 1. The check wants it to be at most 256.
         Op::Call => {
             let before = module.funcs[ins.k as usize].before_inputs();
             ins.c = (usize::from(ins.a) + before - 1) as u8;
         }
+        Op::Ret if func.results.len() == 1 => op = Do::Ret1,
         Op::Ret => ins.b = func.results.len() as u8,
         Op::New => ins.k = record(ins.a) as i32,
         // The number of the column among those of all records.
