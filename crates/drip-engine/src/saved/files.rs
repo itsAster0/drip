@@ -68,6 +68,7 @@ impl<D: Disk> Files<D> {
         if let Some(bytes) = read(&disk, KEPT)? {
             let mut records = Records::new(&bytes)?;
             let mut readable = records.good_header;
+            let mut all = Vec::new();
             for body in &mut records {
                 let mut r = Reader(body);
                 let next = r.u64().zip(r.u64());
@@ -76,8 +77,9 @@ impl<D: Disk> Files<D> {
                     break;
                 };
                 link = Link { number, size };
-                replay(&mut values.kept, changes);
+                all.extend(changes);
             }
+            values.kept = Side::after(all);
             kept.end = records.end;
             kept.good = readable && records.end.size == bytes.len();
             unread += bytes.len().saturating_sub(records.end.size);
@@ -93,13 +95,15 @@ impl<D: Disk> Files<D> {
                 let size = usize::try_from(link.size).unwrap_or(usize::MAX);
                 let mut records = Records::new(&bytes[..size.min(bytes.len())])?;
                 let mut readable = records.good_header;
+                let mut all = Vec::new();
                 for body in &mut records {
                     let Some(changes) = Reader(body).changes() else {
                         readable = false;
                         break;
                     };
-                    replay(&mut values.fetched, changes);
+                    all.extend(changes);
                 }
+                values.fetched = Side::after(all);
                 fetched.end = records.end;
                 fetched.good = readable && records.end.size == size && bytes.len() == size;
                 unread += size.saturating_sub(records.end.size);
@@ -333,14 +337,5 @@ fn read(disk: &impl Disk, name: &str) -> Result<Option<Vec<u8>>, Error> {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error.into()),
-    }
-}
-
-fn replay(side: &mut Side, changes: Vec<super::format::Read>) {
-    for (key, value) in changes {
-        match value {
-            Some((value, private)) => side.set(key.into(), value.into(), private),
-            None => side.remove(key),
-        }
     }
 }
