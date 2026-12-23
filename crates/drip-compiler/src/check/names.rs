@@ -556,7 +556,27 @@ impl<'a> Checker<'a> {
                 || matches!(*ours, "text" | "num" | "int" | "bool")
         });
         let close = known
-            .or_else(|| closest(name, names.iter().map(|(name, _)| name.as_str())))
+            .or_else(|| {
+                // `items` isn't a slip for the type `Item`, and `Itme` isn't one for the value `items`.
+                let small = name.starts_with(|c: char| c.is_lowercase());
+                let fits = |found: &Found| match found {
+                    Found::Decl(id) => {
+                        let is_type = matches!(
+                            self.nodes[*id],
+                            Node::Record(_) | Node::New(_) | Node::Enum(_)
+                        );
+                        if what == "type" {
+                            is_type
+                        } else {
+                            !(is_type && small)
+                        }
+                    }
+                    Found::File(_) => true,
+                    Found::Local(_) | Found::ScopeInput(..) => what != "type",
+                };
+                let names = names.iter().filter(|(_, found)| fits(found));
+                closest(name, names.map(|(name, _)| name.as_str()))
+            })
             .map(str::to_string);
         // A file that is there and isn't used, or a name in one that is.
         let file = (0..self.language)
@@ -1013,7 +1033,25 @@ impl<'a> Checker<'a> {
                 let result = result.map_or(Type::Nil, |ty| self.ty_at(ty, true));
                 let scope = it.within.as_ref().and_then(|path| self.scope_path(path));
                 self.decls[id].scope = scope;
-                DeclKind::Fn(self.function(id, it.kind, &it.inputs, result))
+                let function = self.function(id, it.kind, &it.inputs, result);
+                let ends =
+                    [function.inputs.first(), function.inputs.last()].map(|it| it.map(|it| &it.ty));
+                let fits = matches!(
+                    ends,
+                    [
+                        Some(Type::Text | Type::Wrong),
+                        Some(Type::Fn(..) | Type::Wrong)
+                    ]
+                );
+                if it.kind == tree::FnKind::Word && !fits {
+                    self.error(
+                        "E054",
+                        it.name.span,
+                        "A `word fn` takes a `text` first, and a function last",
+                        "begin its inputs with `name: text`, and end them with one such as `run: () -> nil`",
+                    );
+                }
+                DeclKind::Fn(function)
             }
             Node::Screen(it) => {
                 let result = it.result.as_ref().map_or(Type::Nil, |ty| self.ty(ty));

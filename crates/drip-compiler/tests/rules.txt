@@ -1835,3 +1835,26 @@ app:2:6: E011: `StopId` is made from `StopId` itself
   2 | type StopId = new Id
     |      ^^^^^^
   Fix: make it from a type of the language, such as `text`
+=== Plugins: a word gets a name and a block
+--- good
+type Task { name: text }
+pub word fn task(name: text, run: () -> nil) -> Task { Task { name } }
+--- bad
+type Task { name: text }
+pub word fn task(name: text) -> Task { Task { name } }
+--- says
+app:2:13: E054: A `word fn` takes a `text` first, and a function last
+  2 | pub word fn task(name: text) -> Task { Task { name } }
+    |             ^^^^
+  Fix: begin its inputs with `name: text`, and end them with one such as `run: () -> nil`
+=== Names: a type is no help where a value is missing
+--- good
+type Item { id: int }
+fn f(items: [Item]) -> int { items.len }
+--- bad
+type Item { id: int }
+fn f() -> int { items.len }
+--- says
+app:2:17: E006: There is no name called `items`
+  2 | fn f() -> int { items.len }
+    |                 ^^^^^
