@@ -59,6 +59,7 @@ pub struct Start {
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+/// The record that nobody may write is `Nil` too: its fields can hold it again, so written out it would never end.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Value {
     Nil,
