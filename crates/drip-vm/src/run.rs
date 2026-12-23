@@ -504,7 +504,11 @@ pub unsafe fn go<E: Engine>(
                                 row: row as u32,
                             };
                             let old = heap.columns.get_unchecked(column);
-                            engine.changes(cell, *old.get_unchecked(row as usize));
+                            let old = *old.get_unchecked(row as usize);
+                            engine.changes(cell, old);
+                            if old != value {
+                                engine.differs(cell);
+                            }
                         }
                         let column = heap.columns.get_unchecked_mut(column);
                         *column.get_unchecked_mut(row as usize) = value;
@@ -769,7 +773,11 @@ unsafe fn set_state(
         *new = heap.store(slot.kind, unsafe { *from.add(at) })?;
     }
     for ((value, slot), new) in (state.first..).zip(values).zip(new) {
-        engine.changes(Cell::State { scope, value }, slot.value);
+        let cell = Cell::State { scope, value };
+        engine.changes(cell, slot.value);
+        if slot.value != new {
+            engine.differs(cell);
+        }
         slot.value = new;
     }
     Ok(true)

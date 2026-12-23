@@ -37,6 +37,9 @@ pub trait Hears {
     const READS: bool = false;
     /// Comes before a read of a cell. Row 0 of a column, which is no record, stands for all of its rows.
     fn reads(&mut self, _: Cell) {}
+    /// Comes after [`Engine::changes`](crate::border::Engine::changes), when the cell gets something else than it had. A list or a map that
+    /// changed is another one.
+    fn differs(&mut self, _: Cell) {}
     /// The task asks for an effect that tells. The run goes on right after it.
     fn tells(&mut self, _effect: u32, _inputs: &mut dyn Iterator<Item = Told<'_>>) {}
     /// Every value that it still keeps. Cleanup starts from these too.
