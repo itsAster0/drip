@@ -6,6 +6,7 @@ mod blocks;
 mod calls;
 mod changes;
 mod made;
+pub(crate) mod shapes;
 mod state;
 pub(crate) mod types;
 mod values;
@@ -63,6 +64,8 @@ enum Key {
     Apply(usize),
     /// The first values of a state.
     First(Hidden),
+    /// The default of a field, for a `saved` from before it was there.
+    Default(Id, Rc<[Type]>, usize),
     /// Runs after an event: what starts a state again, or an `on change`.
     After(Id),
     /// In a test: does what `event { }` was given.
@@ -108,8 +111,10 @@ pub(crate) struct State {
     pub name: String,
     pub means: String,
     pub scope: Option<Id>,
-    #[expect(dead_code, reason = "emit needs it to write shapes")]
-    pub saved: bool,
+    /// The shape of a `saved`. There once its first values are.
+    pub saved: Option<u16>,
+    /// The functions for fields that an older release may not have saved.
+    pub defaults: Vec<FuncId>,
     pub private: bool,
     pub first: FuncId,
     /// What starts it again.
@@ -136,6 +141,7 @@ pub(crate) struct Tables {
     pub effects: Vec<Effect>,
     pub starts: Vec<Start>,
     pub groups: Vec<Vec<FuncId>>,
+    pub shapes: shapes::Shapes,
 }
 
 impl Tables {
@@ -145,7 +151,8 @@ impl Tables {
             Op::GetS | Op::SetS => {
                 let state = &self.states[at];
                 let after = state.after.map(|at| self.starts[at].func);
-                [Some(state.first), after].into_iter().flatten().collect()
+                let own = [Some(state.first), after].into_iter().flatten();
+                own.chain(state.defaults.iter().copied()).collect()
             }
             Op::Single => vec![self.starts[at].func],
             Op::Together => self.groups[at].clone(),
@@ -545,6 +552,7 @@ impl<'t> Lower<'t> {
                 self.give_value(value, &ty);
             }
             Job::Key(Key::First(state)) => self.first(id, &state),
+            Job::Key(Key::Default(decl, of, at)) => self.field_default(id, decl, of, at),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
             Job::Key(Key::Event) => self.event_body(id),

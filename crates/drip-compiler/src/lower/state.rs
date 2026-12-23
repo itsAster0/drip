@@ -426,9 +426,10 @@ impl<'t> Lower<'t> {
             name,
             means,
             scope,
-            saved,
+            saved: None,
             private,
             first,
+            defaults: vec![],
             after,
         });
         let at = self.tables.states.len() - 1;
@@ -447,7 +448,12 @@ impl<'t> Lower<'t> {
         self.gives(&ty);
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
-                DeclKind::State { value, .. } => self.default(&value.body, *decl, &[].into(), &ty),
+                DeclKind::State { value, saved, .. } => {
+                    if *saved {
+                        self.keep(self.state_at[state], &value.ty);
+                    }
+                    self.default(&value.body, *decl, &[].into(), &ty)
+                }
                 _ => unreachable!("only a `state` is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),

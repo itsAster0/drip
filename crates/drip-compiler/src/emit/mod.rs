@@ -4,6 +4,7 @@ mod live;
 mod order;
 mod registers;
 mod select;
+mod shapes;
 
 use crate::ir::{self, FuncId, Place, Slot};
 use crate::lower::Tables;
@@ -365,12 +366,12 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             scope: state.scope.map_or(0, |scope| types.kind(scope)),
             name: state.name.clone(),
             means: state.means.clone(),
-            // Until the compiler writes shapes, nothing of a program is kept: see "Who builds what" in `docs/events.md`.
-            saved: None,
+            saved: state.saved,
             private: state.private,
             first: func(state.first),
         })
         .collect();
+    module.shapes = shapes::used(&tables.shapes, &mut module.states, func);
     module.effects = effects
         .iter()
         .map(|&at| &tables.effects[at])
@@ -438,6 +439,7 @@ fn used_types(module: &mut Module, types: &Types) {
     for effect in &module.effects {
         left.extend(effect.inputs.iter().chain(&effect.results));
     }
+    left.extend(module.shapes.iter().flat_map(|shape| &shape.slots));
     let mut kinds: Vec<u16> = module.states.iter().map(|state| state.scope).collect();
     loop {
         // The kind of a scope also needs the one around it and the types of its key.
@@ -518,6 +520,11 @@ fn used_types(module: &mut Module, types: &Types) {
         .collect();
     for state in &mut module.states {
         state.scope = kind(state.scope);
+    }
+    for shape in &mut module.shapes {
+        for of in &mut shape.slots {
+            *of = ty(*of);
+        }
     }
     for effect in &mut module.effects {
         for of in effect.inputs.iter_mut().chain(&mut effect.results) {

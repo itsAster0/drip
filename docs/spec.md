@@ -228,6 +228,7 @@ button("Dark") { dark = !dark }          // nothing else to do
   at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
   events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
+- Each `saved` stands alone. A record that is in two of them comes back as two, so keep it in one, and only its id in the other.
 - **A value with something `private` in it is sealed** by the phone's secure store before it goes into the file, all of it. Nothing
   else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
   have a `saved`, because the file finds a value by its key.
