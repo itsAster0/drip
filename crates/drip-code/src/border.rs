@@ -209,8 +209,9 @@ pub trait Interpreter {
     fn begin_single(&mut self, task: u64, caller: u64);
     /// A new task for one of the functions of the `Together` that `caller` waits at, counted from 0.
     fn begin_part(&mut self, task: u64, caller: u64, part: u32);
-    /// Runs the task until something of [`Rest`] comes up.
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest;
+    /// Runs the task until something of [`Rest`] comes up. `used` counts the steps of its whole event since something came from outside.
+    /// This adds its own, and ends with `Bug::Time` when they are more than an event may take.
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest;
     /// The scopes that its functions are inside of right now.
     fn inside(&self, task: u64) -> Vec<u64>;
     fn free(&mut self, task: u64);

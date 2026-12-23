@@ -7,7 +7,9 @@ use crate::saved::Saved;
 use crate::saved::tests::many;
 use crate::saved::tests::pretend::{Pretend, Rng};
 use drip_code::border::{Interpreter, Value};
-use drip_code::{Checked, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type, check};
+use drip_code::{
+    Bug, Checked, Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type, check,
+};
 use drip_vm::{Limits, Vm};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use types::{Program, Tree, convert, make, read, records, show};
@@ -444,6 +446,140 @@ fn stopping_at_every_write_of_forgetting() {
                     return;
                 }
             }
+        }
+    }
+}
+
+/// Events that go on for ever, and some that only look like it. `wait` is an effect, and `Single` 0 gives an int.
+fn loops() -> Checked {
+    use Op::{Ask, Back, Int, Loop, Ret, Single, Together};
+    let int = 0;
+    let end = ins(Ret, 0, 0, 0, 0);
+    let one = [ins(Int, 0, 0, 0, 1), end];
+    let fetch = [ins(Ask, 0, 0, 0, 0), ins(Int, 0, 0, 0, 1), end];
+    // Registers from 1 on are a row: a result, or a place for one, and then inputs.
+    let forever = |op, k| [ins(op, 1, 0, 0, k), ins(Back, 0, 0, 0, 0)];
+    // This many times, as input 0 says.
+    let many = |op, k| [ins(op, 2, 0, 0, k), ins(Loop, 1, 0, 0, 0), end];
+    let count = |op, k| {
+        let mut code = vec![ins(Int, 1, 0, 0, 0)];
+        code.extend(many(op, k).map(|mut one| {
+            // `Loop` goes back to the instruction after the first one.
+            if one.op == Loop {
+                one.k = 1;
+            }
+            one
+        }));
+        code
+    };
+    let single = |code: &[Ins], pauses| Func {
+        pauses,
+        sets: false,
+        ..func(0, &[int], &[int, int], code)
+    };
+    let part = |code: &[Ins]| Func {
+        pauses: true,
+        sets: false,
+        ..func(0, &[1], &[1, 1, 1], code)
+    };
+    let event = |inputs, code: &[Ins]| Func {
+        pauses: true,
+        ..func(inputs, &[], &[int, int, int, int], code)
+    };
+    let both = |code: &[Ins]| Func {
+        pauses: true,
+        ..func(0, &[], &[int, 1, 1], code)
+    };
+    let funcs = [
+        ("one", single(&one, false)),
+        ("fetch", single(&fetch, true)),
+        ("singles", event(0, &forever(Single, 0))),
+        ("asks", event(0, &forever(Ask, 0))),
+        ("fetches", event(0, &forever(Single, 1))),
+        ("count", event(1, &count(Single, 0))),
+        ("parts", both(&forever(Together, 0))),
+        // A part that waits for two more of itself, and so on
+        ("grows", both(&forever(Together, 1))),
+        ("", part(&[ins(Op::Bool, 0, 0, 0, 0), end])),
+        (
+            "",
+            part(&[ins(Together, 1, 0, 0, 1), ins(Op::Bool, 0, 0, 0, 0), end]),
+        ),
+    ];
+    let mut module = Module {
+        types: vec![Type::Int, Type::Bool],
+        effects: vec![Effect {
+            name: "wait".into(),
+            inputs: Vec::new(),
+            results: Vec::new(),
+        }],
+        groups: vec![vec![8, 8], vec![9, 9]],
+        ..Module::default()
+    };
+    for (at, (name, func)) in funcs.into_iter().enumerate() {
+        if !name.is_empty() {
+            module.starts.push(Start {
+                name: name.into(),
+                func: at as u32,
+                after: false,
+            });
+        }
+        module.funcs.push(func);
+    }
+    check(module).unwrap()
+}
+
+/// How the first task that began in this event ended.
+fn ending(app: &App) -> Option<End> {
+    let mut said = app.phone.0.iter();
+    let first = said.find_map(|out| match out {
+        Out::Began { task, .. } => Some(*task),
+        _ => None,
+    });
+    said.find_map(|out| match out {
+        Out::Ended { task, end } if Some(*task) == first => Some(*end),
+        _ => None,
+    })
+}
+
+#[test]
+fn an_event_that_never_ends_is_a_bug() {
+    let mut app = App::start(&Pretend::new(1), &loops());
+    // The limit is a million steps, and each run counts as a thousand.
+    for name in ["singles", "parts", "grows"] {
+        app.phone.0.clear();
+        app.event(name, &[]);
+        assert_eq!(ending(&app), Some(End::Bug), "{name}");
+        let (_, failure) = app.live.vm.failure().expect("it says where");
+        assert_eq!(failure.bug, Bug::Time, "{name}");
+        assert!(app.live.tasks.is_empty(), "{name}");
+    }
+    // Each time a run of the event and one of `one`
+    for (times, end) in [(400, End::Done), (600, End::Bug)] {
+        app.phone.0.clear();
+        app.event("count", &[times]);
+        assert_eq!(ending(&app), Some(end), "{times}");
+    }
+}
+
+#[test]
+fn an_event_that_waits_for_the_network_goes_on() {
+    for name in ["asks", "fetches"] {
+        let mut app = App::start(&Pretend::new(1), &loops());
+        app.event(name, &[]);
+        for _ in 0..5_000 {
+            let calls = app.phone.0.iter().rev();
+            let mut calls = calls.filter_map(|out| match out {
+                Out::Start { call, .. } => Some(*call),
+                _ => None,
+            });
+            let call = calls.next().expect("it asked");
+            app.phone.0.clear();
+            app.live.answer(&mut app.phone, call, Vec::new());
+            // Another event that takes most of its own steps
+            app.event("count", &[300]);
+            let asks = matches!(app.phone.0[..], [.., Out::Ended { end: End::Done, .. }]);
+            assert!(asks, "{name}");
         }
     }
 }

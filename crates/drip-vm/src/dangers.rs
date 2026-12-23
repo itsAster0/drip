@@ -235,7 +235,7 @@ impl App {
     }
 
     fn run(&mut self, task: u64) -> Rest {
-        let rest = Interpreter::run(&mut self.vm, task, &mut self.notes);
+        let rest = Interpreter::run(&mut self.vm, task, &mut 0, &mut self.notes);
         self.look();
         rest
     }
@@ -1280,7 +1280,7 @@ fn memory_runs_out_in_a_task() {
     let bug = loop {
         let task = waiting.len() as u64 + 1;
         assert!(vm.begin(task, 1, start, APP, vec![]));
-        match Interpreter::run(&mut vm, task, &mut notes) {
+        match Interpreter::run(&mut vm, task, &mut 0, &mut notes) {
             Rest::Bug => break vm.failure().unwrap().1.bug,
             _ => waiting.push(task),
         }
@@ -1291,7 +1291,10 @@ fn memory_runs_out_in_a_task() {
     // The others go on.
     for task in waiting {
         assert!(vm.answer(task, vec![]));
-        assert_eq!(Interpreter::run(&mut vm, task, &mut notes), Rest::Done);
+        assert_eq!(
+            Interpreter::run(&mut vm, task, &mut 0, &mut notes),
+            Rest::Done
+        );
     }
 }
 

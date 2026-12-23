@@ -9,6 +9,9 @@ use crate::{Failure, Slot, Vm};
 use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row as Place, Value};
 use drip_code::{Bug, Checked, Ins, Op, Type};
 
+/// What it costs to begin or go on, in steps. Without it, an event that only starts tasks would take minutes to use up its steps.
+const RUN: u64 = 1_000;
+
 /// Where the registers of the first function are in a stack. Before them is room for 8 results, which is the most.
 pub const FIRST: usize = 8;
 
@@ -137,8 +140,14 @@ impl Vm {
         self.world.tasks.push(task);
     }
 
-    /// Runs a task that isn't in `World::tasks`. What it made for the event is still there when it's `Done`.
-    pub(crate) fn resume(&mut self, task: &mut Task, engine: &mut impl Engine) -> Rest {
+    /// Runs a task that isn't in `World::tasks`. What it made for the event is still there when it's `Done`. `used` is as in
+    /// `Interpreter::run`.
+    pub(crate) fn resume(
+        &mut self,
+        task: &mut Task,
+        used: &mut u64,
+        engine: &mut impl Engine,
+    ) -> Rest {
         self.failure = None;
         if self.limits.depth == 0 {
             self.failure = Some((
@@ -151,10 +160,15 @@ impl Vm {
             task.wait = Wait::Over;
             return Rest::Bug;
         }
+        task.steps = task.steps.min(self.limits.steps.saturating_sub(*used));
+        let (steps, copies) = (task.steps, task.copies);
         // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
         // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
         // task came to rest, and cleanup started from them since then.
         let halt = unsafe { go(&mut self.heap, &mut self.world, task, engine) };
+        // Copying counts as for `Append`.
+        let took = steps - task.steps + (copies - task.copies) / 64;
+        *used = used.saturating_add(took + RUN);
         let rest = match halt {
             Halt::Done => {
                 task.wait = Wait::Done;
@@ -446,7 +460,7 @@ impl Vm {
         // The task that opens this scope still has to know which records are its own.
         task.epoch = 0;
         let before = self.failure.take();
-        let good = self.resume(&mut task, engine) == Rest::Done;
+        let good = self.resume(&mut task, &mut 0, engine) == Rest::Done;
         if good {
             self.failure = before;
         }
@@ -719,11 +733,11 @@ impl Interpreter for Vm {
         self.ready(task);
     }
 
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
         let mut task = self.take(task);
         assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
         std::mem::swap(&mut self.world.began, &mut task.began);
-        let mut rest = self.resume(&mut task, engine);
+        let mut rest = self.resume(&mut task, used, engine);
         std::mem::swap(&mut self.world.began, &mut task.began);
         if rest == Rest::Done {
             let version = &self.world.versions[self.world.version(task.version)];

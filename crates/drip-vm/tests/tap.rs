@@ -207,7 +207,10 @@ fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
         let (calls, began) = (CALLS.get(), Instant::now());
         for task in 1..=u64::from(n) {
             assert!(vm.begin(task, 1, start, APP, Vec::new()));
-            assert_eq!(Interpreter::run(&mut vm, task, &mut notes), Rest::Done);
+            assert_eq!(
+                Interpreter::run(&mut vm, task, &mut 0, &mut notes),
+                Rest::Done
+            );
             vm.free(task);
             notes.0.clear();
         }

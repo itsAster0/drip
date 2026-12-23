@@ -390,7 +390,7 @@ impl<I: Interpreter> Simple<I> {
         // Closed for all others, but this task still sees them.
         let mut closing = vec![];
         let rest = loop {
-            let rest = self.vm.run(number, &mut self.answers);
+            let rest = self.vm.run(number, &mut 0, &mut self.answers);
             match rest {
                 Rest::Open { parent, kind, key } => {
                     if let Some(old) = self.answers.open(parent, kind)

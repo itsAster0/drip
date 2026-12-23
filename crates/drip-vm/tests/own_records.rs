@@ -98,11 +98,14 @@ fn a_record_stays_its_own_when_a_scope_opens() {
     let code = vm.load(1, check(module).expect("a good module"));
     assert!(vm.open(APP, 0, 0, 0, &mut engine));
     assert!(vm.begin(1, 1, code.starts[0].name, APP, vec![]));
-    let Rest::Open { parent, kind, key } = Interpreter::run(&mut vm, 1, &mut engine) else {
+    let Rest::Open { parent, kind, key } = Interpreter::run(&mut vm, 1, &mut 0, &mut engine) else {
         panic!("it opens a scope")
     };
     assert!(vm.open(2, parent, kind, key, &mut engine));
     vm.opened(1, 2);
-    assert_eq!(Interpreter::run(&mut vm, 1, &mut engine), Rest::Done);
+    assert_eq!(
+        Interpreter::run(&mut vm, 1, &mut 0, &mut engine),
+        Rest::Done
+    );
     assert_eq!(engine.0, 0, "its own record needs no note");
 }

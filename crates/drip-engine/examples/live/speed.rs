@@ -47,7 +47,7 @@ impl Interpreter for Fields {
         true
     }
 
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+    fn run(&mut self, task: u64, _: &mut u64, engine: &mut impl Engine) -> Rest {
         let found = self.tasks.iter_mut().rev().find(|t| t.0 == task);
         let (_, func, runs) = found.expect("it began");
         *runs += 1;

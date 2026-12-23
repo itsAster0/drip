@@ -573,7 +573,7 @@ impl Interpreter for Toy {
         (new.inside, new.around) = (inside, Some((caller, part)));
     }
 
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+    fn run(&mut self, task: u64, _: &mut u64, engine: &mut impl Engine) -> Rest {
         let mut frame = self.frames.remove(&task).expect("it's there");
         assert!(frame.wanted.is_empty(), "it got what it waited for");
         assert!(frame.result.is_none() || matches!(frame.next, Next::Over(_)));

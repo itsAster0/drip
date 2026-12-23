@@ -147,6 +147,8 @@ struct Task {
     parts: Vec<Option<u64>>,
     /// Those of them that are done. Their results are still needed.
     done: Vec<u64>,
+    /// The steps of its whole event since the last call from outside. A part leaves this to the task that began it all.
+    used: u64,
 }
 
 impl Task {
@@ -623,6 +625,7 @@ impl<I: Interpreter> Live<I> {
             outers: Vec::new(),
             parts: Vec::new(),
             done: Vec::new(),
+            used: 0,
         }
     }
 
@@ -663,13 +666,18 @@ impl<I: Interpreter> Live<I> {
         let number = task.number;
         let mut undo = false;
         loop {
+            // For a part, the first task of its event is another one, which waits. Closing a scope can stop that.
+            let first = self.tasks.iter().position(|t| t.number == task.event());
+            let mut used = first.map_or(task.used, |at| self.tasks[at].used);
+            used = used.saturating_add(self.tasks.len() as u64 * WAITING);
             let mut here = Here {
                 scopes: &self.scopes,
                 notes: &mut self.notes,
                 store: &mut self.store,
                 task: Some(task),
             };
-            let rest = self.vm.run(number, &mut here);
+            let rest = self.vm.run(number, &mut used, &mut here);
+            *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
             let undone = undo && rest == Rest::Stopped && task.notes.is_none();
             undo = rest == Rest::Undo;
             match rest {
@@ -775,6 +783,10 @@ impl<I: Interpreter> Live<I> {
                 break;
             }
         }
+        // All that are left wait for something from outside.
+        for task in &mut self.tasks {
+            task.used = 0;
+        }
         if let Some(store) = &mut self.store
             && let Err(error) = store.write(&self.vm)
         {
@@ -862,9 +874,11 @@ impl<I: Interpreter> Live<I> {
             }
             None => self.notes.settle(task.notes),
         }
+        let mut callers = Vec::new();
         for t in &mut self.tasks {
             match t.wait {
                 Wait::Run(run) if run == task.number => {
+                    callers.push(t.event());
                     t.wait = if end == End::Done {
                         self.vm.pass(task.number, t.number);
                         Wait::Go
@@ -877,6 +891,12 @@ impl<I: Interpreter> Live<I> {
                 }
                 _ => {}
             }
+        }
+        for t in &mut self.tasks {
+            let calls = callers.iter().filter(|&&event| event == t.number);
+            t.used = t
+                .used
+                .saturating_add(task.used.saturating_mul(calls.count() as u64));
         }
         out.say(Out::Ended {
             task: task.number,
@@ -958,6 +978,10 @@ impl<I: Interpreter> Live<I> {
         }
     }
 }
+
+/// What each task that waits adds to the steps of a run, because this looks through all of them. Without it, a part that starts two
+/// of itself would take minutes to end.
+const WAITING: u64 = 100;
 
 /// Scopes and versions.
 impl<I: Interpreter> Live<I> {

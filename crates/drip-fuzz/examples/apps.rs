@@ -313,9 +313,11 @@ impl Interpreter for Recorder {
         self.call(9, &[task, caller, part.into()]);
         self.vm.begin_part(task, caller, part);
     }
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
         self.call(10, &[task]);
-        let rest = self.with(engine, |vm, engine| Interpreter::run(vm, task, engine));
+        let rest = self.with(engine, |vm, engine| {
+            Interpreter::run(vm, task, used, engine)
+        });
         let what = match rest {
             Rest::Ask { effect } => format!("ask {}", self.vm.text(effect)),
             Rest::Single { start, scope } => format!("single {} {scope}", self.vm.text(start)),
