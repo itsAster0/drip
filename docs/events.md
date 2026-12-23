@@ -96,13 +96,14 @@ belongs to. When one of them is closed, the task is stopped and nothing is asked
 inside it, or inside a scope in it, is stopped.
 
 **Closing.** Other tasks stop at once. `close` comes when the running task waits or ends, so it still sees its states until then.
-After `close`, whatever uses that scope is `Stopped`.
+After `close`, whatever uses that scope is `Stopped`, also a `Single` in it.
 
 **Single.** The run is a task of its own, with its own notes. It goes on when its callers are gone. `Done`: `pass` to each that joined.
 `Bug` or `Stopped`: they are stopped too. So a `single fn` that may reach a `Quit` doesn't build. Waiting for itself doesn't either.
 
 **Together.** The parts and the task that waits for them are one event. A part that is
-`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. A `Bug` or `Stopped`
+`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. Their results are zeros, so their first Bool says that they didn't fail: the
+code looks at the first Bool of every part before it uses a value of any. A `Bug` or `Stopped`
 in one ends them all. A bug takes back what its own part changed since that part's last pause, and `Undo` in a part what all of
 them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
 
@@ -257,7 +258,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
     fn open(
         &mut self,
         scope: u64,
@@ -266,12 +267,12 @@ pub trait Interpreter {
         key: u64,
         engine: &mut impl Engine,
     ) -> bool;
-    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
-    /// stays zero. Gives how many of those there are.
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug,
+    /// or uses a closed scope, stays zero. Gives how many of those there are.
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);

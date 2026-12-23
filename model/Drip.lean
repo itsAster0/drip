@@ -7,6 +7,8 @@ import Drip.World
 import Drip.Show
 import Drip.Proof
 import Drip.Tasks
+import Drip.Wrong
+import Drip.Replay
 import Drip.Share
 import Drip.States
 import Drip.Num

@@ -9,7 +9,8 @@
 //! fields read as zero, and setting one is [`Bug::NoRecord`].
 //!
 //! Two types are the same when their entries in [`Module::types`] are equal. Types of two versions of a module are the same when
-//! they look the same all the way down, with the names of records and scopes. The interpreter works that out.
+//! they look the same all the way down, with the names of records, and for scopes with their names, keys and the kinds
+//! around them. The interpreter works that out.
 //!
 //! Every instruction reads its registers before it sets one, so they may be the same register unless it says otherwise.
 //! What it doesn't name of `a`, `b`, `c` and `k` is ignored.
