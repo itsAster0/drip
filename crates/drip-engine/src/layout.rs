@@ -1,0 +1,880 @@
+//! The screen as a tree of nodes. Someone changes the tree, `present` lays it out by the rules of docs/layout.md and gives
+//! the changes for the renderer as the bytes of docs/screen.md. Only what changed is worked out again.
+
+mod list;
+mod screen;
+mod solve;
+#[cfg(test)]
+mod tests;
+mod wire;
+mod write;
+
+pub use list::List;
+pub use screen::{Screen, Shown, read_questions, write_answers};
+pub use wire::{
+    Color, DragState, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
+    Pressed, Role, Says, Shape, Step, Style, TextAlign, Window,
+};
+
+use solve::{Span, X, Y};
+use std::collections::HashMap;
+use wire::{Reader, Wire};
+
+/// A node, with the same number as in docs/screen.md.
+pub type Id = u32;
+
+/// The box that always exists. Its children lie on top of each other, each as wide as the window.
+pub const WINDOW: Id = 0;
+
+/// The most nodes inside each other, with the window. Laying out calls itself once for each, so without a limit a script
+/// could use up the stack.
+pub const MAX_DEPTH: usize = 200;
+
+/// Answers of `measure` that are remembered: this many, and as many older ones.
+const REMEMBERED: usize = 2048;
+
+const NOBODY: Id = Id::MAX;
+
+/// What holds other nodes. The renderer only hears of a `Box`, a `Scroll`, and of others once they have a look, hear
+/// something or say something.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Column,
+    Row,
+    /// On top of each other, the last one in front.
+    Stack,
+    Grid(Columns),
+    /// Takes what is left between its neighbours.
+    Space,
+    /// A row when it goes across, or else a column.
+    Scroll {
+        across: bool,
+    },
+    /// A column that is always drawn.
+    Box,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Columns {
+    Count(u16),
+    /// As many as fit when each has at least this many units.
+    Smallest(f32),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Size {
+    /// As large as what is inside.
+    #[default]
+    Fit,
+    /// A share of what the others leave.
+    Fill(f32),
+    /// Units.
+    Fixed(f32),
+    /// 0.5 is half of the parent, without its pad and gaps.
+    Part(f32),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Align {
+    Start,
+    Centre,
+    End,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Justify {
+    #[default]
+    Start,
+    Centre,
+    End,
+    Between,
+}
+
+impl Justify {
+    fn as_align(self) -> Align {
+        match self {
+            Justify::Start | Justify::Between => Align::Start,
+            Justify::Centre => Align::Centre,
+            Justify::End => Align::End,
+        }
+    }
+}
+
+/// Lengths are units of a script. Each pair is first across, then down.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Values {
+    /// Start and end, then top and bottom.
+    pub pad: [[f32; 2]; 2],
+    pub gap: f32,
+    pub size: [Size; 2],
+    pub smallest: [f32; 2],
+    pub largest: [f32; 2],
+    /// Across the direction of the children. `None` is what docs/layout.md says for each kind.
+    pub align: Option<Align>,
+    /// Along the direction of the children.
+    pub justify: Justify,
+}
+
+impl Default for Values {
+    fn default() -> Self {
+        Values {
+            pad: [[0.0; 2]; 2],
+            gap: 0.0,
+            size: [Size::Fit; 2],
+            smallest: [0.0; 2],
+            largest: [f32::INFINITY; 2],
+            align: None,
+            justify: Justify::Start,
+        }
+    }
+}
+
+/// What a node without children shows.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Content {
+    Text(Paragraph),
+    Image {
+        source: String,
+        fit: Fit,
+        tint: Color,
+    },
+    Canvas(Vec<Shape>),
+    Input(Input),
+    Phone {
+        name: String,
+        data: Vec<u8>,
+    },
+}
+
+impl Content {
+    /// The text that decides how large it is. One line of an input is as tall as its hint, so typing moves nothing, and
+    /// a password isn't kept in more places.
+    fn measured(&self) -> Option<Paragraph> {
+        match self {
+            Content::Text(paragraph) => Some(paragraph.clone()),
+            Content::Input(input) => {
+                let one_line = input.lines == 1 || input.kind == InputKind::Password;
+                let text = if one_line || input.value.is_empty() {
+                    &input.hint
+                } else {
+                    &input.value
+                };
+                Some(Paragraph {
+                    style: input.style.clone(),
+                    align: TextAlign::Start,
+                    lines: if one_line { 1 } else { input.lines },
+                    pieces: vec![Piece {
+                        text: text.clone(),
+                        style: input.style.clone(),
+                    }],
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Why the tree wasn't changed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Refused {
+    /// More than `MAX_DEPTH` inside each other.
+    TooDeep,
+    /// No node has this number.
+    NoNode,
+    /// A text or an image can't hold others.
+    HoldsNothing,
+    /// A node can't be inside itself.
+    InsideItself,
+    /// A node can't turn into another part of docs/screen.md. That needs a new node.
+    OtherPart,
+}
+
+/// Something that is sent when it differs from what the renderer has.
+struct Field<T> {
+    now: T,
+    sent: Option<T>,
+}
+
+impl<T: PartialEq> Field<T> {
+    fn new(now: T) -> Self {
+        Field { now, sent: None }
+    }
+
+    fn set(&mut self, new: T) -> bool {
+        if self.now == new {
+            return false;
+        }
+        let old = std::mem::replace(&mut self.now, new);
+        self.sent.get_or_insert(old);
+        true
+    }
+
+    /// Whether it has to be sent, which then counts as done.
+    fn take_changed(&mut self) -> bool {
+        self.sent.take().is_some_and(|sent| sent != self.now)
+    }
+}
+
+/// What layout reads all the time. The rest is in `Paint`, so that this stays close together in memory.
+struct Node {
+    /// `None` shows something and holds nothing.
+    kind: Option<Kind>,
+    alive: bool,
+    values: Values,
+    parent: Id,
+    kids: Vec<Id>,
+    /// Has to be laid out. Then all the ones around it have to be, too.
+    dirty: bool,
+    /// Has to be looked at by `present`. Then all the ones around it have to be, too.
+    stale: bool,
+    span: [Option<Span>; 2],
+    /// -1 when it isn't known.
+    size: [i32; 2],
+    /// From the left and the top of the parent, or of what is inside a scroll.
+    at: [i32; 2],
+    /// How large the inside of a scroll is.
+    inside: [i32; 2],
+    /// The size from outside: of the text on as few lines as possible, or of the picture.
+    own: Option<[i32; 2]>,
+    /// How tall the text is at the width it got.
+    tall: i32,
+    /// Pixels in a scroll before and after its children, for rows that aren't in the tree.
+    rest: [i64; 2],
+    /// Where it was at the last `present`, in the closest one around it that the renderer knows: x, y, width, height.
+    place: Option<[i32; 4]>,
+}
+
+/// What only the renderer needs, and what it has.
+struct Paint {
+    /// `None` for a node that holds others.
+    content: Field<Option<Content>>,
+    look: Field<Option<Box<Look>>>,
+    hears: Field<u8>,
+    says: Field<Option<Box<Says>>>,
+    motion: u16,
+    /// The renderer has it.
+    made: bool,
+    /// It was made just now and only has its default values.
+    fresh: bool,
+    /// The one the renderer has it in.
+    host: Id,
+    /// The ones the renderer has in it.
+    kids: Vec<Id>,
+    /// Its children have to be compared with `kids`.
+    regroup: bool,
+    /// A place in a list, only used while comparing.
+    slot: u32,
+    /// The last `place` it was sent, which for a leaf is inside its pad.
+    place: Option<[i32; 4]>,
+    scroll: Option<(bool, [i32; 2])>,
+    /// How far the inside of a scroll moves, for `scroll_by`.
+    shift: [i32; 2],
+    /// How far a scroll across can go.
+    furthest: i32,
+}
+
+pub struct Tree {
+    nodes: Vec<Node>,
+    paint: Vec<Paint>,
+    free: Vec<Id>,
+    /// Removed, but the renderer still has them. Their numbers can't be used before it drops them.
+    gone: Vec<Id>,
+    unit: f32,
+    window: [i32; 2],
+    right_to_left: bool,
+    colors: Field<Vec<u32>>,
+    motions: Field<Vec<Motion>>,
+    focus: Option<Id>,
+    scroll_to: Vec<(Id, [i32; 2], bool)>,
+    /// Texts that need an answer for a width.
+    asks: Vec<(Id, i32)>,
+    answers: HashMap<Vec<u8>, [i32; 2]>,
+    older_answers: HashMap<Vec<u8>, [i32; 2]>,
+    visited: usize,
+}
+
+/// Gets the questions of `measure` in docs/screen.md as bytes, and gives back the bytes of the answers.
+pub type Measure<'a> = &'a mut dyn FnMut(&[u8]) -> Vec<u8>;
+
+impl Default for Tree {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Tree {
+    /// A window without a size. The first `Event::Window` brings it.
+    pub fn new() -> Self {
+        let mut tree = Tree {
+            nodes: Vec::new(),
+            paint: Vec::new(),
+            free: Vec::new(),
+            gone: Vec::new(),
+            unit: 1.0,
+            window: [0; 2],
+            right_to_left: false,
+            colors: Field::new(Vec::new()),
+            motions: Field::new(Vec::new()),
+            focus: None,
+            scroll_to: Vec::new(),
+            asks: Vec::new(),
+            answers: HashMap::new(),
+            older_answers: HashMap::new(),
+            visited: 0,
+        };
+        tree.new_node(Some(Kind::Stack), None);
+        // Everybody has it from the start.
+        tree.paint[0].made = true;
+        tree
+    }
+
+    fn new_node(&mut self, kind: Option<Kind>, content: Option<Content>) -> Id {
+        let node = Node {
+            kind,
+            alive: true,
+            values: Values::default(),
+            parent: NOBODY,
+            kids: Vec::new(),
+            dirty: true,
+            stale: true,
+            span: [None; 2],
+            size: [-1; 2],
+            at: [0; 2],
+            inside: [0; 2],
+            own: None,
+            tall: 0,
+            rest: [0; 2],
+            place: None,
+        };
+        let paint = Paint {
+            content: Field::new(content),
+            look: Field::new(None),
+            hears: Field::new(0),
+            says: Field::new(None),
+            motion: 0,
+            made: false,
+            fresh: false,
+            host: NOBODY,
+            kids: Vec::new(),
+            regroup: true,
+            slot: 0,
+            place: None,
+            scroll: None,
+            shift: [0; 2],
+            furthest: 0,
+        };
+        if let Some(id) = self.free.pop() {
+            self.nodes[id as usize] = node;
+            self.paint[id as usize] = paint;
+            return id;
+        }
+        self.nodes.push(node);
+        self.paint.push(paint);
+        (self.nodes.len() - 1) as Id
+    }
+
+    /// A new node that holds others. It isn't on the screen before `insert`. It is quickest to put it in its place first,
+    /// and then the ones inside it.
+    pub fn add(&mut self, kind: Kind) -> Id {
+        self.new_node(Some(kind), None)
+    }
+
+    /// A new node that shows something.
+    pub fn add_leaf(&mut self, content: Content) -> Id {
+        self.new_node(None, Some(content))
+    }
+
+    fn known(&self, id: Id) -> Result<usize, Refused> {
+        let n = id as usize;
+        if self.nodes.get(n).is_some_and(|node| node.alive) {
+            Ok(n)
+        } else {
+            Err(Refused::NoNode)
+        }
+    }
+
+    /// Puts a node before the child that is at `index` when the node isn't there, or at the end. Moves it when it is
+    /// already somewhere.
+    pub fn insert(&mut self, parent: Id, index: usize, id: Id) -> Result<(), Refused> {
+        let (p, n) = (self.known(parent)?, self.known(id)?);
+        if matches!(self.nodes[p].kind, None | Some(Kind::Space)) {
+            return Err(Refused::HoldsNothing);
+        }
+        let (mut above, mut up) = (0, parent);
+        while up != NOBODY {
+            if up == id {
+                return Err(Refused::InsideItself);
+            }
+            above += 1;
+            up = self.nodes[up as usize].parent;
+        }
+        if id == WINDOW {
+            return Err(Refused::InsideItself);
+        }
+        if above + self.height(n) > MAX_DEPTH {
+            return Err(Refused::TooDeep);
+        }
+        self.unlink(id);
+        let kids = &mut self.nodes[p].kids;
+        kids.insert(index.min(kids.len()), id);
+        self.nodes[n].parent = parent;
+        self.mark_dirty(parent);
+        self.mark_regroup(parent);
+        Ok(())
+    }
+
+    /// How many nodes are inside each other. No tree is deeper than `MAX_DEPTH`, also one that isn't on the screen. A
+    /// scroll counts as two, so that a list always has room for its rows.
+    fn height(&self, n: usize) -> usize {
+        let node = &self.nodes[n];
+        let least = if matches!(node.kind, Some(Kind::Scroll { .. })) {
+            1
+        } else {
+            0
+        };
+        1 + node
+            .kids
+            .iter()
+            .map(|&kid| self.height(kid as usize))
+            .max()
+            .unwrap_or(least)
+    }
+
+    fn unlink(&mut self, id: Id) {
+        let parent = std::mem::replace(&mut self.nodes[id as usize].parent, NOBODY);
+        if parent != NOBODY {
+            self.nodes[parent as usize].kids.retain(|&kid| kid != id);
+            self.mark_dirty(parent);
+            self.mark_regroup(parent);
+        }
+    }
+
+    /// Removes a node and everything in it. Their numbers will be used again.
+    pub fn remove(&mut self, id: Id) -> Result<(), Refused> {
+        self.known(id)?;
+        if id == WINDOW {
+            return Err(Refused::OtherPart);
+        }
+        self.unlink(id);
+        let mut left = vec![id];
+        while let Some(id) = left.pop() {
+            let n = id as usize;
+            self.nodes[n].alive = false;
+            left.append(&mut self.nodes[n].kids);
+            if self.paint[n].made {
+                self.gone.push(id);
+            } else {
+                self.free.push(id);
+            }
+        }
+        self.scroll_to
+            .retain(|&(id, ..)| self.nodes[id as usize].alive);
+        self.focus = self.focus.filter(|&id| self.nodes[id as usize].alive);
+        Ok(())
+    }
+
+    pub fn kids(&self, id: Id) -> &[Id] {
+        self.known(id).map_or(&[], |n| &self.nodes[n].kids)
+    }
+
+    fn mark_dirty(&mut self, id: Id) {
+        self.mark_stale(id);
+        let mut up = id;
+        while up != NOBODY {
+            let node = &mut self.nodes[up as usize];
+            if node.dirty {
+                break;
+            }
+            node.dirty = true;
+            node.span = [None; 2];
+            node.size = [-1; 2];
+            up = node.parent;
+        }
+    }
+
+    fn mark_stale(&mut self, id: Id) {
+        let mut up = id;
+        while up != NOBODY && !self.nodes[up as usize].stale {
+            self.nodes[up as usize].stale = true;
+            up = self.nodes[up as usize].parent;
+        }
+    }
+
+    /// The children of the first one around it that the renderer knows have changed.
+    fn mark_regroup(&mut self, id: Id) {
+        self.mark_stale(id);
+        let mut up = id;
+        while up != NOBODY {
+            self.paint[up as usize].regroup = true;
+            if self.is_shown(up as usize) {
+                break;
+            }
+            up = self.nodes[up as usize].parent;
+        }
+    }
+
+    /// Whether the renderer has to know it. Once it does, it stays, because taking it out again would move everything
+    /// that is inside.
+    fn is_shown(&self, n: usize) -> bool {
+        let paint = &self.paint[n];
+        matches!(
+            self.nodes[n].kind,
+            None | Some(Kind::Box | Kind::Scroll { .. })
+        ) || paint.made
+            || paint.look.now.is_some()
+            || paint.hears.now != 0
+            || paint.says.now.is_some()
+    }
+
+    /// Turns a row into a column, for example. A scroll stays a scroll.
+    pub fn set_kind(&mut self, id: Id, kind: Kind) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let Some(old) = self.nodes[n].kind else {
+            return Err(Refused::OtherPart);
+        };
+        let scrolls = |kind| matches!(kind, Kind::Scroll { .. });
+        if scrolls(old) != scrolls(kind) || id == WINDOW {
+            return Err(Refused::OtherPart);
+        }
+        if kind == Kind::Space && !self.nodes[n].kids.is_empty() {
+            return Err(Refused::HoldsNothing);
+        }
+        if old != kind {
+            self.nodes[n].kind = Some(kind);
+            self.mark_dirty(id);
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// After a change that can make the renderer know a node.
+    fn shown_or_not(&mut self, id: Id) {
+        self.mark_stale(id);
+        if !self.paint[id as usize].made {
+            self.paint[id as usize].regroup = true;
+            let parent = self.nodes[id as usize].parent;
+            if parent != NOBODY {
+                self.mark_regroup(parent);
+            }
+        }
+    }
+
+    pub fn set_values(&mut self, id: Id, values: Values) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if self.nodes[n].values != values {
+            self.nodes[n].values = values;
+            self.mark_dirty(id);
+        }
+        Ok(())
+    }
+
+    /// Shows something else of the same sort: another text, but not an image instead of a text.
+    pub fn set_content(&mut self, id: Id, content: Content) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let paint = &mut self.paint[n];
+        let same_size = match (&paint.content.now, &content) {
+            (Some(old), new) if std::mem::discriminant(old) != std::mem::discriminant(new) => {
+                return Err(Refused::OtherPart);
+            }
+            (None, _) => return Err(Refused::OtherPart),
+            (Some(Content::Text(_)), _) => false,
+            // Typing in one line changes its value, but not its size.
+            (Some(old), new) => old.measured() == new.measured(),
+        };
+        if paint.content.set(Some(content)) {
+            self.mark_stale(id);
+            if !same_size {
+                self.nodes[n].own = None;
+                self.mark_dirty(id);
+            }
+        }
+        Ok(())
+    }
+
+    /// `Event::Typed`: the renderer has this value already, so it isn't sent back.
+    pub fn typed(&mut self, id: Id, run: u32, value: &str) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let Some(Content::Input(input)) = &self.paint[n].content.now else {
+            return Err(Refused::OtherPart);
+        };
+        let typed = |input: &Input| Input {
+            run,
+            value: value.to_owned(),
+            ..input.clone()
+        };
+        let now = Content::Input(typed(input));
+        let sent = match &self.paint[n].content.sent {
+            Some(Some(Content::Input(sent))) => typed(sent),
+            _ => typed(input),
+        };
+        self.set_content(id, now)?;
+        self.paint[n].content.sent = Some(Some(Content::Input(sent)));
+        Ok(())
+    }
+
+    /// The size of an image, a canvas or a view from the phone, in pixels. A text is measured.
+    pub fn set_own_size(&mut self, id: Id, size: [i32; 2]) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if self.is_text(n) || self.nodes[n].kind.is_some() {
+            return Err(Refused::OtherPart);
+        }
+        let size = Some(size.map(|pixels| pixels.clamp(0, 1_000_000)));
+        if self.nodes[n].own != size {
+            self.nodes[n].own = size;
+            self.mark_dirty(id);
+        }
+        Ok(())
+    }
+
+    /// Only for a node that holds others, and not for a scroll.
+    pub fn set_look(&mut self, id: Id, look: Option<Look>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        if self.paint[n].look.set(look.map(Box::new)) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// The bits of `hears` in docs/screen.md.
+    pub fn set_hears(&mut self, id: Id, bits: u8) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if self.paint[n].hears.set(bits) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    pub fn set_says(&mut self, id: Id, says: Option<Says>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if self.paint[n].says.set(says.map(Box::new)) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// How changes of its place and look are shown from now on. 0 is at once.
+    pub fn set_motion(&mut self, id: Id, motion: u16) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        self.paint[n].motion = motion;
+        Ok(())
+    }
+
+    /// The window of the phone, in pixels. `unit` is how many pixels one unit of a script has.
+    pub fn set_window(&mut self, width: i32, height: i32, unit: f32, right_to_left: bool) {
+        if self.unit != unit || self.right_to_left != right_to_left {
+            self.unit = unit;
+            self.right_to_left = right_to_left;
+            self.forget();
+        }
+        if self.window != [width, height] {
+            self.window = [width, height];
+            self.mark_dirty(WINDOW);
+        }
+    }
+
+    pub fn set_colors(&mut self, colors: Vec<u32>) {
+        self.colors.set(colors);
+    }
+
+    pub fn set_motions(&mut self, motions: Vec<Motion>) {
+        self.motions.set(motions);
+    }
+
+    /// `WINDOW` takes the focus away.
+    pub fn set_focus(&mut self, id: Id) -> Result<(), Refused> {
+        self.known(id)?;
+        self.focus = Some(id);
+        Ok(())
+    }
+
+    /// Pixels from the start and the top of what is inside a scroll.
+    pub fn scroll_to(&mut self, id: Id, to: [i32; 2], smooth: bool) -> Result<(), Refused> {
+        self.known_scroll(id)?;
+        self.scroll_to.push((id, to, smooth));
+        Ok(())
+    }
+
+    fn known_scroll(&self, id: Id) -> Result<usize, Refused> {
+        let n = self.known(id)?;
+        if matches!(self.nodes[n].kind, Some(Kind::Scroll { .. })) {
+            Ok(n)
+        } else {
+            Err(Refused::OtherPart)
+        }
+    }
+
+    /// Width and height in pixels, after `layout`.
+    pub fn size(&self, id: Id) -> Option<[i32; 2]> {
+        self.known(id).ok().map(|n| self.nodes[n].size)
+    }
+
+    /// x and y in pixels from the left and the top of the parent, after `layout`.
+    pub fn at(&self, id: Id) -> Option<[i32; 2]> {
+        self.known(id).ok().map(|n| self.nodes[n].at)
+    }
+
+    /// How many nodes were worked out, over the whole life of the tree. One counts again for each pass that has to work
+    /// on it, but not when a pass only reads what is known about it.
+    pub fn visited(&self) -> usize {
+        self.visited
+    }
+
+    /// Works out where everything is. `measure` is called at most twice: for how wide texts want to be, and then for how
+    /// tall they are at the width they got. `present` does this by itself.
+    pub fn layout(&mut self, measure: Measure) -> Result<(), Mistake> {
+        if !self.nodes[0].dirty {
+            return Ok(());
+        }
+        let result = self.solve(measure);
+        if result.is_err() {
+            // Half of it is done. The next try starts again.
+            self.asks.clear();
+            self.forget();
+        }
+        result
+    }
+
+    fn solve(&mut self, measure: Measure) -> Result<(), Mistake> {
+        self.collect(0);
+        self.ask(measure)?;
+        self.arrange(0, X, self.window[X].max(0));
+        self.ask(measure)?;
+        self.arrange(0, Y, self.window[Y].max(0));
+        Ok(())
+    }
+
+    fn forget(&mut self) {
+        for node in &mut self.nodes {
+            node.dirty = true;
+            node.stale = true;
+            node.span = [None; 2];
+            node.size = [-1; 2];
+        }
+    }
+
+    /// Finds the texts whose own size isn't known.
+    fn collect(&mut self, n: usize) {
+        self.visited += 1;
+        if self.nodes[n].kind.is_none() {
+            if self.is_text(n) && self.nodes[n].own.is_none() {
+                self.asks.push((n as Id, -1));
+            }
+            return;
+        }
+        let kids = std::mem::take(&mut self.nodes[n].kids);
+        for &kid in &kids {
+            if self.nodes[kid as usize].dirty {
+                self.collect(kid as usize);
+            }
+        }
+        self.nodes[n].kids = kids;
+    }
+
+    fn is_text(&self, n: usize) -> bool {
+        matches!(
+            self.paint[n].content.now,
+            Some(Content::Text(_) | Content::Input(_))
+        )
+    }
+
+    /// Answers `asks`, all of them with at most one call. The same text at the same width is only asked once.
+    fn ask(&mut self, measure: Measure) -> Result<(), Mistake> {
+        let asks = std::mem::take(&mut self.asks);
+        let mut block = vec![0; 4];
+        let mut new: HashMap<Vec<u8>, usize> = HashMap::new();
+        let mut waiting = Vec::new();
+        let mut question = Vec::new();
+        for (id, width) in asks {
+            question.clear();
+            width.put(&mut question);
+            match &self.paint[id as usize].content.now {
+                Some(Content::Text(paragraph)) => paragraph.put(&mut question),
+                other => other
+                    .as_ref()
+                    .and_then(Content::measured)
+                    .unwrap_or_default()
+                    .put(&mut question),
+            }
+            if let Some(size) = self.remembered(&question) {
+                self.answer(id, width, size);
+            } else if let Some(&number) = new.get(&question) {
+                waiting.push((id, width, number));
+            } else {
+                block.extend(&question);
+                waiting.push((id, width, new.len()));
+                new.insert(question.clone(), new.len());
+            }
+        }
+        if new.is_empty() {
+            return Ok(());
+        }
+        block[..4].copy_from_slice(&(new.len() as u32).to_le_bytes());
+        let bytes = measure(&block);
+        let r = &mut Reader::new(&bytes);
+        let mut sizes = Vec::with_capacity(new.len());
+        for _ in 0..new.len() {
+            let at = r.at;
+            // The third is the first baseline, which no rule needs yet.
+            let [width, height, _] = <[i32; 3]>::get(r)?;
+            if width < 0 || height < 0 {
+                return r.wrong(at, "a text without a size");
+            }
+            sizes.push([width, height]);
+        }
+        r.done()?;
+        for (id, width, number) in waiting {
+            self.answer(id, width, sizes[number]);
+        }
+        for (question, number) in new {
+            self.remember(question, sizes[number]);
+        }
+        Ok(())
+    }
+
+    fn answer(&mut self, id: Id, width: i32, size: [i32; 2]) {
+        let node = &mut self.nodes[id as usize];
+        if width < 0 {
+            node.own = Some(size);
+        } else {
+            node.tall = size[Y];
+        }
+    }
+
+    fn remembered(&mut self, question: &[u8]) -> Option<[i32; 2]> {
+        if let Some(&size) = self.answers.get(question) {
+            return Some(size);
+        }
+        let (question, size) = self.older_answers.remove_entry(question)?;
+        self.remember(question, size);
+        Some(size)
+    }
+
+    fn remember(&mut self, question: Vec<u8>, size: [i32; 2]) {
+        if self.answers.len() >= REMEMBERED {
+            self.older_answers = std::mem::take(&mut self.answers);
+        }
+        self.answers.insert(question, size);
+    }
+
+    /// Room in a scroll before and after its children.
+    fn set_rest(&mut self, scroll: Id, rest: [i64; 2]) {
+        if self.nodes[scroll as usize].rest != rest {
+            self.nodes[scroll as usize].rest = rest;
+            self.mark_dirty(scroll);
+        }
+    }
+
+    /// Moves what is inside a scroll without the user seeing it, because its place there has changed.
+    fn shift(&mut self, scroll: Id, axis: usize, by: i32) {
+        let shift = &mut self.paint[scroll as usize].shift[axis];
+        *shift += if axis == X && self.right_to_left {
+            -by
+        } else {
+            by
+        };
+        self.mark_stale(scroll);
+    }
+}
