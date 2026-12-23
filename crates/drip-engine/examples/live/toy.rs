@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// `r` and `a` are registers. `up` counts outwards: 0 is the scope of the task, 1 the one around it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum Ins {
     /// r = n
     Num(usize, i64),
@@ -30,6 +30,9 @@ pub enum Ins {
     Call(usize, u32, usize, bool),
     /// r = the `single fn` of this name in the scope `up`, called with a
     Single(usize, u32, usize, usize, bool),
+    /// r, a function and the register of its input for each part, and whether a failure means `else undo`. Then r is 1 and the
+    /// answers are in the registers after it, or r is 0.
+    Together(usize, Vec<(u32, usize)>, bool),
     /// up, kind, key
     Enter(usize, u32, u64),
     /// up, kind
@@ -123,7 +126,7 @@ impl Phone {
             .find(|f| f.0 == task.func())
             .expect("the function is there");
         loop {
-            let ins = code.get(frame.place).copied().unwrap_or(Ins::Done(0));
+            let ins = code.get(frame.place).cloned().unwrap_or(Ins::Done(0));
             frame.place += 1;
             let regs = &mut frame.regs;
             match ins {
@@ -162,6 +165,13 @@ impl Phone {
                     (frame.into, frame.undo) = (r, undo);
                     return Rest::Single { scope, func, input };
                 }
+                Ins::Together(r, parts, undo) => {
+                    (frame.into, frame.undo) = (r, undo);
+                    for (func, a) in parts {
+                        task.part(func, regs[a]);
+                    }
+                    return Rest::Together;
+                }
                 Ins::Enter(up, kind, key) => {
                     task.open(self, task.scope(up), kind, key);
                 }
@@ -194,6 +204,10 @@ impl Outside for Phone {
                 frame.regs[frame.into] = value;
                 frame
             }
+            (With::Parts, Some(mut frame)) => {
+                frame.regs[frame.into] = number(1);
+                frame
+            }
             (With::Failed, Some(frame)) if frame.undo => return Rest::End(End::Undone),
             (With::Failed, Some(mut frame)) => {
                 frame.regs[frame.into] = 0;
@@ -204,6 +218,11 @@ impl Outside for Phone {
         let rest = self.go(task, &mut frame);
         self.frames.insert(task.number(), frame);
         rest
+    }
+
+    fn part(&mut self, task: u64, place: u32, value: u64) {
+        let frame = self.frames.get_mut(&task).expect("it waits");
+        frame.regs[frame.into + 1 + place as usize] = value;
     }
 
     fn set(&mut self, cell: Cell, value: u64) {

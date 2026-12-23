@@ -198,9 +198,109 @@ def orders [DecidableEq α] : Nat → List α → List (List α)
   | 0, _ => [[]]
   | n + 1, xs => if xs.isEmpty then [[]] else xs.flatMap fun x => (orders n (xs.erase x)).map (x :: ·)
 
+/-! ## Several things at once
+
+An event of the account sets state 12 of the app to 1 and has two parts, which set it to 2 and 3 and ask for something. After
+them, it sets state 10 of the account to 4. -/
+
+inductive Turn where
+  | start | first | second | load | close | other
+  deriving DecidableEq, Repr
+
+def Turn.name : Turn → String
+  | .start => "start" | .first => "first" | .second => "second" | .load => "load" | .close => "close" | .other => "other"
+
+/-- What the second answer does: it's good, it fails and the event goes on, it fails with `else undo` around the parts, or with
+`else undo` in the part -/
+inductive Way where
+  | good | fails | undone | inside
+  deriving DecidableEq
+
+def Way.name : Way → String
+  | .good => "good" | .fails => "fails" | .undone => "undone" | .inside => "inside"
+
+def splits (way : Way) : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨1, 10, 0⟩]
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (3, [.num 1 9, .write 0 12 1, .done 0]),
+      (4, [.num 1 1, .write 1 12 1, .together 2 [(5, 0), (6, 0)] (way = .undone), .num 1 4, .write 0 10 1, .done 2]),
+      (5, [.num 1 2, .write 1 12 1, .call 1 5 0 false, .done 1]),
+      (6, [.num 1 3, .write 1 12 1, .call 1 6 0 (way = .inside), if way = .good then .done 1 else .fail])] }
+
+/-- What has to be there, worked out without tasks or notes. `without` is state 12 if the event had never been. -/
+structure RightSplit where
+  opened : Bool := true
+  waits : Bool := false
+  first : Bool := false
+  second : Bool := false
+  /-- The new version came while the event waited. -/
+  old : Bool := false
+  now : Int := 0
+  without : Int := 0
+  after : Int := 0
+
+def RightSplit.does (r : RightSplit) (way : Way) : Turn → RightSplit
+  | .start => if r.opened then { r with waits := true, now := 3 } else r
+  | .first => if !r.waits then r else if r.second then { r with waits := false, after := 4 } else { r with first := true }
+  | .second =>
+    if !r.waits then r else match way with
+      | .good => if r.first then { r with waits := false, after := 4 } else { r with second := true }
+      | .fails => { r with waits := false, after := 4 }
+      | _ => { r with waits := false, now := r.without }
+  | .load => { r with old := r.waits }
+  | .close => { r with opened := false, waits := false }
+  | .other => { r with now := 9, without := 9 }
+
+def RightSplit.isIn (r : RightSplit) (e : Engine) : Bool :=
+  let k := e.control
+  look (.slot 1 12) e.mem.cells = .num r.now &&
+  k.tasks.length = (if r.waits then 3 - r.first.toNat - r.second.toNat else 0) &&
+  k.code.length = (if r.waits && r.old then 2 else 1) &&
+  match e.account with
+  | some s => r.opened && look (.slot s.num 10) e.mem.cells = .num r.after
+  | none => !r.opened
+
+def orderSplit (way : Way) (acts : List Turn) : List String × List String := Id.run do
+  let mut w : World := { engine := Cases.after (splits way) [.event 1 1 0] }
+  let mut right : RightSplit := {}
+  let mut calls : List (Nat × Nat) := []
+  let mut lines := [s!"{way.name}: {" ".intercalate (acts.map (·.name))}"]
+  let mut wrong := []
+  let answer (calls : List (Nat × Nat)) (effect : Nat) : List Step := calls.filterMap fun (call, asked) =>
+    if asked ≠ effect then none else some (.answer call (if effect = 6 && way ≠ .good then none else some (100 + effect)))
+  for a in acts do
+    let steps := match a with
+      | .start => [Step.event 3 4 0]
+      | .first => answer calls 5
+      | .second => answer calls 6
+      | .load => [.load (splits way) false]
+      | .close => [.event 1 2 0]
+      | .other => [.event 1 3 0]
+    -- An answer to a request that nobody made yet is nothing.
+    if !steps.isEmpty then right := right.does way a
+    let (next, outs, line) := w.does a.name steps
+    w := next
+    lines := lines ++ [line]
+    for o in outs do if let .start call effect _ := o then calls := calls ++ [(call, effect)]
+    if !right.isIn w.engine then wrong := wrong ++ [s!"{a.name} gives the wrong state"]
+  -- All answers come, some of them again.
+  let (last, _, line) := w.does "rest" (answer calls 5 ++ answer calls 6)
+  lines := lines ++ [line]
+  if !((right.does way .first).does way .second).isIn last.engine then wrong := wrong ++ ["the end is wrong"]
+  if !last.engine.control.tasks.isEmpty then wrong := wrong ++ ["something still waits"]
+  if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
+  return (lines, wrong)
+
 def printOrders : IO UInt32 := do
   let mut bad := 0
   let mut count := 0
+  for way in [Way.good, .fails, .undone, .inside] do
+    for acts in orders 6 [Turn.start, .first, .second, .load, .close, .other] do
+      let (lines, wrong) := orderSplit way acts
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{way.name}: {" ".intercalate (acts.map (·.name))}: {w}"
+        bad := bad + 1
   for kind in [Kind.same, .other, .released] do
     for dos in orders 6 [Do.refresh, .load, .move, .switch, .reopen, .answer] do
       let (lines, wrong) := order kind dos

@@ -13,7 +13,7 @@ steps: [Live.lean](../model/Drip/Live.lean). Names in `code` below are theorems 
 | State of another shape starts again, and paused tasks finish on the old code | A task waits, `count` becomes a text, the task writes a number into it (`type_waits`) | Such a swap stops all waiting tasks first |
 | State is compared by its shape | No account is open. An old task waits, the new version changes a type in `Account`, the old task opens one (`compare_code`) | Compare the new code with the loaded code |
 | The old code goes after its last task | A task waits, swap, a task waits, swap, and so on: no limit (`third_version`) | At most two versions |
-| `undo` reverses what the event did ([together](spec.md#several-things-at-once) says nothing about parts) | A part sets 2 and ends, then the event fails. If the part's notes went with it, 2 would stay (`part_settles`) | What a part changed belongs to the task around it |
+| When a task ends, its notes go (this page, before it had parts) | A part sets 2 and ends, then the event fails. If the part's notes went with it, 2 would stay (`part_settles`) | What a part changed belongs to the task around it |
 | A second call of a `single fn` joins the first | It runs in the old version, new code calls it and gets the old type (`single_waits`) | Join only a run of the same version |
 
 ## Rules
@@ -87,7 +87,13 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 
 `drip-live orders` runs all 720 orders of the six steps in the plan, for a new version with the same state (`same`), with another
 type while developing (`other`) and in a released app (`released`). Each step runs until all tasks wait. A second, much simpler
-calculation says what has to be on the screen. All 2,160 are right. Each trace is a line with its order, then one for each step:
+calculation says what has to be on the screen. All 2,160 are right.
+
+It also runs all 720 orders of these steps for an event with two parts: it starts, each part gets its answer, a new version comes, the
+account closes, and another event writes the same state. The second answer is good, fails (`fails`), or is undone around the parts
+(`undone`) or in its part (`inside`). All 2,880 are right.
+
+Each trace is a line with its order, then one for each step:
 
 `switch: began 8 7, cancel 6, ended 5 stopped, closed 4 | code 7 | tasks - | 1.12=(9 0) 9.10=0`
 

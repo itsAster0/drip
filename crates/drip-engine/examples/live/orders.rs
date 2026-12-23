@@ -89,6 +89,74 @@ fn order(out: &mut impl Write, kind: &str, steps: &[&str]) -> io::Result<()> {
     line(out, "rest", &said, &app_now)
 }
 
+/// An event of the account has two parts. As `splits` in the model
+fn splits(way: &str) -> Module {
+    use Ins::*;
+    let start = vec![
+        Num(1, 1),
+        Write(1, 12, 1),
+        Together(2, vec![(5, 0), (6, 0)], way == "undone"),
+        Num(1, 4),
+        Write(0, 10, 1),
+        Done(2),
+    ];
+    let first = vec![Num(1, 2), Write(1, 12, 1), Call(1, 5, 0, false), Done(1)];
+    let second = vec![
+        Num(1, 3),
+        Write(1, 12, 1),
+        Call(1, 6, 0, way == "inside"),
+        if way == "good" { Done(1) } else { Fail },
+    ];
+    Module {
+        states: vec![(0, 12, 0), (1, 10, 0)],
+        funcs: vec![
+            (1, vec![Enter(0, 1, 1), Done(0)]),
+            (2, vec![Exit(0, 1), Done(0)]),
+            (3, vec![Num(1, 9), Write(0, 12, 1), Done(0)]),
+            (4, start),
+            (5, first),
+            (6, second),
+        ],
+        input: 0,
+    }
+}
+
+fn order_split(out: &mut impl Write, way: &str, steps: &[&str]) -> io::Result<()> {
+    writeln!(out, "{way}: {}", steps.join(" "))?;
+    let mut app = App::new(splits(way));
+    app.event(1, 1, 0);
+    app.said();
+    // Each call with its effect
+    let mut calls = Vec::new();
+    let answer = |app: &mut App, calls: &[(u64, u32)], wanted: u32| {
+        for &(call, effect) in calls.iter().filter(|c| c.1 == wanted) {
+            let fails = effect == 6 && way != "good";
+            app.answer(call, (!fails).then_some(100 + i64::from(effect)));
+        }
+    };
+    for &step in steps {
+        match step {
+            "start" => app.event(3, 4, 0),
+            "first" => answer(&mut app, &calls, 5),
+            "second" => answer(&mut app, &calls, 6),
+            "load" => app.load(splits(way), false),
+            "close" => app.event(1, 2, 0),
+            _ => app.event(1, 3, 0),
+        }
+        let said = app.said();
+        for heard in &said {
+            if let Out::Start { call, effect, .. } = *heard {
+                calls.push((call, effect));
+            }
+        }
+        line(out, step, &said, &app)?;
+    }
+    answer(&mut app, &calls, 5);
+    answer(&mut app, &calls, 6);
+    let said = app.said();
+    line(out, "rest", &said, &app)
+}
+
 fn line(out: &mut impl Write, step: &str, said: &[Out], app: &App) -> io::Result<()> {
     writeln!(out, "{step}: {} | {}", said_text(said), app.text(1))
 }
@@ -112,6 +180,12 @@ fn orders<'a>(
 }
 
 pub fn print(out: &mut impl Write) -> io::Result<()> {
+    let steps = ["start", "first", "second", "load", "close", "other"];
+    for way in ["good", "fails", "undone", "inside"] {
+        orders(&mut Vec::new(), &steps, &mut |steps| {
+            order_split(out, way, steps)
+        })?;
+    }
     for kind in ["same", "other", "released"] {
         orders(&mut Vec::new(), &STEPS, &mut |steps| {
             order(out, kind, steps)

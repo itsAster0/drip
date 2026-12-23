@@ -17,6 +17,8 @@ const EVENTS: [u32; 4] = [0, 1, 2, 3];
 const SINGLES: [u32; 2] = [10, 11];
 const STATES: [u32; 4] = [20, 21, 22, 23];
 const SOURCES: [u32; 2] = [30, 31];
+/// Functions that run as parts. They can have parts too, but only later ones, or there would be no end.
+const PARTS: [u32; 3] = [40, 41, 42];
 
 const NUMBERS: [usize; 4] = [0, 1, 2, 3];
 const RECORDS: [usize; 3] = [4, 5, 6];
@@ -48,7 +50,7 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         } else {
             rng.pick(&made)
         };
-        let ins = match rng.below(100) {
+        let ins = match rng.below(107) {
             0..=7 => Ins::Num(n, rng.below(10) as i64),
             8..=17 => Ins::Add(n, rng.pick(&NUMBERS), 1 + rng.below(5) as i64),
             18..=24 => Ins::Read(n, up, there + rng.pick(&[20, 22, 30])),
@@ -119,7 +121,24 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
             }
             96 => Ins::Fail,
             97 => Ins::Bug,
-            _ => Ins::Done(if rng.percent(50) { n } else { known }),
+            98..=99 => Ins::Done(if rng.percent(50) { n } else { known }),
+            _ => {
+                let later: Vec<u32> = PARTS.into_iter().filter(|&p| p > name).collect();
+                if later.is_empty() {
+                    continue;
+                }
+                let count = 1 + rng.below(3);
+                let mut part = || {
+                    let input = if rng.percent(90) {
+                        rng.pick(&NUMBERS)
+                    } else {
+                        known
+                    };
+                    (kind * 100 + rng.pick(&later), input)
+                };
+                let parts = (0..count).map(|_| part()).collect();
+                Ins::Together(rng.below(4 - count), parts, rng.percent(50))
+            }
         };
         code.push(ins);
     }
@@ -155,11 +174,17 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
         .filter(|_| rng.percent(95))
         .collect();
     for kind in 0..4 {
-        for short in EVENTS.into_iter().chain(SINGLES).chain(SOURCES) {
+        for short in EVENTS
+            .into_iter()
+            .chain(SINGLES)
+            .chain(SOURCES)
+            .chain(PARTS)
+        {
             let name = kind * 100 + short;
             let exists = match short {
                 10..20 => singles.contains(&name),
-                30.. => has(&name),
+                30..40 => has(&name),
+                40.. => true,
                 _ => rng.percent(97),
             };
             if !exists {
@@ -176,7 +201,7 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             let same = same.map(|f| &f.1).filter(fits).filter(|_| rng.percent(75));
             let code = same.cloned().unwrap_or_else(|| {
                 let mut code = function(rng, kind, short, &singles);
-                code.retain(|ins| fits(&&vec![*ins]));
+                code.retain(|ins| fits(&&vec![ins.clone()]));
                 code
             });
             new.funcs.push((name, code));
@@ -288,7 +313,7 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
     for (name, code) in &module.funcs {
         write!(to, " {name} {}", code.len())?;
         for ins in code {
-            match *ins {
+            match ins {
                 Ins::Num(r, n) => write!(to, " 0 {r} {n}"),
                 Ins::Add(r, a, n) => write!(to, " 1 {r} {a} {n}"),
                 Ins::Read(r, up, name) => write!(to, " 2 {r} {up} {name}"),
@@ -297,10 +322,17 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Get(r, a, name) => write!(to, " 5 {r} {a} {name}"),
                 Ins::Set(a, name, r) => write!(to, " 6 {a} {name} {r}"),
                 Ins::Call(r, effect, a, undo) => {
-                    write!(to, " 7 {r} {effect} {a} {}", u8::from(undo))
+                    write!(to, " 7 {r} {effect} {a} {}", u8::from(*undo))
                 }
                 Ins::Single(r, name, up, a, undo) => {
-                    write!(to, " 8 {r} {name} {up} {a} {}", u8::from(undo))
+                    write!(to, " 8 {r} {name} {up} {a} {}", u8::from(*undo))
+                }
+                Ins::Together(r, parts, undo) => {
+                    write!(to, " 14 {r} {}", parts.len())?;
+                    for (name, a) in parts {
+                        write!(to, " {name} {a}")?;
+                    }
+                    write!(to, " {}", u8::from(*undo))
                 }
                 Ins::Enter(up, kind, key) => write!(to, " 9 {up} {kind} {key}"),
                 Ins::Exit(up, kind) => write!(to, " 10 {up} {kind}"),

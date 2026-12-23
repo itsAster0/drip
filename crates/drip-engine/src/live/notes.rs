@@ -127,6 +127,21 @@ impl Notes {
         }
     }
 
+    /// What one task changed belongs to that part of another one from now on.
+    pub fn give(&mut self, from: Last, to: &mut Last, task: u64, part: u32) {
+        let mut at = from.0;
+        while at != NONE {
+            let note = &mut self.all[at as usize];
+            (note.task, note.part) = (task, part);
+            if note.before == NONE {
+                note.before = to.0;
+                to.0 = from.0;
+                return;
+            }
+            at = note.before;
+        }
+    }
+
     /// Nothing goes back to what this cell held up to now.
     pub fn forget(&mut self, cell: Cell) {
         if let Some(newest) = self.newest.remove(&cell) {

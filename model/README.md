@@ -19,7 +19,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Share](Drip/Share.lean) | Who owns a list: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
-`./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 2,160 orders, and 100,000 random apps that
+`./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 5,040 orders, and 100,000 random apps that
 `drip-live run` reads from standard input.
 
 ## Proved, for every instruction

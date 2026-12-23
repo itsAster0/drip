@@ -83,6 +83,9 @@ pub trait Outside {
     /// Runs a task until it waits or ends. The first time it gets [`With::Start`], and later what it waited for. While a
     /// task waits, its registers stay here, under its number, until [`Out::Ended`].
     fn run(&mut self, task: &mut Running, with: With) -> Rest;
+    /// A part of this task is over, and this is its answer. The task doesn't go on yet, so the value has to outlive the part:
+    /// put it where the task will look for the answer with this place. The first part has place 0.
+    fn part(&mut self, task: u64, place: u32, value: u64);
     /// Puts an old value back, or the answer of a source into its state.
     fn set(&mut self, cell: Cell, value: u64);
     /// Whether two inputs of this function are equal.
@@ -99,7 +102,9 @@ pub trait Outside {
 pub enum With {
     Start(u64),
     Answer(u64),
-    /// What it waited for has failed.
+    /// All parts are over, and [`Outside::part`] got their answers.
+    Parts,
+    /// What it waited for has failed. If that was a part, the others are gone.
     Failed,
 }
 
@@ -117,6 +122,8 @@ pub enum Rest {
         func: u32,
         input: u64,
     },
+    /// Waits for the parts that it named with [`Running::part`].
+    Together,
     End(End),
 }
 
@@ -125,7 +132,7 @@ pub enum End {
     /// Whoever waits for this task gets the value after the task is gone, so it has to outlive it.
     Done(u64),
     Failed,
-    /// `else undo`: everything since the start goes back, and it counts as a failure.
+    /// `else undo`: everything since the start goes back, and it counts as a failure. In a part, the whole event is undone.
     Undone,
     /// Everything since the last pause goes back. Whoever waits for it has the bug too.
     Bug,
@@ -199,6 +206,10 @@ enum Job {
     Single {
         input: u64,
     },
+    /// One of those in a `together`.
+    Part {
+        place: u32,
+    },
 }
 
 /// A call of a `single fn`.
@@ -215,6 +226,8 @@ enum Wait {
     Go(With),
     /// Can go on, with a bug.
     Bug,
+    /// Can go on, but only to be undone, because a part was.
+    Undone,
     Call(u64),
     /// For the answer of that task.
     Run(u64),
@@ -222,6 +235,8 @@ enum Wait {
     Turn(u64, Ask),
     /// It's over now.
     Ask(Ask),
+    /// For all of its parts.
+    Parts,
 }
 
 struct Task {
@@ -237,9 +252,16 @@ struct Task {
     notes: Last,
     /// Scopes whose functions it's in right now, called from outside of them. The last one is the innermost.
     inside: Vec<u64>,
+    /// For a part: the task that waits for it, then those around that one.
+    outers: Vec<u64>,
 }
 
 impl Task {
+    /// The task that began it all. All with the same one are one event.
+    fn event(&self) -> u64 {
+        *self.outers.last().unwrap_or(&self.number)
+    }
+
     fn is_run(&self, scope: u64, func: u32) -> bool {
         matches!(self.job, Job::Single { .. }) && self.scope == scope && self.func == func
     }
@@ -473,7 +495,10 @@ impl Live {
     }
 
     fn can_wait(&self, task: &Task) -> bool {
-        self.is_live(task.scope) && task.inside.iter().all(|&s| self.is_live(s))
+        let there = |&outer: &u64| self.tasks.iter().any(|t| t.number == outer);
+        self.is_live(task.scope)
+            && task.inside.iter().all(|&s| self.is_live(s))
+            && task.outers.iter().all(there)
     }
 
     /// Some task of this version waits.
@@ -516,14 +541,19 @@ impl Live {
             wait: Wait::Go(With::Start(ask.input)),
             notes: Last::NONE,
             inside: Vec::new(),
+            outers: Vec::new(),
         }
     }
 
     /// Runs a task until it waits or ends.
     fn go(&mut self, out: &mut impl Outside, task: Task, with: With) {
-        let mut running = Running { live: self, task };
+        let mut running = Running {
+            live: self,
+            task,
+            parts: Vec::new(),
+        };
         let rest = out.run(&mut running, with);
-        let task = running.task;
+        let Running { task, parts, .. } = running;
         match rest {
             Rest::Call { effect, input } => {
                 let call = self.number();
@@ -536,7 +566,37 @@ impl Live {
                 }
             }
             Rest::Single { scope, func, input } => self.ask(out, task, Ask { scope, func, input }),
+            Rest::Together => self.together(out, task, &parts),
+            Rest::End(End::Stopped) => self.end_event(out, task),
             Rest::End(end) => self.end(out, task, end),
+        }
+    }
+
+    /// Starts all parts of a task, which waits for them.
+    fn together(&mut self, out: &mut impl Outside, task: Task, parts: &[(u32, u64)]) {
+        if parts.is_empty() {
+            return self.end(out, task, End::Bug);
+        }
+        if !self.can_wait(&task) {
+            return self.end_event(out, task);
+        }
+        let first = self.next;
+        let version = task.version;
+        for (place, &(func, input)) in (0..).zip(parts) {
+            let ask = Ask {
+                scope: task.scope,
+                func,
+                input,
+            };
+            let mut part = self.task(Job::Part { place }, version, ask);
+            part.inside.clone_from(&task.inside);
+            part.outers.push(task.number);
+            part.outers.extend(&task.outers);
+            self.tasks.push(part);
+        }
+        self.pause(out, task, Wait::Parts);
+        for task in first..self.next {
+            out.say(Out::Began { task, version });
         }
     }
 
@@ -544,7 +604,12 @@ impl Live {
     fn settle(&mut self, out: &mut impl Outside) {
         loop {
             self.tidy(out);
-            let ready = |t: &Task| matches!(t.wait, Wait::Go(_) | Wait::Bug | Wait::Ask(_));
+            let ready = |t: &Task| {
+                matches!(
+                    t.wait,
+                    Wait::Go(_) | Wait::Bug | Wait::Undone | Wait::Ask(_)
+                )
+            };
             let busy = |ask: &Ask| {
                 let same =
                     |t: &Task| t.job == Job::On && t.scope == ask.scope && t.func == ask.func;
@@ -555,6 +620,7 @@ impl Live {
                 match task.wait {
                     Wait::Go(with) => self.go(out, task, with),
                     Wait::Ask(ask) => self.ask(out, task, ask),
+                    Wait::Undone => self.end(out, task, End::Undone),
                     _ => self.end(out, task, End::Bug),
                 }
             } else if let Some(at) = self.queue.iter().position(|ask| !busy(ask)) {
@@ -603,7 +669,7 @@ impl Live {
     /// The running task waits. In a scope that is closed, it's stopped instead.
     fn pause(&mut self, out: &mut impl Outside, mut task: Task, wait: Wait) -> bool {
         if !self.can_wait(&task) {
-            self.end(out, task, End::Stopped);
+            self.end_event(out, task);
             return false;
         }
         task.part += 1;
@@ -621,7 +687,17 @@ impl Live {
         };
         self.notes
             .back(&mut task.notes, from, |cell, old| out.set(cell, old));
-        self.notes.settle(task.notes);
+        // The nearest one that is still there. When a part is cancelled, its own parts may go after it.
+        let place = |&outer: &u64| self.tasks.iter().position(|t| t.number == outer);
+        let outer = task.outers.iter().find_map(place);
+        match outer {
+            // Its changes belong to the task around it from now on, to the time before that one goes on.
+            Some(at) => {
+                let to = &mut self.tasks[at];
+                (self.notes).give(task.notes, &mut to.notes, to.number, to.part - 1);
+            }
+            None => self.notes.settle(task.notes),
+        }
         if let (Job::Source, End::Done(value)) = (task.job, end) {
             let cell = Cell::State {
                 scope: task.scope,
@@ -643,17 +719,56 @@ impl Live {
                 _ => {}
             }
         }
+        if let (Some(at), Job::Part { place }, End::Done(value)) = (outer, task.job, end) {
+            out.part(self.tasks[at].number, place, value);
+        }
         out.say(Out::Ended {
             task: task.number,
             end,
         });
+        if let Some(at) = outer {
+            self.tell(out, self.tasks[at].number, end);
+        }
     }
 
-    /// Stops tasks that wait. What they changed stays.
+    /// A part of this task is over. When it failed, the others are cancelled before the task hears of it.
+    fn tell(&mut self, out: &mut impl Outside, outer: u64, end: End) {
+        let wait = match end {
+            // Whoever stopped it takes care of the others.
+            End::Stopped => return,
+            End::Done(_) => {
+                if self.tasks.iter().any(|t| t.outers.contains(&outer)) {
+                    return;
+                }
+                Wait::Go(With::Parts)
+            }
+            End::Failed => Wait::Go(With::Failed),
+            End::Undone => Wait::Undone,
+            End::Bug => Wait::Bug,
+        };
+        self.remove(out, |t| t.outers.contains(&outer));
+        let task = self.tasks.iter_mut().find(|t| t.number == outer);
+        task.expect("it waits for its parts").wait = wait;
+    }
+
+    /// The running task is stopped, and the rest of its event with it.
+    fn end_event(&mut self, out: &mut impl Outside, task: Task) {
+        let event = task.event();
+        self.end(out, task, End::Stopped);
+        self.remove(out, |t| t.event() == event);
+    }
+
+    /// Stops tasks that wait, always all of an event. What they changed stays.
     fn stop(&mut self, out: &mut impl Outside, which: impl Fn(&Live, &Task) -> bool) {
+        let picked = self.tasks.iter().filter(|t| which(self, t));
+        let events: Vec<u64> = picked.map(Task::event).collect();
+        self.remove(out, |t| events.contains(&t.event()));
+    }
+
+    fn remove(&mut self, out: &mut impl Outside, which: impl Fn(&Task) -> bool) {
         let mut at = 0;
         while at < self.tasks.len() {
-            if which(self, &self.tasks[at]) {
+            if which(&self.tasks[at]) {
                 let task = self.tasks.remove(at);
                 if let Wait::Call(call) = task.wait {
                     out.say(Out::Cancel { call });
@@ -794,7 +909,12 @@ impl Task {
                 func: ask.func,
                 value: &mut ask.input,
             }),
-            Wait::Go(With::Failed) | Wait::Bug | Wait::Call(_) | Wait::Run(_) => {}
+            Wait::Go(With::Failed | With::Parts)
+            | Wait::Bug
+            | Wait::Undone
+            | Wait::Call(_)
+            | Wait::Run(_)
+            | Wait::Parts => {}
         }
     }
 }
@@ -807,6 +927,8 @@ pub struct Closed;
 pub struct Running<'a> {
     live: &'a mut Live,
     task: Task,
+    /// Function and input
+    parts: Vec<(u32, u64)>,
 }
 
 impl Running<'_> {
@@ -846,6 +968,12 @@ impl Running<'_> {
             ..
         } = &mut self.task;
         self.live.notes.add(notes, *number, *part, cell, old);
+    }
+
+    /// Names one part of a `together`. After all of them, come back with [`Rest::Together`]. They run in the scope of this task, and
+    /// may use the scopes that it's in now.
+    pub fn part(&mut self, func: u32, input: u64) {
+        self.parts.push((func, input));
     }
 
     /// Opens a scope and closes the one of its kind that was open there. If that one has the same key, nothing changes.
