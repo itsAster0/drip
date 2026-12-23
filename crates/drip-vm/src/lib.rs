@@ -12,7 +12,8 @@ mod tests;
 pub use arena::Arena;
 
 use drip_code::{Bug, Checked};
-use heap::Heap;
+use heap::{Heap, Kind};
+use std::iter;
 
 // Item numbers and places in memory are used as `usize` without a check that they fit.
 const _: () = assert!(size_of::<usize>() == 8);
@@ -31,6 +32,23 @@ pub struct Limits {
     pub event: usize,
 }
 
+/// A value that stays between runs, and its type.
+#[derive(Clone, Copy)]
+struct Slot {
+    ty: u16,
+    kind: Kind,
+    value: u64,
+}
+
+/// Gives the heap all that lasts longer than a run. Whatever else keeps values has to come in here.
+fn kept(slots: &[Slot]) -> impl Fn(&mut dyn FnMut(Kind, u64)) {
+    move |found| {
+        for slot in slots {
+            found(slot.kind, slot.value);
+        }
+    }
+}
+
 /// One module and everything its functions made.
 pub struct Vm {
     module: Checked,
@@ -39,6 +57,7 @@ pub struct Vm {
     code: Vec<load::Step>,
     funcs: Vec<load::Func>,
     heap: Heap,
+    slots: Vec<Slot>,
     /// Registers of all running functions, and before those of each one the place of its `Call`. Holds `limits.depth` of the largest one.
     stack: Vec<u64>,
     /// Steps of this run that `go` has not taken yet.
@@ -55,8 +74,8 @@ impl Vm {
         load::load(module, limits)
     }
 
-    /// Runs a function. Each run is one event. Its result is good until the next run, and can be an input of that one or
-    /// go into a slot before it.
+    /// Runs a function. Each run is one event. Its result is good until the next `run`, `set_slot` or `clean`, and can be an
+    /// input of the first two.
     ///
     /// # Panics
     /// When there is no such function, or the inputs aren't what it takes.
@@ -87,24 +106,60 @@ impl Vm {
     /// When there is no such type.
     pub fn add_slot(&mut self, ty: u16) -> usize {
         assert!(self.heap.has(0, ty), "zero is a value of every type");
-        self.heap.slots.push((ty, 0));
-        self.heap.slots.len() - 1
+        self.slots.push(Slot {
+            ty,
+            kind: self.heap.kinds[usize::from(ty)],
+            value: 0,
+        });
+        self.slots.len() - 1
     }
 
-    /// What is in a slot. Good until the next run, like a result.
+    /// What is in a slot. Good as long as a result.
     pub fn slot(&self, slot: usize) -> u64 {
-        self.heap.slots[slot].1
+        self.slots[slot].value
     }
 
     /// Puts a value in a slot. When there is no memory for it, the slot keeps the old one.
     ///
     /// # Panics
     /// When the value isn't one of the slot's type.
-    pub fn set_slot(&mut self, slot: usize, value: u64) -> Result<(), Bug> {
-        let ty = self.heap.slots[slot].0;
+    pub fn set_slot(&mut self, slot: usize, mut value: u64) -> Result<(), Bug> {
+        let Slot { ty, kind, .. } = self.slots[slot];
         assert!(self.heap.has(value, ty), "not a value of the slot's type");
-        let code = self.heap.kinds[usize::from(ty)].code();
-        self.heap.slots[slot].1 = self.heap.store(code, value)?;
+        self.heap.try_again();
+        let stored = loop {
+            if let Ok(stored) = self.heap.store(kind, value) {
+                break stored;
+            }
+            // SAFETY: the value is good, and besides it only the slots are still in use.
+            let room = unsafe {
+                self.heap
+                    .make_room(iter::once((kind, &raw mut value)), &kept(&self.slots))
+            };
+            if let Err(bug) = room {
+                // The value may have moved out of the arena by now, and nothing needs it any more.
+                self.heap.try_again();
+                // SAFETY: only the slots are still in use.
+                let _ = unsafe { self.heap.make_room(iter::empty(), &kept(&self.slots)) };
+                return Err(bug);
+            }
+        };
+        self.slots[slot].value = stored;
         Ok(())
+    }
+
+    /// Ends the last event, and does some cleanup if enough was made since the last time. Call it between two events, when
+    /// there is time. It says whether there is more to do. Without it, the runs do all of the cleanup themselves.
+    ///
+    /// One unit of `work` is about one field that is read or one text that is freed.
+    pub fn clean(&mut self, work: usize) -> bool {
+        // SAFETY: only the slots are still in use.
+        unsafe { self.heap.clean_between(&kept(&self.slots), work) }
+    }
+
+    /// For tests: cleans up all the time, with a piece of this much work at every chance. With `None` only when it's due.
+    #[doc(hidden)]
+    pub fn always_clean(&mut self, work: Option<usize>) {
+        self.heap.always(work);
     }
 }

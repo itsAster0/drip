@@ -13,12 +13,15 @@ rust=../target/release/examples/compare
 round=0
 while [ $round -lt "$rounds" ]; do
   $rust make 100000 $((seed + round * 100000)) > $out/modules
-  # The second has room for 18 texts, 4 lists and 1 map, so it's often full.
+  # The second has room for 18 texts, 4 lists and 1 map, so it's often full. The third also cleans up at every step, with
+  # the smallest pieces.
   $rust run 65536 < $out/modules > $out/rust &
   $rust run 9216 < $out/modules > $out/full &
+  $rust run 9216 1 < $out/modules > $out/pieces &
   .lake/build/bin/drip-model < $out/modules > $out/model
   wait
   if ! cmp $out/rust $out/full; then echo "A full event gives another answer"; exit 1; fi
+  if ! cmp $out/rust $out/pieces; then echo "Cleanup gives another answer"; exit 1; fi
   # The model has no limit on memory.
   if ! paste -d '\n' $out/rust $out/model | awk 'NR % 2 {rust = $0; next} rust != "bug Memory" && rust != $0 {
     print "module " NR / 2 - 1 ": Rust says " rust ", the model says " $0; bad = 1; if (++n == 5) exit } END {exit bad}'; then

@@ -123,6 +123,7 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         code,
         funcs,
         heap,
+        slots: Vec::new(),
         stack: vec![0; depth.saturating_mul(largest + 1).saturating_add(SPARE)],
         later: 0,
         module,
@@ -134,9 +135,9 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
 fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> Step {
     let ty = |reg: u8| usize::from(regs[usize::from(reg)]);
     let code = |reg: u8| heap.kinds[ty(reg)].code();
-    // A text never changes, so it needs no mark.
+    // A text never changes, and a record isn't copied, so they need no mark.
     let share = |reg: u8| match heap.kinds[ty(reg)] {
-        Kind::Text => 0,
+        Kind::Text | Kind::Row(_) => 0,
         kind => kind.code(),
     };
     let record = |reg: u8| match types[ty(reg)] {

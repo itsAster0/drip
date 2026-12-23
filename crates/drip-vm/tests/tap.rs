@@ -115,8 +115,8 @@ fn a_warm_tap_asks_the_system_for_nothing() {
         }
         (CALLS.get() - calls, start.elapsed() / n)
     };
-    // Long enough for several cleanups, before and after.
-    let cold = taps(500);
+    // Each cleanup ends at another point, so it takes a while until all tables have been as large as they get.
+    let cold = taps(10_000);
     let warm = taps(5_000);
     println!("cold: {cold:?}, warm: {warm:?}, calls to the allocator and time of one tap");
     assert!(cold.0 > 0, "nothing was counted");

@@ -1,3 +1,4 @@
+use crate::heap::Kind;
 use crate::{Limits, Vm};
 use drip_code::{Bug, Checked, Func, Ins, Module, Op, Type, check};
 
@@ -87,30 +88,38 @@ fn module(funcs: Vec<Func>) -> Module {
     }
 }
 
-fn vm(funcs: Vec<Func>, limits: Limits, always: bool) -> Vm {
+fn vm(funcs: Vec<Func>, limits: Limits, always: Option<usize>) -> Vm {
     let mut vm = Vm::new(check(module(funcs)).unwrap(), limits);
-    if always {
-        vm.heap.always();
-    }
+    vm.always_clean(always);
     vm
 }
 
-/// Cleanup at every chance or only when it's due, and how much room an event has: none, almost none, some.
-const WAYS: [(bool, usize); 6] = [
-    (true, EVENT),
-    (true, 9 << 10),
-    (false, 9 << 10),
-    (false, EVENT),
-    (false, 0),
-    (true, 0),
+/// The work of a whole cleanup.
+const ALL: usize = usize::MAX;
+
+/// Cleanup at every chance, in pieces of this much work, or only when it's due. And how much room an event has: none, almost
+/// none, some.
+const WAYS: [(Option<usize>, usize); 9] = [
+    (Some(1), 9 << 10),
+    (Some(ALL), 0),
+    (Some(1), 0),
+    (Some(ALL), 9 << 10),
+    (Some(1), EVENT),
+    (Some(ALL), EVENT),
+    (Some(5), 9 << 10),
+    (None, 9 << 10),
+    (None, EVENT),
 ];
 
-/// Runs function 0 in all of these ways, and gives what all of them answered. Miri is slow, so it does two.
+/// Miri is slow, so it does the first two.
+fn ways() -> &'static [(Option<usize>, usize)] {
+    &WAYS[..if cfg!(miri) { 2 } else { WAYS.len() }]
+}
+
+/// Runs function 0 in all of these ways, and gives what all of them answered.
 fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
     let module = check(module(funcs)).unwrap();
-    let mut results = WAYS[..if cfg!(miri) { 2 } else { 6 }]
-        .iter()
-        .map(|&way| run_way(&module, limits, way));
+    let mut results = ways().iter().map(|&way| run_way(&module, limits, way));
     let result = results.next().unwrap();
     assert!(results.all(|other| other == result), "{result:?}");
     result
@@ -119,12 +128,10 @@ fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
 fn run_way(
     module: &Checked,
     limits: Limits,
-    (always, event): (bool, usize),
+    (always, event): (Option<usize>, usize),
 ) -> Result<String, Bug> {
     let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
-    if always {
-        vm.heap.always();
-    }
+    vm.always_clean(always);
     let result = vm.run(0, &[]);
     vm.heap.count();
     result.map(|value| match value {
@@ -330,7 +337,7 @@ fn each_step_counts() {
     let mut vm = vm(
         vec![func(0, Some(INT), &[INT, INT], &looped)],
         Limits { steps: 3, ..LIMITS },
-        true,
+        Some(ALL),
     );
     assert_eq!((vm.run(0, &[]), vm.run(0, &[])), (Ok(Some(3)), Ok(Some(3))));
 }
@@ -444,7 +451,7 @@ fn depth() {
                 depth,
                 ..LIMITS
             },
-            false,
+            None,
         )
         .run(0, &[inside])
     };
@@ -467,7 +474,7 @@ fn fib() {
         i(Op::AddI, 0, 1, 2, 0),
         i(Op::Ret, 0, 0, 0, 0),
     ];
-    let mut vm = vm(vec![func(1, Some(INT), &[INT; 3], &code)], LIMITS, false);
+    let mut vm = vm(vec![func(1, Some(INT), &[INT; 3], &code)], LIMITS, None);
     assert_eq!(vm.run(0, &[10]), Ok(Some(55)));
 }
 
@@ -793,7 +800,7 @@ fn an_opt_shares_its_list() {
         i(Op::Ret, 2, 0, 0, 0),
         i(Op::Stop, 0, 0, 0, 1),
     ];
-    for always in [false, true] {
+    for always in [None, Some(ALL), Some(1)] {
         let funcs = vec![
             func(0, Some(INTS), &[INTS, INT], &make),
             func(1, Some(INTS), &[MAYBE_INTS, INTS, INTS, INT], &out),
@@ -1036,7 +1043,7 @@ fn deep_nesting() {
             &whole,
         )],
         limits,
-        false,
+        None,
     );
     vm.heap.clean_at(usize::from(!cfg!(miri)) << 20);
     assert_eq!(vm.run(0, &[]), Ok(Some(long as u64)));
@@ -1125,7 +1132,7 @@ fn memory_runs_out() {
             .into_iter()
             .chain([i(Op::Ret, 0, 0, 0, 0)])
             .collect::<Vec<_>>();
-        for (always, event) in [(false, 0), (true, 0), (false, 9 << 10), (true, 9 << 10)] {
+        for &(always, event) in ways() {
             let funcs = vec![
                 func(0, None, regs, &body),
                 func(0, Some(INTS), &[INTS, INT], &few),
@@ -1147,7 +1154,7 @@ fn memory_runs_out() {
         event: 0,
         ..LIMITS
     };
-    let mut vm = vm(vec![func(0, Some(INTS), &[INTS, INT], &push)], none, false);
+    let mut vm = vm(vec![func(0, Some(INTS), &[INTS, INT], &push)], none, None);
     assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
 }
 
@@ -1201,7 +1208,7 @@ fn values_from_an_earlier_run() {
         func(1, Some(INTS), &[INTS, INTS], &keep),
         func(1, None, &[TEXTS], &[i(Op::RetNone, 0, 0, 0, 0)]),
     ];
-    let mut vm = vm(funcs, LIMITS, true);
+    let mut vm = vm(funcs, LIMITS, Some(ALL));
     let first = vm.run(0, &[]).unwrap().unwrap();
     assert_eq!(vm.show(first, INTS), "[1 2 3]");
     let second = vm.run(1, &[first]).unwrap().unwrap();
@@ -1449,8 +1456,28 @@ fn random_programs() {
 }
 
 /// Modules with every instruction, with cleanup at every chance and without any.
+// Four tests, so that they run at the same time.
 #[test]
-fn random_modules() {
+fn random_modules_1() {
+    random_modules(0);
+}
+
+#[test]
+fn random_modules_2() {
+    random_modules(1);
+}
+
+#[test]
+fn random_modules_3() {
+    random_modules(2);
+}
+
+#[test]
+fn random_modules_4() {
+    random_modules(3);
+}
+
+fn random_modules(part: u64) {
     let limits = Limits {
         steps: 10_000,
         depth: 200,
@@ -1458,11 +1485,11 @@ fn random_modules() {
         event: EVENT,
     };
     let mut ended = 0;
-    let modules = if cfg!(miri) { 6 } else { 3_000 };
-    for seed in 0..modules {
+    let modules = if cfg!(miri) { 3 } else { 750 };
+    for seed in part * modules..(part + 1) * modules {
         let module = check(drip_fuzz::random_module(seed)).expect("a good module");
         let result = run_way(&module, limits, WAYS[0]);
-        for way in &WAYS[1..if cfg!(miri) { 2 } else { 6 }] {
+        for way in &ways()[1..] {
             assert_eq!(
                 run_way(&module, limits, *way),
                 result,
@@ -1508,11 +1535,9 @@ fn slots_keep_values_between_runs() {
         func(1, Some(TEXTS), &[TEXTS, TEXTS, TEXT, INT], &change),
     ];
     let module = check(module(funcs)).unwrap();
-    for (always, event) in WAYS {
+    for &(always, event) in ways() {
         let mut vm = Vm::new(module.clone(), Limits { event, ..LIMITS });
-        if always {
-            vm.heap.always();
-        }
+        vm.always_clean(always);
         let (a, b, c) = (
             vm.add_slot(TEXTS),
             vm.add_slot(NODE),
@@ -1549,7 +1574,7 @@ fn slots_keep_values_between_runs() {
     }
 }
 
-/// Copying out stops at the limit. The slot keeps its value, and the event's own values still work.
+/// Copying out stops at the limit, and then the slot keeps its value.
 #[test]
 fn a_slot_without_memory() {
     let mut code = one_two_three();
@@ -1574,16 +1599,14 @@ fn a_slot_without_memory() {
         let limits = Limits { bytes, ..LIMITS };
         let mut vm = Vm::new(module.clone(), limits);
         let slot = vm.add_slot(LISTS);
-        let value = vm.run(0, &[]).unwrap().unwrap();
-        for _ in 0..2 {
-            let stored = vm.set_slot(slot, value);
-            let right = if stored.is_ok() {
-                "[[1 2 3] [1 2 3]]"
-            } else {
-                "[]"
-            };
-            assert_eq!(vm.show(vm.slot(slot), LISTS), right);
+        let mut right = "[]";
+        for _ in 0..3 {
+            let value = vm.run(0, &[]).unwrap().unwrap();
             assert_eq!(vm.show(value, LISTS), "[[1 2 3] [1 2 3]]");
+            if vm.set_slot(slot, value).is_ok() {
+                right = "[[1 2 3] [1 2 3]]";
+            }
+            assert_eq!(vm.show(vm.slot(slot), LISTS), right);
             assert!(vm.heap.count() <= bytes);
         }
         let kept = vm.show(vm.slot(slot), LISTS);
@@ -1640,137 +1663,409 @@ fn what_is_shared_is_copied_out_once() {
     assert!(vm.heap.count() < 3_000);
 }
 
-/// How long a cleanup stops the script, with records in a list in a slot that are all still used.
-/// `cargo test --release -p drip-vm --lib -- --ignored --nocapture cleanup_time`
-#[test]
-#[ignore = "it measures, and only says something in a release build"]
-fn cleanup_time() {
-    // Registers: 0 how many or the list, 1 to 8 the fields, 9 a record, 10 the list, 11 n
-    let regs = [INT, TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT, 18, 19, INT];
-    let mut make: Vec<Ins> = (1..=3).map(|text| i(Op::IntT, text, 11, 0, 0)).collect();
-    make.extend([
-        i(Op::New, 9, 1, 0, 0),
-        i(Op::Push, 10, 9, 0, 0),
-        i(Op::Loop, 11, 0, 0, 0),
-        i(Op::Ret, 10, 0, 0, 0),
-    ]);
-    // Gives each record a new text, so that an old one is left over.
-    let change = [
-        i(Op::TryL, 1, 0, 3, 5),
-        i(Op::IntT, 2, 3, 0, 0),
-        i(Op::SetF, 1, 2, 0, 1),
-        i(Op::AddIK, 3, 3, 0, 1),
-        i(Op::Back, 0, 0, 0, 0),
-        i(Op::RetNone, 0, 0, 0, 0),
-    ];
-    // The same records in a mixed order, because those of a real app don't lie next to each other either.
-    let mix = [
-        i(Op::LenL, 3, 0, 0, 0),
-        i(Op::MulIK, 4, 2, 0, 61_803),
-        i(Op::RemI, 4, 4, 3, 0),
-        i(Op::GetL, 5, 0, 4, 0),
-        i(Op::Push, 1, 5, 0, 0),
-        i(Op::Loop, 2, 3, 0, 1),
-        i(Op::Ret, 1, 0, 0, 0),
-    ];
-    let mut m = module(vec![
-        func(1, Some(19), &regs, &make),
-        func(1, None, &[19, 18, TEXT, INT], &change),
-        func(1, Some(19), &[19, 19, INT, INT, INT, 18], &mix),
-    ]);
-    m.types.extend([Type::Record(2), Type::List(18)]);
-    m.records
-        .push(vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT]);
-    let checked = check(m).unwrap();
-    println!("records, texts left over: median and longest of mark, sweep and both, in µs");
-    for records in [1_000, 10_000, 100_000] {
-        let mut vm = Vm::new(checked.clone(), CLEANUP);
-        let slot = vm.add_slot(19);
-        let list = vm.run(0, &[records]).unwrap().unwrap();
-        let list = vm.run(2, &[list]).unwrap().unwrap();
-        vm.set_slot(slot, list).unwrap();
-        for left in [0, records] {
-            time_cleanup(&mut vm, &format!("{records:>7} {left:>7}"), |vm| {
-                if left > 0 {
-                    vm.run(1, &[vm.slot(slot)]).unwrap();
-                }
-            });
-        }
-    }
-
-    // Records that only lead to one another. Each one to the one before it in the table, and in a mixed order.
-    let back = [
-        i(Op::New, 3, 0, 0, 0),
-        i(Op::Some, 2, 3, 0, 0),
-        i(Op::Loop, 5, 4, 0, 0),
+/// The functions of `random_changes`. Each takes a list and a number, and all but the last give back the changed list.
+fn changes() -> Vec<Func> {
+    // An input can't be changed, so each moves it to a register of its own first.
+    // Takes items out and puts them back at the end, while cleanup may have read only a part of the list.
+    let turn = |list, item| {
+        let code = [
+            i(Op::Move, 6, 0, 0, 0),
+            i(Op::LenL, 4, 6, 0, 0),
+            i(Op::MulIK, 3, 5, 0, 7),
+            i(Op::RemI, 3, 3, 4, 0),
+            i(Op::GetL, 2, 6, 3, 0),
+            i(Op::RemoveL, 6, 3, 0, 0),
+            i(Op::Push, 6, 2, 0, 0),
+            i(Op::Loop, 5, 1, 0, 1),
+            i(Op::Ret, 6, 0, 0, 0),
+        ];
+        func(
+            2,
+            Some(list),
+            &[list, INT, item, INT, INT, INT, list],
+            &code,
+        )
+    };
+    let remove = |list| {
+        let code = [
+            i(Op::Move, 3, 0, 0, 0),
+            i(Op::LenL, 2, 3, 0, 0),
+            i(Op::RemI, 2, 1, 2, 0),
+            i(Op::RemoveL, 3, 2, 0, 0),
+            i(Op::Ret, 3, 0, 0, 0),
+        ];
+        func(2, Some(list), &[list, INT, INT, list], &code)
+    };
+    let add_text = [
+        i(Op::Move, 3, 0, 0, 0),
+        i(Op::IntT, 2, 1, 0, 0),
+        i(Op::Push, 3, 2, 0, 0),
         i(Op::Ret, 3, 0, 0, 0),
     ];
-    let back_regs = [INTS, GROUPS, MAYBE, NODE, INT, INT];
-    let mixed = [
-        i(Op::New, 3, 0, 0, 0),
-        i(Op::Push, 6, 3, 0, 0),
-        i(Op::Loop, 5, 4, 0, 0),
-        i(Op::Int, 5, 0, 0, 1),
-        i(Op::GetL, 8, 6, 7, 0),
-        i(Op::Move, 9, 8, 0, 0),
-        i(Op::AddIK, 7, 7, 0, 61_803),
-        i(Op::RemI, 7, 7, 4, 0),
-        i(Op::GetL, 3, 6, 7, 0),
-        i(Op::Some, 2, 3, 0, 0),
-        i(Op::SetF, 9, 2, 0, 2),
-        i(Op::Move, 9, 3, 0, 0),
-        i(Op::Loop, 5, 4, 0, 6),
-        i(Op::Ret, 8, 0, 0, 0),
+    // A new node, that leads to one of the others.
+    let add_node = [
+        i(Op::Move, 7, 0, 0, 0),
+        i(Op::Push, 2, 1, 0, 0),
+        i(Op::LenL, 6, 7, 0, 0),
+        i(Op::JumpLtIK, 6, 0, 1, 7),
+        i(Op::RemI, 6, 1, 6, 0),
+        i(Op::GetL, 5, 7, 6, 0),
+        i(Op::Some, 4, 5, 0, 0),
+        i(Op::New, 5, 2, 0, 0),
+        i(Op::Push, 7, 5, 0, 0),
+        i(Op::Ret, 7, 0, 0, 0),
     ];
-    let mixed_regs = [INTS, GROUPS, MAYBE, NODE, INT, INT, NODES, INT, NODE, NODE];
-    for (name, regs, code) in [
-        ("chain back", &back_regs[..], &back[..]),
-        ("chain mixed", &mixed_regs[..], &mixed[..]),
-    ] {
-        // The number of records comes in the first register, but the code wants it in 4.
-        let start = func(0, Some(NODE), regs, code);
-        let mut m = module(vec![start]);
-        m.funcs[0].code.insert(0, i(Op::Int, 4, 0, 0, 100_000));
-        for ins in &mut m.funcs[0].code {
-            if ins.op == Op::Loop {
-                ins.k += 1;
+    // What one node leads to is what another one leads to from now on. So something can move from where cleanup hasn't
+    // been to where it has.
+    let link = [
+        i(Op::LenL, 2, 0, 0, 0),
+        i(Op::MulIK, 3, 9, 0, 7),
+        i(Op::AddI, 3, 3, 1, 0),
+        i(Op::RemI, 3, 3, 2, 0),
+        i(Op::MulIK, 4, 9, 0, 13),
+        i(Op::RemI, 4, 4, 2, 0),
+        i(Op::GetL, 5, 0, 3, 0),
+        i(Op::GetL, 6, 0, 4, 0),
+        i(Op::GetF, 7, 5, 0, 2),
+        i(Op::SetF, 5, 8, 0, 2),
+        i(Op::SetF, 6, 7, 0, 2),
+        i(Op::GetF, 10, 5, 0, 0),
+        i(Op::SetF, 6, 10, 0, 0),
+        i(Op::Loop, 9, 1, 0, 0),
+        i(Op::Move, 11, 0, 0, 0),
+        i(Op::Ret, 11, 0, 0, 0),
+    ];
+    let link_regs = [
+        NODES, INT, INT, INT, INT, NODE, NODE, MAYBE, MAYBE, INT, INTS, NODES,
+    ];
+    // What a node leads to goes into the list, or into a new node, and only there. It may be in no list any more.
+    let take = |code: [Ins; 3]| {
+        let [first, second, third] = code;
+        let code = [
+            i(Op::Move, 8, 0, 0, 0),
+            i(Op::LenL, 2, 8, 0, 0),
+            i(Op::MulIK, 3, 7, 0, 7),
+            i(Op::RemI, 3, 3, 2, 0),
+            i(Op::GetL, 4, 8, 3, 0),
+            i(Op::GetF, 5, 4, 0, 2),
+            i(Op::SetF, 4, 6, 0, 2),
+            i(Op::JumpNil, 4, 5, 0, 11),
+            first,
+            second,
+            third,
+            i(Op::Nil, 5, 0, 0, 0),
+            i(Op::Move, 4, 9, 0, 0),
+            i(Op::Loop, 7, 1, 0, 1),
+            i(Op::Ret, 8, 0, 0, 0),
+        ];
+        // 10 to 12 are the fields of a new node.
+        let regs = [
+            NODES, INT, INT, INT, NODE, MAYBE, MAYBE, INT, NODES, NODE, INTS, GROUPS, MAYBE,
+        ];
+        func(2, Some(NODES), &regs, &code)
+    };
+    let nothing = i(Op::Int, 2, 0, 0, 0);
+    // The numbers of each node and of up to 4 that it leads to. They can go in a circle.
+    let walk = [
+        i(Op::TryL, 2, 0, 3, 9),
+        i(Op::Int, 4, 0, 0, 0),
+        i(Op::GetF, 5, 2, 0, 0),
+        i(Op::Push, 6, 5, 0, 0),
+        i(Op::GetF, 7, 2, 0, 2),
+        i(Op::JumpNil, 2, 7, 0, 7),
+        i(Op::Loop, 4, 1, 0, 2),
+        i(Op::AddIK, 3, 3, 0, 1),
+        i(Op::Back, 0, 0, 0, 0),
+        i(Op::Ret, 6, 0, 0, 0),
+    ];
+    let walk_regs = [NODES, INT, NODE, INT, INT, INTS, LISTS, MAYBE];
+    vec![
+        func(2, Some(TEXTS), &[TEXTS, INT, TEXT, TEXTS], &add_text),
+        turn(TEXTS, TEXT),
+        remove(TEXTS),
+        func(
+            2,
+            Some(NODES),
+            &[NODES, INT, INTS, GROUPS, MAYBE, NODE, INT, NODES],
+            &add_node,
+        ),
+        turn(NODES, NODE),
+        remove(NODES),
+        func(2, Some(NODES), &link_regs, &link),
+        take([i(Op::Push, 8, 4, 0, 0), nothing, nothing]),
+        take([i(Op::SetL, 8, 3, 4, 0), nothing, nothing]),
+        take([
+            i(Op::Some, 12, 4, 0, 0),
+            i(Op::New, 4, 10, 0, 0),
+            i(Op::SetL, 8, 3, 4, 0),
+        ]),
+        func(2, Some(LISTS), &walk_regs, &walk),
+    ]
+}
+
+/// What an app keeps is changed by many events, with pieces of cleanup between and inside them. It has to stay the same as
+/// without any cleanup.
+#[test]
+fn random_changes() {
+    let module = check(module(changes())).unwrap();
+    let mut seed = 5u64;
+    let mut below = |n: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) as i64 % n
+    };
+    // How much work at every chance, the room of an event, and how long a list gets.
+    let ways = [
+        (Some(1), 0, 8),
+        (None, 9 << 10, 20),
+        (Some(1), 0, 30),
+        (Some(2), 0, 4),
+        (Some(3), 9 << 10, 150),
+        (Some(4), 0, 50),
+        (None, 0, 150),
+        (Some(40), EVENT, 100),
+    ];
+    let limits = Limits {
+        bytes: 64 << 20,
+        ..LIMITS
+    };
+    for (always, event, longest) in &ways[..if cfg!(miri) { 2 } else { 8 }] {
+        let mut vms =
+            [*event, EVENT].map(|event| Vm::new(module.clone(), Limits { event, ..limits }));
+        vms[0].always_clean(*always);
+        vms[1].heap.clean_at(ALL);
+        let slots = [TEXTS, NODES].map(|ty| {
+            let [a, b] = &mut vms;
+            assert_eq!(a.add_slot(ty), b.add_slot(ty));
+            a.slots.len() - 1
+        });
+        let mut counts = [0; 2];
+        for round in 0..if cfg!(miri) { 25 } else { 3_000 } {
+            let which = below(2) as usize;
+            // Mostly adds something. The others need something in the list.
+            let func = match below(20) {
+                1 if counts[which] > 0 => 1,
+                2..=5 if counts[which] > 0 => 2,
+                n @ 6..=13 if counts[1] > 0 && which == 1 => n as usize / 2,
+                _ if counts[which] >= *longest => 2,
+                _ => 0,
+            };
+            let n = 1 + below(30) as u64;
+            for vm in &mut vms {
+                let list = vm.slot(slots[which]);
+                let list = vm.run(which * 3 + func, &[list, n]).unwrap().unwrap();
+                vm.set_slot(slots[which], list).unwrap();
+                counts[which] = vm.heap.lists[vm.slot(slots[which]) as usize].items.len();
+            }
+            if always.is_none() {
+                // Starts one if none runs.
+                vms[0].heap.clean_at(0);
+            }
+            for _ in 0..below(4) {
+                vms[0].clean(1 + below(60) as usize);
+            }
+            if round % 8 == 0 {
+                vms[0].heap.count();
+                let shown = vms.each_mut().map(|vm| {
+                    let texts = vm.show(vm.slot(slots[0]), TEXTS);
+                    let nodes = vm.run(10, &[vm.slot(slots[1]), 4]).unwrap().unwrap();
+                    texts + &vm.show(nodes, LISTS)
+                });
+                assert_eq!(shown[0], shown[1], "round {round}, {always:?} {event}");
             }
         }
-        let mut vm = Vm::new(check(m).unwrap(), CLEANUP);
-        let slot = vm.add_slot(NODE);
-        let first = vm.run(0, &[]).unwrap().unwrap();
-        vm.set_slot(slot, first).unwrap();
-        time_cleanup(&mut vm, &format!("{name:>15}"), |_| {});
     }
 }
 
-const CLEANUP: Limits = Limits {
-    steps: 1 << 40,
-    depth: 10,
-    bytes: 1 << 30,
-    event: 1 << 20,
-};
-
-fn time_cleanup(vm: &mut Vm, name: &str, mut before: impl FnMut(&mut Vm)) {
-    let mut times = [const { Vec::new() }; 3];
-    for _ in 0..101 {
-        vm.heap.mark(std::iter::empty());
-        vm.heap.sweep();
-        vm.heap.clean_at(usize::MAX);
-        before(vm);
-        let start = std::time::Instant::now();
-        vm.heap.mark(std::iter::empty());
-        let marked = start.elapsed();
-        vm.heap.sweep();
-        let both = start.elapsed();
-        for (times, time) in times.iter_mut().zip([marked, both - marked, both]) {
-            times.push(time.as_micros());
+/// A result that nobody kept may be freed by any piece of cleanup. After that it's no input any more, and before that it's as
+/// good as ever.
+#[test]
+fn a_value_that_cleanup_is_about_to_free() {
+    let make = [
+        i(Op::Text, 4, 0, 0, 0),
+        i(Op::SetM, 1, 4, 0, 0),
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let wait = [
+        i(Op::Int, 2, 0, 0, 50),
+        i(Op::Loop, 1, 2, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(0, Some(NODE), &[INTS, GROUPS, MAYBE, NODE, TEXT], &make),
+        func(1, Some(NODE), &[NODE, INT, INT], &wait),
+    ];
+    let module = check(module(funcs)).unwrap();
+    let (mut good, mut gone) = (0, 0);
+    for pieces in (0..40).step_by(if cfg!(miri) { 3 } else { 1 }) {
+        let mut vm = Vm::new(module.clone(), LIMITS);
+        vm.always_clean(Some(1));
+        let node = vm.run(0, &[]).unwrap().unwrap();
+        for _ in 0..pieces {
+            vm.clean(1);
+        }
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.run(1, &[node]))) {
+            Ok(node) => {
+                let node = node.unwrap().unwrap();
+                assert_eq!(vm.show(node, NODE), "([] {\"6162\":[]} nil)");
+                good += 1;
+            }
+            Err(why) => {
+                let why = why.downcast::<&str>().expect("a plain message");
+                assert_eq!(*why, "an input isn't a value of its type");
+                gone += 1;
+            }
         }
     }
-    vm.heap.count();
-    let shown = times.map(|mut times| {
-        times.sort_unstable();
-        format!("{:>5} {:>5}", times[50], times[100])
-    });
-    println!("{name}: {}", shown.join(" | "));
+    assert!(good > 0 && gone > 0, "{good} good, {gone} gone");
+}
+
+/// One large text after the other, each of them nearly half of all memory. Only one is in use at a time, so cleanup has to
+/// make room at once, in the middle of an event and also while it runs in pieces.
+#[test]
+fn makes_room_at_once() {
+    let size = if cfg!(miri) { 10 } else { 16 };
+    let code = [
+        i(Op::Int, 4, 0, 0, if cfg!(miri) { 6 } else { 20 }),
+        i(Op::Int, 2, 0, 0, size),
+        i(Op::Int, 1, 0, 0, 0),
+        i(Op::Text, 0, 0, 0, 0),
+        i(Op::Join, 0, 0, 0, 0),
+        i(Op::Loop, 1, 2, 0, 4),
+        i(Op::Loop, 3, 4, 0, 1),
+        i(Op::LenT, 1, 0, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let funcs = vec![func(0, Some(INT), &[TEXT, INT, INT, INT, INT], &code)];
+    let module = check(module(funcs)).unwrap();
+    for &(always, event) in ways() {
+        let limits = Limits {
+            bytes: (4 << size) + (8 << 10),
+            event,
+            ..LIMITS
+        };
+        let mut vm = Vm::new(module.clone(), limits);
+        vm.always_clean(always);
+        for _ in 0..3 {
+            assert_eq!(vm.run(0, &[]), Ok(Some(2 << size)), "{always:?} {event}");
+        }
+    }
+}
+
+/// Nothing tells cleanup about a change of what is kept, so it has to look at it again before it frees anything.
+#[test]
+fn what_is_kept_changes_during_cleanup() {
+    // Gives back what a node leads to, which nothing leads to after that.
+    let take = [
+        i(Op::GetF, 1, 0, 0, 2),
+        i(Op::SetF, 0, 2, 0, 2),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let make = [
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Some, 2, 3, 0, 0),
+        i(Op::New, 3, 0, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(0, Some(NODE), &[INTS, GROUPS, MAYBE, NODE], &make),
+        func(1, Some(MAYBE), &[NODE, MAYBE, MAYBE], &take),
+    ];
+    let mut vm = Vm::new(check(module(funcs)).unwrap(), LIMITS);
+    let first = vm.run(0, &[]).unwrap().unwrap();
+    vm.heap.clean_at(0);
+    // One piece finds the first node, but doesn't read it.
+    // SAFETY: the node is good, and nothing else is in use.
+    let more = unsafe {
+        vm.heap
+            .clean_between(&|found| found(Kind::Row(0), first), 0)
+    };
+    assert!(more && vm.heap.is_marking());
+    vm.heap.clean_at(ALL);
+    let second = vm.run(1, &[first]).unwrap().unwrap();
+    let kept = |found: &mut dyn FnMut(Kind, u64)| {
+        found(Kind::Row(0), first);
+        found(Kind::Row(0), second);
+    };
+    // SAFETY: these two are good, and nothing else is in use.
+    while unsafe { vm.heap.clean_between(&kept, 1) } {}
+    assert!(vm.heap.has(second, MAYBE));
+    assert_eq!(vm.show(second, MAYBE), "([] {} nil)");
+}
+
+/// Cleanup reads 64 records at a time. What a record that it hasn't read leads to moves to one that it has, at every moment
+/// of a cleanup and in both directions.
+#[test]
+fn a_record_moves_behind_cleanup() {
+    let make = [
+        i(Op::New, 5, 2, 0, 0),
+        i(Op::Some, 4, 5, 0, 0),
+        i(Op::New, 5, 2, 0, 0),
+        i(Op::Nil, 4, 0, 0, 0),
+        i(Op::Push, 7, 5, 0, 0),
+        i(Op::Loop, 1, 0, 0, 0),
+        i(Op::Ret, 7, 0, 0, 0),
+    ];
+    // Waits, and then moves it from the node at 2 to the one at 3.
+    let shift = [
+        i(Op::Loop, 4, 1, 0, 0),
+        i(Op::GetL, 5, 0, 2, 0),
+        i(Op::GetL, 6, 0, 3, 0),
+        i(Op::GetF, 7, 5, 0, 2),
+        i(Op::SetF, 5, 8, 0, 2),
+        i(Op::SetF, 6, 7, 0, 2),
+        i(Op::RetNone, 0, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(
+            1,
+            Some(NODES),
+            &[INT, INT, INTS, GROUPS, MAYBE, NODE, INT, NODES],
+            &make,
+        ),
+        func(
+            4,
+            None,
+            &[NODES, INT, INT, INT, INT, NODE, NODE, MAYBE, MAYBE],
+            &shift,
+        ),
+    ];
+    let module = check(module(funcs)).unwrap();
+    for wait in (0..60).step_by(if cfg!(miri) { 20 } else { 1 }) {
+        for (from, to) in [(0, 69), (69, 0)] {
+            let mut vm = Vm::new(module.clone(), LIMITS);
+            let slot = vm.add_slot(NODES);
+            let list = vm.run(0, &[70]).unwrap().unwrap();
+            vm.set_slot(slot, list).unwrap();
+            vm.always_clean(Some(20));
+            vm.run(1, &[vm.slot(slot), wait, from, to]).unwrap();
+            while vm.clean(20) {}
+            vm.heap.count();
+            let list = vm.show(vm.slot(slot), NODES);
+            assert_eq!(list.matches("([] {} nil)").count(), 70, "{wait} {from}");
+        }
+    }
+}
+
+/// Nothing leads to the new records, and no register could, while cleanup reads a list.
+#[test]
+fn a_new_record_that_nobody_wants() {
+    let main = [
+        i(Op::Int, 1, 0, 0, 50),
+        i(Op::Push, 2, 3, 0, 0),
+        i(Op::Loop, 0, 1, 0, 1),
+        i(Op::Int, 0, 0, 0, 0),
+        i(Op::Call, 0, 0, 0, 1),
+        i(Op::Loop, 0, 1, 0, 4),
+        i(Op::LenL, 0, 2, 0, 0),
+        i(Op::Ret, 0, 0, 0, 0),
+    ];
+    let make = [i(Op::New, 3, 0, 0, 0), i(Op::RetNone, 0, 0, 0, 0)];
+    let funcs = vec![
+        func(0, Some(INT), &[INT, INT, LISTS, INTS], &main),
+        func(0, None, &[INTS, GROUPS, MAYBE, NODE], &make),
+    ];
+    assert_eq!(answer(funcs, LIMITS), Ok("50".into()));
 }
