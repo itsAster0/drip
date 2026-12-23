@@ -450,8 +450,6 @@ versions, answers and closed scopes. With cleanup at every chance and with a tin
 ## Left out for now
 
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
-- **`private` parts of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
-  does, a `saved` with a `private` type anywhere in it doesn't build (E077), so none can get into a file as it is.
 - **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
@@ -477,7 +475,8 @@ The compiler also has to:
   - An enum that is kept in a record, and an item of several slots, have no shape for that record. Nobody sees it.
   - `Field::default` is a function without inputs that gives the default of the field. It's there for every field that has one, and it
     may not pause or set state. It may read constants of the module.
-  - `T!`, a function, a scope or a `private` type in a `saved` doesn't build.
+  - `T!`, a function or a scope in a `saved` doesn't build. `private T` has the shape of T, and `ScopeState::private` says that
+    something in the state is private.
 - Turn `Account.forget(..)` into `Forget`.
 - Refuse `else undo` in a function that a `single fn` can call, and in a `single fn` that gives no `T!`. Refuse a `single fn` that can
   wait for itself.

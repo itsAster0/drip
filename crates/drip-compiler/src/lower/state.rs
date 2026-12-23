@@ -421,11 +421,13 @@ impl<'t> Lower<'t> {
             self.types.scope(scope);
         }
         let means = self.types.means(&self.state_type(state), &mut vec![]);
+        let private = saved && self.types.holds_private(&self.state_type(state));
         self.tables.states.push(State {
             name,
             means,
             scope,
             saved,
+            private,
             first,
             after,
         });

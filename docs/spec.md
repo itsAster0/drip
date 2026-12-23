@@ -228,8 +228,9 @@ button("Dark") { dark = !dark }          // nothing else to do
   at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
   events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
-- **Nothing `private` can be saved yet**, also not deep inside of a type or as the key of a scope around it. It belongs in the phone's secure
-  store, which isn't built yet, and in a file it could be read as it is. The build says so. Use `state`, or save the rest without it.
+- **A value with something `private` in it is sealed** by the phone's secure store before it goes into the file, all of it. Nothing
+  else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
+  have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
@@ -518,7 +519,7 @@ for one of four abilities:
 | `Equal` | `==` | Everything except functions, and lists or maps of them |
 | `Order` | `<` and `sort` | Numbers, text, dates and times |
 | `Key` | Being the key of a map | `int`, `text`, plain enums, and `new` types of these |
-| `Save` | Being `saved` | Everything except functions, handles and what is private |
+| `Save` | Being `saved` | Everything except functions and handles |
 
 Types have these by themselves. Nobody writes them down for a type, and there are no others. The build makes
 one version for each way a value is stored, and only those that are used.

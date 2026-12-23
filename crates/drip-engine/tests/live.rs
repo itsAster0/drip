@@ -6,7 +6,7 @@ mod toy;
 
 use drip_code::border::Value;
 use drip_engine::live::{APP, Out};
-use drip_engine::saved::Saved;
+use drip_engine::saved::{Saved, ToyVault};
 use toy::{App, CARD, Ins, Ins::*, Module};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
@@ -951,7 +951,10 @@ impl Folder {
     /// The app starts with what an earlier one left here.
     fn start(&self, mut module: Module) -> App {
         module.saved = vec![LIKES, OTHER];
-        App::with(module, Some(Saved::open(&self.0).expect("it opens")))
+        App::with(
+            module,
+            Some(Saved::open(&self.0, ToyVault::default()).expect("it opens")),
+        )
     }
 }
 

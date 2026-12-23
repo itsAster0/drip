@@ -103,7 +103,8 @@ fn text(module: &Module) -> String {
     }
     for state in &module.states {
         out += &format!(
-            "state {}: {} in {} = {}\n",
+            "{}state {}: {} in {} = {}\n",
+            if state.private { "private " } else { "" },
             state.name,
             state.means,
             kind(state.scope),
@@ -119,8 +120,12 @@ fn text(module: &Module) -> String {
         );
     }
     for start in &module.starts {
-        let after = if start.after { "after " } else { "" };
-        out += &format!("{after}start {} = {}\n", start.name, start.func);
+        let when = match (start.after, start.every) {
+            (true, _) => "after ",
+            (_, true) => "every ",
+            _ => "",
+        };
+        out += &format!("{when}start {} = {}\n", start.name, start.func);
     }
     for group in &module.groups {
         out += &format!("group {group:?}\n");

@@ -97,6 +97,7 @@ pub(crate) struct State {
     pub scope: Option<Id>,
     #[expect(dead_code, reason = "emit needs it to write shapes")]
     pub saved: bool,
+    pub private: bool,
     pub first: FuncId,
     /// What starts it again.
     pub after: Option<usize>,

@@ -506,7 +506,7 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<u16>], shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<(u16, bool)>], shapes: Shapes) {
         if let Some(store) = &mut self.store {
             store.learn(version, code, saved, shapes, &self.vm);
         }
@@ -532,9 +532,12 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-/// The shape of each state, when it's a `saved`.
-fn saved_states(module: &Checked) -> Vec<Option<u16>> {
-    module.states.iter().map(|state| state.saved).collect()
+/// The shape of each state, when it's a `saved`, and whether something in it is private.
+fn saved_states(module: &Checked) -> Vec<Option<(u16, bool)>> {
+    let states = module.states.iter();
+    states
+        .map(|state| Some((state.saved?, state.private)))
+        .collect()
 }
 
 /// For what runs in no task.

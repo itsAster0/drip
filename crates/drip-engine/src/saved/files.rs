@@ -6,7 +6,7 @@ use std::mem;
 use super::Error;
 use super::disk::Disk;
 use super::format::{End, Reader, Records, VERSION, header, put_change};
-use super::values::{Batch, Bytes, Changes, Side, Value, Values};
+use super::values::{Batch, Changes, Side, Values};
 
 const KEPT: &str = "saved";
 const NEW: &str = "saved.new";
@@ -148,7 +148,7 @@ impl<D: Disk> Files<D> {
         self.remove_litter()
     }
 
-    /// Writes all of it or, as far as `open` can see, nothing. After an error the changes are only in memory, and the next
+    /// `batch` is sealed. Writes all of it or, as far as `open` can see, nothing. After an error the changes are only in memory, and the next
     /// call writes them too, also when its own batch is empty.
     pub fn write(&mut self, batch: &Batch) -> io::Result<()> {
         let (kept, fetched) = self.split(&batch.changes);
@@ -181,8 +181,13 @@ impl<D: Disk> Files<D> {
             if to_fetched != Some(true) && self.values.fetched.map.contains_key(key) {
                 put_change(&mut fetched, key, None);
             }
-            if let Some(Value { bytes, fetched: f }) = change {
-                put_change(if *f { &mut fetched } else { &mut kept }, key, Some(bytes));
+            if let Some(value) = change {
+                let out = if value.fetched {
+                    &mut fetched
+                } else {
+                    &mut kept
+                };
+                put_change(out, key, Some((&value.bytes, value.private)));
             }
         }
         (kept, fetched)
@@ -288,8 +293,9 @@ impl<D: Disk> Files<D> {
         let mut end = End::EMPTY;
         let mut out = header(VERSION).to_vec();
         let mut body = front.to_vec();
-        for (key, value) in &side(&self.values).map {
-            put_change(&mut body, key, Some(value));
+        let side = side(&self.values);
+        for (key, value) in &side.map {
+            put_change(&mut body, key, Some((value, side.private.contains(key))));
             if body.len() >= self.piece {
                 end.add_record(&mut out, &body);
                 self.disk.append(name, &out)?;
@@ -333,7 +339,7 @@ fn read(disk: &impl Disk, name: &str) -> Result<Option<Vec<u8>>, Error> {
 fn replay(side: &mut Side, changes: Vec<super::format::Read>) {
     for (key, value) in changes {
         match value {
-            Some(value) => side.set(Bytes::from(key), Bytes::from(value)),
+            Some((value, private)) => side.set(key.into(), value.into(), private),
             None => side.remove(key),
         }
     }

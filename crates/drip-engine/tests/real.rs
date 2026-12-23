@@ -14,7 +14,7 @@ use drip_code::{
     Type,
 };
 use drip_engine::live::{APP, End, Live, Out, Outside};
-use drip_engine::saved::Saved;
+use drip_engine::saved::{Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use orders::{Runs, What, splits_and_fetches};
 
@@ -434,7 +434,12 @@ fn all_orders_are_the_same() {
 fn saved_comes_back() {
     let folder = std::env::temp_dir().join(format!("drip-real-{}", std::process::id()));
     std::fs::create_dir(&folder).unwrap();
-    let start = |shape| Real::new(What::Fetch(1, shape), Some(Saved::open(&folder).unwrap()));
+    let start = |shape| {
+        Real::new(
+            What::Fetch(1, shape),
+            Some(Saved::open(&folder, ToyVault::default()).unwrap()),
+        )
+    };
     let mut app = start(0);
     for func in [3, 1] {
         app.event(APP, func);

@@ -27,8 +27,7 @@ view Settings() {
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
 - A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the
   new value a new name.
-- Functions and handles, such as an `Image`, can't be saved. Nothing `private` can either, until the phone's secure store is built.
-  Keep it in a `state`.
+- Functions and handles, such as an `Image`, can't be saved. What is `private` can, and the phone's secure store seals it.
 
 ## Scopes
 
