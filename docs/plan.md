@@ -100,7 +100,6 @@ more, and damaged source never crashes it.
 - [x] Fields that only their own file can set
 - [x] An error message for each rule in the spec, with a way to fix it
 - [ ] Two plugins that do the same effect stop the build. Nothing in a file says yet which effect a plugin does
-- [ ] A screen that is `in` a scope is opened only where that scope is open
 - [x] A code for each error, `drip explain`, `--json` and `drip fix`
 - [x] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
 - [x] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
