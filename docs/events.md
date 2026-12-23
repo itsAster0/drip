@@ -346,7 +346,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope or opens one. For the app itself, `parent`, `kind` and `key` are 0.
     /// So is the `key` of a view, whose kind has none.
     fn open(
         &mut self,
@@ -509,12 +509,11 @@ The compiler also has to:
 
 ## What the model added
 
-`model/README.md` says what is proved, and [live](live.md) has the rules of the engine. Version 4 of the bytes, with `shapes` and
-`Forget`, isn't in the model yet, and neither is the count of steps for a whole event.
+`model/README.md` says what is proved, and [live](live.md) has the rules of the engine.
 
 | File | |
 |---|---|
-| `Code` `Read` `Check` `States` | The type, the five tables, the flags and the twelve instructions, version 3 of the bytes |
+| `Code` `Read` `Check` `States` | The type, the seven tables, the flags and the thirteen instructions, version 4 of the bytes |
 | `Run` | States and scopes. At each pause, any answer and any change by others of the right types. `never_wrong` then holds for tasks that wait, and for two versions |
 | `Share` | The mark for states, notes, and what goes from one task to another |
 | `Live` | `together`, `Undo` that goes on, `Quit`, failures as results, first values, starts with `after`. Then `state_is_history`, `one_run` and `cleanup_unseen` again |

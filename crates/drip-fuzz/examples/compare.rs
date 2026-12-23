@@ -2,7 +2,7 @@
 //! them damaged. `compare run <bytes of an event> [work]` reads such a stream and writes a line for each. With `work` it
 //! cleans up all the time, in pieces of this much. `model/compare` runs both sides.
 
-use drip_code::{Bug, Op, check, decode, encode};
+use drip_code::{Bug, Module, Op, check, decode, encode};
 use drip_vm::{Limits, Vm};
 use std::io::{self, BufWriter, Read, Write};
 
@@ -52,13 +52,24 @@ fn main() -> io::Result<()> {
             let (count, seed): (u64, u64) = (args[1].parse().unwrap(), args[2].parse().unwrap());
             for seed in seed..seed + count {
                 // A quarter has tasks and states, and a quarter of these is damaged too.
-                let mut bytes = encode(&if seed / 4 % 4 == 0 {
+                let tasks = seed / 4 % 4 == 0;
+                let module = if tasks {
                     drip_fuzz::random_tasks(seed, seed)
                 } else {
                     drip_fuzz::random_module(seed)
-                });
+                };
+                let mut bytes = encode(&module);
                 if seed.is_multiple_of(4) {
+                    // Most of the bytes are code, so half of these only have mistakes in what comes before it.
+                    let code = if tasks && seed / 16 % 2 == 0 {
+                        let funcs = vec![];
+                        let tables = Module { funcs, ..module };
+                        bytes.split_off(encode(&tables).len() - 4)
+                    } else {
+                        vec![]
+                    };
                     bytes = drip_fuzz::damage(&bytes, seed);
+                    bytes.extend(code);
                 }
                 out.write_all(&(bytes.len() as u32).to_le_bytes())?;
                 out.write_all(&bytes)?;

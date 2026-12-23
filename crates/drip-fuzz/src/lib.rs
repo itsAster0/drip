@@ -2,6 +2,7 @@
 
 mod engine;
 mod module;
+mod shapes;
 
 pub use engine::{Seen, Simple};
 pub use module::{moved, random_module, random_tasks};

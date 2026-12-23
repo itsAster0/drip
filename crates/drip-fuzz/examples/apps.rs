@@ -2,7 +2,7 @@
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
-use drip_code::views::Held;
+use drip_code::views::{Held, Hears, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};
@@ -29,9 +29,23 @@ struct Listener<'a, E> {
     changes: &'a mut Vec<(Cell, u64)>,
     /// Each answer of `current`: around, kind, scope
     currents: RefCell<Vec<[u64; 3]>>,
+    /// What it told, as an effect and its inputs
+    told: Vec<(u32, Vec<String>)>,
 }
 
-impl<E: Engine> drip_code::views::Hears for Listener<'_, E> {}
+impl<E: Engine> Hears for Listener<'_, E> {
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+        let inputs = inputs.map(|input| match input {
+            Told::Nil => text(&Value::Nil),
+            Told::Int(n) => text(&Value::Int(n)),
+            Told::Num(x) => text(&Value::Num(x)),
+            Told::Bool(b) => text(&Value::Bool(b)),
+            Told::Text(it) => text(&Value::Text(it.into())),
+            Told::Held(_) => "held".into(),
+        });
+        self.told.push((effect, inputs.collect()));
+    }
+}
 
 impl<E: Engine> Engine for Listener<'_, E> {
     fn changes(&mut self, cell: Cell, old: u64) {
@@ -123,9 +137,14 @@ impl Recorder {
             engine: &mut any,
             changes: &mut self.changes,
             currents: RefCell::default(),
+            told: vec![],
         };
         let gave = run(&mut self.vm, &mut listener);
-        let currents = listener.currents.into_inner();
+        let (currents, told) = (listener.currents.into_inner(), listener.told);
+        for (effect, inputs) in told {
+            let line = format!("tells {} {}", self.vm.text(effect), inputs.join(" "));
+            self.show(line);
+        }
         self.number(currents.len() as u64);
         currents
             .iter()
@@ -162,7 +181,7 @@ impl<E: Engine> Any for E {
     }
 }
 
-impl drip_code::views::Hears for &mut dyn Any {}
+impl Hears for &mut dyn Any {}
 
 impl Engine for &mut dyn Any {
     fn changes(&mut self, cell: Cell, old: u64) {
@@ -319,17 +338,20 @@ impl Interpreter for Recorder {
         self.vm.begin_part(task, caller, part);
     }
     fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
-        self.call(10, &[task]);
+        self.call(10, &[task, *used]);
         let rest = self.with(engine, |vm, engine| {
             Interpreter::run(vm, task, used, engine)
         });
+        self.number(*used);
         let what = match rest {
             Rest::Ask { effect } => format!("ask {}", self.vm.text(effect)),
             Rest::Single { start, scope } => format!("single {} {scope}", self.vm.text(start)),
             Rest::Together { parts } => format!("together {parts}"),
             // The number of the key is the interpreter's own.
             Rest::Open { parent, kind, .. } => format!("open {parent} {kind}"),
-            Rest::Forget { parent, kind, .. } => format!("forget {parent} {kind}"),
+            Rest::Forget { parent, kind, key } => {
+                format!("forget {parent} {kind} {}", shown(&self.vm.key_values(key)))
+            }
             Rest::Close { scope } => format!("close {scope}"),
             Rest::Undo => "undo".into(),
             Rest::Done => "done".into(),
@@ -399,13 +421,19 @@ impl Interpreter for Recorder {
     }
 }
 
-/// Another version of the module: with other code, and in some with a state that is new, gone or of another meaning.
+/// Another version of the module: with other code, and in some with a state that is new, gone or of another meaning, or with another
+/// kind of scope of the same name.
 fn second(seed: u64) -> Option<Checked> {
     let mut m = moved(random_tasks(seed, seed + 1));
+    if seed.is_multiple_of(5) {
+        m.scopes[1].many = true;
+    }
     if seed.is_multiple_of(3) {
         m.states[0].means = "other".into();
     } else if seed % 3 == 1 {
         m.states.pop();
+        // It may have been one of theirs.
+        m.sources.clear();
         let count = m.states.len() as i32;
         for ins in m.funcs.iter_mut().flat_map(|f| &mut f.code) {
             if matches!(ins.op, Op::GetS | Op::SetS) && ins.k == count {
@@ -428,7 +456,8 @@ fn app(seed: u64) -> Option<(Vec<u8>, String)> {
     let first = check(random_tasks(seed, seed)).ok()?;
     let second = second(seed)?;
     let limits = Limits {
-        steps: 2_000,
+        // Each run counts as 1,000 of them.
+        steps: 10_000,
         depth: 200,
         // The model only counts what an `Ask` copies.
         copies: 1_000_000,
