@@ -66,7 +66,7 @@
 //! |---|---|
 //! | `Back`, `Loop`, `Each`, `Call` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
-//! | `Insert` | The length of the list `a` before it / 64, rounded down |
+//! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
 //! | `SplitT`, `FindT`, `CutT` | The bytes of `b` / 512, rounded down |
 //! | `LtT` | The bytes of the shorter one of `b` and `c` / 512, rounded down |
 //!

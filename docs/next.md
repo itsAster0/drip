@@ -92,7 +92,8 @@ a bug shows its line.
 - **`SumF` of `Int`** is `Bug::Overflow` only when the whole sum is too large, whatever the order.
 - **`SumF` of `Num`** adds item n to lane n % 4, then lanes 0 and 1, 2 and 3, and those two. A loop can give another last digit.
   So the compiler uses it for `sum` in the library, and never in place of a loop.
-- `SumF`, `Append` and `JoinL` use a step for each 64 items of b, and `Insert` for each 64 of a. Fewer than 64 use none. Steps
+- `SumF`, `Append` and `JoinL` use a step for each 64 items of b, and `Insert`, `RemoveL` and
+  `RemoveM` for each 64 of a. Fewer than 64 use none. Steps
   come before any other bug.
 - **Copying is limited too.** The interpreter counts the items that a change copies, up to a limit that is `Bug::Time`. The model
   doesn't know about copies, so the two are compared without this limit.
