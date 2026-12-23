@@ -3,6 +3,7 @@ import Drip.Read
 import Drip.Check
 import Drip.Run
 import Drip.Show
+import Drip.Proof
 import Drip.States
 import Drip.Num
 import Drip.Text

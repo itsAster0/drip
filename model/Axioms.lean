@@ -6,6 +6,8 @@ import Drip
 #print axioms Drip.after_good
 #print axioms Drip.run_good
 #print axioms Drip.never_wrong
+#print axioms Drip.set_holds
+#print axioms Drip.results_good
 #print axioms Drip.Live.state_is_history
 #print axioms Drip.Live.undo_leaves_others
 #print axioms Drip.Live.changes_own
