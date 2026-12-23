@@ -1,0 +1,1632 @@
+use super::write::change;
+use super::*;
+
+/// SplitMix64. The same seed always gives the same test.
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        ((z ^ (z >> 31)) % n as u64) as usize
+    }
+
+    fn percent(&mut self, chance: usize) -> bool {
+        self.below(100) < chance
+    }
+
+    fn pick<T: Copy>(&mut self, items: &[T]) -> T {
+        items[self.below(items.len())]
+    }
+}
+
+/// Measures as if every letter were 10 wide and every line 20 tall. Lines break between words, and inside one that is
+/// too long.
+#[derive(Default)]
+struct Ruler {
+    calls: usize,
+    questions: usize,
+}
+
+impl Ruler {
+    fn measure(&mut self, block: &[u8]) -> Vec<u8> {
+        self.calls += 1;
+        let answers: Vec<[i32; 3]> = read_questions(block)
+            .unwrap()
+            .iter()
+            .map(|(width, paragraph)| {
+                self.questions += 1;
+                let text: String = paragraph
+                    .pieces
+                    .iter()
+                    .map(|piece| piece.text.as_str())
+                    .collect();
+                let fits = if *width < 0 {
+                    usize::MAX
+                } else {
+                    (*width as usize / 10).max(1)
+                };
+                let (mut lines, mut line, mut widest) = (1, 0, 0);
+                for word in text.split(' ') {
+                    let mut word = word.chars().count();
+                    if line > 0 && line + 1 + word > fits {
+                        lines += 1;
+                        line = 0;
+                    }
+                    line += usize::from(line > 0);
+                    while line + word > fits {
+                        word -= fits - line;
+                        widest = widest.max(fits);
+                        lines += 1;
+                        line = 0;
+                    }
+                    line += word;
+                    widest = widest.max(line);
+                }
+                if paragraph.lines > 0 {
+                    lines = lines.min(i32::from(paragraph.lines));
+                }
+                [widest as i32 * 10, lines * 20, 15]
+            })
+            .collect();
+        write_answers(&answers)
+    }
+}
+
+fn words(text: &str) -> Content {
+    Content::Text(Paragraph {
+        pieces: vec![Piece {
+            text: text.into(),
+            style: Style::default(),
+        }],
+        ..Paragraph::default()
+    })
+}
+
+fn window(width: i32, height: i32) -> Tree {
+    let mut tree = Tree::new();
+    tree.set_window(width, height, 1.0, false);
+    tree
+}
+
+fn put(tree: &mut Tree, parent: Id, kind: Kind, values: Values) -> Id {
+    let id = tree.add(kind);
+    tree.set_values(id, values).unwrap();
+    tree.insert(parent, usize::MAX, id).unwrap();
+    id
+}
+
+fn put_leaf(tree: &mut Tree, parent: Id, content: Content, values: Values) -> Id {
+    let id = tree.add_leaf(content);
+    tree.set_values(id, values).unwrap();
+    tree.insert(parent, usize::MAX, id).unwrap();
+    id
+}
+
+fn put_text(tree: &mut Tree, parent: Id, text: &str) -> Id {
+    put_leaf(tree, parent, words(text), Values::default())
+}
+
+fn sized(width: Size, height: Size) -> Values {
+    Values {
+        size: [width, height],
+        ..Values::default()
+    }
+}
+
+fn padded(pad: f32, gap: f32) -> Values {
+    Values {
+        pad: [[pad; 2]; 2],
+        gap,
+        ..Values::default()
+    }
+}
+
+fn lay_out(tree: &mut Tree) {
+    tree.layout(&mut |block| Ruler::default().measure(block))
+        .unwrap();
+}
+
+/// x, y, width, height in the parent.
+fn place(tree: &Tree, id: Id) -> [i32; 4] {
+    let ([x, y], [width, height]) = (tree.at(id).unwrap(), tree.size(id).unwrap());
+    [x, y, width, height]
+}
+
+const FILL: Size = Size::Fill(1.0);
+const DOWN: Kind = Kind::Scroll { across: false };
+
+/// The attendance screen of docs/examples: rows that scroll, and a button that stays below them.
+#[test]
+fn a_screen_of_the_spec() {
+    let mut tree = window(400, 600);
+    let mut screen = padded(16.0, 12.0);
+    screen.size[Y] = FILL;
+    let screen = put(&mut tree, WINDOW, Kind::Column, screen);
+    let list = put(
+        &mut tree,
+        screen,
+        DOWN,
+        Values {
+            gap: 12.0,
+            ..sized(Size::Fit, FILL)
+        },
+    );
+    let mut cards = Vec::new();
+    for _ in 0..9 {
+        let card = put(&mut tree, list, Kind::Box, padded(16.0, 8.0));
+        let title = put_text(&mut tree, card, "Introduction to the Theory of Computation");
+        let row = put(
+            &mut tree,
+            card,
+            Kind::Row,
+            Values {
+                justify: Justify::Between,
+                ..Values::default()
+            },
+        );
+        let (left, right) = (
+            put_text(&mut tree, row, "9 of 10"),
+            put_text(&mut tree, row, "Can skip 2"),
+        );
+        cards.push((card, title, row, left, right));
+    }
+    let button = put(
+        &mut tree,
+        screen,
+        Kind::Box,
+        Values {
+            align: Some(Align::Centre),
+            ..padded(12.0, 0.0)
+        },
+    );
+    let label = put_text(&mut tree, button, "Refresh");
+    lay_out(&mut tree);
+
+    assert_eq!(place(&tree, screen), [0, 0, 400, 600]);
+    assert_eq!(place(&tree, button), [16, 540, 368, 44]);
+    assert_eq!(place(&tree, label), [149, 12, 70, 20]);
+    assert_eq!(place(&tree, list), [16, 16, 368, 512]);
+    let (card, title, row, left, right) = cards[1];
+    assert_eq!(place(&tree, card), [0, 112, 368, 100]);
+    assert_eq!(place(&tree, title), [16, 16, 336, 40], "a long title wraps");
+    assert_eq!(place(&tree, row), [16, 64, 336, 20]);
+    assert_eq!(place(&tree, left), [0, 0, 70, 20]);
+    assert_eq!(place(&tree, right), [236, 0, 100, 20]);
+    assert_eq!(tree.nodes[list as usize].inside, [368, 9 * 100 + 8 * 12]);
+}
+
+#[test]
+fn a_long_text_gives_way_and_a_short_one_stays_whole() {
+    let mut tree = window(300, 600);
+    let row = put(
+        &mut tree,
+        WINDOW,
+        Kind::Row,
+        Values {
+            gap: 10.0,
+            ..Values::default()
+        },
+    );
+    let icon = put_leaf(
+        &mut tree,
+        row,
+        Content::Canvas(Vec::new()),
+        sized(Size::Fixed(24.0), Size::Fixed(24.0)),
+    );
+    let title = put_text(&mut tree, row, "Data structures and algorithms");
+    let percent = put_text(&mut tree, row, "82%");
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, icon), [0, 8, 24, 24]);
+    assert_eq!(place(&tree, title), [34, 0, 226, 40]);
+    assert_eq!(place(&tree, percent), [270, 10, 30, 20]);
+
+    // One that takes what is left leaves the others whole, but doesn't vanish next to a very long one.
+    tree.set_values(title, sized(FILL, Size::Fit)).unwrap();
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, title), [34, 0, 226, 40]);
+    tree.set_content(title, words("Name")).unwrap();
+    tree.set_content(
+        percent,
+        words("somebody with a very long address at example"),
+    )
+    .unwrap();
+    lay_out(&mut tree);
+    assert_eq!(tree.size(title).unwrap()[X], 40);
+    assert_eq!(tree.size(percent).unwrap()[X], 300 - 24 - 20 - 40);
+}
+
+#[test]
+fn shares_parts_and_limits() {
+    let mut tree = window(400, 600);
+    let row = put(
+        &mut tree,
+        WINDOW,
+        Kind::Row,
+        Values {
+            gap: 10.0,
+            ..sized(Size::Fit, Size::Fixed(50.0))
+        },
+    );
+    let half = put(&mut tree, row, Kind::Box, sized(Size::Part(0.5), FILL));
+    let one = put(
+        &mut tree,
+        row,
+        Kind::Box,
+        sized(Size::Fill(1.0), Size::Part(0.5)),
+    );
+    let two = put(
+        &mut tree,
+        row,
+        Kind::Box,
+        Values {
+            largest: [90.0; 2],
+            ..sized(Size::Fill(2.0), FILL)
+        },
+    );
+    lay_out(&mut tree);
+    // Half of what the gaps leave. The third stops at its limit, and the second gets the rest.
+    assert_eq!(place(&tree, half), [0, 0, 190, 50]);
+    assert_eq!(place(&tree, one), [200, 13, 100, 25]);
+    assert_eq!(place(&tree, two), [310, 0, 90, 50]);
+
+    // Something that takes what is left, in a parent that is as large as what is inside: both are as wide as the wider.
+    let holder = put(
+        &mut tree,
+        WINDOW,
+        Kind::Column,
+        Values {
+            align: Some(Align::Start),
+            ..Values::default()
+        },
+    );
+    let dialog = put(&mut tree, holder, Kind::Row, Values::default());
+    let (yes, no) = (
+        put_text(&mut tree, dialog, "OK"),
+        put_text(&mut tree, dialog, "Not now"),
+    );
+    tree.set_values(yes, sized(FILL, Size::Fit)).unwrap();
+    tree.set_values(no, sized(FILL, Size::Fit)).unwrap();
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, yes), [0, 0, 70, 20]);
+    assert_eq!(place(&tree, no), [70, 0, 70, 20]);
+    assert_eq!(place(&tree, dialog), [0, 0, 140, 20]);
+}
+
+#[test]
+fn stack_grid_space_and_pictures() {
+    let mut tree = window(400, 600);
+    let stack = put(
+        &mut tree,
+        WINDOW,
+        Kind::Stack,
+        Values {
+            align: Some(Align::End),
+            justify: Justify::End,
+            ..sized(FILL, FILL)
+        },
+    );
+    let toast = put_text(&mut tree, stack, "Saved");
+    let grid = put(
+        &mut tree,
+        WINDOW,
+        Kind::Grid(Columns::Smallest(120.0)),
+        Values {
+            gap: 10.0,
+            ..Values::default()
+        },
+    );
+    let cells: Vec<Id> = (0..4)
+        .map(|i| put_text(&mut tree, grid, ["a", "b c", "d", "e"][i]))
+        .collect();
+    let row = put(&mut tree, WINDOW, Kind::Row, Values::default());
+    let left = put_text(&mut tree, row, "left");
+    put(&mut tree, row, Kind::Space, Values::default());
+    let right = put_text(&mut tree, row, "right");
+    let column = put(&mut tree, WINDOW, Kind::Column, Values::default());
+    let source = || Content::Image {
+        source: "a.png".into(),
+        fit: Fit::Fit,
+        tint: Color::None,
+    };
+    let photo = put_leaf(&mut tree, column, source(), Values::default());
+    let small = put_leaf(
+        &mut tree,
+        column,
+        source(),
+        sized(Size::Fit, Size::Fixed(30.0)),
+    );
+    tree.set_own_size(photo, [800, 600]).unwrap();
+    tree.set_own_size(small, [800, 600]).unwrap();
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, toast), [350, 580, 50, 20]);
+    let grid: Vec<_> = cells.iter().map(|&cell| place(&tree, cell)).collect();
+    assert_eq!(
+        grid,
+        [
+            [0, 0, 127, 20],
+            [137, 0, 126, 20],
+            [273, 0, 127, 20],
+            [0, 30, 127, 20]
+        ]
+    );
+    assert_eq!(
+        (tree.at(left).unwrap()[X], tree.at(right).unwrap()[X]),
+        (0, 350)
+    );
+    assert_eq!(
+        place(&tree, photo),
+        [0, 0, 400, 300],
+        "a picture keeps its shape"
+    );
+    assert_eq!(place(&tree, small), [0, 300, 40, 30]);
+}
+
+#[test]
+fn neighbours_touch_and_right_to_left_mirrors() {
+    for right_to_left in [false, true] {
+        for width in 90..130 {
+            let mut tree = Tree::new();
+            tree.set_window(width, 100, 2.625, right_to_left);
+            let row = put(
+                &mut tree,
+                WINDOW,
+                Kind::Row,
+                Values {
+                    pad: [[3.0, 1.0], [0.0; 2]],
+                    ..Values::default()
+                },
+            );
+            let kids: Vec<Id> = (0..7)
+                .map(|_| put(&mut tree, row, Kind::Box, sized(FILL, FILL)))
+                .collect();
+            lay_out(&mut tree);
+            let mut places: Vec<_> = kids.iter().map(|&kid| place(&tree, kid)).collect();
+            if right_to_left {
+                places.reverse();
+            }
+            // 3 and 1 units are 8 and 3 pixels.
+            let (left, right) = if right_to_left { (3, 8) } else { (8, 3) };
+            assert_eq!(places[0][0], left);
+            assert_eq!(places[6][0] + places[6][2], width - right);
+            for two in places.windows(2) {
+                assert_eq!(two[0][0] + two[0][2], two[1][0]);
+                assert!((two[0][2] - two[1][2]).abs() <= 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scroll_is_as_large_inside_as_its_children() {
+    let mut tree = window(300, 200);
+    let scroll = |tree: &mut Tree| {
+        let values = Values {
+            gap: 10.0,
+            ..padded(5.0, 10.0)
+        };
+        let across = put(tree, WINDOW, Kind::Scroll { across: true }, values);
+        let kids = [0; 3].map(|_| put(tree, across, Kind::Box, sized(Size::Part(0.8), FILL)));
+        (across, kids)
+    };
+    let (across, kids) = scroll(&mut tree);
+    let text = put_text(&mut tree, kids[0], "words in a card");
+    let mut screen = Screen::new();
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    // 0.8 of 300 - 10.
+    assert_eq!(place(&tree, kids[1]), [247, 5, 232, 20]);
+    assert_eq!(tree.size(text).unwrap(), [232, 20]);
+    assert_eq!(screen.nodes[&across].scroll, Some((true, [726, 30])));
+    assert_eq!(screen.nodes[&across].scrolled, [0, 0]);
+
+    // From right to left the start is at the right, and it stays there when more comes.
+    let (mut tree, mut screen) = (Tree::new(), Screen::new());
+    tree.set_window(300, 200, 1.0, true);
+    let (across, _) = scroll(&mut tree);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&across].scrolled, [726 - 300, 0]);
+    let more = put(
+        &mut tree,
+        across,
+        Kind::Box,
+        sized(Size::Fixed(100.0), FILL),
+    );
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(place(&tree, more)[0], 5);
+    assert_eq!(screen.nodes[&across].scrolled, [836 - 300, 0]);
+
+    // One that left the screen and comes back is a new one for the renderer.
+    let away = tree.add(Kind::Column);
+    tree.insert(away, 0, across).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(!screen.nodes.contains_key(&across));
+    tree.insert(WINDOW, 0, across).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&across].scrolled, [836 - 300, 0]);
+    check_screen(&tree, &screen);
+}
+
+#[test]
+fn texts_are_asked_for_together_and_remembered() {
+    let mut tree = window(200, 2000);
+    let mut ruler = Ruler::default();
+    let column = put(&mut tree, WINDOW, Kind::Column, Values::default());
+    let mut rows = Vec::new();
+    for i in 0..100 {
+        let row = put(&mut tree, column, Kind::Row, Values::default());
+        rows.push(put_text(
+            &mut tree,
+            row,
+            &format!("a long text that wraps {i}"),
+        ));
+        put_text(&mut tree, row, "Present");
+    }
+    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    // How wide all want to be, with "Present" only once, and then how tall the long ones are.
+    assert_eq!((ruler.calls, ruler.questions), (2, 201));
+    tree.set_content(rows[3], words("a long text that wraps 4"))
+        .unwrap();
+    tree.set_window(200, 1000, 1.0, true);
+    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    assert_eq!((ruler.calls, ruler.questions), (2, 201));
+    // An answer that can't be right is an error, and the next try starts again.
+    tree.set_content(rows[3], words("new")).unwrap();
+    assert!(tree.layout(&mut |_| vec![0; 11]).is_err());
+    assert!(tree.layout(&mut |_| write_answers(&[[-1, 0, 0]])).is_err());
+    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    assert_eq!(tree.size(rows[3]).unwrap(), [30, 20]);
+}
+
+/// Rows of 8 nodes, all of them in the tree. Gives their titles and the scroll.
+fn many_rows(count: usize) -> (Tree, Vec<Id>, Id) {
+    let mut tree = window(1080, 2400);
+    let scroll = put(
+        &mut tree,
+        WINDOW,
+        DOWN,
+        Values {
+            gap: 12.0,
+            ..sized(FILL, FILL)
+        },
+    );
+    let mut titles = Vec::new();
+    for i in 0..count {
+        titles.push(row_of_eight(&mut tree, scroll, i));
+    }
+    (tree, titles, scroll)
+}
+
+/// A card as in the attendance example. Gives its title.
+fn row_of_eight(tree: &mut Tree, parent: Id, i: usize) -> Id {
+    let card = put(tree, parent, Kind::Box, padded(16.0, 8.0));
+    tree.set_look(
+        card,
+        Some(Look {
+            fill: Color::Named(1),
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+    tree.set_hears(card, 1).unwrap();
+    let title = put_text(
+        tree,
+        card,
+        &format!(
+            "Course {i} with a name that is rather long, so that it needs two lines or even three of them, as {i} does"
+        ),
+    );
+    put_text(tree, card, &format!("Faculty {i}"));
+    let row = put(
+        tree,
+        card,
+        Kind::Row,
+        Values {
+            justify: Justify::Between,
+            ..Values::default()
+        },
+    );
+    put_text(tree, row, &format!("{} of {}", i % 40, i % 40 + 7));
+    let right = put(
+        tree,
+        row,
+        Kind::Row,
+        Values {
+            gap: 4.0,
+            ..Values::default()
+        },
+    );
+    put_leaf(
+        tree,
+        right,
+        Content::Canvas(Vec::new()),
+        sized(Size::Fixed(16.0), Size::Fixed(16.0)),
+    );
+    put_text(tree, right, ["Can skip 2", "Don't skip", "Attend 3"][i % 3]);
+    title
+}
+
+#[test]
+fn one_new_text_works_out_only_its_own_row() {
+    let (mut tree, titles, _) = many_rows(1000);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let all = tree.visited();
+    assert!(all > 8000);
+    // As tall as before: the text, its card, the scroll and the window, once for each of the 6 passes.
+    tree.set_content(titles[500], words("Course ABC with a name that is rather long, so that it needs two lines or even three of them, as DEF does")).unwrap();
+    let block = tree.present(ruler).unwrap();
+    assert!(
+        tree.visited() - all <= 4 * 6,
+        "{} visits",
+        tree.visited() - all
+    );
+    screen.apply(&block).unwrap();
+    assert_eq!(
+        block[..6],
+        [&[1, change::TEXT][..], &titles[500].to_le_bytes()].concat()
+    );
+    // Shorter: the rows below only get a new place. `all` counts them once, for writing it.
+    let (before, changes) = (tree.visited(), screen.changes);
+    tree.set_content(titles[500], words("Short")).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(tree.visited() - before <= 4 * 6 + 499 + 7);
+    // The text and its place, the card, what is below it in the card, the inside of the scroll, and the rows below.
+    assert_eq!(screen.changes - changes, 2 + 1 + 4 + 1 + 499);
+    check_screen(&tree, &screen);
+    // Nothing new costs nothing.
+    let before = tree.visited();
+    tree.set_content(titles[500], words("Short")).unwrap();
+    assert_eq!(tree.present(ruler).unwrap(), Vec::<u8>::new());
+    assert!(tree.visited() - before <= 1);
+}
+
+#[test]
+fn few_changes_for_moves_and_removals() {
+    let (mut tree, _, scroll) = many_rows(1000);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let count = |block: &[u8], screen: &mut Screen| {
+        let before = screen.changes;
+        screen.apply(block).unwrap();
+        screen.changes - before
+    };
+    let rows = tree.kids(scroll).to_vec();
+    tree.insert(scroll, 998, rows[999]).unwrap();
+    assert_eq!(
+        count(&tree.present(ruler).unwrap(), &mut screen),
+        3,
+        "one put and two places"
+    );
+    tree.remove(rows[999]).unwrap();
+    // The last one moves up, and the scroll gets shorter.
+    assert_eq!(count(&tree.present(ruler).unwrap(), &mut screen), 3);
+    // One that is moved out of what is removed stays the same node.
+    tree.insert(scroll, 0, rows[998]).unwrap();
+    let title = tree.kids(rows[998])[0];
+    tree.insert(rows[0], 0, title).unwrap();
+    tree.remove(rows[998]).unwrap();
+    let block = tree.present(ruler).unwrap();
+    screen.apply(&block).unwrap();
+    assert_eq!(screen.nodes[&title].parent, Some(rows[0]));
+    assert!(!screen.nodes.contains_key(&rows[998]));
+    check_screen(&tree, &screen);
+}
+
+#[test]
+fn typing_is_not_sent_back() {
+    let mut tree = window(300, 300);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let input = |run, value: &str| {
+        Content::Input(Input {
+            run,
+            value: value.into(),
+            hint: "Name".into(),
+            lines: 1,
+            ..Input::default()
+        })
+    };
+    let field = put_leaf(&mut tree, WINDOW, input(0, ""), Values::default());
+    tree.present(ruler).unwrap();
+    tree.typed(field, 1, "ab").unwrap();
+    tree.set_content(field, input(1, "ab")).unwrap();
+    assert!(tree.present(ruler).unwrap().is_empty());
+    tree.set_content(field, input(1, "AB")).unwrap();
+    let mut screen = Screen::new();
+    screen
+        .apply(&[
+            1,
+            change::MAKE,
+            field as u8,
+            0,
+            0,
+            0,
+            5,
+            change::PUT,
+            0,
+            0,
+            0,
+            0,
+            field as u8,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ])
+        .unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&field].content, Some(input(1, "AB")));
+}
+
+#[test]
+fn deep_trees_and_wrong_places_are_refused() {
+    // A quarter of what a thread gets when nobody says how much, and here without the compiler's improvements.
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(deep_and_wrong)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn deep_and_wrong() {
+    let mut tree = window(300, 300);
+    let mut at = WINDOW;
+    for _ in 1..MAX_DEPTH {
+        at = put(&mut tree, at, Kind::Box, padded(1.0, 0.0));
+    }
+    let one = tree.add(Kind::Box);
+    assert_eq!(tree.insert(at, 0, one), Err(Refused::TooDeep));
+    // Also from the bottom up, and before it is on the screen.
+    let mut top = tree.add(Kind::Row);
+    for _ in 1..MAX_DEPTH {
+        let around = tree.add(Kind::Column);
+        tree.insert(around, 0, top).unwrap();
+        top = around;
+    }
+    let around = tree.add(Kind::Column);
+    assert_eq!(tree.insert(around, 0, top), Err(Refused::TooDeep));
+    assert_eq!(tree.insert(WINDOW, 0, top), Err(Refused::TooDeep));
+    let mut screen = Screen::new();
+    screen
+        .apply(&tree.present(&mut |_| Vec::new()).unwrap())
+        .unwrap();
+    check_screen(&tree, &screen);
+
+    let text = put_text(&mut tree, WINDOW, "a");
+    assert_eq!(tree.insert(text, 0, one), Err(Refused::HoldsNothing));
+    assert_eq!(tree.insert(one, 0, one), Err(Refused::InsideItself));
+    assert_eq!(tree.insert(one, 0, WINDOW), Err(Refused::InsideItself));
+    assert_eq!(tree.insert(one, 0, 99_999), Err(Refused::NoNode));
+    assert_eq!(
+        tree.set_content(text, Content::Canvas(Vec::new())),
+        Err(Refused::OtherPart)
+    );
+    tree.remove(text).unwrap();
+    assert_eq!(tree.remove(text), Err(Refused::NoNode));
+}
+
+#[test]
+fn numbers_that_make_no_sense_do_no_harm() {
+    let odd = [
+        f32::NAN,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        -5.0,
+        0.0,
+        1e30,
+        1e-30,
+    ];
+    let mut rng = Rng(5);
+    for round in 0..500 {
+        let mut tree = Tree::new();
+        tree.set_window(
+            300,
+            300,
+            rng.pick(&[1.0, 2.625, f32::NAN, 0.0]),
+            round % 2 == 0,
+        );
+        let mut holders = vec![WINDOW];
+        for _ in 0..12 {
+            let mut one = || rng.pick(&odd);
+            let values = Values {
+                pad: [[one(), one()], [one(), one()]],
+                gap: one(),
+                size: [Size::Fill(one()), Size::Part(one())],
+                smallest: [one(), one()],
+                largest: [one(), one()],
+                ..Values::default()
+            };
+            let parent = rng.pick(&holders);
+            let grid = Kind::Grid(Columns::Smallest(rng.pick(&odd)));
+            let kind = rng.pick(&[Kind::Row, Kind::Column, DOWN, grid]);
+            holders.push(put(&mut tree, parent, kind, values));
+            put_text(&mut tree, parent, "some words");
+        }
+        let mut screen = Screen::new();
+        screen
+            .apply(
+                &tree
+                    .present(&mut |block| Ruler::default().measure(block))
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+}
+
+fn random_size(rng: &mut Rng) -> Size {
+    match rng.below(10) {
+        0..5 => Size::Fit,
+        5..7 => Size::Fill(rng.pick(&[1.0, 2.0, 0.3])),
+        7..9 => Size::Fixed(rng.below(900) as f32 / 7.0),
+        _ => Size::Part(rng.pick(&[0.5, 0.33, 1.0])),
+    }
+}
+
+fn random_values(rng: &mut Rng) -> Values {
+    let mut values = Values {
+        size: [random_size(rng), random_size(rng)],
+        ..Values::default()
+    };
+    if rng.percent(40) {
+        values.pad = [
+            [rng.below(20) as f32 / 3.0, 4.0],
+            [rng.below(9) as f32, 0.0],
+        ];
+        values.gap = rng.below(30) as f32 / 4.0;
+    }
+    if rng.percent(15) {
+        values.smallest = [rng.below(90) as f32, 0.0];
+        values.largest = [120.5, rng.below(200) as f32];
+    }
+    values.align = rng.pick(&[
+        None,
+        None,
+        Some(Align::Start),
+        Some(Align::Centre),
+        Some(Align::End),
+    ]);
+    values.justify = rng.pick(&[
+        Justify::Start,
+        Justify::Centre,
+        Justify::End,
+        Justify::Between,
+    ]);
+    values
+}
+
+fn random_text(rng: &mut Rng) -> Content {
+    let count = 1 + rng.below(8);
+    let text: Vec<&str> = (0..count)
+        .map(|_| rng.pick(&["a", "word", "lengthy", "an", "extraordinary"]))
+        .collect();
+    words(&text.join(" "))
+}
+
+fn random_content(rng: &mut Rng) -> Content {
+    match rng.below(8) {
+        0 => Content::Image {
+            source: "a".into(),
+            fit: Fit::Fit,
+            tint: Color::Is(rng.below(3) as u32),
+        },
+        1 => Content::Input(Input {
+            run: rng.below(9) as u32,
+            value: "typed words".into(),
+            hint: "hint".into(),
+            lines: rng.below(3) as u16,
+            ..Input::default()
+        }),
+        2 => Content::Phone {
+            name: "map".into(),
+            data: vec![1; rng.below(3)],
+        },
+        _ => random_text(rng),
+    }
+}
+
+fn random_kind(rng: &mut Rng) -> Kind {
+    let columns = rng.pick(&[
+        Columns::Count(3),
+        Columns::Count(1),
+        Columns::Smallest(40.0),
+    ]);
+    let scroll = Kind::Scroll {
+        across: rng.percent(50),
+    };
+    rng.pick(&[
+        Kind::Row,
+        Kind::Row,
+        Kind::Column,
+        Kind::Column,
+        Kind::Box,
+        Kind::Stack,
+        Kind::Grid(columns),
+        scroll,
+    ])
+}
+
+fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
+    let holds = |tree: &Tree, id: Id| {
+        tree.nodes[id as usize]
+            .kind
+            .is_some_and(|kind| kind != Kind::Space)
+    };
+    let id = rng.pick(known);
+    match rng.below(20) {
+        0..7 => {
+            let new = match rng.below(9) {
+                0..4 => tree.add(random_kind(rng)),
+                4 => tree.add(Kind::Space),
+                _ => tree.add_leaf(random_content(rng)),
+            };
+            tree.set_values(new, random_values(rng)).unwrap();
+            if tree.nodes[new as usize].own.is_none() {
+                let _ = tree.set_own_size(new, [rng.below(200) as i32, rng.below(200) as i32]);
+            }
+            if holds(tree, id) {
+                tree.insert(id, rng.below(6), new).unwrap();
+            }
+            known.push(new);
+        }
+        7..9 => {
+            // Moves can fail, and can take something off the screen by putting it into a node that isn't on it.
+            let to = rng.pick(known);
+            let _ = tree.insert(to, rng.below(6), id);
+        }
+        9 => {
+            if known.len() > 30 || rng.percent(30) {
+                let _ = tree.remove(id);
+                known.retain(|&id| tree.nodes[id as usize].alive);
+            }
+        }
+        10..13 => tree.set_values(id, random_values(rng)).unwrap(),
+        13..15 => {
+            let _ = tree.set_content(id, random_content(rng));
+        }
+        15 => {
+            let look = Look {
+                angle: rng.below(3) as f32,
+                ..Look::default()
+            };
+            let _ = tree.set_look(id, rng.percent(60).then_some(look));
+        }
+        16 => {
+            tree.set_hears(id, rng.below(3) as u8).unwrap();
+            let says = Says {
+                state: rng.below(3) as u8,
+                ..Says::default()
+            };
+            tree.set_says(id, rng.percent(50).then_some(says)).unwrap();
+        }
+        17 => {
+            let _ = tree.set_kind(id, random_kind(rng));
+        }
+        18 => {
+            let _ = tree.set_own_size(id, [rng.below(300) as i32, rng.below(300) as i32]);
+        }
+        _ => {
+            if rng.percent(30) {
+                tree.set_window(
+                    200 + rng.below(3) as i32 * 77,
+                    400,
+                    rng.pick(&[1.0, 1.0, 2.625]),
+                    rng.percent(30),
+                );
+            }
+        }
+    }
+}
+
+/// The same tree, made from the start. Gives the node there for each one here.
+fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
+    let mut new = Tree::new();
+    new.set_window(
+        tree.window[X],
+        tree.window[Y],
+        tree.unit,
+        tree.right_to_left,
+    );
+    new.set_values(WINDOW, tree.nodes[0].values).unwrap();
+    let mut pairs = vec![(WINDOW, WINDOW)];
+    let mut next = 0;
+    while next < pairs.len() {
+        let (old_parent, new_parent) = pairs[next];
+        next += 1;
+        for &kid in tree.kids(old_parent) {
+            let (node, paint) = (&tree.nodes[kid as usize], &tree.paint[kid as usize]);
+            let id = match (node.kind, &paint.content.now) {
+                (Some(kind), _) => new.add(kind),
+                (None, content) => new.add_leaf(content.clone().unwrap()),
+            };
+            new.set_values(id, node.values).unwrap();
+            if let (Some(own), false) = (node.own, tree.is_text(kid as usize)) {
+                new.set_own_size(id, own).unwrap();
+            }
+            new.insert(new_parent, usize::MAX, id).unwrap();
+            pairs.push((kid, id));
+        }
+    }
+    (new, pairs)
+}
+
+/// Whether the renderer has exactly what the tree says.
+fn check_screen(tree: &Tree, screen: &Screen) {
+    let mut left = vec![WINDOW];
+    let mut found = 0;
+    while let Some(host) = left.pop() {
+        found += 1;
+        let mut kids = Vec::new();
+        tree.gather(host as usize, &mut kids);
+        assert_eq!(screen.nodes[&host].kids, kids);
+        for &kid in &kids {
+            let (node, paint, shown) = (
+                &tree.nodes[kid as usize],
+                &tree.paint[kid as usize],
+                &screen.nodes[&kid],
+            );
+            // Added up here in another way than in `write`.
+            let [mut x, mut y] = node.at;
+            let mut up = node.parent;
+            while up != host {
+                x += tree.nodes[up as usize].at[X];
+                y += tree.nodes[up as usize].at[Y];
+                up = tree.nodes[up as usize].parent;
+            }
+            let mut place = [x, y, node.size[X], node.size[Y]];
+            if node.kind.is_none() {
+                let ([start, end], [top, bottom]) =
+                    (tree.pads(kid as usize, X), tree.pads(kid as usize, Y));
+                place[0] += if tree.right_to_left { end } else { start } as i32;
+                place[1] += top as i32;
+                place[2] = (place[2] - (start + end) as i32).max(0);
+                place[3] = (place[3] - (top + bottom) as i32).max(0);
+            }
+            assert_eq!(shown.place, place);
+            assert_eq!(shown.part, tree.part(kid as usize));
+            assert_eq!(shown.content, paint.content.now);
+            assert_eq!(
+                shown.look,
+                paint.look.now.as_deref().cloned().unwrap_or_default()
+            );
+            assert_eq!(shown.hears, paint.hears.now);
+            assert_eq!(
+                shown.says,
+                paint.says.now.as_deref().cloned().unwrap_or_default()
+            );
+            if let Some(Kind::Scroll { across }) = node.kind {
+                assert_eq!(shown.scroll, Some((across, node.inside)));
+            }
+        }
+        left.extend(kids);
+    }
+    assert_eq!(found, screen.nodes.len());
+}
+
+#[test]
+fn a_changed_tree_is_laid_out_like_a_new_one() {
+    let mut most = 0;
+    for seed in 0..400 {
+        let mut rng = Rng(seed);
+        let mut tree = window(300, 400);
+        let mut screen = Screen::new();
+        let mut known = vec![WINDOW];
+        for round in 0..40 {
+            for _ in 0..1 + rng.below(if round == 0 { 40 } else { 5 }) {
+                random_change(&mut tree, &mut rng, &mut known);
+            }
+            let mut ruler = Ruler::default();
+            if rng.percent(5) {
+                // One that fails in between changes nothing about what comes out later.
+                let _ = tree.layout(&mut |_| vec![0]);
+            }
+            if rng.percent(20) {
+                tree.layout(&mut |block| ruler.measure(block)).unwrap();
+                random_change(&mut tree, &mut rng, &mut known);
+                ruler.calls = 0;
+            }
+            let block = tree.present(&mut |block| ruler.measure(block)).unwrap();
+            assert!(ruler.calls <= 2);
+            screen
+                .apply(&block)
+                .unwrap_or_else(|mistake| panic!("seed {seed}, round {round}: {mistake:?}"));
+            check_screen(&tree, &screen);
+            let (mut new, pairs) = copy(&tree);
+            lay_out(&mut new);
+            most = most.max(pairs.len());
+            for (old, same) in pairs {
+                let (a, b) = (&tree.nodes[old as usize], &new.nodes[same as usize]);
+                assert_eq!(
+                    (a.at, a.size, a.inside),
+                    (b.at, b.size, b.inside),
+                    "seed {seed}, round {round}, node {old}"
+                );
+            }
+            assert!(tree.present(&mut |_| unreachable!()).unwrap().is_empty());
+        }
+    }
+    assert!(most > 40, "the trees were small: {most}");
+}
+
+/// A list in a window, and what the renderer shows of it.
+struct Rows {
+    tree: Tree,
+    list: List,
+    scroll: Id,
+    screen: Screen,
+    /// The number of each row and its real length.
+    real: Vec<(usize, i32)>,
+}
+
+const GAP: i32 = 7;
+
+impl Rows {
+    fn new(real: Vec<(usize, i32)>, across: bool, right_to_left: bool) -> Self {
+        let mut tree = Tree::new();
+        tree.set_window(if across { 500 } else { 300 }, 500, 1.0, right_to_left);
+        let scroll = put(
+            &mut tree,
+            WINDOW,
+            Kind::Scroll { across },
+            Values {
+                size: [FILL; 2],
+                ..padded(9.0, GAP as f32)
+            },
+        );
+        let list = List::new(&tree, scroll, real.len(), 100).unwrap();
+        Rows {
+            tree,
+            list,
+            scroll,
+            screen: Screen::new(),
+            real,
+        }
+    }
+
+    fn update(&mut self) {
+        let (real, axis) = (&self.real, self.list.axis);
+        let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+        let make = &mut |tree: &mut Tree, row: usize, id: Id| {
+            let mut values = Values::default();
+            values.size[axis] = Size::Fixed(real[row].1 as f32);
+            let name = real[row].0.to_string();
+            put_leaf(
+                tree,
+                id,
+                Content::Phone {
+                    name,
+                    data: Vec::new(),
+                },
+                values,
+            );
+        };
+        self.list.update(&mut self.tree, make, ruler).unwrap();
+        self.screen
+            .apply(&self.tree.present(ruler).unwrap())
+            .unwrap();
+        check_screen(&self.tree, &self.screen);
+    }
+
+    /// Moves the scroll as a finger does, before the engine knows of it.
+    fn finger(&mut self, by: i32) {
+        let axis = self.list.axis;
+        let node = self.screen.nodes.get_mut(&self.scroll).unwrap();
+        let furthest = node.scroll.unwrap().1[axis] - node.place[2 + axis];
+        node.scrolled[axis] = (node.scrolled[axis] + by).clamp(0, furthest.max(0));
+        self.list.scrolled(&self.tree, node.scrolled);
+    }
+
+    /// Each row the user sees: its number, and where it starts and ends in the window.
+    fn seen(&self) -> Vec<(usize, i32, i32)> {
+        let axis = self.list.axis;
+        let node = &self.screen.nodes[&self.scroll];
+        let rows = node.kids.iter().map(|kid| {
+            let kid = &self.screen.nodes[kid];
+            let Some(Content::Phone { name, .. }) = &kid.content else {
+                unreachable!()
+            };
+            let start = kid.place[axis] - node.scrolled[axis];
+            (name.parse().unwrap(), start, start + kid.place[2 + axis])
+        });
+        let mut rows: Vec<_> = rows
+            .filter(|&(_, start, end)| end > 0 && start < 500)
+            .collect();
+        rows.sort_by_key(|row| row.1);
+        rows
+    }
+
+    /// No hole anywhere between the edges.
+    fn check_full(&self) {
+        let seen = self.seen();
+        let ([first, .., last] | [first @ last]) = &seen[..] else {
+            panic!("no row can be seen")
+        };
+        assert!(first.1 <= 9 && last.2 >= 500 - 9, "{seen:?}");
+        assert!(
+            seen.windows(2).all(|two| two[1].1 - two[0].2 == GAP),
+            "{seen:?}"
+        );
+        assert!(self.list.made().len() < 60);
+        assert_eq!(self.tree.kids(self.scroll).len(), self.list.made().len());
+    }
+}
+
+fn same_places(before: &[(usize, i32, i32)], after: &[(usize, i32, i32)]) -> usize {
+    let both = before
+        .iter()
+        .filter_map(|a| after.iter().find(|b| a.0 == b.0).map(|b| (a, b)));
+    both.inspect(|(a, b)| assert_eq!(a, b, "a row jumped"))
+        .count()
+}
+
+#[test]
+fn a_list_never_jumps_and_never_has_a_hole() {
+    for seed in 0..150 {
+        let mut rng = Rng(seed);
+        let (across, right_to_left) = (seed % 3 == 0, seed % 2 == 0);
+        let mut next = 2000;
+        let tallest = 1 + rng.below(400);
+        let real = (0..next)
+            .map(|i| (i, 20 + rng.below(tallest) as i32))
+            .collect();
+        let mut rows = Rows::new(real, across, right_to_left);
+        rows.update();
+        rows.check_full();
+        let start = if across && right_to_left {
+            rows.seen().last().unwrap().0
+        } else {
+            rows.seen()[0].0
+        };
+        assert_eq!(start, 0);
+        for _ in 0..60 {
+            match rng.below(10) {
+                // A long jump lands where most rows above are guesses.
+                0 => rows.finger(rng.below(100_000) as i32 - 50_000),
+                1..8 => rows.finger(rng.below(600) as i32 - 350),
+                8 => {
+                    let (at, count) = (rng.below(rows.real.len()), 1 + rng.below(5));
+                    let new: Vec<_> = (next..next + count)
+                        .map(|i| (i, 20 + rng.below(200) as i32))
+                        .collect();
+                    next += count;
+                    // What the user sees stays, unless the new rows go between it.
+                    let made = rows.list.made();
+                    let away = rows.list.at > 0 && (at < made.start || at >= made.end);
+                    let before = rows.seen();
+                    rows.real.splice(at..at, new);
+                    rows.list.insert(&mut rows.tree, at, count);
+                    rows.update();
+                    rows.check_full();
+                    if away {
+                        assert!(same_places(&before, &rows.seen()) == before.len());
+                    }
+                    continue;
+                }
+                _ => {
+                    let at = rng.below(rows.real.len() - 5);
+                    let near = rows.list.made();
+                    let at = if rng.percent(50) {
+                        at
+                    } else {
+                        near.start.min(rows.real.len() - 5)
+                    };
+                    let count = 1 + rng.below(4);
+                    rows.real.drain(at..at + count);
+                    rows.list.remove(&mut rows.tree, at..at + count);
+                    rows.update();
+                    rows.check_full();
+                    continue;
+                }
+            }
+            let before = rows.seen();
+            rows.update();
+            same_places(&before, &rows.seen());
+            rows.check_full();
+        }
+        // All the way back, the first row is at the very start.
+        for _ in 0..3000 {
+            rows.finger(if across && right_to_left { 400 } else { -400 });
+            let before = rows.seen();
+            rows.update();
+            assert!(same_places(&before, &rows.seen()) > 0);
+            if rows.list.at == 0 {
+                break;
+            }
+        }
+        let seen = rows.seen();
+        let (first, edge) = if across && right_to_left {
+            (seen.last().unwrap(), 500 - seen.last().unwrap().2)
+        } else {
+            (&seen[0], seen[0].1)
+        };
+        assert_eq!((first.0, edge), (rows.real[0].0, 9));
+    }
+}
+
+#[test]
+fn a_list_with_few_or_no_rows() {
+    for count in [0, 1, 3] {
+        let mut rows = Rows::new((0..count).map(|i| (i, 30)).collect(), false, false);
+        rows.update();
+        assert_eq!(rows.seen().len(), count);
+        rows.list.insert(&mut rows.tree, 0, 1);
+        rows.real.insert(0, (99, 40));
+        rows.update();
+        assert_eq!(rows.seen()[0], (99, 9, 49));
+        rows.list.remove(&mut rows.tree, 0..count + 1);
+        rows.real.clear();
+        rows.update();
+        assert!(rows.seen().is_empty());
+    }
+    // At the very start new rows come into sight, also when they are longer than the guess.
+    let mut rows = Rows::new((0..500).map(|i| (i, 80)).collect(), false, false);
+    rows.update();
+    rows.list.insert(&mut rows.tree, 0, 2);
+    rows.real.splice(0..0, [(900, 150), (901, 30)]);
+    rows.update();
+    assert_eq!(
+        rows.seen()[..2],
+        [(900, 9, 159), (901, 159 + GAP, 189 + GAP)]
+    );
+    // Rows without a height don't make all of them.
+    let mut rows = Rows::new((0..100_000).map(|i| (i, 0)).collect(), false, false);
+    rows.tree
+        .set_values(rows.scroll, sized(FILL, FILL))
+        .unwrap();
+    rows.update();
+    assert!(rows.list.made().len() <= 2000);
+}
+
+#[test]
+fn a_row_that_grows_moves_only_what_is_below() {
+    let mut rows = Rows::new((0..500).map(|i| (i, 80)).collect(), false, false);
+    rows.update();
+    rows.finger(3000);
+    rows.update();
+    let before = rows.seen();
+    // One above what can be seen, and one in the middle of it.
+    for (row, stays) in [(rows.list.made().start, before.len()), (before[2].0, 3)] {
+        let before: Vec<_> = rows.seen();
+        let kid = rows.tree.kids(rows.list.row(row).unwrap())[0];
+        rows.tree
+            .set_values(kid, sized(Size::Fit, Size::Fixed(123.0)))
+            .unwrap();
+        rows.update();
+        let after = rows.seen();
+        let same = before
+            .iter()
+            .filter(|a| after.iter().any(|b| (a.0, a.1) == (b.0, b.1)))
+            .count();
+        assert_eq!(same, stays);
+    }
+}
+
+#[test]
+fn the_bytes_of_present_are_those_of_the_docs() {
+    let mut tree = window(100, 50);
+    tree.set_colors(vec![0xff00_0001]);
+    tree.set_motions(vec![Motion::Spring {
+        stiffness: 1.0,
+        damping: 2.0,
+    }]);
+    let card = put(&mut tree, WINDOW, Kind::Column, padded(5.0, 0.0));
+    let pressed = Pressed {
+        opacity: 0.5,
+        scale: 1.0,
+        fill: Color::Is(7),
+    };
+    tree.set_look(
+        card,
+        Some(Look {
+            fill: Color::Named(0),
+            pressed: Some(pressed),
+            ..Look::default()
+        }),
+    )
+    .unwrap();
+    tree.set_hears(card, 3).unwrap();
+    let text = put_text(&mut tree, card, "Hé");
+    tree.set_focus(text).unwrap();
+    let mut out: Vec<u8> = vec![1];
+    let mut add = |parts: &[&[u8]]| parts.iter().for_each(|part| out.extend(*part));
+    let (one, half) = (1f32.to_le_bytes(), 0.5f32.to_le_bytes());
+    let int = i32::to_le_bytes;
+    add(&[
+        &[14, 1, 0],
+        &[1, 0, 0, 0xff],
+        &[15, 1, 0, 2],
+        &one,
+        &2f32.to_le_bytes(),
+    ]);
+    // make 1 as a box, put it into 0 at 0, place, look
+    add(&[
+        &[1, 1, 0, 0, 0, 1],
+        &[2, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0],
+    ]);
+    add(&[
+        &[4, 1, 0, 0, 0],
+        &int(0),
+        &int(0),
+        &int(100),
+        &int(30),
+        &[0, 0],
+    ]);
+    add(&[
+        &[5, 1, 0, 0, 0],
+        &[2, 0, 0, 0, 0],
+        &[0; 5],
+        &[0; 4],
+        &[0; 16],
+        &[0; 9],
+        &[0; 13],
+    ]);
+    add(&[
+        &one,
+        &one,
+        &[0; 4],
+        &[0],
+        &[1],
+        &half,
+        &one,
+        &[1, 7, 0, 0, 0],
+        &[0, 0],
+    ]);
+    add(&[&[12, 1, 0, 0, 0, 3]]);
+    // make 2 as a text, put it into 1, place, text: a style, align, lines, one piece
+    let style = [0u8; 4 + 4 + 2 + 1 + 4 + 4 + 5 + 1];
+    add(&[
+        &[1, 2, 0, 0, 0, 2],
+        &[2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
+    ]);
+    add(&[
+        &[4, 2, 0, 0, 0],
+        &int(5),
+        &int(5),
+        &int(90),
+        &int(20),
+        &[0, 0],
+    ]);
+    add(&[
+        &[6, 2, 0, 0, 0],
+        &style,
+        &[0],
+        &[0, 0],
+        &[1, 0],
+        &[3, 0, 0, 0],
+        "Hé".as_bytes(),
+        &style,
+    ]);
+    add(&[&[16, 2, 0, 0, 0]]);
+    assert_eq!(
+        tree.present(&mut |block| Ruler::default().measure(block))
+            .unwrap(),
+        out
+    );
+}
+
+fn events() -> Vec<(Vec<u8>, Event)> {
+    let (one, half) = (1f32.to_le_bytes(), 0.5f32.to_le_bytes());
+    let five = [5, 0, 0, 0];
+    let minus = (-2i32).to_le_bytes();
+    let window = Window {
+        width: 5,
+        height: 5,
+        unit: 0.5,
+        font_scale: 1.0,
+        free_edges: [0, 5, 0, 5],
+        keyboard: 5,
+        dark: true,
+        less_motion: false,
+        right_to_left: true,
+    };
+    vec![
+        ([&[1][..], &five].concat(), Event::Tap(5)),
+        ([&[2][..], &five].concat(), Event::Long(5)),
+        (
+            [&[3][..], &five, &[1], &one, &half, &half, &one].concat(),
+            Event::Drag {
+                node: 5,
+                state: DragState::Moves,
+                by: [1.0, 0.5],
+                speed: [0.5, 1.0],
+            },
+        ),
+        (
+            [&[4][..], &five, &minus, &five].concat(),
+            Event::Scrolled {
+                node: 5,
+                to: [-2, 5],
+            },
+        ),
+        (
+            [&[5][..], &five, &five, &[3, 0, 0, 0], "aé".as_bytes()].concat(),
+            Event::Typed {
+                node: 5,
+                run: 5,
+                value: "aé".into(),
+            },
+        ),
+        ([&[6][..], &five].concat(), Event::Submit(5)),
+        (
+            [&[7][..], &five, &[1]].concat(),
+            Event::Focus { node: 5, on: true },
+        ),
+        (vec![8], Event::Back),
+        (
+            [
+                &[9][..],
+                &five,
+                &five,
+                &half,
+                &one,
+                &[0; 4],
+                &five,
+                &[0; 4],
+                &five,
+                &five,
+                &[1, 0, 1],
+            ]
+            .concat(),
+            Event::Window(window),
+        ),
+        (
+            [&[10][..], &five, &five, &five].concat(),
+            Event::Pictured {
+                node: 5,
+                size: Some([5, 5]),
+            },
+        ),
+        (
+            [&[10][..], &five, &[0; 8]].concat(),
+            Event::Pictured {
+                node: 5,
+                size: None,
+            },
+        ),
+    ]
+}
+
+#[test]
+fn events_are_read_and_damaged_ones_refused() {
+    let mut rng = Rng(9);
+    let mut refused = 0;
+    for (bytes, event) in events() {
+        assert_eq!(Event::read(&bytes), Ok(event));
+        for end in 0..bytes.len() {
+            assert!(Event::read(&bytes[..end]).is_err());
+        }
+        assert_eq!(
+            Event::read(&[&bytes[..], &[0]].concat()).map_err(|mistake| mistake.at),
+            Err(bytes.len())
+        );
+        for _ in 0..20_000 {
+            let mut damaged = bytes.clone();
+            for _ in 0..1 + rng.below(3) {
+                let at = rng.below(damaged.len());
+                damaged[at] = rng.below(256) as u8;
+            }
+            refused += usize::from(Event::read(&damaged).is_err());
+        }
+    }
+    assert!(refused > 10_000);
+    let bad: [&[u8]; 6] = [
+        &[7, 5, 0, 0, 0, 2],                                     // a bool
+        &[3, 5, 0, 0, 0, 4],                                     // a state
+        &[5, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0xff],          // UTF-8
+        &[5, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 1], // a length
+        &[10, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],               // a picture 0 wide
+        &[11],
+    ];
+    bad.iter()
+        .for_each(|bytes| assert!(Event::read(bytes).is_err(), "{bytes:?}"));
+}
+
+/// `cargo test --release -p drip-engine -- --ignored --nocapture speed`
+#[test]
+#[ignore = "a measurement"]
+fn speed() {
+    use std::hint::black_box;
+    use std::time::{Duration, Instant};
+    fn best(rounds: usize, mut round: impl FnMut() -> Duration) -> f64 {
+        (0..rounds).map(|_| round()).min().unwrap().as_secs_f64() * 1e6
+    }
+    // Answers that cost next to nothing, so that the times are those of the engine.
+    fn quick(block: &[u8]) -> Vec<u8> {
+        let count = u32::from_le_bytes(block[..4].try_into().unwrap()) as usize;
+        write_answers(&vec![[700, 40, 30]; count])
+    }
+    let build = best(30, || {
+        let start = Instant::now();
+        black_box(many_rows(1000));
+        start.elapsed()
+    });
+    let layout = best(30, || {
+        let (mut tree, ..) = many_rows(1000);
+        let start = Instant::now();
+        tree.layout(&mut quick).unwrap();
+        start.elapsed()
+    });
+    let again = best(30, || {
+        // Every text is known, so this is only the working out.
+        let (mut tree, ..) = many_rows(1000);
+        tree.layout(&mut quick).unwrap();
+        tree.forget();
+        let start = Instant::now();
+        tree.layout(&mut quick).unwrap();
+        start.elapsed()
+    });
+    let mut bytes = 0;
+    let write = best(30, || {
+        let (mut tree, ..) = many_rows(1000);
+        tree.layout(&mut quick).unwrap();
+        let start = Instant::now();
+        bytes = black_box(tree.present(&mut quick).unwrap()).len();
+        start.elapsed()
+    });
+    println!(
+        "first, 1,000 rows of 8 nodes: build {build:.0} µs, layout {layout:.0} µs, layout with known texts {again:.0} µs, write {write:.0} µs, {bytes} bytes"
+    );
+
+    for count in [100, 1000] {
+        let (mut tree, titles, _) = many_rows(count);
+        tree.present(&mut quick).unwrap();
+        let (mut i, mut visits) = (0, 0);
+        let text = best(2000, || {
+            i += 1;
+            tree.set_content(titles[50], words(&format!("Text {i}")))
+                .unwrap();
+            let (start, before) = (Instant::now(), tree.visited());
+            black_box(tree.present(&mut quick).unwrap());
+            visits = tree.visited() - before;
+            start.elapsed()
+        });
+        println!("one new text in {count} rows: {text:.1} µs, {visits} visits");
+    }
+
+    for count in [1000, 100_000] {
+        let mut tree = window(1080, 2400);
+        let scroll = put(
+            &mut tree,
+            WINDOW,
+            DOWN,
+            Values {
+                gap: 12.0,
+                ..sized(FILL, FILL)
+            },
+        );
+        let mut list = List::new(&tree, scroll, count, 100).unwrap();
+        let mut making = Duration::MAX;
+        let make = &mut |tree: &mut Tree, row: usize, id: Id| {
+            let start = Instant::now();
+            row_of_eight(tree, id, row);
+            making = making.min(start.elapsed());
+        };
+        list.update(&mut tree, make, &mut quick).unwrap();
+        tree.present(&mut quick).unwrap();
+        let (mut y, mut visits, mut writing) = (0, 0, Duration::MAX);
+        let row = tree.size(list.row(0).unwrap()).unwrap()[Y] + 12;
+        let scroll = best(500, || {
+            y += row;
+            let (start, before) = (Instant::now(), tree.visited());
+            list.scrolled(&tree, [0, y]);
+            list.update(&mut tree, make, &mut quick).unwrap();
+            let written = Instant::now();
+            black_box(tree.present(&mut quick).unwrap());
+            writing = writing.min(written.elapsed());
+            visits = tree.visited() - before;
+            start.elapsed()
+        });
+        let writing = writing.as_secs_f64() * 1e6;
+        let (rows, making) = (list.made().len(), making.as_secs_f64() * 1e6);
+        println!(
+            "scrolling by one row of {count}: {scroll:.1} µs, {making:.1} of them for making it and {writing:.1} for writing, {visits} visits, {rows} rows in the tree"
+        );
+    }
+}

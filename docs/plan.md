@@ -124,7 +124,9 @@ saving leaves either all of an event's changes or none.
 ## 7. Screens, without a phone
 
 - [ ] `screen`, `view`, `list`, `page`, `ask`
-- [ ] Layout, looks, themes and behaviours
+- [x] Layout, and rows made only near what can be seen
+- [ ] Looks, themes and behaviours. Motion when a part comes and goes
+- [ ] Texts of different sizes in a row on one line of writing
 - [ ] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was

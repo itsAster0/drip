@@ -1,0 +1,343 @@
+//! A scroll that only holds the rows that can be seen. Nobody knows how long a row is before it was laid out, so the others
+//! count with a guess. When a guess above the visible part turns out wrong, everything there moves together with the
+//! scroll, and the user sees nothing of it.
+
+use super::solve::{X, Y};
+use super::{Id, Kind, Measure, Mistake, Refused, Size, Tree, Values};
+use std::ops::Range;
+
+/// The most rows at once, also when a script makes rows without a height.
+const MOST_ROWS: usize = 1000;
+
+pub struct List {
+    scroll: Id,
+    pub(super) axis: usize,
+    /// The length of each row in pixels, known or guessed.
+    lengths: Vec<i32>,
+    guess: i32,
+    /// The first rows that were laid out gave the guess. It stays, so that the others don't move all the time.
+    guessed_well: bool,
+    /// All of `lengths` together.
+    total: i64,
+    /// The rows in the tree, from `first` on. New ones between them are `None` until `update`.
+    rows: Vec<Option<Id>>,
+    first: usize,
+    /// The lengths of the rows before `first` together.
+    before: i64,
+    /// The length of the scroll at the last layout.
+    view: i64,
+    /// How far the user has scrolled, from the start.
+    pub(super) at: i64,
+    /// How much `at` changed without the user.
+    shift: i64,
+}
+
+impl List {
+    /// `scroll` has no children yet, and gets them only from here. It can't be as large as its rows, so it needs a size
+    /// that comes from around it. The list ends with it. `guess` is the length of a row in pixels.
+    pub fn new(tree: &Tree, scroll: Id, count: usize, guess: i32) -> Result<List, Refused> {
+        let n = tree.known_scroll(scroll)?;
+        let guess = guess.max(1);
+        Ok(List {
+            scroll,
+            axis: if tree.nodes[n].kind == Some(Kind::Scroll { across: true }) {
+                X
+            } else {
+                Y
+            },
+            lengths: vec![guess; count],
+            guess,
+            guessed_well: false,
+            total: i64::from(guess) * count as i64,
+            rows: Vec::new(),
+            first: 0,
+            before: 0,
+            view: 0,
+            at: 0,
+            shift: 0,
+        })
+    }
+
+    /// The rows in the tree after `update`.
+    pub fn made(&self) -> Range<usize> {
+        self.first..self.first + self.rows.len()
+    }
+
+    /// The node of a row, when it is in the tree.
+    pub fn row(&self, row: usize) -> Option<Id> {
+        *self.rows.get(row.checked_sub(self.first)?)?
+    }
+
+    /// `Event::Scrolled`. Call `update` after it.
+    pub fn scrolled(&mut self, tree: &Tree, to: [i32; 2]) {
+        self.at = i64::from(to[self.axis]);
+        if self.axis == X && tree.right_to_left {
+            self.at = i64::from(tree.paint[self.scroll as usize].furthest) - self.at;
+        }
+    }
+
+    /// `count` new rows before the one that is at `row` now. Call `update` after it.
+    pub fn insert(&mut self, tree: &mut Tree, row: usize, count: usize) {
+        let row = row.min(self.lengths.len());
+        let gap = tree.gap(self.scroll as usize) as i64;
+        let added = i64::from(self.guess) * count as i64;
+        // At the very start, new rows come into sight.
+        if self.at > 0 && row <= self.visible(tree).0 {
+            self.move_by(added + gap * count as i64);
+        }
+        self.lengths
+            .splice(row..row, std::iter::repeat_n(self.guess, count));
+        self.total += added;
+        if row < self.first || row == self.first && self.at > 0 {
+            self.first += count;
+            self.before += added;
+        } else if row < self.made().end {
+            // Behind so many new ones, the others can't be seen any more.
+            if count > MOST_ROWS {
+                self.keep(tree, self.first..row);
+            } else {
+                let at = row - self.first;
+                self.rows.splice(at..at, std::iter::repeat_n(None, count));
+            }
+        }
+    }
+
+    /// Takes out rows. Call `update` after it.
+    pub fn remove(&mut self, tree: &mut Tree, rows: Range<usize>) {
+        let end = rows.end.min(self.lengths.len());
+        let rows = rows.start.min(end)..end;
+        let gap = tree.gap(self.scroll as usize) as i64;
+        let (visible, start) = self.visible(tree);
+        let length = |range: Range<usize>, list: &List| -> i64 {
+            list.lengths[range]
+                .iter()
+                .map(|&length| i64::from(length))
+                .sum()
+        };
+        if rows.contains(&visible) {
+            // The next one takes its place at the edge.
+            let above = length(rows.start..visible, self) + gap * (visible - rows.start) as i64;
+            self.move_by(start - above - (self.at - self.pad(tree)).max(0));
+        } else if rows.end <= visible {
+            self.move_by(-length(rows.clone(), self) - gap * rows.len() as i64);
+        }
+        let made = self.made();
+        self.total -= length(rows.clone(), self);
+        self.before -= length(rows.start.min(made.start)..rows.end.min(made.start), self);
+        let from = rows.start.clamp(made.start, made.end) - made.start;
+        let to = rows.end.clamp(made.start, made.end) - made.start;
+        take_out(tree, self.rows.drain(from..to));
+        self.first -= rows.end.min(made.start) - rows.start.min(made.start);
+        self.lengths.drain(rows);
+    }
+
+    /// Makes the rows that can be seen, and half as many again on each side so that scrolling has something to show.
+    /// Removes the others. `make` fills the new column of a row. Call it after `scrolled`, `insert`, `remove`, and before
+    /// each `present`, because the size of the scroll or of a row can have changed.
+    pub fn update(
+        &mut self,
+        tree: &mut Tree,
+        make: &mut dyn FnMut(&mut Tree, usize, Id),
+        measure: Measure,
+    ) -> Result<(), Mistake> {
+        tree.layout(measure)?;
+        self.learn(tree, self.anchor(tree));
+        let wanted = self.wanted(tree);
+        self.keep(tree, wanted);
+        // Rows can turn out shorter than the guess, and then there is room for more. No row goes in here, so it ends.
+        loop {
+            let wanted = self.wanted(tree);
+            let made = self.made();
+            let more = if made.is_empty() {
+                wanted
+            } else {
+                wanted.start.min(made.start)..wanted.end.max(made.end)
+            };
+            let complete = more == made && !self.rows.contains(&None);
+            if complete || more.is_empty() || more.len() > 2 * MOST_ROWS {
+                break;
+            }
+            let anchor = self.anchor(tree);
+            self.before = self.start_of(more.start);
+            self.first = more.start;
+            if made.is_empty() {
+                self.rows = vec![None; more.len()];
+            } else {
+                self.rows
+                    .splice(0..0, std::iter::repeat_n(None, made.start - more.start));
+                self.rows.resize(more.len(), None);
+            }
+            for (i, row) in more.enumerate() {
+                if self.rows[i].is_none() {
+                    let id = tree.add(Kind::Column);
+                    let mut values = Values::default();
+                    values.size[1 - self.axis] = Size::Fill(1.0);
+                    tree.set_values(id, values).expect("it was just made");
+                    tree.insert(self.scroll, i, id)
+                        .expect("a scroll has room for rows");
+                    self.rows[i] = Some(id);
+                    make(tree, row, id);
+                }
+            }
+            self.set_rest(tree);
+            tree.layout(measure)?;
+            self.learn(tree, anchor);
+        }
+        let wanted = self.wanted(tree);
+        self.keep(tree, wanted);
+        self.set_rest(tree);
+        if self.shift != 0 {
+            tree.shift(
+                self.scroll,
+                self.axis,
+                std::mem::take(&mut self.shift).clamp(-1 << 30, 1 << 30) as i32,
+            );
+        }
+        tree.layout(measure)
+    }
+
+    fn pad(&self, tree: &Tree) -> i64 {
+        tree.pads(self.scroll as usize, self.axis)[0] as i64
+    }
+
+    fn move_by(&mut self, by: i64) {
+        self.at += by;
+        self.shift += by;
+    }
+
+    /// The lengths of all rows before this one together. Walks from the first one in the tree, which is close
+    /// except after a long jump.
+    fn start_of(&self, row: usize) -> i64 {
+        let sum = |range: Range<usize>| -> i64 {
+            self.lengths[range]
+                .iter()
+                .map(|&length| i64::from(length))
+                .sum()
+        };
+        if row < self.first {
+            self.before - sum(row..self.first)
+        } else {
+            self.before + sum(self.first..row)
+        }
+    }
+
+    /// The row at a place, or the closest one, and where it starts. Both count from the start of the first row.
+    fn row_at(&self, place: i64, gap: i64) -> (usize, i64) {
+        let mut row = self.first.min(self.lengths.len());
+        let mut start = self.before + gap * row as i64;
+        while row > 0 && (start > place || row == self.lengths.len()) {
+            row -= 1;
+            start -= i64::from(self.lengths[row]) + gap;
+        }
+        while row + 1 < self.lengths.len() && start + i64::from(self.lengths[row]) + gap <= place {
+            start += i64::from(self.lengths[row]) + gap;
+            row += 1;
+        }
+        (row, start)
+    }
+
+    /// The first row that can be seen, and where it starts.
+    fn visible(&self, tree: &Tree) -> (usize, i64) {
+        self.row_at(
+            self.at - self.pad(tree),
+            tree.gap(self.scroll as usize) as i64,
+        )
+    }
+
+    fn wanted(&mut self, tree: &Tree) -> Range<usize> {
+        let n = self.scroll as usize;
+        let (gap, pads) = (tree.gap(n) as i64, tree.pads(n, self.axis));
+        let (view, count) = (self.view, self.lengths.len());
+        if count == 0 || view <= 0 {
+            return self.first.min(count)..self.first.min(count);
+        }
+        // It can't stand past the end when rows turn out shorter or go away.
+        let all = self.total + gap * (count as i64 - 1) + (pads[0] + pads[1]) as i64;
+        self.move_by(self.at.clamp(0, (all - view).max(0)) - self.at);
+        let top = self.at - pads[0] as i64;
+        let (first, _) = self.row_at(top - view / 2, gap);
+        let (last, _) = self.row_at(top + view + view / 2, gap);
+        // The limit counts from the first one that can be seen, or else it could leave out exactly those.
+        let first = first.max(self.row_at(top, gap).0.saturating_sub(MOST_ROWS / 4));
+        first..(last + 1).min(first + MOST_ROWS)
+    }
+
+    /// Removes the rows that aren't in `wanted`.
+    fn keep(&mut self, tree: &mut Tree, wanted: Range<usize>) {
+        let made = self.made();
+        let start = wanted.start.clamp(made.start, made.end);
+        let end = wanted.end.clamp(start, made.end);
+        take_out(tree, self.rows.drain(end - made.start..));
+        take_out(tree, self.rows.drain(..start - made.start));
+        self.before = self.start_of(start);
+        self.first = start;
+    }
+
+    fn set_rest(&self, tree: &mut Tree) {
+        let gap = tree.gap(self.scroll as usize) as i64;
+        let made = self.made();
+        let end = self.start_of(made.end);
+        let after = self.total - end + gap * (self.lengths.len() - made.end) as i64;
+        let mut rest = [self.before + gap * made.start as i64, after];
+        if made.is_empty() {
+            // One gap less, because there is no row between the two.
+            rest = [
+                0,
+                (self.total + gap * (self.lengths.len() as i64 - 1)).max(0),
+            ];
+        }
+        tree.set_rest(self.scroll, rest);
+    }
+
+    /// The first row that the user sees now. One that can be seen but isn't in the tree yet is only a hole.
+    fn anchor(&self, tree: &Tree) -> usize {
+        let (visible, _) = self.visible(tree);
+        if visible < self.made().end {
+            visible.max(self.first)
+        } else {
+            visible
+        }
+    }
+
+    /// Takes over the lengths from a layout, and keeps `anchor` where it is.
+    fn learn(&mut self, tree: &Tree, anchor: usize) {
+        self.view = i64::from(tree.nodes[self.scroll as usize].size[self.axis]);
+        if self.rows.is_empty() {
+            return;
+        }
+        let made = self.made();
+        let mut moved = 0;
+        for (row, id) in made.clone().zip(&self.rows) {
+            let Some(id) = *id else { continue };
+            let length = tree.nodes[id as usize].size[self.axis].max(0);
+            let more = i64::from(length - self.lengths[row]);
+            self.lengths[row] = length;
+            self.total += more;
+            if row < anchor {
+                moved += more;
+            }
+        }
+        if !self.guessed_well {
+            self.guessed_well = true;
+            let known: i64 = self.lengths[made.clone()]
+                .iter()
+                .map(|&length| i64::from(length))
+                .sum();
+            let guess = ((known / made.len() as i64) as i32).max(1);
+            let more = i64::from(guess - self.guess);
+            self.guess = guess;
+            self.lengths[..made.start].fill(guess);
+            self.lengths[made.end..].fill(guess);
+            self.total += more * (self.lengths.len() - made.len()) as i64;
+            self.before += more * made.start as i64;
+            moved += more * made.start as i64;
+        }
+        self.move_by(moved);
+    }
+}
+
+fn take_out(tree: &mut Tree, rows: impl Iterator<Item = Option<Id>>) {
+    for id in rows.flatten() {
+        tree.remove(id).expect("the list made it");
+    }
+}
