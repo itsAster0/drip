@@ -19,6 +19,9 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Start | `DREL`, then the version as `u32`, now 1 |
 | App | Its id as a text |
 | Number | `u64`, goes up with each release |
+| Made for | The short name of the builds that this is for, as a text |
+| Date | When it was made, in seconds since 1970, as `u64` |
+| First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
 | Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
@@ -40,26 +43,76 @@ What is sent is the signature's length as `u32`, the signature (ECDSA with P-256
 
 ## On the phone
 
-1. **Offer.** The signature is checked before anything in the list is read. Refused: another app, a number that is too old, a
-   release that failed before, something this build can't do, a new permission, a saved type that doesn't fit. The same number
-   again is fine: after an update from the store, it's the same release made for the new build.
+1. **Offer.** The signature is checked before anything in the list is read. Refused: a key that doesn't count, another app,
+   another build, a number that is too old, a release that was undone before, something this build can't do, a new permission,
+   a saved type that doesn't fit. The same number again is fine: after an update from the store, it's the same release made
+   for the new build.
 2. **Files.** The app downloads what is missing. Each file is hashed, written as `.new`, synced and renamed. A download that was cut
    off goes on where it was, unless `state` changed in between.
 3. **Finish.** The list is written, then `state`. **The rename of `state` is the one step that counts.**
-4. **The next start** notes in `state` that the release was started, syncs that, and only then runs it.
-5. **The first screen is there.** Now the release is good, and files that no kept release needs are removed.
-6. **If that didn't happen**, the next start goes back to the last good release, or to the one inside the app. The failed one
-   isn't taken again. It's known by its list, because anyone can make a second valid signature from the first.
+4. **The next start** notes in `state` that the release was started, syncs that, and only then runs it. Without that note,
+   the last good one runs.
+5. **The first screen is there.** Now the release is good. The good one before it stays, and files that neither of them needs
+   are removed.
+6. **If that didn't happen**, the next start tries it once more, and nothing else before that. After two such starts the
+   release has failed: the last good one runs, or the one inside the app, and the failed one isn't taken again. It's known by
+   its list, because anyone can make a second valid signature from the first.
 
 Every start checks the signature and every file again. A release with a damaged file isn't run, and can be downloaded again.
 A new app build wins when its own release has the same number or a higher one, or when it can't do what the other one needs.
+A release that came before the new build may go on there, although it was made for the old one: it was checked when it came,
+and what is inside the app is older.
 
-`state` is `DRST`, the version as `u32`, the lowest number that is still taken as `u64`, and three times (good, started, ready for
-the next start) a yes or no as one byte, a number and the name of a list. Then the failed ones, at most 64, and the SHA-256 of all this.
+`state` is `DRST`, the version as `u32`, the first key as in the list, the lowest number that is still taken and the date of
+the newest list, both `u64`, and how often the started one was started as one byte. Then four times (good, the good one before,
+started, ready for the next start) a yes or no as one byte, a number and the name of a list. Then the failed ones, at most 64,
+and the SHA-256 of all this.
+
+### What the app calls
+
+| Call | When | What it does |
+|---|---|---|
+| `Releases::start` | Once, when the app starts | Picks what runs. When `is_new()`, call `saved.hold()` |
+| `shown` | The first screen is there | The release is good. When that went well, call `saved.let_go()`. After an error, call `shown` again |
+| `went_well` | The app has run for ten seconds, or goes to the background | This start is no crash. An app is in the background before the user closes it, except with a forced stop |
+
+The engine has no clock. The app counts the ten seconds, and gives the time when it asks for `age`.
+
+### A release that crashes later
+
+Each start of a good release adds a byte to a small file, and `went_well` removes that. **Three bytes at a start mean three
+starts in a row that didn't end well.** Then the release has failed, and the good one before it runs, or the one inside the app.
+The byte isn't synced, so a start doesn't wait for the disk. After a loss of power a start may be missing from the count.
+
+**What the older release finds then.** The bad one was good for a while, so it has saved values, and they stay as they are.
+Because of the [rules for saved types](spec.md#when-an-update-changes-them), the older release can read all of them, with one
+exception: a record from which the newer one dropped a field that has no default. The rule for a value that doesn't fit:
+
+- It counts as never saved, so the script starts with the first value it names. Nothing crashes.
+- Its bytes stay on the disk until the script sets that value. A repaired release still finds them.
+- Every other value is read as usual. Putting an old copy of the files back would lose what the user did since.
+
+The files keep every key, whoever asks. The check of a value against its type belongs to `saved` in the engine, which isn't
+there yet.
+
+### The two keys
+
+An app knows two public keys. The first one signs every release. The second one does one thing: it signs a list that names a
+new first key. The rule on the phone:
+
+- **Signed with the first key:** the list has to name the key that counts on this phone.
+- **Signed with the second key:** the turn in the list has to be higher than the one on this phone.
+
+Once such a release is whole on the phone, one write of `state` puts the new key in, and forgets everything about older
+releases: the good ones, the failed ones, the date and the numbers. So a thief who used up the numbers with the first key stops
+nothing, and neither does what their release says about saved values. This one is compared with what is inside the app instead.
+If it fails, the release inside the app runs, because the older ones could be the thief's. The new key stays.
+
+A new app build has its first key and the turn in its own list. It wins when its turn is higher than the phone's.
 
 **Time.** Checking 50 files with 1 MB together took 4.1 to 4.7 ms at each start, and nearly all of that is SHA-256. This was a
-cloud machine with an AMD EPYC processor, without the phone's check of the signature. No phone was measured. If it's too slow
-there, the phone's own SHA-256 can take its place.
+cloud machine with an AMD EPYC processor, without the phone's check of the signature and without the byte for each start. No
+phone was measured. If it's too slow there, the phone's own SHA-256 can take its place.
 
 ## On the computer
 
@@ -70,35 +123,50 @@ there, the phone's own SHA-256 can take its place.
 - Saved types are compared with every build and every release ever sent. A wrong change stops everything.
 - New web addresses go over the air, and the message always names them.
 - `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
+- `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.
+  Its public half stays as `.keys/second.der`, because each app build needs it.
+- When the first key is lost or stolen: move away what is left of it, call `make_first`, and raise the turn by one.
+  `sign_new_key` then signs the next release with the second key, also when nothing in the scripts changed. After that the
+  second key goes away again. The next build for the store should have the new key inside.
+- **The server keeps that release** for phones that don't know the new key yet, for as long as such builds are in use. They
+  need it before any later one, so a phone has to say its turn when it asks.
 
 ## Who can do what
 
 | Attacker with | Can | Can't |
 |---|---|---|
-| The network | Stop updates. Without HTTPS also see which release a phone gets | Change a byte, bring back an older release |
-| The server | The same, for as long as they like. Give a build the release made for another one, if it can run it | Make a release, or go below the highest number that was good on that phone |
-| The signing key | Run any script with the permissions the app has, read what it saves, and **send it to any address**. Block later updates with the highest number there is | Add a permission or native code. Leave the interpreter, as long as the check of the instructions has no hole |
+| The network | Stop updates, which shows in the age of the newest list. Without HTTPS also see which release a phone gets | Change a byte, bring back an older release |
+| The server | The same, for as long as they like | Make a release, give a build one made for another, or go below the highest number that was good on that phone |
+| The first key | Run any script with the permissions the app has, read what it saves, and **send it to any address**, until a release signed with the second key arrives. Give a list a date far ahead, so that nobody sees that updates have stopped | Add a permission or native code. Name another first key, or keep one away that the second key signed, without also stopping the network. Leave the interpreter, as long as the check of the instructions has no hole |
+| The second key | The same, and **lock the owner out** with a first key of their own and the highest turn. Only an app from the store with another second key and the same highest turn helps then | Add a permission or native code |
 | The files of the app on the phone | Remove releases, and bring back an older one by removing `state` | Run a script that wasn't signed |
 
 ## Where the design has a hole
 
-- **A good release can be thrown away.** If the user closes the app or the battery dies before the first screen, it counts as failed
-  on that phone for ever. Proposal: only after two starts.
-- **A release that showed its first screen once is never undone**, also when every later start crashes.
-- **Going back doesn't bring saved values back.** A release may drop a field without a default, save, and be undone. The older one
-  then misses that field. Proposal: the engine saves nothing until the first screen is there.
+- **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, the
+  battery dies, or the app is started twice only for work in the background. The engine can't tell this from a release that
+  shows nothing. The same is true of three starts that the phone or a debugger ends within ten seconds.
+- **A crash after ten seconds, or after the app was in the background once, counts for nothing.** So does one on a full
+  disk, where the byte can't be written.
+- **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
+  the app, which can be much older than the saved values: with a new key, after damage, or when both good ones crash.
+- **What the user does before the first screen of a new release is lost** if the app ends there.
 - **The computer has to keep the list of every release ever made.** A saved name that was dropped and comes back with another
   type meets the old value. The phone can't find this, because it only knows the release that runs.
-- **A phone doesn't notice that updates are held back.** The list has no date.
-- **The list doesn't say for which builds it was made.** That is why the server can mix them up. The short name in the signed list
-  would end it.
-- **There is one key and no way to change it**, except a new app build. It isn't encrypted on the disk.
-- A damaged `state` forgets which releases failed and which numbers are too old.
+- **The age doesn't say why.** It looks the same when nobody made a release for a while. Sending the last release again with
+  a new date now and then would tell the two apart, but nothing makes one yet.
+- **Until the second key is used, a stolen first key does harm**, and nobody notices the theft by itself. A thief who also
+  has the server, or the network of a phone, can keep the new key away for as long as that lasts.
+- **The app has to look for updates in native code.** If a script did it, the thief's release would just not look.
+- The keys aren't encrypted on the disk. `make` writes the second one to the computer first, so for a moment it's there.
+- A damaged `state` forgets the new first key, which releases failed and which numbers are too old. The phone then takes
+  the old first key again, until the release with the new one comes once more.
 
 ## Still open
 
 - The command `drip release`, which needs the compiler to make the lists and to build once for each group.
-- The download itself. It has to stop reading at the size in the list, and to ask with the short name of the build's list.
+- The download itself. It has to stop reading at the size in the list, and to ask with the short name of the build's
+  list and the turn of its first key.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

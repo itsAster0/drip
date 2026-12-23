@@ -292,6 +292,27 @@ mod tests {
         );
     }
 
+    /// After going back, the older release reads what the newer one saved. `docs/release.md` names the only problem.
+    #[test]
+    fn going_back_only_misses_a_field_without_a_default() {
+        let back = |change: &dyn Fn(&mut List)| {
+            let mut new = sample();
+            change(&mut new);
+            assert!(saved_changes(&sample(), &new).is_empty());
+            saved_changes(&new, &sample())
+        };
+        assert!(back(&|l| fields(l, "Course").push(field("x", Type::Int, true))).is_empty());
+        assert!(back(&|l| fields(l, "Course").reverse()).is_empty());
+        assert!(back(&|l| _ = l.saved.insert("app.new".into(), Type::Int)).is_empty());
+        assert!(back(&|l| l.saved.clear()).is_empty());
+        // `seen` has a default, and `name` has none.
+        assert!(back(&|l| _ = fields(l, "Course").remove(1)).is_empty());
+        assert_eq!(
+            back(&|l| _ = fields(l, "Course").remove(0)),
+            ["app.courses: Course.name is new and has no default"]
+        );
+    }
+
     /// `Course` leads back to itself, and so does this one through another name.
     #[test]
     fn types_that_lead_to_themselves_end() {

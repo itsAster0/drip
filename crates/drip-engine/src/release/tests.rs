@@ -1032,6 +1032,9 @@ fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64)
     };
     let found = read(&saved);
     if releases.is_new() {
+        // A good one also has to wait when the disk can't say whether that is safe.
+        let stopped = disk.world().stopped;
+        assert!(stopped || found < number, "{number} is new and has saved");
         saved.hold();
     }
     let value = Value {
@@ -1062,7 +1065,12 @@ fn going_back_finds_only_values_from_before() {
     let story = |disk: &Pretend| {
         let mut promised = 0;
         let shows = [true, false, true, false, false, true];
-        let all = shows.map(|shows| start_and_save(disk, shows, &mut promised));
+        let all = shows.map(|shows| {
+            if disk.world().stopped {
+                return (0, 0);
+            }
+            start_and_save(disk, shows, &mut promised)
+        });
         (all, promised)
     };
     let disk = Pretend::new(0);
@@ -1087,6 +1095,40 @@ fn going_back_finds_only_values_from_before() {
                         let (number, found) = start_and_save(&disk, true, &mut promised);
                         assert!(found <= number, "{number} found what {found} saved");
                         assert!(found >= last, "{last} was saved, and it found {found}");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// The app crashes at any step, starts again and saves, and then the power goes. What said that the release is good may be
+/// lost, but not when something that it saved is still there.
+#[test]
+fn a_loss_of_power_after_a_crash_keeps_the_order() {
+    let story = |disk: &Pretend| {
+        for _ in 0..3 {
+            if !disk.world().stopped {
+                start_and_save(disk, true, &mut 0);
+            }
+        }
+    };
+    let disk = Pretend::new(0);
+    story(&disk);
+    let steps = disk.world().steps;
+    thread::scope(|scope| {
+        for part in [0, 100] {
+            scope.spawn(move || {
+                for left in 0..steps {
+                    for seed in 0..20 {
+                        let disk = Pretend::new(seed);
+                        disk.world().left = left;
+                        disk.world().part = part;
+                        story(&disk);
+                        disk.world().restart();
+                        start_and_save(&disk, false, &mut 0);
+                        disk.world().lose_power();
+                        start_and_save(&disk, false, &mut 0);
                     }
                 }
             });
