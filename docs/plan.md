@@ -117,13 +117,16 @@ come first.
 
 ## 5. From source to running
 
-- [ ] The IR, and instructions from it
-- [ ] The built-in functions for numbers, text, lists and maps
-- [ ] Modules that use each other
-- [ ] `drip check`, `drip run` and `drip test`
+- [x] [The IR](ir.md), and instructions from it
+- [x] The built-in functions for numbers, text, lists and maps
+- [ ] Those that need new instructions: `split`, sorting text, and a `num` or `duration` in a text
+- [x] Modules that use each other
+- [x] `drip check`, `drip run` and `drip test`
+- [ ] The checker lets `1 + fail("x")` pass, and wants `Equal` for `v == nil`, which needs none
 - [ ] Every example in the docs is built and run by the tests, and `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass
-- [ ] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
+- [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
+- [ ] A bug such as a place outside a list shows its line too. Now only the reason is known
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
@@ -247,7 +250,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
-| One change of the instructions, with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
+| One [change of the instructions](#the-next-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
@@ -257,3 +260,21 @@ size and lines of code. **That table decides which of the two goes on.**
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | 1 MB for a value and 32 MB together, because all of it is in memory. When the phone is full, fetched answers go first, and the app hears of it |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |
+
+## The next instructions
+
+What the compiler misses, the most useful first. The wishes of the interpreter come on top.
+
+1. A bug names its function and instruction, so the tool can show the line.
+2. A list goes into a call without being marked as shared. Now the next `push` copies all of it.
+3. Copying uses up steps. Now a small loop over a long list can run for minutes and stay within its limit.
+4. A `num` as text. The spec has to say how it looks.
+5. Which of two texts comes first, for `sort`, `min`, `max` and `<`.
+6. Finding and cutting text, for `split`.
+7. Several results from a call. Now a `T!`, an `int?` and an `enum` with values each make a record.
+8. Changing a list inside a record or a list in place. Now `row.cells.push(x)` copies the list.
+9. Records and lists that never change, kept in the module. Now a `let` outside of functions can't hold a record.
+10. Calling a function by its number. Now one more function asks which one it is.
+11. Putting something into the middle of a list, and joining a list of texts. Both are loops that copy.
+12. `%` for `num`.
+13. A record that is zero. Now a register is kept for it.

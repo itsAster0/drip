@@ -69,6 +69,31 @@ fn programs() {
     assert!(wrong.is_empty(), "{wrong}");
 }
 
+/// A release is known by what its files contain, so the same source has to give the same bytes each time.
+#[test]
+fn the_same_source_gives_the_same_module() {
+    for program in include_str!("programs.drip").split("\n// = ").skip(1) {
+        let (_, text) = program.split_once('\n').unwrap();
+        let source = [Source {
+            name: "main",
+            text,
+            plugin: false,
+        }];
+        let bytes = || {
+            let app = check(&source).app?;
+            let all: Vec<usize> = (0..app.decls.len())
+                .filter(|&id| app.decls[id].name == "main")
+                .collect();
+            let built = build(&app, &all).ok()?;
+            Some(drip_code::encode(&built.module))
+        };
+        let first = bytes();
+        for _ in 0..3 {
+            assert!(bytes() == first, "{text}");
+        }
+    }
+}
+
 /// What isn't built yet is refused with the reason, and never does something wrong.
 #[test]
 fn what_can_not_run_yet_says_so() {

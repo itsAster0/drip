@@ -1,6 +1,6 @@
 # Tests
 
-`drip test` doesn't exist yet. Tests can be written, formatted and read.
+`drip test stops.drip` runs the tests of a file. A test that uses state, effects or screens can't run yet, and says so.
 
 ```
 use http
