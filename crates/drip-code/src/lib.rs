@@ -561,6 +561,8 @@ pub struct Source {
     pub old: u32,
     /// `Bool`
     pub loading: u32,
+    /// Why the last fetch failed, of any type. The engine only wants to know when a screen shows it.
+    pub error: u32,
     /// `Int`: how many milliseconds an answer counts as fresh.
     pub fresh: Option<u32>,
     /// `Int`: after how many milliseconds an answer goes.

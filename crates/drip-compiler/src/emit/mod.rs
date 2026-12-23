@@ -414,6 +414,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             updated: place(&states, source.updated),
             old: place(&states, source.old),
             loading: place(&states, source.loading),
+            error: place(&states, source.error),
             fresh: source.fresh.map(|at| place(&states, at)),
             keep: source.keep.map(|at| place(&states, at)),
             changed: source

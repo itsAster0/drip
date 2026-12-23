@@ -320,6 +320,7 @@ fn source(m: &Module, source: &Source) -> Rule {
         state.ok_or("a source names an unknown state")
     };
     let kind = state(source.value)?.scope;
+    need(state(source.error)?.scope == kind, APART)?;
     let holds = |at: u32, want: &[Type]| {
         let state = state(at)?;
         need(state.scope == kind, APART)?;
@@ -1700,6 +1701,7 @@ mod tests {
             updated: states + 1,
             old: states + 2,
             loading: states + 3,
+            error: states,
             fresh: Some(states + 4),
             keep: Some(states + 4),
             changed: vec![2],
@@ -1725,6 +1727,8 @@ mod tests {
         assert_eq!(wrong(|m| m.sources[0].fresh = Some(m.sources[0].old)), ty);
         // `count`, of the app
         assert_eq!(wrong(|m| m.sources[0].old = 1), APART);
+        assert_eq!(wrong(|m| m.sources[0].error = 1), APART);
+        assert_eq!(wrong(|m| m.sources[0].error = 99), unknown);
         assert_eq!(
             wrong(|m| m.sources[0].fetch = 99),
             "a source names an unknown start"

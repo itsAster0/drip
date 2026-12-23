@@ -213,6 +213,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         }
         u32_out(out, &source.old);
         u32_out(out, &source.loading);
+        u32_out(out, &source.error);
         for at in [source.fresh, source.keep] {
             u32_out(out, &at.map_or(0, |at| at.wrapping_add(1)));
         }
@@ -324,13 +325,14 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 every: r.bool()?,
             })
         })?,
-        sources: r.list(32, |r| {
+        sources: r.list(36, |r| {
             Ok(Source {
                 fetch: r.u32()?,
                 value: r.u32()?,
                 updated: r.u32()?,
                 old: r.u32()?,
                 loading: r.u32()?,
+                error: r.u32()?,
                 fresh: r.u32()?.checked_sub(1),
                 keep: r.u32()?.checked_sub(1),
                 changed: r.list(4, Reader::u32)?,
@@ -576,6 +578,7 @@ mod tests {
                 updated: 3,
                 old: 4,
                 loading: 0x0102_0304,
+                error: 5,
                 fresh: None,
                 keep: Some(0),
                 changed: vec![0x0102_0304],
@@ -720,6 +723,7 @@ mod tests {
                 updated: 3,
                 old: 4,
                 loading: 5,
+                error: 7,
                 fresh: Some(6),
                 keep: None,
                 changed: vec![8],
@@ -764,6 +768,7 @@ mod tests {
             b"\x01\0\0\0\x01\0\0\0e\0\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
+            b"\x07\0\0\0",
             b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",

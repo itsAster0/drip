@@ -242,6 +242,7 @@ pub struct Source {
     pub updated: u32,
     pub old: u32,
     pub loading: u32,
+    pub error: u32,
     pub fresh: Option<u32>,
     pub keep: Option<u32>,
     /// The names of what runs after an answer that was different.

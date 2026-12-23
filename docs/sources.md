@@ -19,11 +19,11 @@ merging costs. **No new instruction:** a source is states, one function that fet
 | `updated` | Bool, Int | A `time?`. The engine sets it |
 | `old` | Bool | `is_old`. `expire()` sets it, and so does the engine |
 | `loading` | Bool | `refresh()` sets it, and so does the engine |
+| `error` | Any | Why the last fetch failed. Only the script uses it, but a screen that shows it shows the source |
 | `fresh` `keep` | Int | How many milliseconds, when the source has them |
 | `changed` | Starts | Each `on x.changed`, which takes only the scope |
 
-All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`. `error` is a state too, but only
-the script uses it, so the entry doesn't name it.
+All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`.
 
 `check` looks at the types and scopes of an entry. That makes it safe: the engine writes only a Bool, an Int, and zero, which is a
 value of every type.

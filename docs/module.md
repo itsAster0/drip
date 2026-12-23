@@ -17,7 +17,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
 | `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8` |
-| `sources` | A list. Each is `fetch`, `value`, `updated`, `old` and `loading` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
+| `sources` | A list. Each is `fetch`, `value`, `updated`, `old`, `loading` and `error` as `u32`, then `fresh` and `keep` as `u32`, where 0 is none and n is place n - 1, and `changed` as a list of `u32` |
 | `groups` | A list of lists of `u32` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |

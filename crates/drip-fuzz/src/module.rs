@@ -166,6 +166,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             updated: first,
             old: first + 1,
             loading: first + 2,
+            error: 0,
             fresh: None,
             keep: None,
             changed: vec![],

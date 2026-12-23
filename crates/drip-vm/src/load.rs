@@ -311,6 +311,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
                     updated: first(source.updated),
                     old: first(source.old),
                     loading: first(source.loading),
+                    error: first(source.error),
                     fresh: source.fresh.map(first),
                     keep: source.keep.map(first),
                     changed: source
