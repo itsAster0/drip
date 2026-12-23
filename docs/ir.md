@@ -26,11 +26,12 @@ How `drip-compiler` makes a module from an app without mistakes. What a module i
 | `T?` of a text, list, map or record | One, an `Opt` |
 | Any other `T?` | A `Bool` that says if it's there, then those of `T` |
 | `enum` | Which case, the text from `fail(err, "why")` if it can be an error, then the values. Cases share slots |
-| `T!` | One: a record with "it failed", the error and the value |
+| `T!` | Whether it failed, then the error, then the value |
 | A function | One: a record with its number and what it takes along |
 
 - An `enum` that holds itself, is nested deeply or takes more than 8 slots is kept in a record.
-- A list, a map and the result of a function hold one slot. A value with several goes into a record there. Nobody can see it.
+- A list and a map hold one slot. A value with several goes into a record there. Nobody can see it.
+- A function gives up to 8 slots as its results. One with more gives them in a record too.
 - A function for any type is made once for each type that it's used with.
 - Calling a value goes through one function for each function type. It asks for the number and calls the right one. It only knows
   the functions that the app makes a value of.
@@ -44,16 +45,36 @@ A call is the slowest thing in a script, so a call of a small function is replac
 - A function that calls itself, directly or through others, is never built in. So each loop still has a `Back`, a `Loop` or a
   `Call`, and a script that never ends still runs out of steps.
 - An input is the slot of the caller itself, because nobody else sets a slot while the function runs. The result goes right into
-  the slot of the caller where that is possible. A list, a map or an `Opt` that would need a copy keeps its call: the copy
-  would be shared, and the next change would copy all of it.
-- Each step keeps its own place, so a bug shows the line in the small function.
+  the slot of the caller where that is possible.
+- Each step keeps its own place and the call that it came from. So a bug shows the line in the small function, and the lines of
+  its callers.
 - A function that nothing calls any more isn't in the module, unless it was asked for.
+
+## Lists that nobody shares
+
+Changing a list that is marked as shared copies it, so the mark is only set where it has to be.
+
+- A second name for a list is the same slot, as long as neither changes.
+- An input is lent when the function only reads it. It isn't when its last use copies it, gives it back or gives it to a function
+  that wants its own. `emit::lent` works this out for all functions together, because one depends on the ones that it calls.
+- What isn't needed again is moved with `Take`. What is needed again goes to a lent input with `Lend`, and anywhere else with `Move`,
+  which shares it.
+- Only the inputs of a call are lent. So each register has the same state on every way.
+
+## Registers
+
+- A call takes all registers from its row on. What is needed after it gets one before the row, and what is made only for the
+  row is made right in its place.
+- A row leaves room before it when its result is for a place in another row. So `f(g(x), h(y))` moves nothing.
+- A function that needs more than 256 is made again without what was built into it.
 
 ## Rules that later steps have to keep
 
 - From left to right, each input once. When a later input can set a `var`, the earlier value is copied first.
 - A bug is a part of what a program does. Only steps that can't be one are left out when nobody reads them.
-- A type that has no zero of its own in the code, such as a record, has a register that is never set.
+- Every slot is set on each way to where it's read. The check refuses anything else.
+- The end of a loop over a list comes after its start, because `Each` only goes back. One that never gets there twice isn't a loop.
+- One `SumF` replaces a loop only when the sum starts at zero. Otherwise it could be too large at another item.
 - What can't run yet is an error with the code E100 at the place that needs it. It is only shown when something runs that uses it.
 
 ## Built-in functions

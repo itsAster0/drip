@@ -14,6 +14,7 @@ pub use arena::Arena;
 use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
+use std::ops::Deref;
 
 // Item numbers and places in memory are used as `usize` without a check that they fit.
 const _: () = assert!(size_of::<usize>() == 8);
@@ -24,12 +25,48 @@ pub struct Limits {
     pub steps: u64,
     /// Calls inside each other. The function that `run` starts is the first one.
     pub depth: u32,
+    /// Items that one run copies because a list or map is shared. More are `Bug::Time`.
+    pub copies: u64,
     /// Texts, lists, maps and records that last, together. The registers and the module don't count. A run that
     /// ends with `Bug::Memory` may leave more than this until the next one, but at most what the event had.
     pub bytes: usize,
     /// What one event makes, besides `bytes`. When it's full, what the event still uses moves to where it lasts, so
     /// this is no limit for a script. With 1 MB an event has room for 2,048 texts, 512 lists and 128 maps at a time.
     pub event: usize,
+}
+
+/// What a function gave back, as a slice of at most 8.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Results {
+    values: [u64; run::FIRST],
+    len: usize,
+}
+
+impl Deref for Results {
+    type Target = [u64];
+    fn deref(&self) -> &[u64] {
+        &self.values[..self.len]
+    }
+}
+
+/// An instruction of a function in the module.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Place {
+    pub func: usize,
+    pub at: usize,
+}
+
+/// A bug and where it was.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Failure {
+    pub bug: Bug,
+    /// The instruction that had it, and then the `Call` of each caller, from the last one on. At most `MOST`. None when
+    /// `Limits::depth` is 0, because then nothing ran.
+    pub places: Vec<Place>,
+}
+
+impl Failure {
+    pub const MOST: usize = 32;
 }
 
 /// A value that stays between runs, and its type.
@@ -58,8 +95,10 @@ pub struct Vm {
     funcs: Vec<load::Func>,
     heap: Heap,
     slots: Vec<Slot>,
-    /// Registers of all running functions, and before those of each one the place of its `Call`. Holds `limits.depth` of the largest one.
+    /// Registers of all running functions, which lie on each other. The one before those of each function has the place of its
+    /// `Call`. Holds `limits.depth` of the largest one.
     stack: Vec<u64>,
+    known: run::Known,
     /// Steps of this run that `go` has not taken yet.
     later: u64,
 }
@@ -74,13 +113,14 @@ impl Vm {
         load::load(module, limits)
     }
 
-    /// Runs a function. Each run is one event. Its result is good until the next `run`, `set_slot` or `clean`, and can be an
-    /// input of the first two.
+    /// Runs a function. Each run is one event. Its results are good until the next `run`, `set_slot` or `clean`, and can be
+    /// inputs of the first two.
     ///
     /// # Panics
     /// When there is no such function, or the inputs aren't what it takes.
-    pub fn run(&mut self, func: usize, inputs: &[u64]) -> Result<Option<u64>, Bug> {
-        let types = &self.module.funcs[func].regs[..usize::from(self.funcs[func].inputs)];
+    pub fn run(&mut self, func: usize, inputs: &[u64]) -> Result<Results, Failure> {
+        let code = &self.module.funcs[func];
+        let types = &code.regs[..usize::from(code.inputs)];
         assert_eq!(inputs.len(), types.len(), "wrong number of inputs");
         for (&value, &ty) in inputs.iter().zip(types) {
             assert!(
@@ -89,14 +129,26 @@ impl Vm {
             );
         }
         if self.limits.depth == 0 {
-            return Err(Bug::Depth);
+            return Err(Failure {
+                bug: Bug::Depth,
+                places: Vec::new(),
+            });
         }
-        let regs = &mut self.stack[1..][..self.funcs[func].regs];
-        regs.fill(0);
-        regs[..inputs.len()].copy_from_slice(inputs);
-        // SAFETY: the module is checked and `load` made the rest from it. The inputs were tested above, and the
-        // other registers are zero, which is good for every type.
-        unsafe { self.go(func) }
+        for ((&value, &ty), lent) in inputs.iter().zip(types).zip(&code.lent) {
+            // The app may keep this one or give it twice, so a function that owns it can't change it in place.
+            if !lent {
+                let kind = self.heap.kinds[usize::from(ty)];
+                self.heap.share(kind.code(), value);
+            }
+        }
+        self.heap.copies = self.limits.copies;
+        let len = code.results.len();
+        self.stack[run::FIRST..][..inputs.len()].copy_from_slice(inputs);
+        // SAFETY: the inputs were tested above, and by the rules of the check all other registers start as `Unset`.
+        unsafe { self.go(func)? };
+        let mut values = [0; run::FIRST];
+        values[..len].copy_from_slice(&self.stack[run::FIRST - len..run::FIRST]);
+        Ok(Results { values, len })
     }
 
     /// Makes a place for a value that stays between runs, and gives its number. It starts as the zero of the type, which

@@ -113,6 +113,8 @@ pub struct Heap {
     pub kinds: Vec<Kind>,
     marks: Marks,
     pub phase: Phase,
+    /// Items that this run may still copy because a list or map is shared.
+    pub copies: u64,
     budget: Budget,
     hasher: RandomState,
     /// Bytes that were there from the start.
@@ -179,33 +181,39 @@ impl Budget {
     /// Makes room for one more item, and for later ones too. Close to the limit it takes half of what is left, so
     /// that it neither fails early nor copies the list for each new item.
     fn grow<T, A: Allocator>(&mut self, list: &mut Vec<T, A>) -> Result<(), Bug> {
-        if list.len() < list.capacity() {
-            return Ok(());
-        }
-        self.grow_by(list, list.len())
+        self.grow_by(list, 1, list.len())
     }
 
-    fn grow_by<T, A: Allocator>(&mut self, list: &mut Vec<T, A>, more: usize) -> Result<(), Bug> {
+    /// Makes room for `least` more items when there is none, and then for `more` of them if there is enough memory.
+    fn grow_by<T, A: Allocator>(
+        &mut self,
+        list: &mut Vec<T, A>,
+        least: usize,
+        more: usize,
+    ) -> Result<(), Bug> {
+        if list.capacity() - list.len() >= least {
+            return Ok(());
+        }
         let half = self.left() / size_of::<T>() / 2;
-        self.fit(list, more.max(4).min(half).max(1))
+        self.fit(list, more.max(4).min(half).max(least))
     }
 
     /// The same for a block that may be in the arena. When that is full, the block moves to where it lasts.
-    fn grow_block<T: Copy>(&mut self, list: &mut Block<T>) -> Result<(), Bug> {
-        if list.len() < list.capacity() {
+    fn grow_block<T: Copy>(&mut self, list: &mut Block<T>, least: usize) -> Result<(), Bug> {
+        if list.capacity() - list.len() >= least {
             return Ok(());
         }
         if matches!(**list.allocator(), Space::Event(_)) {
-            if list.try_reserve_exact(list.len().max(4)).is_ok() {
+            if list.try_reserve_exact(list.len().max(4).max(least)).is_ok() {
                 return Ok(());
             }
             self.full = true;
             let mut moved = Vec::new_in(self.lasts.clone());
-            self.fit(&mut moved, list.len() + 1)?;
+            self.fit(&mut moved, list.len() + least)?;
             moved.extend_from_slice(list);
             *list = moved;
         }
-        self.grow(list)
+        self.grow_by(list, least, list.len())
     }
 
     /// An empty block with room for `len` items. In the arena if it's for the event and still fits.
@@ -582,7 +590,7 @@ fn place<T>(
     }
     if table.len() == table.capacity() {
         // The places before `first` are no reason to take more.
-        budget.grow_by(table, table.len() - places.first)?;
+        budget.grow_by(table, 1, table.len() - places.first)?;
     }
     places.add(budget)?;
     table.push(value);
@@ -683,6 +691,7 @@ impl Heap {
             same,
             kinds,
             phase: Phase::Idle,
+            copies: 0,
             budget,
             hasher: RandomState::new(),
             #[cfg(test)]
@@ -878,38 +887,166 @@ impl Heap {
         room
     }
 
-    #[inline(never)]
-    pub fn join(&mut self, a: u64, b: u64) -> Result<u64, Bug> {
-        let (a, b) = (a as usize, b as usize);
-        if self.texts[a].is_empty() {
-            return Ok(b as u64);
-        }
-        if self.texts[b].is_empty() {
-            return Ok(a as u64);
-        }
+    /// A new text of this many bytes, which `write` puts there.
+    fn new_text(
+        &mut self,
+        len: usize,
+        write: impl FnOnce(&Self, &mut Block<u8>),
+    ) -> Result<u64, Bug> {
         let event = Self::for_event(&mut self.budget, &self.marks.texts);
         let to = self.place_text(event)?;
-        let len = self.texts[a].len() + self.texts[b].len();
         let mut text = self.budget.block(event, len)?;
-        text.extend_from_slice(&self.texts[a]);
-        text.extend_from_slice(&self.texts[b]);
+        write(self, &mut text);
         self.texts[to] = text;
         Ok(to as u64)
     }
 
     #[inline(never)]
+    pub fn join(&mut self, a: u64, b: u64) -> Result<u64, Bug> {
+        let [left, right] = [a, b].map(|text| self.texts[text as usize].len());
+        if left == 0 {
+            return Ok(b);
+        }
+        if right == 0 {
+            return Ok(a);
+        }
+        self.new_text(left + right, |heap, text| {
+            text.extend_from_slice(&heap.texts[a as usize]);
+            text.extend_from_slice(&heap.texts[b as usize]);
+        })
+    }
+
+    /// The texts in a list, with `between` between each two of them.
+    #[inline(never)]
+    pub fn join_all(&mut self, list: u64, between: u64) -> Result<u64, Bug> {
+        let items = &self.lists[list as usize].items;
+        let [first, rest @ ..] = &items[..] else {
+            return Ok(0);
+        };
+        if rest.is_empty() {
+            return Ok(*first);
+        }
+        let len = |text: u64| self.texts[text as usize].len();
+        let gaps = len(between).checked_mul(rest.len());
+        let all = items
+            .iter()
+            .try_fold(0usize, |sum, &text| sum.checked_add(len(text)));
+        let all = gaps.zip(all).and_then(|(gaps, all)| gaps.checked_add(all));
+        match all.ok_or(Bug::Memory)? {
+            0 => Ok(0),
+            all => self.new_text(all, |heap, text| {
+                for (at, &item) in heap.lists[list as usize].items.iter().enumerate() {
+                    if at > 0 {
+                        text.extend_from_slice(&heap.texts[between as usize]);
+                    }
+                    text.extend_from_slice(&heap.texts[item as usize]);
+                }
+            }),
+        }
+    }
+
+    #[inline(never)]
     pub fn int_text(&mut self, value: i64) -> Result<u64, Bug> {
-        // `i64::MIN` has 20 characters.
-        let mut digits = [0; 20];
+        self.written(format_args!("{value}"))
+    }
+
+    /// Rust writes a decimal just as `Op::NumT` wants it.
+    #[inline(never)]
+    pub fn num_text(&mut self, value: f64) -> Result<u64, Bug> {
+        self.written(format_args!("{value}"))
+    }
+
+    fn written(&mut self, number: std::fmt::Arguments) -> Result<u64, Bug> {
+        // The longest is the smallest number above zero with a sign: 327 characters.
+        let mut digits = [0; 328];
         let mut rest = &mut digits[..];
-        write!(rest, "{value}").expect("there is room for every number");
-        let len = 20 - rest.len();
-        let event = Self::for_event(&mut self.budget, &self.marks.texts);
-        let to = self.place_text(event)?;
-        let mut text = self.budget.block(event, len)?;
-        text.extend_from_slice(&digits[..len]);
-        self.texts[to] = text;
+        rest.write_fmt(number)
+            .expect("there is room for every number");
+        let len = 328 - rest.len();
+        self.new_text(len, |_, text| text.extend_from_slice(&digits[..len]))
+    }
+
+    fn str(&self, text: u64) -> &str {
+        // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module are a `String`, and
+        // every new one is made of others that are joined, or cut between two characters.
+        unsafe { str::from_utf8_unchecked(&self.texts[text as usize]) }
+    }
+
+    /// The place of the first `part` in `text`, or -1.
+    #[inline(never)]
+    pub fn find_text(&self, text: u64, part: u64) -> i64 {
+        let text = self.str(text);
+        match text.find(self.str(part)) {
+            Some(at) => count_chars(&text.as_bytes()[..at]) as i64,
+            None => -1,
+        }
+    }
+
+    /// The characters from place `from` up to place `to`.
+    #[inline(never)]
+    pub fn cut(&mut self, text: u64, from: u64, to: u64) -> Result<u64, Bug> {
+        // A place below 0 is a very large one here.
+        if from > to {
+            return Err(Bug::Range);
+        }
+        let all = self.str(text);
+        let start = byte_of(all, from).ok_or(Bug::Range)?;
+        let end = start + byte_of(&all[start..], to - from).ok_or(Bug::Range)?;
+        self.part(text, start, end)
+    }
+
+    /// These bytes of a text, which start and end between two characters.
+    fn part(&mut self, text: u64, start: usize, end: usize) -> Result<u64, Bug> {
+        if start == end {
+            return Ok(0);
+        }
+        if end - start == self.texts[text as usize].len() {
+            return Ok(text);
+        }
+        self.new_text(end - start, |heap, part| {
+            part.extend_from_slice(&heap.texts[text as usize][start..end]);
+        })
+    }
+
+    /// A list with the parts of `text` between each `by`, or with each character when that is empty.
+    #[inline(never)]
+    pub fn split(&mut self, text: u64, by: u64, ty: u16) -> Result<u64, Bug> {
+        let step = self.str(by).len();
+        let count = if step == 0 {
+            count_chars(&self.texts[text as usize])
+        } else {
+            self.str(text).matches(self.str(by)).count() + 1
+        };
+        if count == 0 {
+            return Ok(0);
+        }
+        let event = Self::for_event(&mut self.budget, &self.marks.lists);
+        let to = self.place_list(event)?;
+        self.lists[to].items = self.budget.block(event, count)?;
+        self.set_type(to, ty);
+        let mut start = 0;
+        for _ in 0..count {
+            let rest = &self.str(text)[start..];
+            let len = if step == 0 {
+                rest.chars().next().map_or(0, char::len_utf8)
+            } else {
+                rest.find(self.str(by)).unwrap_or(rest.len())
+            };
+            let mut part = self.part(text, start, start + len)?;
+            if !event {
+                part = self.store(Kind::Text, part)?;
+            }
+            // There is room for `count` of them.
+            self.lists[to].items.push(part);
+            start += len + step;
+        }
         Ok(to as u64)
+    }
+
+    /// Whether `a` comes before `b`. The order of the bytes in UTF-8 is that of the characters.
+    #[inline(never)]
+    pub fn text_before(&self, a: u64, b: u64) -> bool {
+        self.texts[a as usize][..] < self.texts[b as usize][..]
     }
 
     #[inline(never)]
@@ -917,11 +1054,9 @@ impl Heap {
         a == b || self.texts[a as usize] == self.texts[b as usize]
     }
 
-    /// Unicode characters: every byte that doesn't go on with one.
     #[inline(never)]
     pub fn text_len(&self, text: u64) -> usize {
-        let starts = |byte: &&u8| **byte & 0xC0 != 0x80;
-        self.texts[text as usize].iter().filter(starts).count()
+        count_chars(&self.texts[text as usize])
     }
 
     // Records
@@ -961,19 +1096,30 @@ impl Heap {
 
     // Lists
 
+    /// A place for a new list. It holds an empty one.
+    fn place_list(&mut self, event: bool) -> Result<usize, Bug> {
+        if event {
+            return Ok(self.marks.lists.take());
+        }
+        let empty = List::new(&self.budget);
+        place(
+            &mut self.budget,
+            &mut self.marks.lists,
+            &mut self.lists,
+            empty,
+        )
+    }
+
+    fn set_type(&mut self, list: usize, ty: u16) {
+        let ty = self.same[usize::from(ty)];
+        self.lists[list].ty = ty;
+        self.lists[list].kind = self.item_kinds(ty).1;
+        self.lists[list].code = self.lists[list].kind.code();
+    }
+
     /// A new list with the same items. If it lasts, `settle` has to come after this.
     fn list_like(&mut self, list: usize, event: bool) -> Result<usize, Bug> {
-        let to = if event {
-            self.marks.lists.take()
-        } else {
-            let empty = List::new(&self.budget);
-            place(
-                &mut self.budget,
-                &mut self.marks.lists,
-                &mut self.lists,
-                empty,
-            )?
-        };
+        let to = self.place_list(event)?;
         let mut items = self.budget.block(event, self.lists[list].items.len())?;
         items.extend_from_slice(&self.lists[list].items);
         let (ty, kind) = (self.lists[list].ty, self.lists[list].kind);
@@ -992,18 +1138,21 @@ impl Heap {
 
     /// A list with the same items that is in no second place. Only the empty one needs to be told its type.
     #[inline(never)]
-    pub fn copy_list(&mut self, list: u64, ty: Option<u16>) -> Result<u64, Bug> {
+    fn copy_list(&mut self, list: u64, ty: Option<u16>) -> Result<u64, Bug> {
+        self.count_copies(self.lists[list as usize].items.len())?;
         let event = Self::for_event(&mut self.budget, &self.marks.lists);
         let to = self.list_like(list as usize, event);
         let settled = self.settle();
         let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
         if let Some(ty) = ty {
-            let ty = self.same[usize::from(ty)];
-            self.lists[to].ty = ty;
-            self.lists[to].kind = self.item_kinds(ty).1;
-            self.lists[to].code = self.lists[to].kind.code();
+            self.set_type(to, ty);
         }
         Ok(to as u64)
+    }
+
+    fn count_copies(&mut self, items: usize) -> Result<(), Bug> {
+        self.copies = self.copies.checked_sub(items as u64).ok_or(Bug::Time)?;
+        Ok(())
     }
 
     /// What to put into this list or map instead of `value`.
@@ -1025,7 +1174,7 @@ impl Heap {
         let lasts = !self.marks.lists.is_event(list);
         let item = self.put_in(lasts, self.lists[list as usize].kind, item)?;
         let to = &mut self.lists[list as usize];
-        self.budget.grow_block(&mut to.items)?;
+        self.budget.grow_block(&mut to.items, 1)?;
         to.items.push(item);
         Ok(list)
     }
@@ -1043,6 +1192,82 @@ impl Heap {
         let item = self.put_in(lasts, self.lists[list as usize].kind, item)?;
         self.lists[list as usize].items[at] = item;
         Ok(list)
+    }
+
+    /// Gives back the list to use from now on.
+    #[inline(never)]
+    pub fn insert(&mut self, mut list: u64, at: usize, item: u64, ty: u16) -> Result<u64, Bug> {
+        if at > self.lists[list as usize].items.len() {
+            return Err(Bug::Range);
+        }
+        if self.lists[list as usize].shared {
+            list = self.copy_list(list, Some(ty))?;
+        }
+        let lasts = !self.marks.lists.is_event(list);
+        let item = self.put_in(lasts, self.lists[list as usize].kind, item)?;
+        let to = &mut self.lists[list as usize];
+        self.budget.grow_block(&mut to.items, 1)?;
+        to.items.insert(at, item);
+        // Cleanup may have read the end of this list. One that it hasn't read moves there, so it has to read one more.
+        if let Some((Kind::List, place, left)) = &mut self.marks.rest
+            && *place == list as usize
+            && at < *left
+        {
+            *left += 1;
+        }
+        Ok(list)
+    }
+
+    /// Puts the items of `from` at the end. Gives back the list to use from now on.
+    #[inline(never)]
+    pub fn append(&mut self, mut list: u64, from: u64, ty: u16) -> Result<u64, Bug> {
+        let more = self.lists[from as usize].items.len();
+        if more == 0 {
+            return Ok(list);
+        }
+        if self.lists[list as usize].shared {
+            list = self.copy_list(list, Some(ty))?;
+        }
+        let lasts = !self.marks.lists.is_event(list);
+        // One list in both registers has the mark, or else one is lent from the other, which the check refuses.
+        let [to, from] = self
+            .lists
+            .get_disjoint_mut([list as usize, from as usize])
+            .expect("a list isn't put at the end of itself");
+        self.budget.grow_block(&mut to.items, more)?;
+        let (len, kind) = (to.items.len(), to.kind);
+        // What is in a list has the mark already.
+        to.items.extend_from_slice(&from.items);
+        if lasts && (kind.code() > ROW || kind.code() == ROW && self.is_marking()) {
+            for at in len..len + more {
+                match self.store(kind, self.lists[list as usize].items[at]) {
+                    Ok(item) => self.lists[list as usize].items[at] = item,
+                    Err(bug) => {
+                        // This may run again, so the list has to be as it was.
+                        self.lists[list as usize].items.truncate(len);
+                        return Err(bug);
+                    }
+                }
+            }
+        }
+        Ok(list)
+    }
+
+    /// The sum of a column over the records in a list. None when one of the sums on the way is too large.
+    #[inline(never)]
+    pub fn sum_ints(&self, list: u64, column: usize) -> Option<i64> {
+        let column = &self.columns[column];
+        let mut rows = self.lists[list as usize].items.iter();
+        rows.try_fold(0i64, |sum, &row| {
+            sum.checked_add(column[row as usize].cast_signed())
+        })
+    }
+
+    #[inline(never)]
+    pub fn sum_nums(&self, list: u64, column: usize) -> f64 {
+        let column = &self.columns[column];
+        let rows = self.lists[list as usize].items.iter();
+        rows.fold(0.0, |sum, &row| sum + f64::from_bits(column[row as usize]))
     }
 
     #[inline(never)]
@@ -1134,6 +1359,7 @@ impl Heap {
 
     /// A map with the same items that is in no second place. Only the empty one needs to be told its type.
     fn copy_map(&mut self, map: u64, ty: Option<u16>) -> Result<u64, Bug> {
+        self.count_copies(self.maps[map as usize].keys.len())?;
         let event = Self::for_event(&mut self.budget, &self.marks.maps);
         let to = self.map_like(map as usize, event);
         let settled = self.settle();
@@ -1162,8 +1388,8 @@ impl Heap {
         }
         let key = self.put_in(lasts, self.maps[map as usize].key_kind, key)?;
         let to = &mut self.maps[map as usize];
-        self.budget.grow_block(&mut to.keys)?;
-        self.budget.grow_block(&mut to.values)?;
+        self.budget.grow_block(&mut to.keys, 1)?;
+        self.budget.grow_block(&mut to.values, 1)?;
         self.index_room(map)?;
         let to = &mut self.maps[map as usize];
         to.keys.push(key);
@@ -1675,6 +1901,20 @@ impl Heap {
             }
         }
     }
+}
+
+/// Unicode characters: every byte that doesn't go on with one.
+fn count_chars(text: &[u8]) -> usize {
+    text.iter().filter(|&&byte| byte & 0xC0 != 0x80).count()
+}
+
+/// Where the character at this place starts, or the end of the text for the place after the last one.
+fn byte_of(text: &str, place: u64) -> Option<usize> {
+    if place > text.len() as u64 {
+        return None;
+    }
+    let mut starts = text.char_indices().map(|(at, _)| at).chain([text.len()]);
+    starts.nth(place as usize)
 }
 
 impl List {

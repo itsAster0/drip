@@ -15,8 +15,10 @@ pub struct Low {
     /// `c` when it is a number itself.
     pub small: u8,
     pub k: K,
-    /// The values in a row that a call or a new record takes. The row begins at `b`.
+    /// The values in a row that a call, a new record or the end of a function takes.
     pub row: Vec<Slot>,
+    /// What a call gives.
+    pub outs: Vec<Slot>,
     pub place: Place,
 }
 
@@ -43,29 +45,26 @@ impl Low {
             small: 0,
             k: K::Number(0),
             row: vec![],
+            outs: vec![],
             place,
         }
     }
 
-    /// What it reads, apart from its row.
     pub fn reads(&self) -> impl Iterator<Item = Slot> {
         let a = self.a.filter(|_| self.reads_a());
-        [a, self.b, self.c].into_iter().flatten()
+        let own = [a, self.b, self.c].into_iter().flatten();
+        own.chain(self.row.iter().copied())
     }
 
-    pub fn writes(&self) -> Option<Slot> {
-        self.a.filter(|_| {
+    pub fn writes(&self) -> impl Iterator<Item = Slot> {
+        let a = self.a.filter(|_| {
             !matches!(
                 self.op,
-                Op::JumpIf
-                    | Op::JumpNot
-                    | Op::JumpLtI
-                    | Op::JumpLeI
-                    | Op::JumpLtIK
-                    | Op::Ret
-                    | Op::SetF
+                Op::JumpIf | Op::JumpNot | Op::JumpLtI | Op::JumpLeI | Op::JumpLtIK | Op::SetF
             )
-        })
+        });
+        let c = self.c.filter(|_| self.op == Op::Each);
+        a.into_iter().chain(c).chain(self.outs.iter().copied())
     }
 
     fn reads_a(&self) -> bool {
@@ -77,10 +76,11 @@ impl Low {
                 | Op::JumpLeI
                 | Op::JumpLtIK
                 | Op::Loop
-                | Op::Ret
                 | Op::SetF
                 | Op::SetL
                 | Op::Push
+                | Op::Insert
+                | Op::Append
                 | Op::RemoveL
                 | Op::SetM
                 | Op::RemoveM
@@ -112,7 +112,7 @@ pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Co
         let block = &func.blocks[block];
         for step in &block.steps {
             step.from.iter().for_each(|&slot| reads[slot] += 1);
-            if let Some(out) = step.out {
+            for &out in &step.out {
                 sets[out] += 1;
                 match step.what {
                     What::Int(value) => drop(ints.insert(out, value)),
@@ -121,8 +121,14 @@ pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Co
                 }
             }
         }
-        let (read, set) = of_end(&block.end);
-        read.into_iter().for_each(|slot| reads[slot] += 1);
+        let mut end = block.end.clone();
+        let set = match end {
+            End::Nil { value, .. } | End::Find { value, .. } => vec![value],
+            End::Loop { at, .. } => vec![at],
+            End::Each { at, value, .. } => vec![at, value],
+            _ => vec![],
+        };
+        end.slots().iter().for_each(|slot| reads[**slot] += 1);
         set.into_iter().for_each(|slot| sets[slot] += 1);
     }
     ints.retain(|&slot, _| sets[slot] == 1);
@@ -143,22 +149,34 @@ pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Co
         starts.push((block, select.lows.len()));
         select.block(block, order.get(at + 1).copied());
     }
-    select.drop_unused(&mut starts);
-    Selected {
+    let mut code = Selected {
         starts,
-        lows: select.lows,
-    }
+        lows: std::mem::take(&mut select.lows),
+    };
+    select.drop_unused(&mut code);
+    code
 }
 
-/// What the end of a block reads and sets.
-fn of_end(end: &End) -> (Vec<Slot>, Option<Slot>) {
-    match *end {
-        End::Jump(_) | End::Stop(_) | End::Give(None) => (vec![], None),
-        End::If { test, .. } => (vec![test], None),
-        End::Nil { of, value, .. } => (vec![of], Some(value)),
-        End::Find { of, at, value, .. } => (vec![of, at], Some(value)),
-        End::Loop { at, to, .. } => (vec![at, to], Some(at)),
-        End::Give(Some(value)) => (vec![value], None),
+impl Selected {
+    /// Leaves out the instructions that aren't kept.
+    pub fn retain(&mut self, keep: &[bool]) {
+        let mut left = 0;
+        let mut starts = self.starts.iter_mut().peekable();
+        for (at, keep) in keep.iter().enumerate() {
+            while let Some((_, start)) = starts.next_if(|(_, start)| *start == at) {
+                *start = left;
+            }
+            left += usize::from(*keep);
+        }
+        starts.for_each(|(_, start)| *start = left);
+        let mut keep = keep.iter();
+        self.lows.retain(|_| keep.next() == Some(&true));
+    }
+
+    /// Where the instructions of the block at this place of the order are.
+    pub fn block(&self, at: usize) -> std::ops::Range<usize> {
+        let end = self.starts.get(at + 1).map_or(self.lows.len(), |it| it.1);
+        self.starts[at].1..end
     }
 }
 
@@ -190,6 +208,7 @@ fn is_pure(op: Op) -> bool {
             | Op::Some
             | Op::Nil
             | Op::New
+            | Op::NoRow
             | Op::GetF
             | Op::NewL
             | Op::LenL
@@ -203,48 +222,31 @@ fn is_pure(op: Op) -> bool {
 
 impl Select<'_> {
     /// Takes out instructions whose value nobody reads.
-    fn drop_unused(&mut self, starts: &mut [(BlockId, usize)]) {
+    fn drop_unused(&self, code: &mut Selected) {
         let mut reads = vec![0; self.func.slots.len()];
-        for low in &self.lows {
-            for slot in low.reads().chain(low.row.iter().copied()) {
-                reads[slot] += 1;
-            }
+        for slot in code.lows.iter().flat_map(Low::reads) {
+            reads[slot] += 1;
         }
-        let mut keep = vec![true; self.lows.len()];
-        for (at, low) in self.lows.iter().enumerate().rev() {
-            if is_pure(low.op) && low.writes().is_some_and(|slot| reads[slot] == 0) {
+        let mut keep = vec![true; code.lows.len()];
+        for (at, low) in code.lows.iter().enumerate().rev() {
+            if is_pure(low.op) && low.writes().all(|slot| reads[slot] == 0) {
                 keep[at] = false;
-                for slot in low.reads().chain(low.row.iter().copied()) {
-                    reads[slot] -= 1;
-                }
+                low.reads().for_each(|slot| reads[slot] -= 1);
             }
         }
-        let mut left = 0;
-        let mut starts = starts.iter_mut().peekable();
-        for (at, keep) in keep.iter().enumerate() {
-            while let Some((_, start)) = starts.next_if(|(_, start)| *start == at) {
-                *start = left;
-            }
-            left += usize::from(*keep);
-        }
-        starts.for_each(|(_, start)| *start = left);
-        let mut keep = keep.into_iter();
-        self.lows.retain(|_| keep.next() == Some(true));
+        code.retain(&keep);
     }
 
     fn push(&mut self, low: Low) {
         self.lows.push(low);
     }
 
-    /// A slot of its own for a zero that some instruction can make. Only a record has none.
+    /// A slot of its own for a zero.
     fn read(&mut self, slot: Slot, place: Place) -> Slot {
         if !self.zeros.contains(&slot) {
             return slot;
         }
         let ty = self.func.slots[slot];
-        if matches!(self.raw[usize::from(ty)], Raw::Record(_)) {
-            return slot;
-        }
         self.func.slots.push(ty);
         let own = self.func.slots.len() - 1;
         self.zero(own, place);
@@ -260,7 +262,7 @@ impl Select<'_> {
             Raw::List(_) => (Op::NewL, 0),
             Raw::Map(..) => (Op::NewM, 0),
             Raw::Opt(_) => (Op::Nil, 0),
-            Raw::Record(_) => unreachable!("a record has no instruction for its zero"),
+            Raw::Record(_) => (Op::NoRow, 0),
         };
         self.push(Low {
             a: Some(out),
@@ -283,10 +285,10 @@ impl Select<'_> {
         }
         let made = steps[..at]
             .iter()
-            .rposition(|step| step.out == Some(slot))?;
+            .rposition(|step| step.out.contains(&slot))?;
         let same = steps[made + 1..at]
             .iter()
-            .all(|step| step.out.is_none_or(|out| !steps[made].from.contains(&out)));
+            .all(|step| step.out.iter().all(|out| !steps[made].from.contains(out)));
         same.then_some(made)
     }
 
@@ -297,8 +299,10 @@ impl Select<'_> {
         let mut gone = vec![false; steps.len()];
         // For a joined step, what it reads instead.
         let mut joined: HashMap<usize, (Op, [Slot; 3])> = HashMap::new();
+        // One field of an item of a list, which is needed for nothing else: the list, the place and where it says so.
+        let mut fields: HashMap<usize, (Slot, Slot, Place)> = HashMap::new();
         for (at, step) in steps.iter().enumerate() {
-            match (&step.what, &*step.from, step.out) {
+            match (&step.what, &*step.from, step.out.first().copied()) {
                 (What::Do(Op::MulN), &[a, b], Some(out)) => {
                     for (number, other) in [(a, b), (b, a)] {
                         if let Some(made) = self.made_for(&steps, at, number)
@@ -309,6 +313,17 @@ impl Select<'_> {
                             joined.insert(at, (Op::ScaleN, [out, steps[made].from[0], other]));
                             break;
                         }
+                    }
+                }
+                // Nothing is in between, so a place that isn't there is still found at the same time.
+                (What::Get(_), &[record], _) => {
+                    if let Some(made) = self.made_for(&steps, at, record)
+                        && made + 1 == at
+                        && matches!(steps[made].what, What::Do(Op::GetL))
+                    {
+                        gone[made] = true;
+                        let from = &steps[made].from;
+                        fields.insert(at, (from[0], from[1], steps[made].place));
                     }
                 }
                 (What::Do(Op::AddN), &[product, add], Some(out)) => {
@@ -348,6 +363,17 @@ impl Select<'_> {
             if gone[at] {
                 continue;
             }
+            if let (Some(&(list, item, place)), What::Get(field)) = (fields.get(&at), &step.what) {
+                let (list, item) = (self.read(list, place), self.read(item, place));
+                self.push(Low {
+                    a: step.out.first().copied(),
+                    b: Some(list),
+                    c: Some(item),
+                    k: K::Number(i32::from(*field)),
+                    ..Low::new(Op::GetLF, place)
+                });
+                continue;
+            }
             match joined.get(&at) {
                 Some(&(op, [a, b, c])) => {
                     let (b, c) = (self.read(b, step.place), self.read(c, step.place));
@@ -365,7 +391,7 @@ impl Select<'_> {
     }
 
     fn step(&mut self, step: &Step) {
-        let (place, out) = (step.place, step.out);
+        let (place, out) = (step.place, step.out.first().copied());
         let one = |op, k| Low {
             a: out,
             k: K::Number(k),
@@ -382,11 +408,7 @@ impl Select<'_> {
             What::Bool(value) => one(Op::Bool, i32::from(*value)),
             What::Text(text) => one(Op::Text, self.consts.text(text)),
             What::Copy => {
-                let record = matches!(
-                    self.raw[usize::from(self.func.slots[from[0]])],
-                    Raw::Record(_)
-                );
-                if let (true, false, Some(out)) = (self.zeros.contains(&from[0]), record, out) {
+                if let (true, Some(out)) = (self.zeros.contains(&from[0]), out) {
                     return self.zero(out, place);
                 }
                 Low {
@@ -418,18 +440,23 @@ impl Select<'_> {
             What::Call(id) => Low {
                 k: K::Func(*id),
                 row: from.iter().map(|&it| self.read(it, place)).collect(),
-                ..one(Op::Call, 0)
+                outs: step.out.clone(),
+                ..Low::new(Op::Call, place)
             },
             What::New(places) => Low {
                 row: self.whole_row(places, from, out, place),
                 ..one(Op::New, 0)
             },
             What::Get(at) => Low {
-                b: Some(from[0]),
+                b: Some(self.read(from[0], place)),
                 ..one(Op::GetF, i32::from(*at))
             },
+            What::Sum(at) => Low {
+                b: Some(self.read(from[0], place)),
+                ..one(Op::SumF, i32::from(*at))
+            },
             What::Set(at) => Low {
-                a: Some(from[0]),
+                a: Some(self.read(from[0], place)),
                 b: Some(self.read(from[1], place)),
                 ..one(Op::SetF, i32::from(*at))
             },
@@ -606,6 +633,29 @@ impl Select<'_> {
                     self.push(to(Op::Jump, there));
                 }
             }
+            End::Enter { next, .. } => {
+                if after != Some(next) {
+                    self.push(to(Op::Jump, next));
+                }
+            }
+            End::Each {
+                of,
+                at,
+                value,
+                again,
+                done,
+            } => {
+                let of = self.read(of, place);
+                self.push(Low {
+                    a: Some(value),
+                    b: Some(of),
+                    c: Some(at),
+                    ..to(Op::Each, again)
+                });
+                if after != Some(done) {
+                    self.push(to(Op::Jump, done));
+                }
+            }
             End::Loop {
                 at,
                 to: limit,
@@ -622,11 +672,10 @@ impl Select<'_> {
                     self.push(to(Op::Jump, done));
                 }
             }
-            End::Give(None) => self.push(low(Op::RetNone)),
-            End::Give(Some(value)) => {
-                let value = self.read(value, place);
+            End::Give(values) => {
+                let row = values.iter().map(|&it| self.read(it, place)).collect();
                 self.push(Low {
-                    a: Some(value),
+                    row,
                     ..low(Op::Ret)
                 });
             }

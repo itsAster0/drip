@@ -4,13 +4,14 @@ use crate::app::{App, load};
 use crate::count;
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Spot, Why, build, show_place};
-use drip_vm::{Limits, Vm};
+use drip_compiler::{Built, Error, Spot, Why, build, place, show_place};
+use drip_vm::{Failure, Limits, Vm};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
 const LIMITS: Limits = Limits {
     steps: 200_000_000,
     depth: 10_000,
+    copies: 200_000_000,
     bytes: 1 << 28,
     event: 1 << 20,
 };
@@ -32,19 +33,21 @@ fn show_errors(app: &App, errors: &[Error]) {
     }
 }
 
-/// Runs a function, and gives its value as the interpreter writes it.
-fn call(built: &Built, func: usize) -> Result<String, Bug> {
+/// Runs a function, and gives its results as the interpreter writes them.
+fn call(built: &Built, func: usize) -> Result<Vec<String>, Failure> {
     let mut vm = Vm::new(built.module.clone(), LIMITS);
-    let value = vm.run(func, &[])?;
-    let ty = built.module.funcs[func].result;
-    Ok(value
-        .zip(ty)
-        .map_or(String::new(), |(value, ty)| vm.show(value, ty)))
+    let values = vm.run(func, &[])?;
+    let types = &built.module.funcs[func].results;
+    let both = values.iter().zip(types);
+    Ok(both.map(|(&value, &ty)| vm.show(value, ty)).collect())
 }
 
-/// What went wrong, with the line when the interpreter knows it.
-fn show_bug(app: &App, built: &Built, bug: Bug) {
-    let why = match bug {
+/// How many callers of a bug are shown.
+const CALLERS: usize = 8;
+
+/// What went wrong, with its line and those of the callers.
+fn show_bug(app: &App, built: &Built, failure: &Failure) {
+    let why = match failure.bug {
         Bug::Overflow => "A whole number got too large",
         Bug::DivZero => "Something was divided by zero",
         Bug::Range => "There is no item at this place of a list",
@@ -52,12 +55,23 @@ fn show_bug(app: &App, built: &Built, bug: Bug) {
         Bug::Time => "It ran for too long",
         Bug::Memory => "It used too much memory",
         Bug::Depth => "Too many functions called each other",
-        Bug::Stop(number) => match built.stop(number) {
-            Some((place, why)) => return show_at(app, place, why),
-            None => "The compiler lost its way",
-        },
+        Bug::Stop(number) => built.stop(number).unwrap_or("The compiler lost its way"),
     };
-    println!("{why}");
+    let lines = built.lines(failure.places.iter().map(|it| (it.func, it.at)));
+    let Some(first) = lines.first() else {
+        return println!("{why}");
+    };
+    show_at(app, first.place, why);
+    println!("  in `{}`", built.name(first.decl));
+    let shown = app.shown();
+    for line in lines.iter().skip(1).take(CALLERS) {
+        let (file, text) = shown[line.place.file];
+        let (row, _) = place(text, line.place.span.start);
+        println!("  called at {file}:{row} in `{}`", built.name(line.decl));
+    }
+    if lines.len() > CALLERS + 1 {
+        println!("  ..");
+    }
 }
 
 fn show_at(app: &App, place: Spot, message: &str) {
@@ -101,10 +115,10 @@ pub fn run(file: &String) -> bool {
             return false;
         }
     };
-    match call(&built, func).map(|text| built.show(main, &text)) {
+    match call(&built, func).map(|results| built.show(main, &results)) {
         Ok(Ok(value)) => {
             // What gives nothing has nothing to print.
-            if built.module.funcs[func].result.is_some() {
+            if !built.module.funcs[func].results.is_empty() {
                 println!("{value}");
             }
             true
@@ -113,8 +127,8 @@ pub fn run(file: &String) -> bool {
             println!("It failed: {message}");
             false
         }
-        Err(bug) => {
-            show_bug(app, &built, bug);
+        Err(failure) => {
+            show_bug(app, &built, &failure);
             false
         }
     }
@@ -158,7 +172,7 @@ pub fn test(files: &[&String]) -> bool {
                     continue;
                 }
             };
-            let result = call(&built, func).map(|text| built.failed(id, &text));
+            let result = call(&built, func).map(|results| built.failed(id, &results));
             if let Ok(None) = result {
                 passed += 1;
                 println!("passed: {name}");
@@ -169,7 +183,7 @@ pub fn test(files: &[&String]) -> bool {
             match result {
                 Ok(Some((place, why))) => show_failed(app, place, &why),
                 Ok(None) => {}
-                Err(bug) => show_bug(app, &built, bug),
+                Err(failure) => show_bug(app, &built, &failure),
             }
         }
     }

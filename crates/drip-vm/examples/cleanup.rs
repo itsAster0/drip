@@ -22,6 +22,7 @@ const ALL: usize = usize::MAX;
 const LIMITS: Limits = Limits {
     steps: 1 << 40,
     depth: 10,
+    copies: u64::MAX,
     bytes: 1 << 30,
     event: 1 << 20,
 };
@@ -33,7 +34,8 @@ fn i(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
 fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
     Func {
         inputs,
-        result,
+        lent: vec![true; inputs.into()],
+        results: result.into_iter().collect(),
         regs: regs.to_vec(),
         code: code.to_vec(),
     }
@@ -42,12 +44,19 @@ fn func(inputs: u8, result: Option<u16>, regs: &[u16], code: &[Ins]) -> Func {
 fn main() {
     // How many of them, or a list of them, always comes in register 0.
     let make = [
+        i(Op::Int, 4, 0, 0, 0),
+        i(Op::Int, 5, 0, 0, 0),
+        i(Op::Num, 6, 0, 0, 0),
+        i(Op::Num, 7, 0, 0, 0),
+        i(Op::Int, 8, 0, 0, 0),
+        i(Op::NewL, 10, 0, 0, 0),
+        i(Op::Int, 11, 0, 0, 0),
         i(Op::IntT, 1, 11, 0, 0),
         i(Op::IntT, 2, 11, 0, 0),
         i(Op::IntT, 3, 11, 0, 0),
         i(Op::New, 9, 1, 0, 0),
         i(Op::Push, 10, 9, 0, 0),
-        i(Op::Loop, 11, 0, 0, 0),
+        i(Op::Loop, 11, 0, 0, 7),
         i(Op::Ret, 10, 0, 0, 0),
     ];
     let make_regs = [
@@ -55,42 +64,51 @@ fn main() {
     ];
     // The same records in a mixed order, because those of a real app don't lie next to each other either.
     let mix = [
+        i(Op::NewL, 1, 0, 0, 0),
+        i(Op::Int, 2, 0, 0, 0),
         i(Op::LenL, 3, 0, 0, 0),
         i(Op::MulIK, 4, 2, 0, 61_803),
         i(Op::RemI, 4, 4, 3, 0),
         i(Op::GetL, 5, 0, 4, 0),
         i(Op::Push, 1, 5, 0, 0),
-        i(Op::Loop, 2, 3, 0, 1),
+        i(Op::Loop, 2, 3, 0, 3),
         i(Op::Ret, 1, 0, 0, 0),
     ];
     // Gives each record a new text, so that an old one is left over.
     let change = [
-        i(Op::TryL, 1, 0, 3, 5),
+        i(Op::Int, 3, 0, 0, 0),
+        i(Op::TryL, 1, 0, 3, 6),
         i(Op::IntT, 2, 3, 0, 0),
         i(Op::SetF, 1, 2, 0, 1),
         i(Op::AddIK, 3, 3, 0, 1),
-        i(Op::Back, 0, 0, 0, 0),
-        i(Op::RetNone, 0, 0, 0, 0),
+        i(Op::Back, 0, 0, 0, 1),
+        i(Op::Ret, 0, 0, 0, 0),
     ];
     // Each record leads to the one before it in the table.
     let back = [
+        i(Op::Nil, 1, 0, 0, 0),
+        i(Op::Int, 3, 0, 0, 0),
         i(Op::New, 2, 1, 0, 0),
         i(Op::Some, 1, 2, 0, 0),
-        i(Op::Loop, 3, 0, 0, 0),
+        i(Op::Loop, 3, 0, 0, 2),
         i(Op::Ret, 2, 0, 0, 0),
     ];
     // The records of a list, in a mixed order.
     let mixed = [
+        i(Op::Nil, 1, 0, 0, 0),
+        i(Op::Int, 3, 0, 0, 0),
+        i(Op::NewL, 4, 0, 0, 0),
+        i(Op::Int, 5, 0, 0, 0),
         i(Op::New, 2, 1, 0, 0),
         i(Op::Push, 4, 2, 0, 0),
-        i(Op::Loop, 3, 0, 0, 0),
+        i(Op::Loop, 3, 0, 0, 4),
         i(Op::Int, 3, 0, 0, 0),
         i(Op::GetL, 2, 4, 5, 0),
         i(Op::SetF, 2, 1, 0, 0),
         i(Op::Some, 1, 2, 0, 0),
         i(Op::AddIK, 5, 5, 0, 61_803),
         i(Op::RemI, 5, 5, 0, 0),
-        i(Op::Loop, 3, 0, 0, 4),
+        i(Op::Loop, 3, 0, 0, 8),
         i(Op::Ret, 2, 0, 0, 0),
     ];
     let module = Module {
@@ -106,7 +124,7 @@ fn main() {
         ],
         records: vec![vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT], vec![MAYBE]],
         ints: vec![],
-        nums: vec![],
+        nums: vec![0.0],
         texts: vec![],
         funcs: vec![
             func(1, Some(ITEMS), &make_regs, &make),
@@ -124,8 +142,8 @@ fn main() {
     for count in [1_000, 10_000, 100_000] {
         let mut vm = new();
         let slot = vm.add_slot(ITEMS);
-        let list = vm.run(0, &[count]).unwrap().unwrap();
-        let list = vm.run(1, &[list]).unwrap().unwrap();
+        let list = vm.run(0, &[count]).unwrap()[0];
+        let list = vm.run(1, &[list]).unwrap()[0];
         vm.set_slot(slot, list).unwrap();
         time(&mut vm, &format!("{count} records"), |_| {});
         time(&mut vm, &format!("and {count} texts to free"), |vm| {
@@ -135,7 +153,7 @@ fn main() {
     for (name, func) in [("chain of 100000", 3), ("in a mixed order", 4)] {
         let mut vm = new();
         let slot = vm.add_slot(NODE);
-        let last = vm.run(func, &[100_000]).unwrap().unwrap();
+        let last = vm.run(func, &[100_000]).unwrap()[0];
         vm.set_slot(slot, last).unwrap();
         time(&mut vm, name, |_| {});
     }

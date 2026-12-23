@@ -93,8 +93,9 @@ impl<'t> Types<'t> {
         Types {
             app,
             error,
-            raw: vec![],
-            numbers: HashMap::new(),
+            // `Int` is always there, because a call may need a register for nothing.
+            raw: vec![Raw::Int],
+            numbers: HashMap::from([(Raw::Int, 0)]),
             records: vec![],
             tuples: HashMap::new(),
             named: HashMap::new(),
@@ -210,9 +211,10 @@ impl<'t> Types<'t> {
                 }
             }
             Type::OrError(of, kind) => {
-                let fields = self.failing(of, *kind);
-                let record = self.tuple(&fields);
-                [self.number(Raw::Record(record))].into()
+                let mut slots = vec![self.number(Raw::Bool)];
+                slots.extend(&*self.slots(&Type::named(*kind, &[])));
+                slots.extend(&*self.slots(of));
+                slots.into()
             }
             Type::Fn(..) => {
                 let at = self.function(ty);
@@ -258,14 +260,6 @@ impl<'t> Types<'t> {
             self.raw[usize::from(ty)],
             Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_)
         )
-    }
-
-    /// The fields of a `T!`: whether it failed, the error, and the value.
-    pub fn failing(&mut self, of: &Type, kind: Id) -> Vec<u16> {
-        let mut fields = vec![self.number(Raw::Bool)];
-        fields.extend(&*self.slots(&Type::named(kind, &[])));
-        fields.extend(&*self.slots(of));
-        fields
     }
 
     /// The one slot that a value takes in a list or a map.

@@ -117,6 +117,13 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 - `"Hello {name}"` puts values in. `\{` writes a brace.
 - `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
+- A `num` in a text has the fewest digits that read back as the same number, and never an exponent: `1.5`, `0.1`,
+  `100000000000000000000`. A whole one has no point: `"{2.0}"` is `2`. Zero can be `-0`, and
+  what isn't a usual number is `NaN`, `inf` or `-inf`.
+- A `duration` in a text looks as in the source, with the largest unit that leaves nothing over: `90s`, `1500ms`, `0ms`.
+- `<` and `sort` compare texts by the numbers of their Unicode characters. So `Z` is before `a`, and `é` after `z`. The order of a
+  language is for a plugin.
+- `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps

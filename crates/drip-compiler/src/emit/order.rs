@@ -1,6 +1,7 @@
 //! The order of the blocks of a function.
 
 use crate::ir::*;
+use drip_code::Op;
 
 /// Lets nothing go to a block that only goes on to another one.
 pub fn thread(func: &mut Func) {
@@ -28,6 +29,64 @@ pub fn thread(func: &mut Func) {
             *next = to[*next];
         }
     }
+}
+
+/// A loop over a list that never gets to its end a second time, as in `for x in xs { return x }`, isn't one. An `Each` could only go
+/// back there.
+pub fn straighten(func: &mut Func) {
+    for block in 0..func.blocks.len() {
+        let End::Enter { next, again } = func.blocks[block].end else {
+            continue;
+        };
+        let End::Each {
+            of,
+            at,
+            value,
+            done,
+            ..
+        } = func.blocks[next].end
+        else {
+            continue;
+        };
+        if reaches(func, again, next) {
+            continue;
+        }
+        func.slots.push(func.slots[at]);
+        let one = func.slots.len() - 1;
+        let to = &mut func.blocks[next];
+        let place = to.place;
+        let step = |what, out, from| Step {
+            what,
+            out: vec![out],
+            from,
+            place,
+        };
+        to.steps.push(step(What::Int(1), one, vec![]));
+        to.steps.push(step(What::Do(Op::AddI), at, vec![at, one]));
+        to.end = End::Find {
+            op: Op::TryL,
+            of,
+            at,
+            value,
+            there: again,
+            missing: done,
+        };
+        func.blocks[block].end = End::Jump(next);
+    }
+}
+
+fn reaches(func: &mut Func, from: BlockId, to: BlockId) -> bool {
+    let mut seen = vec![false; func.blocks.len()];
+    let mut left = vec![from];
+    while let Some(block) = left.pop() {
+        if block == to {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[block], true) {
+            left.extend(func.blocks[block].end.next().into_iter().map(|next| *next));
+        }
+    }
+    false
 }
 
 /// The blocks that can be reached. Each comes after all that go to it, except for the end of a loop.

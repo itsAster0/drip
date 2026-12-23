@@ -1,6 +1,7 @@
 //! Shows a value that a module gave the way it is written in Drip.
 
 use crate::build::Built;
+use crate::lower::MOST_RESULTS;
 use crate::lower::types::Says;
 use crate::typed::*;
 
@@ -107,32 +108,32 @@ pub enum Why {
 }
 
 impl Built<'_> {
-    /// Shows what the function of this declaration gave. An `Err` has the message of an error.
-    pub fn show(&mut self, decl: Id, text: &str) -> Result<String, String> {
+    /// Shows what the function of this declaration gave: each of its results, as the interpreter wrote it. An `Err` has the message
+    /// of an error.
+    pub fn show(&mut self, decl: Id, results: &[String]) -> Result<String, String> {
         let app = self.app;
         let DeclKind::Fn(function) = &app.decls[decl].kind else {
             return Ok(String::new());
         };
-        let raw = read(text);
+        let mut slots: Vec<Raw> = results.iter().map(|text| read(text)).collect();
+        // Too many for the results of a function, so they are in one record.
+        if self.made.types.stored_len(&function.result) > MOST_RESULTS {
+            slots = self.slots_of(&slots[0], &function.result);
+        }
         let Type::OrError(of, kind) = &function.result else {
-            let slots = self.slots_of(&raw, &function.result);
             return Ok(self.value(&slots, &function.result));
         };
-        let Raw::Record(fields) = raw else {
-            return Ok(String::new());
-        };
-        let error = Type::named(*kind, &[]);
-        let errors = self.made.types.slots(&error).len();
-        let (error, value) = fields[1..].split_at(errors);
-        if fields[0].is("true") {
+        let errors = self.made.types.stored_len(&Type::named(*kind, &[]));
+        let (error, value) = slots[1..].split_at(errors);
+        if slots[0].is("true") {
             return Err(self.message(error, *kind));
         }
         Ok(self.value(value, of))
     }
 
     /// Which check of a test failed, from what the test gave. Nothing when it passed.
-    pub fn failed(&mut self, decl: Id, text: &str) -> Option<(crate::Spot, Why)> {
-        let Raw::Record(fields) = read(text) else {
+    pub fn failed(&mut self, decl: Id, results: &[String]) -> Option<(crate::Spot, Why)> {
+        let Raw::Record(fields) = read(results.first()?) else {
             return None;
         };
         let report = self.made.reports.get(&decl)?;

@@ -6,12 +6,17 @@ use drip_vm::{Limits, Vm};
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
     depth: 10_000,
+    copies: 10_000_000,
     bytes: 1 << 26,
     event: 1 << 20,
 };
 
 /// What `main` gives, as it is written in Drip. An error starts with `error`, a bug with `bug`, and mistakes with their code.
 fn run(text: &str) -> String {
+    run_with(text, LIMITS)
+}
+
+fn run_with(text: &str, limits: Limits) -> String {
     let sources = [Source {
         name: "main",
         text,
@@ -40,15 +45,13 @@ fn run(text: &str) -> String {
         Ok(func) => *func,
         Err(errors) => return shown(errors),
     };
-    let mut vm = Vm::new(built.module.clone(), LIMITS);
+    let mut vm = Vm::new(built.module.clone(), limits);
     match vm.run(func, &[]) {
-        Err(bug) => format!("bug {bug:?}"),
-        Ok(value) => {
-            let text = match (value, built.module.funcs[func].result) {
-                (Some(value), Some(ty)) => vm.show(value, ty),
-                _ => String::new(),
-            };
-            match built.show(main, &text) {
+        Err(failure) => format!("bug {:?}", failure.bug),
+        Ok(values) => {
+            let both = values.iter().zip(&built.module.funcs[func].results);
+            let results: Vec<String> = both.map(|(&value, &ty)| vm.show(value, ty)).collect();
+            match built.show(main, &results) {
                 Ok(text) => text,
                 Err(message) => format!("error {message}"),
             }
@@ -113,22 +116,6 @@ fn what_can_not_run_yet_says_so() {
         (
             "screen Home() { text(\"a\") }\nfn main() { go(Home()) }",
             "`go` can't run yet",
-        ),
-        (
-            "fn main() -> bool { \"a\" < \"b\" }",
-            "Which of two texts comes first",
-        ),
-        (
-            "fn main() -> [text] { [\"b\", \"a\"].sort() }",
-            "Which of two texts comes first",
-        ),
-        (
-            "fn main() -> text { \"{1.5}\" }",
-            "A `num` in a text can't run yet",
-        ),
-        (
-            "fn main() -> [text] { \"a b\".split(\" \") }",
-            "`split` can't run yet",
         ),
         (
             "type A { n: int }\nlet a = A { n: 1 }\nfn main() -> int { a.n }",
@@ -199,8 +186,14 @@ fn what_is_too_large_says_so() {
     }
 }
 
-/// The module for `main`, with where its instructions come from and how many calls are gone.
-fn built(text: &str) -> (drip_code::Module, Vec<Vec<(drip_code::Op, usize)>>, usize) {
+/// The module for `main`, and how many calls are gone.
+fn built(text: &str) -> (drip_code::Module, usize) {
+    with_built(text, |built| {
+        (drip_code::Module::clone(&built.module), built.built_in)
+    })
+}
+
+fn with_built<T>(text: &str, look: impl FnOnce(&drip_compiler::Built) -> T) -> T {
     let source = [Source {
         name: "main",
         text,
@@ -209,19 +202,7 @@ fn built(text: &str) -> (drip_code::Module, Vec<Vec<(drip_code::Op, usize)>>, us
     let app = check(&source).app.expect("it has no mistakes");
     let main = app.decls.iter().position(|decl| decl.name == "main");
     let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
-    let line = |func, at| {
-        let place = built.place(func, at).unwrap();
-        text[..place.span.start].lines().count()
-    };
-    let lines = built.module.funcs.iter().enumerate().map(|(func, it)| {
-        let code = it.code.iter().enumerate();
-        code.map(|(at, ins)| (ins.op, line(func, at))).collect()
-    });
-    (
-        drip_code::Module::clone(&built.module),
-        lines.collect(),
-        built.built_in,
-    )
+    look(&built)
 }
 
 fn calls(module: &drip_code::Module) -> usize {
@@ -229,36 +210,113 @@ fn calls(module: &drip_code::Module) -> usize {
     code.filter(|ins| ins.op == drip_code::Op::Call).count()
 }
 
+/// The lines and functions that led to the first instruction of this kind.
+fn lines(text: &str, op: drip_code::Op) -> Vec<(usize, String)> {
+    with_built(text, |built| {
+        let funcs = built.module.funcs.iter().enumerate();
+        let mut all = funcs.flat_map(|(func, it)| (0..it.code.len()).map(move |at| (func, at)));
+        let place = all
+            .find(|(func, at)| built.module.funcs[*func].code[*at].op == op)
+            .unwrap();
+        let lines = built.lines([place]);
+        let shown = lines.iter().map(|line| {
+            let row = text[..line.place.span.start].lines().count();
+            (row, built.name(line.decl).to_string())
+        });
+        shown.collect()
+    })
+}
+
 #[test]
 fn a_bug_in_a_small_function_keeps_its_line() {
     let program = "\
 fn main() -> int {
   let n = 0
-  return part(8, n)
+  return outer(8, n)
+}
+fn outer(a: int, b: int) -> int {
+  let part = part(a, b)
+  return part * 2
 }
 fn part(a: int, b: int) -> int {
   let more = a + 1
   return div(more, b)
 }";
     assert_eq!(run(program), "bug DivZero");
-    let (module, lines, gone) = built(program);
-    assert_eq!((module.funcs.len(), gone), (1, 1));
-    let at = lines[0].iter().find(|it| it.0 == drip_code::Op::DivI);
-    assert_eq!(at.unwrap().1, 7);
+    let (module, gone) = built(program);
+    assert_eq!((module.funcs.len(), gone), (1, 2));
+    let want = [(11, "part"), (6, "outer"), (3, "main")];
+    let want = want.map(|(row, name)| (row, name.to_string()));
+    assert_eq!(lines(program, drip_code::Op::DivI), want);
+}
+
+/// Not one item is copied, so nothing here is shared.
+#[test]
+fn a_list_is_shared_only_when_it_has_to_be() {
+    let limits = Limits {
+        copies: 0,
+        ..LIMITS
+    };
+    let around =
+        "fn long(all: [int], n: int) -> int { if n > 90 { long(all, n - 1) } else { all[0] + n } }
+fn add(all: [int], n: int) -> [int] {
+  if n < 0 { return add(all, -n) }
+  var mine = all
+  mine.push(n)
+  return mine
+}
+fn split(all: [int], n: int) -> [int]! {
+  if n > 1000 { return split(all, n - 1) }
+  if n < 0 { fail(\"No\") }
+  return all
+}
+";
+    for body in [
+        // It is only read, so it is lent.
+        "for n in 0..100 { all.push(long(all, n)) }",
+        // Nobody needs the old one, so it is taken.
+        "for n in 0..100 { all = add(all, n) }",
+        "for n in 0..100 { all = split(all, n) ?? all }",
+        "for n in 0..100 { all.insert(n, n) }",
+        "for n in all { if n > 0 { other += n } }\n  for n in 0..100 { all.push(n + other) }",
+    ] {
+        let body = body.replace("split(all, n) ?? all", "split(all, n) else fail");
+        let program = format!(
+            "fn main() -> int! {{\n  var all = [1]\n  var other = 0\n  {body}\n  return all.len + other - other\n}}\n{around}"
+        );
+        let got = run_with(&program, limits);
+        let want = if body.contains("add(") || body.contains("push") || body.contains("insert") {
+            "101"
+        } else {
+            "1"
+        };
+        assert_eq!(got, want, "{program}");
+    }
+}
+
+#[test]
+fn several_results_make_no_record() {
+    for program in [
+        "fn main() -> int? { f(3) }\nfn f(n: int) -> int? { if n > 9 { f(n - 1) } else { n } }",
+        "fn main() -> int! { f(3) }\nfn f(n: int) -> int! { if n < 0 { fail(\"No\") } else { f(n - 1) } }",
+        "enum Shape { Dot, Line(length: int) }\nfn main() -> Shape { f(3) }\nfn f(n: int) -> Shape { if n > 9 { f(n - 1) } else { .Line(n) } }",
+    ] {
+        assert!(built(program).0.records.is_empty(), "{program}");
+    }
 }
 
 #[test]
 fn what_calls_itself_is_never_built_in() {
     let once = "fn main() -> int { down(5) }\nfn down(n: int) -> int { if n == 0 { 0 } else { down(n - 1) } }";
     assert_eq!(run(once), "0");
-    assert_eq!(built(once).2, 0);
+    assert_eq!(built(once).1, 0);
     let through = "fn main() -> bool { even(7) }\nfn even(n: int) -> bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: int) -> bool { if n == 0 { false } else { even(n - 1) } }";
     assert_eq!(run(through), "false");
-    assert_eq!(built(through).2, 0);
+    assert_eq!(built(through).1, 0);
     // What only calls such a function can be built in.
     let around =
         format!("{once}\nfn around(n: int) -> int {{ down(n) }}").replace("down(5)", "around(5)");
-    let (module, _, gone) = built(&around);
+    let (module, gone) = built(&around);
     assert_eq!((module.funcs.len(), gone), (2, 1));
 }
 
@@ -286,7 +344,7 @@ fn a_function_grows_only_so_much() {
         let before = at - 1;
         program += &format!("fn f{at}(n: int) -> int {{ f{before}(n) + f{before}(n + 1) }}\n");
     }
-    let (module, _, gone) = built(&program);
+    let (module, gone) = built(&program);
     assert!(gone > 10 && calls(&module) > 10);
     let most = module.funcs.iter().map(|func| func.code.len()).max();
     assert!(most < Some(200), "{most:?} instructions");
@@ -295,7 +353,7 @@ fn a_function_grows_only_so_much() {
     let program = format!(
         "fn main() -> int {{\n  var sum = 0\n{many}  return sum % 10\n}}\nfn one(n: int) -> int {{ if n > 5 {{ -n + 1 }} else {{ n % 5 + 1 }} }}"
     );
-    let (module, _, gone) = built(&program);
+    let (module, gone) = built(&program);
     assert!(gone > 50 && calls(&module) > 1000);
 }
 
@@ -338,7 +396,7 @@ fn pick(good: bool) -> [int] {
   if good { return [1, 2] }
   return []
 }";
-    let (module, _, gone) = built(program);
+    let (module, gone) = built(program);
     assert_eq!((module.funcs.len(), gone), (1, 2));
     assert_eq!(run(program), "40003");
 }

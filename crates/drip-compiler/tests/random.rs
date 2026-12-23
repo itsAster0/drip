@@ -1132,6 +1132,7 @@ fn try_program(seed: u64) -> (bool, usize) {
         let limits = Limits {
             steps: 10_000_000,
             depth: 1000,
+            copies: 10_000_000,
             bytes: 1 << 26,
             event,
         };
@@ -1140,16 +1141,15 @@ fn try_program(seed: u64) -> (bool, usize) {
             vm.always_clean(Some(1));
         }
         match vm.run(func, &[]) {
-            Ok(value) => {
-                let ty = built.module.funcs[func].result.unwrap();
-                let hex = vm.show(value.unwrap(), ty);
+            Ok(values) => {
+                let hex = vm.show(values[0], built.module.funcs[func].results[0]);
                 let hex = hex.trim_matches('"');
                 let bytes = (0..hex.len() / 2)
                     .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
                     .collect();
                 Ok(String::from_utf8(bytes).unwrap())
             }
-            Err(bug) => Err(format!("{bug:?}")),
+            Err(failure) => Err(format!("{:?}", failure.bug)),
         }
     };
     let got = run(1 << 20, false);

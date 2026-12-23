@@ -90,6 +90,9 @@ impl<'a> Checker<'a> {
                 self.ctx.there.extend(facts);
                 let right = self.condition(right);
                 self.ctx.there.truncate(there);
+                if !self.gives_value(&left, sign(with)) || !self.gives_value(&right, sign(with)) {
+                    return wrong(span);
+                }
                 let private = left.ty.open().1 || right.ty.open().1;
                 return self.sign(with, left, right, Type::Bool, private, span);
             }

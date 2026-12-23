@@ -29,6 +29,8 @@ pub(crate) const OWN_MISTAKE: &str = "E102";
 /// One function for this many types at most, and types with at most this many parts.
 const MOST_VERSIONS: usize = 1000;
 const MOST_PARTS: usize = 100;
+/// A function gives back more than this many slots in one record.
+pub(crate) const MOST_RESULTS: usize = 8;
 
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -112,7 +114,6 @@ pub enum CheckKind {
 
 /// Why a function ends with [`drip_code::Bug::Stop`].
 pub struct Stop {
-    pub place: Place,
     pub why: &'static str,
 }
 
@@ -193,8 +194,10 @@ pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
 fn empty(place: Place) -> Func {
     Func {
         place,
+        owner: None,
+        sites: vec![],
         inputs: 0,
-        result: None,
+        results: vec![],
         slots: vec![],
         blocks: vec![new_block(place)],
     }
@@ -316,7 +319,7 @@ impl<'t> Lower<'t> {
                     }
                     None => {
                         let given = self.built_in(decl, &inputs, slots, &result);
-                        self.give(given, &result);
+                        self.give(given);
                     }
                 }
             }
@@ -376,8 +379,12 @@ impl<'t> Lower<'t> {
         let place = Place {
             file: code.file,
             span,
+            site: 0,
         };
+        // What the compiler made has no file of its own, and no name.
+        let owner = (span != Span::default()).then_some(code.owner);
         self.f = Frame::new(id, place, code);
+        self.f.func.owner = owner;
     }
 
     /// Slots for one more input.
@@ -393,10 +400,9 @@ impl<'t> Lower<'t> {
     fn gives(&mut self, ty: &Type) {
         self.f.result = ty.clone();
         let slots = self.slots(ty);
-        self.f.func.result = match *slots {
-            [] => None,
-            [one] => Some(one),
-            _ => Some(self.item(ty)),
+        self.f.func.results = match slots.len() {
+            0..=MOST_RESULTS => slots.to_vec(),
+            _ => vec![self.item(ty)],
         };
     }
 
@@ -451,6 +457,7 @@ impl<'t> Lower<'t> {
             Place {
                 file: self.f.code.file,
                 span,
+                site: 0,
             },
             self.f.id,
         );
@@ -491,10 +498,10 @@ impl<'t> Lower<'t> {
         types.iter().map(|&ty| self.slot(ty)).collect()
     }
 
-    fn step(&mut self, what: What, out: Option<Slot>, from: Vec<Slot>) {
+    fn step(&mut self, what: What, out: impl IntoIterator<Item = Slot>, from: Vec<Slot>) {
         let step = Step {
             what,
-            out,
+            out: out.into_iter().collect(),
             from,
             place: self.f.place,
         };
@@ -544,7 +551,7 @@ impl<'t> Lower<'t> {
             0,
             Step {
                 what: What::Zero,
-                out: Some(slot),
+                out: vec![slot],
                 from: vec![],
                 place,
             },
@@ -566,17 +573,27 @@ impl<'t> Lower<'t> {
         }
         let last = self.f.func.blocks[self.f.now].steps.last_mut();
         if let Some(last) = last
-            && last.out == Some(from)
+            && let Some(out) = last.out.iter_mut().find(|out| **out == from)
             && !matches!(last.what, What::Zero | What::Change(_))
             && !self.f.taken.contains(&from)
         {
-            last.out = Some(to);
+            *out = to;
             return;
         }
         self.step(What::Copy, Some(to), vec![from]);
     }
 
     fn copy_all(&mut self, from: &[Slot], to: &[Slot]) {
+        // What a call gives goes right to its place, when nothing else has it.
+        let last = self.f.func.blocks[self.f.now].steps.last_mut();
+        if let Some(last) = last
+            && last.out == from
+            && matches!(last.what, What::Call(_))
+            && from.iter().all(|slot| !self.f.taken.contains(slot))
+        {
+            last.out = to.to_vec();
+            return;
+        }
         // From the end, because the last step made the last one.
         for (&from, &to) in from.iter().zip(to).rev() {
             self.copy(from, to);
@@ -605,10 +622,9 @@ impl<'t> Lower<'t> {
         self.f.now = block;
     }
 
-    /// Ends with a bug that has this place.
+    /// Ends with a bug.
     fn stop(&mut self, why: &'static str) {
-        let place = self.f.place;
-        self.stops.push(Stop { place, why });
+        self.stops.push(Stop { why });
         self.end(End::Stop(self.stops.len() as i32 - 1));
     }
 
@@ -652,28 +668,23 @@ impl<'t> Lower<'t> {
 
     fn call_function(&mut self, id: FuncId, inputs: Vec<Slot>, result: &Type) -> Vec<Slot> {
         let slots = self.slots(result);
-        if slots.is_empty() {
-            self.step(What::Call(id), None, inputs);
-            return vec![];
+        if slots.len() > MOST_RESULTS {
+            let ty = self.item(result);
+            let given = self.fresh(What::Call(id), ty, inputs);
+            return self.all_slots(given, result);
         }
-        let ty = self.item(result);
-        let given = self.fresh(What::Call(id), ty, inputs);
-        self.all_slots(given, result)
+        let out: Vec<Slot> = slots.iter().map(|&ty| self.slot(ty)).collect();
+        self.step(What::Call(id), out.clone(), inputs);
+        out
     }
 
     /// Ends the function with a value of the type that it gives.
-    fn give(&mut self, slots: Vec<Slot>, ty: &Type) {
-        if slots.is_empty() {
-            return self.end(End::Give(None));
-        }
-        let mut one = self.one_slot(slots);
-        let raw = self.types.raw[usize::from(self.f.func.slots[one])];
-        // A list in an input can't be given back as it is.
-        if one < self.f.func.inputs && matches!(raw, Raw::List(_) | Raw::Map(..)) {
-            let ty = self.item(ty);
-            one = self.fresh(What::Copy, ty, vec![one]);
-        }
-        self.end(End::Give(Some(one)));
+    fn give(&mut self, slots: Vec<Slot>) {
+        let slots = match slots.len() {
+            0..=MOST_RESULTS => slots,
+            _ => vec![self.pack(slots)],
+        };
+        self.end(End::Give(slots));
     }
 }
 

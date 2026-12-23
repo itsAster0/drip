@@ -4,6 +4,7 @@
 //! of a loop and of what a choice gives are set again. Nothing here says which register a slot gets.
 
 use crate::error::Span;
+use crate::typed::Id;
 use drip_code::Op;
 use std::rc::Rc;
 
@@ -17,15 +18,30 @@ pub type FuncId = usize;
 pub struct Place {
     pub file: usize,
     pub span: Span,
+    /// 0, or 1 more than the place in [`Func::sites`] of the call that was replaced by this.
+    pub site: u32,
+}
+
+/// A call that isn't there any more, because the function was built in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Site {
+    /// The function that was called.
+    pub owner: Option<Id>,
+    /// Where the call was. It can be in a function that was built in too.
+    pub call: Place,
 }
 
 #[derive(Clone)]
 pub struct Func {
     /// Where it is in the source.
     pub place: Place,
+    /// The declaration that it's in. Nobody wrote the ones without.
+    pub owner: Option<Id>,
+    pub sites: Vec<Site>,
     /// The first slots are the inputs. They are never set.
     pub inputs: usize,
-    pub result: Option<u16>,
+    /// The types of what it gives, at most 8.
+    pub results: Vec<u16>,
     /// The type of each slot, as an index in the types of the module.
     pub slots: Vec<u16>,
     /// It starts with the first one.
@@ -45,7 +61,8 @@ pub struct Block {
 #[derive(Clone)]
 pub struct Step {
     pub what: What,
-    pub out: Option<Slot>,
+    /// Only a call sets more than one.
+    pub out: Vec<Slot>,
     pub from: Vec<Slot>,
     pub place: Place,
 }
@@ -68,11 +85,13 @@ pub enum What {
     /// A record with these fields. The others are zero.
     New(Vec<u16>),
     Get(u16),
+    /// The sum of this field over the records in a list.
+    Sum(u16),
     /// The record, and what goes into its field.
     Set(u16),
 }
 
-/// How a block ends. Only `Jump` and `Loop` go back.
+/// How a block ends. Only `Jump`, `Loop` and `Each` go back.
 #[derive(Clone)]
 pub enum End {
     Jump(BlockId),
@@ -97,6 +116,20 @@ pub enum End {
         there: BlockId,
         missing: BlockId,
     },
+    /// To the end of a loop over a list, which looks if there is a first item. `again` is the start of the loop, only so that it's
+    /// known here.
+    Enter {
+        next: BlockId,
+        again: BlockId,
+    },
+    /// Adds 1 to `at`. When the list has an item there, `value` is that item, and it goes on with `again`.
+    Each {
+        of: Slot,
+        at: Slot,
+        value: Slot,
+        again: BlockId,
+        done: BlockId,
+    },
     /// Adds 1 to `at`, and goes on with `again` when it's less than `to`.
     Loop {
         at: Slot,
@@ -104,7 +137,7 @@ pub enum End {
         again: BlockId,
         done: BlockId,
     },
-    Give(Option<Slot>),
+    Give(Vec<Slot>),
     Stop(i32),
 }
 
@@ -117,7 +150,9 @@ impl End {
             End::Nil { there, missing, .. } | End::Find { there, missing, .. } => {
                 vec![missing, there]
             }
-            End::Loop { again, done, .. } => vec![again, done],
+            // The end of a loop comes after its start.
+            End::Enter { next, again } => vec![again, next],
+            End::Loop { again, done, .. } | End::Each { again, done, .. } => vec![again, done],
             End::Give(_) | End::Stop(_) => vec![],
         }
     }
@@ -125,12 +160,14 @@ impl End {
     /// The slots that it reads or sets.
     pub fn slots(&mut self) -> Vec<&mut Slot> {
         match self {
-            End::Jump(_) | End::Stop(_) | End::Give(None) => vec![],
+            End::Jump(_) | End::Enter { .. } | End::Stop(_) => vec![],
             End::If { test, .. } => vec![test],
             End::Nil { of, value, .. } => vec![of, value],
-            End::Find { of, at, value, .. } => vec![of, at, value],
+            End::Find { of, at, value, .. } | End::Each { of, at, value, .. } => {
+                vec![of, at, value]
+            }
             End::Loop { at, to, .. } => vec![at, to],
-            End::Give(Some(value)) => vec![value],
+            End::Give(values) => values.iter_mut().collect(),
         }
     }
 }

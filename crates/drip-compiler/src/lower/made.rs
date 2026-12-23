@@ -29,7 +29,7 @@ impl<'t> Lower<'t> {
                 let plain = Type::named(self.types.error, &[]);
                 self.gives(&plain);
                 let error = self.input(&Type::named(kind, &[]));
-                self.plain_body(kind, &error, &plain);
+                self.plain_body(kind, &error);
             }
             _ => unreachable!("the others are written in Drip"),
         }
@@ -37,7 +37,7 @@ impl<'t> Lower<'t> {
 
     fn answer(&mut self, value: bool) {
         let value = self.bool(value);
-        self.end(End::Give(Some(value)));
+        self.end(End::Give(vec![value]));
     }
 
     /// Goes on only when these are the same, and otherwise gives `false`.
@@ -118,7 +118,7 @@ impl<'t> Lower<'t> {
         let (there, missing) = (self.block(), self.block());
         let text = self.is_there(&own, &Type::maybe(Type::Text), there, missing);
         self.begin(there);
-        self.end(End::Give(Some(text[0])));
+        self.end(End::Give(vec![text[0]]));
         self.begin(missing);
         let which = self.case_of(error, &cases);
         for (case, name) in names.iter().enumerate() {
@@ -132,13 +132,13 @@ impl<'t> Lower<'t> {
                 }
                 None => self.text_of(""),
             };
-            self.end(End::Give(Some(text)));
+            self.end(End::Give(vec![text]));
             self.begin(no);
         }
         self.stop("An error has no such case");
     }
 
-    fn plain_body(&mut self, kind: Id, error: &[Slot], plain: &Type) {
+    fn plain_body(&mut self, kind: Id, error: &[Slot]) {
         let app = self.app;
         let DeclKind::Enum { cases: names, .. } = &app.decls[kind].kind else {
             return self.own_mistake(self.f.place.span, "an error that isn't an `enum`");
@@ -157,14 +157,14 @@ impl<'t> Lower<'t> {
             let text = self.is_there(&own, &Type::maybe(Type::Text), there, missing);
             self.begin(there);
             let with = self.with_message(inner.clone(), self.types.error, text[0]);
-            self.give(with, plain);
+            self.give(with);
             self.begin(missing);
-            self.give(inner, plain);
+            self.give(inner);
             self.begin(no);
         }
         let text = self.message(error.to_vec(), kind);
         let failed = self.failed_with(text);
-        self.give(failed, plain);
+        self.give(failed);
     }
 
     /// An error of one kind as what another one makes of it.
@@ -204,21 +204,23 @@ pub(crate) fn apply(types: &mut Types, at: usize, cases: &[usize]) -> Func {
         slots.extend(&*types.slots(ty));
     }
     let gives = types.slots(&result);
-    let result = match *gives {
-        [] => None,
-        _ => Some(types.item(&result)),
+    let results = match gives.len() {
+        0..=MOST_RESULTS => gives.to_vec(),
+        _ => vec![types.item(&result)],
     };
     let inputs = slots.len();
     let mut func = Func {
         place,
+        owner: None,
+        sites: vec![],
         inputs,
-        result,
+        results: results.clone(),
         slots,
         blocks: vec![new_block(place)],
     };
     let functions = &types.functions[at];
     let which = new_slot(&mut func, number);
-    push(&mut func, 0, What::Get(0), Some(which), vec![0]);
+    push(&mut func, 0, What::Get(0), vec![which], vec![0]);
     // Halves what is left with each test.
     let mut left = vec![(0, cases)];
     while let Some((block, cases)) = left.pop() {
@@ -229,12 +231,12 @@ pub(crate) fn apply(types: &mut Types, at: usize, cases: &[usize]) -> Func {
                 let mut given = vec![];
                 for &at in places {
                     let slot = new_slot(&mut func, functions.shared.slots[usize::from(at)]);
-                    push(&mut func, block, What::Get(at), Some(slot), vec![0]);
+                    push(&mut func, block, What::Get(at), vec![slot], vec![0]);
                     given.push(slot);
                 }
                 given.extend(1..inputs);
-                let out = result.map(|ty| new_slot(&mut func, ty));
-                push(&mut func, block, What::Call(*id), out, given);
+                let out: Vec<Slot> = results.iter().map(|&ty| new_slot(&mut func, ty)).collect();
+                push(&mut func, block, What::Call(*id), out.clone(), given);
                 func.blocks[block].end = End::Give(out);
             }
             _ => {
@@ -244,14 +246,14 @@ pub(crate) fn apply(types: &mut Types, at: usize, cases: &[usize]) -> Func {
                     &mut func,
                     block,
                     What::Int(high[0] as i64),
-                    Some(first),
+                    vec![first],
                     vec![],
                 );
                 push(
                     &mut func,
                     block,
                     What::Do(Op::LtI),
-                    Some(less),
+                    vec![less],
                     vec![which, first],
                 );
                 let yes = func.blocks.len();
@@ -273,7 +275,7 @@ fn new_slot(func: &mut Func, ty: u16) -> Slot {
     func.slots.len() - 1
 }
 
-fn push(func: &mut Func, block: BlockId, what: What, out: Option<Slot>, from: Vec<Slot>) {
+fn push(func: &mut Func, block: BlockId, what: What, out: Vec<Slot>, from: Vec<Slot>) {
     func.blocks[block].steps.push(Step {
         what,
         out,

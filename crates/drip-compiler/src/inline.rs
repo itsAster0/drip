@@ -1,7 +1,8 @@
 //! Builds small functions into the ones that call them, because a call is the slowest thing that a script does.
 //!
 //! What a program does stays the same. Each step keeps its own place in the source, so a bug still shows the line in the small
-//! function. A slot that was an input is the slot of the caller itself: while a small function runs, nobody else sets one.
+//! function, and which calls led there. A slot that was an input is the slot of the caller itself: while a small function runs,
+//! nobody else sets one.
 
 use crate::ir::*;
 use crate::lower::types::Types;
@@ -27,8 +28,6 @@ struct Small {
     /// The blocks that can be reached, from the first one on.
     blocks: Vec<BlockId>,
     size: usize,
-    /// Slots with a result, which can be the caller's slot for it as long as the function doesn't read what was in there.
-    gives: Vec<Slot>,
 }
 
 /// `ids` are the functions to look at, in order. The ones that they call are among them.
@@ -43,7 +42,7 @@ pub fn inline(funcs: &mut HashMap<FuncId, Func>, ids: &[FuncId], types: &Types) 
         let func = funcs.get_mut(id).expect("each one is there");
         if calls(func).iter().any(|called| small.contains_key(called)) {
             let before = func.clone();
-            let calls = take_in(func, &small, types);
+            let calls = take_in(func, &small);
             if calls > 0 {
                 done.calls += calls;
                 done.before.insert(*id, before);
@@ -146,7 +145,7 @@ fn order(funcs: &HashMap<FuncId, Func>, ids: &[FuncId]) -> (Vec<FuncId>, std::op
 }
 
 /// Puts small functions in the place of their calls, and says how many.
-fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>, types: &Types) -> usize {
+fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>) -> usize {
     let (mut count, mut room) = (0, MOST);
     for id in 0..func.blocks.len() {
         let steps = std::mem::take(&mut func.blocks[id].steps);
@@ -156,7 +155,6 @@ fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>, types: &Types) -> us
             if let What::Call(called) = step.what
                 && let Some(one) = small.get(&called)
                 && one.size <= room
-                && one.fits(&step, types)
             {
                 room -= one.size;
                 count += 1;
@@ -174,111 +172,64 @@ impl Small {
     fn of(func: &Func, types: &Types) -> Option<Small> {
         let blocks = reached(func);
         let mut size = 0;
-        let mut zeros = vec![];
-        let mut gives = vec![];
         for &id in &blocks {
             let block = &func.blocks[id];
             for step in &block.steps {
                 size += match &step.what {
-                    What::Zero => {
-                        zeros.extend(step.out);
-                        0
-                    }
+                    What::Zero => 0,
                     What::Call(_) => 1 + step.from.len(),
                     // Fields that aren't given take a register too.
-                    What::New(_) => 1 + step.out.map_or(0, |out| fields(func.slots[out], types)),
+                    What::New(_) => 1 + fields(func.slots[step.out[0]], types),
                     _ => 1,
                 };
             }
-            match block.end {
-                End::Give(value) => gives.extend(value.map(|value| (value, id))),
-                End::Jump(_) => {}
-                _ => size += 1,
-            }
+            size += usize::from(!matches!(block.end, End::Give(_) | End::Jump(_)));
         }
         // Something that goes back to the start would go back into the middle of the caller's block.
-        if size > SMALL || func.inputs > SMALL || func.blocks[0].again {
-            return None;
-        }
-        // The others are only given at the very end of a block, by a copy or by its last step.
-        gives.retain(|&(slot, block)| {
-            slot >= func.inputs && !zeros.contains(&slot) && !makes(func, &func.blocks[block], slot)
-        });
-        let mut slots: Vec<Slot> = gives.iter().map(|it| it.0).collect();
-        slots.sort_unstable();
-        slots.dedup();
-        if slots.len() > 1 {
-            // Several may not be needed at the same time, and that's sure when each is only set in the block that gives it.
-            slots.retain(|&slot| {
-                blocks.iter().all(|&id| {
-                    let block = &func.blocks[id];
-                    let own = matches!(block.end, End::Give(Some(value)) if value == slot);
-                    let steps = block.steps.iter().all(|step| step.out != Some(slot));
-                    own || steps && block.end.clone().slots().iter().all(|it| **it != slot)
-                })
-            });
-        }
-        Some(Small {
+        let small = size <= SMALL && func.inputs <= SMALL && !func.blocks[0].again;
+        small.then(|| Small {
             func: func.clone(),
             blocks,
             size,
-            gives: slots,
         })
-    }
-
-    /// The slots that are the caller's slot for the result here.
-    fn given(&self, call: &Step) -> &[Slot] {
-        match call.out {
-            Some(out) if !call.from.contains(&out) => &self.gives,
-            _ => &[],
-        }
-    }
-
-    /// Not when the result would be a second copy of a list or map. A call hands it over, but a copy is shared, and then the
-    /// next change has to copy all of it.
-    fn fits(&self, call: &Step, types: &Types) -> bool {
-        let shares = call.out.is_some()
-            && self.func.result.is_some_and(|ty| {
-                matches!(
-                    types.raw[usize::from(ty)],
-                    Raw::List(_) | Raw::Map(..) | Raw::Opt(_)
-                )
-            });
-        let given = self.given(call);
-        !shares
-            || self.blocks.iter().all(|&id| {
-                let block = &self.func.blocks[id];
-                match block.end {
-                    End::Give(Some(value)) => {
-                        given.contains(&value)
-                            || makes(&self.func, block, value)
-                            || self.is_zero(value)
-                    }
-                    _ => true,
-                }
-            })
-    }
-
-    fn is_zero(&self, slot: Slot) -> bool {
-        let steps = &self.func.blocks[0].steps;
-        steps
-            .iter()
-            .any(|step| step.out == Some(slot) && matches!(step.what, What::Zero))
     }
 
     /// Goes on in block `now` of the caller, and says in which block the caller goes on after it.
     fn put(&self, into: &mut Func, now: BlockId, call: &Step) -> BlockId {
-        let given = self.given(call);
         let slots: Vec<Slot> = (0..self.func.slots.len())
-            .map(|slot| match call.out {
-                _ if slot < self.func.inputs => call.from[slot],
-                Some(out) if given.contains(&slot) => out,
-                _ => {
-                    into.slots.push(self.func.slots[slot]);
-                    into.slots.len() - 1
+            .map(|slot| {
+                if slot < self.func.inputs {
+                    return call.from[slot];
                 }
+                into.slots.push(self.func.slots[slot]);
+                into.slots.len() - 1
             })
             .collect();
+        // With several results, one could be set before another one is read. So these go through slots of their own.
+        let mut outs = call.out.clone();
+        let through = outs.len() > 1 && outs.iter().any(|out| call.from.contains(out));
+        if through {
+            for out in &mut outs {
+                into.slots.push(into.slots[*out]);
+                *out = into.slots.len() - 1;
+            }
+        }
+        // Where the calls that were built into this one before are now.
+        let before = into.sites.len() as u32;
+        let own = before + 1;
+        into.sites.push(Site {
+            owner: self.func.owner,
+            call: call.place,
+        });
+        let moved = |place: Place| Place {
+            site: own + place.site,
+            ..place
+        };
+        into.sites.extend(self.func.sites.iter().map(|site| Site {
+            call: moved(site.call),
+            ..*site
+        }));
+
         let mut new_block = |place, again| {
             into.blocks.push(Block {
                 steps: vec![],
@@ -291,7 +242,7 @@ impl Small {
         let mut blocks = HashMap::from([(0, now)]);
         for &id in &self.blocks[1..] {
             let block = &self.func.blocks[id];
-            blocks.insert(id, new_block(block.place, block.again));
+            blocks.insert(id, new_block(moved(block.place), block.again));
         }
         let after = match self.func.blocks[0].end {
             End::Give(_) => now,
@@ -302,25 +253,13 @@ impl Small {
             let to = &mut into.blocks[blocks[id]];
             to.steps.extend(block.steps.iter().map(|step| Step {
                 what: step.what.clone(),
-                out: step.out.map(|slot| slots[slot]),
+                out: step.out.iter().map(|&slot| slots[slot]).collect(),
                 from: step.from.iter().map(|&slot| slots[slot]).collect(),
-                place: step.place,
+                place: moved(step.place),
             }));
             let mut end = block.end.clone();
-            if let End::Give(value) = end {
-                if let (Some(out), Some(value)) = (call.out, value)
-                    && !given.contains(&value)
-                {
-                    match to.steps.last_mut() {
-                        Some(last) if makes(&self.func, block, value) => last.out = Some(out),
-                        _ => to.steps.push(Step {
-                            what: What::Copy,
-                            out: Some(out),
-                            from: vec![slots[value]],
-                            place: block.place,
-                        }),
-                    }
-                }
+            if let End::Give(values) = &end {
+                self.give(to, block, values, &slots, &outs, moved(block.place));
                 end = End::Jump(after);
             } else {
                 end.slots()
@@ -330,20 +269,55 @@ impl Small {
             }
             // The caller's block goes on, and gets its own end back.
             if blocks[id] != after {
-                (to.end, to.place) = (end, block.place);
+                (to.end, to.place) = (end, moved(block.place));
             }
+        }
+        if through {
+            let copies = outs.iter().zip(&call.out).map(|(&from, &out)| Step {
+                what: What::Copy,
+                out: vec![out],
+                from: vec![from],
+                place: call.place,
+            });
+            into.blocks[after].steps.extend(copies);
         }
         after
     }
-}
 
-/// Whether the last step makes what this block gives. It can make it right in the caller's slot, because nothing of the
-/// function comes after it.
-fn makes(func: &Func, block: &Block, value: Slot) -> bool {
-    value >= func.inputs
-        && block.steps.last().is_some_and(|step| {
-            step.out == Some(value) && !matches!(step.what, What::Zero | What::Change(_))
-        })
+    /// Puts what a block gives into the slots of the caller, at the end of the block that it became.
+    fn give(
+        &self,
+        to: &mut Block,
+        block: &Block,
+        values: &[Slot],
+        slots: &[Slot],
+        outs: &[Slot],
+        place: Place,
+    ) {
+        // What the last step makes only for this can go right into the caller's slot.
+        let last = block
+            .steps
+            .last()
+            .filter(|step| !matches!(step.what, What::Zero | What::Change(_)));
+        let at_last = to.steps.len().wrapping_sub(1);
+        let mut copies = vec![];
+        for (&value, &out) in values.iter().zip(outs) {
+            let made = last.and_then(|last| last.out.iter().position(|&it| it == value));
+            let once = values.iter().filter(|&&it| it == value).count() == 1;
+            match made {
+                Some(at) if once && value >= self.func.inputs => {
+                    to.steps[at_last].out[at] = out;
+                }
+                _ => copies.push(Step {
+                    what: What::Copy,
+                    out: vec![out],
+                    from: vec![slots[value]],
+                    place,
+                }),
+            }
+        }
+        to.steps.extend(copies);
+    }
 }
 
 /// How many fields a record of this type has.
