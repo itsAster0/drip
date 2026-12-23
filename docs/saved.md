@@ -44,6 +44,13 @@ A write goes in this order, and counts from the moment its record in `saved` is 
 phone's own encryption helps against that. `clear_fetched` removes the `fetched` file before anything else, so it needs no
 space. It doesn't wait for earlier events, so after a crash it can be done while they are lost.
 
+## While a release is new
+
+A [new release](release.md#on-the-phone) can be undone until its first screen is there. So `hold` keeps every change in
+memory, also those of `forget` and `clear_fetched`. Reading gives what was just set. `let_go` hands all of it to the writer
+at once. If the app ends before that, none of it was ever on the disk, and the older release finds what it left there. A
+`flush` during that time is an error, because it can't promise anything.
+
 ## What can be lost
 
 | What happens | At most this is lost |
@@ -51,6 +58,7 @@ space. It doesn't wait for earlier events, so after a crash it can be done while
 | The app crashes or is closed | The events that weren't written yet, usually those of the last few milliseconds |
 | The phone loses power | Those, and the ones since the last sync. A sync comes at most 1 second after a write, and at each `flush` |
 | Either, after a `flush` that went well | Nothing |
+| Any of these before the first screen of a new release | Everything since that start |
 | The disk is full, or a write fails | Nothing. The error is in `trouble()`, and the change stays in memory. The next `write` or `flush` tries all of it again, with new files |
 | Bytes in `saved` are damaged | Every change from the damaged record on. What comes before it is kept |
 | Bytes in `fetched-7` are damaged | The same, but only for values that can be fetched again |

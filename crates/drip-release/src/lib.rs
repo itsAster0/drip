@@ -10,10 +10,12 @@ mod sign;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Lack, List, MAX_FILE, Name, Verify, accept, join, lacks, open, saved_changes, sha256,
+    File, Lack, List, MAX_FILE, Name, Signer, Verify, accept, join, lacks, open, saved_changes,
+    sha256,
 };
 
 pub use sign::Keys;
@@ -35,18 +37,10 @@ pub struct Build {
     pub app: App,
 }
 
-/// A release that went over the air.
-#[derive(Clone, Debug)]
-pub struct Past {
-    /// The short name of the list it was made for.
-    pub made_for: String,
-    pub list: List,
-}
-
 /// What the compiler makes for one kind of build.
 #[derive(Clone, Debug)]
 pub struct Made {
-    /// `app`, `number` and `files` are filled in here.
+    /// Only what the scripts use. Everything about the release itself is filled in here.
     pub list: List,
     pub modules: Vec<Vec<u8>>,
 }
@@ -68,7 +62,7 @@ pub struct Group {
 #[derive(Clone, PartialEq, Debug)]
 pub enum Way {
     /// Over the air.
-    Air(Release),
+    Air(Box<Release>),
     /// They have all of it already.
     Nothing,
     /// These builds can't run it, for these reasons. They keep what they have until their users update the app.
@@ -93,17 +87,19 @@ pub struct Plan {
     pub new_hosts: BTreeSet<String>,
 }
 
-/// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, `past` is
-/// every release ever sent, and `make` compiles the scripts for a build that can do what is in the list. An error stops
-/// everything, and each line of it is one reason.
+/// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, with the
+/// first key that counts now, `past` is every release ever sent, `made_at` is the time in seconds since 1970, and `make`
+/// compiles the scripts for a build that can do what is in the list. An error stops everything, and each line of it is
+/// one reason.
 pub fn plan(
     builds: &[Build],
     now: &App,
-    past: &[Past],
+    past: &[List],
+    made_at: u64,
     mut make: impl FnMut(&List) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
     let inside = builds.iter().map(|build| &build.app.list);
-    let old: Vec<&List> = inside.chain(past.iter().map(|past| &past.list)).collect();
+    let old: Vec<&List> = inside.chain(past).collect();
     if let Some(other) = old.iter().find(|list| list.app != now.list.app) {
         return Err(vec![format!(
             "{} is another app than {}",
@@ -116,7 +112,15 @@ pub fn plan(
         .ok_or(vec!["there is no higher number left".to_string()])?;
     let mut finish = |can: &List| {
         let made = make(can).map_err(|why| vec![why])?;
-        let release = Release::new(made, &now.list.app, number)?;
+        let about = List {
+            app: now.list.app.clone(),
+            number,
+            made_for: can.short_name(),
+            made_at,
+            key: now.list.key.clone(),
+            ..List::default()
+        };
+        let release = Release::new(made, about)?;
         // Every one, not only the last: a phone can still hold what an old release saved.
         let mut changes = BTreeMap::new();
         for list in &old {
@@ -148,7 +152,7 @@ pub fn plan(
         same.sort_by_key(|build| build.number);
         let release = finish(&same[0].app.list)?;
         let sent = past.iter().filter(|past| past.made_for == short_name);
-        let sent = sent.map(|past| &past.list).max_by_key(|list| list.number);
+        let sent = sent.max_by_key(|list| list.number);
         // What each build runs now, if it's up to date.
         let has = same.iter().map(|build| {
             let sent = sent.filter(|sent| sent.number > build.app.list.number);
@@ -164,7 +168,7 @@ pub fn plan(
             for list in has {
                 new_hosts.extend(release.list.hosts.difference(&list.hosts).cloned());
             }
-            Way::Air(release)
+            Way::Air(release.into())
         };
         groups.push(Group {
             builds: same.iter().map(|build| build.number).collect(),
@@ -211,11 +215,16 @@ pub fn plan(
 }
 
 impl Release {
-    fn new(made: Made, app: &str, number: u64) -> Result<Self, Vec<String>> {
-        let mut list = made.list;
-        list.app = app.into();
-        list.number = number;
-        list.files.clear();
+    /// `about` has everything that the compiler doesn't know.
+    fn new(made: Made, about: List) -> Result<Self, Vec<String>> {
+        let mut list = List {
+            types: made.list.types,
+            features: made.list.features,
+            saved: made.list.saved,
+            hosts: made.list.hosts,
+            permissions: made.list.permissions,
+            ..about
+        };
         let mut modules = BTreeMap::new();
         for (at, bytes) in made.modules.into_iter().enumerate() {
             let wrong = |why: &str| vec![format!("module {at} can't be sent: {why}")];
@@ -235,9 +244,10 @@ impl Release {
     }
 }
 
-/// The same scripts. What a build can do isn't compared, because its list says more than its scripts use.
+/// The same scripts, signed with the same key. What a build can do isn't compared, because its list says more than its
+/// scripts use.
 fn same_content(a: &List, b: &List) -> bool {
-    a.files == b.files && a.hosts == b.hosts && a.saved == b.saved
+    a.files == b.files && a.hosts == b.hosts && a.saved == b.saved && a.key == b.key
 }
 
 /// Why `new` has to go to the store when `old` is there.
@@ -253,6 +263,9 @@ fn differences(old: &App, new: &App) -> Vec<String> {
             Some(before) if before != contents => out.push(format!("{} changed", half(name))),
             Some(_) => {}
         }
+    }
+    if old.list.key != new.list.key {
+        out.push("the first key is new".into());
     }
     let gone = old
         .native
@@ -284,31 +297,59 @@ pub struct Signed {
 }
 
 impl Plan {
-    /// Signs each release that goes over the air. `public` is the key inside the app builds. Every release is read and
-    /// checked with it again, as a phone does, so a wrong key or a damaged one shows here.
-    pub fn sign(
+    /// Signs each release that goes over the air with the first key. Every release is read and checked again, as a phone
+    /// does, so a wrong key or a damaged one shows here.
+    pub fn sign(&self, keys: &Keys, builds: &[Build]) -> Result<Vec<Signed>, String> {
+        self.sign_with(keys, &keys.first(), Signer::First, builds)
+    }
+
+    /// Signs the release that brings a new first key. `second` is the private half of the second key, wherever it's kept.
+    /// Only builds that came with an older first key get it.
+    pub fn sign_new_key(
         &self,
         keys: &Keys,
-        public: &[u8],
+        second: &Path,
         builds: &[Build],
     ) -> Result<Vec<Signed>, String> {
-        let public = public.to_vec();
-        let verify: Box<Verify> =
-            Box::new(move |list, signature| sign::verify(&public, list, signature));
+        self.sign_with(keys, second, Signer::Second, builds)
+    }
+
+    fn sign_with(
+        &self,
+        keys: &Keys,
+        private: &Path,
+        by: Signer,
+        builds: &[Build],
+    ) -> Result<Vec<Signed>, String> {
+        let second = keys.second_public()?;
+        let verify: Box<Verify> = Box::new(sign::verify);
         let mut out = Vec::new();
         for group in &self.groups {
             let Way::Air(release) = &group.way else {
                 continue;
             };
+            let key = &release.list.key;
+            let ours = |build: &&Build| {
+                let has_key = build.app.list.key.turn >= key.turn;
+                group.builds.contains(&build.number) && (by == Signer::First || !has_key)
+            };
+            let ours: Vec<&Build> = builds.iter().filter(ours).collect();
+            if ours.is_empty() {
+                continue;
+            }
             let list = release.list.encode()?;
-            let bytes = join(&keys.sign(&list)?, &list);
-            let (_, read) = open(&bytes, &*verify).map_err(|error| error.to_string())?;
-            for build in builds
-                .iter()
-                .filter(|build| group.builds.contains(&build.number))
-            {
+            let bytes = join(&sign::sign(private, &list)?, &list);
+            for build in ours {
                 let inside = &build.app.list;
-                accept(inside, inside, &read)
+                // A phone with an older build takes the first key only after the release that brought it.
+                let counts = if by == Signer::First {
+                    key
+                } else {
+                    &inside.key
+                };
+                let read = open(&bytes, &counts.public, &second, &*verify);
+                let (signer, _, read) = read.map_err(|error| error.to_string())?;
+                accept(inside, inside, counts, signer, &read)
                     .map_err(|error| format!("build {} would refuse it: {error}", build.number))?;
             }
             out.push(Signed {

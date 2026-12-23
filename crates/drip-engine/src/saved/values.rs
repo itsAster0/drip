@@ -107,6 +107,16 @@ pub struct Batch {
 }
 
 impl Batch {
+    pub fn add(&mut self, later: Batch) {
+        if self.changes.is_empty() {
+            self.changes = later.changes;
+        } else {
+            self.changes.extend(later.changes);
+        }
+        self.forget |= later.forget;
+        self.clear_fetched |= later.clear_fetched;
+    }
+
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty() && !self.forget && !self.clear_fetched
     }

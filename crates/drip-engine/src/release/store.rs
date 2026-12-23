@@ -5,10 +5,14 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use super::state::{Id, State};
-use super::{Error, File, List, Name, Verify, accept, open, sha256};
+use super::{Error, File, List, Name, Signer, Verify, accept, can_run, open, sha256};
 use crate::saved::disk::{Disk, Folder};
 
 const STATE: &str = "state";
+/// So many starts without a first screen, and a release isn't tried again. One can be the user's doing, or the battery's.
+const TRIES: u8 = 2;
+/// So many starts in a row that didn't end well, and a release that was good is undone.
+const BAD_STARTS: usize = 3;
 
 /// What runs now: a release from the network, whole and checked.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -21,6 +25,8 @@ pub struct Release {
 pub struct Releases {
     disk: Box<dyn Disk>,
     verify: Box<Verify>,
+    /// The public half of the second key.
+    second: Vec<u8>,
     /// The app build with the release inside it.
     inside: List,
     running: List,
@@ -29,6 +35,13 @@ pub struct Releases {
     written: Option<State>,
     /// What the disk has is also safe from a loss of power. Unknown after a start, because the app may have crashed.
     safe: bool,
+    /// What runs, when it has never shown its first screen.
+    trying: Option<Id>,
+    /// What runs can still be undone without a trace, until `shown` went well.
+    is_new: bool,
+    /// This start is counted under this name, until it's known that it ended well.
+    counted: Option<String>,
+    ended_well: bool,
     coming: Option<Coming>,
     trouble: Option<Error>,
 }
@@ -43,37 +56,50 @@ struct Coming {
 
 impl Releases {
     /// Comes once, when the app starts, and picks what runs. `None` is the release inside the app. A release that
-    /// was started before and never came to [`Releases::shown`] is undone here.
+    /// didn't work is undone here: it was started twice and never came to [`Releases::shown`], or three times in a row and
+    /// never came to [`Releases::went_well`].
     ///
-    /// The folder belongs to this alone. After an error nothing on the disk has changed, and the app runs what is
-    /// inside it.
+    /// The first key is in `inside`, and `second` is the public half of the other one. The folder belongs to this alone.
+    /// After an error nothing on the disk has changed, and the app runs what is inside it.
     pub fn start(
         folder: &Path,
         inside: List,
+        second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
-        Self::start_on(Box::new(Folder::new(folder)?), inside, verify)
+        Self::start_on(Box::new(Folder::new(folder)?), inside, second, verify)
     }
 
     pub(super) fn start_on(
         disk: Box<dyn Disk>,
         inside: List,
+        second: Vec<u8>,
         verify: Box<Verify>,
     ) -> Result<(Self, Option<Release>), Error> {
+        let fresh = State::new(inside.key.clone());
         // A damaged file counts as an empty one, but not yet as written.
         let written = match disk.read(STATE) {
             Ok(bytes) => State::decode(&bytes),
-            Err(error) if error.kind() == ErrorKind::NotFound => Some(State::default()),
+            Err(error) if error.kind() == ErrorKind::NotFound => Some(fresh.clone()),
             Err(error) => return Err(error.into()),
         };
+        // The key that came with a new app build wins, unless this phone knows of a later turn.
+        let still_counts =
+            |state: &State| state.key == fresh.key || state.key.turn > fresh.key.turn;
+        let state = written.clone().filter(still_counts).unwrap_or(fresh);
         let mut all = Releases {
             disk,
             verify,
+            second,
             running: inside.clone(),
             inside,
-            state: written.clone().unwrap_or_default(),
+            state,
             written,
             safe: false,
+            trying: None,
+            is_new: false,
+            counted: None,
+            ended_well: false,
             coming: None,
             trouble: None,
         };
@@ -85,38 +111,92 @@ impl Releases {
     }
 
     fn pick(&mut self) -> Option<Release> {
-        self.state.undo();
-        let mut picked = None;
-        if let Some(next) = self.state.next.take()
-            && let Some(release) = self.load(next)
+        if self.state.tries >= TRIES
+            && let Some(tried) = self.state.tried.take()
         {
-            self.state.tried = Some(next);
-            // It has to be on the disk that this one was started, or else a bad one would be started for ever.
-            if self.save().is_ok() {
-                picked = Some(release);
-            } else {
-                self.state.tried = None;
-                self.state.next = Some(next);
-            }
+            self.state.fail(tried);
         }
-        if picked.is_none()
-            && let Some(good) = self.state.good
-        {
-            picked = self.load(good);
-            if picked.is_none() {
-                self.state.good = None;
+        let new = self.pick_new();
+        if new.is_some() {
+            return new;
+        }
+        let mut picked = None;
+        let mut bad_starts = 0;
+        while let Some(good) = self.state.good {
+            bad_starts = self.bad_starts(good);
+            if bad_starts >= BAD_STARTS {
+                self.state.fail(good);
+            } else {
+                picked = self.load(good);
             }
+            if picked.is_some() {
+                break;
+            }
+            self.state.good = self.state.before.take();
         }
         // An error stays in `trouble`. The next save tries it again.
         let _ = self.save();
+        if picked.is_some()
+            && let Some(good) = self.state.good
+        {
+            // The app may have crashed right after it wrote that this one is good. Without a sync, a loss of power could
+            // still make it a new one, and then nothing that it saves may be on the disk.
+            if bad_starts > 0 && !self.safe {
+                self.safe = self.disk.sync_folder().is_ok();
+                self.is_new = !self.safe;
+            }
+            self.count_start(good);
+        }
         picked
+    }
+
+    /// The second try of a release comes before any newer one.
+    fn pick_new(&mut self) -> Option<Release> {
+        while let Some(id) = self.state.tried.or(self.state.next) {
+            let before = self.state.clone();
+            if self.state.tried.is_none() {
+                self.state.tried = self.state.next.take();
+                self.state.tries = 0;
+            }
+            let Some(release) = self.load(id) else {
+                self.state.tried = None;
+                continue;
+            };
+            self.state.tries += 1;
+            // It has to be on the disk that this one was started, or else a bad one would be started for ever.
+            if self.save().is_ok() {
+                self.trying = Some(id);
+                self.is_new = true;
+                return Some(release);
+            }
+            self.state = before;
+            break;
+        }
+        None
+    }
+
+    /// How many starts in a row didn't end well. The file has a byte for each.
+    fn bad_starts(&self, id: Id) -> usize {
+        let bytes = self.disk.read(&starts_file(id.name));
+        bytes.map_or(0, |bytes| bytes.len())
+    }
+
+    /// Nothing is synced here, because that would make every start slower. The count is for crashes of the app, and what it
+    /// wrote is still there after one. When this fails, one start isn't counted.
+    fn count_start(&mut self, id: Id) {
+        let name = starts_file(id.name);
+        if self.bad_starts(id) == 0 && self.disk.create(&name).is_err() {
+            return;
+        }
+        let _ = self.disk.append(&name, &[1]);
+        self.counted = Some(name);
     }
 
     /// Reads a release and checks all of it again. `None` when something is damaged or gone, or when a new app build came
     /// from the store that has a newer one inside or can't run this one. Saved values were compared when it was offered.
     fn load(&self, id: Id) -> Option<Release> {
         let (name, list) = self.read_list(id).ok()??;
-        if name != id.name || accept(&self.inside, &list, &list).is_err() {
+        if name != id.name || list.key != self.state.key || can_run(&self.inside, &list).is_err() {
             return None;
         }
         let files = list.files.iter().map(|file| self.read_file(file));
@@ -124,10 +204,14 @@ impl Releases {
         Some(Release { list, files })
     }
 
+    fn open(&self, signed: &[u8]) -> Result<(Signer, Name, List), Error> {
+        open(signed, &self.state.key.public, &self.second, &*self.verify)
+    }
+
     /// `None` when it's damaged or gone.
     fn read_list(&self, id: Id) -> io::Result<Option<(Name, List)>> {
         match self.disk.read(&list_file(id.name)) {
-            Ok(signed) => Ok(open(&signed, &*self.verify).ok()),
+            Ok(signed) => Ok(self.open(&signed).ok().map(|(_, name, list)| (name, list))),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -138,26 +222,88 @@ impl Releases {
         is(file, &bytes).then_some(bytes)
     }
 
-    /// The first screen is there, so what runs now is good. Also fine to call when there is nothing new.
+    /// Until [`Releases::shown`] went well, what runs may be undone, and then nothing of what it saved may be on the disk.
+    /// `Saved::hold` and `Saved::let_go` do that.
+    pub fn is_new(&self) -> bool {
+        self.is_new
+    }
+
+    /// The first screen is there, so what runs now is good. Also fine to call when there is nothing new. After an error,
+    /// call it again.
     pub fn shown(&mut self) -> Result<(), Error> {
-        self.state.shown();
+        if let Some(tried) = self.trying
+            && self.state.tried == self.trying
+        {
+            // Before it's good, so that a start after a crash here knows that it has to sync.
+            self.count_start(tried);
+            self.state.shown();
+        }
         self.save()?;
         if !self.safe {
             self.disk.sync_folder()?;
             self.safe = true;
         }
+        self.is_new = false;
+        if self.ended_well {
+            self.went_well()?;
+        }
         Ok(())
+    }
+
+    /// This start doesn't count as a crash, whatever happens from here on. Call it when the app has run for ten seconds,
+    /// and when it goes to the background, which is also what happens before the user closes it. The engine has no clock.
+    pub fn went_well(&mut self) -> Result<(), Error> {
+        self.ended_well = true;
+        let Some(name) = &self.counted else {
+            return Ok(());
+        };
+        match self.disk.remove(name) {
+            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+            _ => self.disk.sync_folder()?,
+        }
+        self.safe = true;
+        self.counted = None;
+        Ok(())
+    }
+
+    /// How many seconds ago the newest list was made that this phone could take, when it's `now` in seconds since 1970.
+    /// Only for telling the user: the phone's clock can be wrong, so nothing is ever refused because of it.
+    pub fn age(&self, now: u64) -> u64 {
+        now.saturating_sub(self.state.seen.max(self.inside.made_at))
     }
 
     /// Takes the signed list of a release and says which files are missing. Each goes to [`Releases::file`]. This forgets
     /// a list that was offered before, but not the files that came for it.
     pub fn offer(&mut self, signed: &[u8]) -> Result<Vec<File>, Error> {
-        let (name, list) = open(signed, &*self.verify)?;
-        accept(&self.inside, &self.running, &list)?;
+        let (signer, name, list) = self.open(signed)?;
+        accept(&self.inside, &self.running, &self.state.key, signer, &list)?;
         let id = Id {
             number: list.number,
             name,
         };
+        // With a new key everything starts anew, because the old one may have used up the numbers.
+        if signer == Signer::First {
+            self.is_newer(id)?;
+        }
+        let mut files = list.files.clone();
+        files.sort_unstable_by_key(|file| file.name);
+        files.dedup_by_key(|file| file.name);
+        // One that a cut-off download left here is as good as any: it only got its name once it was whole and synced.
+        files.retain(|file| self.read_file(file).is_none());
+        let made_at = list.made_at;
+        self.coming = Some(Coming {
+            id,
+            signed: signed.into(),
+            list,
+            missing: files.iter().map(|file| file.name).collect(),
+        });
+        self.state.seen = self.state.seen.max(made_at);
+        // The date can wait for the next save, and an error is in `trouble`.
+        let _ = self.save();
+        Ok(files)
+    }
+
+    fn is_newer(&self, id: Id) -> Result<(), Error> {
         if self.state.failed.contains(&id) {
             return Err(Error::Failed);
         }
@@ -173,18 +319,7 @@ impl Releases {
                 has,
             });
         }
-        let mut files = list.files.clone();
-        files.sort_unstable_by_key(|file| file.name);
-        files.dedup_by_key(|file| file.name);
-        // One that a cut-off download left here is as good as any: it only got its name once it was whole and synced.
-        files.retain(|file| self.read_file(file).is_none());
-        self.coming = Some(Coming {
-            id,
-            signed: signed.into(),
-            list,
-            missing: files.iter().map(|file| file.name).collect(),
-        });
-        Ok(files)
+        Ok(())
     }
 
     /// Takes one missing file, in any order. Don't read more from the network than its size in the list.
@@ -210,7 +345,16 @@ impl Releases {
             return Err(Error::Missing(coming.missing.len()));
         }
         write_whole(&mut *self.disk, &list_file(coming.id.name), &coming.signed)?;
-        // This also makes the names of the files safe. If only `state` gets there, `load` finds that they are gone.
+        if coming.list.key != self.state.key {
+            // In one step with `next`, so the old key counts until the first release with the new one is here. After that
+            // there is no older release to go back to, so the names of the files have to be safe first.
+            self.disk.sync_folder()?;
+            self.state = State {
+                seen: coming.list.made_at,
+                ..State::new(coming.list.key.clone())
+            };
+        }
+        // This makes the names of the files safe too. If only `state` gets there, `load` finds that they are gone.
         self.state.next = Some(coming.id);
         self.save()?;
         self.coming = None;
@@ -244,6 +388,7 @@ impl Releases {
     /// come back and miss its files.
     fn remove_litter(&mut self) -> io::Result<()> {
         let mut needed = BTreeSet::from([STATE.to_string()]);
+        needed.extend(self.state.good.map(|good| starts_file(good.name)));
         let mut need = |name: Name, list: &List| {
             needed.insert(list_file(name));
             needed.extend(list.files.iter().map(|file| file.name.to_string()));
@@ -268,6 +413,10 @@ impl Releases {
 
 fn list_file(name: Name) -> String {
     format!("{name}.list")
+}
+
+fn starts_file(name: Name) -> String {
+    format!("{name}.starts")
 }
 
 fn is(file: &File, bytes: &[u8]) -> bool {

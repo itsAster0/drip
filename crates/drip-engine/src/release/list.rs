@@ -18,6 +18,12 @@ pub struct List {
     pub app: String,
     /// Goes up with each release.
     pub number: u64,
+    /// The short name of the builds that this is for. A build's own list has its own short name here.
+    pub made_for: String,
+    /// When it was made, in seconds since 1970.
+    pub made_at: u64,
+    /// The first key, as it is from this release on.
+    pub key: Key,
     /// Every type that has a name. `Type::Named` leads here.
     pub types: BTreeMap<String, Shape>,
     pub features: BTreeMap<Feature, Look>,
@@ -28,6 +34,15 @@ pub struct List {
     pub permissions: BTreeSet<String>,
     /// The modules, in the order in which the compiler numbers them. Two may be the same file.
     pub files: Vec<File>,
+}
+
+/// The key that signs releases. Only the second key can put another one in its place.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Key {
+    /// How often it was replaced. A higher turn wins.
+    pub turn: u32,
+    /// The public half, as the phone's ECDSA reads it.
+    pub public: Vec<u8>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -135,7 +150,7 @@ impl List {
     pub fn encode(&self) -> Result<Vec<u8>, &'static str> {
         let out = self.write();
         if out.bad_text {
-            return Err("a text is empty or longer than 255 bytes");
+            return Err("a text or the key is empty or longer than 255 bytes");
         }
         List::decode(&out.bytes)?;
         Ok(out.bytes)
@@ -183,6 +198,10 @@ impl List {
         out.bytes.extend(VERSION.to_le_bytes());
         out.text(&self.app);
         out.bytes.extend(self.number.to_le_bytes());
+        out.text(&self.made_for);
+        out.bytes.extend(self.made_at.to_le_bytes());
+        out.bytes.extend(self.key.turn.to_le_bytes());
+        out.short(&self.key.public);
         out.list(&self.types, |out, (name, shape)| {
             out.text(name);
             out.shape(shape);
@@ -225,6 +244,12 @@ impl List {
         let list = List {
             app: r.text()?,
             number: u64::from_le_bytes(r.take()?),
+            made_for: r.text()?,
+            made_at: u64::from_le_bytes(r.take()?),
+            key: Key {
+                turn: u32::from_le_bytes(r.take()?),
+                public: r.short()?.into(),
+            },
             types: r.sorted(|r| Ok((r.text()?, r.shape()?)))?,
             features: r.sorted(Reader::feature)?,
             saved: r.sorted(|r| Ok((r.text()?, r.ty(DEPTH)?)))?,
@@ -256,15 +281,19 @@ impl List {
 #[derive(Default)]
 struct Writer {
     bytes: Vec<u8>,
-    /// A text didn't fit, so the bytes are worth nothing.
+    /// A text or the key didn't fit, so the bytes are worth nothing.
     bad_text: bool,
 }
 
 impl Writer {
     fn text(&mut self, text: &str) {
-        self.bad_text |= text.is_empty() || text.len() > usize::from(u8::MAX);
-        self.bytes.push(text.len() as u8);
-        self.bytes.extend(text.as_bytes());
+        self.short(text.as_bytes());
+    }
+
+    fn short(&mut self, bytes: &[u8]) {
+        self.bad_text |= bytes.is_empty() || bytes.len() > usize::from(u8::MAX);
+        self.bytes.push(bytes.len() as u8);
+        self.bytes.extend(bytes);
     }
 
     fn list<T>(
@@ -336,24 +365,31 @@ type Read<T> = Result<T, &'static str>;
 /// The bytes that are left.
 struct Reader<'a>(&'a [u8]);
 
-impl Reader<'_> {
+impl<'a> Reader<'a> {
     fn take<const N: usize>(&mut self) -> Read<[u8; N]> {
         let (chunk, rest) = self.0.split_first_chunk().ok_or("it ends too early")?;
         self.0 = rest;
         Ok(*chunk)
     }
 
-    fn text(&mut self) -> Read<String> {
+    fn short(&mut self) -> Read<&'a [u8]> {
         let [length] = self.take()?;
-        let (text, rest) = self
+        let (bytes, rest) = self
             .0
             .split_at_checked(length.into())
             .ok_or("it ends too early")?;
         self.0 = rest;
-        let text = str::from_utf8(text).map_err(|_| "a text isn't UTF-8")?;
+        if bytes.is_empty() {
+            return Err("a text or the key is empty");
+        }
+        Ok(bytes)
+    }
+
+    fn text(&mut self) -> Read<String> {
+        let text = str::from_utf8(self.short()?).map_err(|_| "a text isn't UTF-8")?;
         // They are shown to the developer, who shouldn't see something else than what is there.
-        if text.is_empty() || text.contains(char::is_control) {
-            return Err("a text is empty or has a character that can't be seen");
+        if text.contains(char::is_control) {
+            return Err("a text has a character that can't be seen");
         }
         Ok(text.into())
     }
@@ -486,6 +522,12 @@ mod tests {
         let list = List {
             app: "a.b".into(),
             number: 7,
+            made_for: "ab".into(),
+            made_at: 259,
+            key: Key {
+                turn: 5,
+                public: vec![8, 9],
+            },
             types: BTreeMap::from([
                 (
                     "Id".into(),
@@ -521,6 +563,7 @@ mod tests {
         let bytes: &[&[u8]] = &[
             b"DREL\x01\0\0\0",
             b"\x03a.b\x07\0\0\0\0\0\0\0",
+            b"\x02ab\x03\x01\0\0\0\0\0\0\x05\0\0\0\x02\x08\x09",
             b"\x02\0\0\0\x02Id\x01\x0b\x04\x01",
             b"\x01R\x02\x01\0\0\0\x01x\x0e\x02Id\x01",
             b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0",
@@ -566,10 +609,12 @@ mod tests {
             name: Name([1; 32]),
             size,
         };
-        let long = "a text is empty or longer than 255 bytes";
+        let long = "a text or the key is empty or longer than 255 bytes";
         assert_eq!(why(&|l| l.app = "x".repeat(256)), long);
         assert_eq!(why(&|l| l.app.clear()), long);
-        let unseen = "a text is empty or has a character that can't be seen";
+        assert_eq!(why(&|l| l.made_for.clear()), long);
+        assert_eq!(why(&|l| l.key.public.clear()), long);
+        let unseen = "a text has a character that can't be seen";
         assert_eq!(why(&|l| l.app = "a\nb".into()), unseen);
         assert_eq!(
             why(&|l| l.files = vec![file(1); MAX_FILES + 1]),

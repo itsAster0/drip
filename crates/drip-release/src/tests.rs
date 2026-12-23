@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use drip_code::{Module, encode};
-use drip_engine::release::{Error, Feature, Field, Kind, Look, Releases, Shape, Type};
+use drip_engine::release::{Error, Feature, Field, Key, Kind, Look, Releases, Shape, Type};
 use drip_fuzz::Rng;
 
 use super::*;
@@ -51,6 +51,25 @@ fn gives(result: Type) -> Look {
     }
 }
 
+/// Every plan in these tests is made at the same time.
+const NOW: u64 = 1_800_000_000;
+
+fn plan(
+    builds: &[Build],
+    now: &App,
+    past: &[List],
+    make: impl FnMut(&List) -> Result<Made, String>,
+) -> Result<Plan, Vec<String>> {
+    super::plan(builds, now, past, NOW, make)
+}
+
+fn key(turn: u32, public: &[u8]) -> Key {
+    Key {
+        turn,
+        public: public.into(),
+    }
+}
+
 /// An app with HTTP. What is inside it is release `number`.
 fn http(number: u64) -> App {
     let modules = [module(1), module(2)];
@@ -62,6 +81,7 @@ fn http(number: u64) -> App {
         list: List {
             app: "in.vitap.mate".into(),
             number,
+            key: key(0, b"first"),
             features: BTreeMap::from([(effect("Http.get"), gives(Type::Text))]),
             saved: BTreeMap::from([("app.dark".into(), Type::Bool)]),
             hosts: BTreeSet::from(["vtop.vitap.ac.in".into()]),
@@ -112,12 +132,9 @@ fn unchanged(_: &List) -> Result<Made, String> {
     })
 }
 
-fn sent(plan: &Plan) -> Vec<Past> {
+fn sent(plan: &Plan) -> Vec<List> {
     let groups = plan.groups.iter().filter_map(|group| match &group.way {
-        Way::Air(release) => Some(Past {
-            made_for: group.short_name.clone(),
-            list: release.list.clone(),
-        }),
+        Way::Air(release) => Some(release.list.clone()),
         _ => None,
     });
     groups.collect()
@@ -151,13 +168,19 @@ fn each_build_gets_the_release_that_fits() {
         panic!("{plan}");
     };
     let old = &builds[1].app.list;
-    assert_eq!(accept(old, old, &small.list), Ok(()));
-    assert!(matches!(accept(old, old, &large.list), Err(Error::Lacks(lacks)) if lacks.len() == 2));
+    let take = |list| accept(old, old, &old.key, Signer::First, list);
+    assert_eq!(take(&small.list), Ok(()));
+    assert!(matches!(take(&large.list), Err(Error::Lacks(lacks)) if lacks.len() == 2));
+    // And the one for 41 by 42, although it could run it.
+    let new = &builds[2].app.list;
+    let other = accept(new, new, &new.key, Signer::First, &small.list);
+    assert_eq!(other, Err(Error::OtherBuild(old.short_name())));
+    assert_eq!(small.list.made_at, NOW);
     assert!(!small.list.permissions.contains("CAMERA"));
 
     // Once that is sent, nothing is left to do.
     let past = sent(&plan);
-    let again = super::plan(&builds, &now, &past, scanner).unwrap();
+    let again = self::plan(&builds, &now, &past, scanner).unwrap();
     assert_eq!(
         again.to_string(),
         "Nothing has changed since the last release\n"
@@ -166,7 +189,7 @@ fn each_build_gets_the_release_that_fits() {
     let mut newest = with_camera(http(4));
     newest.list.files.clone_from(&large.list.files);
     let builds = [&builds[..], &[build(43, newest)]].concat();
-    let again = super::plan(&builds, &now, &past, scanner).unwrap();
+    let again = self::plan(&builds, &now, &past, scanner).unwrap();
     assert!(again.groups.iter().all(|group| group.way == Way::Nothing));
 }
 
@@ -257,13 +280,13 @@ fn a_new_permission_never_goes_over_the_air() {
          No new web addresses\n"
     );
     // Scripts that need it, in an app that doesn't ask for it.
-    let refused = super::plan(&builds, &http(0), &[], make).unwrap();
+    let refused = self::plan(&builds, &http(0), &[], make).unwrap();
     assert!(refused.store.is_none());
     assert!(matches!(refused.groups[0].way, Way::Store(_)));
     let mut engine = http(0);
     engine.native.clear();
     assert_eq!(
-        super::plan(&builds, &engine, &[], make),
+        self::plan(&builds, &engine, &[], make),
         Err(vec![
             "in the new build the permission CONTACTS is missing".into()
         ])
@@ -363,6 +386,7 @@ fn a_bad_module_is_not_sent() {
 fn random_list(rng: &mut Rng) -> List {
     let mut list = List {
         app: "in.vitap.mate".into(),
+        key: key(0, b"first"),
         ..List::default()
     };
     // Half of what follows is always the same, or else two lists would never fit.
@@ -442,8 +466,10 @@ fn pretend_sign(list: &[u8]) -> Vec<u8> {
 }
 
 fn on_phone(folder: &Folder, inside: &List) -> Releases {
-    let verify = |list: &[u8], signature: &[u8]| pretend_sign(list) == signature;
-    Releases::start(&folder.0, inside.clone(), Box::new(verify))
+    let verify = |key: &[u8], list: &[u8], signature: &[u8]| {
+        key == b"first" && pretend_sign(list) == signature
+    };
+    Releases::start(&folder.0, inside.clone(), vec![], Box::new(verify))
         .unwrap()
         .0
 }
@@ -473,15 +499,29 @@ fn computer_and_phone_agree() {
             list: random_list(rng),
             modules: vec![module(number)],
         };
-        let agree = |past: &[Past], running: &List, made: Made, phone: Option<&mut Releases>| {
-            let number = past.last().map_or(1, |past| past.list.number) + 1;
-            let release = Release::new(made.clone(), &app.list.app, number).unwrap();
+        let agree = |past: &[List], running: &List, made: Made, phone: Option<&mut Releases>| {
+            let number = past.last().map_or(1, |list| list.number) + 1;
+            let about = List {
+                app: app.list.app.clone(),
+                number,
+                made_for: app.list.short_name(),
+                made_at: NOW,
+                key: app.list.key.clone(),
+                ..List::default()
+            };
+            let release = Release::new(made.clone(), about).unwrap();
             let plan = plan(&builds, &app, past, |_| Ok(made.clone()));
             let computer =
-                matches!(&plan, Ok(plan) if plan.groups[0].way == Way::Air(release.clone()));
+                matches!(&plan, Ok(plan) if plan.groups[0].way == Way::Air(release.clone().into()));
             let answer = match phone {
                 Some(phone) => offer(phone, &release),
-                None => accept(&app.list, running, &release.list),
+                None => accept(
+                    &app.list,
+                    running,
+                    &app.list.key,
+                    Signer::First,
+                    &release.list,
+                ),
             };
             if computer {
                 assert_eq!(answer, Ok(()), "{plan:?}");
@@ -511,10 +551,7 @@ fn computer_and_phone_agree() {
             phone = Some(on_phone(folder, &app.list));
             phone.as_mut().unwrap().shown().unwrap();
         }
-        let past = [Past {
-            made_for: app.list.short_name(),
-            list: first.list.clone(),
-        }];
+        let past = [first.list.clone()];
         agree(&past, &first.list, make(&mut rng, 6), phone.as_mut());
     };
     thread::scope(|scope| {
@@ -528,24 +565,30 @@ fn computer_and_phone_agree() {
     assert!(counts.iter().all(|count| *count > 100), "{counts:?}");
 }
 
+/// The same app as it would be with this first key.
+fn signed_with(mut app: App, turn: u32, keys: &Keys) -> App {
+    app.list.key = key(turn, &keys.first_public().unwrap());
+    app
+}
+
 #[test]
 fn a_signature_by_openssl_is_right_and_one_changed_bit_is_not() {
     let project = Folder::new("sign");
     let keys = Keys::new(&project.0);
-    assert!(keys.public().is_err());
+    assert!(keys.first_public().is_err());
     keys.make().unwrap();
-    assert!(keys.make().is_err(), "it replaced a key");
-    assert!(project.0.join(".keys/release.pem").exists());
-    let public = keys.public().unwrap();
-
-    let builds = [build(40, http(1)), build(42, with_camera(http(3)))];
-    let plan = plan(&builds, &with_camera(http(0)), &[], scanner).unwrap();
-    let signed = plan.sign(&keys, &public, &builds).unwrap();
+    let builds = [
+        build(40, signed_with(http(1), 0, &keys)),
+        build(42, signed_with(with_camera(http(3)), 0, &keys)),
+    ];
+    let now = signed_with(with_camera(http(0)), 0, &keys);
+    let plan = plan(&builds, &now, &[], scanner).unwrap();
+    let signed = plan.sign(&keys, &builds).unwrap();
     assert_eq!(signed.len(), 2);
     let phone = Folder::new("phone");
-    let key = public.clone();
-    let verify = move |list: &[u8], signature: &[u8]| sign::verify(&key, list, signature);
-    let started = Releases::start(&phone.0, builds[0].app.list.clone(), Box::new(verify));
+    let inside = builds[0].app.list.clone();
+    let second = keys.second_public().unwrap();
+    let started = Releases::start(&phone.0, inside, second.clone(), Box::new(sign::verify));
     let (mut releases, _) = started.unwrap();
     // Of its three files, none is on the phone yet: those inside the app don't count.
     assert_eq!(releases.offer(&signed[0].bytes).unwrap().len(), 3);
@@ -560,16 +603,17 @@ fn a_signature_by_openssl_is_right_and_one_changed_bit_is_not() {
     let bits: Vec<usize> = (0..list * 8)
         .chain((list..bytes.len()).map(|at| at * 8 + at % 8))
         .collect();
+    let first = keys.first_public().unwrap();
     thread::scope(|scope| {
         for bits in bits.chunks(bits.len().div_ceil(4)) {
-            let key = public.clone();
+            let (first, second) = (&first, &second);
             scope.spawn(move || {
-                let verify: Box<Verify> = Box::new(move |list, sig| sign::verify(&key, list, sig));
-                assert!(open(bytes, &*verify).is_ok());
+                assert!(open(bytes, first, second, &sign::verify).is_ok());
                 for bit in bits {
                     let mut bad = bytes.clone();
                     bad[bit / 8] ^= 1 << (bit % 8);
-                    assert_eq!(open(&bad, &*verify), Err(Error::Signature), "bit {bit}");
+                    let read = open(&bad, first, second, &sign::verify);
+                    assert_eq!(read, Err(Error::Signature), "bit {bit}");
                 }
             });
         }
@@ -579,8 +623,97 @@ fn a_signature_by_openssl_is_right_and_one_changed_bit_is_not() {
     let other = Folder::new("other");
     let others = Keys::new(&other.0);
     others.make().unwrap();
-    let wrong = plan.sign(&others, &public, &builds);
+    let wrong = plan.sign(&others, &builds);
     assert_eq!(wrong.unwrap_err(), "the signature is wrong");
+}
+
+#[test]
+fn making_keys_replaces_none_and_sends_the_second_one_away() {
+    let project = Folder::new("keys");
+    let keys = Keys::new(&project.0);
+    let said = keys.make().unwrap();
+    let file = |name: &str| project.0.join(".keys").join(name);
+    assert!(said.contains(&format!("{} is for", file("second.pem").display())));
+    assert!(said.contains("away from this computer"));
+    let second = keys.second_public().unwrap();
+    assert_ne!(keys.first_public().unwrap(), second);
+    assert!(keys.make().is_err());
+    assert!(keys.make_first().is_err());
+
+    // Once the second one is away, the rest still works, and `make` still replaces nothing.
+    fs::rename(file("second.pem"), project.0.join("stick")).unwrap();
+    assert_eq!(keys.second_public(), Ok(second));
+    fs::remove_file(file("release.pem")).unwrap();
+    assert!(keys.make().is_err());
+    keys.make_first().unwrap();
+}
+
+/// From the theft to the first usual release with the new key, with real signatures and a phone.
+#[test]
+fn a_new_first_key_goes_over_the_air() {
+    let project = Folder::new("new-key");
+    let keys = Keys::new(&project.0);
+    keys.make().unwrap();
+    let stick = project.0.join("stick");
+    fs::rename(project.0.join(".keys/second.pem"), &stick).unwrap();
+    let mut builds = vec![build(40, signed_with(http(1), 0, &keys))];
+    let phone = Folder::new("new-key-phone");
+    let start = |inside: &List| {
+        let second = keys.second_public().unwrap();
+        let verify = Box::new(sign::verify);
+        let (mut releases, running) =
+            Releases::start(&phone.0, inside.clone(), second, verify).unwrap();
+        releases.shown().unwrap();
+        (releases, running.map(|release| release.list.number))
+    };
+    let take = |inside: &List, signed: &Signed, plan: &Plan| {
+        let mut releases = start(inside).0;
+        let Way::Air(release) = &plan.groups[0].way else {
+            panic!("{plan}");
+        };
+        for file in releases.offer(&signed.bytes)? {
+            releases.file(&release.modules[&file.name])?;
+        }
+        releases.finish()
+    };
+
+    // The first key is lost. Nothing in the scripts changed, but the new one has to get to the phones.
+    fs::remove_file(project.0.join(".keys/release.pem")).unwrap();
+    keys.make_first().unwrap();
+    let now = signed_with(http(0), 1, &keys);
+    let first = plan(&builds, &now, &[], unchanged).unwrap();
+    assert!(first.to_string().contains("Over the air to build 40"));
+    assert!(first.to_string().contains("  the first key is new\n"));
+    let inside = builds[0].app.list.clone();
+    let usual = first.sign(&keys, &builds).unwrap();
+    assert_eq!(
+        take(&inside, &usual[0], &first),
+        Err(Error::Signature),
+        "nobody told the phone about the new key"
+    );
+    let signed = first.sign_new_key(&keys, &stick, &builds).unwrap();
+    take(&inside, &signed[0], &first).unwrap();
+    assert_eq!(start(&inside).1, Some(2));
+
+    // It went out, so nothing is left to do. The next release needs only the first key.
+    let past = sent(&first);
+    let again = plan(&builds, &now, &past, unchanged).unwrap();
+    assert_eq!(again.groups[0].way, Way::Nothing);
+    let next = plan(&builds, &now, &past, scanner).unwrap();
+    let signed = next.sign(&keys, &builds).unwrap();
+    take(&inside, &signed[0], &next).unwrap();
+    assert_eq!(start(&inside).1, Some(3));
+
+    // Any other key can't stand in for the second one, and a build that came with the new key needs none of this.
+    let wrong = next.sign_new_key(&keys, &project.0.join(".keys/release.pem"), &builds);
+    assert_eq!(wrong.unwrap_err(), "the signature is wrong");
+    builds[0].app = now;
+    builds[0].app.list.number = 2;
+    assert!(
+        next.sign_new_key(&keys, &stick, &builds)
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[test]

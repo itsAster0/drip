@@ -171,12 +171,17 @@ impl World {
     }
 }
 
+/// One folder on that disk.
 #[derive(Clone)]
-pub struct Pretend(Arc<Mutex<World>>);
+pub struct Pretend {
+    world: Arc<Mutex<World>>,
+    /// Starts the name of each of its files.
+    folder: &'static str,
+}
 
 impl Pretend {
     pub fn new(seed: u64) -> Self {
-        Pretend(Arc::new(Mutex::new(World {
+        let world = World {
             files: Vec::new(),
             names: BTreeMap::new(),
             safe_names: BTreeMap::new(),
@@ -187,25 +192,44 @@ impl Pretend {
             space: usize::MAX,
             bad_sync: 0,
             rng: Rng(seed),
-        })))
+        };
+        Pretend {
+            world: Arc::new(Mutex::new(world)),
+            folder: "",
+        }
+    }
+
+    /// Another folder on the same disk. Syncing one doesn't sync the names in the other.
+    pub fn folder(&self, folder: &'static str) -> Self {
+        Pretend {
+            world: self.world.clone(),
+            folder,
+        }
     }
 
     pub fn world(&self) -> MutexGuard<'_, World> {
-        self.0.lock().unwrap()
+        self.world.lock().unwrap()
+    }
+
+    fn path(&self, name: &str) -> String {
+        format!("{}{name}", self.folder)
     }
 }
 
 impl Disk for Pretend {
     fn read(&self, name: &str) -> io::Result<Vec<u8>> {
         let world = self.world();
-        Ok(world.files[world.find(name)?].now.clone())
+        Ok(world.files[world.find(&self.path(name))?].now.clone())
     }
 
     fn names(&self) -> io::Result<Vec<String>> {
-        Ok(self.world().file_names())
+        let names = self.world().file_names().into_iter();
+        let ours = names.filter_map(|name| Some(name.strip_prefix(self.folder)?.to_string()));
+        Ok(ours.collect())
     }
 
     fn create(&mut self, name: &str) -> io::Result<()> {
+        let name = &self.path(name);
         let mut world = self.world();
         if world.step()? {
             if let Ok(file) = world.find(name) {
@@ -219,6 +243,7 @@ impl Disk for Pretend {
     }
 
     fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let name = &self.path(name);
         let mut world = self.world();
         let file = world.find(name)?;
         world.step()?;
@@ -236,6 +261,7 @@ impl Disk for Pretend {
     }
 
     fn sync(&mut self, name: &str) -> io::Result<()> {
+        let name = &self.path(name);
         let mut world = self.world();
         let file = world.find(name)?;
         if world.step()? {
@@ -257,22 +283,31 @@ impl Disk for Pretend {
             if world.sync_fails() {
                 return Err(ErrorKind::Other.into());
             }
-            world.safe_names = world.names.clone();
+            let World {
+                names, safe_names, ..
+            } = &mut *world;
+            safe_names.retain(|name, _| !name.starts_with(self.folder));
+            let ours = names
+                .iter()
+                .filter(|(name, _)| name.starts_with(self.folder));
+            safe_names.extend(ours.map(|(name, file)| (name.clone(), *file)));
         }
         world.end_step()
     }
 
     fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let (from, to) = (&self.path(from), self.path(to));
         let mut world = self.world();
         let file = world.find(from)?;
         if world.step()? {
             world.names.remove(from);
-            world.names.insert(to.into(), file);
+            world.names.insert(to, file);
         }
         world.end_step()
     }
 
     fn remove(&mut self, name: &str) -> io::Result<()> {
+        let name = &self.path(name);
         let mut world = self.world();
         world.find(name)?;
         if world.step()? {
