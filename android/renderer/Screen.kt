@@ -1,0 +1,358 @@
+package drip.renderer
+
+import android.animation.ValueAnimator
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import android.view.WindowInsets
+import android.view.accessibility.AccessibilityManager
+import android.view.inputmethod.InputMethodManager
+import java.io.InputStream
+import java.nio.ByteBuffer
+
+/** The main thread's half: the views, and everything they share. */
+internal class Screen(
+    val context: Context,
+    window: Node,
+    private val texts: Texts,
+    val colours: Colours,
+    val phones: Map<String, PhoneMaker>,
+    fetched: (String) -> InputStream?,
+    deliver: (ByteBuffer) -> Unit,
+) {
+    val events = Events(deliver)
+
+    /** Android holds back normal messages while a frame waits. A change should still be in that frame. */
+    val main = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
+    val pictures = Pictures(this, fetched)
+    val fastest = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
+
+    // Only one view draws at a time, so they share these.
+    val fill = Paint(Paint.ANTI_ALIAS_FLAG)
+    val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private val accessibility = context.getSystemService(AccessibilityManager::class.java)
+    private val keyboard = context.getSystemService(InputMethodManager::class.java)
+    val spoken get() = accessibility.isEnabled
+
+    val glasses = ArrayList<BoxPart>()
+    val scrolled = ArrayList<ScrollPart>()
+    val flying = ArrayList<ScrollPart>()
+
+    /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
+    var quiet = false
+        private set
+
+    // Views of dropped nodes. Making a row from these is quicker than making new views.
+    private val boxes = ArrayList<BoxPart>()
+    private val words = ArrayList<TextPart>()
+
+    private val unsettled = LinkedHashSet<View>()
+    private var focus: Node? = null
+    private var focusAsked = false
+
+    val root = WindowPart(this)
+
+    init {
+        root.node = window
+        window.view = root
+    }
+
+    fun quietly(work: () -> Unit) {
+        quiet = true
+        work()
+        quiet = false
+    }
+
+    fun show(changes: List<Change>) {
+        for (i in changes.indices) show(changes[i])
+        for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
+        unsettled.clear()
+        if (focusAsked) {
+            focusAsked = false
+            giveFocus()
+        }
+    }
+
+    private fun show(change: Change) {
+        val node = change.node
+        val view = node?.view
+        when (change.kind) {
+            MAKE -> node!!.view = make(node.part).also { (it as Part).node = node }
+            PUT -> (change.other!!.view as Group).put(view!!, change.a)
+            DROP -> {
+                (view!!.parent as Group?)?.take(view)
+                drop(view)
+            }
+            PLACE -> place(node!!, view!!, change)
+            LOOK -> (view as BoxPart).show(change.value as Look, change.motion)
+            SHOW_TEXT -> (view as TextPart).lines = change.value as Lines
+            SHOW_IMAGE -> {
+                (view as ImagePart).show(change.value as Picture)
+                unsettled += view
+            }
+            SHOW_CANVAS -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as CanvasPart).shapes = change.value as List<Shape>
+            }
+            SHOW_INPUT -> (view as InputPart).show(change.value as Field)
+            SHOW_SCROLL -> {
+                (view as ScrollPart).show(change.flag, change.a, change.b)
+                unsettled += view
+            }
+            SCROLL_TO -> {
+                // The sizes that limit it may come later in the block.
+                val part = view as ScrollPart
+                part.goTo(change.a, change.b, change.flag)
+                unsettled += part
+            }
+            SCROLL_BY -> {
+                (view as ScrollPart).goBy(change.a, change.b)
+                unsettled += view
+            }
+            HEARS -> if (view is ScrollPart) view.heard = change.a != 0 else (view as BoxPart).hears(change.a)
+            SAYS -> (view as Part).access.says(change.value as Says)
+            COLOURS -> {
+                colours.swap(change.value as IntArray)
+                recolour(root)
+            }
+            FOCUS -> {
+                focus = node
+                focusAsked = true
+            }
+            SHOW_PHONE -> (view as PhonePart).show(change.value as PhoneData)
+        }
+    }
+
+    private fun make(part: Int): View = when (part) {
+        BOX -> boxes.removeLastOrNull() ?: BoxPart(this)
+        TEXT -> words.removeLastOrNull() ?: TextPart(this)
+        IMAGE -> ImagePart(this)
+        CANVAS -> CanvasPart(this)
+        INPUT -> InputPart(this)
+        SCROLL -> ScrollPart(this)
+        else -> PhonePart(this)
+    }
+
+    private fun drop(view: View) {
+        val part = view as Part
+        part.node?.let {
+            it.place?.moving?.cancel()
+            it.view = null
+            if (focus === it) focus = null
+        }
+        part.node = null
+        unsettled -= view
+        if (view is Group) {
+            for (i in 0 until view.childCount) drop(view.getChildAt(i))
+            view.removeAllViewsInLayout()
+        }
+        part.reset()
+        if (view is ScrollPart) {
+            scrolled -= view
+            flying -= view
+        }
+        // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
+        if (view is BoxPart && boxes.size < SPARE) boxes += view
+        if (view is TextPart && words.size < SPARE) words += view
+    }
+
+    private fun place(node: Node, view: View, change: Change) {
+        val old = node.place
+        old?.moving?.cancel()
+        val place = Placing(change.a, change.b, change.c, change.d)
+        node.place = place
+        if (view is ScrollPart || view is ImagePart) unsettled += view
+        if (old == null || change.motion == null || !ValueAnimator.areAnimatorsEnabled()) {
+            view.translationX = 0f
+            view.translationY = 0f
+            view.fill(place.x, place.y, place.width, place.height)
+            return
+        }
+        // The view gets its new place now and is moved back to where it was seen. Only its size needs a layout on the way.
+        val fromX = view.left + view.translationX
+        val fromY = view.top + view.translationY
+        val fromWidth = view.width
+        val fromHeight = view.height
+        val step = { part: Float ->
+            view.translationX = (fromX - place.x) * (1 - part)
+            view.translationY = (fromY - place.y) * (1 - part)
+            val width = maxOf(0, Math.round(fromWidth + (place.width - fromWidth) * part))
+            val height = maxOf(0, Math.round(fromHeight + (place.height - fromHeight) * part))
+            if (view.left != place.x || view.top != place.y || view.width != width || view.height != height) {
+                view.fill(place.x, place.y, width, height)
+                if (view is ScrollPart) view.settle()
+            }
+        }
+        step(0f)
+        place.moving = change.motion.start(step)
+    }
+
+    private fun recolour(view: View) {
+        (view as? Part)?.recolour()
+        if (view is Group) for (i in 0 until view.childCount) recolour(view.getChildAt(i))
+    }
+
+    private fun giveFocus() {
+        val view = focus?.view
+        if (view == null) {
+            root.requestFocus()
+            keyboard.hideSoftInputFromWindow(root.windowToken, 0)
+            return
+        }
+        view.requestFocus()
+        if (!root.hasWindowFocus()) return
+        focus = null
+        // Before Android 11 or so, the keyboard doesn't know of the new focus until the next message.
+        if (view is InputPart && !keyboard.showSoftInput(view, 0)) view.post { keyboard.showSoftInput(view, 0) }
+    }
+
+    /** A keyboard can only open in a window that has the focus, which a new one gets after its first frame. */
+    fun windowFocused() {
+        if (focus != null) giveFocus()
+    }
+
+    fun beforeFrame() {
+        for (i in flying.indices.reversed()) if (!flying[i].fly()) flying.removeAt(i)
+        for (i in scrolled.indices) scrolled[i].tell()
+        scrolled.clear()
+        for (i in glasses.indices) glasses[i].recordGlass()
+    }
+
+    fun windowChanged(configuration: Configuration) {
+        texts.mirrored = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+    }
+
+    private companion object {
+        const val SPARE = 200
+    }
+}
+
+/** Where a node belongs, and what brings it there. */
+internal class Placing(val x: Int, val y: Int, val width: Int, val height: Int) {
+    var moving: ValueAnimator? = null
+}
+
+internal fun View.fill(x: Int, y: Int, width: Int, height: Int) {
+    // Only Android's own views have to measure what is in them.
+    if (this is InputPart || this is PhonePart) {
+        measure(
+            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY),
+        )
+    }
+    layout(x, y, x + width, y + height)
+}
+
+internal fun Motion.start(step: (Float) -> Unit): ValueAnimator = ValueAnimator.ofFloat(0f, 1f).also {
+    it.duration = time
+    it.interpolator = curve
+    it.addUpdateListener { now -> step(now.animatedFraction) }
+    it.start()
+}
+
+/** Node 0. The only view that Android lays out itself. */
+internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.OnPreDrawListener {
+    private var told: Window? = null
+    private var insets: WindowInsets? = null
+
+    init {
+        layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        // Something has to have the focus when no field does. Otherwise Android gives it to the first one.
+        isFocusable = true
+        isFocusableInTouchMode = true
+        defaultFocusHighlightEnabled = false
+    }
+
+    override fun requestLayout() {
+        parent?.requestLayout()
+    }
+
+    override fun onMeasure(width: Int, height: Int) =
+        setMeasuredDimension(MeasureSpec.getSize(width), MeasureSpec.getSize(height))
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(this)
+        screen.windowChanged(resources.configuration)
+        requestApplyInsets()
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(this)
+        super.onDetachedFromWindow()
+    }
+
+    override fun onPreDraw(): Boolean {
+        screen.beforeFrame()
+        return true
+    }
+
+    override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
+        super.onSizeChanged(width, height, oldWidth, oldHeight)
+        tell()
+    }
+
+    override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
+        this.insets = insets
+        tell()
+        return insets
+    }
+
+    override fun onConfigurationChanged(configuration: Configuration) {
+        super.onConfigurationChanged(configuration)
+        screen.windowChanged(configuration)
+        tell()
+    }
+
+    override fun onWindowFocusChanged(focused: Boolean) {
+        super.onWindowFocusChanged(focused)
+        if (!focused) return
+        // "Remove animations" may have changed in the settings, which nothing else tells.
+        tell()
+        screen.windowFocused()
+    }
+
+    private fun tell() {
+        val insets = insets
+        if (width == 0 || height == 0 || insets == null) return
+        val settings = resources.configuration
+        val window = if (Build.VERSION.SDK_INT >= 30) {
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom
+            window(settings, bars.left, bars.top, bars.right, bars.bottom, keyboard)
+        } else {
+            // Android's own frame around this view has taken a part out of the others.
+            oldWindow(settings, rootWindowInsets ?: insets)
+        }
+        if (window == told) return
+        told = window
+        screen.events.window(window)
+    }
+
+    @Suppress("DEPRECATION")
+    private fun oldWindow(settings: Configuration, insets: WindowInsets): Window {
+        // Before Android 11 the keyboard is only a larger bar at the bottom.
+        val bottom = insets.stableInsetBottom
+        val keyboard = if (insets.systemWindowInsetBottom > bottom) insets.systemWindowInsetBottom else 0
+        return window(
+            settings, insets.systemWindowInsetLeft, insets.systemWindowInsetTop, insets.systemWindowInsetRight, bottom, keyboard,
+        )
+    }
+
+    private fun window(settings: Configuration, left: Int, top: Int, right: Int, bottom: Int, keyboard: Int) = Window(
+        width, height, resources.displayMetrics.density, settings.fontScale, left, top, right, bottom, keyboard,
+        dark = settings.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
+        lessMotion = !ValueAnimator.areAnimatorsEnabled(),
+        mirrored = settings.layoutDirection == LAYOUT_DIRECTION_RTL,
+    )
+}

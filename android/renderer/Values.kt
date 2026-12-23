@@ -1,0 +1,226 @@
+package drip.renderer
+
+import android.animation.TimeInterpolator
+import android.graphics.Path
+import android.graphics.Typeface
+import android.view.animation.PathInterpolator
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+// What the bytes of one change turn into. Nothing here changes after it is read, so it can go from the engine's thread to the
+// main one.
+
+internal data class Style(
+    val font: String,
+    val size: Float,
+    val weight: Int,
+    val slanted: Boolean,
+    val lineHeight: Float,
+    val spacing: Float,
+    val colour: Long,
+    val bits: Int,
+)
+
+internal data class Piece(val text: String, val style: Style)
+
+internal data class Paragraph(val style: Style, val align: Int, val lines: Int, val pieces: List<Piece>)
+
+internal fun Reader.style() = Style(
+    font = text(),
+    size = f32(0.01f, 10_000f, "a font size"),
+    weight = u16().also { if (it !in 1..1000) fail("a weight can't be $it", at - 2) },
+    slanted = bool(),
+    lineHeight = f32(0f, 100_000f, "a line height"),
+    spacing = f32(-10_000f, 10_000f, "space between letters"),
+    colour = colour(),
+    bits = u8(3, "the bits of a style"),
+)
+
+internal fun Reader.paragraph(): Paragraph {
+    val style = style()
+    val align = u8(2, "an align")
+    val lines = u16()
+    val count = u16()
+    val pieces = ArrayList<Piece>(minOf(count, 16))
+    repeat(count) { pieces += Piece(text(), style()) }
+    return Paragraph(style, align, lines, pieces)
+}
+
+/** How a box is drawn. The numbers and colours are in arrays, so that a motion can go over all of them. */
+internal class Look(
+    val numbers: FloatArray,
+    val colours: LongArray,
+    val cutOff: Boolean,
+    val pressed: Pressed?,
+) {
+    class Pressed(val opacity: Float, val scale: Float, val fill: Long)
+
+    companion object {
+        const val ANGLE = 0
+        const val CORNERS = 1 // and the next three
+        const val BORDER = 5
+        const val BLUR = 6
+        const val DOWN = 7
+        const val OPACITY = 8
+        const val SCALE = 9
+        const val BEHIND = 10
+
+        const val FILL = 0
+        const val SECOND = 1
+        const val EDGE = 2
+        const val SHADOW = 3
+
+        /** A box that was never told how it looks. */
+        val PLAIN = Look(FloatArray(11).also { it[OPACITY] = 1f; it[SCALE] = 1f }, LongArray(4), false, null)
+    }
+}
+
+internal fun Reader.look(): Look {
+    val numbers = FloatArray(11)
+    val colours = LongArray(4)
+    fun length(place: Int, what: String) { numbers[place] = f32(0f, 100_000f, what) }
+    colours[Look.FILL] = colour()
+    colours[Look.SECOND] = colour()
+    numbers[Look.ANGLE] = f32()
+    for (corner in 0..3) length(Look.CORNERS + corner, "a corner")
+    length(Look.BORDER, "a border")
+    colours[Look.EDGE] = colour()
+    length(Look.BLUR, "a shadow")
+    numbers[Look.DOWN] = f32()
+    colours[Look.SHADOW] = colour()
+    numbers[Look.OPACITY] = f32(0f, 1f, "an opacity")
+    numbers[Look.SCALE] = f32(0f, 1000f, "a scale")
+    length(Look.BEHIND, "a blur")
+    val cutOff = bool()
+    val pressed = if (bool()) {
+        Look.Pressed(f32(0f, 1f, "an opacity"), f32(0f, 1000f, "a scale"), colour())
+    } else {
+        null
+    }
+    return Look(numbers, colours, cutOff, pressed)
+}
+
+/** One shape of a canvas. A path is made once, when it is read. */
+internal class Shape(
+    val kind: Int,
+    val numbers: FloatArray,
+    val path: Path?,
+    val fill: Long,
+    val line: Long,
+    val width: Float,
+    val round: Boolean,
+)
+
+internal fun Reader.shapes(): List<Shape> {
+    val count = i32()
+    val shapes = ArrayList<Shape>()
+    // A count that is too large fails at the end of the block, so it is never used to ask for memory.
+    var read = 0
+    while (read != count) {
+        val kind = u8()
+        var path: Path? = null
+        val numbers = when (kind) {
+            1 -> FloatArray(4) { f32() }
+            2 -> FloatArray(5) { f32() }
+            3 -> FloatArray(3) { f32() }
+            4 -> FloatArray(0).also { path = path() }
+            else -> fail("there is no shape $kind", at - 1)
+        }
+        shapes += Shape(kind, numbers, path, colour(), colour(), f32(0f, 100_000f, "a line width"), bool())
+        read++
+    }
+    return shapes
+}
+
+private fun Reader.path(): Path {
+    val path = Path()
+    val steps = i32()
+    var read = 0
+    while (read != steps) {
+        when (val step = u8()) {
+            0 -> path.moveTo(f32(), f32())
+            1 -> path.lineTo(f32(), f32())
+            2 -> path.cubicTo(f32(), f32(), f32(), f32(), f32(), f32())
+            3 -> path.close()
+            else -> fail("a path has no step $step", at - 1)
+        }
+        read++
+    }
+    return path
+}
+
+/** How long a change takes and how it goes. */
+internal class Motion(val time: Long, val curve: TimeInterpolator)
+
+internal fun Reader.motion(): Motion = when (val kind = u8()) {
+    1 -> {
+        val time = f32(0f, 60_000f, "a time")
+        val x1 = f32(0f, 1f, "x in a curve")
+        // Android cuts the curve into steps of the same height, and a very high one would take forever.
+        val y1 = f32(-10f, 10f, "y in a curve")
+        val x2 = f32(0f, 1f, "x in a curve")
+        val y2 = f32(-10f, 10f, "y in a curve")
+        Motion(time.toLong(), PathInterpolator(x1, y1, x2, y2))
+    }
+    2 -> spring(f32(0.01f, 1e6f, "stiffness"), f32(0.01f, 1e6f, "damping"))
+    else -> fail("there is no motion $kind", at - 1)
+}
+
+/** A weight of 1 on a spring, from 0 to 1. The formula gives its place at any time, so late frames don't change the way. */
+private fun spring(stiffness: Float, damping: Float): Motion {
+    val pull = sqrt(stiffness)
+    val ratio = damping / (2 * pull)
+    // It ends when a thousandth of the way is left, and after 10 seconds at the latest.
+    val slowest = if (ratio <= 1) ratio * pull else pull * (ratio - sqrt(ratio * ratio - 1))
+    val seconds = minOf(7f / slowest, 10f)
+    val curve = TimeInterpolator { part ->
+        val t = part * seconds
+        when {
+            part >= 1f -> 1f
+            ratio < 1 -> {
+                val swing = pull * sqrt(1 - ratio * ratio)
+                1 - exp(-ratio * pull * t) * (cos(swing * t) + ratio * pull / swing * sin(swing * t))
+            }
+            else -> {
+                val spread = pull * sqrt(ratio * ratio - 1)
+                val slow = -ratio * pull + spread
+                val fast = -ratio * pull - spread
+                // Both ways out are the same when it is damped exactly enough.
+                if (spread < 0.001f) 1 - exp(-pull * t) * (1 + pull * t)
+                else 1 - (fast * exp(slow * t) - slow * exp(fast * t)) / (fast - slow)
+            }
+        }
+    }
+    return Motion((seconds * 1000).toLong(), curve)
+}
+
+/** What the engine gives a field. The value stays apart from the rest, which the field keeps: it can be a password. */
+internal class Field(val run: Int, val value: String, val form: Form)
+
+internal data class Form(
+    val hint: String,
+    val style: Style,
+    val face: Typeface,
+    val hintColour: Long,
+    val kind: Int,
+    val lines: Int,
+    val on: Boolean,
+)
+
+internal class Picture(val source: String, val fit: Int, val tint: Long)
+
+internal class Says(val role: Int, val state: Int, val label: String, val value: String) {
+    fun has(bit: Int) = state and bit != 0
+
+    companion object {
+        const val CHECKABLE = 1
+        const val ON = 2
+        const val SELECTED = 4
+        const val DISABLED = 8
+        const val HIDDEN = 16
+    }
+}
+
+internal class PhoneData(val name: String, val data: ByteArray)

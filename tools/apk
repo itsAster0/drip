@@ -1,0 +1,53 @@
+#!/bin/sh
+# Builds the renderer, its demo and its tests into out/. Needs the Android SDK, a JDK and kotlinc.
+#   tools/apk            out/demo.apk and out/test.apk, to work with
+#   tools/apk release    out/release.apk, as small as it gets
+set -eu
+cd "$(dirname "$0")/.."
+kind=${1:-debug}
+sdk=${ANDROID_HOME:-$HOME/android}
+tools=$(ls -d "$sdk"/build-tools/* | sort -V | tail -1)
+android=$(ls -d "$sdk"/platforms/android-* | sort -V | tail -1)
+kotlinc=$(command -v kotlinc)
+stdlib=$(dirname "$(readlink -f "$kotlinc")")/../lib/kotlin-stdlib.jar
+min=26
+
+compile() { # name, class path, sources
+  name=$1; path=$2; shift 2
+  "$kotlinc" -Werror -no-stdlib -no-reflect -jvm-target 1.8 -Xno-param-assertions -Xno-call-assertions \
+    -Xno-receiver-assertions -cp "$path:$stdlib" -d "out/$name.jar" "$@"
+}
+
+pack() { # name, manifest, folder with the dex, assets
+  "$tools/aapt2" link -o "out/$1.base" --manifest "$2" -I "$android/android.jar" --min-sdk-version $min \
+    --target-sdk-version 36 ${4:+-A "$4"}
+  (cd "$3" && zip -q -X "$OLDPWD/out/$1.base" classes*.dex)
+  "$tools/zipalign" -f 4 "out/$1.base" "out/$1.aligned"
+  "$tools/apksigner" sign --ks .keys/debug.jks --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
+    --out "out/$1.apk" "out/$1.aligned"
+  rm "out/$1.base" "out/$1.aligned"
+}
+
+mkdir -p out .keys
+[ -f .keys/debug.jks ] || keytool -genkeypair -keystore .keys/debug.jks -storepass android -keypass android -alias debug \
+  -keyalg RSA -validity 10000 -dname CN=drip 2> /dev/null
+rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex
+compile demo "$android/android.jar" android/renderer/*.kt android/demo/*.kt
+
+if [ "$kind" = release ]; then
+  java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
+    --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
+  pack release android/demo/AndroidManifest.xml out/release-dex android/demo/assets
+  ls -l out/release-dex/classes.dex out/release.apk
+else
+  "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
+  sed 's/<application/<application android:debuggable="true"/' android/demo/AndroidManifest.xml > out/debug.xml
+  pack demo out/debug.xml out/debug-dex android/demo/assets
+  # The tests may use what is `internal` in the renderer.
+  friends="-Xfriend-paths=out/demo.jar"
+  compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt
+  "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --classpath out/demo.jar --classpath "$stdlib" \
+    --output out/test-dex out/test.jar
+  pack test android/test/AndroidManifest.xml out/test-dex
+  ls -l out/demo.apk out/test.apk
+fi

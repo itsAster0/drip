@@ -1,0 +1,15 @@
+#!/bin/sh
+# Starts the Android emulator on a boat machine without a window, and waits until it's ready.
+set -eu
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/android}"
+adb="$ANDROID_HOME/platform-tools/adb"
+if ! "$adb" devices | grep -q '^emulator-5554'; then
+  setsid nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim \
+    -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 < /dev/null &
+fi
+for _ in $(seq 180); do
+  [ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && break
+  sleep 1
+done
+[ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed)" = 1 ] || { tail /tmp/emulator.log; exit 1; }
+"$adb" -s emulator-5554 shell 'getprop ro.build.version.release; getprop ro.product.cpu.abilist; wm size; wm density'
