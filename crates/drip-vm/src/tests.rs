@@ -877,7 +877,7 @@ fn every_way_of_sharing_a_list() {
             r(Op::Call, 13, 0, 0, 1),
             r(Op::Take, 2, 13, 0, 0),
         ],
-        // The ways into a list that only the next instructions have
+        // The ways into a list that only version 2 has
         &[r(Op::Insert, 3, 11, 0, 0), r(Op::GetL, 2, 3, 11, 0)],
         &[
             r(Op::Push, 9, 0, 0, 0),

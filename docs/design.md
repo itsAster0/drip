@@ -1,6 +1,6 @@
 # Design
 
-23 December 2026. This is the plan for the inside. Nothing is built.
+23 December 2026. This is the plan for the inside. [The plan](plan.md) says what is built.
 
 ## Goal
 

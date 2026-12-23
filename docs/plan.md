@@ -3,7 +3,7 @@
 Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
 it fails, stop and think again**, don't go on.
 
-Status: step 1 is nearly done. Parts of later steps that need nothing from it are being built next to it, each on its own.
+Status: steps 1 and 3 are done. Of steps 2, 4, 5, 7, 9 and 10 the parts are done that need no state and events. Those come next.
 
 | Step | What | Risk it removes |
 |---|---|---|
@@ -44,19 +44,20 @@ Programs are written by hand as instructions. There is no source yet.
 - a warm tap makes no call to the system's allocator
 - 1,000,000 damaged modules are refused or run safely
 
-So far, on four cloud machines with AMD processors, in µs. Every answer was the same:
+Done, on two cloud machines with AMD processors, in µs. Every answer was the same:
 
 | Trial | Drip | Luau interpreter | Luau native code | Rust | Against Luau's interpreter | Against Rust |
 |---|---|---|---|---|---|---|
-| Calls | 3,185 to 3,747 | 8,229 to 9,249 | 6,198 to 7,150 | 414 to 509 | 0.34 to 0.43 | **6.3 to 9.1** |
-| Whole numbers | 3,128 to 3,873 | 5,436 to 6,767 | 2,457 to 2,955 | 856 to 1,134 | 0.51 to 0.68 | 2.8 to 4.3 |
-| Sorting | 1,119 to 1,251 | 1,724 to 1,990 | 675 to 786 | 92 to 160 | 0.57 to 0.68 | 7.0 to 12.4 |
-| Decimals | 3,234 to 4,397 | 5,651 to 6,222 | 3,029 to 3,713 | 1,227 to 1,499 | 0.54 to 0.76 | 2.6 to 3.4 |
-| One field of 10,000 records | 42 to 51 | 48 to 69 | 34 to 38 | 1.3 to 1.5 | 0.60 to 0.94 | 32 to 38 |
+| Calls | 2,053 to 2,174 | 7,906 to 8,564 | 6,010 to 6,437 | 401 to 430 | 0.24 to 0.27 | 5.1 |
+| Whole numbers | 2,240 to 2,518 | 5,239 to 5,315 | 2,885 to 3,027 | 765 to 820 | 0.42 to 0.48 | 2.9 to 3.1 |
+| Sorting | 983 to 1,008 | 1,722 to 1,753 | 735 to 753 | 63 | 0.57 to 0.58 | 15.7 to 16.1 |
+| Decimals | 3,839 to 3,855 | 5,975 to 6,076 | 3,647 to 3,762 | 1,451 to 1,497 | 0.63 to 0.64 | 2.6 |
+| One field of 10,000 records, in a loop | 24 to 26 | 54 to 55 | 37 to 38 | 1.3 to 1.4 | 0.45 to 0.47 | 19 |
+| The same with `SumF` | 1.9 to 2.4 | | | 1.3 to 1.4 | 0.04 | 1.5 to 1.8 |
 
-Not reached yet: calls take more than 6 times as long as Rust. The [next instructions](next.md) save about a tenth, so on some
-machines they stay above it. A warm tap asks the system for no memory.
-The programs with the same answer in Rust and in the model are 2,100,000 by now, a quarter of them damaged.
+Before the [change of the instructions](#the-change-of-the-instructions), calls took 6.3 to 9.1 times as long as Rust. These programs are
+written by hand. What the compiler makes from source is still slower. A warm tap asks the system for no memory.
+With these instructions, 1,300,000 random programs gave the same answer in Rust and in the model.
 
 ## 2. Live swap
 
@@ -162,7 +163,7 @@ saving leaves either all of an event's changes or none.
 - [x] Layout, and rows made only near what can be seen
 - [ ] Looks, themes and behaviours. Motion when a part comes and goes
 - [ ] Texts of different sizes in a row on one line of writing
-- [ ] `measure`, `present` and `deliver`, and the renderer for tests
+- [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
       used or dropped. Only while developing
@@ -188,11 +189,13 @@ real script is taken out again.
 ## 9. Android
 
 - [x] [The renderer](../android/README.md): every part and every event of [screen.md](screen.md), with a demo in place of the engine
-- [ ] The thin library that joins it to the engine
+- [x] The thin library that joins it to the engine: 376 kB for ARM phones, with a screen made in Rust. On the emulator, half of the taps
+      are shown within 0.4 ms
+- [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [ ] Bytes for a part that follows the finger, for where a tap was, for the end of a motion, and for a screen that follows
       the back gesture
-- [ ] Late events for a node whose number was used again have to be dropped
+- [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept
 
@@ -255,7 +258,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
-| One [change of the instructions](#the-next-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
+| One [change of the instructions](#the-change-of-the-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
@@ -266,10 +269,19 @@ size and lines of code. **That table decides which of the two goes on.**
 | How much an app may save, and what happens when the phone is full | 6 | 1 MB for a value and 32 MB together, because all of it is in memory. When the phone is full, fetched answers go first, and the app hears of it |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |
 
-## The next instructions
+## The change of the instructions
 
-One change of the contract, for the wishes of the compiler and what the interpreter measured. [next.md](next.md) has the rules.
+Version 2 of [the module](module.md), with everything that the interpreter and the compiler missed, in one go. The exact rules
+are in [drip-code](../crates/drip-code/src/lib.rs).
 
-- [ ] Calls whose frames lie on each other, several results, lending and taking lists, and where a bug was
-- [ ] Lists: one field of an item, a loop in one step, sums, inserting and joining. A limit on copying
-- [ ] Text and numbers: a `num` as text, comparing, splitting and cutting
+- [x] Calls whose frames lie on each other, several results, lending and taking lists, and where a bug was
+- [x] Lists: one field of an item, a loop in one step, sums, inserting and joining. A limit on copying
+- [x] Text and numbers: a `num` as text, comparing, splitting and cutting
+- [ ] The compiler uses `FindT` and `CutT`, and jumps straight to a `Ret`, which makes `if n < 2 { return n }` faster
+- [ ] Random programs from source with the new functions for text
+
+What waits:
+- **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
+  reading instead of storing. `undo` keeps old values, so this comes with [state](#6-state-and-events).
+- **Records and lists that never change, kept in the module.** They can be state that is set once, so this waits for state.
+- **Calling a function by its number.** Asking which one it is works. First measure what it costs.

@@ -3,8 +3,8 @@
 A small typed language for phone apps. Screens and logic are written in Drip and can change over the air. The engine is
 Rust, and the first renderer draws with Android's own views.
 
-**This is an experiment.** The interpreter, the type checker, layout, updates and the Android renderer exist, but nothing joins
-them yet, so no app runs.
+**This is an experiment.** Logic already builds and runs with `drip check`, `drip run` and `drip test`. The engine draws
+on Android, but only screens made in Rust: state, events and views in Drip come next.
 
 ```
 view CourseRow(course: Course) {
