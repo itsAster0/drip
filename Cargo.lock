@@ -3,5 +3,9 @@
 version = 4
 
 [[package]]
+name = "drip-code"
+version = "0.0.0"
+
+[[package]]
 name = "drip-vm"
 version = "0.0.0"

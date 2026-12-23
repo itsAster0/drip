@@ -68,8 +68,11 @@ An instruction is 8 bytes: what to do, three registers, and a 32-bit constant or
 - The phone works out by itself which registers point to memory. It doesn't trust the compiler for that.
 - A JIT can later start from the instructions.
 
-The check refuses a module with a wrong type, a jump to a wrong place, a register that may be read before it's set, or a
-function, field or effect that this engine doesn't have. After it, the interpreter skips those checks. It still checks
+**Every register starts as zero, and zero is a good value of every type.** So a register that was never set can't break
+memory, and the check needn't follow every path to find one. The compiler reports that mistake.
+
+The check refuses a module with a wrong type, a jump to a wrong place, or a function, field or effect that this engine
+doesn't have. All instructions are in [drip-code](../crates/drip-code/src/lib.rs). After it, the interpreter skips those checks. It still checks
 overflow, `div` by zero, the ends of lists, and the limits on time, memory and depth of calls.
 
 **The interpreter uses Rust's `unsafe` where that makes it faster, so a hole in the check is a hole in the app.** Four
@@ -78,7 +81,7 @@ things guard against one:
 | What | Shows |
 |---|---|
 | A model in Lean: the instructions, the check and a simple interpreter | It can be run, so it is the reference for tests |
-| A proof about that model | A module that passes the check never mixes up types, reads a register before it's set, or leaves its memory |
+| A proof about that model | A module that passes the check never mixes up types or leaves its memory |
 | Millions of random programs, run by the model and by the Rust interpreter | Both give the same answer |
 | Miri while testing, and Kani for small `unsafe` functions | No forbidden use of memory in what they cover |
 
