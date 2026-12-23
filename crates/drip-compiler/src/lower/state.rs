@@ -936,7 +936,8 @@ impl<'t> Lower<'t> {
         };
         self.gives(result);
         let inputs: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
-        self.add_to(&Hidden::Count(asked.clone()), None);
+        let one = self.int(1);
+        self.add_to(&Hidden::Count(asked.clone()), one);
 
         let kept = Hidden::Answer(asked.clone());
         let answer = self.read_state(&kept, None);
@@ -962,7 +963,7 @@ impl<'t> Lower<'t> {
                     self.give(now);
                 }
                 "Clock.move" => {
-                    self.add_to(&Hidden::Clock, Some(inputs[0]));
+                    self.add_to(&Hidden::Clock, inputs[0]);
                     self.give(vec![]);
                 }
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
@@ -977,7 +978,8 @@ impl<'t> Lower<'t> {
                 let (yes, no) = (self.block(), self.block());
                 self.end(End::If { test, yes, no });
                 self.begin(yes);
-                self.write_state(&Hidden::Clock, None, vec![until]);
+                let left = self.act(Op::SubI, Raw::Int, &[until, now]);
+                self.add_to(&Hidden::Clock, left);
                 self.end(End::Jump(no));
                 self.begin(no);
                 self.give(vec![]);
@@ -1000,12 +1002,23 @@ impl<'t> Lower<'t> {
         matches!(&self.app.decls[id].kind, DeclKind::Fn(function) if function.kind == crate::tree::FnKind::Single)
     }
 
-    /// Adds a number, or 1, to a state.
-    fn add_to(&mut self, state: &Hidden, by: Option<Slot>) {
+    /// Adds to a state in an event of its own, so that no `else undo` takes it back.
+    fn add_to(&mut self, state: &Hidden, by: Slot) {
+        let func = self.function(Key::Add(state.clone()));
+        let at = self.state(state);
+        let name = format!("add to {}", self.tables.states[at].name);
+        let at = self.start_of(func, name, false);
+        self.gives_all(What::Single(at), vec![by], &Type::Nil);
+    }
+
+    pub(super) fn add_body(&mut self, id: FuncId, state: &Hidden) {
+        self.start_own(id);
+        self.gives(&Type::Nil);
+        let by = self.input(&Type::Int)[0];
         let before = self.read_state(state, None)[0];
-        let by = by.unwrap_or_else(|| self.int(1));
         let sum = self.act(Op::AddI, Raw::Int, &[before, by]);
         self.write_state(state, None, vec![sum]);
+        self.give(vec![]);
     }
 
     /// A function that takes its answer along, and one that makes the answer of another one fit.

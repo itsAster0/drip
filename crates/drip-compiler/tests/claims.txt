@@ -262,7 +262,7 @@ let a, b = together(pay(1ms), pay(2ms)) else fail
 check(balance == 800)
 === bug tests.md: An effect without an answer fails the test
 check(Random.int(1, 6) > 0)
-=== tests.md: How often `f` was called
+=== tests.md: `calls(f)` | How often `f` was called
 fn load() -> int! {
   wait(1s)
   return 1
@@ -280,3 +280,21 @@ fn f() -> int! { 1 }
 ---
 let a = f() else fail
 check(a == 1)
+=== tests.md: How often `f` was called, also when an `else undo` took everything else back
+use http
+needs Http("a.com")
+state tries = 0
+single fn send() -> nil! {
+  tries += 1
+  wait(1h)
+  Http.post("/") else undo
+}
+---
+let before = Clock.now()
+answer(Http.post, fail("No"))
+send() else err {
+  check(calls(Http.post) == 1 && tries == 0)
+  check(Clock.now() - before == 1h)
+  return
+}
+check(false)

@@ -56,6 +56,8 @@ enum Key {
     On(Id),
     /// In a test: counts, and gives the answer of the test when there is one.
     Asked(Asked),
+    /// In a test: adds to this state.
+    Add(Hidden),
     /// A value of the second type out of a function with the first one.
     Wrap(Type, Type),
     /// Runs a function or a test, and tells what it gave with an effect.
@@ -520,6 +522,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
+            Job::Key(Key::Add(state)) => self.add_body(id, &state),
             Job::Key(Key::Run(decl)) => self.run_body(id, decl),
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),

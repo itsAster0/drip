@@ -47,7 +47,7 @@ test "old stops are fetched again" {
 | `answer(f, fail("why"))` | Makes it fail |
 | `open(Stops())` | Opens a screen |
 | `shows("text")` | Whether the screen shows it |
-| `calls(f)` | How often `f` was called |
+| `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `Clock.move(7h)` | Moves the time on |
 
 - An effect without an answer fails the test. Nothing reaches the network.
