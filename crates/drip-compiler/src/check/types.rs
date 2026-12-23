@@ -152,6 +152,15 @@ impl Checker<'_> {
         }
     }
 
+    /// What to write when two plugins have the same name.
+    pub fn one_of_two(&self, first: Id, second: Id) -> String {
+        let [first, second] = [first, second].map(|id| {
+            let decl = &self.decls[id];
+            format!("`{}.{}`", self.files[decl.file].name, decl.name)
+        });
+        format!("write {first} or {second}")
+    }
+
     /// The type with everything that is known by now.
     pub fn known(&self, ty: &Type) -> Type {
         if !ty.has_open() {
@@ -254,7 +263,7 @@ impl Checker<'_> {
                 // Records are compared by which one it is. Their fields are asked about when they are saved.
                 (_, Ability::Equal) => true,
                 (Node::Record(_) | Node::Enum(_), Ability::Save) => {
-                    !self.is_handle(*id) && self.unsaved_part(ty, &mut vec![]).is_none()
+                    !self.is_handle(*id) && self.unsaved_part(ty).is_none()
                 }
                 _ => false,
             },
@@ -275,35 +284,54 @@ impl Checker<'_> {
     }
 
     /// The part of a type that can't be saved, such as a function in a field, as `field: type`.
-    pub fn unsaved_part(&self, ty: &Type, seen: &mut Vec<Id>) -> Option<String> {
-        match ty {
-            Type::Fn(..) | Type::View | Type::Look(_) => Some(format!("`{}`", self.show(ty))),
-            Type::List(of) | Type::Maybe(of) | Type::Private(of) => self.unsaved_part(of, seen),
-            Type::Map(key, value) => self
-                .unsaved_part(key, seen)
-                .or_else(|| self.unsaved_part(value, seen)),
-            // A theme holds only values and looks, and the spec lets it be saved.
-            Type::Named(id, _) if *id == self.known.theme => None,
-            Type::Named(id, _) if self.is_handle(*id) => Some(format!("`{}`", self.path_of(*id))),
-            Type::Named(id, of) if !seen.contains(id) => {
-                seen.push(*id);
-                of.iter()
-                    .find_map(|ty| self.unsaved_part(ty, seen))
-                    .or_else(|| {
-                        self.parts_of(*id).iter().find_map(|(name, ty)| {
-                            let part = self.unsaved_part(&ty.fill(*id, of), seen)?;
-                            if part.contains(" in ") {
-                                return Some(part);
-                            }
-                            Some(format!("{part} in `{}.{name}`", self.path_of(*id)))
-                        })
-                    })
+    pub fn unsaved_part(&self, ty: &Type) -> Option<String> {
+        // With a list of its own, because types can hold each other in a long chain. Each one has the field it was found in.
+        let mut left = vec![(ty.clone(), None)];
+        let mut seen = vec![];
+        while let Some((ty, field)) = left.pop() {
+            let found = match &ty {
+                Type::Fn(..) | Type::View | Type::Look(_) => Some(self.show(&ty)),
+                Type::List(of) | Type::Maybe(of) | Type::Private(of) => {
+                    left.push(((**of).clone(), field.clone()));
+                    None
+                }
+                Type::Map(key, value) => {
+                    left.push(((**value).clone(), field.clone()));
+                    left.push(((**key).clone(), field.clone()));
+                    None
+                }
+                // A theme holds only values and looks, and the spec lets it be saved.
+                Type::Named(id, _) if *id == self.known.theme => None,
+                Type::Named(id, _) if self.is_handle(*id) => Some(self.path_of(*id)),
+                Type::Named(id, of) if !seen.contains(id) => {
+                    seen.push(*id);
+                    let path = self.path_of(*id);
+                    let parts = self.parts_of(*id);
+                    let parts = parts
+                        .iter()
+                        .rev()
+                        .map(|(name, ty)| (ty.fill(*id, of), Some(format!("`{path}.{name}`"))));
+                    left.extend(parts);
+                    left.extend(of.iter().rev().map(|ty| (ty.clone(), field.clone())));
+                    None
+                }
+                Type::Generic(..) if !self.has_ability(&ty, Ability::Save) => {
+                    let place = field.map_or(String::new(), |field| format!(" in {field}"));
+                    return Some(format!(
+                        "`{}`{place}, which can be anything",
+                        self.show(&ty)
+                    ));
+                }
+                _ => None,
+            };
+            if let Some(found) = found {
+                return Some(match field {
+                    Some(field) => format!("`{found}` in {field}"),
+                    None => format!("`{found}`"),
+                });
             }
-            Type::Generic(..) if !self.has_ability(ty, Ability::Save) => {
-                Some(format!("`{}`, which can be anything", self.show(ty)))
-            }
-            _ => None,
         }
+        None
     }
 
     /// The first `T?` in a list or a map, or inside another `T?`.

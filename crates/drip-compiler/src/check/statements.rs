@@ -22,6 +22,9 @@ pub(crate) fn leaves(block: &Block) -> bool {
         })
 }
 
+/// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
+const DEEPEST: usize = 64;
+
 impl<'a> Checker<'a> {
     // Bodies of declarations.
 
@@ -54,7 +57,19 @@ impl<'a> Checker<'a> {
             );
             return Type::Wrong;
         }
-        self.body(id);
+        if self.deep > DEEPEST {
+            let (file, span) = (self.decls[id].file, self.decls[id].span);
+            self.value_types.insert(id, Type::Wrong);
+            self.error_in(
+                file,
+                "E011",
+                span,
+                "Too many values in a row need the type of the next one",
+                "write the type of this one, or put them in the order in which they need each other",
+            );
+        } else {
+            self.body(id);
+        }
         self.busy.remove(&id);
         self.value_types.get(&id).cloned().unwrap_or(Type::Wrong)
     }
@@ -285,7 +300,7 @@ impl<'a> Checker<'a> {
     }
 
     fn can_be_saved(&mut self, name: &str, ty: &Type, span: Span) {
-        if let Some(part) = self.unsaved_part(ty, &mut vec![]) {
+        if let Some(part) = self.unsaved_part(ty) {
             self.error(
                 "E074",
                 span,
@@ -482,14 +497,9 @@ impl<'a> Checker<'a> {
             return;
         };
         if let Some(&second) = found.get(1) {
-            let (first, second) = self.within(id, |c| (c.path_of(first), c.path_of(second)));
-            self.error_in(
-                file,
-                "E009",
-                word.span,
-                format!("Two plugins have a `{}`", word.text),
-                format!("write `{first}` or `{second}`"),
-            );
+            let message = format!("Two plugins have a `{}`", word.text);
+            let fix = self.one_of_two(first, second);
+            self.error_in(file, "E009", word.span, message, fix);
             return;
         }
         if !matches!(self.nodes[first], Node::Fn(f) if f.kind == tree::FnKind::Word) {

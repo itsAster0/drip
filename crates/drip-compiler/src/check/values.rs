@@ -70,6 +70,9 @@ pub(crate) fn expr(kind: ExprKind, ty: Type, span: Span) -> Expr {
     Expr { kind, ty, span }
 }
 
+/// A type has at most this many parts.
+const LARGEST: usize = 100;
+
 impl<'a> Checker<'a> {
     /// A value that has to be of this type.
     pub fn value(&mut self, tree: &'a tree::Expr, want: &Type, role: Role) -> Expr {
@@ -515,6 +518,28 @@ impl<'a> Checker<'a> {
     // Each kind of value.
 
     pub fn infer(&mut self, tree: &'a tree::Expr, hint: Option<&Type>) -> Expr {
+        self.deep += 1;
+        let value = self.any_value(tree, hint);
+        self.deep -= 1;
+        // A value made of the one before, and so on, has a type that can double in size with every line.
+        let mut parts = 0;
+        let too_big = self.known(&value.ty).any(&mut |_| {
+            parts += 1;
+            parts > LARGEST
+        });
+        if too_big {
+            self.error(
+                "E011",
+                tree.span,
+                format!("The type of this is made of more than {LARGEST} others"),
+                "use a `type` with a name for a part of it",
+            );
+            return wrong(tree.span);
+        }
+        value
+    }
+
+    fn any_value(&mut self, tree: &'a tree::Expr, hint: Option<&Type>) -> Expr {
         self.probe(tree.span, hint);
         let span = tree.span;
         let hint = hint.map(|ty| self.known(ty));

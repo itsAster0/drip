@@ -32,295 +32,459 @@ pub fn twice(run: () -> nil!) -> nil! {
 fn mistakes(code: &str) -> String {
     let text = format!("{START}{code}");
     let sources = [
-        Source { name: "app", text: &text, plugin: false },
-        Source { name: "bank", text: BANK, plugin: true },
-        Source { name: "bus", text: include_str!("plugins/bus.drip"), plugin: false },
-        Source { name: "http", text: include_str!("plugins/http.drip"), plugin: true },
+        Source {
+            name: "app",
+            text: &text,
+            plugin: false,
+        },
+        Source {
+            name: "bank",
+            text: BANK,
+            plugin: true,
+        },
+        Source {
+            name: "bus",
+            text: include_str!("plugins/bus.drip"),
+            plugin: false,
+        },
+        Source {
+            name: "http",
+            text: include_str!("plugins/http.drip"),
+            plugin: true,
+        },
     ];
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
-    check(&sources).errors.iter().map(|error| error.show_in(&files)).collect()
+    check(&sources)
+        .errors
+        .iter()
+        .map(|error| error.show_in(&files))
+        .collect()
 }
 
 /// Functions that write an old value back.
 const OLD: [(&str, &str); 26] = [
-    ("the example of the spec", "fn f(a: Account) {
+    (
+        "the example of the spec",
+        "fn f(a: Account) {
   let left = a.balance - 100
   bank.pay() else { return }
   a.balance = left
-}"),
-    ("a pause inside a helper", "fn wait_for_it() { wait(1s) }
+}",
+    ),
+    (
+        "a pause inside a helper",
+        "fn wait_for_it() { wait(1s) }
 fn f(a: Account) {
   let left = a.balance - 100
   wait_for_it()
   a.balance = left
-}"),
-    ("a pause that only happens in a branch", "fn f(a: Account, slow: bool) {
+}",
+    ),
+    (
+        "a pause that only happens in a branch",
+        "fn f(a: Account, slow: bool) {
   let left = a.balance - 100
   if slow { wait(1s) }
   a.balance = left
-}"),
-    ("a pause in one case of a match", "fn f(a: Account, err: Error) {
+}",
+    ),
+    (
+        "a pause in one case of a match",
+        "fn f(a: Account, err: Error) {
   let left = a.balance - 100
   match err {
     .Offline => { wait(1s) }
     _ => { }
   }
   a.balance = left
-}"),
-    ("read in a branch", "fn f(a: Account, all: bool) {
+}",
+    ),
+    (
+        "read in a branch",
+        "fn f(a: Account, all: bool) {
   let left = if all { 0 } else { a.balance - 100 }
   wait(1s)
   a.balance = left
-}"),
-    ("written in a branch", "fn f(a: Account, all: bool) {
+}",
+    ),
+    (
+        "written in a branch",
+        "fn f(a: Account, all: bool) {
   let left = a.balance - 100
   wait(1s)
   if all { a.balance = left }
-}"),
-    ("over several names", "fn f(a: Account) {
+}",
+    ),
+    (
+        "over several names",
+        "fn f(a: Account) {
   let now = a.balance
   let less = now - 100
   wait(1s)
   let more = less + 1
   a.balance = max(0, more)
-}"),
-    ("over a `var`", "fn f(a: Account) {
+}",
+    ),
+    (
+        "over a `var`",
+        "fn f(a: Account) {
   var left = 0
   left += a.balance
   wait(1s)
   a.balance = left
-}"),
-    ("read and paused in one expression", "fn seats() -> int {
+}",
+    ),
+    (
+        "read and paused in one expression",
+        "fn seats() -> int {
   wait(1s)
   return 1
 }
-fn f(a: Account) { a.balance = a.balance - seats() }"),
-    ("a loop that comes around", "fn f(a: Account) {
+fn f(a: Account) { a.balance = a.balance - seats() }",
+    ),
+    (
+        "a loop that comes around",
+        "fn f(a: Account) {
   var left = a.balance
   for i in 0..3 {
     a.balance = left
     wait(1s)
   }
-}"),
-    ("a pause in a loop that may not run", "fn f(a: Account, times: int) {
+}",
+    ),
+    (
+        "a pause in a loop that may not run",
+        "fn f(a: Account, times: int) {
   let left = a.balance
   for i in 0..times { wait(1s) }
   a.balance = left
-}"),
-    ("another name for the same record", "fn f(a: Account) {
+}",
+    ),
+    (
+        "another name for the same record",
+        "fn f(a: Account) {
   let same = a
   let left = a.balance - 100
   wait(1s)
   same.balance = left
-}"),
-    ("a field inside a field", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a field inside a field",
+        "fn f(a: Account) {
   let seen = a.owner.visits + 1
   wait(1s)
   a.owner.visits = seen
-}"),
-    ("a state", "fn f() {
+}",
+    ),
+    (
+        "a state",
+        "fn f() {
   let more = total + 1
   wait(1s)
   total = more
-}"),
-    ("a list that is copied and written back", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a list that is copied and written back",
+        "fn f(a: Account) {
   var copy = a.limits
   copy.push(3)
   wait(1s)
   a.limits = copy
-}"),
-    ("a place in a list", "fn f(a: Account, i: int) {
+}",
+    ),
+    (
+        "a place in a list",
+        "fn f(a: Account, i: int) {
   let limit = a.limits[i]
   wait(1s)
   a.limits[i] = limit * 2
-}"),
-    ("a helper that writes", "fn put(a: Account, left: int) { a.balance = left }
+}",
+    ),
+    (
+        "a helper that writes",
+        "fn put(a: Account, left: int) { a.balance = left }
 fn f(a: Account) {
   let left = a.balance - 100
   wait(1s)
   put(a, left)
-}"),
-    ("a helper that pauses and then writes what it was given", "fn put(a: Account, left: int) {
+}",
+    ),
+    (
+        "a helper that pauses and then writes what it was given",
+        "fn put(a: Account, left: int) {
   wait(1s)
   a.balance = left
 }
-fn f(a: Account) { put(a, a.balance - 100) }"),
-    ("a helper that reads and then pauses", "fn less(a: Account) -> int {
+fn f(a: Account) { put(a, a.balance - 100) }",
+    ),
+    (
+        "a helper that reads and then pauses",
+        "fn less(a: Account) -> int {
   let left = a.balance - 100
   wait(1s)
   return left
 }
-fn f(a: Account) { a.balance = less(a) }"),
-    ("a function that is passed in and pauses", "fn f(a: Account) {
+fn f(a: Account) { a.balance = less(a) }",
+    ),
+    (
+        "a function that is passed in and pauses",
+        "fn f(a: Account) {
   let left = a.balance - 100
   bank.twice(() => bank.pay()) else { return }
   a.balance = left
-}"),
-    ("a function that is passed in and writes", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a function that is passed in and writes",
+        "fn f(a: Account) {
   let left = a.balance - 100
   bank.twice(() => {
     a.balance = left
     bank.pay() else fail
   }) else { return }
-}"),
-    ("a small function with a name", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a small function with a name",
+        "fn f(a: Account) {
   let left = a.balance - 100
   let rest = () => { wait(1s) }
   rest()
   a.balance = left
-}"),
-    ("an input that is a function", "fn f(a: Account, run: () -> nil) {
+}",
+    ),
+    (
+        "an input that is a function",
+        "fn f(a: Account, run: () -> nil) {
   let left = a.balance - 100
   run()
   a.balance = left
-}"),
-    ("the block after `else`", "fn f(a: Account) {
+}",
+    ),
+    (
+        "the block after `else`",
+        "fn f(a: Account) {
   let before = a.balance
   a.balance = 0
   bank.pay() else {
     a.balance = before
     return
   }
-}"),
-    ("in the event of a view", "view V(a: Account) {
+}",
+    ),
+    (
+        "in the event of a view",
+        "view V(a: Account) {
   button(\"Pay\") {
     let left = a.balance - 100
     wait(1s)
     a.balance = left
   }
-}"),
-    ("a value that was drawn", "view V(a: Account) {
+}",
+    ),
+    (
+        "a value that was drawn",
+        "view V(a: Account) {
   let left = a.balance - 100
   button(\"Pay\") {
     wait(1s)
     a.balance = left
   }
-}"),
+}",
+    ),
 ];
 
 /// Functions that do nothing of the kind.
 const FINE: [(&str, &str); 22] = [
-    ("read again after the pause", "fn f(a: Account) {
+    (
+        "read again after the pause",
+        "fn f(a: Account) {
   let old = a.balance
   wait(1s)
   let left = a.balance - 100
   a.balance = left
-}"),
-    ("in one step", "fn f(a: Account) {
+}",
+    ),
+    (
+        "in one step",
+        "fn f(a: Account) {
   wait(1s)
   a.balance -= 100
-}"),
-    ("in one step, with a value from before", "fn f(a: Account) {
+}",
+    ),
+    (
+        "in one step, with a value from before",
+        "fn f(a: Account) {
   let part = div(a.balance, 2)
   wait(1s)
   a.balance -= part
-}"),
-    ("another field", "fn f(a: Account) {
+}",
+    ),
+    (
+        "another field",
+        "fn f(a: Account) {
   let seen = a.balance
   wait(1s)
   a.owner.visits = seen
-}"),
-    ("another record", "fn f(a: Account, b: Account) {
+}",
+    ),
+    (
+        "another record",
+        "fn f(a: Account, b: Account) {
   let left = a.balance
   wait(1s)
   b.balance = left
-}"),
-    ("another place in a list", "fn f(a: Account, i: int, j: int) {
+}",
+    ),
+    (
+        "another place in a list",
+        "fn f(a: Account, i: int, j: int) {
   let limit = a.limits[i]
   wait(1s)
   a.limits[j] = limit
-}"),
-    ("an input that can't change", "fn f(a: Account, left: int) {
+}",
+    ),
+    (
+        "an input that can't change",
+        "fn f(a: Account, left: int) {
   wait(1s)
   a.balance = left
-}"),
-    ("a copy that is kept on purpose", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a copy that is kept on purpose",
+        "fn f(a: Account) {
   let before = a.balance
   wait(1s)
   if a.balance != before { toast(\"It was {before}\") }
-}"),
-    ("written before the pause", "fn f(a: Account) {
+}",
+    ),
+    (
+        "written before the pause",
+        "fn f(a: Account) {
   let left = a.balance - 100
   a.balance = left
   wait(1s)
-}"),
-    ("no pause at all", "fn f(a: Account) {
+}",
+    ),
+    (
+        "no pause at all",
+        "fn f(a: Account) {
   let left = bank.work(a.balance)
   a.balance = left
-}"),
-    ("a branch that pauses and leaves", "fn f(a: Account, slow: bool) {
+}",
+    ),
+    (
+        "a branch that pauses and leaves",
+        "fn f(a: Account, slow: bool) {
   let left = a.balance - 100
   if slow {
     wait(1s)
     return
   }
   a.balance = left
-}"),
-    ("read again in each round", "fn f(a: Account) {
+}",
+    ),
+    (
+        "read again in each round",
+        "fn f(a: Account) {
   for i in 0..3 {
     let left = a.balance - 1
     a.balance = left
     wait(1s)
   }
-}"),
-    ("a value from the network", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a value from the network",
+        "fn f(a: Account) {
   let price = bank.price() else { return }
   a.balance = price
-}"),
-    ("only asked about", "fn f(a: Account) {
+}",
+    ),
+    (
+        "only asked about",
+        "fn f(a: Account) {
   let empty = if a.balance > 0 { 1 } else { 0 }
   wait(1s)
   a.balance = empty
-}"),
-    ("a `var` that is set again", "fn f(a: Account) {
+}",
+    ),
+    (
+        "a `var` that is set again",
+        "fn f(a: Account) {
   var left = a.balance
   wait(1s)
   left = 5
   a.balance = left
-}"),
-    ("a name for a record that can change", "fn f() {
+}",
+    ),
+    (
+        "a name for a record that can change",
+        "fn f() {
   let first = open_account else { return }
   let left = first.balance
   wait(1s)
   let second = open_account else { return }
   second.balance = left
-}"),
-    ("the time, which nobody waits for", "fn f(a: Account) {
+}",
+    ),
+    (
+        "the time, which nobody waits for",
+        "fn f(a: Account) {
   let left = a.balance
   let now = Clock.now()
   a.balance = left
-}"),
-    ("a new record", "fn f(a: Account) -> Account {
+}",
+    ),
+    (
+        "a new record",
+        "fn f(a: Account) -> Account {
   let left = a.balance
   wait(1s)
   return Account { ..a, id: \"new\", balance: left }
-}"),
-    ("a helper that writes another field", "fn put(a: Account, name: text) { a.name = name }
+}",
+    ),
+    (
+        "a helper that writes another field",
+        "fn put(a: Account, name: text) { a.name = name }
 fn f(a: Account) {
   let left = a.balance
   wait(1s)
   put(a, \"{left}\")
-}"),
-    ("a helper that reads again", "fn less(a: Account) -> int { a.balance - 100 }
+}",
+    ),
+    (
+        "a helper that reads again",
+        "fn less(a: Account) -> int { a.balance - 100 }
 fn f(a: Account) {
   let left = less(a)
   wait(1s)
   a.balance = less(a)
-}"),
-    ("a helper for another record", "fn put(a: Account, left: int) { a.balance = left }
+}",
+    ),
+    (
+        "a helper for another record",
+        "fn put(a: Account, left: int) { a.balance = left }
 fn f(a: Account, b: Account) {
   let left = a.balance
   wait(1s)
   put(b, left)
-}"),
-    ("the block after `else` that leaves", "fn f(a: Account) {
+}",
+    ),
+    (
+        "the block after `else` that leaves",
+        "fn f(a: Account) {
   let left = a.balance
   let note = open_account else {
     wait(1s)
     return
   }
   a.balance = left
-}"),
+}",
+    ),
 ];
 
 #[test]
@@ -397,14 +561,32 @@ fn each() {
 }";
     let text = format!("{START}{code}");
     let sources = [
-        Source { name: "app", text: &text, plugin: false },
-        Source { name: "bank", text: BANK, plugin: true },
-        Source { name: "bus", text: include_str!("plugins/bus.drip"), plugin: false },
-        Source { name: "http", text: include_str!("plugins/http.drip"), plugin: true },
+        Source {
+            name: "app",
+            text: &text,
+            plugin: false,
+        },
+        Source {
+            name: "bank",
+            text: BANK,
+            plugin: true,
+        },
+        Source {
+            name: "bus",
+            text: include_str!("plugins/bus.drip"),
+            plugin: false,
+        },
+        Source {
+            name: "http",
+            text: include_str!("plugins/http.drip"),
+            plugin: true,
+        },
     ];
     let app = check(&sources).app.expect("it builds");
     let each = app.decls.iter().find(|decl| decl.name == "each").unwrap();
-    let DeclKind::Fn(function) = &each.kind else { panic!() };
+    let DeclKind::Fn(function) = &each.kind else {
+        panic!()
+    };
     let does: Vec<Does> = function
         .body
         .iter()
@@ -417,7 +599,11 @@ fn each() {
             _ => panic!(),
         })
         .collect();
-    let does_what = |fails, pauses, changes| Does { fails, pauses, changes };
+    let does_what = |fails, pauses, changes| Does {
+        fails,
+        pauses,
+        changes,
+    };
     let nothing = Does::default();
     let changes = does_what(false, false, true);
     assert_eq!(

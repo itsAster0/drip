@@ -916,8 +916,7 @@ impl Reader<'_> {
                 });
             }
             Kind::Name if matches!(text, "null" | "undefined" | "None") => {
-                let message = format!("There is no `{text}`");
-                return Err(self.error(message, "write `nil`"));
+                return Err(self.replace("nil"));
             }
             Kind::Name if text == "not" && self.ahead(1) == Kind::Name => {
                 return Err(self.error("There is no `not`", "write `!`"));

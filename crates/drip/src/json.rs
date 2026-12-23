@@ -1,0 +1,79 @@
+//! What the command knows, as JSON.
+
+use drip_compiler::{Error, Place, Span, place};
+
+fn text(value: &str) -> String {
+    let mut out = String::from("\"");
+    for c in value.chars() {
+        match c {
+            '"' => out += "\\\"",
+            '\\' => out += "\\\\",
+            '\n' => out += "\\n",
+            c if c.is_control() => out += &format!("\\u{:04x}", c as u32),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+fn or_null(value: Option<&str>) -> String {
+    value.map_or("null".into(), text)
+}
+
+fn list(values: impl Iterator<Item = String>) -> String {
+    format!("[{}]", values.collect::<Vec<_>>().join(","))
+}
+
+/// Lines and columns are counted from 1. The end is the place after the last character.
+fn at(files: &[(&str, &str)], file: usize, span: Span) -> String {
+    let Some((path, source)) = files.get(file) else {
+        return "\"file\":null".into();
+    };
+    let ((line, column), (end_line, end_column)) =
+        (place(source, span.start), place(source, span.end));
+    let path = text(path);
+    format!(
+        "\"file\":{path},\"line\":{line},\"column\":{column},\"end_line\":{end_line},\"end_column\":{end_column}"
+    )
+}
+
+pub fn message(error: &Error, files: &[(&str, &str)]) -> String {
+    let edits = error.edits.iter().map(|edit| {
+        let (at, text) = (at(files, edit.file, edit.span), text(&edit.text));
+        format!("{{{at},\"text\":{text}}}")
+    });
+    let notes = error.notes.iter().map(|note| {
+        let (at, message) = (at(files, note.file, note.span), text(&note.message));
+        format!("{{{at},\"message\":{message}}}")
+    });
+    format!(
+        "{{\"code\":\"{}\",\"warning\":{},{},\"message\":{},\"fix\":{},\"edits\":{},\"notes\":{}}}",
+        error.code,
+        error.warning,
+        at(files, error.file, error.span),
+        text(&error.message),
+        or_null(error.fix.as_deref()),
+        list(edits),
+        list(notes)
+    )
+}
+
+pub fn messages(good: bool, messages: &[String]) -> String {
+    let messages = messages.join(",\n");
+    format!("{{\"good\":{good},\"messages\":[\n{messages}\n]}}")
+}
+
+pub fn question(place: &Place) -> String {
+    let names = place.names.iter().map(|it| {
+        let (name, ty) = (text(&it.name), text(&it.ty));
+        format!("{{\"name\":{name},\"type\":{ty},\"kind\":\"{}\"}}", it.kind)
+    });
+    format!(
+        "{{\"wants\":{},\"may_pause\":{},\"may_change_state\":{},\"why\":{},\"names\":{}}}",
+        or_null(place.wants.as_deref()),
+        place.may_pause,
+        place.may_change,
+        or_null(place.why.as_deref()),
+        list(names)
+    )
+}

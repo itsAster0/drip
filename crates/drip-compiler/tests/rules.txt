@@ -1801,3 +1801,37 @@ app:2:38: warning W05: `move_to` takes `from` and then `to`, and `to` and `from`
   2 | fn f(from: text, to: text) { move_to(to, from) }
     |                                      ^^^^^^^^
   Fix: write the names: `from: from, to: to`, or `from: to, to: from` if this is right
+=== Plugins: a name that two of them have
+--- good
+use maps
+use charts
+screen Home() { charts.Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+--- bad
+use maps
+use charts
+screen Home() { Legend() }
+>>> maps plugin
+pub view Legend() { text("map") }
+>>> charts plugin
+pub view Legend() { text("chart") }
+--- says
+app:3:17: E009: Two plugins have a `Legend`
+  3 | screen Home() { Legend() }
+    |                 ^^^^^^
+  Fix: write `maps.Legend` or `charts.Legend`
+=== Own types: one can't be made from itself
+--- good
+type Id = new text
+type StopId = new Id
+--- bad
+type Id = new StopId
+type StopId = new Id
+--- says
+app:2:6: E011: `StopId` is made from `StopId` itself
+  2 | type StopId = new Id
+    |      ^^^^^^
+  Fix: make it from a type of the language, such as `text`

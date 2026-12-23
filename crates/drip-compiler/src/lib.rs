@@ -3,6 +3,7 @@
 mod at;
 mod check;
 mod error;
+mod fix;
 mod format;
 mod read;
 #[cfg(test)]
@@ -13,7 +14,8 @@ mod words;
 
 pub use at::{Fit, Place, at};
 pub use check::{Checked, Source, check};
-pub use error::{Edit, Error, Note, Span};
+pub use error::{Edit, Error, Note, Span, place};
+pub use fix::fix;
 pub use format::format;
 
 /// What was read. The tree is whole only when there are no errors.

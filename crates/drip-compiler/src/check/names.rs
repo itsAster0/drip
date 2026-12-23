@@ -1,10 +1,10 @@
 //! Declarations of all files: what they are called, who sees them and which types they have.
 
-use super::{Checker, Ctx, Known, Node, all_of, closest};
+use super::{Checker, Ctx, Known, Node, all_of, closest, needed_first};
 use crate::error::Span;
 use crate::tree::{self, Item, ItemKind, TyKind};
 use crate::typed::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a name means at some place.
@@ -42,6 +42,41 @@ pub(crate) const HABITS: [(&str, &str); 22] = [
     ("Button", "button"),
     ("reversed", "reverse"),
 ];
+
+impl Checker<'_> {
+    /// `type A = new B` and `type B = new A`: nobody could ever make one.
+    fn made_from_itself(&mut self) {
+        let needs = |id: Id| {
+            let mut all = vec![];
+            if let Some(of) = self.inside.get(&id) {
+                of.any(&mut |ty| {
+                    all.extend(match ty {
+                        Type::Named(id, _) => Some(*id),
+                        _ => None,
+                    });
+                    false
+                });
+            }
+            all.retain(|id| self.inside.contains_key(id));
+            all
+        };
+        let mut before = HashSet::new();
+        let mut circles = vec![];
+        for id in needed_first(self.nodes.len(), needs) {
+            if needs(id).iter().any(|of| !before.contains(of)) {
+                circles.push(id);
+            }
+            before.insert(id);
+        }
+        for id in circles {
+            self.inside.insert(id, Type::Wrong);
+            let (file, span, name) = (self.decls[id].file, self.decls[id].span, self.path_of(id));
+            let message = format!("`{name}` is made from `{name}` itself");
+            let fix = "make it from a type of the language, such as `text`";
+            self.error_in(file, "E011", span, message, fix);
+        }
+    }
+}
 
 impl<'a> Checker<'a> {
     // Declarations.
@@ -360,13 +395,8 @@ impl<'a> Checker<'a> {
             .filter(|&id| self.sees_directly(id))
             .collect();
         if let [first, second, ..] = found.as_slice() {
-            let (first, second) = (self.path_of(*first), self.path_of(*second));
-            self.error(
-                "E009",
-                span,
-                format!("Two plugins have a `{name}`"),
-                format!("write `{first}` or `{second}`"),
-            );
+            let fix = self.one_of_two(*first, *second);
+            self.error("E009", span, format!("Two plugins have a `{name}`"), fix);
         }
         if let Some(&id) = found.first() {
             return Some(Found::Decl(id));
@@ -870,6 +900,7 @@ impl<'a> Checker<'a> {
                 self.inside.insert(id, of);
             }
         }
+        self.made_from_itself();
         // Scopes first, because what is `in` one asks which others are around it.
         for id in 0..self.nodes.len() {
             if let Node::Scope(it) = self.nodes[id] {

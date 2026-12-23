@@ -8,13 +8,13 @@
 //! It says something only where it's certain that both are the same field: the same names, or a name that was given to the
 //! same record and can't change. An answer of `if` counts, but not what its condition asked about.
 
-use super::does::{Act, is_state};
+use super::does::{Act, each_call, is_state};
 use super::walk::{Part, in_expr};
-use super::{Checker, Node};
+use super::{Checker, Node, needed_first};
 use crate::error::{Note, Span};
 use crate::tree::FnKind;
 use crate::typed::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// One field, as the names that lead to it.
@@ -135,7 +135,6 @@ impl Env {
 #[derive(Default)]
 struct Shared {
     summaries: HashMap<Id, Rc<Summary>>,
-    busy: HashSet<Id>,
     warnings: Vec<Warning>,
 }
 
@@ -305,13 +304,39 @@ impl<'t> Follow<'_, '_, 't> {
             self.warn(&field, number, None, read.clone(), span);
         }
         let file = self.file;
-        self.writes.push(Write { path, field, number, reads, file, span });
+        self.writes.push(Write {
+            path,
+            field,
+            number,
+            reads,
+            file,
+            span,
+        });
     }
 
-    fn warn(&mut self, field: &str, number: bool, through: Option<(String, usize, Span)>, read: Read, span: Span) {
+    fn warn(
+        &mut self,
+        field: &str,
+        number: bool,
+        through: Option<(String, usize, Span)>,
+        read: Read,
+        span: Span,
+    ) {
         let (file, field) = (self.file, field.to_string());
-        if !self.shared.warnings.iter().any(|old| old.file == file && old.span == span) {
-            self.shared.warnings.push(Warning { file, span, field, number, through, read });
+        if !self
+            .shared
+            .warnings
+            .iter()
+            .any(|old| old.file == file && old.span == span)
+        {
+            self.shared.warnings.push(Warning {
+                file,
+                span,
+                field,
+                number,
+                through,
+                read,
+            });
         }
     }
 
@@ -660,7 +685,8 @@ impl<'t> Follow<'_, '_, 't> {
             }
             return all;
         }
-        let summary = c.summary(id, self.shared);
+        // A function that calls itself knows nothing about itself yet.
+        let summary = self.shared.summaries.get(&id).cloned().unwrap_or_default();
         let paths: Vec<Option<Path>> = call
             .inputs
             .iter()
@@ -686,7 +712,12 @@ impl<'t> Follow<'_, '_, 't> {
                 .into_iter()
                 .map(|(read, _)| read)
                 .collect();
-            self.writes.push(Write { path, reads, field: write.field.clone(), ..*write });
+            self.writes.push(Write {
+                path,
+                reads,
+                field: write.field.clone(),
+                ..*write
+            });
         }
         let result = here(&summary.result, &paths, &args)
             .into_iter()
@@ -767,23 +798,6 @@ impl Checker<'_> {
         self.decls[effect].file != self.language || self.decls[effect].name == "Engine"
     }
 
-    fn summary(&self, id: Id, shared: &mut Shared) -> Rc<Summary> {
-        if let Some(summary) = shared.summaries.get(&id) {
-            return summary.clone();
-        }
-        let DeclKind::Fn(function) = &self.decls[id].kind else {
-            return Rc::default();
-        };
-        // A function that calls itself knows nothing about itself yet.
-        let Some(body) = function.body.as_ref().filter(|_| shared.busy.insert(id)) else {
-            return Rc::default();
-        };
-        let summary = self.follow(id, body, function.inputs.len(), shared);
-        let summary = Rc::new(summary);
-        shared.summaries.insert(id, summary.clone());
-        summary
-    }
-
     fn follow(&self, id: Id, body: &Body, inputs: usize, shared: &mut Shared) -> Summary {
         let mut follow = Follow {
             c: self,
@@ -818,14 +832,34 @@ impl Checker<'_> {
 
     pub(super) fn old_values(&mut self) {
         let mut shared = Shared::default();
+        // Each function after those that it calls, so that what they do is known.
+        let calls = |id: Id| {
+            let mut calls = vec![];
+            if let DeclKind::Fn(function) = &self.decls[id].kind
+                && let Some(body) = &function.body
+            {
+                each_call(&body.block, &mut |call, _| {
+                    if let Target::Decl(to) = call.to {
+                        calls.push(to);
+                    }
+                });
+            }
+            calls
+        };
+        for id in needed_first(self.decls.len(), calls) {
+            if let DeclKind::Fn(function) = &self.decls[id].kind
+                && let Some(body) = &function.body
+                && self.decls[id].file != self.language
+            {
+                let summary = self.follow(id, body, function.inputs.len(), &mut shared);
+                shared.summaries.insert(id, Rc::new(summary));
+            }
+        }
         for (id, decl) in self.decls.iter().enumerate() {
             if decl.file == self.language {
                 continue;
             }
             match &decl.kind {
-                DeclKind::Fn(_) => {
-                    self.summary(id, &mut shared);
-                }
                 DeclKind::Screen(function)
                 | DeclKind::View(function)
                 | DeclKind::Behavior(function) => {

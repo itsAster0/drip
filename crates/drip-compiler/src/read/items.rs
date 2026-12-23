@@ -149,7 +149,7 @@ impl Reader<'_> {
             "component" => "view",
             _ => return Ok(()),
         };
-        Err(self.error(format!("There is no `{word}`"), &format!("write `{ours}`")))
+        Err(self.replace(ours))
     }
 
     /// `job CheckForChanges`: a word from a plugin and a name with a capital letter.

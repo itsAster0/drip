@@ -134,6 +134,8 @@ pub(crate) struct Checker<'a> {
     /// The inputs of sources inside views.
     pub local_inputs: HashMap<(Option<Id>, LocalId), Rc<[Input]>>,
     pub busy: HashSet<Id>,
+    /// How many values are being worked out inside each other.
+    pub deep: usize,
     pub done: HashSet<Id>,
     pub known: Known,
     pub opens: Vec<Option<Type>>,
@@ -218,11 +220,11 @@ pub(crate) fn read_all(sources: &[Source]) -> (Vec<tree::File>, Vec<Error>) {
     for (at, source) in sources.iter().enumerate() {
         let read = crate::read(source.text);
         trees.push(read.file);
-        errors.extend(
-            read.errors
-                .into_iter()
-                .map(|error| Error { file: at, ..error }),
-        );
+        errors.extend(read.errors.into_iter().map(|mut error| {
+            error.file = at;
+            error.edits.iter_mut().for_each(|edit| edit.file = at);
+            error
+        }));
     }
     trees.push(crate::read(LANGUAGE).file);
     (trees, errors)
@@ -263,6 +265,7 @@ impl<'a> Checker<'a> {
             value_types: HashMap::new(),
             local_inputs: HashMap::new(),
             busy: HashSet::new(),
+            deep: 0,
             done: HashSet::new(),
             known: Known::default(),
             opens: vec![],
@@ -367,6 +370,29 @@ impl Error {
         });
         self
     }
+}
+
+/// All declarations, each one after those that it needs. In a circle, the one that closes it comes first.
+pub(crate) fn needed_first(count: usize, needs: impl Fn(Id) -> Vec<Id>) -> Vec<Id> {
+    let (mut seen, mut order) = (HashSet::new(), vec![]);
+    for first in 0..count {
+        if !seen.insert(first) {
+            continue;
+        }
+        // A list of its own, because a chain can be longer than the stack is deep.
+        let mut open = vec![(first, needs(first))];
+        while let Some((id, left)) = open.last_mut() {
+            match left.pop() {
+                Some(next) if seen.insert(next) => open.push((next, needs(next))),
+                Some(_) => {}
+                None => {
+                    order.push(*id);
+                    open.pop();
+                }
+            }
+        }
+    }
+    order
 }
 
 /// `a`, `a and b` or `a, b and c`, each between backticks.

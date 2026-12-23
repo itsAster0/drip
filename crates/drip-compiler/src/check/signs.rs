@@ -105,7 +105,10 @@ impl<'a> Checker<'a> {
         let first = self.plain(first, None);
         let compares = matches!(with, Binary::Equal | Binary::NotEqual);
         let hint = Some(self.known(&first.ty)).filter(|ty| compares || !ty.is_wrong());
+        let place = second.span;
         let second = self.plain(second, hint.as_ref().filter(|_| compares));
+        // Next to a sign, the type of the other side is what fits best.
+        self.probe(place, hint.as_ref());
         let (left, right) = if swap {
             (second, first)
         } else {

@@ -32,7 +32,7 @@ pub struct Note {
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Error {
-    /// `E001` for everything that can't be read. The others are in [`crate::codes`].
+    /// `E001` for everything that can't be read. `drip explain` has something about each one.
     pub code: &'static str,
     /// It builds all the same.
     pub warning: bool,

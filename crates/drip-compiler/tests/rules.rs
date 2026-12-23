@@ -1,7 +1,7 @@
 //! Every rule of the spec, with a program that builds and one that doesn't. `rules.txt` has them, with the message word for word.
 //! After a change to a message, `DRIP_WRITE=1` writes the new ones, to be read before they are kept.
 
-use drip_compiler::{Source, check};
+use drip_compiler::{Source, check, fix};
 use std::fmt::Write;
 
 const RULES: &str = include_str!("rules.txt");
@@ -15,8 +15,8 @@ const OTHERS: [(&str, &str, bool); 6] = [
     ("bus", include_str!("plugins/bus.drip"), false),
 ];
 
-/// What is wrong in `code`, where `>>> name` starts another file.
-fn mistakes(code: &str) -> String {
+/// The files in `code`, where `>>> name` starts another one.
+fn sources(code: &str) -> Vec<Source<'_>> {
     let mut sources = vec![];
     for (at, part) in code.split(">>> ").enumerate() {
         let (name, text) = if at == 0 {
@@ -32,8 +32,16 @@ fn mistakes(code: &str) -> String {
     for (name, text, plugin) in OTHERS {
         sources.push(Source { name, text, plugin });
     }
+    sources
+}
+
+fn mistakes(code: &str) -> String {
+    show(&sources(code))
+}
+
+fn show(sources: &[Source]) -> String {
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
-    let errors = check(&sources).errors;
+    let errors = check(sources).errors;
     errors.iter().map(|error| error.show_in(&files)).collect()
 }
 
@@ -118,4 +126,64 @@ fn one_mistake_gives_one_message() {
             .filter(|line| line.contains(": E0") || line.contains(": warning W0"));
         assert_eq!(heads.count(), 1, "{}", rule.name);
     }
+}
+
+/// `drip fix` only makes changes with one right answer, so nothing may be left to do after them.
+#[test]
+fn what_fix_changes_builds() {
+    let (mut fixed, mut shown) = (0, String::new());
+    for rule in rules() {
+        let sources = sources(rule.bad);
+        let changes = check(&sources).errors.iter().any(|it| !it.edits.is_empty());
+        let texts = fix(&sources);
+        let same = texts.iter().zip(&sources).all(|(new, old)| new == old.text);
+        assert_eq!(same, !changes, "{}", rule.name);
+        if !changes {
+            continue;
+        }
+        fixed += 1;
+        let now: Vec<Source> = sources
+            .iter()
+            .zip(&texts)
+            .map(|(source, text)| Source { text, ..*source })
+            .collect();
+        let left = show(&now);
+        if !left.is_empty() {
+            write!(shown, "=== {}\n{}{left}", rule.name, texts[0]).unwrap();
+        }
+    }
+    assert!(shown.is_empty(), "{shown}");
+    assert!(fixed > 15, "only {fixed} can be fixed");
+}
+
+#[test]
+fn fix_makes_exactly_these_changes() {
+    let habits = "\
+import bus
+const size = 'big';
+function f(n: int) -> int? {
+  if n === 1 and n != 2 { return null };
+  return nil // Not found;
+}
+view Row() { text('{size}') }
+";
+    let fixed = "\
+use bus
+let size = \"big\"
+fn f(n: int) -> int? {
+  if n == 1 && n != 2 { return nil }
+  return nil // Not found;
+}
+view Row() { text('{size}') }
+";
+    assert_eq!(fix(&sources(habits))[0], fixed);
+    // Two files are missing here, and both changes go to the same place.
+    let two =
+        "fn f() { bus.fetch_stop() else { return } }\non Push.opened { x => toast(x.title) }\n";
+    let both = "use bus\nuse push\nfn f() { bus.fetch_stops() else { return } }\non Push.opened { x => toast(x.title) }\n";
+    let texts = fix(&sources(two));
+    assert_eq!(
+        texts[0].replace("use push\nuse bus", "use bus\nuse push"),
+        both
+    );
 }
