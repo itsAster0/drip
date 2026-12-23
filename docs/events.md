@@ -288,9 +288,9 @@ pub trait Interpreter {
     fn forget(&mut self, scope: u64, first: u32);
 
     /// The values behind the key of a scope.
-    fn key(&self, key: u64) -> Vec<Value>;
-    /// All values of a state. Nothing when a scope is in them, or records more than 100 deep, as in a circle.
-    fn values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    fn key_values(&self, key: u64) -> Vec<Value>;
+    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
@@ -360,6 +360,9 @@ that concerns registers and marks.
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
 - **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
   only has a new field. Its bytes stay until the script sets it.
+- **`private` fields of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
+  does, they would be in the files as they are. So an app with one must not give `Live` its files.
+- **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
 - Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.

@@ -155,9 +155,9 @@ pub trait Interpreter {
     fn forget(&mut self, scope: u64, first: u32);
 
     /// The values behind the key of a scope.
-    fn key(&self, key: u64) -> Vec<Value>;
-    /// All values of a state. Nothing when a scope is in them, or records more than 100 deep, as in a circle.
-    fn values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    fn key_values(&self, key: u64) -> Vec<Value>;
+    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
