@@ -42,6 +42,10 @@ impl<E: Engine> Engine for Listener<'_, E> {
             .push([parent, kind.into(), scope.unwrap_or(0)]);
         scope
     }
+    /// The model doesn't know what a phone keeps, so nothing is there.
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+        None
+    }
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         self.engine.notes(each);
     }
@@ -160,6 +164,9 @@ impl Engine for &mut dyn Any {
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
         (**self).current(parent, kind)
     }
+    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+        None
+    }
     fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
         (**self).notes(each);
     }
@@ -249,6 +256,12 @@ impl Interpreter for Recorder {
     fn forget(&mut self, scope: u64, first: u32) {
         self.call(6, &[scope, first.into()]);
         self.vm.forget(scope, first);
+    }
+    fn key_values(&self, key: u64) -> Vec<Value> {
+        self.vm.key_values(key)
+    }
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        self.vm.state_values(scope, first)
     }
     fn begin(
         &mut self,

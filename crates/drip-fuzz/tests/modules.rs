@@ -5,7 +5,7 @@ use drip_vm::{Failure, Limits, Vm};
 /// The normal test run is slow code, and only makes sure that nothing broke.
 const fn many(release: u64) -> u64 {
     if cfg!(debug_assertions) {
-        release / 50
+        release / 10
     } else {
         release
     }
@@ -267,7 +267,8 @@ fn random_apps(part: u64) {
         all.add(app.seen);
     }
     println!("{apps} apps: {all:?}");
-    assert!(all.least() > apps as usize / 50, "{all:?}");
+    // The rarest one is a call that joins a run, in about 2 of 100 apps.
+    assert!(all.least() > apps as usize / 100, "{all:?}");
 }
 
 #[test]
