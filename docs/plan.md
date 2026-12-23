@@ -60,6 +60,7 @@ shows up in the other, and the old code is gone from memory.
 - [ ] The tree for everything in the [spec](spec.md)
 - [ ] Errors that show the line and go on to find the next one
 - [ ] `drip fmt`
+- [ ] The first page of `drip guide`. Every example in it and in the spec has to be readable
 
 **Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
 more, and damaged source never crashes it.
@@ -74,6 +75,7 @@ more, and damaged source never crashes it.
 - [ ] Private values
 - [ ] Fields that only their own file can set
 - [ ] An error message for each rule in the spec, with a way to fix it
+- [ ] A code for each error, `drip explain`, `--json` and `drip fix`
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
@@ -91,6 +93,8 @@ come first.
 - [ ] The built-in functions for numbers, text, lists and maps
 - [ ] Modules that use each other
 - [ ] `drip check`, `drip run` and `drip test`
+- [ ] Every example in the docs is built and run by the tests, and `drip docs`
+- [ ] Ten small tasks for an agent that has only the guide and the tool. Eight have to pass
 - [ ] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
@@ -117,6 +121,7 @@ saving leaves either all of an event's changes or none.
 - [ ] `screen`, `view`, `list`, `page`, `ask`
 - [ ] Layout, looks, themes and behaviours
 - [ ] `measure`, `present` and `deliver`, and the renderer for tests
+- [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] The kit in Drip: button, card, switch, sheet, tabs
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them

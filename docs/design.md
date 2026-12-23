@@ -346,6 +346,29 @@ An example. Build 41 is in use, and the app gets a scanner:
 Expo solves this with one number for all native code: a build gets no updates made for another number. Here a build that
 lacks one plugin still gets everything else.
 
+## Docs for agents and people
+
+Nobody has seen Drip before, and a coding agent guesses from the languages it knows. So the docs are part of the tool, always
+match its version and work without a network.
+
+| What | Holds |
+|---|---|
+| `drip guide` | The whole language on one page of at most 200 lines, then `drip guide sources` and other topics |
+| `drip guide habits` | What people write from JavaScript, Kotlin, Swift and Rust, and what to write here |
+| `drip docs Camera.scan` | Inputs, result, errors, whether it may pause, permissions and an example. Comes from the `///` in the source, also for plugins |
+| `drip explain E012` | One error: a wrong example, the right one and why |
+| `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
+| `drip show Attendance` | The screen as text: its parts, places and what a screen reader says. No phone needed |
+| `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
+
+- **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.
+- One source: the web page, `llms.txt` and the editor's help are made from the same files.
+- A plugin's docs have the same form. `drip plugin check` complains about a public function without a line of its own.
+
+**How we know that they're good:** an agent that has only `drip guide` and the tool gets ten small tasks, such as a list with
+search or a form that saves. Eight have to pass their tests without help. Each failure is a fault in the guide or in a
+message, and is repaired there.
+
 ## Where app logic goes
 
 | Work | Place |
