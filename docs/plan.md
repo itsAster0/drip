@@ -76,6 +76,8 @@ more, and damaged source never crashes it.
 - [ ] Fields that only their own file can set
 - [ ] An error message for each rule in the spec, with a way to fix it
 - [ ] A code for each error, `drip explain`, `--json` and `drip fix`
+- [ ] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
+- [ ] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
@@ -94,7 +96,7 @@ come first.
 - [ ] Modules that use each other
 - [ ] `drip check`, `drip run` and `drip test`
 - [ ] Every example in the docs is built and run by the tests, and `drip docs`
-- [ ] Ten small tasks for an agent that has only the guide and the tool. Eight have to pass
+- [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass
 - [ ] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
@@ -110,6 +112,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
 - [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
+- [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
 [Getting old](spec.md#getting-old) has a test that moves the clock, a late answer for the search "app" never replaces the
@@ -122,6 +125,8 @@ saving leaves either all of an event's changes or none.
 - [ ] Layout, looks, themes and behaviours
 - [ ] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
+- [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
+      used or dropped. Only while developing
 - [ ] The kit in Drip: button, card, switch, sheet, tabs
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
@@ -191,6 +196,9 @@ size and lines of code. **That table decides which of the two goes on.**
 | `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
+| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
+| A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
+| `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | |

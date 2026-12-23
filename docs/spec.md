@@ -137,7 +137,15 @@ until one of them changes.
 
 - `Item { id: 1, name: "Milk" }`. Fields with a default can be left out. Commas can be line breaks.
 - `Item { id, name }` is short for `Item { id: id, name: name }`.
-- A record can be in several places. Changing it in one changes it everywhere.
+- A record can be in several places. Changing it in one changes it everywhere. **That also holds for a copied list:** it is a
+  new list of the same records. To change one only in the copy, put a changed copy of it there:
+
+```
+var draft = courses
+draft[0].name = "New"                          // also changes it in courses
+draft[0] = Course { ..draft[0], name: "New" }  // only in draft
+```
+
 - **Only the file that declares a type can set its fields.** Others read them and call that file's functions:
   `vtop.pin(course)`. So a screen can't change fetched data by accident.
 - `Item { ..old, count: 2 }` makes a changed copy.

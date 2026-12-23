@@ -368,8 +368,12 @@ match its version and work without a network.
 - A plugin's docs have the same form. `drip plugin check` complains about a public function without a line of its own.
 
 **How we know that they're good:** an agent that has only `drip guide` and the tool gets ten small tasks, such as a list with
-search or a form that saves. Eight have to pass their tests without help. Each failure is a fault in the guide or in a
-message, and is repaired there.
+search or a form that saves. Eight have to pass their tests without help. Each failure is a fault in the language, the guide or
+a message, and is repaired there. [Ten tasks](../trials/tasks/tasks.md) are written down, with [what to check](../trials/tasks/checks.md)
+kept apart.
+
+**What a message should know:** the names, inputs and plugins of this very app. The checker is the same one for the editor and for
+`--json`. `drip fix` changes something only when there is one right answer.
 
 ## Where app logic goes
 
