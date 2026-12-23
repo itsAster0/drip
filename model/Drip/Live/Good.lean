@@ -374,7 +374,7 @@ theorem isLive_iff {k : Control} : k.isLive n ↔ ∃ s ∈ k.scopes, s.num = n 
   simp [Control.isLive]
 
 theorem shut_good (h : Good k) (which : Scope → Bool) : Good (k.shut which).control ∧ After k (k.shut which).control := by
-  unfold Control.shut
+  unfold Control.shut Control.closing
   simp only
   generalize (k.scopes.filter fun s => s.live && which s).map (·.num) = gone
   let close (s : Scope) : Scope := if s.chain.any (· ∈ gone) then { s with live := false } else s
@@ -535,7 +535,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
           h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl (by
             intro x hx _ hk hs
             have := List.find?_eq_none.mp hf x hx
-            cases hj : x.job <;> simp [hj, Job.key] at hk this
+            cases hj : x.job <;> simp [hj, Job.key, Task.runs] at hk this
             exact this hk.symm hs.symm)
         have hw := wait_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }) ha.1 .rfl
           (by simp) [.began k.next t.ver]

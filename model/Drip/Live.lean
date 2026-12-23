@@ -239,13 +239,15 @@ def newRegs (input : Val) : List Val := input :: List.replicate 7 (.num 0)
 
 /-! ## Scopes -/
 
-/-- Closes the scopes that `which` picks with everything inside them, and stops what waits there. -/
-def Control.shut (k : Control) (which : Scope → Bool) : Plan :=
+/-- A scope closes with everything inside it. -/
+def Control.closing (k : Control) (which : Scope → Bool) : Control :=
   let gone := (k.scopes.filter fun s => s.live && which s).map (·.num)
-  let ended := k.scopes.filter fun s => s.live && s.chain.any (· ∈ gone)
-  let k := { k with scopes := k.scopes.map fun (s : Scope) => if s.chain.any (· ∈ gone) then { s with live := false } else s }
-  let p := k.stop fun t => !t.scopes.all k.isLive
-  { p with outs := p.outs ++ ended.map (.closed ·.num) }
+  { k with scopes := k.scopes.map fun (s : Scope) => if s.chain.any (· ∈ gone) then { s with live := false } else s }
+
+/-- Closes the scopes that `which` picks, and stops what waits there. -/
+def Control.shut (k : Control) (which : Scope → Bool) : Plan :=
+  let p := (k.closing which).stop fun t => !t.scopes.all (k.closing which).isLive
+  { p with outs := p.outs ++ (k.scopes.filter fun s => s.live && !(k.closing which).isLive s.num).map (.closed ·.num) }
 
 /-- The scope of this kind right inside `chain`. -/
 def Scope.isIn (s : Scope) (chain : List Nat) (kind : Nat) : Bool := s.kind = kind && s.chain.drop 1 = chain
@@ -263,6 +265,12 @@ def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :
       outs := p.outs ++ [.opened k.next] }
 
 /-! ## Steps -/
+
+/-- It's the run of this `single fn` in that scope. -/
+def Task.runs (name : Nat) (home : List Nat) (t : Task) : Bool :=
+  match t.job with
+  | .single x _ => x = name && t.scopes = home
+  | _ => false
 
 /-- One step of the running task. `k` is the control without it running. -/
 def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
@@ -293,10 +301,7 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
       [.start k.next effect (reg a).shown]
   | .single r name up a undo =>
     let home := t.scopes.drop up
-    let same (o : Task) : Bool := match o.job with
-      | .single x _ => x = name && o.scopes = home
-      | _ => false
-    match (t :: k.tasks).find? same with
+    match (t :: k.tasks).find? (·.runs name home) with
     | some o =>
       if o.job = .single name (reg a) && o.ver = t.ver then
         pause k { next with wait := .run o.id, into := r, undo } [.joined o.id]
