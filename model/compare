@@ -57,5 +57,5 @@ done
 echo "The same in all $((rounds * 100000)) modules:"
 sed -E 's/^(bug [A-Za-z]+).*/\1/; t; s/^(refused|none|asks)$/\1/; t; s/.*/a value/' $out/all | sort | uniq -c | sort -rn
 echo "The same in all $(grep -c '^app$' $out/said) apps. What the tasks in them did:"
-grep -oE '^[0-9]+ (ask|single|together|open|close|undo|done|stopped|bug)' $out/said | cut -d ' ' -f 2 | sort | uniq -c | sort -rn
+grep -oE '^[0-9]+ (ask|single|together|open|close|forget|undo|done|stopped|bug)' $out/said | cut -d ' ' -f 2 | sort | uniq -c | sort -rn
 rm -r $out

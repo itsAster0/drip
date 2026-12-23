@@ -44,9 +44,8 @@ a whole event changes nothing here.
 
 - **No task ever reads a value of the wrong type, or a register that holds nothing** (`never_wrong_tasks`). An answer has to have
   the types that the module says. Nothing else is assumed about it.
-- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). Two kinds
-  of scope of which only one can be open many times aren't the same. So what
-  one version puts there, the other can read (`state_read`, `state_write`).
+- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). So what one version
+  puts there, the other can read (`state_read`, `state_write`). Two kinds of scope aren't the same when many of only one can be open.
 - Loading a version leaves all values good for the older ones (`load_good`).
 
 Two rules can't be weaker, and `Wrong` has the smallest app for each: the types in the key of a scope belong to what a state means, and a
