@@ -68,15 +68,26 @@ impl<'t> Lower<'t> {
                 return (vec![], Type::Nil);
             }
             Target::Calls => return (self.calls(call, span), Type::Int),
-            Target::Back => return not_yet(self, "Screens".into()),
+            Target::Back => {
+                self.back(call, span);
+                return (vec![], Type::Nil);
+            }
         };
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }
         let decl = &self.app.decls[id];
-        let DeclKind::Fn(function) = &decl.kind else {
-            return not_yet(self, "Screens and views".into());
+        let function = match &decl.kind {
+            DeclKind::Fn(function) => function,
+            DeclKind::Screen(_) => {
+                let screen = self.screen_value(id, call);
+                return (vec![screen], Type::Fn([].into(), Type::Nil.into()));
+            }
+            _ => return not_yet(self, "This".into()),
         };
+        if let Some(given) = self.screen_effect(id, call) {
+            return given;
+        }
         if let Some(given) = self.language_effect(id, call, span) {
             return given;
         }
@@ -389,7 +400,11 @@ impl<'t> Lower<'t> {
         self.report_type();
         let decl = &self.app.decls[id];
         let DeclKind::Fn(function) = &decl.kind else {
-            self.cannot(span, "Screens and views can't run yet", "");
+            self.cannot(
+                span,
+                "A view can't be used as a value yet",
+                "write a small function that draws it",
+            );
             let raw = self.raw(raw);
             return self.zero(raw);
         };

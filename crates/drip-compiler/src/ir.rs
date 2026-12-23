@@ -107,6 +107,8 @@ pub enum What {
     Open(u16),
     Close,
     Ask(usize),
+    /// The same for an effect that only tells: it gives nothing and is no pause.
+    Tell(usize),
     Single(usize),
     /// Functions that run at once. Their results are in a row, and so are their inputs.
     Together(usize),
@@ -125,7 +127,7 @@ impl What {
         Some(match *self {
             What::State(at) => (Op::GetS, at),
             What::SetState(at) => (Op::SetS, at),
-            What::Ask(at) => (Op::Ask, at),
+            What::Ask(at) | What::Tell(at) => (Op::Ask, at),
             What::Single(at) => (Op::Single, at),
             What::Together(at) => (Op::Together, at),
             _ => return None,

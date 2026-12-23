@@ -60,3 +60,61 @@ pub trait Draws {
     /// The items of a list, each with a number that finds it again in another list.
     fn items(&self, list: Held, each: &mut dyn FnMut(Held, u64));
 }
+
+/// The number that stands for a name, such as that of a look. A module has no list of them, and the same name has the same number in
+/// every version.
+pub fn number_of(name: &str) -> i64 {
+    // FNV-1a
+    let mix = |hash: u64, byte: u8| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
+    // With so many bits it is exact as a `num` too, and two names never meet by chance.
+    (hash >> 12) as i64
+}
+
+/// What a value of the theme with this name becomes, as a colour, a space or a corner, and as the size of a font. No value that
+/// someone writes is negative there.
+pub fn named(name: &str) -> i64 {
+    -1 - number_of(name)
+}
+
+/// What a look can set, in the order of `Look` in the file of the language. A part tells the place here, and then the value: a colour, a
+/// whole number, and which case of an `enum` as `Int`, the number in a case as `Num`, and of a font the name, the size and
+/// whether it's bold.
+pub const LOOK: [&str; 25] = [
+    "pad",
+    "gap",
+    "width",
+    "height",
+    "align",
+    "justify",
+    "fill",
+    "gradient",
+    "opacity",
+    "glass",
+    "blur",
+    "corners",
+    "border",
+    "shadow",
+    "ink",
+    "font",
+    "text_align",
+    "lines",
+    "enter",
+    "exit",
+    "transition",
+    "scale",
+    "move",
+    "move_down",
+    "rotate",
+];
+
+/// When a part of a look counts. The first is 1, the next 2, then 4, and so on, and all that are in the sum have to be so.
+pub const WHENS: [&str; 7] = [
+    "pressed",
+    "focused",
+    "selected",
+    "disabled",
+    "dark",
+    "wide",
+    "less_motion",
+];

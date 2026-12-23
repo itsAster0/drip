@@ -197,10 +197,16 @@ impl<'t> Lower<'t> {
                     _ => drop(self.expr(value)),
                 },
             },
-            StmtKind::State { .. } | StmtKind::Source { .. } | StmtKind::On { .. } => {
-                self.cannot(statement.span, "State and events can't run yet", "");
+            StmtKind::State {
+                local,
+                saved,
+                value,
+                restart,
+            } => self.view_state(*local, *saved, value, restart.as_ref(), statement.span),
+            StmtKind::Source { .. } | StmtKind::On { .. } => {
+                self.cannot(statement.span, "Sources and events in a view can't run yet", "");
             }
-            StmtKind::Look(_) => self.cannot(statement.span, "Looks can't run yet", ""),
+            StmtKind::Look(_) => self.cannot(statement.span, "A `look` in a behavior can't run yet", ""),
         }
     }
 

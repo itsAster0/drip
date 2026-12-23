@@ -79,6 +79,8 @@ pub struct Part {
 pub struct Types<'t> {
     pub app: &'t App,
     pub error: Id,
+    /// `Screen`, which is kept as a function that tells its view.
+    screen: Option<Id>,
     pub raw: Vec<Raw>,
     numbers: HashMap<Raw, u16>,
     pub records: Vec<Vec<u16>>,
@@ -105,9 +107,12 @@ pub struct Types<'t> {
 
 impl<'t> Types<'t> {
     pub fn new(app: &'t App, error: Id) -> Self {
+        let language = app.files.len() - 1;
+        let screen = |it: &Decl| it.file == language && it.name == "Screen";
         Types {
             app,
             error,
+            screen: app.decls.iter().position(screen),
             // `Int` is always there, because a call may need a register for nothing.
             raw: vec![Raw::Int],
             numbers: HashMap::from([(Raw::Int, 0)]),
@@ -189,10 +194,19 @@ impl<'t> Types<'t> {
             Type::Map(key, of) => Type::Map(self.stored(key).into(), self.stored(of).into()),
             Type::Maybe(of) => Type::maybe(self.stored(of)),
             Type::OrError(of, kind) => Type::OrError(self.stored(of).into(), *kind),
+            // What a view gives is told to the engine, so there is nothing left of it.
+            Type::Fn(inputs, result) if **result == Type::View => Type::Fn(
+                inputs.iter().map(|ty| self.stored(ty)).collect(),
+                Type::Nil.into(),
+            ),
             Type::Fn(inputs, result) => Type::Fn(
                 inputs.iter().map(|ty| self.stored(ty)).collect(),
                 self.stored(result).into(),
             ),
+            Type::View => Type::Fn([].into(), Type::Nil.into()),
+            Type::Named(id, _) if Some(*id) == self.screen => {
+                Type::Fn([].into(), Type::Nil.into())
+            }
             Type::Named(id, of) => Type::Named(*id, of.iter().map(|ty| self.stored(ty)).collect()),
             Type::Wrong => Type::Never,
             ty => ty.clone(),
@@ -246,7 +260,7 @@ impl<'t> Types<'t> {
                 }
                 // What it takes can still change while it's being worked out.
                 DeclKind::Enum { .. } => return self.enum_slots(*id, of),
-                DeclKind::Scope { .. } => {
+                DeclKind::Scope { .. } | DeclKind::View(_) | DeclKind::Screen(_) => {
                     let kind = self.scope(*id);
                     [self.number(Raw::Scope(kind))].into()
                 }
@@ -258,7 +272,9 @@ impl<'t> Types<'t> {
                     [].into()
                 }
             },
-            Type::View | Type::Look(_) => {
+            // The number of its name.
+            Type::Look(_) => [self.number(Raw::Int)].into(),
+            Type::View => {
                 self.cannot = Some("This draws something".into());
                 [].into()
             }
@@ -295,14 +311,14 @@ impl<'t> Types<'t> {
     pub fn outer(&self, id: Id) -> Option<Id> {
         match self.app.decls[id].kind {
             DeclKind::Scope { within, .. } => within,
-            _ => None,
+            _ => self.app.decls[id].scope,
         }
     }
 
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
-        self.app.files[decl.file].from != From::Language || ["Image", "Zone"].contains(&&*decl.name)
+        self.app.files[decl.file].from != From::Language || ["Image", "Theme", "Zone"].contains(&&*decl.name)
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still
@@ -627,6 +643,8 @@ impl<'t> Types<'t> {
         for scope in self.scopes.clone() {
             let app = self.app;
             let DeclKind::Scope { inputs, .. } = &app.decls[scope].kind else {
+                // That of a view has no key.
+                self.keys.push(vec![]);
                 continue;
             };
             let key = inputs.iter().map(|input| {

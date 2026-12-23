@@ -24,6 +24,10 @@ impl<'t> Lower<'t> {
                 // It says so when it's made.
                 _ => self.function(Key::On(id)),
             },
+            DeclKind::Screen(_) | DeclKind::View(_) => {
+                self.dress();
+                self.view_start(id, &[].into()).0
+            }
             _ => {
                 let func = self.function(Key::Decl(id, [].into()));
                 self.fn_start(id, &[].into(), func);
@@ -105,7 +109,7 @@ impl<'t> Lower<'t> {
         self.give(vec![]);
     }
 
-    fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
+    pub(super) fn start_of(&mut self, func: FuncId, name: String, after: bool) -> usize {
         if let Some(&at) = self.start_at.get(&func) {
             return at;
         }
@@ -318,6 +322,7 @@ impl<'t> Lower<'t> {
                 _ => Type::Nil,
             },
             Hidden::Count(_) | Hidden::Clock => Type::Int,
+            Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
         }
     }
@@ -337,6 +342,9 @@ impl<'t> Lower<'t> {
             Hidden::Count(asked) => (format!("calls of {}", self.asked_name(asked)), None),
             Hidden::Answer(asked) => (format!("answer for {}", self.asked_name(asked)), None),
             Hidden::Clock => ("clock".into(), None),
+            Hidden::View(id, local, keeps) => {
+                (self.kept_type(*id, *local, keeps).1, Some(*id))
+            }
         };
         let mut saved = false;
         let mut after = None;
@@ -376,6 +384,10 @@ impl<'t> Lower<'t> {
         let ty = self.types.stored(&self.state_type(state));
         match state {
             Hidden::Own(decl) | Hidden::Last(decl) => self.start_decl(id, *decl, &[]),
+            Hidden::View(view, ..) => {
+                self.start_own(id);
+                self.runs_in(Some(*view));
+            }
             _ => self.start_own(id),
         }
         self.gives(&ty);
@@ -443,6 +455,8 @@ impl<'t> Lower<'t> {
         let ty = self.types.stored(&self.state_type(state));
         let scope = match state {
             Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
+            // Only what is in the view itself can name it.
+            Hidden::View(..) => self.f.code.scope.map(|(_, slot)| slot),
             _ => None,
         };
         self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
@@ -635,24 +649,35 @@ impl<'t> Lower<'t> {
     }
 
     /// Asks the engine, and waits for the answer.
-    fn ask(&mut self, name: String, from: Vec<Slot>, result: &Type) -> Vec<Slot> {
+    pub(super) fn ask(&mut self, name: String, from: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        let results = self.types.results(result);
+        let at = self.effect(name, false, &from, results);
+        self.gives_all(What::Ask(at), from, result)
+    }
+
+    /// The place of an effect in the table.
+    pub(super) fn effect(
+        &mut self,
+        name: String,
+        tells: bool,
+        from: &[Slot],
+        results: Vec<u16>,
+    ) -> usize {
         let inputs: Vec<u16> = from.iter().map(|&slot| self.f.func.slots[slot]).collect();
         let key = (name.clone(), inputs.clone());
-        let at = match self.effect_at.get(&key) {
-            Some(&at) => at,
-            None => {
-                let results = self.types.results(result);
-                self.effect_at.insert(key, self.tables.effects.len());
-                self.tables.effects.push(Effect {
-                    name,
-                    tells: false,
-                    inputs,
-                    results,
-                });
-                self.tables.effects.len() - 1
-            }
-        };
-        self.gives_all(What::Ask(at), from, result)
+        if let Some(&at) = self.effect_at.get(&key) {
+            return at;
+        }
+        self.tables.effects.push(Effect {
+            name,
+            tells,
+            inputs,
+            results,
+            starts: vec![],
+        });
+        let at = self.tables.effects.len() - 1;
+        self.effect_at.insert(key, at);
+        at
     }
 
     /// `wait` and `ask`, which are effects without looking like one. Nothing for any other function.
@@ -914,7 +939,7 @@ impl<'t> Lower<'t> {
         self.write_state(&Hidden::Answer(asked), None, kept);
     }
 
-    fn start_own(&mut self, id: FuncId) {
+    pub(super) fn start_own(&mut self, id: FuncId) {
         let code = Code {
             file: self.language,
             owner: 0,
