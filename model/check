@@ -1,0 +1,29 @@
+#!/bin/sh
+# Every check of the model. It needs elan, and needs the network once for the toolchain.
+set -eu
+cd "$(dirname "$0")"
+out=.lake/check
+mkdir -p $out
+lake build --wfail
+
+# The operations have the same names and order as in drip-code.
+awk '/^pub enum Op/{on=1} on && /^}/{exit} on && /^    [A-Z][A-Za-z]*,$/{sub(/,/, ""); print $1}' \
+  ../crates/drip-code/src/lib.rs > $out/rust
+awk '/^def Op.all/{on=1; next} on{print} on && /\]$/{exit}' Drip/Code.lean | grep -o '[A-Z][A-Za-z]*' > $out/lean
+diff $out/rust $out/lean
+
+# The modules made by hand
+.lake/build/bin/drip-tests bytes > $out/bytes
+.lake/build/bin/drip-tests lines > $out/lines
+.lake/build/bin/drip-model < $out/bytes | diff $out/lines -
+
+# Nothing assumed. `Axioms.lean` prints what the theorems rest on: only the three that Lean itself brings are allowed.
+if grep -nwE 'sorry|admit|axiom|native_decide|unsafe|implemented_by|extern' Drip.lean Drip/*.lean; then
+  echo "A proof has a gap"; exit 1
+fi
+lake env lean Axioms.lean > $out/axioms
+grep -q 'depends on axioms' $out/axioms
+if tr -d ',[]' < $out/axioms | sed 's/.*depends on axioms: //' | tr ' ' '\n' | grep -vxE 'propext|Classical.choice|Quot.sound|'; then
+  echo "A proof rests on something else"; exit 1
+fi
+echo "The model is good: $(wc -l < $out/lines | tr -d ' ') modules by hand"

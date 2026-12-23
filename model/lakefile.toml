@@ -1,0 +1,14 @@
+name = "drip"
+defaultTargets = ["Drip", "drip-model", "drip-tests"]
+
+[[lean_lib]]
+name = "Drip"
+
+[[lean_exe]]
+name = "drip-model"
+root = "Main"
+moreLeancArgs = ["-O3"]
+
+[[lean_exe]]
+name = "drip-tests"
+root = "Tests"
