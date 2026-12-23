@@ -3,19 +3,37 @@ use crate::heap::{Heap, SOME_ZERO};
 use crate::load::{Do, Func, SPARE, Step};
 use drip_code::Bug;
 
-/// What a small function gets without looking at how much it needs.
-pub const INPUTS: usize = 2;
+/// The registers that a call of a small function sets to zero after its inputs, without looking at how many it has.
 pub const ZEROS: usize = 8;
-const _: () = assert!(INPUTS <= SPARE && ZEROS <= SPARE);
+const _: () = assert!(ZEROS <= SPARE);
 
-const STEPS: u64 = u32::MAX as u64;
+/// The low half of `left`. Its first bit stays 0, and so does the first of the upper half, so that one test after
+/// taking a step and a call from them finds out if either was used up.
+const STEPS: u64 = i32::MAX as u64;
 const ONE_CALL: u64 = 1 << 32;
+const USED_UP: u64 = 1 << 63 | 1 << 31;
 
-/// Where the first function goes back to.
-const NOWHERE: u64 = u64::MAX;
+/// The first two steps of `Vm::code`. The first function goes back to these, as if the first was its `Call`. So going
+/// back needs no test for the end.
+pub const END: [Step; 2] = {
+    let first = Step {
+        op: Do::Stop,
+        a: 0,
+        b: 0,
+        c: 0,
+        k: 0,
+    };
+    [
+        first,
+        Step {
+            op: Do::End,
+            ..first
+        },
+    ]
+};
 
-/// The place of a `Call`, and how far it moves the registers. Both in one slot, so that going back waits for only one
-/// read.
+/// How many bytes a `Call` is after the start of the code, and how many it moves the registers. Both in one slot, so
+/// that going back waits for only one read.
 fn way_back(at: usize, size: usize) -> u64 {
     (size as u64) << 32 | at as u64
 }
@@ -33,11 +51,12 @@ impl Vm {
         let (ints, nums) = (self.module.ints.as_ptr(), self.module.nums.as_ptr());
         let code = self.code.as_ptr();
         let funcs = self.funcs.as_ptr();
-        self.stack[0] = NOWHERE;
+        let has_result = self.module.funcs[func].result.is_some();
+        self.stack[0] = way_back(0, 0);
         // Calls that may still go inside this one, and in the low half steps. Together they take one register, and the
         // loop has few. The other steps are in `later`. When cleanup is due, all of them go there, so that `Call`,
         // `Back` and `Loop` find out about it without a second test.
-        let mut left = u64::from(self.limits.depth - 1) << 32;
+        let mut left = u64::from(self.limits.depth - 1).min(STEPS) << 32;
         let later = &mut self.later;
         *later = self.limits.steps;
 
@@ -126,43 +145,50 @@ impl Vm {
                     }
                 };
             }
-            macro_rules! call {
+            // Everything but the registers of the new function. Gives the place of the inputs.
+            macro_rules! enter {
                 () => {{
-                    step!();
-                    if left < ONE_CALL {
-                        return Err(Bug::Depth);
+                    let after = left.wrapping_sub(ONE_CALL + 1);
+                    if after & USED_UP == 0 {
+                        left = after;
+                    } else {
+                        step!();
+                        if left < ONE_CALL {
+                            return Err(Bug::Depth);
+                        }
+                        left -= ONE_CALL;
                     }
-                    left -= ONE_CALL;
                     let from = r.add(usize::from((*i).b));
                     // Over the last register of this function and the place for the way back.
-                    let size = usize::from((*i).c) + 2;
-                    r = r.add(size);
-                    *r.sub(1) = way_back(i.offset_from_unsigned(code), size);
+                    let size = (usize::from((*i).c) + 2) * size_of::<u64>();
+                    r = r.byte_add(size);
+                    *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
                     i = i.offset((*i).k as isize);
-                    let head = i.sub(1);
-                    // One by one: a wide read of registers that were just written waits for those writes.
-                    *r = *from;
-                    *r.add(1) = *from.add(1);
-                    r.add(usize::from((*head).a))
-                        .cast::<[u64; ZEROS]>()
-                        .write([0; ZEROS]);
-                    if (*head).c != 0 {
-                        large_frame(from, r, head);
-                    }
+                    from
+                }};
+            }
+            // The inputs go one by one: a wide read of registers that were just written waits for those writes.
+            macro_rules! small_call {
+                ($($input:literal)*) => {{
+                    let from = enter!();
+                    $(*r.add($input) = *from.add($input);)*
+                    let inputs = [$($input),*].len();
+                    r.add(inputs).cast::<[u64; ZEROS]>().write([0; ZEROS]);
                     continue;
                 }};
+            }
+            macro_rules! back {
+                () => {
+                    let (at, size) = caller(*r.sub(1));
+                    left += ONE_CALL;
+                    i = code.byte_add(at);
+                    r = r.byte_sub(size);
+                };
             }
             macro_rules! ret {
                 ($value:expr) => {{
                     let value = $value;
-                    let back = *r.sub(1);
-                    if back == NOWHERE {
-                        return Ok(Some(value));
-                    }
-                    left += ONE_CALL;
-                    let (at, size) = caller(back);
-                    i = code.add(at);
-                    r = r.sub(size);
+                    back!();
                     a!() = value;
                 }};
             }
@@ -297,11 +323,28 @@ impl Vm {
                         a!() = if value == SOME_ZERO { 0 } else { value };
                     }
 
-                    Do::Call => call!(),
-                    Do::AddCall => {
-                        set_int!(int!(b!()).checked_add(i64::from((*i).k)));
+                    Do::Call => {
+                        let from = enter!();
+                        large_frame(from, r, i.sub(1));
+                        continue;
+                    }
+                    Do::Call0 => {
+                        enter!();
+                        r.cast::<[u64; ZEROS]>().write([0; ZEROS]);
+                        continue;
+                    }
+                    Do::Call1 => small_call!(0),
+                    Do::Call2 => small_call!(0 1),
+                    Do::AddCall1 => {
+                        let Some(sum) = int!(b!()).checked_add(i64::from((*i).k)) else {
+                            return Err(Bug::Overflow);
+                        };
+                        a!() = sum.cast_unsigned();
                         i = i.add(1);
-                        call!()
+                        enter!();
+                        *r = sum.cast_unsigned();
+                        r.add(1).cast::<[u64; ZEROS]>().write([0; ZEROS]);
+                        continue;
                     }
                     Do::Ret => ret!(a!()),
                     Do::AddRet => {
@@ -311,15 +354,9 @@ impl Vm {
                         ret!(sum.cast_unsigned())
                     }
                     Do::RetNone => {
-                        let back = *r.sub(1);
-                        if back == NOWHERE {
-                            return Ok(None);
-                        }
-                        left += ONE_CALL;
-                        let (at, size) = caller(back);
-                        i = code.add(at);
-                        r = r.sub(size);
+                        back!();
                     }
+                    Do::End => return Ok(has_result.then_some(*r)),
                     Do::Stop => return Err(Bug::Stop((*i).k)),
 
                     Do::New => {
@@ -429,11 +466,10 @@ impl Vm {
     }
 }
 
-/// The part of a call that small functions don't need.
+/// The registers of a function that isn't small.
 ///
 /// # Safety
 /// `from` has the inputs that `head` tells of, and `to` room for all of its registers.
-#[cold]
 #[inline(never)]
 unsafe fn large_frame(from: *const u64, to: *mut u64, head: *const Step) {
     // SAFETY: the caller promises that this comes before a function.
@@ -468,11 +504,11 @@ unsafe fn clean(
     let at = unsafe { i.offset_from_unsigned(code.as_ptr()) };
     let frames = std::iter::successors(Some((r, at)), |&(r, _)| {
         // SAFETY: each frame has this place before it.
-        let back = unsafe { *r.sub(1) };
-        (back != NOWHERE).then(|| {
-            let (at, size) = caller(back);
+        let (at, size) = caller(unsafe { *r.sub(1) });
+        // The first function has no caller, and place 0 is in `END`.
+        (at != 0).then(|| {
             // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
-            (unsafe { r.sub(size) }, at)
+            (unsafe { r.byte_sub(size) }, at / size_of::<Step>())
         })
     });
     let roots = frames.flat_map(|(r, at)| {

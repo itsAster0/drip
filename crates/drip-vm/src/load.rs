@@ -1,5 +1,5 @@
 use crate::heap::{Heap, Kind};
-use crate::run::{INPUTS, ZEROS};
+use crate::run::{END, ZEROS};
 use crate::{Limits, Vm};
 use drip_code::{Checked, Ins, Op, Type};
 
@@ -9,15 +9,21 @@ pub const SPARE: usize = 16;
 
 macro_rules! steps {
     ($($op:ident)*) => {
-        /// What to do in one step of the interpreter: every instruction, and two pairs of them.
+        /// What to do in one step of the interpreter: every instruction, and faster forms of some.
         #[repr(u8)]
         #[derive(Clone, Copy, PartialEq, Eq)]
         pub enum Do {
             $($op,)*
-            /// `AddIK` and the `Call` after it.
-            AddCall,
+            /// A `Call` of a small function, by its number of inputs. `Call` itself is for the others.
+            Call0,
+            Call1,
+            Call2,
+            /// `AddIK` and the `Call1` after it that has only this input.
+            AddCall1,
             /// `AddI` and the `Ret` of its result after it.
             AddRet,
+            /// After the first function.
+            End,
         }
 
         impl From<Op> for Do {
@@ -62,18 +68,17 @@ pub struct Func {
 
 pub fn load(module: Checked, limits: Limits) -> Vm {
     let heap = Heap::new(&module, limits.bytes, limits.event);
-    let mut code = Vec::new();
+    let mut code = END.to_vec();
     let mut funcs = Vec::new();
     for func in &module.funcs {
         let kinds = func.regs.iter().map(|&ty| heap.kinds[usize::from(ty)]);
         let regs = func.regs.len().max(1);
-        let inputs = usize::from(func.inputs);
         // What `Call` has to know about a function is in the instruction before its first. It never runs.
         code.push(Step {
             op: Do::Stop,
             a: func.inputs,
             b: (regs - 1) as u8,
-            c: u8::from(inputs > INPUTS || regs - inputs > ZEROS),
+            c: 0,
             k: 0,
         });
         funcs.push(Func {
@@ -89,17 +94,26 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         code.extend((0..).zip(func.code.iter().copied()).map(rewrite));
     }
     for at in 0..code.len() {
-        let next = code.get(at + 1).copied();
-        let step = &mut code[at];
-        match (step.op, next) {
-            (Do::Call, _) => step.k = funcs[step.k as usize].start as i32 - at as i32,
-            // The second one stays where it is, because a jump may lead to it.
-            (Do::AddIK, Some(next)) if next.op == Do::Call => {
-                step.op = Do::AddCall;
+        if code[at].op == Do::Call {
+            let func = &funcs[code[at].k as usize];
+            code[at].k = func.start as i32 - at as i32;
+            if func.regs - usize::from(func.inputs) <= ZEROS {
+                code[at].op = match func.inputs {
+                    0 => Do::Call0,
+                    1 => Do::Call1,
+                    2 => Do::Call2,
+                    _ => Do::Call,
+                };
             }
-            (Do::AddI, Some(next)) if next.op == Do::Ret && next.a == step.a => {
-                step.op = Do::AddRet;
-            }
+        }
+    }
+    // The second one of a pair stays where it is, because a jump may lead to it.
+    for at in 1..code.len() {
+        let next = code[at];
+        let step = &mut code[at - 1];
+        match (step.op, next.op) {
+            (Do::AddIK, Do::Call1) if next.b == step.a => step.op = Do::AddCall1,
+            (Do::AddI, Do::Ret) if next.a == step.a => step.op = Do::AddRet,
             _ => {}
         }
     }
