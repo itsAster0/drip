@@ -173,7 +173,7 @@ const MISTAKES: [(&str, &str, &str); 79] = [
     (
         "fn f() {\n  state x = 1\n}",
         "2:3 `state` can't be inside a function or a block",
-        "use `var`, or move it to the top of the file, the screen or the view",
+        "move it to the top of the file, the screen or the view. A row that keeps something is a `view` of its own. A function has `var`",
     ),
     (
         "fn getName() { }",

@@ -154,11 +154,9 @@ impl Reader<'_> {
             "state" | "saved" | "source" => {
                 let word = word.to_string();
                 if place == Place::Function {
-                    let fix =
-                        "use `var`, or move it to the top of the file, the screen or the view";
                     self.error(
                         format!("`{word}` can't be inside a function or a block"),
-                        fix,
+                        "move it to the top of the file, the screen or the view. A row that keeps something is a `view` of its own. A function has `var`",
                     );
                 }
                 let kind = match self.state_or_source()? {

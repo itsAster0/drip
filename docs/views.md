@@ -57,6 +57,8 @@ new one would change the interpreter, the model and the format.
   that drawing makes, and only the compiler can write it.
 - **Which state belongs to which view:** the engine goes through the new parts and the old ones side by side. The same site is the same part. A part
   of the old ones that was passed over is gone, with its state. In a `for`, that goes by place. In a `list`, by item.
+- **A row and a loop have no `state` themselves**, and the check says to move it into a view. That view has a name, so its state is found again after
+  the list or the source changed. State by place in a loop would go to the wrong item as soon as one is gone.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
@@ -277,7 +279,7 @@ the last one, the app is left.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet. `loading` stands still until there is motion.
 - **Screen readers** can't move a slider, and still find what is behind a dialog.
-- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view.
+- **Views:** `state` in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
   a field is for and for the name of the enter key come in step 9.

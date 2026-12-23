@@ -183,7 +183,7 @@ A name can't hide another one in the same function.
 | Word | Lives | Who can change it |
 |---|---|---|
 | `state` in a file | Until the app closes. With `pub`, other files can read it | That file |
-| `state` in a view | While that view is on the screen. In a `list` it follows its item. | That view |
+| `state` in a view | While that view is on the screen. In a `list` it follows its item. A row or a loop has none itself | That view |
 | `saved` | On the phone, after the app closes. See [Saved values](#saved-values) | The file, scope or view that has it |
 | `source` | As `state`, or as `saved` with `saved source` | The fetch, and that file |
 

@@ -691,6 +691,27 @@ app:7:24: E052: `look` changes state, so it can't be used while drawing
   3 |   seen += 1
     |   ^^^^
   Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== State: in a row it needs a view of its own
+--- good
+state names = ["Ada"]
+view Row(name: text) {
+  state open = false
+  button(name) { open = !open }
+}
+screen Home() { list(names) { name => Row(name) } }
+--- bad
+state names = ["Ada"]
+screen Home() {
+  list(names) { name =>
+    state open = false
+    button(name) { open = !open }
+  }
+}
+--- says
+app:4:5: E001: `state` can't be inside a function or a block
+  4 |     state open = false
+    |     ^^^^^
+  Fix: move it to the top of the file, the screen or the view. A row that keeps something is a `view` of its own. A function has `var`
 === State: starts again when another value changes
 --- good
 view Field(otp: text) {
