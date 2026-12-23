@@ -49,6 +49,7 @@ pub enum Halt {
 /// # Safety
 /// `world` has the version of the task, and its stack is as long as that wants. The task stands at an instruction whose set
 /// registers hold good values, also in all functions that wait. No other task has something of the event.
+#[inline(never)]
 pub unsafe fn go(
     heap: &mut Heap,
     world: &mut World,
