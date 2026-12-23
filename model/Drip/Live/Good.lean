@@ -1,0 +1,1016 @@
+import Drip.Live
+
+/-! What stays true of the engine, whatever happens in whatever order.
+
+`Good` holds between any two steps. `After` says what a step can do to the tasks, calls, code and scopes that were there:
+nothing old comes back. -/
+
+namespace Drip.Live
+
+/-! ## What is true -/
+
+/-- What a job has to be the only one of -/
+def Job.key : Job → Option (Bool × Nat)
+  | .event => none
+  | .source name => some (false, name)
+  | .single name _ => some (true, name)
+
+def Control.all (k : Control) : List Task := k.running.toList ++ k.tasks
+
+/-- Two tasks never share a number, a call or a run. -/
+def Apart (a b : Task) : Prop :=
+  a.id ≠ b.id ∧ (∀ c, a.wait = .call c → b.wait ≠ .call c) ∧
+  (a.job.key ≠ none → a.job.key = b.job.key → a.scopes ≠ b.scopes)
+
+/-- Its numbers are used up, and the code that it began in is there. -/
+def Known (next : Nat) (code : List (Nat × Module)) (t : Task) : Prop :=
+  t.id < next ∧ (∀ c, t.wait = .call c → c < next) ∧ ∃ m, (t.ver, m) ∈ code ∧ m.funs.any (·.1 = t.fn)
+
+structure TasksGood (next : Nat) (code : List (Nat × Module)) (tasks : List Task) : Prop where
+  known : ∀ t ∈ tasks, Known next code t
+  apart : tasks.Pairwise Apart
+
+structure Good (k : Control) : Prop where
+  tasks : TasksGood k.next k.code k.all
+  live : ∀ t ∈ k.tasks, ∀ n ∈ t.scopes, k.isLive n
+  codeNums : k.code.Pairwise (·.1 ≠ ·.1)
+  codeOld : ∀ c ∈ k.code, c.1 < k.next
+  agree : k.code.Pairwise fun new old => old.2.fits new.2
+  scopesOld : ∀ s ∈ k.scopes, s.num < k.next
+  scopesChain : ∀ s ∈ k.scopes, s.chain.head? = some s.num
+  scopesNums : k.scopes.Pairwise (·.num ≠ ·.num)
+
+/-- The same task, somewhat later -/
+def Same (a b : Task) : Prop :=
+  a.id = b.id ∧ a.job.key = b.job.key ∧ a.scopes = b.scopes ∧ a.ver = b.ver ∧ a.fn = b.fn
+
+structure After (k k' : Control) : Prop where
+  next : k.next ≤ k'.next
+  tasks : ∀ t' ∈ k'.all, (∃ t ∈ k.all, Same t t') ∨ k.next ≤ t'.id
+  calls : ∀ t' ∈ k'.tasks, ∀ c, t'.wait = .call c → (∃ t ∈ k.tasks, t.wait = .call c ∧ Same t t') ∨ k.next ≤ c
+  code : ∀ c ∈ k'.code, c ∈ k.code ∨ k.next ≤ c.1
+  live : ∀ n, k'.isLive n → k.isLive n ∨ k.next ≤ n
+
+variable {k : Control} {t t' new : Task}
+
+theorem Same.rfl : Same t t := ⟨Eq.refl _, Eq.refl _, Eq.refl _, Eq.refl _, Eq.refl _⟩
+
+theorem Same.trans (h : Same a b) (h' : Same b c) : Same a c := by
+  obtain ⟨h1, h2, h3, h4, h5⟩ := h
+  obtain ⟨g1, g2, g3, g4, g5⟩ := h'
+  exact ⟨h1.trans g1, h2.trans g2, h3.trans g3, h4.trans g4, h5.trans g5⟩
+
+theorem After.rfl : After k k :=
+  ⟨Nat.le_refl _, fun t ht => .inl ⟨t, ht, .rfl⟩, fun t ht _ hc => .inl ⟨t, ht, hc, .rfl⟩, fun _ h => .inl h, fun _ h => .inl h⟩
+
+theorem After.trans (h : After a b) (h' : After b c) : After a c := by
+  have hn := h.next
+  refine ⟨Nat.le_trans h.next h'.next, ?_, ?_, ?_, ?_⟩
+  · intro t ht
+    rcases h'.tasks t ht with ⟨x, hx, hs⟩ | hx
+    · rcases h.tasks x hx with ⟨y, hy, hs'⟩ | hy
+      · exact .inl ⟨y, hy, hs'.trans hs⟩
+      · exact .inr (hs.1 ▸ hy)
+    · exact .inr (Nat.le_trans hn hx)
+  · intro t ht n hc
+    rcases h'.calls t ht n hc with ⟨x, hx, hw, hs⟩ | hx
+    · rcases h.calls x hx n hw with ⟨y, hy, hw', hs'⟩ | hy
+      · exact .inl ⟨y, hy, hw', hs'.trans hs⟩
+      · exact .inr hy
+    · exact .inr (Nat.le_trans hn hx)
+  · intro x hx
+    rcases h'.code x hx with hx | hx
+    · exact h.code x hx
+    · exact .inr (Nat.le_trans hn hx)
+  · intro n hl
+    rcases h'.live n hl with hl | hl
+    · exact h.live n hl
+    · exact .inr (Nat.le_trans hn hl)
+
+theorem Apart.symm (h : Apart a b) : Apart b a :=
+  ⟨Ne.symm h.1, fun c hb ha => h.2.1 c ha hb, fun hn he hs => h.2.2 (he ▸ hn) he.symm hs.symm⟩
+
+theorem apart_of_mem {l : List Task} (h : l.Pairwise Apart) (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b) : Apart a b := by
+  induction h with
+  | nil => simp at ha
+  | cons hx _ ih =>
+    rcases List.mem_cons.mp ha with rfl | ha' <;> rcases List.mem_cons.mp hb with rfl | hb'
+    · exact absurd rfl hne
+    · exact hx _ hb'
+    · exact (hx _ ha').symm
+    · exact ih ha' hb'
+
+/-! ## Tasks that only lose -/
+
+/-- `b` is the same task, and waits for no other call. -/
+def From (a b : Task) : Prop := Same a b ∧ ∀ c, b.wait = .call c → a.wait = .call c
+
+theorem Apart.from (h : Apart a b) (ha : From a a') (hb : From b b') : Apart a' b' := by
+  obtain ⟨⟨h1, h2, h3, _⟩, h4⟩ := ha
+  obtain ⟨⟨g1, g2, g3, _⟩, g4⟩ := hb
+  refine ⟨h1 ▸ g1 ▸ h.1, fun c hc hc' => h.2.1 c (h4 c hc) (g4 c hc'), ?_⟩
+  rw [← h2, ← g2, ← h3, ← g3]
+  exact h.2.2
+
+theorem Known.from (h : Known n code a) (ha : From a a') : Known n code a' := by
+  obtain ⟨⟨h1, _, _, h2, h3⟩, h4⟩ := ha
+  unfold Known at *
+  rw [← h1, ← h2, ← h3]
+  exact ⟨h.1, fun c hc => h.2.1 c (h4 c hc), h.2.2⟩
+
+theorem Known.mono (h : Known n code a) (hn : n ≤ n') : Known n' code a :=
+  ⟨Nat.lt_of_lt_of_le h.1 hn, fun c hc => Nat.lt_of_lt_of_le (h.2.1 c hc) hn, h.2.2⟩
+
+theorem TasksGood.mono (h : TasksGood n code l) (hn : n ≤ n') : TasksGood n' code l :=
+  ⟨fun t ht => (h.known t ht).mono hn, h.apart⟩
+
+theorem TasksGood.sub (h : TasksGood n code l) (hs : l'.Sublist l) : TasksGood n code l' :=
+  ⟨fun t ht => h.known t (hs.subset ht), h.apart.sublist hs⟩
+
+theorem TasksGood.map (h : TasksGood n code l) (f : Task → Task) (hf : ∀ t, From t (f t)) : TasksGood n code (l.map f) := by
+  constructor
+  · intro t ht
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+    exact (h.known x hx).from (hf x)
+  · exact List.pairwise_map.mpr (h.apart.imp fun hab => hab.from (hf _) (hf _))
+
+theorem TasksGood.cons (h : TasksGood n code l) (ht : Known n code t) (ha : ∀ x ∈ l, Apart t x) : TasksGood n code (t :: l) :=
+  ⟨fun x hx => by
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact ht
+    · exact h.known x hx, List.pairwise_cons.mpr ⟨ha, h.apart⟩⟩
+
+theorem TasksGood.last (h : TasksGood n code (t :: l)) : TasksGood n code (l ++ [t]) := by
+  have hp := List.pairwise_cons.mp h.apart
+  refine ⟨fun x hx => h.known x ?_, ?_⟩
+  · simp only [List.mem_append, List.mem_singleton] at hx
+    simp [Or.comm.mp hx]
+  · rw [List.pairwise_append]
+    refine ⟨hp.2, by simp, ?_⟩
+    intro a ha b hb
+    simp only [List.mem_singleton] at hb
+    exact hb ▸ (hp.1 a ha).symm
+
+theorem free_from (over : List Nat) (a : Answer) (t : Task) : From t (t.free over a) := by
+  unfold Task.free
+  split
+  · split
+    · exact ⟨.rfl, by simp⟩
+    · exact ⟨.rfl, fun _ h => h⟩
+  · split
+    · exact ⟨.rfl, by simp⟩
+    · exact ⟨.rfl, fun _ h => h⟩
+  · exact ⟨.rfl, fun _ h => h⟩
+
+/-! ## The pieces of a step -/
+
+/-- What `stop` does to the tasks -/
+theorem stop_tasks (k : Control) (which : Task → Bool) : ∃ f : Task → Task, (∀ t, From t (f t)) ∧
+    (k.stop which).control = { k with tasks := (k.tasks.filter (!which ·)).map f } :=
+  ⟨_, free_from _ _, rfl⟩
+
+theorem stop_sub (k : Control) (which : Task → Bool) :
+    (k.running.toList ++ k.tasks.filter (!which ·)).Sublist k.all :=
+  List.Sublist.append (List.Sublist.refl _) List.filter_sublist
+
+theorem all_map (run : Option Task) (l : List Task) (f : Task → Task) (hf : ∀ t, From t (f t))
+    (h : TasksGood n code (run.toList ++ l)) : TasksGood n code (run.toList ++ l.map f) := by
+  cases run with
+  | none => exact h.map f hf
+  | some t =>
+    have hp := List.pairwise_cons.mp h.apart
+    have hl : TasksGood n code l := ⟨fun x hx => h.known x (by simp [hx]), hp.2⟩
+    refine (hl.map f hf).cons (h.known t (by simp)) ?_
+    intro x hx
+    obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+    exact (hp.1 y hy).from ⟨.rfl, fun _ h => h⟩ (hf y)
+
+theorem stop_good (h : Good k) (which : Task → Bool) : Good (k.stop which).control ∧ After k (k.stop which).control := by
+  obtain ⟨f, hf, he⟩ := stop_tasks k which
+  rw [he]
+  constructor
+  · refine { h with tasks := ?_, live := ?_ }
+    · exact all_map k.running _ f hf (h.tasks.sub (stop_sub k which))
+    · intro t ht n hn
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+      exact h.live x (List.mem_filter.mp hx).1 n ((hf x).1.2.2.1 ▸ hn)
+  · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+    · intro t ht
+      rcases List.mem_append.mp ht with ht | ht
+      · exact .inl ⟨t, List.mem_append.mpr (.inl ht), .rfl⟩
+      · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+        exact .inl ⟨x, List.mem_append.mpr (.inr (List.mem_filter.mp hx).1), (hf x).1⟩
+    · intro t ht c hc
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+      exact .inl ⟨x, (List.mem_filter.mp hx).1, (hf x).2 c hc, (hf x).1⟩
+
+/-- `k` with `t` running -/
+abbrev Control.with (k : Control) (t : Task) : Control := { k with running := some t }
+
+theorem over_good (h : Good (k.with t)) (a : Answer) : Good (k.over t a) ∧ After (k.with t) (k.over t a) := by
+  have hf := free_from [t.id] a
+  constructor
+  · refine { h with tasks := ?_, live := ?_ }
+    · exact (h.tasks.sub (l' := k.tasks) (List.sublist_cons_self _ _)).map _ hf
+    · intro x hx n hn
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact h.live y hy n ((hf y).1.2.2.1 ▸ hn)
+  · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+    · intro x hx
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact .inl ⟨y, List.mem_cons_of_mem _ hy, (hf y).1⟩
+    · intro x hx c hc
+      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+      exact .inl ⟨y, hy, (hf y).2 c hc, (hf y).1⟩
+
+/-- The running task went on, without a new call. -/
+theorem same_good (h : Good (k.with t)) (hf : From t t') : Good (k.with t') ∧ After (k.with t) (k.with t') := by
+  constructor
+  · refine { h with tasks := ?_ }
+    have hp := List.pairwise_cons.mp h.tasks.apart
+    exact (h.tasks.sub (l' := k.tasks) (List.sublist_cons_self _ _)).cons ((h.tasks.known t (by simp [Control.all])).from hf)
+      fun x hx => (hp.1 x hx).from hf ⟨.rfl, fun _ h => h⟩
+  · refine ⟨Nat.le_refl _, ?_, fun x hx c hc => .inl ⟨x, hx, hc, .rfl⟩, fun _ h => .inl h, fun _ h => .inl h⟩
+    intro x hx
+    rcases List.mem_cons.mp hx with rfl | hx
+    · exact .inl ⟨t, List.mem_cons_self, hf.1⟩
+    · exact .inl ⟨x, List.mem_cons_of_mem _ hx, .rfl⟩
+
+/-- Taking a number that nobody uses -/
+theorem next_good (h : Good k) (hn : k.next ≤ n) : Good { k with next := n } ∧ After k { k with next := n } := by
+  constructor
+  · exact { h with
+      tasks := h.tasks.mono hn
+      codeOld := fun c hc => Nat.lt_of_lt_of_le (h.codeOld c hc) hn
+      scopesOld := fun s hs => Nat.lt_of_lt_of_le (h.scopesOld s hs) hn }
+  · exact ⟨hn, fun t ht => .inl ⟨t, ht, .rfl⟩, fun t ht _ hc => .inl ⟨t, ht, hc, .rfl⟩, fun _ h => .inl h, fun _ h => .inl h⟩
+
+theorem pause_good (h : Good (k.with t)) (hold : ∀ c, t.wait ≠ .call c) (outs : List Out) :
+    Good (pause k t outs).control ∧ After (k.with t) (pause k t outs).control := by
+  unfold pause
+  split
+  · next hl =>
+    have hf : From t { t with part := t.part + 1 } := ⟨.rfl, fun _ h => h⟩
+    have h' := same_good h hf
+    constructor
+    · refine { h'.1 with tasks := h'.1.tasks.last, live := ?_ }
+      intro x hx n hn
+      rcases List.mem_append.mp hx with hx | hx
+      · exact h.live x hx n hn
+      · simp only [List.mem_singleton] at hx
+        subst hx
+        exact List.all_eq_true.mp hl n hn
+    · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+      · intro x (hx : x ∈ k.tasks ++ [_])
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl ⟨x, List.mem_cons_of_mem _ hx, .rfl⟩
+        · simp only [List.mem_singleton] at hx
+          exact .inl ⟨t, List.mem_cons_self, hx ▸ hf.1⟩
+      · intro x hx c hc
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl ⟨x, hx, hc, .rfl⟩
+        · simp only [List.mem_singleton] at hx
+          subst hx
+          exact absurd hc (hold c)
+  · exact over_good h .bug
+
+/-- Pausing with a new call -/
+theorem call_good (h : Good (k.with t)) (outs : List Out) (hw : From { t with wait := .got .bug } { t' with wait := .got .bug })
+    (ht : t'.wait = .call k.next) :
+    Good (pause { k with next := k.next + 1 } t' outs).control ∧
+      After (k.with t) (pause { k with next := k.next + 1 } t' outs).control := by
+  have hs : Same t t' := hw.1
+  have known := h.tasks.known t (by simp [Control.all])
+  have hp := List.pairwise_cons.mp h.tasks.apart
+  have hk : TasksGood (k.next + 1) k.code (t' :: k.tasks) := by
+    refine ((h.tasks.sub (l' := k.tasks) (List.sublist_cons_self _ _)).mono (Nat.le_succ _)).cons ?_ ?_
+    · refine ⟨hs.1 ▸ Nat.lt_succ_of_lt known.1, fun c hc => ?_, hs.2.2.2.1 ▸ hs.2.2.2.2 ▸ known.2.2⟩
+      rw [ht] at hc
+      cases hc
+      exact Nat.lt_succ_self _
+    · intro x hx
+      have ha := hp.1 x hx
+      refine ⟨hs.1 ▸ ha.1, fun c hc hxc => ?_, hs.2.1 ▸ hs.2.2.1 ▸ ha.2.2⟩
+      rw [ht] at hc
+      cases hc
+      exact Nat.lt_irrefl _ ((h.tasks.known x (List.mem_cons_of_mem _ hx)).2.1 _ hxc)
+  have hn := next_good (n := k.next + 1) h (Nat.le_succ _)
+  have hg : Good (({ k with next := k.next + 1 } : Control).with t') := { hn.1 with tasks := hk }
+  unfold pause
+  split
+  · next hl =>
+    have hg := (same_good hg (t' := { t' with part := t'.part + 1 }) ⟨.rfl, fun _ h => h⟩).1
+    constructor
+    · refine { hg with tasks := hg.tasks.last, live := ?_ }
+      intro x hx n hn
+      rcases List.mem_append.mp hx with hx | hx
+      · exact h.live x hx n hn
+      · simp only [List.mem_singleton] at hx
+        subst hx
+        exact List.all_eq_true.mp hl n hn
+    · refine ⟨Nat.le_succ _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+      · intro x (hx : x ∈ k.tasks ++ [_])
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl ⟨x, List.mem_cons_of_mem _ hx, .rfl⟩
+        · simp only [List.mem_singleton] at hx
+          exact .inl ⟨t, List.mem_cons_self, hx ▸ hs⟩
+      · intro x hx c hc
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl ⟨x, hx, hc, .rfl⟩
+        · simp only [List.mem_singleton] at hx
+          subst hx
+          rw [show ({ t' with part := t'.part + 1 } : Task).wait = t'.wait from rfl, ht] at hc
+          cases hc
+          exact .inr (Nat.le_refl _)
+  · have ho := over_good hg .bug
+    refine ⟨ho.1, ?_⟩
+    have : After (k.with t) (({ k with next := k.next + 1 } : Control).with t') := by
+      refine ⟨Nat.le_succ _, ?_, fun x hx c hc => .inl ⟨x, hx, hc, .rfl⟩, fun _ h => .inl h, fun _ h => .inl h⟩
+      intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact .inl ⟨t, List.mem_cons_self, hs⟩
+      · exact .inl ⟨x, List.mem_cons_of_mem _ hx, .rfl⟩
+    exact this.trans ho.2
+
+/-- A new task, with a number of its own and a run that nobody else has -/
+theorem add_good (h : Good (k.with t)) (hid : new.id = k.next) (hw : ∀ c, new.wait ≠ .call c)
+    (hv : ∃ m, (new.ver, m) ∈ k.code ∧ m.funs.any (·.1 = new.fn)) (hl : ∀ n ∈ new.scopes, k.isLive n)
+    (hr : ∀ x ∈ t :: k.tasks, new.job.key ≠ none → new.job.key = x.job.key → new.scopes ≠ x.scopes) :
+    Good (({ k with next := k.next + 1, tasks := k.tasks ++ [new] } : Control).with t) ∧
+      After (k.with t) (({ k with next := k.next + 1, tasks := k.tasks ++ [new] } : Control).with t) := by
+  have hn := next_good (n := k.next + 1) h (Nat.le_succ _)
+  constructor
+  · refine { hn.1 with tasks := ?_, live := ?_ }
+    · refine TasksGood.last (l := t :: k.tasks) (hn.1.tasks.cons ?_ ?_)
+      · exact ⟨hid ▸ Nat.lt_succ_self _, fun c hc => absurd hc (hw c), hv⟩
+      · intro x hx
+        refine ⟨fun he => ?_, fun c hc => absurd hc (hw c), hr x hx⟩
+        have := (h.tasks.known x hx).1
+        rw [← he, hid] at this
+        exact Nat.lt_irrefl _ this
+    · intro x hx n hn
+      rcases List.mem_append.mp hx with hx | hx
+      · exact h.live x hx n hn
+      · simp only [List.mem_singleton] at hx
+        exact hl n (hx ▸ hn)
+  · refine ⟨Nat.le_succ _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+    · intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact .inl ⟨x, List.mem_cons_self, .rfl⟩
+      · have hx : x ∈ k.tasks ++ [new] := hx
+        rcases List.mem_append.mp hx with hx | hx
+        · exact .inl ⟨x, List.mem_cons_of_mem _ hx, .rfl⟩
+        · simp only [List.mem_singleton] at hx
+          exact .inr (hx ▸ hid ▸ Nat.le_refl _)
+    · intro x hx c hc
+      rcases List.mem_append.mp hx with hx | hx
+      · exact .inl ⟨x, hx, hc, .rfl⟩
+      · simp only [List.mem_singleton] at hx
+        exact absurd hc (hx ▸ hw c)
+
+/-! ## Scopes -/
+
+theorem isLive_iff {k : Control} : k.isLive n ↔ ∃ s ∈ k.scopes, s.num = n ∧ s.live = true := by
+  simp [Control.isLive]
+
+theorem shut_good (h : Good k) (which : Scope → Bool) : Good (k.shut which).control ∧ After k (k.shut which).control := by
+  unfold Control.shut
+  simp only
+  generalize (k.scopes.filter fun s => s.live && which s).map (·.num) = gone
+  let close (s : Scope) : Scope := if s.chain.any (· ∈ gone) then { s with live := false } else s
+  have num (s : Scope) : (close s).num = s.num := by unfold close; split <;> rfl
+  have chain (s : Scope) : (close s).chain = s.chain := by unfold close; split <;> rfl
+  have live (s : Scope) : (close s).live = true → s.live = true := by unfold close; split <;> simp
+  let k1 : Control := { k with scopes := k.scopes.map close }
+  show Good (k1.stop fun t => !t.scopes.all k1.isLive).control ∧ After k (k1.stop fun t => !t.scopes.all k1.isLive).control
+  obtain ⟨f, hf, he⟩ := stop_tasks k1 fun t => !t.scopes.all k1.isLive
+  rw [he]
+  constructor
+  · refine ⟨?_, ?_, h.codeNums, h.codeOld, h.agree, ?_, ?_, ?_⟩
+    · exact all_map k.running _ f hf (h.tasks.sub (stop_sub k _))
+    · intro t ht n hn
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+      have hx := (List.mem_filter.mp hx).2
+      rw [Bool.not_not, List.all_eq_true] at hx
+      exact hx n ((hf x).1.2.2.1 ▸ hn)
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
+      rw [num]
+      exact h.scopesOld x hx
+    · intro s hs
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
+      rw [num, chain]
+      exact h.scopesChain x hx
+    · exact List.pairwise_map.mpr (h.scopesNums.imp fun hab => by rwa [num, num])
+  · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, ?_⟩
+    · intro t ht
+      rcases List.mem_append.mp ht with ht | ht
+      · exact .inl ⟨t, List.mem_append.mpr (.inl ht), .rfl⟩
+      · obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+        exact .inl ⟨x, List.mem_append.mpr (.inr (List.mem_filter.mp hx).1), (hf x).1⟩
+    · intro t ht c hc
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+      exact .inl ⟨x, (List.mem_filter.mp hx).1, (hf x).2 c hc, (hf x).1⟩
+    · intro n hn
+      obtain ⟨s, hs, hsn, hsl⟩ := isLive_iff.mp hn
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hs
+      exact .inl (isLive_iff.mpr ⟨x, hx, num x ▸ hsn, live x hsl⟩)
+
+theorem open_good (h : Good k) (chain : List Nat) (kind key : Nat) :
+    Good (k.openScope chain kind key).control ∧ After k (k.openScope chain kind key).control := by
+  unfold Control.openScope
+  split
+  · exact ⟨h, .rfl⟩
+  · split
+    · exact ⟨h, .rfl⟩
+    · have hs := shut_good h (·.isIn chain kind)
+      have hnext : (k.shut (·.isIn chain kind)).control.next = k.next := rfl
+      have hn := next_good (n := k.next + 1) hs.1 (hnext ▸ Nat.le_succ _)
+      show Good { (k.shut (·.isIn chain kind)).control with next := k.next + 1, scopes := _ ++ [_] } ∧
+        After k { (k.shut (·.isIn chain kind)).control with next := k.next + 1, scopes := _ ++ [_] }
+      generalize (k.shut (·.isIn chain kind)).control = k1 at *
+      have grow (n : Nat) (hl : k1.isLive n) (new : Scope) :
+          ({ k1 with next := k.next + 1, scopes := k1.scopes ++ [new] } : Control).isLive n := by
+        obtain ⟨s, hs, h⟩ := isLive_iff.mp hl
+        exact isLive_iff.mpr ⟨s, List.mem_append.mpr (.inl hs), h⟩
+      constructor
+      · refine ⟨hn.1.tasks, fun t ht n hn => grow n (hs.1.live t ht n hn) _, hn.1.codeNums, hn.1.codeOld, hn.1.agree,
+          ?_, ?_, ?_⟩
+        · intro s hs
+          rcases List.mem_append.mp hs with hs | hs
+          · exact hn.1.scopesOld s hs
+          · simp only [List.mem_singleton] at hs
+            subst hs
+            exact Nat.lt_succ_self _
+        · intro s hs
+          rcases List.mem_append.mp hs with hs | hs
+          · exact hn.1.scopesChain s hs
+          · simp only [List.mem_singleton] at hs
+            exact hs ▸ rfl
+        · refine List.pairwise_append.mpr ⟨hs.1.scopesNums, by simp, ?_⟩
+          intro a ha b hb
+          simp only [List.mem_singleton] at hb
+          exact hb ▸ Nat.ne_of_lt (hnext ▸ hs.1.scopesOld a ha)
+      · refine hs.2.trans ⟨hnext ▸ Nat.le_succ _, hn.2.tasks, hn.2.calls, hn.2.code, ?_⟩
+        intro n hl
+        obtain ⟨s, hs, hsn, hsl⟩ := isLive_iff.mp hl
+        rcases List.mem_append.mp hs with hs | hs
+        · exact .inl (isLive_iff.mpr ⟨s, hs, hsn, hsl⟩)
+        · simp only [List.mem_singleton] at hs
+          subst hs
+          exact .inr (hnext ▸ hsn ▸ Nat.le_refl _)
+
+/-- Opening doesn't look at the running task. -/
+theorem open_with (k : Control) (t : Task) (chain : List Nat) (kind key : Nat) :
+    ((k.with t).openScope chain kind key).control = { (k.openScope chain kind key).control with running := some t } := by
+  have live : (k.with t).isLive = k.isLive := rfl
+  unfold Control.openScope
+  rw [live]
+  by_cases h1 : (!chain.all k.isLive || chain.isEmpty) = true
+  · rw [ite_eq_left h1, ite_eq_left h1]
+  · rw [ite_eq_right h1, ite_eq_right h1]
+    by_cases h2 : (k.scopes.any fun s => s.live && s.isIn chain kind && s.key = key) = true
+    · rw [ite_eq_left h2, ite_eq_left h2]
+    · rw [ite_eq_right h2, ite_eq_right h2]
+      rfl
+
+/-! ## A step of a task -/
+
+theorem over_same (h : Good (k.with t)) (hf : From t t') (a : Answer) :
+    Good (k.over t' a) ∧ After (k.with t) (k.over t' a) := by
+  have h' := same_good h hf
+  have ho := over_good h'.1 a
+  exact ⟨ho.1, h'.2.trans ho.2⟩
+
+theorem resume_good (h : Good (k.with t)) (a : Answer) :
+    Good (resume k t a).control ∧ After (k.with t) (resume k t a).control := by
+  cases a with
+  | ok v => exact same_good h ⟨.rfl, fun _ h => h⟩
+  | failed =>
+    simp only [resume]
+    split
+    · exact over_good h _
+    · exact same_good h ⟨.rfl, fun _ h => h⟩
+  | bug => exact over_good h _
+
+theorem wait_good (h : Good (k.with t)) (hs : Same t t') (hw : ∀ c, t'.wait ≠ .call c) (outs : List Out) :
+    Good (pause k t' outs).control ∧ After (k.with t) (pause k t' outs).control := by
+  have h' := same_good h ⟨hs, fun c hc => absurd hc (hw c)⟩
+  have hp := pause_good h'.1 hw outs
+  exact ⟨hp.1, h'.2.trans hp.2⟩
+
+theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
+    Good (exec k m t i).control ∧ After (k.with t) (exec k m t i).control := by
+  have go {t' : Task} (hs : Same t t') (hw : t'.wait = t.wait) : Good (k.with t') ∧ After (k.with t) (k.with t') :=
+    same_good h ⟨hs, fun c hc => hw ▸ hc⟩
+  have over (a : Answer) := over_good h a
+  cases i with
+  | num r n => exact go .rfl rfl
+  | add r a n => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | read r up name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | write up name a => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | make r => exact go .rfl rfl
+  | get r a name => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | set a name r => simp only [exec]; split <;> first | exact go .rfl rfl | exact over _
+  | call r effect a undo => exact call_good h _ ⟨.rfl, fun _ h => h⟩ rfl
+  | single r name up a undo =>
+    simp only [exec]
+    split
+    · split
+      · refine wait_good h ?_ ?_ _ <;> first | exact .rfl | simp
+      · refine wait_good h ?_ ?_ _ <;> first | exact .rfl | simp
+    · next hf =>
+      split
+      · exact over _
+      · next hc =>
+        have yes {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp at h ⊢
+        rw [Bool.or_eq_true, Bool.or_eq_true, not_or, not_or] at hc
+        have hl := List.all_eq_true.mp (yes hc.1.2)
+        obtain ⟨⟨v, m⟩, hc, hv⟩ := List.any_eq_true.mp (yes hc.2)
+        rw [Bool.and_eq_true, decide_eq_true_eq] at hv
+        have ha := add_good
+          (new :=
+            { id := k.next, job := .single name (t.regs.getD a (.num 0)), scopes := t.scopes.drop up, ver := t.ver
+              fn := name, regs := newRegs (t.regs.getD a (.num 0)), wait := .got (.ok (t.regs.getD a (.num 0))) })
+          h rfl (by simp) ⟨m, by rw [← hv.1]; exact hc, hv.2⟩ hl (by
+            intro x hx _ hk hs
+            have := List.find?_eq_none.mp hf x hx
+            cases hj : x.job <;> simp [hj, Job.key] at hk this
+            exact this hk.symm hs.symm)
+        have hw := wait_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }) ha.1 .rfl
+          (by simp) [.began k.next t.ver]
+        exact ⟨hw.1, ha.2.trans hw.2⟩
+  | enter up kind key =>
+    have h1 := open_good h (t.scopes.drop up) kind key
+    rw [open_with] at h1
+    have h2 := same_good (t' := { t with place := t.place + 1 }) h1.1 ⟨.rfl, fun _ h => h⟩
+    exact ⟨h2.1, h1.2.trans h2.2⟩
+  | exit up kind =>
+    have h1 := shut_good h (·.isIn (t.scopes.drop up) kind)
+    have h2 := same_good (t := t) (t' := { t with place := t.place + 1 })
+      (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) h1.1 ⟨.rfl, fun _ h => h⟩
+    exact ⟨h2.1, h1.2.trans h2.2⟩
+  | done a => exact over _
+  | fail => exact over _
+  | bug => exact over _
+
+/-! ## Between events -/
+
+/-- At most two versions, and an old one only as long as a task needs it. -/
+structure Tidy (k : Control) : Prop where
+  two : k.code.length ≤ 2
+  used : k.running = none → ∀ c ∈ k.code.drop 1, k.tasks.any (·.ver = c.1) = true
+
+theorem tidy_code (k : Control) : k.tidy.code.Sublist k.code := by
+  unfold Control.tidy
+  have := (List.Sublist.refl (k.code.take 1)).append (List.filter_sublist (l := k.code.drop 1)
+    (p := fun c => k.tasks.any (·.ver = c.1)))
+  rwa [List.take_append_drop] at this
+
+theorem tidy_live (k : Control) (n : Nat) : k.tidy.isLive n = k.isLive n := by
+  rw [Bool.eq_iff_iff, isLive_iff, isLive_iff]
+  constructor
+  · rintro ⟨s, hs, h⟩
+    exact ⟨s, (List.mem_filter.mp hs).1, h⟩
+  · rintro ⟨s, hs, h⟩
+    exact ⟨s, List.mem_filter.mpr ⟨hs, h.2⟩, h⟩
+
+theorem tidy_good (h : Good k) (hr : k.running = none) : Good k.tidy ∧ After k k.tidy := by
+  have hall : k.tidy.all = k.all := rfl
+  constructor
+  · refine ⟨⟨?_, h.tasks.apart⟩, ?_, h.codeNums.sublist (tidy_code k), fun c hc => h.codeOld c ((tidy_code k).subset hc),
+      h.agree.sublist (tidy_code k), fun s hs => h.scopesOld s (List.mem_filter.mp hs).1,
+      fun s hs => h.scopesChain s (List.mem_filter.mp hs).1, h.scopesNums.sublist List.filter_sublist⟩
+    · intro t ht
+      rw [hall] at ht
+      obtain ⟨h1, h2, m, hm, hf⟩ := h.tasks.known t ht
+      refine ⟨h1, h2, m, ?_, hf⟩
+      have hm' := hm
+      rw [← List.take_append_drop 1 k.code] at hm'
+      refine List.mem_append.mpr ((List.mem_append.mp hm').imp id fun hm => List.mem_filter.mpr ⟨hm, ?_⟩)
+      have : t ∈ k.tasks := by simpa [Control.all, hr] using ht
+      exact List.any_eq_true.mpr ⟨t, this, by simp⟩
+    · intro t ht n hn
+      rw [tidy_live]
+      exact h.live t ht n hn
+  · exact ⟨Nat.le_refl _, fun t ht => .inl ⟨t, ht, .rfl⟩, fun t ht _ hc => .inl ⟨t, ht, hc, .rfl⟩,
+      fun c hc => .inl ((tidy_code k).subset hc), fun n hn => .inl (tidy_live k n ▸ hn)⟩
+
+theorem tidy_used (k : Control) : ∀ c ∈ k.tidy.code.drop 1, k.tidy.tasks.any (·.ver = c.1) = true := by
+  intro c hc
+  unfold Control.tidy at hc
+  cases hk : k.code with
+  | nil => simp [hk] at hc
+  | cons x rest =>
+    simp only [hk, List.take_succ_cons, List.take_zero, List.drop_succ_cons, List.drop_zero, List.cons_append,
+      List.nil_append] at hc
+    exact (List.mem_filter.mp hc).2
+
+/-- Any step whose plan is tidied, when it didn't add a version -/
+theorem plan_tidy {p : Plan} (h : Good p.control) (ha : After k p.control) (hc : p.control.code.length ≤ 2) :
+    (Good p.tidy.control ∧ After k p.tidy.control) ∧ Tidy p.tidy.control := by
+  unfold Plan.tidy
+  split
+  · next hr => exact ⟨⟨h, ha⟩, hc, fun hn => by simp [hn] at hr⟩
+  · next hr =>
+    have hr : p.control.running = none := by simpa using hr
+    have ht := tidy_good h hr
+    exact ⟨⟨ht.1, ha.trans ht.2⟩, Nat.le_trans (tidy_code _).length_le hc, fun _ => tidy_used _⟩
+
+theorem start_good (h : Good k) (hr : k.running = none) (scope fn : Nat) (job : Job) (input : Val)
+    (hj : ∀ s ∈ k.scopes, s.num = scope → ∀ x ∈ k.tasks, job.key ≠ none → job.key = x.job.key → s.chain ≠ x.scopes) :
+    Good (k.start scope fn job input).control ∧ After k (k.start scope fn job input).control := by
+  unfold Control.start
+  split
+  · next s ver code rest hf hc =>
+    split
+    · next hfn =>
+      have hs := List.mem_of_find?_eq_some hf
+      have hsn := List.find?_some hf
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at hsn
+      have hn := next_good (n := k.next + 1) h (Nat.le_succ _)
+      have hall : k.all = k.tasks := by simp [Control.all, hr]
+      have ht := hn.1.tasks
+      rw [show Control.all { k with next := k.next + 1 } = k.all from rfl, hall] at ht
+      constructor
+      · refine { hn.1 with tasks := TasksGood.cons ht ?_ ?_ }
+        · exact ⟨Nat.lt_succ_self _, by simp, code, by simp [hc], hfn⟩
+        · intro x hx
+          refine ⟨fun he => ?_, by simp, fun hn he => hj s hs hsn.1 x hx hn he⟩
+          have := (h.tasks.known x (hall ▸ hx)).1
+          rw [← he] at this
+          exact Nat.lt_irrefl _ this
+      · refine ⟨Nat.le_succ _, ?_, hn.2.calls, hn.2.code, hn.2.live⟩
+        intro x hx
+        rcases List.mem_cons.mp hx with rfl | hx
+        · exact .inr (Nat.le_refl _)
+        · exact .inl ⟨x, hall ▸ hx, .rfl⟩
+    · exact ⟨h, .rfl⟩
+  · exact ⟨h, .rfl⟩
+
+/-- A waiting task goes on: it's taken out of those that wait. -/
+theorem taken_good (h : Good k) (hr : k.running = none) (ht : t ∈ k.tasks) :
+    Good (({ k with tasks := k.tasks.filter (·.id ≠ t.id) } : Control).with t) ∧
+      After k (({ k with tasks := k.tasks.filter (·.id ≠ t.id) } : Control).with t) := by
+  have hall : k.all = k.tasks := by simp [Control.all, hr]
+  have hg := hall ▸ h.tasks
+  constructor
+  · refine { h with tasks := (hg.sub List.filter_sublist).cons (hg.known t ht) ?_, live := ?_ }
+    · intro x hx
+      have hx := List.mem_filter.mp hx
+      refine apart_of_mem hg.apart ht hx.1 fun he => ?_
+      simp [he] at hx
+    · exact fun x hx => h.live x (List.mem_filter.mp hx).1
+  · refine ⟨Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩
+    · intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact .inl ⟨x, hall ▸ ht, .rfl⟩
+      · exact .inl ⟨x, hall ▸ (List.mem_filter.mp hx).1, .rfl⟩
+    · exact fun x hx c hc => .inl ⟨x, (List.mem_filter.mp hx).1, hc, .rfl⟩
+
+/-! ## A new version -/
+
+theorem stop_code (k : Control) (which : Task → Bool) : (k.stop which).control.code = k.code := rfl
+
+theorem load_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (new : Module) (now : Bool) :
+    (Good (k.load new now).tidy.control ∧ After k (k.load new now).tidy.control) ∧ Tidy (k.load new now).tidy.control := by
+  unfold Control.load
+  simp only
+  split
+  · exact plan_tidy h .rfl ht.two
+  · generalize hfits : k.code.all (·.2.fits new) = fits
+    generalize hfull : (decide (k.code.length ≥ 2) && k.code.all fun c => k.tasks.any (·.ver = c.1)) = full
+    generalize hlast : (k.code.getLast?.map (·.1)).getD 0 = last
+    let which : Task → Bool := fun t => !fits || (full && t.ver = last)
+    have hs := stop_good h which
+    have hsr : (k.stop which).control.running = none := hr
+    have hnum : (k.stop which).control.next = k.next := rfl
+    have hcode : (k.stop which).control.code = k.code := rfl
+    have stays : ∀ t ∈ (k.stop which).control.tasks, which t = false := by
+      obtain ⟨f, hf, he⟩ := stop_tasks k which
+      rw [he]
+      intro t ht
+      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+      have hx := (List.mem_filter.mp hx).2
+      have hv := (hf x).1.2.2.2.1
+      simp only [which, ← hv]
+      cases hw : which x
+      · exact hw
+      · rw [hw] at hx; cases hx
+    have hn := next_good (n := k.next + 1) hs.1 (hnum ▸ Nat.le_succ _)
+    let k2 (k1 : Control) (ops outs) : Plan :=
+      ⟨{ k1 with next := k.next + 1, code := (k.next, new) :: k.code }, ops, outs⟩
+    show (Good (k2 (k.stop which).control _ _).tidy.control ∧ After k (k2 (k.stop which).control _ _).tidy.control) ∧
+      Tidy (k2 (k.stop which).control _ _).tidy.control
+    simp only [k2]
+    clear k2
+    generalize (k.stop which).control = k1 at *
+    unfold Plan.tidy
+    simp only [hsr, Option.isSome_none, Bool.false_eq_true, ite_false]
+    -- Everything that stays when it doesn't fit is nothing at all, so the code goes too.
+    have hused : ∀ c ∈ k.code, k1.tasks.any (·.ver = c.1) = true → fits = true := by
+      intro c _ hc
+      obtain ⟨t, ht, _⟩ := List.any_eq_true.mp hc
+      have := stays t ht
+      simp only [which, Bool.or_eq_false_iff, Bool.not_eq_false'] at this
+      exact this.1
+    generalize hk2 : ({ k1 with next := k.next + 1, code := (k.next, new) :: k.code, running := none } : Control) = k2
+    have hcode2 : k2.tidy.code = (k.next, new) :: k.code.filter fun c => k1.tasks.any (·.ver = c.1) := by
+      subst hk2; simp [Control.tidy]
+    have hnums : ((k.next, new) :: k.code).Pairwise (·.1 ≠ ·.1) :=
+      List.pairwise_cons.mpr ⟨fun c hc => Ne.symm (Nat.ne_of_lt (h.codeOld c hc)), h.codeNums⟩
+    have hsub : k2.tidy.code.Sublist ((k.next, new) :: k.code) := by
+      rw [hcode2]; exact List.filter_sublist.cons_cons _
+    have hall : k2.tidy.all = k1.tasks := by subst hk2; simp [Control.all, Control.tidy]
+    have hall1 : k1.all = k1.tasks := by simp [Control.all, hsr]
+    refine ⟨⟨⟨⟨?_, ?_⟩, ?_, hnums.sublist hsub, ?_, ?_, ?_, ?_, ?_⟩, ?_⟩, ?_, ?_⟩
+    · intro t ht
+      rw [hall, ← hall1] at ht
+      obtain ⟨h1, h2, m, hm, hf⟩ := hn.1.tasks.known t ht
+      have hnext : k2.tidy.next = k.next + 1 := by subst hk2; rfl
+      refine ⟨hnext ▸ h1, hnext ▸ h2, m, ?_, hf⟩
+      rw [hcode2]
+      refine List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hcode ▸ hm, ?_⟩)
+      exact List.any_eq_true.mpr ⟨t, hall1 ▸ ht, by simp⟩
+    · rw [hall, ← hall1]; exact hs.1.tasks.apart
+    · intro t ht n hn'
+      rw [tidy_live]
+      subst hk2
+      exact hs.1.live t ht n hn'
+    · intro c hc
+      have hnext : k2.tidy.next = k.next + 1 := by subst hk2; rfl
+      rw [hnext]
+      rcases List.mem_cons.mp (hsub.subset hc) with rfl | hc
+      · exact Nat.lt_succ_self _
+      · exact Nat.lt_succ_of_lt (h.codeOld c hc)
+    · rw [hcode2]
+      refine List.pairwise_cons.mpr ⟨fun c hc => ?_, h.agree.sublist List.filter_sublist⟩
+      have hc := List.mem_filter.mp hc
+      have := hused c hc.1 hc.2
+      rw [← hfits] at this
+      exact List.all_eq_true.mp this c hc.1
+    · intro s hs'
+      have hnext : k2.tidy.next = k.next + 1 := by subst hk2; rfl
+      rw [hnext]
+      have hs' := (List.mem_filter.mp hs').1
+      subst hk2
+      exact hn.1.scopesOld s hs'
+    · intro s hs'
+      have hs' := (List.mem_filter.mp hs').1
+      subst hk2
+      exact hs.1.scopesChain s hs'
+    · subst hk2
+      exact hs.1.scopesNums.sublist List.filter_sublist
+    · have hnext : k2.tidy.next = k.next + 1 := by subst hk2; rfl
+      refine ⟨hnext ▸ Nat.le_succ _, ?_, ?_, ?_, ?_⟩
+      · intro t ht
+        rw [hall, ← hall1] at ht
+        exact hs.2.tasks t ht
+      · intro t ht
+        have ht : t ∈ k1.tasks := by subst hk2; exact ht
+        exact hs.2.calls t ht
+      · intro c hc
+        rcases List.mem_cons.mp (hsub.subset hc) with rfl | hc
+        · exact .inr (Nat.le_refl _)
+        · exact .inl hc
+      · intro n hl
+        rw [tidy_live] at hl
+        subst hk2
+        exact hs.2.live n hl
+    · -- At most one old version is left.
+      rw [hcode2, List.length_cons]
+      refine Nat.succ_le_succ ?_
+      have h2 := ht.two
+      cases hk : k.code with
+      | nil => simp
+      | cons a rest =>
+        cases rest with
+        | nil => exact List.length_filter_le _ _
+        | cons b rest =>
+          rw [hk] at h2
+          have : rest = [] := by cases rest <;> simp at h2 ⊢
+          subst this
+          have two : k1.tasks.any (·.ver = a.1) = true → k1.tasks.any (·.ver = b.1) = true → False := by
+            intro h1 h2
+            have sub (v : Nat) (hv : k1.tasks.any (·.ver = v) = true) : k.tasks.any (·.ver = v) = true := by
+              obtain ⟨t, ht, hv⟩ := List.any_eq_true.mp hv
+              rcases hs.2.tasks t (hall1 ▸ ht) with ⟨x, hx, hs⟩ | hx
+              · refine List.any_eq_true.mpr ⟨x, by simpa [Control.all, hr] using hx, ?_⟩
+                rw [hs.2.2.2.1]; exact hv
+              · have := (hs.1.tasks.known t (hall1 ▸ ht)).1
+                rw [hnum] at this
+                exact absurd hx (Nat.not_le_of_lt this)
+            have full : full = true := by
+              rw [← hfull, hk]
+              simp only [List.length_cons, List.length_nil, List.all_cons, List.all_nil, sub _ h1, sub _ h2]
+              rfl
+            have last : last = b.1 := by rw [← hlast, hk]; rfl
+            obtain ⟨t, ht, hv⟩ := List.any_eq_true.mp h2
+            have := stays t ht
+            simp only [which, full, last, Bool.or_eq_false_iff, Bool.true_and] at this
+            exact absurd hv (by simpa using this.2)
+          rw [List.filter_cons, List.filter_cons]
+          split
+          · next h1 => split
+                       · next h2 => exact (two h1 h2).elim
+                       · simp
+          · split <;> simp
+    · intro _ c hc
+      have := tidy_used k2 c
+      exact this hc
+
+/-! ## Every step -/
+
+theorem exec_code (k : Control) (m : Mem) (t : Task) (i : Ins) : (exec k m t i).control.code = k.code := by
+  have pause (k : Control) (t : Task) (outs : List Out) : (pause k t outs).control.code = k.code := by
+    unfold Live.pause; split <;> rfl
+  have openScope (k : Control) (chain : List Nat) (kind key : Nat) : (k.openScope chain kind key).control.code = k.code := by
+    unfold Control.openScope; split
+    · rfl
+    · split <;> rfl
+  cases i <;> simp only [exec] <;> try rfl
+  all_goals try (split <;> rfl)
+  · exact pause _ _ _
+  · split
+    · split <;> exact pause _ _ _
+    · split
+      · rfl
+      · exact pause _ _ _
+  · exact openScope _ _ _ _
+
+theorem resume_code (k : Control) (t : Task) (a : Answer) : (resume k t a).control.code = k.code := by
+  cases a <;> simp only [resume] <;> try rfl
+  split <;> rfl
+
+theorem fetches_iff {t : Task} : t.fetches scope name = true ↔ t.job = .source name ∧ t.scopes.head? = some scope := by
+  simp [Task.fetches]
+
+/-- The same source can't be fetched by anybody else, once nobody fetches it. -/
+theorem source_free (h : Good k) (hf : ∀ x ∈ k.tasks, x.fetches scope name = false) :
+    ∀ s ∈ k.scopes, s.num = scope → ∀ x ∈ k.tasks, (Job.source name).key ≠ none →
+      (Job.source name).key = x.job.key → s.chain ≠ x.scopes := by
+  intro s hs hn x hx _ hk he
+  have hc := h.scopesChain s hs
+  rw [he, hn] at hc
+  have : x.job = .source name := by cases hj : x.job <;> simp [hj, Job.key] at hk ⊢; exact hk.symm
+  have := fetches_iff.mpr ⟨this, hc⟩
+  rw [hf x hx] at this
+  cases this
+
+theorem start_tidy (h : Tidy k) (scope fn : Nat) (job : Job) (input : Val) : Tidy (k.start scope fn job input).control := by
+  unfold Control.start
+  split
+  · split
+    · exact ⟨h.two, by simp⟩
+    · exact h
+  · exact h
+
+theorem start_code (k : Control) (scope fn : Nat) (job : Job) (input : Val) :
+    (k.start scope fn job input).control.code = k.code := by
+  unfold Control.start
+  split
+  · split <;> rfl
+  · rfl
+
+theorem outside_good (h : Good k) (ht : Tidy k) (hr : k.running = none) (s : Step) :
+    (Good (k.outside s).control ∧ After k (k.outside s).control) ∧ Tidy (k.outside s).control := by
+  have same : (Good k ∧ After k k) ∧ Tidy k := ⟨⟨h, .rfl⟩, ht⟩
+  -- A waiting task goes on.
+  have goes {t : Task} (hm : t ∈ k.tasks) (a : Answer) : let p := resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a
+      (Good p.tidy.control ∧ After k p.tidy.control) ∧ Tidy p.tidy.control := by
+    have h1 := taken_good h hr hm
+    have h2 := resume_good h1.1 a
+    exact plan_tidy h2.1 (h1.2.trans h2.2) (by rw [resume_code]; exact ht.two)
+  cases s with
+  | event scope fn input =>
+    exact ⟨start_good h hr scope fn .event (.num input) (by simp [Job.key]), start_tidy ht ..⟩
+  | wake id =>
+    simp only [Control.outside]
+    split
+    · next hf =>
+      split
+      · exact goes (List.mem_of_find?_eq_some hf) _
+      · exact same
+    · exact same
+  | answer call a =>
+    simp only [Control.outside]
+    split
+    · next hf => exact goes (List.mem_of_find?_eq_some hf) _
+    · exact same
+  | refresh scope name =>
+    simp only [Control.outside]
+    split
+    · split
+      · exact same
+      · have hs := stop_good h (·.fetches scope name)
+        have h2 := start_good hs.1 hr scope name (.source name) (.num 0) (source_free hs.1 fun x hx => by
+          obtain ⟨f, hf, he⟩ := stop_tasks k (·.fetches scope name)
+          rw [he] at hx
+          obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
+          have hy := (List.mem_filter.mp hy).2
+          cases hx : (f y).fetches scope name
+          · rfl
+          · have hx := fetches_iff.mp hx
+            have hs := (hf y).1
+            have : y.fetches scope name = true := by
+              refine fetches_iff.mpr ⟨?_, hs.2.2.1 ▸ hx.2⟩
+              have hk := hs.2.1
+              rw [hx.1] at hk
+              cases hj : y.job <;> simp [hj, Job.key] at hk ⊢
+              exact hk
+            simp [this] at hy)
+        exact plan_tidy h2.1 (hs.2.trans h2.2) (by
+          show ((k.stop _).control.start _ _ _ _).control.code.length ≤ 2
+          rw [start_code]
+          exact ht.two)
+    · next hf =>
+      exact ⟨start_good h hr scope name (.source name) (.num 0) (source_free h fun x hx => by
+        simpa using List.find?_eq_none.mp hf x hx), start_tidy ht ..⟩
+  | leave scope name =>
+    have hs := stop_good h (·.fetches scope name)
+    exact plan_tidy hs.1 hs.2 ht.two
+  | load new now => exact load_good h ht hr new now
+  | go => exact same
+  | move i j => exact same
+  | cut n => exact same
+
+theorem plan_good (h : Good k) (ht : Tidy k) (m : Mem) (s : Step) :
+    (Good (plan k m s).control ∧ After k (plan k m s).control) ∧ Tidy (plan k m s).control := by
+  have same : (Good k ∧ After k k) ∧ Tidy k := ⟨⟨h, .rfl⟩, ht⟩
+  unfold plan
+  split
+  · next t hr =>
+    split
+    · split
+      · next i _ =>
+        have hk : ({ k with running := none } : Control).with t = k := by cases k; cases hr; rfl
+        have he := exec_good (k := { k with running := none }) (t := t) (hk ▸ h) m i
+        rw [hk] at he
+        exact plan_tidy he.1 he.2 (by rw [exec_code]; exact ht.two)
+      · exact same
+    · exact same
+  · next hr => exact outside_good h ht hr s
+
+/-! ## Cleanup -/
+
+theorem move_job (p : Nat → Nat) (j : Job) : (j.move p).key = j.key := by cases j <;> rfl
+
+theorem move_from (p : Nat → Nat) (t : Task) : From t (t.move p) := by
+  refine ⟨⟨rfl, (move_job p t.job).symm, rfl, rfl, rfl⟩, fun c hc => ?_⟩
+  simp only [Task.move] at hc
+  cases hw : t.wait <;> simp [hw, Wait.move] at hc ⊢
+  exact hc
+
+theorem move_all (p : Nat → Nat) (k : Control) : (k.move p).all = k.all.map (·.move p) := by
+  unfold Control.all Control.move
+  cases k.running <;> simp
+
+theorem move_good (h : Good k) (ht : Tidy k) (p : Nat → Nat) :
+    (Good (k.move p) ∧ After k (k.move p)) ∧ Tidy (k.move p) := by
+  refine ⟨⟨{ h with tasks := ?_, live := ?_ }, Nat.le_refl _, ?_, ?_, fun _ h => .inl h, fun _ h => .inl h⟩, ht.two, ?_⟩
+  · rw [move_all]
+    exact h.tasks.map _ (move_from p)
+  · intro t ht
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+    exact h.live x hx
+  · intro t ht
+    rw [move_all] at ht
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+    exact .inl ⟨x, hx, (move_from p x).1⟩
+  · intro t ht c hc
+    obtain ⟨x, hx, rfl⟩ := List.mem_map.mp ht
+    exact .inl ⟨x, hx, (move_from p x).2 c hc, (move_from p x).1⟩
+  · intro hr c hc
+    have hr : k.running = none := by cases h : k.running <;> simp [Control.move, h] at hr ⊢
+    obtain ⟨t, ht, hv⟩ := List.any_eq_true.mp (ht.used hr c hc)
+    exact List.any_eq_true.mpr ⟨_, List.mem_map_of_mem ht, hv⟩
+
+/-! ## Every order of steps -/
+
+theorem step_good {e : Engine} (h : Good e.control) (ht : Tidy e.control) (s : Step) :
+    (Good (e.step s).1.control ∧ After e.control (e.step s).1.control) ∧ Tidy (e.step s).1.control := by
+  have same : (Good e.control ∧ After e.control e.control) ∧ Tidy e.control := ⟨⟨h, .rfl⟩, ht⟩
+  cases s with
+  | move i j =>
+    simp only [Engine.step]
+    split
+    · exact move_good h ht _
+    · exact same
+  | cut n =>
+    simp only [Engine.step]
+    split <;> exact same
+  | _ => exact plan_good h ht e.mem _
+
+theorem run_good {e : Engine} (h : Good e.control) (ht : Tidy e.control) (steps : List Step) :
+    (Good (e.run steps).control ∧ After e.control (e.run steps).control) ∧ Tidy (e.run steps).control := by
+  induction steps generalizing e with
+  | nil => exact ⟨⟨h, .rfl⟩, ht⟩
+  | cons s rest ih =>
+    have hs := step_good h ht s
+    have hr := ih hs.1.1 hs.2
+    exact ⟨⟨hr.1.1, hs.1.2.trans hr.1.2⟩, hr.2⟩
+
+theorem begin_good (m : Module) : Good (Engine.begin m).control ∧ Tidy (Engine.begin m).control := by
+  refine ⟨⟨⟨?_, ?_⟩, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, ?_, ?_⟩ <;> simp [Engine.begin, Control.all]
+
+end Drip.Live

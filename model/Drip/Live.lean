@@ -382,32 +382,36 @@ def Control.load (k : Control) (new : Module) (now : Bool) : Plan :=
       ops := p.ops ++ [.keep same]
       outs := p.outs ++ [.loaded k.next] }
 
-/-- Every step apart from cleanup. While a task runs, only `go` does something. -/
-def plan (k : Control) (m : Mem) : Step → Plan
-  | .go => match k.running with
+/-- What comes from outside, while nothing runs. -/
+def Control.outside (k : Control) : Step → Plan
+  | .event scope fn input => k.start scope fn .event (.num input)
+  | .wake id => match k.tasks.find? (·.id = id) with
+    | some t => match t.wait with
+      | .got a => (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy
+      | _ => { control := k, outs := [.refused] }
     | none => { control := k, outs := [.refused] }
-    | some t => match k.fetch t with
+  | .answer call a => match k.tasks.find? (·.wait = .call call) with
+    | some t => (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t
+        (match a with | some n => .ok (.num n) | none => .failed)).tidy
+    | none => { control := k, outs := [.dropped call] }
+  | .refresh scope name => match k.tasks.find? (·.fetches scope name) with
+    | some t =>
+      if k.code.head?.map (·.1) = some t.ver then { control := k, outs := [.joined t.id] }
+      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num 0)).tidy
+    | none => k.start scope name (.source name) (.num 0)
+  | .leave scope name => (k.stop (·.fetches scope name)).tidy
+  | .load new now => (k.load new now).tidy
+  | _ => { control := k }
+
+/-- Every step apart from cleanup. While a task runs, only `go` does something. -/
+def plan (k : Control) (m : Mem) (s : Step) : Plan :=
+  match k.running with
+  | some t =>
+    if s = .go then match k.fetch t with
       | some i => (exec { k with running := none } m t i).tidy
       | none => { control := k, outs := [.lost] }
-  | s => if k.running.isSome then { control := k, outs := [.refused] } else match s with
-    | .event scope fn input => k.start scope fn .event (.num input)
-    | .wake id => match k.tasks.find? (·.id = id) with
-      | some t => match t.wait with
-        | .got a => (resume { k with tasks := k.tasks.filter (·.id ≠ id) } t a).tidy
-        | _ => { control := k, outs := [.refused] }
-      | none => { control := k, outs := [.refused] }
-    | .answer call a => match k.tasks.find? (·.wait = .call call) with
-      | some t => (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t
-          (match a with | some n => .ok (.num n) | none => .failed)).tidy
-      | none => { control := k, outs := [.dropped call] }
-    | .refresh scope name => match k.tasks.find? (·.fetches scope name) with
-      | some t =>
-        if k.code.head?.map (·.1) = some t.ver then { control := k, outs := [.joined t.id] }
-        else (k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num 0)
-      | none => k.start scope name (.source name) (.num 0)
-    | .leave scope name => (k.stop (·.fetches scope name)).tidy
-    | .load new now => (k.load new now).tidy
-    | _ => { control := k }
+    else { control := k, outs := [.refused] }
+  | none => k.outside s
 
 /-! ## Cleanup -/
 
