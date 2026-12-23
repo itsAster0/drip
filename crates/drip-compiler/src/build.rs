@@ -2,16 +2,19 @@
 
 use crate::emit;
 use crate::error::Error;
-use crate::ir::{FuncId, Place};
+use crate::inline::inline;
+use crate::ir::{Func, FuncId, Place};
 use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, apply, lower};
 use crate::typed::{App, Id};
 use drip_code::Checked;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub struct Built<'t> {
     pub module: Checked,
     /// One for each declaration that was asked for.
     pub runs: Vec<Run>,
+    /// How many calls are gone, because the function was built into its caller.
+    pub built_in: usize,
     /// Where each instruction of each function comes from.
     places: Vec<Vec<Place>>,
     pub(crate) made: Made<'t>,
@@ -30,9 +33,8 @@ pub struct Run {
 /// Gives errors only when there is no module at all.
 pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
     let (mut made, ids) = lower(app, wanted);
-    let mut consts = emit::Consts::default();
-    let mut codes: HashMap<FuncId, emit::Code> = HashMap::new();
     let all = made.reached(&good(&made, &ids));
+    let mut funcs: HashMap<FuncId, Func> = HashMap::new();
     for &id in &all {
         let func = match made.applies.get(&id) {
             Some(&at) => {
@@ -44,9 +46,28 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
             }
             None => made.funcs[id].take().expect("each function is made once"),
         };
+        funcs.insert(id, func);
+    }
+    let mut inlined = inline(&mut funcs, &all, &made.types);
+
+    let mut consts = emit::Consts::default();
+    let mut codes: HashMap<FuncId, emit::Code> = HashMap::new();
+    let mut left = good(&made, &ids);
+    while let Some(id) = left.pop() {
+        let Some(func) = funcs.remove(&id) else {
+            continue;
+        };
         let place = func.place;
-        match emit::function(func, &made.types, &mut consts) {
-            Some(code) => drop(codes.insert(id, code)),
+        let code = emit::function(func, &made.types, &mut consts).or_else(|| {
+            // It may have too many values at once only because of what was built in.
+            let before = inlined.before.remove(&id)?;
+            emit::function(before, &made.types, &mut consts)
+        });
+        match code {
+            Some(code) => {
+                left.extend(code.calls());
+                codes.insert(id, code);
+            }
             None => made.errors.entry(id).or_default().push(Error {
                 code: TOO_LARGE,
                 file: place.file,
@@ -58,9 +79,17 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         }
     }
 
+    // A function that is built in everywhere isn't called any more.
+    let mut called: BTreeSet<FuncId> = BTreeSet::new();
+    let mut left = good(&made, &ids);
+    while let Some(id) = left.pop() {
+        if called.insert(id) {
+            left.extend(codes[&id].calls());
+        }
+    }
     let mut numbers = HashMap::new();
     let (mut funcs, mut places) = (vec![], vec![]);
-    for id in made.reached(&good(&made, &ids)) {
+    for id in called {
         let code = codes.remove(&id).expect("only a good function is reached");
         numbers.insert(id, funcs.len());
         funcs.push(code.func);
@@ -100,6 +129,7 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
     Ok(Built {
         module,
         runs,
+        built_in: inlined.calls,
         places,
         made,
         app,

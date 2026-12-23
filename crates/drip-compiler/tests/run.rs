@@ -161,7 +161,8 @@ fn only_what_is_used_goes_into_the_module() {
     let main = app.decls.iter().position(|decl| decl.name == "main");
     let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
     let module = &built.module;
-    assert_eq!(module.funcs.len(), 3);
+    // Both small ones are a part of `main`.
+    assert_eq!(module.funcs.len(), 1);
     assert_eq!(module.ints, [1_000_000_000_000]);
     assert!(module.nums.is_empty() && module.texts.is_empty() && module.records.is_empty());
     assert_eq!(module.types.len(), 2);
@@ -196,4 +197,148 @@ fn what_is_too_large_says_so() {
         let got = run(&program);
         assert!(got.contains(": E101: "), "{got}");
     }
+}
+
+/// The module for `main`, with where its instructions come from and how many calls are gone.
+fn built(text: &str) -> (drip_code::Module, Vec<Vec<(drip_code::Op, usize)>>, usize) {
+    let source = [Source {
+        name: "main",
+        text,
+        plugin: false,
+    }];
+    let app = check(&source).app.expect("it has no mistakes");
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
+    let line = |func, at| {
+        let place = built.place(func, at).unwrap();
+        text[..place.span.start].lines().count()
+    };
+    let lines = built.module.funcs.iter().enumerate().map(|(func, it)| {
+        let code = it.code.iter().enumerate();
+        code.map(|(at, ins)| (ins.op, line(func, at))).collect()
+    });
+    (
+        drip_code::Module::clone(&built.module),
+        lines.collect(),
+        built.built_in,
+    )
+}
+
+fn calls(module: &drip_code::Module) -> usize {
+    let code = module.funcs.iter().flat_map(|func| &func.code);
+    code.filter(|ins| ins.op == drip_code::Op::Call).count()
+}
+
+#[test]
+fn a_bug_in_a_small_function_keeps_its_line() {
+    let program = "\
+fn main() -> int {
+  let n = 0
+  return part(8, n)
+}
+fn part(a: int, b: int) -> int {
+  let more = a + 1
+  return div(more, b)
+}";
+    assert_eq!(run(program), "bug DivZero");
+    let (module, lines, gone) = built(program);
+    assert_eq!((module.funcs.len(), gone), (1, 1));
+    let at = lines[0].iter().find(|it| it.0 == drip_code::Op::DivI);
+    assert_eq!(at.unwrap().1, 7);
+}
+
+#[test]
+fn what_calls_itself_is_never_built_in() {
+    let once = "fn main() -> int { down(5) }\nfn down(n: int) -> int { if n == 0 { 0 } else { down(n - 1) } }";
+    assert_eq!(run(once), "0");
+    assert_eq!(built(once).2, 0);
+    let through = "fn main() -> bool { even(7) }\nfn even(n: int) -> bool { if n == 0 { true } else { odd(n - 1) } }\nfn odd(n: int) -> bool { if n == 0 { false } else { even(n - 1) } }";
+    assert_eq!(run(through), "false");
+    assert_eq!(built(through).2, 0);
+    // What only calls such a function can be built in.
+    let around =
+        format!("{once}\nfn around(n: int) -> int {{ down(n) }}").replace("down(5)", "around(5)");
+    let (module, _, gone) = built(&around);
+    assert_eq!((module.funcs.len(), gone), (2, 1));
+}
+
+#[test]
+fn what_never_ends_still_stops() {
+    for program in [
+        "fn main() -> int { a(1) }\nfn a(n: int) -> int { b(n) }\nfn b(n: int) -> int { a(n) }",
+        "fn main() { while more(1) { } }\nfn more(n: int) -> bool { n > 0 }",
+        "fn main() { go() }\nfn go() { while true { } }",
+        "fn main() { while true { go(1) } }\nfn go(n: int) { if n > 0 { return } }",
+    ] {
+        let got = run(program);
+        assert!(
+            got == "bug Time" || got == "bug Depth",
+            "{program}\ngave {got}"
+        );
+    }
+}
+
+/// Each one calls the one before it twice, so without a limit the last one would have a billion instructions.
+#[test]
+fn a_function_grows_only_so_much() {
+    let mut program = "fn main() -> int { f30(1) }\nfn f0(n: int) -> int { n % 7 }\n".to_string();
+    for at in 1..=30 {
+        let before = at - 1;
+        program += &format!("fn f{at}(n: int) -> int {{ f{before}(n) + f{before}(n + 1) }}\n");
+    }
+    let (module, _, gone) = built(&program);
+    assert!(gone > 10 && calls(&module) > 10);
+    let most = module.funcs.iter().map(|func| func.code.len()).max();
+    assert!(most < Some(200), "{most:?} instructions");
+
+    let many: String = (0..2000).map(|_| "  sum += one(sum)\n").collect();
+    let program = format!(
+        "fn main() -> int {{\n  var sum = 0\n{many}  return sum % 10\n}}\nfn one(n: int) -> int {{ if n > 5 {{ -n + 1 }} else {{ n % 5 + 1 }} }}"
+    );
+    let (module, _, gone) = built(&program);
+    assert!(gone > 50 && calls(&module) > 1000);
+}
+
+#[test]
+fn a_call_stays_when_there_is_no_register_left() {
+    let program = |count: usize| {
+        let lets: String = (0..count)
+            .map(|at| format!("  let a{at} = {at} + n\n"))
+            .collect();
+        let sum: String = (0..count).map(|at| format!("  sum += a{at}\n")).collect();
+        let inside: String = (0..6)
+            .map(|at| format!("  let b{at} = n + {at}\n"))
+            .collect();
+        let all: Vec<String> = (0..6).map(|at| format!("b{at}")).collect();
+        let all = all.join(" + ");
+        format!(
+            "fn main() -> int {{\n  let n = zero_of(1)\n{lets}  var sum = small(n)\n{sum}  return sum\n}}\nfn zero_of(n: int) -> int {{ n - n }}\nfn small(n: int) -> int {{\n{inside}  return {all}\n}}"
+        )
+    };
+    // 15 is what the small one gives.
+    assert_eq!(calls(&built(&program(200)).0), 0);
+    assert_eq!(run(&program(200)), (199 * 100 + 15).to_string());
+    assert!(calls(&built(&program(253)).0) > 0);
+    assert_eq!(run(&program(253)), (252 * 253 / 2 + 15).to_string());
+}
+
+/// The list that a function makes is the caller's own. Were it marked as shared, each `push` would copy it.
+#[test]
+fn a_list_from_a_small_function_is_not_copied() {
+    let program = "\
+fn main() -> int {
+  var all = start(1)
+  for n in 0..20000 { all.push(n) }
+  var other = pick(true)
+  for n in 0..20000 { other.push(n) }
+  return all.len + other.len
+}
+fn start(n: int) -> [int] { [n] }
+fn pick(good: bool) -> [int] {
+  if good { return [1, 2] }
+  return []
+}";
+    let (module, _, gone) = built(program);
+    assert_eq!((module.funcs.len(), gone), (1, 2));
+    assert_eq!(run(program), "40003");
 }

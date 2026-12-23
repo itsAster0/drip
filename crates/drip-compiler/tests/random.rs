@@ -3,6 +3,7 @@
 use drip_compiler::{Source, build, check};
 use drip_vm::{Limits, Vm};
 use std::fmt::Write;
+use std::rc::Rc;
 
 struct Random(u64);
 
@@ -89,6 +90,18 @@ enum Expr {
     Short(&'static str, Box<[Expr; 2]>),
     /// A small function for each item of a list that uses a name from outside
     Map(Box<Expr>, usize, usize),
+    /// A function that was made for this program, and its inputs.
+    Call(usize, Vec<Expr>),
+}
+
+/// A small function. Each name is there only once in a program, so its names and the ones of `main` never mix.
+struct Function {
+    inputs: Vec<(usize, Type)>,
+    result: Type,
+    /// Whether it gives a `T!`.
+    fails: bool,
+    body: Vec<Stmt>,
+    gives: Expr,
 }
 
 enum Stmt {
@@ -104,12 +117,18 @@ enum Stmt {
     /// The name of an item, the name of its place, the list.
     Each(usize, usize, Expr, Vec<Stmt>),
     IfLet(usize, Expr, Vec<Stmt>, Vec<Stmt>),
-    /// `let n = careful(..) else err { .. }`: the name, the input and the value to go on with.
-    Careful(usize, Expr, usize),
+    /// `let n = careful(..) else err { .. }`: the name, the call, the name of the error, and what is given then. That is the
+    /// message in `main`, and the error itself in a function that can fail.
+    Careful(usize, Expr, usize, Option<Expr>),
+    /// `return` in the middle, when something is true.
+    Return(Expr, Expr),
 }
 
 /// The name of the bug that ended it.
 type End = Result<Value, &'static str>;
+
+/// What a call gives when it fails instead of a value. The message is in [`Run::why`].
+const REFUSED: &str = "refused";
 
 /// Some programs double a text or a list in a loop. What they give isn't compared.
 const TOO_LARGE: &str = "too large";
@@ -119,6 +138,9 @@ struct Run {
     work: usize,
     names: Vec<Value>,
     items: Vec<(i64, String, Vec<i64>, Option<i64>)>,
+    functions: Rc<[Function]>,
+    /// The message of the last error.
+    why: String,
 }
 
 struct Make {
@@ -126,6 +148,9 @@ struct Make {
     /// The type of each name, whether it can be set, and whether it's visible.
     names: Vec<(Type, bool, bool)>,
     loops: usize,
+    functions: Vec<Function>,
+    /// What the function that is being made gives, and whether it can fail. Nothing in `main`.
+    result: Option<(Type, bool)>,
 }
 
 fn int(value: &Value) -> i64 {
@@ -462,6 +487,11 @@ impl Make {
                 _ => self.constant(ty),
             };
         }
+        if (6..8).contains(&kind)
+            && let Some(call) = self.call(ty, false, deep)
+        {
+            return call;
+        }
         if kind == 3 {
             let parts = [Type::Bool, ty, ty].map(|ty| self.expr(ty, deep - 1));
             return Expr::If(Box::new(parts));
@@ -493,6 +523,49 @@ impl Make {
         Expr::Of(form.2, form.3, parts)
     }
 
+    /// A call of a function with this result.
+    fn call(&mut self, ty: Type, fails: bool, deep: usize) -> Option<Expr> {
+        let fit: Vec<usize> = (0..self.functions.len())
+            .filter(|&at| (self.functions[at].result, self.functions[at].fails) == (ty, fails))
+            .collect();
+        if fit.is_empty() {
+            return None;
+        }
+        let at = fit[self.random.below(fit.len())];
+        let types: Vec<Type> = self.functions[at].inputs.iter().map(|it| it.1).collect();
+        let inputs = types
+            .into_iter()
+            .map(|ty| self.expr(ty, deep.saturating_sub(1)))
+            .collect();
+        Some(Expr::Call(at, inputs))
+    }
+
+    /// A function that uses only the ones before it.
+    fn function(&mut self) {
+        let any = |make: &mut Self| TYPES[make.random.below(TYPES.len())].0;
+        let result = any(self);
+        let fails = self.random.below(3) == 0;
+        self.result = Some((result, fails));
+        let inputs = (0..1 + self.random.below(3))
+            .map(|_| {
+                let ty = any(self);
+                (self.new_name(ty, false), ty)
+            })
+            .collect();
+        let count = self.random.below(4);
+        let body = (0..count).filter_map(|_| self.statement(1)).collect();
+        let gives = self.expr(result, 2);
+        self.names.iter_mut().for_each(|name| name.2 = false);
+        self.result = None;
+        self.functions.push(Function {
+            inputs,
+            result,
+            fails,
+            body,
+            gives,
+        });
+    }
+
     fn block(&mut self, deep: usize) -> Vec<Stmt> {
         let seen = self.names.len();
         let count = 1 + self.random.below(4);
@@ -505,6 +578,11 @@ impl Make {
 
     fn statement(&mut self, deep: usize) -> Option<Stmt> {
         let ty = TYPES[self.random.below(TYPES.len())].0;
+        if let Some((result, _)) = self.result
+            && self.random.below(4) == 0
+        {
+            return Some(Stmt::Return(self.expr(Type::Bool, 2), self.expr(result, 1)));
+        }
         Some(match self.random.below(if deep == 0 { 9 } else { 14 }) {
             0..=2 => {
                 let value = self.expr(ty, 3);
@@ -562,12 +640,30 @@ impl Make {
                 Stmt::IfLet(name, of, there, self.block(deep - 1))
             }
             _ => {
-                let input = self.expr(Type::Int, 2);
+                let (ty, call) = match self.call(ty, true, 2) {
+                    Some(call) => (ty, call),
+                    None => (
+                        Type::Int,
+                        Expr::Of(
+                            &["careful(", ")"],
+                            |_, v| match int(&v[0]) {
+                                n if n % 3 == 0 => Err(REFUSED),
+                                n => whole(n.checked_mul(2)),
+                            },
+                            vec![self.expr(Type::Int, 2)],
+                        ),
+                    ),
+                };
+                // In a function without a `T!`, something else is given then.
+                let other = match self.result {
+                    Some((result, false)) => Some(self.expr(result, 1)),
+                    _ => None,
+                };
                 // The error's name comes after the name of the value.
-                let name = self.new_name(Type::Int, false);
+                let name = self.new_name(ty, false);
                 let error = self.new_name(Type::Bool, false);
                 self.names[error].2 = false;
-                Stmt::Careful(name, input, error)
+                Stmt::Careful(name, call, error, other)
             }
         })
     }
@@ -620,10 +716,18 @@ fn write_expr(expr: &Expr, out: &mut String) {
             write_expr(of, out);
             *out += &format!(".map(n{item} => n{item} - n{outside})");
         }
+        Expr::Call(at, inputs) => {
+            *out += &format!("f{at}(");
+            for (at, input) in inputs.iter().enumerate() {
+                *out += if at > 0 { ", " } else { "" };
+                write_expr(input, out);
+            }
+            *out += ")";
+        }
     }
 }
 
-fn write_all(all: &[Stmt], out: &mut String) {
+fn write_all(all: &[Stmt], fails: bool, out: &mut String) {
     let expr = |expr: &Expr| {
         let mut out = String::new();
         write_expr(expr, &mut out);
@@ -646,9 +750,9 @@ fn write_all(all: &[Stmt], out: &mut String) {
             }
             Stmt::If(test, yes, no) => {
                 *out += &format!("if {} {{\n", expr(test));
-                write_all(yes, out);
+                write_all(yes, fails, out);
                 *out += "} else {\n";
-                write_all(no, out);
+                write_all(no, fails, out);
                 writeln!(out, "}}")
             }
             Stmt::For(name, from, to, leave, body) => {
@@ -656,26 +760,41 @@ fn write_all(all: &[Stmt], out: &mut String) {
                     "for n{name} in {from}..{to} {{\nif {} {{ break }}\n",
                     expr(leave)
                 );
-                write_all(body, out);
+                write_all(body, fails, out);
                 writeln!(out, "}}")
             }
             Stmt::Each(item, place, over, body) => {
                 *out += &format!("for n{item}, n{place} in {} {{\n", expr(over));
-                write_all(body, out);
+                write_all(body, fails, out);
                 writeln!(out, "}}")
             }
             Stmt::IfLet(name, of, yes, no) => {
                 *out += &format!("if let n{name} = {} {{\n", expr(of));
-                write_all(yes, out);
+                write_all(yes, fails, out);
                 *out += "} else {\n";
-                write_all(no, out);
+                write_all(no, fails, out);
                 writeln!(out, "}}")
             }
-            Stmt::Careful(name, input, error) => writeln!(
-                out,
-                "let n{name} = careful({}) else n{error} {{ return n{error}.message }}",
-                expr(input)
-            ),
+            Stmt::Careful(name, call, error, other) => {
+                let call = expr(call);
+                match other {
+                    Some(other) => {
+                        writeln!(
+                            out,
+                            "let n{name} = {call} else {{ return {} }}",
+                            expr(other)
+                        )
+                    }
+                    None if fails => writeln!(out, "let n{name} = {call} else fail"),
+                    None => writeln!(
+                        out,
+                        "let n{name} = {call} else n{error} {{ return n{error}.message }}"
+                    ),
+                }
+            }
+            Stmt::Return(test, value) => {
+                writeln!(out, "if {} {{ return {} }}", expr(test), expr(value))
+            }
         };
     }
 }
@@ -684,8 +803,7 @@ fn write_all(all: &[Stmt], out: &mut String) {
 
 enum Leave {
     Bug(&'static str),
-    /// A `return` with this text.
-    Give(String),
+    Give(Value),
 }
 
 impl From<&'static str> for Leave {
@@ -704,7 +822,11 @@ impl Run {
                 for part in parts {
                     values.push(self.expr(part)?);
                 }
-                let value = work(self, &values)?;
+                let value = work(self, &values).inspect_err(|bug| {
+                    if let (&REFUSED, V::Int(n)) = (bug, &values[0]) {
+                        self.why = format!("no {n}");
+                    }
+                })?;
                 for value in values.iter().chain([&value]) {
                     self.count(value)?;
                 }
@@ -730,6 +852,28 @@ impl Run {
                 let all = list(&all).iter().map(|n| n.checked_sub(less));
                 all.collect::<Option<_>>().map(V::List).ok_or("Overflow")
             }
+            Expr::Call(at, inputs) => {
+                let mut values = vec![];
+                for input in inputs {
+                    values.push(self.expr(input)?);
+                }
+                for value in &values {
+                    self.count(value)?;
+                }
+                let functions = self.functions.clone();
+                self.call(&functions[*at], values)
+            }
+        }
+    }
+
+    fn call(&mut self, function: &Function, inputs: Vec<Value>) -> End {
+        for ((name, _), value) in function.inputs.iter().zip(inputs) {
+            self.set(*name, value);
+        }
+        match self.all(&function.body) {
+            Ok(()) => self.expr(&function.gives),
+            Err(Leave::Give(value)) => Ok(value),
+            Err(Leave::Bug(bug)) => Err(bug),
         }
     }
 
@@ -788,8 +932,10 @@ impl Run {
                     let V::Item(at) = self.names[*name] else {
                         unreachable!()
                     };
+                    // From left to right: what the value does to the field in between is written over.
+                    let before = self.items[at].0;
                     let value = int(&self.expr(value)?);
-                    let sum = self.items[at].0.checked_add(value);
+                    let sum = before.checked_add(value);
                     self.items[at].0 = sum.ok_or("Overflow")?;
                 }
                 Stmt::PushField(name, value) => {
@@ -833,13 +979,20 @@ impl Run {
                     }
                     None => self.all(no)?,
                 },
-                Stmt::Careful(name, input, _) => {
-                    let n = int(&self.expr(input)?);
-                    if n % 3 == 0 {
-                        return Err(Leave::Give(format!("no {n}")));
+                Stmt::Careful(name, call, _, other) => match (self.expr(call), other) {
+                    (Ok(value), _) => self.set(*name, value),
+                    (Err(REFUSED), Some(other)) => {
+                        let value = self.expr(other)?;
+                        return Err(Leave::Give(value));
                     }
-                    let value = whole(n.checked_mul(2))?;
-                    self.set(*name, value);
+                    // In a function this goes on to its caller, and in `main` to its result.
+                    (Err(bug), _) => return Err(Leave::Bug(bug)),
+                },
+                Stmt::Return(test, value) => {
+                    if self.expr(test)? == V::Bool(true) {
+                        let value = self.expr(value)?;
+                        return Err(Leave::Give(value));
+                    }
                 }
             }
         }
@@ -889,7 +1042,12 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
         random: Random(seed),
         names: vec![],
         loops: 0,
+        functions: vec![],
+        result: None,
     };
+    for _ in 0..6 {
+        make.function();
+    }
     let mut body = vec![];
     for (ty, _) in TYPES {
         let value = make.expr(ty, 2);
@@ -898,8 +1056,23 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
     for _ in 0..8 {
         body.extend(make.statement(3));
     }
-    let mut out = format!("{START}{SHOW}fn main() -> text {{\n");
-    write_all(&body, &mut out);
+    let mut out = format!("{START}{SHOW}");
+    let name = |ty: Type| TYPES.iter().find(|it| it.0 == ty).unwrap().1;
+    for (at, function) in make.functions.iter().enumerate() {
+        let inputs = function.inputs.iter();
+        let inputs: Vec<String> = inputs
+            .map(|(n, ty)| format!("n{n}: {}", name(*ty)))
+            .collect();
+        let (result, fails) = (name(function.result), function.fails);
+        let sign = if fails { "!" } else { "" };
+        out += &format!("fn f{at}({}) -> {result}{sign} {{\n", inputs.join(", "));
+        write_all(&function.body, fails, &mut out);
+        out += "return ";
+        write_expr(&function.gives, &mut out);
+        out += "\n}\n";
+    }
+    out += "fn main() -> text {\n";
+    write_all(&body, false, &mut out);
     let visible: Vec<usize> = (0..make.names.len())
         .filter(|&at| make.names[at].2)
         .collect();
@@ -915,19 +1088,24 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
         .collect();
     out += &format!("return \"{}\"\n}}\n", parts.join("|"));
 
-    let mut run = Run::default();
+    let mut run = Run {
+        functions: make.functions.into(),
+        ..Run::default()
+    };
     let want = match run.all(&body) {
         Ok(()) => {
             let all: Vec<String> = visible.iter().map(|at| run.shown(*at)).collect();
             Ok(all.join("|"))
         }
-        Err(Leave::Give(text)) => Ok(text),
+        Err(Leave::Bug(REFUSED)) => Ok(run.why),
+        Err(Leave::Give(_)) => unreachable!("`main` has no `return` of its own"),
         Err(Leave::Bug(bug)) => Err(bug),
     };
     (out, want)
 }
 
-fn try_program(seed: u64) -> bool {
+/// Whether it ends without a bug, and how many calls are gone from its module.
+fn try_program(seed: u64) -> (bool, usize) {
     let (text, want) = program(seed);
     let sources = [Source {
         name: "main",
@@ -948,7 +1126,7 @@ fn try_program(seed: u64) -> bool {
         panic!("{text}\n{shown}")
     });
     if want == Err(TOO_LARGE) {
-        return false;
+        return (false, 0);
     }
     let run = |event, clean_always| {
         let limits = Limits {
@@ -984,13 +1162,23 @@ fn try_program(seed: u64) -> bool {
     let good = want.is_ok();
     let want = want.map_err(str::to_string);
     assert!(got == want, "{text}\ngave {got:?}\nnot  {want:?}");
-    good
+    (good, built.built_in)
 }
 
 fn try_many(first: u64) {
-    let good = (0..400).filter(|at| try_program(first + at)).count();
+    let all: Vec<(bool, usize)> = (0..400).map(|at| try_program(first + at)).collect();
+    let good = all.iter().filter(|it| it.0).count();
+    let gone: usize = all.iter().map(|it| it.1).sum();
+    let with = all.iter().filter(|it| it.1 > 0).count();
+    println!(
+        "{good} of 400 end without a bug, {with} have small functions built in, {gone} calls are gone"
+    );
     // Most programs should get to their end.
     assert!(good > 150, "only {good} of 400 end without a bug");
+    assert!(
+        with > 350 && gone > 10_000,
+        "small functions are built in too rarely"
+    );
 }
 
 #[test]
