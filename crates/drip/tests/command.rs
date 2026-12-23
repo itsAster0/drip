@@ -370,6 +370,20 @@ sums.drip:12:14: E100: `go` can't run yet
     assert_eq!((code, &*text), (1, want));
 }
 
+/// The time of a test is made up: an hour takes none, and one that waits without an end stops.
+#[test]
+fn waiting_in_a_test_takes_no_time() {
+    let text = "test \"an hour\" { wait(1h) }\ntest \"always\" { while true { wait(1h) } }\n";
+    let (_, code, text) = drip("waiting", &[("a.drip", text)], &["test", "a.drip"]);
+    assert_eq!(code, 1);
+    assert!(
+        text.contains("passed: an hour")
+            && text.contains("failed: always")
+            && text.contains("It waited 100000 times and still didn't end"),
+        "{text}"
+    );
+}
+
 #[test]
 fn the_example_passes_its_tests() {
     let attendance = include_str!("../../../docs/examples/attendance.drip");

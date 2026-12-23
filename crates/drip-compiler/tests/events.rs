@@ -61,7 +61,7 @@ fn outcome(text: &str, name: &str) -> String {
             drip_code::Bug::Stop(number) => built.stop(number).unwrap_or("").into(),
             bug => format!("{bug:?}"),
         },
-        Outcome::Stopped => "stopped".into(),
+        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
         Outcome::Needs(effect) => format!("needs {effect}"),
     }
 }

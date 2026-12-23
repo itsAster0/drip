@@ -249,3 +249,11 @@ start main.f() = 0
 0: sets | NewL Push New NewL Jump GetF JumpLeI GetS main.n AddIK SetS main.n Jump AddIK Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
 1: | Ret 1
 2: | NewL Push NewL Jump AddIK Push Each Ret 1
+=== A comparison that goes right to a `return`
+fn f(n: int) -> int {
+  if n < 2 { return n }
+  return f(n - 1) + f(n - 2)
+}
+--- module
+start main.f(int) = 0
+0: | JumpLtIK AddIK Call 0 AddIK Call 0 AddI Ret 1 Ret 1

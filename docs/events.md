@@ -53,7 +53,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `on App.active { }`, a tap | A start |
 | `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
-| `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app. Without an answer it is `Stop` |
+| `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 
 `docs/examples/signin.drip` needs nothing else, but its `screen`.
 

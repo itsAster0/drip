@@ -34,12 +34,8 @@ fn show_errors(app: &App, errors: &[Error]) {
     }
 }
 
-fn run_live(built: &Built, start: &str) -> Outcome {
-    live::run(built.module.clone(), start, LIMITS, |time| {
-        std::thread::sleep(time);
-        true
-    })
-}
+/// How often a test may wait. Its steps only count up to a pause.
+const PAUSES: usize = 100_000;
 
 /// How many callers of a bug are shown.
 const CALLERS: usize = 8;
@@ -77,6 +73,7 @@ fn show_bug(app: &App, built: &Built, failure: &Failure) {
 fn why_not(outcome: &Outcome) -> String {
     match outcome {
         Outcome::Needs(effect) => format!("`{effect}` works only on a phone"),
+        Outcome::TooLong => format!("It waited {PAUSES} times and still didn't end"),
         _ => "It was stopped: by an `else undo`, or because its scope closed".into(),
     }
 }
@@ -120,7 +117,10 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match run_live(&built, &start) {
+    let results = match live::run(built.module.clone(), &start, LIMITS, |time| {
+        std::thread::sleep(time);
+        true
+    }) {
         Outcome::Gave(results) => results,
         Outcome::Bug(failure) => {
             show_bug(app, &built, &failure);
@@ -181,7 +181,12 @@ pub fn test(files: &[&String]) -> bool {
                 show_errors(app, errors);
                 continue;
             }
-            let outcome = run_live(&built, &built.runs[at].start);
+            let mut pauses = 0;
+            // Its time is made up, so nothing has to wait for it.
+            let outcome = live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
+                pauses += 1;
+                pauses < PAUSES
+            });
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,

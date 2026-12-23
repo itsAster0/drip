@@ -185,8 +185,8 @@ fn checked(sources: &[Source]) -> Checked {
     }
 }
 
-/// Runs the tests of the app's files. Gives how many passed, and what went wrong with the others. A test that needs state, effects or
-/// screens can't run yet and is left out.
+/// Runs the tests of the app's files. Gives how many passed, and what went wrong with the others. A test that needs sources or screens
+/// can't run yet and is left out.
 fn run(app: &App) -> (usize, String) {
     let tests: Vec<usize> = (0..app.decls.len())
         .filter(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)))
@@ -213,7 +213,7 @@ fn run(app: &App) -> (usize, String) {
                 wrong += &format!("{name}: bug {why}\n");
                 continue;
             }
-            Outcome::Stopped => {
+            Outcome::Stopped | Outcome::TooLong => {
                 wrong += &format!("{name}: stopped\n");
                 continue;
             }
@@ -269,7 +269,7 @@ fn blocks_are_right() {
     }
     assert!(wrong.is_empty(), "{wrong}");
     assert!(unused.is_empty(), "no block begins like these: {unused:?}");
-    assert!(passed >= 10, "only {passed} tests ran");
+    assert!(passed >= 17, "only {passed} tests ran");
 }
 
 /// Each claim is a sentence of a document, with a test for it. After `bug` it has to stop with one.

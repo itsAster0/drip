@@ -51,7 +51,9 @@ test "old stops are fetched again" {
 | `Clock.move(7h)` | Moves the time on |
 
 - An effect without an answer fails the test. Nothing reaches the network.
-- Time and random numbers are effects too, so a test always gives the same result.
+- Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` moves the test's time on and takes none.
+- An answered effect pauses, as in the app. Other events and the parts of a `together` run meanwhile.
+- `else undo` ends the whole event, and here that is the test. So test what goes before it.
 - Test plain functions directly. Keep the working out in a `fn`, and the screen needs few tests.
 - A test can end with an error, so `let a = f() else fail` works in it.
 - `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.

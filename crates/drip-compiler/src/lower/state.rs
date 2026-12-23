@@ -944,6 +944,11 @@ impl<'t> Lower<'t> {
         let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
         self.begin(there);
         from.extend(&inputs);
+        // An answer is a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
+        if !self.asked_name(asked).starts_with("Clock.") {
+            let none = self.int(0);
+            self.ask("wait".into(), vec![none], &Type::Nil);
+        }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
         let slots = self.call_function(apply, from, result);
@@ -962,9 +967,19 @@ impl<'t> Lower<'t> {
                 }
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
             },
-            // Time goes on only when the test says so.
+            // The time of a test goes on only when it waits or says so. Others that wait may have moved it already.
             Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {
-                self.add_to(&Hidden::Clock, Some(inputs[0]));
+                let before = self.read_state(&Hidden::Clock, None)[0];
+                let until = self.act(Op::AddI, Raw::Int, &[before, inputs[0]]);
+                self.ask("wait".into(), vec![inputs[0]], &Type::Nil);
+                let now = self.read_state(&Hidden::Clock, None)[0];
+                let test = self.act(Op::LtI, Raw::Bool, &[now, until]);
+                let (yes, no) = (self.block(), self.block());
+                self.end(End::If { test, yes, no });
+                self.begin(yes);
+                self.write_state(&Hidden::Clock, None, vec![until]);
+                self.end(End::Jump(no));
+                self.begin(no);
                 self.give(vec![]);
             }
             Asked::Decl(decl, of) => {

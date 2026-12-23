@@ -5,7 +5,7 @@ use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::GAVE;
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_vm::{Failure, Limits, Vm};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 /// How a run ended.
 pub enum Outcome {
@@ -14,6 +14,8 @@ pub enum Outcome {
     Bug(Failure),
     /// `else undo`, or its scope closed.
     Stopped,
+    /// `sleep` said to stop.
+    TooLong,
     /// It needs this effect, which only a phone has.
     Needs(String),
 }
@@ -41,7 +43,9 @@ pub fn run(
         live.event(&mut said, APP, start, vec![]);
     }
     let mut own = None;
-    let mut sleeping: Vec<(Instant, u64)> = vec![];
+    // Time only goes on while everything sleeps, so the order never depends on how fast this computer is.
+    let mut now = Duration::ZERO;
+    let mut sleeping: Vec<(Duration, u64)> = vec![];
     loop {
         let out = std::mem::take(&mut said.0);
         // Also one in something else that ran because of it, such as an `on change`.
@@ -66,7 +70,7 @@ pub fn run(
                     (GAVE, _) => return Outcome::Gave(inputs),
                     ("wait", [Value::Int(time)]) => {
                         let time = Duration::from_millis(u64::try_from(*time).unwrap_or(0));
-                        sleeping.push((Instant::now() + time, call));
+                        sleeping.push((now + time, call));
                     }
                     ("Clock.now", _) => {
                         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
@@ -83,9 +87,10 @@ pub fn run(
                 return Outcome::Stopped;
             };
             let (time, call) = sleeping.remove(next);
-            if !sleep(time.saturating_duration_since(Instant::now())) {
-                return Outcome::Stopped;
+            if !sleep(time - now) {
+                return Outcome::TooLong;
             }
+            now = time;
             answers.push((call, vec![]));
         }
         for (call, results) in answers {

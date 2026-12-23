@@ -54,7 +54,7 @@ fn run_with(text: &str, limits: Limits) -> String {
             Ok(text) => text,
             Err(message) => format!("error {message}"),
         },
-        Outcome::Stopped => "stopped".into(),
+        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
         Outcome::Needs(effect) => format!("needs {effect}"),
     }
 }
