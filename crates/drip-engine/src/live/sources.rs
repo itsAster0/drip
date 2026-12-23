@@ -320,6 +320,15 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    /// A test or sample data gave the value of a source in this scope. Nothing could bring that back.
+    pub(super) fn is_by_hand(&self, scope: u64, kind: u32) -> bool {
+        let mut all = self.sources.of_kind(kind);
+        all.any(|at| {
+            let held = self.held(scope, &self.sources.all[at]);
+            held.is_some_and(|it| it.updated == Some(None))
+        })
+    }
+
     fn held(&self, scope: u64, source: &Source) -> Option<Held> {
         let read = |state: u32| self.vm.state_values(scope, state);
         let bool = |state: u32| Some(read(state)?.first() == Some(&Value::Bool(true)));
@@ -511,13 +520,21 @@ impl<I: Interpreter> Live<I> {
         self.keep(scope, source.updated, &[1, now as u64]);
         self.keep(scope, source.old, &[u64::from(expired)]);
         for &start in &source.changed {
-            // One that still waits takes these changes too.
-            if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
-                self.queue.push(Event {
-                    scope,
-                    start,
-                    inputs: Vec::new(),
-                });
+            let kind = self.versions[0].start(start).map(|it| it.kind);
+            // In a scope that no change is meant for, it finds none and is over.
+            let hears: Vec<u64> = (self.scopes())
+                .filter(|it| Some(it.1) == kind && (it.1 != source.kind || it.0 == scope))
+                .map(|it| it.0)
+                .collect();
+            for scope in hears {
+                // One that still waits takes these changes too.
+                if !(self.queue.iter()).any(|it| (it.scope, it.start) == (scope, start)) {
+                    self.queue.push(Event {
+                        scope,
+                        start,
+                        inputs: Vec::new(),
+                    });
+                }
             }
         }
     }

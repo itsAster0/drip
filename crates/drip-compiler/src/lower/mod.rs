@@ -77,6 +77,8 @@ enum Key {
     On(Id),
     /// An `on` that hears what a new answer changed.
     Changed(Id),
+    /// Whether an `on` is about the inputs of this place of a source.
+    Hears(Id),
     /// Fetches a source.
     Fetch(Id),
     /// Sets how long a source is fresh or kept, when that is worked out.
@@ -592,6 +594,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
             Job::Key(Key::Changed(decl)) => self.changed(id, decl),
+            Job::Key(Key::Hears(decl)) => self.hears(id, decl),
             Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
             Job::Key(Key::Event) => self.event_body(id),

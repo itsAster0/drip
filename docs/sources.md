@@ -20,9 +20,9 @@ merging costs. **No new instruction:** a source is states, one function that fet
 | `old` | Bool | `is_old`. `expire()` sets it, and so does the engine |
 | `loading` | Bool | `refresh()` sets it, and so does the engine |
 | `fresh` `keep` | Int | How many milliseconds, when the source has them |
-| `changed` | Starts | Each `on x.changed`, which takes only the scope |
+| `changed` | Starts | Each `on x.changed`, which takes only its own scope |
 
-All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`. `error` is a state too, but only
+All of these but `changed` are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`. `error` is a state too, but only
 the script uses it, so the entry doesn't name it.
 
 `check` looks at the types and scopes of an entry. That makes it safe: the engine writes only a Bool, an Int, and zero, which is a
@@ -37,9 +37,9 @@ value of every type.
 | `x.refresh()` | `loading = true`. When the event pauses or ends, the engine starts the fetch, or lets the one that runs go on |
 | `x.expire()` | `old = true` |
 | `x.get()` | The value when there is one that isn't old. Otherwise `Single` of `fetch`, which joins one that runs |
-| `answer(x, value)` | Sets `value`, and `updated` to `false, 1`. That says that it was given by hand: it's never old and never fetched |
+| `answer(x, value)`, `answer(seats(1), value)` | Sets `value`, and `updated` to `false, 1`. That says that it was given by hand: it's never old and never fetched. Other inputs are fetched as always |
 | `fresh for`, `keep for` | A state. When it's worked out, a start with `after` sets it again |
-| `on x.changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them |
+| `on x.changed`, `on seats(1).changed` | A start that takes a list of changes out of a hidden state, where `fetch` put them. The state is in the scope of the `on` |
 
 **Why `refresh()` sets a state:** the screen shows that it's loading in the same moment, and `else undo` takes it back like
 anything else.
@@ -62,7 +62,7 @@ it. It learns from `look` whether a screen shows a source, and from `online` tha
 - **Older than `keep`:** `value`, `updated` and `old` become zero, also on the phone. That happens at a `tick`, shown or not, and when a
   scope opens.
 - **Places for inputs** that nobody shows go when there are more than 32, those left longest ago first. A `saved` one is still on the
-  phone.
+  phone. One that a test gave an answer stays, because it could never be fetched again.
 - **What the engine sets can't be undone.** A note about such a cell is dropped, as for any later change.
 
 A late answer can't replace a newer one. `search("app")` and `search("apple")` have places of their own, and one place has one fetch at
@@ -104,6 +104,14 @@ take back what the server said.
 list. `old` is a copy, made only when somebody listens. A new order alone is no change. The first answer isn't one either. When the
 last `on` still runs, the changes wait and come together.
 
+**The `on` can be in a scope inside of the one of the source.** It hears of what changes while its scope is open. What came before that
+is no news to it. For a source with inputs, `fetch` works out the inputs that the `on` names, and leaves the changes there only when they
+are its own.
+
+After the answer, the engine runs each of these starts in every open scope of its kind, and those without changes are over at once. It
+could also have been a start with `after`, which needs nothing new in the module. But what such a start sets starts no other, so an
+`on change` or a `state x = v for y` would have missed it.
+
 ### Fields that the answer leaves out
 
 The compiler looks at each `Course { .. }` that the fetch can reach. **A field with a default that none of them gives belongs to the app.**
@@ -131,8 +139,8 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 - `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
 - A source inside of a view.
-- `on x.changed` in another scope than the source, and for one with inputs.
-- `answer(..)` for one with inputs, and a source as a value, such as `let s = seats(bus)`.
+- `on x.changed` for a source in a scope that isn't around the `on`.
+- One answer for all inputs, as in `answer(seats, value)`, and a source as a value, such as `let s = seats(bus)`.
 - A first value that uses a source with inputs.
 - **After a bug in a fetch** `error` stays `nil`, because only the script can make an error. The engine tries again like after a failure.
 - Fetching what the user asked for first.

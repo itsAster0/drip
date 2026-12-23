@@ -398,6 +398,7 @@ impl<I: Interpreter> Live<I> {
         for (at, s) in self.scopes.0.iter().enumerate() {
             if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
                 && !self.tasks.iter().any(|t| self.sees(t, s.number))
+                && !self.is_by_hand(s.number, s.kind)
             {
                 idle.push((since, at));
             }
