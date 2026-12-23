@@ -1,0 +1,283 @@
+//! A disk in memory that can stop at any step, lose power, be full and fail to sync.
+
+use std::collections::BTreeMap;
+use std::io::{self, ErrorKind};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use super::super::disk::Disk;
+
+/// SplitMix64, as in drip-fuzz.
+pub struct Rng(pub u64);
+
+impl Rng {
+    pub fn bits(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    pub fn below(&mut self, n: usize) -> usize {
+        (self.bits() % n as u64) as usize
+    }
+
+    pub fn percent(&mut self, chance: usize) -> bool {
+        self.below(100) < chance
+    }
+}
+
+#[derive(Clone, Default)]
+struct OneFile {
+    /// What the app reads, and what is left after it crashes.
+    now: Vec<u8>,
+    /// What is certain to be left after a loss of power.
+    safe: Vec<u8>,
+    /// A sync failed. The next one says that it worked, but it doesn't: this is what Linux does.
+    dropped: bool,
+}
+
+pub struct World {
+    files: Vec<OneFile>,
+    names: BTreeMap<String, usize>,
+    safe_names: BTreeMap<String, usize>,
+    /// Steps until it stops.
+    pub left: usize,
+    /// How much of the step at which it stops is still done, in percent.
+    pub part: usize,
+    pub steps: usize,
+    pub stopped: bool,
+    /// Bytes that fit in all files together.
+    pub space: usize,
+    /// The chance that a sync fails, in percent.
+    pub bad_sync: usize,
+    pub rng: Rng,
+}
+
+impl World {
+    /// Whether the step is done. The one at which it stops may be, but nobody hears about it.
+    fn step(&mut self) -> io::Result<bool> {
+        if self.stopped {
+            return Err(ErrorKind::Other.into());
+        }
+        self.steps += 1;
+        self.stopped = self.left == 0;
+        self.left = self.left.saturating_sub(1);
+        Ok(!self.stopped || self.part > 50)
+    }
+
+    fn end_step(&self) -> io::Result<()> {
+        if self.stopped {
+            return Err(ErrorKind::Other.into());
+        }
+        Ok(())
+    }
+
+    fn find(&self, name: &str) -> io::Result<usize> {
+        let found = self.names.get(name).copied();
+        found.ok_or_else(|| ErrorKind::NotFound.into())
+    }
+
+    fn used(&self) -> usize {
+        let files = self.names.values();
+        files.map(|file| self.files[*file].now.len()).sum()
+    }
+
+    fn sync_fails(&mut self) -> bool {
+        let chance = self.bad_sync;
+        self.rng.percent(chance)
+    }
+
+    /// The app starts again. Everything it wrote is still there.
+    pub fn restart(&mut self) {
+        self.left = usize::MAX;
+        self.stopped = false;
+        self.space = usize::MAX;
+        self.bad_sync = 0;
+    }
+
+    /// Of everything that wasn't synced, any part may be left, also with zeros or anything else in the middle. Each name is
+    /// the old or the new one.
+    pub fn lose_power(&mut self) {
+        let rng = &mut self.rng;
+        for file in &mut self.files {
+            let base = if file.now.starts_with(&file.safe) {
+                file.safe.len()
+            } else if rng.percent(50) {
+                file.now.clone_from(&file.safe);
+                file.now.len()
+            } else {
+                0
+            };
+            let end = match rng.below(3) {
+                0 => base,
+                1 => file.now.len(),
+                _ => base + rng.below(file.now.len() - base + 1),
+            };
+            file.now.truncate(end);
+            if end > base && rng.percent(50) {
+                let from = base + rng.below(end - base);
+                let to = from + 1 + rng.below(end - from);
+                let zeros = rng.percent(50);
+                for byte in &mut file.now[from..to] {
+                    *byte = if zeros { 0 } else { rng.bits() as u8 };
+                }
+            }
+            file.safe.clone_from(&file.now);
+            file.dropped = false;
+        }
+        let mut all: Vec<String> = self.names.keys().cloned().collect();
+        all.extend(self.safe_names.keys().cloned());
+        all.sort();
+        all.dedup();
+        for name in all {
+            if rng.percent(50) {
+                match self.names.get(&name) {
+                    Some(file) => self.safe_names.insert(name, *file),
+                    None => self.safe_names.remove(&name),
+                };
+            }
+        }
+        self.names.clone_from(&self.safe_names);
+    }
+
+    /// And nothing was written in the place of that file.
+    pub fn a_sync_failed(&self) -> bool {
+        self.names.values().any(|file| self.files[*file].dropped)
+    }
+
+    /// Everything that a name leads to, now or after a loss of power.
+    pub fn all_bytes(&self) -> Vec<&[u8]> {
+        let files = self.names.values().chain(self.safe_names.values());
+        let files = files.map(|file| &self.files[*file]);
+        files.flat_map(|f| [&f.now[..], &f.safe[..]]).collect()
+    }
+
+    pub fn file_names(&self) -> Vec<String> {
+        self.names.keys().cloned().collect()
+    }
+
+    pub fn bytes(&mut self, name: &str) -> &mut Vec<u8> {
+        let file = self.names[name];
+        &mut self.files[file].now
+    }
+
+    pub fn put(&mut self, name: &str, bytes: &[u8]) {
+        self.names.insert(name.into(), self.files.len());
+        self.files.push(OneFile {
+            now: bytes.to_vec(),
+            ..OneFile::default()
+        });
+    }
+}
+
+#[derive(Clone)]
+pub struct Pretend(Arc<Mutex<World>>);
+
+impl Pretend {
+    pub fn new(seed: u64) -> Self {
+        Pretend(Arc::new(Mutex::new(World {
+            files: Vec::new(),
+            names: BTreeMap::new(),
+            safe_names: BTreeMap::new(),
+            left: usize::MAX,
+            part: 0,
+            steps: 0,
+            stopped: false,
+            space: usize::MAX,
+            bad_sync: 0,
+            rng: Rng(seed),
+        })))
+    }
+
+    pub fn world(&self) -> MutexGuard<'_, World> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl Disk for Pretend {
+    fn read(&self, name: &str) -> io::Result<Vec<u8>> {
+        let world = self.world();
+        Ok(world.files[world.find(name)?].now.clone())
+    }
+
+    fn names(&self) -> io::Result<Vec<String>> {
+        Ok(self.world().file_names())
+    }
+
+    fn create(&mut self, name: &str) -> io::Result<()> {
+        let mut world = self.world();
+        if world.step()? {
+            if let Ok(file) = world.find(name) {
+                world.files[file].now.clear();
+                world.files[file].dropped = false;
+            } else {
+                world.put(name, &[]);
+            }
+        }
+        world.end_step()
+    }
+
+    fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
+        let mut world = self.world();
+        let file = world.find(name)?;
+        world.step()?;
+        let mut count = bytes.len();
+        if world.stopped {
+            count = count * world.part / 100;
+        }
+        let room = world.space.saturating_sub(world.used());
+        world.files[file].now.extend(&bytes[..count.min(room)]);
+        world.end_step()?;
+        if count > room {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        Ok(())
+    }
+
+    fn sync(&mut self, name: &str) -> io::Result<()> {
+        let mut world = self.world();
+        let file = world.find(name)?;
+        if world.step()? {
+            if world.sync_fails() {
+                world.files[file].dropped = true;
+                return Err(ErrorKind::Other.into());
+            }
+            let file = &mut world.files[file];
+            if !file.dropped {
+                file.safe.clone_from(&file.now);
+            }
+        }
+        world.end_step()
+    }
+
+    fn sync_folder(&mut self) -> io::Result<()> {
+        let mut world = self.world();
+        if world.step()? {
+            if world.sync_fails() {
+                return Err(ErrorKind::Other.into());
+            }
+            world.safe_names = world.names.clone();
+        }
+        world.end_step()
+    }
+
+    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
+        let mut world = self.world();
+        let file = world.find(from)?;
+        if world.step()? {
+            world.names.remove(from);
+            world.names.insert(to.into(), file);
+        }
+        world.end_step()
+    }
+
+    fn remove(&mut self, name: &str) -> io::Result<()> {
+        let mut world = self.world();
+        world.find(name)?;
+        if world.step()? {
+            world.names.remove(name);
+        }
+        world.end_step()
+    }
+}

@@ -113,7 +113,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
-- [ ] `saved`, written once for each event. Its files carry a version, so that a later release can change them
+- [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
+- [ ] `saved` itself, and which fetched answers go first when the limit is near
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under
@@ -205,5 +206,5 @@ size and lines of code. **That table decides which of the two goes on.**
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
-| How much an app may save, and what happens when the phone is full | 6 | |
+| How much an app may save, and what happens when the phone is full | 6 | 1 MB for a value and 32 MB together, because all of it is in memory. When the phone is full, fetched answers go first, and the app hears of it |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |
