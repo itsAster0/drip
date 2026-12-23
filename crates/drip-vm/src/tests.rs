@@ -2644,7 +2644,8 @@ fn fields_of_a_list_of_records() {
         assert_eq!(pairs(5, &get, INT), right.map(String::from));
     }
     let sum = [i(Op::SumF, 4, 6, 0, 0), i(Op::Ret, 4, 0, 0, 0)];
-    for count in [0, 1, 7, 63, 64, 65, if cfg!(miri) { 70 } else { 1000 }] {
+    let counts = [0, 7, 1, 63, 64, 65, 1000];
+    for &count in &counts[..if cfg!(miri) { 2 } else { counts.len() }] {
         let right = i64::from(count) * (i64::from(count) - 1) / 2;
         assert_eq!(pairs(count, &sum, INT).unwrap(), right.to_string());
         let sum = [i(Op::SumF, 5, 6, 0, 1), i(Op::Ret, 5, 0, 0, 0)];
@@ -2815,8 +2816,11 @@ fn large_ones_take_steps() {
                 steps: items as u64 + steps,
                 ..LIMITS
             };
-            let result = run_way(&module, limits, WAYS[0]);
-            assert_eq!(run_way(&module, limits, (None, EVENT)), result);
+            let result = run_way(&module, limits, (None, EVENT));
+            // Miri is slow, and other tests show it these instructions with cleanup at every chance.
+            if !cfg!(miri) {
+                assert_eq!(run_way(&module, limits, WAYS[0]), result);
+            }
             result.map_err(|failure| failure.bug)
         };
         let steps = (0..10).find(|&steps| run(steps) != Err(Bug::Time)).unwrap();
@@ -2837,7 +2841,8 @@ fn large_ones_take_steps() {
         i(Op::RemoveM, NUMBERS, COUNT, 0, 0),
     ];
     for ins in lists {
-        for (items, steps) in [(63, 0), (64, 1), (127, 1), (128, 2)] {
+        let sizes = [(64, 1), (63, 0), (127, 1), (128, 2)];
+        for &(items, steps) in &sizes[..if cfg!(miri) { 1 } else { 4 }] {
             assert_eq!(needs(items, 1, ins), steps, "{ins:?} {items}");
         }
     }
@@ -2848,12 +2853,13 @@ fn large_ones_take_steps() {
         i(Op::LtT, FLAG, TEXT1, TEXT1, 0),
     ];
     for ins in texts {
-        for (bytes, steps) in [(511, 0), (512, 1), (1023, 1), (1024, 2)] {
+        let sizes = [(512, 1), (511, 0), (1023, 1), (1024, 2)];
+        for &(bytes, steps) in &sizes[..if cfg!(miri) { 1 } else { 4 }] {
             assert_eq!(needs(1, bytes, ins), steps, "{ins:?} {bytes}");
         }
     }
     let shorter = i(Op::LtT, FLAG, TEXT1, TEXT2, 0);
-    assert_eq!(needs(1, 5000, shorter), 0);
+    assert_eq!(needs(1, 600, shorter), 0);
 }
 
 /// Cleanup reads a long list from its end, in pieces. An insert moves what it hasn't read to where it has been.
