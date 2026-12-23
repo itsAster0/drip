@@ -63,12 +63,14 @@ Two versions of one module, written by hand, and a pretend network. The rules ar
 seven of the first ones.
 
 - [ ] Tasks that pause and go on
-- [ ] A number for every call, and scopes
-- [ ] The notes that `undo` and bugs use
-- [ ] Swapping between events
+- [x] A number for every call, and scopes
+- [x] The notes that `undo` and bugs use
+- [x] Swapping between events
 - [x] The rules proved in the model, for every order of steps
 - [x] The proof for all instructions, without memory cleanup: what passes the check can't go wrong in the model
-- [ ] The engine gives the same trace as the model for all 2,160 orders
+- [x] The engine gives the same trace as the model for all 2,160 orders
+- [ ] The two joined: [what the engine needs](../crates/drip-engine/src/live/vm.md) from the interpreter
+- [ ] Sources with inputs, such as `seats(bus)`, in the rules and the engine
 
 **Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
 accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account

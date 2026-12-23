@@ -1,0 +1,54 @@
+#!/bin/sh
+# Runs the same apps in the engine and in the model, and stops at the first line that differs: every order in Orders.lean,
+# then random apps with 50 steps each.
+# model/compare-live [thousands of random apps] [first seed]
+set -eu
+cd "$(dirname "$0")"
+rounds=$((${1:-100} / 10))
+seed=${2:-1}
+out=.lake/compare-live
+mkdir -p $out
+lake build drip-live
+cargo build --quiet --release --manifest-path ../Cargo.toml -p drip-engine --example live
+rust=../target/release/examples/live
+model=.lake/build/bin/drip-live
+
+# compare <name>: the file with that name from both sides
+compare() {
+  if ! cmp -s "$out/$1.rust" "$out/$1.model"; then
+    echo "Different in $1. < is Rust, > is the model"
+    diff "$out/$1.rust" "$out/$1.model" | head -5
+    exit 1
+  fi
+}
+
+$rust orders > $out/orders.rust
+$model orders > $out/orders.model
+compare orders
+echo "The same in all $(grep -c '^rest:' $out/orders.rust) orders"
+
+# random <round>: 10,000 apps
+random() {
+  $rust random 10000 $((seed + $1 * 10000)) $out/$1.apps $out/$1.rust
+  $model run < $out/$1.apps > $out/$1.model
+  compare "$1"
+  cut -d '|' -f 1 $out/$1.rust | tr ',' '\n' |
+    grep -oE 'began|start|cancel|dropped|done|failed|undone|bug|stopped|opened|closed|loaded|later|joined|refused' |
+    sort | uniq -c > $out/$1.said
+  rm $out/$1.apps $out/$1.rust $out/$1.model
+}
+
+# Four rounds at the same time
+rm -f $out/*.said
+round=0
+while [ $round -lt $rounds ]; do
+  jobs=
+  while [ $round -lt $rounds ] && [ "$(echo $jobs | wc -w)" -lt 4 ]; do
+    random $round &
+    jobs="$jobs $!"
+    round=$((round + 1))
+  done
+  for job in $jobs; do wait $job; done
+done
+echo "The same in all $((rounds * 10000)) random apps. What happened in them:"
+awk '{count[$2] += $1} END {for (what in count) print count[what], what}' $out/*.said | sort -rn
