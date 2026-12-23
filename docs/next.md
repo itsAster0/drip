@@ -84,14 +84,13 @@ a bug shows its line.
 |---|---|---|
 | `GetLF a, b, c, k` | a = field k of b[c], with the bugs of `GetL` | One field: 36 to about 29 µs |
 | `Each a, b, c, k` | c = c + 1. If b has an item c, a = that item, then at k. Goes back and always uses a step | One instruction less for each item |
-| `SumF a, b, k` | a = the sum of field k over the records in b | One field: 36 to about 2 µs |
+| `SumF a, b, k` | a = the sum of field k over the records in b | One field: 36 to about 2 µs for `Int`, and more for `Num`, where each step waits for the last one |
 | `Insert a, b, c` | Puts c before a[b]. b may be the length | No loop that copies |
 | `Append a, b` | Puts all items of b at the end of a | The same |
 | `JoinL a, b, c` | a = the texts in b, with c between them | The same |
 
-- **`SumF` of `Int`** is `Bug::Overflow` only when the whole sum is too large, whatever the order.
-- **`SumF` of `Num`** adds item n to lane n % 4, then lanes 0 and 1, 2 and 3, and those two. A loop can give another last digit.
-  So the compiler uses it for `sum` in the library, and never in place of a loop.
+- **`SumF` gives the same as adding one by one**, as the [spec](spec.md) wants for work on whole columns. So a loop that adds up can
+  use it too. For `Int` the interpreter can add in any order while no sum can be too large, and only then go one by one.
 - `SumF`, `Append` and `JoinL` use a step for each 64 items of b, and `Insert`, `RemoveL` and
   `RemoveM` for each 64 of a. Fewer than 64 use none. Steps
   come before any other bug.

@@ -252,9 +252,8 @@ pub enum Op {
     /// c: Int = c + 1. Then, when that is a place in b: a = b[c], and at k. Or else a stays as it is. k isn't after this one.
     /// Uses a step. To start, c is -1. When a is c, it ends up with the item
     Each,
-    /// a = the sum of field k, which is Int or Num like a, over the records in the list b.
-    /// Int: `Bug::Overflow` only when the whole sum is too large, whatever the order.
-    /// Num: four sums start as 0.0. Item n is added to sum n % 4, in order. a = (sum 0 + sum 1) + (sum 2 + sum 3)
+    /// a = the sum of field k, which is Int or Num like a, over the records in the list b. The same as adding them one by one from
+    /// the first, starting with 0 or 0.0. So an Int is `Bug::Overflow` when one of the sums on the way is too large
     SumF,
     /// a[b] = c. Outside the list is `Bug::Range`
     SetL,
