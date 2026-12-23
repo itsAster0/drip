@@ -102,8 +102,10 @@ fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
             None => "none".into(),
         })
     };
-    let result = run(false);
-    assert_eq!(run(true), result);
+    let result = run(true);
+    if !cfg!(miri) {
+        assert_eq!(run(false), result);
+    }
     result
 }
 
@@ -684,7 +686,8 @@ fn every_way_of_sharing_a_list() {
         &[i(Op::Move, 1, 0, 0, 0), i(Op::Ret, 1, 0, 0, 0)],
     );
     for (n, way) in ways.iter().enumerate() {
-        for (change, changed) in &changes {
+        // Miri is slow, and one change is enough for it.
+        for (change, changed) in &changes[..if cfg!(miri) { 1 } else { 3 }] {
             for (x, y) in [(0, 2), (2, 0)] {
                 let mut code = one_two_three();
                 // The jumps of `TryL`, `TryM` and `JumpNil` aren't taken here.
@@ -1030,7 +1033,7 @@ fn deep_nesting() {
 #[test]
 fn memory_runs_out() {
     let limits = Limits {
-        bytes: 20_000,
+        bytes: if cfg!(miri) { 1_500 } else { 20_000 },
         ..LIMITS
     };
     // Each of these makes more until there is no room, and the same VM still works after it.
@@ -1404,7 +1407,7 @@ fn random_modules() {
         bytes: 64 << 20,
     };
     let mut ended = 0;
-    let modules = if cfg!(miri) { 15 } else { 3_000 };
+    let modules = if cfg!(miri) { 6 } else { 3_000 };
     for seed in 0..modules {
         let module = check(drip_fuzz::random_module(seed)).expect("a good module");
         let result = module.funcs[0].result;

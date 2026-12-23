@@ -328,9 +328,7 @@ impl Vm {
                     }
                     Do::GetF => {
                         let column = heap.columns.get_unchecked((*i).k as usize);
-                        let value = *column.get_unchecked(b!() as usize);
-                        heap.share((*i).c, value);
-                        a!() = value;
+                        a!() = *column.get_unchecked(b!() as usize);
                     }
                     Do::SetF => {
                         let (row, value) = (a!(), b!());
@@ -349,8 +347,6 @@ impl Vm {
                         let Some(&value) = list.items.get(c!() as usize) else {
                             return Err(Bug::Range);
                         };
-                        let share = list.share;
-                        heap.share(share, value);
                         a!() = value;
                     }
                     Do::TryL => {
@@ -358,8 +354,6 @@ impl Vm {
                         let Some(&value) = list.items.get(c!() as usize) else {
                             jump!()
                         };
-                        let share = list.share;
-                        heap.share(share, value);
                         a!() = value;
                     }
                     Do::SetL => {
@@ -399,9 +393,7 @@ impl Vm {
                             jump!()
                         };
                         let map = heap.maps.get_unchecked(b!() as usize);
-                        let (share, value) = (map.share, *map.values.get_unchecked(at));
-                        heap.share(share, value);
-                        a!() = value;
+                        a!() = *map.values.get_unchecked(at);
                     }
                     Do::SetM => {
                         a!() = heap.set_key(a!(), b!(), c!(), (*i).k as u16)?;

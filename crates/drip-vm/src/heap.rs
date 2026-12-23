@@ -37,7 +37,8 @@ pub struct List {
     ty: u16,
     /// `Kind::share` of the items.
     pub share: u8,
-    /// It may be in a second place, so it has to be copied before a change.
+    /// It may be in a second place, so it has to be copied before a change. Everything inside a list, map or record is
+    /// marked when it's put there, so taking it out or copying what is around it needs no mark.
     pub shared: bool,
 }
 
@@ -528,12 +529,6 @@ impl Heap {
         let old = &self.lists[list as usize].items;
         self.budget.fit(&mut items, old.len())?;
         items.extend_from_slice(old);
-        // What it holds is in two lists now.
-        if share != 0 {
-            for &item in &items {
-                self.mark_shared(share, item);
-            }
-        }
         self.lists[at].items = items;
         Ok(at as u64)
     }
@@ -629,11 +624,6 @@ impl Heap {
         self.budget.fit(&mut new.index, old.index.len())?;
         new.index.extend_from_slice(&old.index);
         new.used = old.used;
-        if share != 0 {
-            for item in 0..self.maps[at].values.len() {
-                self.mark_shared(share, self.maps[at].values[item]);
-            }
-        }
         Ok(at as u64)
     }
 

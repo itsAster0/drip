@@ -145,10 +145,7 @@ fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> 
         Op::Call => ins.c = (regs.len().max(1) - 1) as u8,
         Op::New => ins.k = record(ins.a) as i32,
         // The number of the column among those of all records.
-        Op::GetF => {
-            ins.c = share(ins.a);
-            ins.k += heap.tables[record(ins.b)].first as i32;
-        }
+        Op::GetF => ins.k += heap.tables[record(ins.b)].first as i32,
         Op::SetF => {
             ins.c = share(ins.b);
             ins.k += heap.tables[record(ins.a)].first as i32;
