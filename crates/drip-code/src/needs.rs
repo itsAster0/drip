@@ -27,7 +27,7 @@ pub fn allow<'a>(name: &'a str, inputs: &mut [Value]) -> Result<&'a str, &'stati
     let Some(Value::Text(url)) = inputs.first_mut() else {
         return Err("it has no address");
     };
-    *url = whole(url, &hosts)?.into();
+    *url = whole(url, &hosts)?;
     Ok(effect)
 }
 

@@ -123,7 +123,7 @@ mod ghost;
 pub mod needs;
 mod states;
 
-pub use bytes::{OPS, decode, encode};
+pub use bytes::{OPS, VERSION, decode, encode};
 pub use check::{Checked, Refused, check};
 pub use states::State;
 

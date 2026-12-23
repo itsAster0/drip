@@ -3,7 +3,8 @@
 use crate::{Effect, Func, Ins, Module, Op, Record, Refused, Scope, ScopeState, Start, Type};
 
 const START: &[u8; 4] = b"DRIP";
-const VERSION: u32 = 3;
+/// Of the instructions and their bytes.
+pub const VERSION: u32 = 3;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [

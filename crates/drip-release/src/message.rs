@@ -10,11 +10,9 @@ impl fmt::Display for Plan {
         if self.store.is_none() && self.groups.iter().all(nothing) {
             return writeln!(f, "Nothing has changed since the last release");
         }
-        writeln!(f, "Release {}", self.number)?;
+        writeln!(f, "Release {}, version {}", self.number, self.version)?;
         for group in &self.groups {
-            let builds: Vec<String> = group.builds.iter().map(u32::to_string).collect();
-            let word = if builds.len() == 1 { "build" } else { "builds" };
-            let builds = format!("{word} {}", builds.join(", "));
+            let builds = builds(group.builds.iter().copied());
             match &group.way {
                 Way::Air(release) => {
                     let bytes: usize = release.modules.values().map(Vec::len).sum();
@@ -43,6 +41,13 @@ impl fmt::Display for Plan {
             lines(f, &self.new_hosts)
         }
     }
+}
+
+/// `build 41` or `builds 40, 41`
+pub fn builds(numbers: impl Iterator<Item = u32>) -> String {
+    let all: Vec<String> = numbers.map(|number| number.to_string()).collect();
+    let word = if all.len() == 1 { "build" } else { "builds" };
+    format!("{word} {}", all.join(", "))
 }
 
 fn lines<'a>(f: &mut fmt::Formatter, all: impl IntoIterator<Item = &'a String>) -> fmt::Result {

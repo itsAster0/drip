@@ -60,6 +60,19 @@ impl Keys {
         ))
     }
 
+    /// Makes the keys of a new app. When only the first one is gone, because it was lost or stolen, it makes that one anew.
+    pub fn make_missing(&self) -> Result<String, String> {
+        if self.first().exists() || !self.second().exists() {
+            return self.make();
+        }
+        self.make_first()?;
+        Ok(format!(
+            "{} is a new one. The phones only take it after a release that is signed with the second key, so give its file \
+             to `drip release` the next time: `drip release app.drip AndroidManifest.xml second.pem`.",
+            self.first().display()
+        ))
+    }
+
     /// Makes a new first key, after the old one was lost or stolen. What is left of the old one has to be moved away before.
     pub fn make_first(&self) -> Result<(), String> {
         free(&self.first())?;
@@ -120,7 +133,7 @@ pub(crate) fn sign(private: &Path, list: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// Whether this is a signature of `list`, by the owner of the public key.
-pub(crate) fn verify(public: &[u8], list: &[u8], signature: &[u8]) -> bool {
+pub fn verify(public: &[u8], list: &[u8], signature: &[u8]) -> bool {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     let count = COUNT.fetch_add(1, Ordering::Relaxed);
     let folder = std::env::temp_dir().join(format!("drip-verify-{}-{count}", process::id()));

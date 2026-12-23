@@ -63,11 +63,13 @@ impl App {
             return Ok(());
         };
         let paths = plugins.filter_map(|entry| Some(entry.ok()?.path()));
-        let mut paths: Vec<PathBuf> = paths
-            .filter(|path| path.extension().is_some_and(|it| it == "drip"))
-            .collect();
+        let mut paths: Vec<PathBuf> = paths.collect();
         paths.sort();
         for path in paths {
+            let path = plugin_file(path);
+            if path.extension().is_none_or(|it| it != "drip") {
+                continue;
+            }
             let Ok(text) = std::fs::read_to_string(&path) else {
                 continue;
             };
@@ -96,7 +98,10 @@ impl App {
                 };
                 let file = format!("{}.drip", name.text);
                 let beside = folder.join(&file);
-                let plugin = folder.join("plugins").join(&file);
+                let plugins = folder.join("plugins");
+                let plugin = plugin_file(plugins.join(&name.text));
+                let plugin = Some(plugin).filter(|path| path.is_file());
+                let plugin = plugin.unwrap_or(plugins.join(&file));
                 if beside.is_file() {
                     self.add(&beside, false)?;
                 } else if plugin.is_file() {
@@ -109,12 +114,26 @@ impl App {
     }
 }
 
+/// A plugin is one file, or a folder with a file of its name and its native half.
+fn plugin_file(path: PathBuf) -> PathBuf {
+    match path.file_name() {
+        Some(name) if path.is_dir() => {
+            let file = format!("{}.drip", name.to_string_lossy());
+            path.join(file)
+        }
+        _ => path,
+    }
+}
+
 /// One app for each folder, and what couldn't be read.
 pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
     let (mut apps, mut problems) = (BTreeMap::<PathBuf, App>::new(), vec![]);
     for path in paths {
         let path = Path::new(path.as_str());
         let folder = path.parent().unwrap_or(Path::new(""));
+        let alone = path.file_stem().is_some_and(|name| folder.ends_with(name));
+        let above = folder.parent().filter(|it| alone && it.ends_with("plugins"));
+        let folder = above.unwrap_or(folder);
         let plugin = folder.ends_with("plugins");
         let home = if plugin {
             folder.parent().unwrap_or(Path::new(""))

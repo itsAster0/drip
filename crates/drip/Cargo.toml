@@ -13,3 +13,7 @@ drip-code = { path = "../drip-code" }
 drip-compiler = { path = "../drip-compiler" }
 drip-engine = { path = "../drip-engine" }
 drip-vm = { path = "../drip-vm" }
+drip-release = { path = "../drip-release" }
+
+[build-dependencies]
+drip-engine = { path = "../drip-engine" }

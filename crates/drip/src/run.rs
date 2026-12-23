@@ -18,7 +18,7 @@ const LIMITS: Limits = Limits {
 };
 
 /// The app with its types, after its mistakes were shown when it has any.
-fn checked(app: &App) -> Option<typed::App> {
+pub fn checked(app: &App) -> Option<typed::App> {
     let checked = drip_compiler::check(&app.sources());
     let shown = app.shown();
     for error in checked.errors.iter().filter(|error| !error.warning) {
