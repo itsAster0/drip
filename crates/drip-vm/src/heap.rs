@@ -1,9 +1,20 @@
 //! Everything that a register can point to. A value is the number of its place in a table, never an address.
 //! Place 0 of each table is the empty text, list or map, or the zero row, and never changes.
+//!
+//! The next places of the texts, lists and maps are for what an event makes. Its blocks are in the arena, and all of it
+//! is gone when the event ends. The places after those last until cleanup. Records always last. Two rules hold:
+//! - Nothing that lasts holds something of the event. [`Heap::store`] copies it out first.
+//! - Only registers, and what the event made, lead to something of the event. So when the arena is full, moving what
+//!   the registers lead to is enough, and the arena can start again.
 
+use crate::Arena;
+use crate::space::{Block, Pool, Space, block_size};
 use drip_code::{Bug, Module, Type};
+use std::alloc::Allocator;
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
+use std::io::Write;
+use std::rc::Rc;
 
 /// `Some` of a value that is zero, because zero is `nil`.
 pub const SOME_ZERO: u64 = u64::MAX;
@@ -20,40 +31,43 @@ pub enum Kind {
 
 const LIST: u8 = 1;
 const MAP: u8 = 2;
+const TEXT: u8 = 3;
 
 impl Kind {
-    /// What [`Heap::share`] has to mark when such a value gets a second place.
-    pub fn share(self) -> u8 {
+    /// What [`Heap::share`] and [`Heap::store`] have to know: 0 when there is nothing to do for such a value.
+    pub fn code(self) -> u8 {
         match self {
             Kind::List => LIST,
             Kind::Map => MAP,
-            _ => 0,
+            Kind::Text => TEXT,
+            Kind::Plain | Kind::Row(_) => 0,
         }
     }
 }
 
 pub struct List {
-    pub items: Vec<u64>,
+    pub items: Block<u64>,
     ty: u16,
-    /// `Kind::share` of the items.
-    pub share: u8,
+    /// `Kind::code` of the items.
+    pub code: u8,
     /// It may be in a second place, so it has to be copied before a change. Everything inside a list, map or record is
     /// marked when it's put there, so taking it out or copying what is around it needs no mark.
     pub shared: bool,
 }
 
 pub struct Map {
-    pub keys: Vec<u64>,
-    pub values: Vec<u64>,
+    pub keys: Block<u64>,
+    pub values: Block<u64>,
     /// Empty while there are few keys. Else a hash table with places in `keys` plus 1, 0 where nothing ever was, and
     /// `GONE`. At most half of it is used.
-    index: Vec<u32>,
+    index: Block<u32>,
     /// Places in `index` that aren't 0.
     used: usize,
     ty: u16,
-    text_keys: bool,
-    pub share: u8,
-    pub shared: bool,
+    /// `Kind::code` of the keys and of the values.
+    key_code: u8,
+    code: u8,
+    shared: bool,
 }
 
 const GONE: u32 = u32::MAX;
@@ -69,7 +83,7 @@ pub struct Table {
 }
 
 pub struct Heap {
-    pub texts: Vec<Vec<u8>>,
+    pub texts: Vec<Block<u8>>,
     pub lists: Vec<List>,
     pub maps: Vec<Map>,
     /// One for each field of each record.
@@ -82,6 +96,8 @@ pub struct Heap {
     marks: Marks,
     budget: Budget,
     hasher: RandomState,
+    /// What the app keeps between runs, with the number of its type.
+    pub slots: Vec<(u16, u64)>,
     /// Clean up at every chance.
     #[cfg(test)]
     always: bool,
@@ -90,12 +106,16 @@ pub struct Heap {
     fixed: usize,
 }
 
-/// Counts the bytes of every block here.
+/// Counts the bytes that last, and gives out blocks.
 struct Budget {
     held: usize,
     limit: usize,
     /// Clean up once this much is held.
     next: usize,
+    event: Rc<Space>,
+    lasts: Rc<Space>,
+    /// The arena or the places for an event ran out. What didn't fit was made to last.
+    full: bool,
 }
 
 /// Cleaning up less memory than this isn't worth it.
@@ -106,39 +126,86 @@ impl Budget {
         self.limit.saturating_sub(self.held)
     }
 
-    /// Makes room for exactly `more` items.
-    fn fit<T>(&mut self, list: &mut Vec<T>, more: usize) -> Result<(), Bug> {
+    /// Makes room for `more` items in a table, or in a block that lasts. It takes all that the block really has.
+    fn fit<T, A: Allocator>(&mut self, list: &mut Vec<T, A>, more: usize) -> Result<(), Bug> {
         let before = list.capacity();
-        let needed = list.len().saturating_add(more).saturating_sub(before);
-        if needed.saturating_mul(size_of::<T>()) > self.left() {
+        let needed = list.len().saturating_add(more);
+        if needed <= before {
+            return Ok(());
+        }
+        let size = block_size(needed.saturating_mul(size_of::<T>()));
+        let old = block_size(before * size_of::<T>());
+        if size - old > self.left() {
             return Err(Bug::Memory);
         }
-        list.try_reserve_exact(more).map_err(|_| Bug::Memory)?;
-        self.held += (list.capacity() - before) * size_of::<T>();
+        list.try_reserve_exact(size / size_of::<T>() - list.len())
+            .map_err(|_| Bug::Memory)?;
+        self.held += block_size(list.capacity() * size_of::<T>()) - old;
         Ok(())
     }
 
     /// Makes room for one more item, and for later ones too. Close to the limit it takes half of what is left, so
     /// that it neither fails early nor copies the list for each new item.
-    fn grow<T>(&mut self, list: &mut Vec<T>) -> Result<(), Bug> {
+    fn grow<T, A: Allocator>(&mut self, list: &mut Vec<T, A>) -> Result<(), Bug> {
         if list.len() < list.capacity() {
             return Ok(());
         }
+        self.grow_by(list, list.len())
+    }
+
+    fn grow_by<T, A: Allocator>(&mut self, list: &mut Vec<T, A>, more: usize) -> Result<(), Bug> {
         let half = self.left() / size_of::<T>() / 2;
-        self.fit(list, list.len().max(4).min(half).max(1))
+        self.fit(list, more.max(4).min(half).max(1))
     }
 
-    fn free<T>(&mut self, list: Vec<T>) {
-        self.held -= list.capacity() * size_of::<T>();
+    /// The same for a block that may be in the arena. When that is full, the block moves to where it lasts.
+    fn grow_block<T: Copy>(&mut self, list: &mut Block<T>) -> Result<(), Bug> {
+        if list.len() < list.capacity() {
+            return Ok(());
+        }
+        if matches!(**list.allocator(), Space::Event(_)) {
+            if list.try_reserve_exact(list.len().max(4)).is_ok() {
+                return Ok(());
+            }
+            self.full = true;
+            let mut moved = Vec::new_in(self.lasts.clone());
+            self.fit(&mut moved, list.len() + 1)?;
+            moved.extend_from_slice(list);
+            *list = moved;
+        }
+        self.grow(list)
     }
 
-    /// Cuts off the end of a table, and gives memory back when most of it is empty.
+    /// An empty block with room for `len` items. In the arena if it's for the event and still fits.
+    fn block<T>(&mut self, event: bool, len: usize) -> Result<Block<T>, Bug> {
+        if event {
+            let mut block = Vec::new_in(self.event.clone());
+            if block.try_reserve_exact(len).is_ok() {
+                return Ok(block);
+            }
+            self.full = true;
+        }
+        let mut block = Vec::new_in(self.lasts.clone());
+        self.fit(&mut block, len)?;
+        Ok(block)
+    }
+
+    /// Gives back a block and leaves an empty one.
+    fn free<T>(&mut self, block: &mut Block<T>) {
+        if matches!(**block.allocator(), Space::Lasts(_)) {
+            self.held -= block_size(block.capacity() * size_of::<T>());
+        }
+        *block = Vec::new_in(self.lasts.clone());
+    }
+
+    /// Cuts off the end of a table, and gives memory back when a large one is mostly empty. A small one would only grow
+    /// again until the next cleanup.
     fn cut<T>(&mut self, table: &mut Vec<T>, len: usize) {
         table.truncate(len);
-        let before = table.capacity();
-        if before > 64 && before / 4 > len {
-            table.shrink_to(len * 2);
-            self.held -= (before - table.capacity()) * size_of::<T>();
+        let before = table.capacity() * size_of::<T>();
+        if before > PAUSE && table.capacity() / 4 > len {
+            table.shrink_to((len * 2).max(PAUSE / size_of::<T>()));
+            self.held -= block_size(before) - block_size(table.capacity() * size_of::<T>());
         }
     }
 
@@ -149,13 +216,18 @@ impl Budget {
     }
 }
 
-/// Which places of a table are in use. While marking, those that were found but not yet read form a chain, so
-/// marking needs no memory of its own and no recursion.
+/// Which places of a table are in use. While marking or copying out, those that were found but not yet read form a
+/// chain, so this needs no memory of its own and no recursion.
 struct Places {
-    /// `FREE`, `LIVE`, or already found: the next one in the chain, or 0 at its end.
+    /// For a place that lasts: `FREE`, `LIVE`, or already found: the next one in the chain, or 0 at its end. For one of
+    /// the event: the place it was copied to, or 0.
     link: Vec<u32>,
     chain: u32,
     /// The places before this one stay for ever.
+    start: usize,
+    /// How many of the places from `start` to `first` the event took so far.
+    used: usize,
+    /// The first place that lasts.
     first: usize,
     free: usize,
     /// No place before this one is free.
@@ -166,14 +238,40 @@ const FREE: u32 = u32::MAX;
 const LIVE: u32 = u32::MAX - 1;
 
 impl Places {
-    fn new(first: usize) -> Self {
+    fn new(start: usize, event: usize) -> Self {
+        let first = start + event;
         Self {
             link: vec![0; first],
             chain: 0,
+            start,
+            used: 0,
             first,
             free: 0,
             from: first,
         }
+    }
+
+    /// Whether the event made this. `SOME_ZERO` and 0 are neither.
+    fn is_event(&self, value: u64) -> bool {
+        (value as usize).wrapping_sub(self.start) < self.first - self.start
+    }
+
+    fn has_room(&self) -> bool {
+        self.used < self.first - self.start
+    }
+
+    /// The next place for the event, when `has_room`.
+    fn take(&mut self) -> usize {
+        self.used += 1;
+        self.start + self.used - 1
+    }
+
+    /// The event ends.
+    fn end(&mut self) -> std::ops::Range<usize> {
+        let taken = self.start..self.start + self.used;
+        self.link[taken.clone()].fill(0);
+        self.used = 0;
+        taken
     }
 
     fn reuse(&mut self) -> Option<usize> {
@@ -192,13 +290,20 @@ impl Places {
         if self.link.len() >= LIVE as usize {
             return Err(Bug::Memory);
         }
-        budget.grow(&mut self.link)?;
+        if self.link.len() == self.link.capacity() {
+            let last = self.link.len() - self.first;
+            budget.grow_by(&mut self.link, last)?;
+        }
         self.link.push(LIVE);
         Ok(())
     }
 
     fn has(&self, value: u64) -> bool {
-        self.link.get(value as usize).is_some_and(|&l| l != FREE)
+        let at = value as usize;
+        if at < self.first {
+            return at < self.start + self.used;
+        }
+        self.link.get(at).is_some_and(|&link| link != FREE)
     }
 
     /// `SOME_ZERO` is outside of every table.
@@ -275,7 +380,7 @@ impl Marks {
     }
 }
 
-/// Puts something in a free place of its table, or in a new one.
+/// Puts something in a free place that lasts, or in a new one.
 fn place<T>(
     budget: &mut Budget,
     places: &mut Places,
@@ -286,14 +391,18 @@ fn place<T>(
         table[at] = value;
         return Ok(at);
     }
-    budget.grow(table)?;
+    if table.len() == table.capacity() {
+        // The places before `first` are no reason to take more.
+        budget.grow_by(table, table.len() - places.first)?;
+    }
     places.add(budget)?;
     table.push(value);
     Ok(table.len() - 1)
 }
 
 impl Heap {
-    pub fn new(module: &Module, limit: usize) -> Self {
+    /// The event may take `event` bytes, and has places for things of about the size that is usual.
+    pub fn new(module: &Module, limit: usize, event: usize) -> Self {
         let mut seen = HashMap::new();
         let (mut types, mut same, mut kinds) = (Vec::new(), Vec::<u16>::new(), Vec::<Kind>::new());
         for (at, &ty) in (0u16..=u16::MAX).zip(&module.types) {
@@ -329,34 +438,42 @@ impl Heap {
             });
             columns.extend(fields.iter().map(|_| vec![0]));
         }
-        let mut texts = vec![Vec::new()];
-        texts.extend(module.texts.iter().map(|text| text.as_bytes().to_vec()));
         let mut budget = Budget {
             held: 0,
             limit,
             next: 0,
+            event: Rc::new(Space::Event(Arena::new(event))),
+            lasts: Rc::new(Space::Lasts(Pool::new())),
+            full: false,
         };
+        let empty = || Vec::new_in(budget.lasts.clone());
+        let mut texts = vec![empty()];
+        for text in &module.texts {
+            let mut block = empty();
+            block.extend_from_slice(text.as_bytes());
+            texts.push(block);
+        }
+        let marks = Marks {
+            texts: Places::new(texts.len(), event / 512),
+            lists: Places::new(1, event / 2048),
+            maps: Places::new(1, event / 8192),
+            rows: tables.iter().map(|_| Places::new(1, 0)).collect(),
+            waiting: Vec::with_capacity(tables.len()),
+            waits: vec![false; tables.len()],
+        };
+        texts.resize_with(marks.texts.first, empty);
+        let mut lists = Vec::new();
+        lists.resize_with(marks.lists.first, || List::new(&budget));
+        lists[0].shared = true;
+        let mut maps = Vec::new();
+        maps.resize_with(marks.maps.first, || Map::new(&budget));
+        maps[0].shared = true;
         budget.plan_next();
         #[cfg_attr(not(test), expect(unused_mut))]
         let mut heap = Self {
-            lists: vec![List {
-                items: Vec::new(),
-                ty: 0,
-                share: 0,
-                shared: true,
-            }],
-            maps: vec![Map {
-                shared: true,
-                ..Map::new(0, false, 0)
-            }],
-            marks: Marks {
-                texts: Places::new(texts.len()),
-                lists: Places::new(1),
-                maps: Places::new(1),
-                rows: tables.iter().map(|_| Places::new(1)).collect(),
-                waiting: Vec::with_capacity(tables.len()),
-                waits: vec![false; tables.len()],
-            },
+            lists,
+            maps,
+            marks,
             texts,
             columns,
             tables,
@@ -365,6 +482,7 @@ impl Heap {
             kinds,
             budget,
             hasher: RandomState::new(),
+            slots: Vec::new(),
             #[cfg(test)]
             always: false,
             #[cfg(test)]
@@ -392,71 +510,194 @@ impl Heap {
         }
     }
 
-    /// Marks a list or map that gets a second place. `how` is `Kind::share` of its type.
+    /// Marks a list or map that gets a second place. `code` is `Kind::code` of its type.
     #[inline]
-    pub fn share(&mut self, how: u8, value: u64) {
-        if how != 0 {
-            self.mark_shared(how, value);
+    pub fn share(&mut self, code: u8, value: u64) {
+        if code != 0 {
+            self.mark_shared(code, value);
         }
     }
 
-    fn mark_shared(&mut self, how: u8, value: u64) {
+    fn mark_shared(&mut self, code: u8, value: u64) {
         let at = value as usize;
         // `SOME_ZERO` isn't in the table.
-        match how {
+        match code {
             LIST => {
                 if let Some(list) = self.lists.get_mut(at) {
                     list.shared = true;
                 }
             }
-            _ => {
+            MAP => {
                 if let Some(map) = self.maps.get_mut(at) {
                     map.shared = true;
                 }
             }
+            _ => {}
+        }
+    }
+
+    // Copying out
+
+    /// Gives what to put into something that lasts, instead of this value.
+    #[inline(never)]
+    pub fn store(&mut self, code: u8, value: u64) -> Result<u64, Bug> {
+        self.mark_shared(code, value);
+        let kind = match code {
+            LIST => Kind::List,
+            MAP => Kind::Map,
+            TEXT => Kind::Text,
+            _ => return Ok(value),
+        };
+        let stored = self.copy_out(kind, value);
+        let settled = self.settle();
+        self.or_forget(stored.and_then(|value| settled.map(|()| value)))
+    }
+
+    /// The copy that lasts of something the event made. Each is copied only once, however often it's stored. What a new
+    /// copy holds is still of the event until `settle`.
+    fn copy_out(&mut self, kind: Kind, value: u64) -> Result<u64, Bug> {
+        let places = match kind {
+            Kind::Text => &self.marks.texts,
+            Kind::List => &self.marks.lists,
+            Kind::Map => &self.marks.maps,
+            Kind::Plain | Kind::Row(_) => return Ok(value),
+        };
+        if !places.is_event(value) {
+            return Ok(value);
+        }
+        let from = value as usize;
+        if places.link[from] != 0 {
+            return Ok(u64::from(places.link[from]));
+        }
+        // The first one stays as it is for the rest of the event: it can't change, or `store` marked it as shared, or
+        // the event's things are about to go.
+        let to = match kind {
+            Kind::Text => {
+                let to = self.place_text(false)?;
+                let mut text = self.budget.block(false, self.texts[from].len())?;
+                text.extend_from_slice(&self.texts[from]);
+                self.texts[to] = text;
+                self.marks.texts.link[from] = to as u32;
+                to
+            }
+            Kind::List => {
+                let to = self.list_like(from, false)?;
+                self.lists[to].shared = self.lists[from].shared;
+                self.marks.lists.link[from] = to as u32;
+                to
+            }
+            _ => {
+                let to = self.map_like(from, false)?;
+                self.maps[to].shared = self.maps[from].shared;
+                self.marks.maps.link[from] = to as u32;
+                to
+            }
+        };
+        Ok(to as u64)
+    }
+
+    /// Copies out what the new copies hold, until nothing that lasts holds something of the event.
+    fn settle(&mut self) -> Result<(), Bug> {
+        loop {
+            if let Some(at) = self.marks.lists.next() {
+                self.marks.lists.link[at] = LIVE;
+                let kind = self.item_kinds(self.lists[at].ty).1;
+                for n in 0..self.lists[at].items.len() {
+                    self.lists[at].items[n] = self.copy_out(kind, self.lists[at].items[n])?;
+                }
+            } else if let Some(at) = self.marks.maps.next() {
+                self.marks.maps.link[at] = LIVE;
+                let (key, value) = self.item_kinds(self.maps[at].ty);
+                for n in 0..self.maps[at].keys.len() {
+                    self.maps[at].keys[n] = self.copy_out(key, self.maps[at].keys[n])?;
+                    self.maps[at].values[n] = self.copy_out(value, self.maps[at].values[n])?;
+                }
+            } else {
+                return Ok(());
+            }
+        }
+    }
+
+    /// After a failure, copies that aren't settled must not be found again. Nothing leads to them.
+    fn or_forget<T>(&mut self, result: Result<T, Bug>) -> Result<T, Bug> {
+        if result.is_err() {
+            let marks = &mut self.marks;
+            for places in [&mut marks.texts, &mut marks.lists, &mut marks.maps] {
+                while let Some(at) = places.next() {
+                    places.link[at] = LIVE;
+                }
+                places.link[places.start..places.first].fill(0);
+            }
+        }
+        result
+    }
+
+    /// The kinds of the keys and values of a map. A list only has the second.
+    fn item_kinds(&self, ty: u16) -> (Kind, Kind) {
+        let kind = |ty: u16| self.kinds[usize::from(ty)];
+        match self.types[usize::from(ty)] {
+            Type::List(item) => (Kind::Plain, kind(item)),
+            Type::Map(key, value) => (kind(key), kind(value)),
+            _ => unreachable!("only lists and maps have items"),
         }
     }
 
     // Text
 
+    /// A place for a new text. It holds an empty one.
+    fn place_text(&mut self, event: bool) -> Result<usize, Bug> {
+        if event {
+            return Ok(self.marks.texts.take());
+        }
+        let empty = Vec::new_in(self.budget.lasts.clone());
+        place(
+            &mut self.budget,
+            &mut self.marks.texts,
+            &mut self.texts,
+            empty,
+        )
+    }
+
+    /// Whether the next thing is made for the event. If there is no place, it lasts.
+    fn for_event(budget: &mut Budget, places: &Places) -> bool {
+        let room = places.has_room();
+        // Without any places there is nothing to start again.
+        budget.full |= !room && places.first > places.start;
+        room
+    }
+
     #[inline(never)]
     pub fn join(&mut self, a: u64, b: u64) -> Result<u64, Bug> {
-        let (left, right) = (&self.texts[a as usize], &self.texts[b as usize]);
-        if left.is_empty() {
-            return Ok(b);
+        let (a, b) = (a as usize, b as usize);
+        if self.texts[a].is_empty() {
+            return Ok(b as u64);
         }
-        if right.is_empty() {
-            return Ok(a);
+        if self.texts[b].is_empty() {
+            return Ok(a as u64);
         }
-        let mut text = Vec::new();
-        self.budget.fit(&mut text, left.len() + right.len())?;
-        text.extend_from_slice(left);
-        text.extend_from_slice(right);
-        self.keep_text(text)
+        let event = Self::for_event(&mut self.budget, &self.marks.texts);
+        let to = self.place_text(event)?;
+        let len = self.texts[a].len() + self.texts[b].len();
+        let mut text = self.budget.block(event, len)?;
+        text.extend_from_slice(&self.texts[a]);
+        text.extend_from_slice(&self.texts[b]);
+        self.texts[to] = text;
+        Ok(to as u64)
     }
 
     #[inline(never)]
     pub fn int_text(&mut self, value: i64) -> Result<u64, Bug> {
-        let digits = value.to_string();
-        let mut text = Vec::new();
-        self.budget.fit(&mut text, digits.len())?;
-        text.extend_from_slice(digits.as_bytes());
-        self.keep_text(text)
-    }
-
-    /// The bytes of `text` are counted already.
-    fn keep_text(&mut self, text: Vec<u8>) -> Result<u64, Bug> {
-        let bytes = text.capacity();
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.texts,
-            &mut self.texts,
-            text,
-        );
-        if at.is_err() {
-            self.budget.held -= bytes;
-        }
-        at.map(|at| at as u64)
+        // `i64::MIN` has 20 characters.
+        let mut digits = [0; 20];
+        let mut rest = &mut digits[..];
+        write!(rest, "{value}").expect("there is room for every number");
+        let len = 20 - rest.len();
+        let event = Self::for_event(&mut self.budget, &self.marks.texts);
+        let to = self.place_text(event)?;
+        let mut text = self.budget.block(event, len)?;
+        text.extend_from_slice(&digits[..len]);
+        self.texts[to] = text;
+        Ok(to as u64)
     }
 
     #[inline(never)]
@@ -496,41 +737,66 @@ impl Heap {
         };
         for at in 0..self.tables[record].refs.len() {
             let (field, kind) = self.tables[record].refs[at];
-            self.share(kind.share(), fields[field]);
+            if kind.code() != 0 {
+                let value = self.store(kind.code(), fields[field])?;
+                self.columns[self.tables[record].first + field][row] = value;
+            }
         }
         Ok(row as u64)
     }
 
     // Lists
 
+    /// A new list with the same items. If it lasts, `settle` has to come after this.
+    fn list_like(&mut self, list: usize, event: bool) -> Result<usize, Bug> {
+        let to = if event {
+            self.marks.lists.take()
+        } else {
+            let empty = List::new(&self.budget);
+            place(
+                &mut self.budget,
+                &mut self.marks.lists,
+                &mut self.lists,
+                empty,
+            )?
+        };
+        let mut items = self.budget.block(event, self.lists[list].items.len())?;
+        items.extend_from_slice(&self.lists[list].items);
+        let (ty, code) = (self.lists[list].ty, self.lists[list].code);
+        self.lists[to] = List {
+            items,
+            ty,
+            code,
+            shared: false,
+        };
+        if !event && code != 0 {
+            self.marks.lists.mark(to as u64);
+        }
+        Ok(to)
+    }
+
     /// A list with the same items that is in no second place. Only the empty one needs to be told its type.
     #[inline(never)]
     pub fn copy_list(&mut self, list: u64, ty: Option<u16>) -> Result<u64, Bug> {
-        let ty = ty.map_or(self.lists[list as usize].ty, |ty| {
-            self.same[usize::from(ty)]
-        });
-        let Type::List(item) = self.types[usize::from(ty)] else {
-            unreachable!("the check wants a list here")
-        };
-        let share = self.kinds[usize::from(item)].share();
-        let empty = List {
-            items: Vec::new(),
-            ty,
-            share,
-            shared: false,
-        };
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.lists,
-            &mut self.lists,
-            empty,
-        )?;
-        let mut items = Vec::new();
-        let old = &self.lists[list as usize].items;
-        self.budget.fit(&mut items, old.len())?;
-        items.extend_from_slice(old);
-        self.lists[at].items = items;
-        Ok(at as u64)
+        let event = Self::for_event(&mut self.budget, &self.marks.lists);
+        let to = self.list_like(list as usize, event);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            let ty = self.same[usize::from(ty)];
+            self.lists[to].ty = ty;
+            self.lists[to].code = self.item_kinds(ty).1.code();
+        }
+        Ok(to as u64)
+    }
+
+    /// What to put into this list, map or record instead of `value`.
+    fn put_in(&mut self, lasts: bool, code: u8, value: u64) -> Result<u64, Bug> {
+        if code != 0 && lasts {
+            return self.store(code, value);
+        }
+        self.share(code, value);
+        Ok(value)
     }
 
     /// Gives back the list to use from now on.
@@ -539,11 +805,26 @@ impl Heap {
         if self.lists[list as usize].shared {
             list = self.copy_list(list, Some(ty))?;
         }
+        let lasts = !self.marks.lists.is_event(list);
+        let item = self.put_in(lasts, self.lists[list as usize].code, item)?;
         let to = &mut self.lists[list as usize];
-        self.budget.grow(&mut to.items)?;
+        self.budget.grow_block(&mut to.items)?;
         to.items.push(item);
-        let share = to.share;
-        self.share(share, item);
+        Ok(list)
+    }
+
+    /// Gives back the list to use from now on.
+    #[inline(never)]
+    pub fn set_item(&mut self, mut list: u64, at: usize, item: u64) -> Result<u64, Bug> {
+        if at >= self.lists[list as usize].items.len() {
+            return Err(Bug::Range);
+        }
+        if self.lists[list as usize].shared {
+            list = self.copy_list(list, None)?;
+        }
+        let lasts = !self.marks.lists.is_event(list);
+        let item = self.put_in(lasts, self.lists[list as usize].code, item)?;
+        self.lists[list as usize].items[at] = item;
         Ok(list)
     }
 
@@ -562,9 +843,9 @@ impl Heap {
 
     // Maps
 
-    fn hash(&self, text: bool, key: u64) -> usize {
-        let hash = if text {
-            self.hasher.hash_one(&self.texts[key as usize])
+    fn hash(&self, code: u8, key: u64) -> usize {
+        let hash = if code == TEXT {
+            self.hasher.hash_one(&self.texts[key as usize][..])
         } else {
             self.hasher.hash_one(key)
         };
@@ -576,7 +857,7 @@ impl Heap {
     pub fn find(&self, map: u64, key: u64) -> Option<usize> {
         let map = &self.maps[map as usize];
         let same = |other: u64| {
-            if map.text_keys {
+            if map.key_code == TEXT {
                 self.same_text(other, key)
             } else {
                 other == key
@@ -586,7 +867,7 @@ impl Heap {
             return map.keys.iter().position(|&other| same(other));
         }
         let mask = map.index.len() - 1;
-        let mut at = self.hash(map.text_keys, key) & mask;
+        let mut at = self.hash(map.key_code, key) & mask;
         loop {
             match map.index[at] {
                 0 => return None,
@@ -598,33 +879,55 @@ impl Heap {
         }
     }
 
-    fn copy_map(&mut self, map: u64, ty: u16) -> Result<u64, Bug> {
-        let ty = self.same[usize::from(ty)];
-        let Type::Map(key, value) = self.types[usize::from(ty)] else {
-            unreachable!("the check wants a map here")
+    /// A new map with the same items. If it lasts, `settle` has to come after this.
+    fn map_like(&mut self, map: usize, event: bool) -> Result<usize, Bug> {
+        let to = if event {
+            self.marks.maps.take()
+        } else {
+            let empty = Map::new(&self.budget);
+            place(
+                &mut self.budget,
+                &mut self.marks.maps,
+                &mut self.maps,
+                empty,
+            )?
         };
-        let text_keys = self.kinds[usize::from(key)] == Kind::Text;
-        let share = self.kinds[usize::from(value)].share();
-        let empty = Map::new(ty, text_keys, share);
-        let at = place(
-            &mut self.budget,
-            &mut self.marks.maps,
-            &mut self.maps,
-            empty,
-        )?;
-        // In its place from the start, so that cleanup counts what a failure leaves behind.
+        // Each block is in its place at once, so that nothing is lost when the next one fails.
+        let len = self.maps[map].keys.len();
+        self.maps[to].keys = self.budget.block(event, len)?;
+        self.maps[to].values = self.budget.block(event, len)?;
+        self.maps[to].index = self.budget.block(event, self.maps[map].index.len())?;
         let [old, new] = self
             .maps
-            .get_disjoint_mut([map as usize, at])
+            .get_disjoint_mut([map, to])
             .expect("the new place was free");
-        self.budget.fit(&mut new.keys, old.keys.len())?;
         new.keys.extend_from_slice(&old.keys);
-        self.budget.fit(&mut new.values, old.values.len())?;
         new.values.extend_from_slice(&old.values);
-        self.budget.fit(&mut new.index, old.index.len())?;
         new.index.extend_from_slice(&old.index);
         new.used = old.used;
-        Ok(at as u64)
+        new.ty = old.ty;
+        new.key_code = old.key_code;
+        new.code = old.code;
+        new.shared = false;
+        if !event && (old.key_code, old.code) != (0, 0) {
+            self.marks.maps.mark(to as u64);
+        }
+        Ok(to)
+    }
+
+    /// A map with the same items that is in no second place. Only the empty one needs to be told its type.
+    fn copy_map(&mut self, map: u64, ty: Option<u16>) -> Result<u64, Bug> {
+        let event = Self::for_event(&mut self.budget, &self.marks.maps);
+        let to = self.map_like(map as usize, event);
+        let settled = self.settle();
+        let to = self.or_forget(to.and_then(|to| settled.map(|()| to)))?;
+        if let Some(ty) = ty {
+            let ty = self.same[usize::from(ty)];
+            let (key, value) = self.item_kinds(ty);
+            let new = &mut self.maps[to];
+            (new.ty, new.key_code, new.code) = (ty, key.code(), value.code());
+        }
+        Ok(to as u64)
     }
 
     /// Gives back the map to use from now on.
@@ -632,24 +935,25 @@ impl Heap {
     pub fn set_key(&mut self, mut map: u64, key: u64, value: u64, ty: u16) -> Result<u64, Bug> {
         let found = self.find(map, key);
         if self.maps[map as usize].shared {
-            map = self.copy_map(map, ty)?;
+            map = self.copy_map(map, Some(ty))?;
         }
+        let lasts = !self.marks.maps.is_event(map);
+        let value = self.put_in(lasts, self.maps[map as usize].code, value)?;
         if let Some(at) = found {
             self.maps[map as usize].values[at] = value;
-        } else {
-            let to = &mut self.maps[map as usize];
-            self.budget.grow(&mut to.keys)?;
-            self.budget.grow(&mut to.values)?;
-            self.index_room(map)?;
-            let to = &mut self.maps[map as usize];
-            to.keys.push(key);
-            to.values.push(value);
-            if !to.index.is_empty() {
-                self.index_last(map);
-            }
+            return Ok(map);
         }
-        let share = self.maps[map as usize].share;
-        self.share(share, value);
+        let key = self.put_in(lasts, self.maps[map as usize].key_code, key)?;
+        let to = &mut self.maps[map as usize];
+        self.budget.grow_block(&mut to.keys)?;
+        self.budget.grow_block(&mut to.values)?;
+        self.index_room(map)?;
+        let to = &mut self.maps[map as usize];
+        to.keys.push(key);
+        to.values.push(value);
+        if !to.index.is_empty() {
+            self.index_key(map, self.maps[map as usize].keys.len() - 1);
+        }
         Ok(map)
     }
 
@@ -664,10 +968,11 @@ impl Heap {
         if len >= GONE as usize - 1 {
             return Err(Bug::Memory);
         }
-        let mut index = Vec::new();
-        self.budget.fit(&mut index, size)?;
+        let event = self.marks.maps.is_event(map);
+        let mut index = self.budget.block(event, size)?;
         index.resize(size, 0);
-        self.budget.free(std::mem::replace(&mut to.index, index));
+        self.budget.free(&mut to.index);
+        to.index = index;
         to.used = 0;
         for place in 0..len {
             self.index_key(map, place);
@@ -675,13 +980,9 @@ impl Heap {
         Ok(())
     }
 
-    fn index_last(&mut self, map: u64) {
-        self.index_key(map, self.maps[map as usize].keys.len() - 1);
-    }
-
     fn index_key(&mut self, map: u64, place: usize) {
         let from = &self.maps[map as usize];
-        let hash = self.hash(from.text_keys, from.keys[place]);
+        let hash = self.hash(from.key_code, from.keys[place]);
         let to = &mut self.maps[map as usize];
         let mask = to.index.len() - 1;
         let mut at = hash & mask;
@@ -699,7 +1000,7 @@ impl Heap {
         };
         let from = &self.maps[map as usize];
         if from.shared {
-            map = self.copy_map(map, from.ty)?;
+            map = self.copy_map(map, None)?;
         }
         let to = &mut self.maps[map as usize];
         to.keys.remove(at);
@@ -719,7 +1020,7 @@ impl Heap {
 
     #[inline]
     pub fn is_due(&self) -> bool {
-        self.budget.held >= self.budget.next
+        self.budget.held >= self.budget.next || self.budget.full
     }
 
     #[cfg(test)]
@@ -743,16 +1044,20 @@ impl Heap {
 
     #[cfg(test)]
     fn bytes(&self) -> usize {
-        fn bytes<T>(list: &Vec<T>) -> usize {
-            list.capacity() * size_of::<T>()
+        fn bytes<T, A: Allocator>(list: &Vec<T, A>) -> usize {
+            block_size(list.capacity() * size_of::<T>())
         }
-        // The text of the module is free.
-        let texts = &self.texts[self.marks.texts.first..];
-        let mut all = texts.iter().map(bytes).sum::<usize>();
-        all += self.lists.iter().map(|l| bytes(&l.items)).sum::<usize>();
+        fn lasts<T>(list: &Block<T>) -> usize {
+            match **list.allocator() {
+                Space::Event(_) => 0,
+                Space::Lasts(_) => bytes(list),
+            }
+        }
+        let mut all = self.texts.iter().map(lasts).sum::<usize>();
+        all += self.lists.iter().map(|l| lasts(&l.items)).sum::<usize>();
         let maps = self.maps.iter();
         all += maps
-            .map(|m| bytes(&m.keys) + bytes(&m.values) + bytes(&m.index))
+            .map(|m| lasts(&m.keys) + lasts(&m.values) + lasts(&m.index))
             .sum::<usize>();
         all += self.columns.iter().map(bytes).sum::<usize>();
         all += bytes(&self.texts) + bytes(&self.lists) + bytes(&self.maps);
@@ -763,11 +1068,69 @@ impl Heap {
         all
     }
 
-    /// Frees everything that the roots don't lead to.
-    pub fn clean(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
+    /// Whether an event left something that has to go before the next one.
+    pub fn has_event(&self) -> bool {
+        let marks = &self.marks;
+        marks.texts.used + marks.lists.used + marks.maps.used > 0
+    }
+
+    /// Moves what the roots lead to out of the arena, and starts it again. Then frees what nothing leads to, if enough
+    /// was made since the last time.
+    ///
+    /// # Safety
+    /// The roots are good values, and nothing else uses them.
+    pub unsafe fn clean(
+        &mut self,
+        roots: impl Iterator<Item = (Kind, *mut u64)> + Clone,
+    ) -> Result<(), Bug> {
+        // What moves out may go over the limit for a moment, because there may be a lot to free.
+        let limit = std::mem::replace(&mut self.budget.limit, usize::MAX);
+        let mut moved = roots.clone().try_for_each(|(kind, root)| {
+            // SAFETY: the caller promises that these are good, and only ours.
+            unsafe { *root = self.copy_out(kind, *root)? };
+            Ok(())
+        });
+        moved = moved.and_then(|()| self.settle());
+        self.budget.limit = limit;
+        self.or_forget(moved)?;
+        self.end_event();
+        if self.is_due() || self.budget.held > limit {
+            // SAFETY: as above.
+            self.free_unused(roots.map(|(kind, root)| (kind, unsafe { *root })));
+        }
+        if self.budget.held > limit {
+            return Err(Bug::Memory);
+        }
+        Ok(())
+    }
+
+    fn end_event(&mut self) {
+        let (marks, budget) = (&mut self.marks, &mut self.budget);
+        for text in &mut self.texts[marks.texts.end()] {
+            budget.free(text);
+        }
+        for list in &mut self.lists[marks.lists.end()] {
+            budget.free(&mut list.items);
+        }
+        for map in &mut self.maps[marks.maps.end()] {
+            budget.free(&mut map.keys);
+            budget.free(&mut map.values);
+            budget.free(&mut map.index);
+        }
+        if let Space::Event(arena) = &*budget.event {
+            // SAFETY: only places of the event have blocks from here, and all of those were just emptied.
+            unsafe { arena.clear() };
+        }
+        budget.full = false;
+    }
+
+    fn free_unused(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
         let marks = &mut self.marks;
         for (kind, value) in roots {
             marks.mark(kind, value);
+        }
+        for &(ty, value) in &self.slots {
+            marks.mark(self.kinds[usize::from(ty)], value);
         }
         let kind = |ty: u16| self.kinds[usize::from(ty)];
         loop {
@@ -803,19 +1166,19 @@ impl Heap {
         let budget = &mut self.budget;
         let texts = &mut self.texts;
         let end = marks.texts.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut texts[at]));
+            budget.free(&mut texts[at]);
         });
         budget.cut(texts, end);
         let lists = &mut self.lists;
         let end = marks.lists.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut lists[at].items));
+            budget.free(&mut lists[at].items);
         });
         budget.cut(lists, end);
         let maps = &mut self.maps;
         let end = marks.maps.sweep(budget, |budget, at| {
-            budget.free(std::mem::take(&mut maps[at].keys));
-            budget.free(std::mem::take(&mut maps[at].values));
-            budget.free(std::mem::take(&mut maps[at].index));
+            budget.free(&mut maps[at].keys);
+            budget.free(&mut maps[at].values);
+            budget.free(&mut maps[at].index);
         });
         budget.cut(maps, end);
         for (table, rows) in self.tables.iter().zip(&mut marks.rows) {
@@ -832,16 +1195,27 @@ impl Heap {
     }
 }
 
-impl Map {
-    fn new(ty: u16, text_keys: bool, share: u8) -> Self {
+impl List {
+    fn new(budget: &Budget) -> Self {
         Self {
-            keys: Vec::new(),
-            values: Vec::new(),
-            index: Vec::new(),
+            items: Vec::new_in(budget.lasts.clone()),
+            ty: 0,
+            code: 0,
+            shared: false,
+        }
+    }
+}
+
+impl Map {
+    fn new(budget: &Budget) -> Self {
+        Self {
+            keys: Vec::new_in(budget.lasts.clone()),
+            values: Vec::new_in(budget.lasts.clone()),
+            index: Vec::new_in(budget.lasts.clone()),
             used: 0,
-            ty,
-            text_keys,
-            share,
+            ty: 0,
+            key_code: 0,
+            code: 0,
             shared: false,
         }
     }

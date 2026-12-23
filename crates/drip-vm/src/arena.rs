@@ -40,6 +40,15 @@ impl Arena {
 
     /// Frees everything. One chunk stays, so the next event of this size asks the system for nothing.
     pub fn reset(&mut self) {
+        // SAFETY: a block borrows the arena, so there are none.
+        unsafe { self.clear() };
+    }
+
+    /// The same for an arena in an `Rc`, where blocks don't borrow it.
+    ///
+    /// # Safety
+    /// No block that was made before is used or given back after this.
+    pub(crate) unsafe fn clear(&self) {
         let mut chunks = self.chunks.borrow_mut();
         chunks.sort_unstable_by_key(|(_, layout)| (layout.size() <= LARGEST, layout.size()));
         let kept = chunks.pop_if(|(_, layout)| layout.size() <= LARGEST);

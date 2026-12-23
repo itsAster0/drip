@@ -114,7 +114,7 @@ impl Vm {
                             return Err(Bug::Time);
                         }
                         if heap.is_due() {
-                            clean(heap, &self.funcs, &self.code, i, r);
+                            clean(heap, &self.funcs, &self.code, i, r)?;
                         }
                         let some = STEPS.min(*later);
                         *later -= some;
@@ -167,6 +167,9 @@ impl Vm {
                 }};
             }
 
+            if heap.has_event() || heap.is_due() {
+                clean(heap, &self.funcs, &self.code, i, r)?;
+            }
             loop {
                 match (*i).op {
                     Do::Int => a!() = i64::from((*i).k).cast_unsigned(),
@@ -331,11 +334,14 @@ impl Vm {
                         a!() = *column.get_unchecked(b!() as usize);
                     }
                     Do::SetF => {
-                        let (row, value) = (a!(), b!());
+                        let (row, mut value) = (a!(), b!());
                         if row == 0 {
                             return Err(Bug::NoRecord);
                         }
-                        heap.share((*i).c, value);
+                        if (*i).c != 0 {
+                            value = heap.store((*i).c, value)?;
+                            made!();
+                        }
                         let column = heap.columns.get_unchecked_mut((*i).k as usize);
                         *column.get_unchecked_mut(row as usize) = value;
                     }
@@ -358,24 +364,20 @@ impl Vm {
                     }
                     Do::SetL => {
                         let (at, value) = (b!() as usize, c!());
-                        let mut list = heap.lists.get_unchecked_mut(a!() as usize);
-                        if at >= list.items.len() {
-                            return Err(Bug::Range);
+                        let list = heap.lists.get_unchecked_mut(a!() as usize);
+                        match list.items.get_mut(at) {
+                            Some(item) if !list.shared && list.code == 0 => *item = value,
+                            _ => {
+                                a!() = heap.set_item(a!(), at, value)?;
+                                made!();
+                            }
                         }
-                        if list.shared {
-                            a!() = heap.copy_list(a!(), None)?;
-                            made!();
-                            list = heap.lists.get_unchecked_mut(a!() as usize);
-                        }
-                        *list.items.get_unchecked_mut(at) = value;
-                        let share = list.share;
-                        heap.share(share, value);
                     }
                     Do::Push => {
                         let value = b!();
                         let list = heap.lists.get_unchecked_mut(a!() as usize);
                         let room = list.items.len() < list.items.capacity();
-                        if room && !list.shared && list.share == 0 {
+                        if room && !list.shared && list.code == 0 {
                             list.items.push(value);
                         } else {
                             a!() = heap.push(a!(), value, (*i).k as u16)?;
@@ -451,7 +453,13 @@ unsafe fn large_frame(from: *const u64, to: *mut u64, head: *const Step) {
 /// that made it.
 #[cold]
 #[inline(never)]
-unsafe fn clean(heap: &mut Heap, funcs: &[Func], code: &[Step], i: *const Step, r: *const u64) {
+unsafe fn clean(
+    heap: &mut Heap,
+    funcs: &[Func],
+    code: &[Step],
+    i: *const Step,
+    r: *mut u64,
+) -> Result<(), Bug> {
     let refs = |at: usize| {
         let after = funcs.partition_point(|func| func.start as usize <= at);
         funcs[after - 1].refs.iter()
@@ -467,8 +475,10 @@ unsafe fn clean(heap: &mut Heap, funcs: &[Func], code: &[Step], i: *const Step, 
             (unsafe { r.sub(size) }, at)
         })
     });
-    heap.clean(frames.flat_map(|(r, at)| {
+    let roots = frames.flat_map(|(r, at)| {
         // SAFETY: these registers belong to the function that runs in this frame.
-        refs(at).map(move |&(reg, kind)| (kind, unsafe { *r.add(usize::from(reg)) }))
-    }));
+        refs(at).map(move |&(reg, kind)| (kind, unsafe { r.add(usize::from(reg)) }))
+    });
+    // SAFETY: registers always hold good values, and the loop waits while this changes them.
+    unsafe { heap.clean(roots) }
 }

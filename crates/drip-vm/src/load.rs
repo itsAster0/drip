@@ -61,7 +61,7 @@ pub struct Func {
 }
 
 pub fn load(module: Checked, limits: Limits) -> Vm {
-    let heap = Heap::new(&module, limits.bytes);
+    let heap = Heap::new(&module, limits.bytes, limits.event);
     let mut code = Vec::new();
     let mut funcs = Vec::new();
     for func in &module.funcs {
@@ -119,7 +119,12 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
 /// Puts what the types say into the parts that an instruction doesn't use, so that `run` needs no types.
 fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> Step {
     let ty = |reg: u8| usize::from(regs[usize::from(reg)]);
-    let share = |reg: u8| heap.kinds[ty(reg)].share();
+    let code = |reg: u8| heap.kinds[ty(reg)].code();
+    // A text never changes, so it needs no mark.
+    let share = |reg: u8| match heap.kinds[ty(reg)] {
+        Kind::Text => 0,
+        kind => kind.code(),
+    };
     let record = |reg: u8| match types[ty(reg)] {
         Type::Record(record) => usize::from(record),
         _ => unreachable!("the check wants a record here"),
@@ -147,7 +152,7 @@ fn rewrite(mut ins: Ins, at: i32, regs: &[u16], types: &[Type], heap: &Heap) -> 
         // The number of the column among those of all records.
         Op::GetF => ins.k += heap.tables[record(ins.b)].first as i32,
         Op::SetF => {
-            ins.c = share(ins.b);
+            ins.c = code(ins.b);
             ins.k += heap.tables[record(ins.a)].first as i32;
         }
         // The empty list and map have no type of their own, and these two make a new one from it.

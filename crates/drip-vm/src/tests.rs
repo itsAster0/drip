@@ -1,10 +1,14 @@
 use crate::{Limits, Vm};
-use drip_code::{Bug, Func, Ins, Module, Op, Type, check};
+use drip_code::{Bug, Checked, Func, Ins, Module, Op, Type, check};
+
+/// A small one, so that it's often full.
+const EVENT: usize = 32 << 10;
 
 const LIMITS: Limits = Limits {
     steps: 100_000,
     depth: 200,
     bytes: 1 << 20,
+    event: EVENT,
 };
 
 // The types of every test module.
@@ -91,22 +95,42 @@ fn vm(funcs: Vec<Func>, limits: Limits, always: bool) -> Vm {
     vm
 }
 
-/// Runs function 0 with cleanup at every chance and without any, and gives what both answered.
+/// Cleanup at every chance or only when it's due, and how much room an event has: none, almost none, some.
+const WAYS: [(bool, usize); 6] = [
+    (true, EVENT),
+    (true, 9 << 10),
+    (false, 9 << 10),
+    (false, EVENT),
+    (false, 0),
+    (true, 0),
+];
+
+/// Runs function 0 in all of these ways, and gives what all of them answered. Miri is slow, so it does two.
 fn answer(funcs: Vec<Func>, limits: Limits) -> Result<String, Bug> {
-    let run = |always| {
-        let mut vm = vm(funcs.clone(), limits, always);
-        let result = vm.run(0, &[]);
-        vm.heap.count();
-        result.map(|value| match value {
-            Some(value) => vm.show(value, funcs[0].result.unwrap()),
-            None => "none".into(),
-        })
-    };
-    let result = run(true);
-    if !cfg!(miri) {
-        assert_eq!(run(false), result);
-    }
+    let module = check(module(funcs)).unwrap();
+    let mut results = WAYS[..if cfg!(miri) { 2 } else { 6 }]
+        .iter()
+        .map(|&way| run_way(&module, limits, way));
+    let result = results.next().unwrap();
+    assert!(results.all(|other| other == result), "{result:?}");
     result
+}
+
+fn run_way(
+    module: &Checked,
+    limits: Limits,
+    (always, event): (bool, usize),
+) -> Result<String, Bug> {
+    let mut vm = Vm::new(module.clone(), Limits { event, ..limits });
+    if always {
+        vm.heap.always();
+    }
+    let result = vm.run(0, &[]);
+    vm.heap.count();
+    result.map(|value| match value {
+        Some(value) => vm.show(value, module.funcs[0].result.unwrap()),
+        None => "none".into(),
+    })
 }
 
 fn one(regs: &[u16], result: u16, code: &[Ins]) -> Result<String, Bug> {
@@ -977,6 +1001,7 @@ fn deep_nesting() {
         steps: 1 << 30,
         depth: 1,
         bytes: 1 << 30,
+        event: EVENT,
     };
     let mut vm = vm(
         vec![func(
@@ -1018,6 +1043,7 @@ fn deep_nesting() {
         steps: 1 << 30,
         depth: u32::from(deep),
         bytes: 1 << 30,
+        event: EVENT,
     };
     let mut vm = Vm::new(check(m).unwrap(), limits);
     let value = vm.run(0, &[0]).unwrap().unwrap();
@@ -1074,29 +1100,30 @@ fn memory_runs_out() {
             .into_iter()
             .chain([i(Op::Ret, 0, 0, 0, 0)])
             .collect::<Vec<_>>();
-        for always in [false, true] {
+        for (always, event) in [(false, 0), (true, 0), (false, 9 << 10), (true, 9 << 10)] {
             let funcs = vec![
                 func(0, None, regs, &body),
                 func(0, Some(INTS), &[INTS, INT], &few),
             ];
-            let mut vm = vm(funcs, limits, always);
+            let mut vm = vm(funcs, Limits { event, ..limits }, always);
             for _ in 0..2 {
                 assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
-                assert!(vm.heap.count() <= limits.bytes);
+                // What the event had can come on top. Blocks that last are up to twice as large.
+                assert!(vm.heap.count() <= limits.bytes + 2 * event);
             }
             vm.heap.clean_at(0);
-            let value = vm.run(1, &[]);
-            if let Ok(value) = value {
-                assert_eq!(vm.show(value.unwrap(), INTS), "[1 2 3]");
-            }
+            let value = vm.run(1, &[]).unwrap().unwrap();
+            assert_eq!(vm.show(value, INTS), "[1 2 3]");
         }
     }
     let push = [i(Op::Push, 0, 1, 0, 0), i(Op::Ret, 0, 0, 0, 0)];
-    let none = Limits { bytes: 0, ..LIMITS };
-    assert_eq!(
-        answer(vec![func(0, Some(INTS), &[INTS, INT], &push)], none),
-        Err(Bug::Memory)
-    );
+    let none = Limits {
+        bytes: 0,
+        event: 0,
+        ..LIMITS
+    };
+    let mut vm = vm(vec![func(0, Some(INTS), &[INTS, INT], &push)], none, false);
+    assert_eq!(vm.run(0, &[]), Err(Bug::Memory));
 }
 
 #[test]
@@ -1151,14 +1178,12 @@ fn values_from_an_earlier_run() {
     ];
     let mut vm = vm(funcs, LIMITS, true);
     let first = vm.run(0, &[]).unwrap().unwrap();
+    assert_eq!(vm.show(first, INTS), "[1 2 3]");
     let second = vm.run(1, &[first]).unwrap().unwrap();
-    assert_eq!(
-        (vm.show(first, INTS), vm.show(second, INTS)),
-        ("[1 2 3]".into(), "[1 2 3 0]".into())
-    );
+    assert_eq!(vm.show(second, INTS), "[1 2 3 0]");
     let third = vm.run(1, &[second]).unwrap().unwrap();
     assert_eq!(vm.show(third, INTS), "[1 2 3 0 0]");
-    // The first one was in no register any more.
+    // The event of the first one is over.
     assert_eq!(vm.show(first, INTS), "[]");
     let wrong = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.run(3, &[third])));
     assert!(wrong.is_err(), "a list of numbers isn't a list of texts");
@@ -1405,23 +1430,156 @@ fn random_modules() {
         steps: 10_000,
         depth: 200,
         bytes: 64 << 20,
+        event: EVENT,
     };
     let mut ended = 0;
     let modules = if cfg!(miri) { 6 } else { 3_000 };
     for seed in 0..modules {
         let module = check(drip_fuzz::random_module(seed)).expect("a good module");
-        let result = module.funcs[0].result;
-        let [without, with] = [false, true].map(|always| {
-            let mut vm = Vm::new(module.clone(), limits);
-            if always {
-                vm.heap.always();
-            }
-            let value = vm.run(0, &[]);
-            vm.heap.count();
-            value.map(|value| value.map(|value| vm.show(value, result.unwrap())))
-        });
-        assert_eq!(with, without, "seed {seed}");
-        ended += u64::from(with.is_ok());
+        let result = run_way(&module, limits, WAYS[0]);
+        for way in &WAYS[1..if cfg!(miri) { 2 } else { 6 }] {
+            assert_eq!(
+                run_way(&module, limits, *way),
+                result,
+                "seed {seed}, {way:?}"
+            );
+        }
+        ended += u64::from(result.is_ok());
     }
     assert!(ended * 2 > modules, "only {ended} ended without a bug");
+}
+
+#[test]
+fn slots_keep_values_between_runs() {
+    // Makes ["1" .. "n"], and a node that holds a map with a list. Much more than one event may take.
+    let texts = [
+        i(Op::AddIK, 1, 1, 0, 1),
+        i(Op::IntT, 2, 1, 0, 0),
+        i(Op::Push, 3, 2, 0, 0),
+        i(Op::Loop, 4, 0, 0, 0),
+        i(Op::Ret, 3, 0, 0, 0),
+    ];
+    let mut node = one_two_three();
+    node.extend([
+        i(Op::Text, 2, 0, 0, 0),
+        i(Op::SetM, 4, 2, 0, 0),
+        i(Op::New, 6, 3, 0, 0),
+        i(Op::Ret, 6, 0, 0, 0),
+    ]);
+    let change = [
+        i(Op::Move, 1, 0, 0, 0),
+        i(Op::IntT, 2, 3, 0, 0),
+        i(Op::Push, 1, 2, 0, 0),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let funcs = vec![
+        func(1, Some(TEXTS), &[INT, INT, TEXT, TEXTS, INT], &texts),
+        func(
+            0,
+            Some(NODE),
+            &[INTS, INT, TEXT, INTS, GROUPS, MAYBE, NODE],
+            &node,
+        ),
+        func(1, Some(TEXTS), &[TEXTS, TEXTS, TEXT, INT], &change),
+    ];
+    let module = check(module(funcs)).unwrap();
+    for (always, event) in WAYS {
+        let mut vm = Vm::new(module.clone(), Limits { event, ..LIMITS });
+        if always {
+            vm.heap.always();
+        }
+        let (a, b, c) = (
+            vm.add_slot(TEXTS),
+            vm.add_slot(NODE),
+            vm.add_slot(MAYBE_TEXT),
+        );
+        assert_eq!((vm.show(vm.slot(a), TEXTS), vm.slot(c)), ("[]".into(), 0));
+        let value = vm.run(0, &[3]).unwrap().unwrap();
+        vm.set_slot(a, value).unwrap();
+        let value = vm.run(1, &[]).unwrap().unwrap();
+        vm.set_slot(b, value).unwrap();
+        // Many runs whose results nobody keeps.
+        for n in 0..if cfg!(miri) { 2 } else { 200 } {
+            vm.run(0, &[n]).unwrap();
+            vm.run(1, &[]).unwrap();
+            vm.heap.count();
+        }
+        assert_eq!(
+            vm.show(vm.slot(b), NODE),
+            "([1 2 3] {\"6162\":[1 2 3]} nil)".replace("[1 2 3] {", "[] {")
+        );
+        // What was in the slot doesn't change with a list made from it.
+        let value = vm.run(2, &[vm.slot(a)]).unwrap().unwrap();
+        assert_eq!(vm.show(value, TEXTS), "[\"31\" \"32\" \"33\" \"30\"]");
+        assert_eq!(vm.show(vm.slot(a), TEXTS), "[\"31\" \"32\" \"33\"]");
+        vm.set_slot(a, value).unwrap();
+        vm.run(1, &[]).unwrap();
+        assert_eq!(vm.show(vm.slot(a), TEXTS), "[\"31\" \"32\" \"33\" \"30\"]");
+        vm.set_slot(a, 0).unwrap();
+        assert_eq!(vm.show(vm.slot(a), TEXTS), "[]");
+        let text = vm.slot(b);
+        let wrong =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| vm.set_slot(a, text + 1000)));
+        assert!(wrong.is_err());
+    }
+}
+
+/// Copying out stops at the limit. The slot keeps its value, and the event's own values still work.
+#[test]
+fn a_slot_without_memory() {
+    let mut code = one_two_three();
+    code.extend([
+        i(Op::Push, 2, 0, 0, 0),
+        i(Op::Push, 2, 0, 0, 0),
+        i(Op::Ret, 2, 0, 0, 0),
+    ]);
+    let funcs = vec![func(0, Some(LISTS), &[INTS, INT, LISTS], &code)];
+    let module = check(module(funcs)).unwrap();
+    // Each limit ends the copying at another place.
+    for bytes in (0..1000).step_by(8) {
+        let limits = Limits { bytes, ..LIMITS };
+        let mut vm = Vm::new(module.clone(), limits);
+        let slot = vm.add_slot(LISTS);
+        let value = vm.run(0, &[]).unwrap().unwrap();
+        for _ in 0..2 {
+            let stored = vm.set_slot(slot, value);
+            let right = if stored.is_ok() {
+                "[[1 2 3] [1 2 3]]"
+            } else {
+                "[]"
+            };
+            assert_eq!(vm.show(vm.slot(slot), LISTS), right);
+            assert_eq!(vm.show(value, LISTS), "[[1 2 3] [1 2 3]]");
+            assert!(vm.heap.count() <= bytes);
+        }
+        let again = vm.run(0, &[]).unwrap().unwrap();
+        assert_eq!(vm.show(again, LISTS), "[[1 2 3] [1 2 3]]");
+    }
+}
+
+/// A list of the same list twice, in a list twice, and so on. Copied out one by one it would never end.
+#[test]
+fn what_is_shared_is_copied_out_once() {
+    let deep: u16 = 40;
+    let mut m = Module {
+        types: vec![Type::Int],
+        ..Module::default()
+    };
+    m.types.extend((0..deep).map(Type::List));
+    let regs: Vec<u16> = (0..=deep).collect();
+    let mut code = vec![i(Op::Push, 1, 0, 0, 0)];
+    for reg in 2..=deep as u8 {
+        code.extend([i(Op::Push, reg, reg - 1, 0, 0); 2]);
+    }
+    code.push(i(Op::Ret, deep as u8, 0, 0, 0));
+    m.funcs = vec![func(0, Some(deep), &regs, &code)];
+    let limits = Limits {
+        event: 1 << 20,
+        ..LIMITS
+    };
+    let mut vm = Vm::new(check(m).unwrap(), limits);
+    let slot = vm.add_slot(deep);
+    let value = vm.run(0, &[]).unwrap().unwrap();
+    vm.set_slot(slot, value).unwrap();
+    assert!(vm.heap.count() < 20_000);
 }
