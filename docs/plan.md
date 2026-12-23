@@ -34,6 +34,8 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] The trials from [trials](../trials), run against Luau on the same machine
 - [ ] The arena in the interpreter, and values that stay between runs
 - [ ] How long a whole cleanup stops the script, with 1,000 to 100,000 records
+- [ ] Cleanup that marks one table at a time, and works in small pieces between events. No stop longer than 1 ms with 100,000
+      records in use
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
@@ -130,6 +132,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`
+- [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
+      kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [ ] `saved` itself, and which fetched answers go first when the limit is near
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
