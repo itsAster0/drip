@@ -40,7 +40,7 @@ pub struct Checked {
 }
 
 /// The language's own file.
-const LANGUAGE: &str = include_str!("../language.drip");
+pub(crate) const LANGUAGE: &str = include_str!("../language.drip");
 
 /// Where a declaration is in the tree as it was read.
 #[derive(Clone, Copy)]

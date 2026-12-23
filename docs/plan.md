@@ -175,7 +175,8 @@ saving leaves either all of an event's changes or none.
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
       used or dropped. Only while developing
-- [ ] The kit in Drip: button, card, switch, sheet, tabs. Headers that stay in a list, and pull to refresh
+- [x] The kit in Drip: switch, sheet, tabs and the others
+- [ ] Headers that stay in a list, and pull to refresh
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 

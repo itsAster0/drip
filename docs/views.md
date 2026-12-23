@@ -87,6 +87,27 @@ drawn, and reads `state` new each time. A button takes no second tap while its t
 the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
 it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
 
+## Parts made from others
+
+`toggle`, `tabs`, `dialog` and the like are views in the [language's own file](../crates/drip-compiler/src/language.drip), made from `box`, `row` and
+`text`. The engine knows none of them, so another version of one needs no new engine. Four small parts do what a box alone can't:
+
+| Part | What it does |
+|---|---|
+| `says(.Switch, on: value)` | What the part around it is to a screen reader. With `on` or `disabled`, the looks for `selected` and `disabled` count for that part and all inside. A disabled one takes no taps |
+| `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
+| `slide(value, from, to)` | A finger that moves across the part around it changes the number. How far it went counts and not where it began, so a touch alone changes nothing |
+| `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
+
+- **`says` is for everyone**, because an app has switches of its own too. `above` and `slide` stay in the language until behaviours do that.
+- **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
+  one's own views as for `badge`. The box is outside of the view, so a `says` at the top of the view
+  tells the screen reader but changes no look.
+- **The smaller parts have names**: a theme changes `look toggle.track` and `look toggle.knob`.
+- **A label belongs to its switch.** `toggle(on, "Alarms") { .. }` shows it and takes taps on it, which is easier to hit than the switch alone.
+- `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
+- `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
+
 ## Lists and pages
 
 `list(items) { item => .. }` tells the list and one function. The engine draws only the rows near what can be seen, each by itself
@@ -252,11 +273,14 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
-- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
+- **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet. `pager`, which needs places to rest.
+  `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
+  make a `date` from numbers yet. `loading` stands still until there is motion.
+- **Screen readers** can't move a slider, and still find what is behind a dialog.
+- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
   a field is for and for the name of the enter key come in step 9.
-- **Looks:** for views of one's own, `gradient`, `glass`, `selected` and `wide`. `focused` and `disabled` for more than a field. A `view` in a theme, and `Base.with`.
+- **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#motion):** all of it, and `list(scroll:)`.
 - **Not checked yet:** that a warm redraw asks for no memory.

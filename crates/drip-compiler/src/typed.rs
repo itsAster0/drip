@@ -510,7 +510,7 @@ pub enum ExprKind {
         message: Option<Box<Expr>>,
     },
     /// The name of a look of a part.
-    Look(String),
+    Look(Id, String),
     /// The name of a value of the theme, in this group.
     ThemeValue(&'static str, String),
     /// `Account.current`

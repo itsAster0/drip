@@ -1,10 +1,10 @@
 //! From parts to nodes: what each one looks like, and where it goes in the tree.
 
-use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, Set};
+use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set};
 use super::*;
 use crate::layout::{
-    Align, Color, Content, Input, InputKind, Justify, Kind, Look, Motion, Paragraph, Piece,
-    Pressed, Role, Says, Size, Style, TextAlign, Values, hears,
+    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
+    Piece, Pressed, Role, Says, Size, Style, TextAlign, Values, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -15,6 +15,45 @@ const HINT: usize = 4;
 const SECRET: usize = 5;
 const IS_DISABLED: usize = 6;
 pub(super) const AUTOFOCUS: usize = 7;
+
+/// Where a button says that it's off.
+const IS_OFF: usize = 3;
+
+/// Where the inputs of `says` are.
+const ROLE: usize = 2;
+const LABEL: usize = 3;
+const SAID: usize = 4;
+const ON: usize = 5;
+const OFF: usize = 6;
+
+/// Those of docs/screen.md, in the order of the cases of `Role`.
+const ROLES: [Role; 10] = [
+    Role::None,
+    Role::Button,
+    Role::Switch,
+    Role::Checkbox,
+    Role::Radio,
+    Role::Heading,
+    Role::Image,
+    Role::Link,
+    Role::Slider,
+    Role::Tab,
+];
+
+/// The bits of `Says::state`.
+mod state {
+    pub const CAN_BE_ON: u8 = 1;
+    pub const ON: u8 = 2;
+    pub const SELECTED: u8 = 4;
+    pub const DISABLED: u8 = 8;
+    pub const HIDDEN: u8 = 16;
+}
+
+/// How much larger than its letters an icon next to a text is.
+const ICON: f32 = 1.25;
+
+/// Between an open dialog and the screen below it.
+const SHADE: Color = Color::Is(0x6600_0000);
 
 /// The kinds of docs/screen.md for `Keyboard`, in the order of its cases.
 const KEYBOARDS: [InputKind; 5] = [
@@ -28,9 +67,10 @@ const KEYBOARDS: [InputKind; 5] = [
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
-        Means::Text | Means::Button => 4,
-        Means::Space | Means::Tap | Means::Themed => 3,
-        Means::List => 5,
+        Means::Text | Means::Icon => 4,
+        Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
+        Means::Holder(Kind::Grid(_) | Kind::Scroll { .. }) => 3,
+        Means::Button | Means::List => 5,
         Means::Input => 10,
         _ => 2,
     }
@@ -41,6 +81,8 @@ fn part_name(means: Means) -> &'static str {
         Means::Holder(Kind::Box) => "box",
         Means::Holder(Kind::Row) => "row",
         Means::Holder(Kind::Stack) => "stack",
+        Means::Holder(Kind::Grid(_)) => "grid",
+        Means::Holder(Kind::Scroll { .. }) => "scroll",
         Means::Holder(_) => "column",
         Means::Card => "card",
         Means::Text => "text",
@@ -48,6 +90,8 @@ fn part_name(means: Means) -> &'static str {
         Means::Button => "button",
         Means::Input => "input",
         Means::List => "list",
+        Means::Icon => "icon",
+        Means::Above => "above",
         _ => "",
     }
 }
@@ -67,14 +111,18 @@ impl Views {
         match means {
             Means::Holder(kind) => tree.add(kind),
             Means::Card => tree.add(Kind::Box),
-            Means::Themed => tree.add(Kind::Column),
+            Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
             Means::Text => tree.add_leaf(text()),
             Means::Space => tree.add(Kind::Space),
+            Means::Icon => tree.add_leaf(Content::Image {
+                source: String::new(),
+                fit: Fit::Fit,
+                tint: Color::None,
+            }),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
                 tree.insert(node, 0, label).expect("both are new");
-                tree.set_hears(node, hears::TAP).expect("a box hears taps");
                 node
             }
             Means::Input => {
@@ -176,13 +224,24 @@ impl Views {
         let tale = &view.tale;
         let mut own = Set::NOTHING;
         looks.read(&mut tale.inputs(line).skip(inputs(part.means)), &mut own);
-        let (kind, name) = (number_of(part_name(part.means)), tale.int(line, 1));
+        let kind = match part.means {
+            Means::Dressed => tale.int(line, 2),
+            means => number_of(part_name(means)),
+        };
+        let name = tale.int(line, 1);
         let (mut set, mut pressed) = (own, own);
-        let mut now = looks.now;
+        let mut now = looks.now | worn.when;
+        let on = |is: bool, bit| if is { bit } else { 0 };
         if part.means == Means::Input {
-            let on = |is: bool, bit| if is { bit } else { 0 };
             now |= on(tree.kids(part.node)[0] == self.focused, FOCUSED);
             now |= on(tale.is_true(line, IS_DISABLED), DISABLED);
+        }
+        if part.means == Means::Button {
+            now |= on(tale.is_true(line, IS_OFF), DISABLED);
+        }
+        if let Some(says) = says(view, part) {
+            now |= on(tale.is_true(says, ON), SELECTED);
+            now |= on(tale.is_true(says, OFF), DISABLED);
         }
         looks.fill(&mut set, worn.theme, kind, name, now);
         looks.fill(&mut pressed, worn.theme, kind, name, now | PRESSED);
@@ -190,15 +249,37 @@ impl Views {
             theme: worn.theme,
             ink: set.int("ink").unwrap_or(worn.ink),
             font: set.got("font").or(worn.font),
+            when: now & (SELECTED | DISABLED),
         };
         if part.means == Means::Themed {
             // Nothing from the theme around it goes on inside.
             inside = Worn::of(tale.int(line, 2));
         }
+        if part.means == Means::Above {
+            // Neither does what a part around it wears, because it isn't on that.
+            inside = Worn::of(worn.theme);
+        }
+        match part.means {
+            Means::Holder(Kind::Grid(_)) => {
+                let columns = tale.int(line, 2).clamp(1, 1000) as u16;
+                let kind = Kind::Grid(Columns::Count(columns));
+                tree.set_kind(part.node, kind).expect("it's a grid");
+            }
+            Means::Holder(Kind::Scroll { .. }) => {
+                let across = tale.is_true(line, 2);
+                let kind = Kind::Scroll { across };
+                tree.set_kind(part.node, kind).expect("it's a scroll");
+            }
+            _ => {}
+        }
 
         // A list can't be as tall as its rows.
         let usual = match part.means {
-            Means::List => Size::Fill(1.0),
+            Means::List | Means::Above => Size::Fill(1.0),
+            Means::Icon => {
+                let (_, size, _) = looks.font_of(worn.theme, inside.font);
+                Size::Fixed(size * ICON * self.font_scale)
+            }
             _ => Size::Fit,
         };
         let mut values = Values {
@@ -236,9 +317,13 @@ impl Views {
             };
             let mut node = part.node;
             if part.means == Means::Button {
-                if tree.says(node).is_none_or(|it| it.label != words.text) {
+                let off = tale.is_true(line, IS_OFF);
+                let state = if off { state::DISABLED } else { 0 };
+                let same = |it: &Says| it.label == words.text && it.state == state;
+                if !tree.says(node).is_some_and(same) {
                     let says = Says {
                         role: Role::Button,
+                        state,
                         label: words.text.to_owned(),
                         ..Says::default()
                     };
@@ -278,8 +363,34 @@ impl Views {
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
         }
-        if !matches!(part.means, Means::Text | Means::List | Means::Space) {
-            let look = look(looks, tree.unit(), worn.theme, &set, &pressed);
+        if part.means == Means::Icon {
+            let icon = Content::Image {
+                source: format!("icons/{}.png", tale.text(line, 2)),
+                fit: Fit::Fit,
+                tint: looks.color_of(worn.theme, inside.ink),
+            };
+            tree.set_content(part.node, icon).expect("it's a picture");
+            let about = tale.text(line, 3);
+            let says = (!about.is_empty()).then(|| Says {
+                role: Role::Image,
+                label: about.to_owned(),
+                ..Says::default()
+            });
+            tree.set_says(part.node, says).expect("it's a picture");
+        }
+        let plain = matches!(
+            part.means,
+            Means::Text
+                | Means::Icon
+                | Means::List
+                | Means::Space
+                | Means::Holder(Kind::Scroll { .. })
+        );
+        if !plain {
+            let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
+            if part.means == Means::Above && look.fill == Color::None {
+                look.fill = SHADE;
+            }
             let look = (look != Look::default()).then_some(look);
             tree.set_look(part.node, look).expect("it holds others");
         }
@@ -294,7 +405,7 @@ impl Views {
             if part.means == Means::View && part.of != NONE {
                 let all = self.view(part.of).parts.len() as u32;
                 self.nodes(part.of, 0, all, found);
-            } else if part.node != NONE {
+            } else if part.node != NONE && part.means != Means::Above {
                 found.push(part.node);
             }
             at = part.end;
@@ -322,6 +433,14 @@ impl Views {
             let part = self.view(v).parts[at as usize];
             if part.means.holds() && part.node != NONE {
                 self.put_inside(tree, part.node, v, at + 1, part.end);
+                if part.means == Means::Above && tree.parent(part.node).is_none() {
+                    // The last one is on top, and only a toast is above that.
+                    let toast = self.toast.map(|it| self.view(it.0.view).root);
+                    let kids = tree.kids(WINDOW);
+                    let place = kids.iter().position(|it| Some(*it) == toast);
+                    tree.insert(WINDOW, place.unwrap_or(usize::MAX), part.node)
+                        .expect("the window has room");
+                }
             }
         }
     }
@@ -348,6 +467,50 @@ impl Views {
             Some(at) => (parts[at].node, view.parent, at as u32 + 1, parts[at].end),
             None => self.holder(view.parent),
         }
+    }
+
+    /// What a `says` of this view tells a screen reader.
+    pub(super) fn said(&self, v: u32, line: u32) -> Says {
+        let (tale, line) = (&self.view(v).tale, line as usize);
+        let role = usize::try_from(tale.int(line, ROLE)).ok();
+        let role = role.and_then(|at| ROLES.get(at).copied());
+        let role = role.unwrap_or(Role::None);
+        let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
+        let mut state = is(OFF, state::DISABLED);
+        match role {
+            Role::None => state |= state::HIDDEN,
+            Role::Switch | Role::Checkbox | Role::Radio => {
+                state |= state::CAN_BE_ON | is(ON, state::ON);
+            }
+            _ => state |= is(ON, state::SELECTED),
+        }
+        Says {
+            role,
+            state,
+            label: tale.text(line, LABEL).to_owned(),
+            value: tale.text(line, SAID).to_owned(),
+        }
+    }
+
+    /// Whether the part around this one, or the button that it is, takes no taps now.
+    pub(super) fn is_off(&self, v: u32, at: usize) -> bool {
+        let view = self.view(v);
+        let part = view.parts[at];
+        if part.means == Means::Button {
+            return view.tale.is_true(part.line as usize, IS_OFF);
+        }
+        let says = match around(&view.parts, at) {
+            Some(holder) => says(view, view.parts[holder]),
+            None => says_among(view, 0, view.parts.len()),
+        };
+        says.is_some_and(|line| view.tale.is_true(line, OFF))
+    }
+
+    /// The part on top that lies over the screen.
+    pub(super) fn on_top(&self) -> Option<Id> {
+        let tree = self.tree.as_ref()?;
+        let is = |node: &Id| self.heard_by(*node).is_some_and(|it| it.2 == Means::Above);
+        tree.kids(WINDOW).iter().rev().copied().find(is)
     }
 
     /// What a `tap` of this view makes react.
@@ -382,6 +545,7 @@ impl Views {
             }
         }
         self.hears.retain(|it| it.1 != v);
+        self.says.retain(|it| it.1 != v);
         any
     }
 
@@ -450,6 +614,24 @@ impl Views {
 /// The holder around a part in the same view.
 fn around(parts: &[Part], at: usize) -> Option<usize> {
     (0..at).rev().find(|&it| parts[it].end > at as u32)
+}
+
+/// The line with what a view says about one of its parts.
+fn says(view: &View, part: Part) -> Option<usize> {
+    let from = view.parts.partition_point(|it| it.line <= part.line);
+    says_among(view, from, part.end as usize)
+}
+
+/// The same for the parts from `at` on, without what is inside them.
+fn says_among(view: &View, mut at: usize, end: usize) -> Option<usize> {
+    while at < end {
+        let part = view.parts[at];
+        if part.means == Means::Says {
+            return Some(part.line as usize);
+        }
+        at = part.end as usize;
+    }
+    None
 }
 
 fn ease(ms: i64) -> Motion {

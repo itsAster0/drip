@@ -27,7 +27,7 @@ macro_rules! walk {
                 | ExprKind::Color(_)
                 | ExprKind::Local(_)
                 | ExprKind::Has(..)
-                | ExprKind::Look(_)
+                | ExprKind::Look(..)
                 | ExprKind::ThemeValue(..)
                 | ExprKind::Current(_) => {}
                 ExprKind::Text(pieces) => {

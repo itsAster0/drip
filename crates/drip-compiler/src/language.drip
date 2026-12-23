@@ -419,7 +419,8 @@ pub type Font { family: text, size: num, bold: bool = false }
 pub fn font(family: text, size: num, bold: bool = false) -> Font { Font { family, size, bold } }
 
 // A number stands for the case that holds one.
-pub enum Size { Points(points: num), Fill, Content }
+/// `Part(0.5)` is half of what is around it.
+pub enum Size { Points(points: num), Fill, Content, Part(part: num) }
 pub enum Shadow { Depth(depth: num), None }
 pub enum Align { Start, Center, End, Stretch }
 pub enum Justify { Start, Center, End, Between, Around }
@@ -498,6 +499,7 @@ theme Plain {
     accent: #1F5AE0
     on_accent: #FFFFFF
     hint: #5F6673
+    line: #D5D9E0
     good: #1B7F4B
     bad: #C0322B
   }
@@ -508,6 +510,7 @@ theme Plain {
     accent: #8FB0FF
     on_accent: #0F1115
     hint: #9AA1AD
+    line: #3A404B
     good: #6FD3A0
     bad: #FF9A93
   }
@@ -521,16 +524,59 @@ pub look text.title { font: .title }
 pub look text.small { font: .small }
 pub look text.good { ink: .good }
 pub look text.bad { ink: .bad }
-// The smaller parts that a part is made of.
-pub look toggle.track { }
-pub look toggle.knob { }
 // Large enough for a finger.
-pub look button { pad: .medium  corners: .button }
+pub look button { pad: .medium  corners: .button  disabled { opacity: 0.5 } }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
 pub look input { pad: .medium  corners: .button  border: 1  width: .fill  disabled { opacity: 0.5 } }
 pub look row.toast { fill: .ink  ink: .page  pad: .medium  corners: .button }
+pub look icon { ink: .ink }
 
-// Parts. The kit is built from the basic ones in step 7. Until then these say only what goes in.
+// Those of the parts that are made from others, further below. A name after the dot is one of the smaller parts.
+pub look divider { fill: .line  height: 1  width: .fill }
+pub look badge { fill: .line  pad: 4  corners: 8 }
+pub look toggle.track { fill: .line  width: 52  height: 32  pad: 3  corners: 16  selected { fill: .accent  justify: .end }  disabled { opacity: 0.5 } }
+pub look toggle.knob { fill: .card  width: 26  height: 26  corners: 13  transition: 150ms }
+pub look checkbox.mark {
+  width: 24
+  height: 24
+  corners: 6
+  border: 2
+  align: .center
+  justify: .center
+  selected { fill: .accent  ink: .on_accent }
+  disabled { opacity: 0.5 }
+}
+pub look radio.ring {
+  width: 24
+  height: 24
+  corners: 12
+  border: 2
+  align: .center
+  justify: .center
+  selected { ink: .accent }
+  disabled { opacity: 0.5 }
+}
+pub look radio.dot { width: 12  height: 12  corners: 6  fill: .accent }
+pub look slider.track { height: 48  width: .fill }
+pub look slider.done { height: 6  corners: 3  fill: .accent }
+pub look slider.knob { width: 24  height: 24  corners: 12  fill: .accent }
+pub look slider.rest { height: 6  corners: 3  fill: .line  width: .fill }
+pub look choice.track { fill: .line  corners: .button  pad: 4  gap: 4  width: .fill }
+pub look choice.option { width: .fill  pad: .small  corners: 8  align: .center  selected { fill: .card } }
+pub look progress { fill: .line  height: 6  corners: 3  width: .fill }
+pub look progress.done { fill: .accent  height: 6  corners: 3  transition: 200ms }
+pub look skeleton { fill: .line  height: 16  corners: 8  width: .fill }
+pub look tabs.tab { pad: .medium  width: .fill  align: .center  gap: .small  ink: .hint  selected { ink: .accent } }
+pub look tabs.line { height: 2  width: .fill  selected { fill: .accent } }
+pub look top_bar { width: .fill  pad: .medium }
+pub look tab_bar { fill: .card  width: .fill }
+pub look tab_bar.tab { pad: .large  width: .fill  align: .center  ink: .hint  selected { ink: .accent } }
+pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .center  justify: .center }
+pub look dialog.panel { width: .fill }
+pub look sheet.panel { width: .fill }
+pub look menu.panel { width: .fill  gap: 0 }
+
+// Parts. The engine draws the ones without a body.
 
 pub view box(body: view) { }
 pub view text(value: private text, bold: bool = false) { }
@@ -550,35 +596,159 @@ pub view input(
   submit: () -> nil = nothing
   set: (text) -> nil
 ) { }
-pub view scroll(body: view) { }
+/// Can be moved when what is inside has no room.
+pub view scroll(across: bool = false, body: view) { }
 
 pub view column(body: view) { }
 pub view row(body: view) { }
 pub view stack(body: view) { }
+/// Row by row, in so many columns of the same width.
 pub view grid(columns: int, body: view) { }
 pub view space(size: num = 0) { }
 
 pub view card(body: view) { }
-pub view divider() { }
-pub view button(label: text, run: () -> nil) { }
-pub view badge(label: text) { }
-pub view toggle(value: bool, set: (bool) -> nil) { }
-pub view checkbox(value: bool, set: (bool) -> nil) { }
-pub view radio(value: bool, set: () -> nil) { }
-pub view slider(value: num, from: num = 0, to: num = 1, set: (num) -> nil) { }
-pub view choice<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) { }
-pub view progress(value: num) { }
-pub view skeleton() { }
-pub view tabs(titles: [text], selected: int, set: (int) -> nil) { }
-pub view top_bar(title: text, body: view) { }
-pub view tab_bar(titles: [text], selected: int, set: (int) -> nil) { }
-pub view icon(name: text) { }
-pub view avatar(name: text) { }
-pub view loading() { }
+pub view button(label: text, disabled: bool = false, run: () -> nil) { }
+/// The picture `icons/bell.png` of the app, in the colour and size of the text around it. `about` is for screen readers.
+pub view icon(name: text, about: text = "") { }
+
+/// What something is to a screen reader.
+pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Slider, Tab }
+/// Says what the part around it is. When that is `on` or `disabled`, the looks for `selected` and `disabled` count for it and for all
+/// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`.
+pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false) { }
+// Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
+view above(close: () -> nil, body: view) { }
+// A finger on the part around it changes the value.
+view slide(value: num, from: num, to: num, set: (num) -> nil) { }
+
+/// A thin line between parts.
+pub view divider() { says(.None) }
+pub view badge(label: text) { text(label, .small) }
+/// With a label, a tap on that counts too.
+pub view toggle(value: bool, label: text = "", disabled: bool = false, set: (bool) -> nil) {
+  row(gap: .medium, pad: .small, justify: .between) {
+    says(.Switch, on: value, disabled: disabled)
+    tap { set(!value) }
+    if label != "" { text(label) }
+    row(.track) { box(.knob) { } }
+  }
+}
+pub view checkbox(value: bool, label: text = "", disabled: bool = false, set: (bool) -> nil) {
+  row(gap: .medium, pad: .small) {
+    says(.Checkbox, on: value, disabled: disabled)
+    tap { set(!value) }
+    box(.mark) { if value { text("✓", .small) } }
+    if label != "" { text(label) }
+  }
+}
+pub view radio(value: bool, label: text = "", disabled: bool = false, set: () -> nil) {
+  row(gap: .medium, pad: .small) {
+    says(.Radio, on: value, disabled: disabled)
+    tap { set() }
+    box(.ring) { if value { box(.dot) { } } }
+    if label != "" { text(label) }
+  }
+}
+// How far `value` is between the two, from 0 to 1.
+fn share(value: num, from: num, to: num) -> num {
+  if to <= from { return 0 }
+  return max(0.0, min(1.0, (value - from) / (to - from)))
+}
+pub view slider(value: num, from: num = 0, to: num = 1, set: (num) -> nil) {
+  row(.track) {
+    says(.Slider, value: "{round(share(value, from, to) * 100)}%")
+    slide(value, from, to, set)
+    box(.done, width: .Part(share(value, from, to))) { }
+    box(.knob) { }
+    box(.rest) { }
+  }
+}
+/// All options next to each other, for a few short ones. `select` is for more.
+pub view choice<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
+  row(.track) {
+    for one in of {
+      box(.option) {
+        says(.Radio, on: one == value)
+        tap { set(one) }
+        text(label(one))
+      }
+    }
+  }
+}
+/// How much is done, from 0 to 1.
+pub view progress(value: num) {
+  says(.None, value: "{round(share(value, 0, 1) * 100)}%")
+  box(.done, width: .Part(share(value, 0, 1))) { }
+}
+/// Stands for a text that isn't there yet.
+pub view skeleton() { says(.None) }
+pub view tabs(titles: [text], selected: int, set: (int) -> nil) {
+  row {
+    for title, at in titles {
+      column(.tab) {
+        says(.Tab, on: at == selected)
+        tap { set(at) }
+        text(title)
+        box(.line) { }
+      }
+    }
+  }
+}
+/// The title of a page, and what goes next to it.
+pub view top_bar(title: text, body: view) {
+  row(gap: .small) {
+    box(width: .fill) {
+      says(.Heading, title)
+      text(title, .title)
+    }
+    body()
+  }
+}
+pub view tab_bar(titles: [text], selected: int, set: (int) -> nil) {
+  row {
+    for title, at in titles {
+      box(.tab) {
+        says(.Tab, on: at == selected)
+        tap { set(at) }
+        text(title, .small)
+      }
+    }
+  }
+}
+// The first letters of the first two words.
+fn initials(name: text) -> text {
+  var short = ""
+  for word in name.split(" ") {
+    if word != "" && short.len < 2 { short = "{short}{word.slice(0, 1)}" }
+  }
+  return short
+}
+pub view avatar(name: text) {
+  says(.Image, name)
+  text(initials(name))
+}
+pub view loading() { text("Loading") }
 
 pub view list<T>(items: [T], scroll: Scrolled? = nil, row: (T) -> view) { }
 pub view pager<T>(items: [T], body: (T) -> view) { }
-pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) { }
+/// Shows the chosen option. A tap opens a screen with all of them.
+pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
+  button(label(value)) {
+    var chosen = -1
+    for one, at in of {
+      if one == value { chosen = at }
+    }
+    let at = ask(Options(of.map(label), chosen)) else { return }
+    if at < of.len { set(of[at]) }
+  }
+}
+screen Options(titles: [text], chosen: int) -> int {
+  scroll {
+    for title, at in titles {
+      radio(at == chosen, title) { back(at) }
+    }
+  }
+}
 pub view pick_date(value: date, set: (date) -> nil) { }
 pub view pick_time(value: time, set: (time) -> nil) { }
 pub view page<T>(source: Source<T>, empty: text = "", body: (T) -> view) { }
@@ -590,10 +760,40 @@ view page_waits(failed: Error?, loading: bool, again: () -> nil) {
 view page_failed(why: text) { text(why, .small) }
 view page_empty(words: text) { text(words) }
 
-pub view dialog(open: bool, close: () -> nil, body: view) { }
-pub view menu(open: bool, close: () -> nil, body: view) { }
+/// Lies over the screen while `open` says so. Whoever draws it sets that to `false` in `close`.
+pub view dialog(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, pad: 32, justify: .center) {
+      card(.panel) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
+/// A few buttons at the bottom of the screen.
+pub view menu(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, justify: .end) {
+      card(.panel) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
 pub view popover(open: bool, close: () -> nil, body: view) { }
-pub view sheet(open: bool, close: () -> nil, body: view) { }
+/// Like a `dialog`, at the bottom of the screen.
+pub view sheet(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, justify: .end) {
+      card(.panel) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
 pub view tooltip(about: text, body: view) { }
 
 view toast_shown(message: text) { row(.toast) { text(message) } }

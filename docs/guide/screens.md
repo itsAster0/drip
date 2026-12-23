@@ -73,8 +73,8 @@ screen About() { Section("Stops") { text("{stops.len} stops") } }
 
 ## Parts
 
-- Basic: `box` `text` `image` `canvas` `input` `scroll` `phone`
-- Layout: `column` `row` `stack` `grid` `space`
-- Made from them: `card` `divider` `button` `badge` `toggle` `checkbox` `radio` `slider` `choice` `progress` `skeleton` `tabs`
-  `top_bar` `tab_bar` `icon` `avatar` `loading` `list` `pager` `select` `pick_date` `pick_time`
-- Above the screen: `dialog` `menu` `popover` `sheet` `toast` `tooltip`
+- To arrange: `box` `card` `column` `row` `stack` `grid(2)` `space()` `divider()`, and `scroll` for a page that can be longer than the phone.
+- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `avatar(name)` `progress(0.4)` `skeleton()` `loading()` `top_bar(title) { }`
+- To set: `toggle(on, "Alarms") { new => on = new }`, also `checkbox` and `slider(n, from: 0, to: 9)`. `tabs(titles, at) { new => at = new }`, also `tab_bar`.
+  `select(size, sizes, name_of) { new => size = new }` for one of a list, and `choice` for a few short ones. `radio(at == 1, "Bus") { at = 1 }`
+- Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet` and `menu`. Each stays as long as its first input is `true`.

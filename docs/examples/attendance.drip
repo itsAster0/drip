@@ -1,4 +1,4 @@
-// A test of docs/spec.md with a real screen. Its tests run, and the screen itself waits for step 7 of the plan.
+// A test of docs/spec.md with a real screen.
 // The rules come from VIT-AP Mate's `attendance_model.luau`: how many classes a student can miss.
 // Reading the page and the plans up to an exam are left out.
 use vtop
@@ -89,4 +89,22 @@ test "5 of 10 classes needs 10 more" {
 
 test "a lab counts two periods as one" {
   check(sessions(11, 14, 14, true).attended == 5)
+}
+
+test "a card says what to attend and opens the course" {
+  let course = vtop.Course {
+    id: "a"
+    name: "Compilers"
+    faculty: "Dr. Rao"
+    attended: 5
+    total: 10
+    reported: 50.0
+    is_lab: false
+  }
+  answer(vtop.fetch_courses, [course])
+  open(Attendance())
+  check(shows("5 of 10"))
+  check(shows("Attend 10"))
+  press("Compilers")
+  check(!shows("Attend 10"))
 }

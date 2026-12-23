@@ -36,6 +36,8 @@ view Notice(title: text, late: bool) {
   look is in a file doesn't matter, and no look reaches into another view.
 - Only `ink` and `font` go down to the parts inside.
 - States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `wide` `less_motion`.
+- `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
+- `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
 - The theme without `from` decides which names exist. An unknown name doesn't build.
 
 | Group | What a look can set |

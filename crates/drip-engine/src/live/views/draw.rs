@@ -2,7 +2,7 @@
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::*;
-use crate::layout::{Event, Measure, Mistake};
+use crate::layout::{DragState, Event, Measure, Mistake, hears};
 use drip_code::border::{Engine, Kept, Rest, Row};
 use drip_code::views::{Draws, Hears, Told};
 
@@ -172,6 +172,7 @@ impl<I: Interpreter> Live<I> {
         let view = view.expect("a view goes once");
         self.views.free.push(v);
         self.views.hears.retain(|it| it.1 != v);
+        self.views.says.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         self.views.dead.extend(nodes);
         for part in view.parts {
@@ -242,10 +243,16 @@ impl<I: Interpreter + Draws> Live<I> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         match tree.deliver(bytes)? {
             Some(Event::Tap(node)) => self.tap(out, node),
-            Some(Event::Back) => {
-                self.go_back(out, 0, None);
-                self.settle(out);
-            }
+            Some(Event::Back) => match self.views.on_top() {
+                Some(node) => self.call_part(out, node, 0),
+                None => {
+                    self.go_back(out, 0, None);
+                    self.settle(out);
+                }
+            },
+            Some(Event::Drag {
+                node, state, by, ..
+            }) => self.slide(out, node, state, by[0]),
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.call_part(out, node, SUBMIT),
             Some(Event::Focus { node, on }) => self.focus(node, on),
@@ -304,6 +311,46 @@ impl<I: Interpreter + Draws> Live<I> {
         self.settle(out);
     }
 
+    /// A finger moves the value of a slider. It may begin anywhere on it, so what counts is how far it went.
+    fn slide(&mut self, out: &mut impl Outside, node: Id, state: DragState, across: f32) {
+        let mut slides = self.views.hears.iter().filter(|it| it.0 == node);
+        let found = slides.find_map(|&(_, v, line)| {
+            let view = self.views.view(v);
+            let part = view.parts.iter().find(|it| it.line == line)?;
+            (part.means == Means::Slide).then_some((v, line as usize))
+        });
+        let Some((v, line)) = found else { return };
+        let tale = &self.views.view(v).tale;
+        let input = |at| match tale.input(line, at) {
+            Told::Num(value) => value,
+            _ => 0.0,
+        };
+        let (value, from, to) = (input(2), input(3), input(4));
+        if state == DragState::Begins {
+            self.views.slid = Some((node, value));
+        }
+        let Some((_, began)) = self.views.slid.filter(|it| it.0 == node) else {
+            return;
+        };
+        let new = match state {
+            DragState::TakenAway => began,
+            _ => {
+                let tree = self.views.tree.as_ref().expect("it's there between frames");
+                let width = tree.size(node).map_or(1, |it| it[0]).max(1);
+                let new = began + f64::from(across) / f64::from(width) * (to - from);
+                // The two can be the wrong way round, so no `clamp`.
+                new.min(to).max(from)
+            }
+        };
+        if matches!(state, DragState::Ends | DragState::TakenAway) {
+            self.views.slid = None;
+        }
+        if new != value {
+            self.call_at(out, (v, line as u32), 0, SLID, vec![Value::Num(new)]);
+            self.settle(out);
+        }
+    }
+
     fn focus(&mut self, node: Id, on: bool) {
         if on {
             self.views.focused = node;
@@ -330,6 +377,18 @@ impl<I: Interpreter + Draws> Live<I> {
         inputs: Vec<Value>,
     ) -> Option<u64> {
         let (v, line, _) = self.views.heard_by(node)?;
+        self.call_at(out, (v, line), which, start, inputs)
+    }
+
+    /// The same for the line of a view that told the part.
+    fn call_at(
+        &mut self,
+        out: &mut impl Outside,
+        (v, line): (u32, u32),
+        which: usize,
+        start: &str,
+        inputs: Vec<Value>,
+    ) -> Option<u64> {
         let function = self.views.view(v).tale.passed(line as usize).nth(which)?;
         let screen = self.views.screen_of(v);
         let (task, version) = (self.next, self.versions[0].number);
@@ -651,15 +710,34 @@ impl<I: Interpreter + Draws> Live<I> {
         let of_view = views.hears.iter().filter(|it| it.1 == v);
         let was: Vec<Id> = of_view.map(|it| it.0).collect();
         views.hears.retain(|it| it.1 != v);
+        let of_view = views.says.iter().filter(|it| it.1 == v);
+        let said: Vec<Id> = of_view.map(|it| it.0).collect();
+        views.says.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
             let node = match part.means {
-                Means::Button | Means::Input => part.node,
-                Means::Tap => views.tapped(v, at),
+                Means::Button | Means::Input | Means::Above => part.node,
+                Means::Tap | Means::Slide | Means::Says => views.tapped(v, at),
                 _ => continue,
             };
+            if part.means == Means::Says {
+                let says = views.said(v, part.line);
+                if node != NONE && tree.set_says(node, Some(says)).is_ok() {
+                    views.says.push((node, v));
+                }
+                continue;
+            }
+            if matches!(part.means, Means::Button | Means::Tap | Means::Slide)
+                && views.is_off(v, at)
+            {
+                continue;
+            }
+            let bits = match part.means {
+                Means::Slide => hears::DRAG_ACROSS,
+                _ => hears::TAP,
+            };
             // The window itself takes none.
-            if node != NONE && tree.set_hears(node, layout::hears::TAP).is_ok() {
+            if node != NONE && tree.set_hears(node, bits).is_ok() {
                 views.hears.push((node, v, part.line));
                 if part.means == Means::Input {
                     views.hears.push((tree.kids(node)[0], v, part.line));
@@ -669,6 +747,11 @@ impl<I: Interpreter + Draws> Live<I> {
         for node in was {
             if !views.hears.iter().any(|it| it.0 == node) {
                 let _ = tree.set_hears(node, 0);
+            }
+        }
+        for node in said {
+            if !views.says.iter().any(|it| it.0 == node) {
+                let _ = tree.set_says(node, None);
             }
         }
     }

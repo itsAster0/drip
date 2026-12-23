@@ -183,7 +183,7 @@ A name can't hide another one in the same function.
 | Word | Lives | Who can change it |
 |---|---|---|
 | `state` in a file | Until the app closes. With `pub`, other files can read it | That file |
-| `state` in a view | While that view is on the screen. In a `list` it follows its item | That view |
+| `state` in a view | While that view is on the screen. In a `list` it follows its item. | That view |
 | `saved` | On the phone, after the app closes. See [Saved values](#saved-values) | The file, scope or view that has it |
 | `source` | As `state`, or as `saved` with `saved source` | The fetch, and that file |
 
@@ -584,7 +584,7 @@ What a `look` can set:
 
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
-- Every part says what it is to a screen reader. A `box` can be told: a switch that is on. A theme can't change that.
+- Every part says what it is to a screen reader. `says(.Switch, on: value)` tells it for a `box` of one's own. A theme can't change that.
 - A plugin's part has a size and a place like any other. The phone draws what's inside it, so looks can only
   set its space and edge.
 

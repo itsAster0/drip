@@ -321,3 +321,81 @@ test "a toast goes by itself" {
   Clock.move(3s)
   check(!shows("Saved"))
 }
+
+type Prefs { loud: bool = false, agreed: bool = false, size: int = 1, tab: int = 0, amount: num = 0.5, asking: bool = false }
+state prefs = Prefs { }
+
+fn size_name(size: int) -> text {
+  if size == 0 { "Small" } else if size == 1 { "Medium" } else { "Large" }
+}
+
+screen Parts() {
+  scroll(height: .fill) {
+    top_bar("Settings") { button("Ask") { prefs.asking = true } }
+    tabs(["One", "Two"], prefs.tab) { at => prefs.tab = at }
+    text("tab {prefs.tab}")
+    toggle(prefs.loud, "Loud") { on => prefs.loud = on }
+    text("loud {prefs.loud}")
+    checkbox(prefs.agreed, "I agree", disabled: !prefs.loud) { on => prefs.agreed = on }
+    text("agreed {prefs.agreed}")
+    choice(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+    text("size {prefs.size}")
+    grid(2) {
+      badge("new")
+      avatar("Ada King Lovelace")
+      icon("bell", about: "Alarms")
+      progress(prefs.amount)
+    }
+    divider()
+    skeleton()
+    loading()
+    slider(prefs.amount) { new => prefs.amount = new }
+    button("Off", disabled: true) { prefs.size = 0 }
+  }
+  dialog(prefs.asking, () => { prefs.asking = false }) {
+    text("Really?")
+    button("Yes") { prefs.asking = false }
+  }
+}
+
+test "parts of the kit change what they show" {
+  open(Parts())
+  check(shows("AK"))
+  press("Two")
+  check(shows("tab 1"))
+  press("Loud")
+  check(shows("loud true"))
+  press("I agree")
+  check(shows("agreed true"))
+  check(shows("✓"))
+  press("Large")
+  check(shows("size 2"))
+  check(!shows("Really?"))
+  press("Ask")
+  check(shows("Really?"))
+  press("Yes")
+  check(!shows("Really?"))
+}
+
+test "a checkbox that is off takes no tap" {
+  open(Parts())
+  press("I agree")
+}
+
+test "a button that is off takes no tap" {
+  open(Parts())
+  press("Off")
+}
+
+screen Sizes() {
+  select(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+}
+
+test "a select asks a screen" {
+  open(Sizes())
+  press("Medium")
+  check(shows("Small"))
+  press("Large")
+  check(shows("Large"))
+  check(!shows("Small"))
+}

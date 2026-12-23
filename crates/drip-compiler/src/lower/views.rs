@@ -5,10 +5,10 @@ use super::*;
 use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
-/// The parts that the engine draws. The others can't run yet.
-const PARTS: [&str; 12] = [
+/// The parts that the engine draws. The others are views of the language, or can't run yet.
+const PARTS: [&str; 18] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap",
+    "tap", "scroll", "grid", "icon", "says", "above", "slide",
 ];
 
 /// What a `state` of a view keeps.
@@ -169,14 +169,38 @@ impl<'t> Lower<'t> {
             };
             return self.cannot(span, format!("{what} can't run yet"), "");
         };
-        if decl.file == self.language {
+        if decl.file == self.language && function.body.is_none() {
             return self.own_part(id, function, call, span);
         }
-        if !call.looks.is_empty() || call.look.is_some() {
-            self.cannot(span, "A look for a view of your own can't run yet", "");
-        }
         let site = self.site(span);
+        // Only a view that has a look gets a box for it.
+        let dressed = !call.looks.is_empty() || call.look.is_some() || self.has_look(id);
+        if dressed {
+            let look = match &call.look {
+                Some(look) => self.expr(look)[0],
+                None => self.int(-1),
+            };
+            let part = self.types.path(id);
+            let mut from = vec![site, look, self.int(number_of(&part))];
+            for (field, value) in &call.looks {
+                from.extend(self.look_value(*field, value));
+            }
+            self.tell("draw.dressed", from, vec![]);
+        }
         self.view_told(id, function, call, site);
+        if dressed {
+            self.tell("draw.end", vec![], vec![]);
+        }
+    }
+
+    /// Whether the app has a look without a name for this view, maybe in a theme.
+    fn has_look(&self, id: Id) -> bool {
+        let is = |look: &Look| look.part == Some(id) && look.name.is_none();
+        self.app.decls.iter().any(|decl| match &decl.kind {
+            DeclKind::Look(look) => is(look),
+            DeclKind::Theme { looks, .. } => looks.iter().any(is),
+            _ => false,
+        })
     }
 
     /// Tells the engine that this view belongs here. It draws it later, or not at all when nothing in it changed.
@@ -408,11 +432,8 @@ impl<'t> Lower<'t> {
     }
 
     /// `.title` where the look of a part goes.
-    pub(super) fn look_name(&mut self, name: &str, ty: &Type) -> Slot {
-        let Type::Look(part) = ty else {
-            return self.int(-1);
-        };
-        let name = format!("{}.{name}", self.types.path(*part));
+    pub(super) fn look_name(&mut self, part: Id, name: &str) -> Slot {
+        let name = format!("{}.{name}", self.types.path(part));
         self.int(number_of(&name))
     }
 
@@ -739,14 +760,14 @@ impl<'t> Lower<'t> {
             return self.cannot(span, "`saved` in a view can't run yet", "");
         }
         if !self.f.view || !self.f.loops.is_empty() {
-            return self.cannot(
-                span,
-                "State in a row or in a loop can't run yet",
-                "move it into a view of its own, and draw that here",
-            );
+            return self.own_mistake(span, "state in a row or a loop");
         }
         if !self.f.code.of.is_empty() {
-            return self.cannot(span, "State in a view for any type can't run yet", "");
+            return self.cannot(
+                span,
+                "State in a view for any type can't run yet",
+                "keep it in the view that draws this one, and pass it in",
+            );
         }
         let scope = self.f.code.scope.map(|(_, slot)| slot);
         let of = |keeps| Hidden::View(owner, local, keeps);

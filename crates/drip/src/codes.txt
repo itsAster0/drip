@@ -686,7 +686,7 @@ fn f(password: private text) { send(password) }
 The code is right, but a part of the language that it uses isn't built yet, such as motion. `drip check`
 doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
-screen Home() { icon("bell") }
+screen Home() { canvas() }
 fn main() { go(Home()) }
 --- right
 fn main() -> text { "Hi" }

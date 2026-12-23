@@ -109,7 +109,9 @@ impl Error {
 
     /// The same for one of several files, with its code and the other places. `files` has names and sources.
     pub fn show_in(&self, files: &[(&str, &str)]) -> String {
-        let (file, source) = files[self.file];
+        // Only someone who changes the language sees a mistake in its own file, which comes after all others.
+        let language = ("language", crate::check::LANGUAGE);
+        let (file, source) = files.get(self.file).copied().unwrap_or(language);
         let (line, column) = self.place(source);
         let kind = if self.warning { "warning " } else { "" };
         let mut out = format!(

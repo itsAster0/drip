@@ -16,6 +16,8 @@ use list::Rows;
 const CALL: &str = "call () -> nil";
 /// The one for the block of a field.
 const TYPED: &str = "call (text) -> nil";
+/// The one for what a finger changes.
+const SLID: &str = "call (num) -> nil";
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
@@ -36,14 +38,23 @@ enum Means {
     /// Holds what comes until the next `End` that is left over.
     Holder(layout::Kind),
     Card,
+    /// The box around a view that has a look.
+    Dressed,
     /// Another theme counts inside.
     Themed,
+    /// Lies over the whole screen, wherever it was told.
+    Above,
     End,
     Text,
     Space,
     Button,
     Input,
+    Icon,
     Tap,
+    /// What the part around it is.
+    Says,
+    /// A finger on the part around it changes a number.
+    Slide,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -59,24 +70,32 @@ enum Means {
 
 impl Means {
     fn holds(self) -> bool {
-        matches!(self, Means::Holder(_) | Means::Card | Means::Themed)
+        use Means::*;
+        matches!(self, Holder(_) | Card | Dressed | Themed | Above)
     }
 }
 
 fn means(name: &str) -> Means {
-    use layout::Kind;
+    use layout::{Columns, Kind};
     match name {
         "draw.end" => Means::End,
         "draw.box" => Means::Holder(Kind::Box),
         "draw.column" => Means::Holder(Kind::Column),
         "draw.row" => Means::Holder(Kind::Row),
         "draw.stack" => Means::Holder(Kind::Stack),
+        "draw.scroll" => Means::Holder(Kind::Scroll { across: false }),
+        "draw.grid" => Means::Holder(Kind::Grid(Columns::Count(1))),
         "draw.card" => Means::Card,
+        "draw.dressed" => Means::Dressed,
+        "draw.above" => Means::Above,
         "draw.text" => Means::Text,
         "draw.space" => Means::Space,
         "draw.button" => Means::Button,
         "draw.input" => Means::Input,
+        "draw.icon" => Means::Icon,
         "draw.tap" => Means::Tap,
+        "draw.says" => Means::Says,
+        "draw.slide" => Means::Slide,
         "draw.list" => Means::List,
         "theme" => Means::Look(LookKind::Theme),
         "theme.color" => Means::Look(LookKind::Color),
@@ -119,11 +138,14 @@ struct Worn {
     theme: i64,
     ink: i64,
     font: Option<super::looks::Got>,
+    /// Which of `WHENS` hold because of a part around it, such as `selected`.
+    when: i64,
 }
 
 impl Worn {
     fn of(theme: i64) -> Worn {
         Worn {
+            when: 0,
             theme,
             ink: drip_code::views::named("ink"),
             font: None,
@@ -202,6 +224,10 @@ pub struct Views {
     meanings: Vec<Option<Means>>,
     /// Which nodes hear something: the view and its line.
     hears: Vec<(Id, u32, u32)>,
+    /// Nodes that a view said something about.
+    says: Vec<(Id, u32)>,
+    /// What a finger moves, and the value when it began.
+    slid: Option<(Id, f64)>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -245,6 +271,8 @@ impl Views {
             font_scale: 1.0,
             meanings: Vec::new(),
             hears: Vec::new(),
+            says: Vec::new(),
+            slid: None,
             typing: Vec::new(),
             focused: NONE,
             busy: Vec::new(),

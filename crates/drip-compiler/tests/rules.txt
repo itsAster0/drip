@@ -1813,7 +1813,7 @@ look card { fill: .late }
 app:2:20: E070: No theme has `late` in its `colors`
   2 | look card { fill: .late }
     |                    ^^^^
-  Fix: there is `accent`, `bad`, `card`, `good`, `hint`, `ink`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
+  Fix: there is `accent`, `bad`, `card`, `good`, `hint`, `ink`, `line`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
 === Themes: only the one without `from` adds names
 --- good
 theme Base { colors { soon: #C0322B } }
@@ -1825,7 +1825,7 @@ theme Paper from Base { colors { late: #A02010 } }
 app:2:34: E070: No theme has `late` in its `colors`
   2 | theme Paper from Base { colors { late: #A02010 } }
     |                                  ^^^^
-  Fix: there is `accent`, `bad`, `card`, `good`, `hint`, `ink`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
+  Fix: there is `accent`, `bad`, `card`, `good`, `hint`, `ink`, `line`, `on_accent`, `page` and `soon`. A new name goes in the theme without `from`
 === Themes: a view is built again with the same inputs
 --- good
 view Bar(title: text) { text(title) }
