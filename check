@@ -10,6 +10,15 @@ if cargo tree -p drip-vm -p drip-engine -e normal --prefix none | grep -v -e '^d
 if [ "${MIRI:-1}" = 1 ]; then
   nightly=nightly-2026-12-23
   rustup toolchain install $nightly --profile minimal --component miri,rust-src --no-self-update
-  cargo +$nightly miri test -p drip-vm --lib --quiet
+  # Miri uses one processor, so each of these runs every fourth test.
+  cargo +$nightly miri test -p drip-vm --lib --quiet --no-run
+  tests=$(cargo +$nightly miri test -p drip-vm --lib --quiet -- --list | sed -n 's/: test$//p')
+  parts=
+  for part in 0 1 2 3; do
+    cargo +$nightly miri test -p drip-vm --lib --quiet -- --exact \
+      $(echo "$tests" | awk "NR % 4 == $part") &
+    parts="$parts $!"
+  done
+  for part in $parts; do wait "$part"; done
 fi
 echo "All checks passed"

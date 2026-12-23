@@ -5,7 +5,7 @@ set -eu
 cd "$(dirname "$0")"
 rounds=${1:-10}
 seed=${2:-1}
-out=.lake/compare
+out=.lake/compare-$seed # So that several can run at the same time.
 mkdir -p $out
 lake build drip-model
 cargo build --quiet --release --manifest-path ../Cargo.toml -p drip-fuzz --example compare
@@ -13,8 +13,12 @@ rust=../target/release/examples/compare
 round=0
 while [ $round -lt "$rounds" ]; do
   $rust make 100000 $((seed + round * 100000)) > $out/modules
-  $rust run < $out/modules > $out/rust
+  # The second has room for 18 texts, 4 lists and 1 map, so it's often full.
+  $rust run 65536 < $out/modules > $out/rust &
+  $rust run 9216 < $out/modules > $out/full &
   .lake/build/bin/drip-model < $out/modules > $out/model
+  wait
+  if ! cmp $out/rust $out/full; then echo "A full event gives another answer"; exit 1; fi
   # The model has no limit on memory.
   if ! paste -d '\n' $out/rust $out/model | awk 'NR % 2 {rust = $0; next} rust != "bug Memory" && rust != $0 {
     print "module " NR / 2 - 1 ": Rust says " rust ", the model says " $0; bad = 1; if (++n == 5) exit } END {exit bad}'; then
@@ -26,4 +30,4 @@ while [ $round -lt "$rounds" ]; do
 done
 echo "The same in all $((rounds * 100000)) modules:"
 sed -E 's/^(bug [A-Za-z]+).*/\1/; t; s/^(refused|none)$/\1/; t; s/.*/a value/' $out/all | sort | uniq -c | sort -rn
-rm $out/all
+rm -r $out

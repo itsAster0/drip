@@ -1583,3 +1583,86 @@ fn what_is_shared_is_copied_out_once() {
     vm.set_slot(slot, value).unwrap();
     assert!(vm.heap.count() < 20_000);
 }
+
+/// How long a cleanup stops the script, with records in a list in a slot that are all still used.
+/// `cargo test --release -p drip-vm --lib -- --ignored --nocapture cleanup_time`
+#[test]
+#[ignore = "it measures, and only says something in a release build"]
+fn cleanup_time() {
+    // Registers: 0 how many or the list, 1 to 8 the fields, 9 a record, 10 the list, 11 n
+    let regs = [INT, TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT, 18, 19, INT];
+    let mut make: Vec<Ins> = (1..=3).map(|text| i(Op::IntT, text, 11, 0, 0)).collect();
+    make.extend([
+        i(Op::New, 9, 1, 0, 0),
+        i(Op::Push, 10, 9, 0, 0),
+        i(Op::Loop, 11, 0, 0, 0),
+        i(Op::Ret, 10, 0, 0, 0),
+    ]);
+    // Gives each record a new text, so that an old one is left over.
+    let change = [
+        i(Op::TryL, 1, 0, 3, 5),
+        i(Op::IntT, 2, 3, 0, 0),
+        i(Op::SetF, 1, 2, 0, 1),
+        i(Op::AddIK, 3, 3, 0, 1),
+        i(Op::Back, 0, 0, 0, 0),
+        i(Op::RetNone, 0, 0, 0, 0),
+    ];
+    // The same records in a mixed order, because those of a real app don't lie next to each other either.
+    let mix = [
+        i(Op::LenL, 3, 0, 0, 0),
+        i(Op::MulIK, 4, 2, 0, 61_803),
+        i(Op::RemI, 4, 4, 3, 0),
+        i(Op::GetL, 5, 0, 4, 0),
+        i(Op::Push, 1, 5, 0, 0),
+        i(Op::Loop, 2, 3, 0, 1),
+        i(Op::Ret, 1, 0, 0, 0),
+    ];
+    let mut m = module(vec![
+        func(1, Some(19), &regs, &make),
+        func(1, None, &[19, 18, TEXT, INT], &change),
+        func(1, Some(19), &[19, 19, INT, INT, INT, 18], &mix),
+    ]);
+    m.types.extend([Type::Record(2), Type::List(18)]);
+    m.records
+        .push(vec![TEXT, TEXT, TEXT, INT, INT, NUM, NUM, INT]);
+    let module = check(m).unwrap();
+    println!("records, texts left over: median and longest of mark, sweep and both, in µs");
+    for records in [1_000, 10_000, 100_000] {
+        let limits = Limits {
+            steps: 1 << 40,
+            depth: 10,
+            bytes: 1 << 30,
+            event: 1 << 20,
+        };
+        let mut vm = Vm::new(module.clone(), limits);
+        let slot = vm.add_slot(19);
+        let list = vm.run(0, &[records]).unwrap().unwrap();
+        let list = vm.run(2, &[list]).unwrap().unwrap();
+        vm.set_slot(slot, list).unwrap();
+        for left in [0, records] {
+            let mut times = [const { Vec::new() }; 3];
+            for _ in 0..101 {
+                vm.heap.mark(std::iter::empty());
+                vm.heap.sweep();
+                vm.heap.clean_at(usize::MAX);
+                if left > 0 {
+                    vm.run(1, &[vm.slot(slot)]).unwrap();
+                }
+                let start = std::time::Instant::now();
+                vm.heap.mark(std::iter::empty());
+                let marked = start.elapsed();
+                vm.heap.sweep();
+                let both = start.elapsed();
+                for (times, time) in times.iter_mut().zip([marked, both - marked, both]) {
+                    times.push(time.as_micros());
+                }
+            }
+            let shown = times.map(|mut times| {
+                times.sort_unstable();
+                format!("{} {}", times[50], times[100])
+            });
+            println!("{records:>7} {left:>7}: {}", shown.join(" | "));
+        }
+        vm.heap.count();
+    }
+}

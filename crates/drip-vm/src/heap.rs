@@ -1096,7 +1096,8 @@ impl Heap {
         self.end_event();
         if self.is_due() || self.budget.held > limit {
             // SAFETY: as above.
-            self.free_unused(roots.map(|(kind, root)| (kind, unsafe { *root })));
+            self.mark(roots.map(|(kind, root)| (kind, unsafe { *root })));
+            self.sweep();
         }
         if self.budget.held > limit {
             return Err(Bug::Memory);
@@ -1124,7 +1125,8 @@ impl Heap {
         budget.full = false;
     }
 
-    fn free_unused(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
+    /// Finds everything that the roots and the slots lead to.
+    pub fn mark(&mut self, roots: impl Iterator<Item = (Kind, u64)>) {
         let marks = &mut self.marks;
         for (kind, value) in roots {
             marks.mark(kind, value);
@@ -1163,7 +1165,11 @@ impl Heap {
                 break;
             }
         }
-        let budget = &mut self.budget;
+    }
+
+    /// Frees everything that `mark` didn't find.
+    pub fn sweep(&mut self) {
+        let (marks, budget) = (&mut self.marks, &mut self.budget);
         let texts = &mut self.texts;
         let end = marks.texts.sweep(budget, |budget, at| {
             budget.free(&mut texts[at]);

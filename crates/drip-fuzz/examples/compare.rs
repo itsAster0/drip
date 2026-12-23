@@ -1,17 +1,11 @@
 //! One side of the comparison in docs/module.md. `compare make <count> <seed>` writes a stream of modules, one in four of
-//! them damaged. `compare run` reads such a stream and writes a line for each. `model/compare` runs both sides.
+//! them damaged. `compare run <bytes of an event>` reads such a stream and writes a line for each. `model/compare` runs both sides.
 
 use drip_code::{check, decode, encode};
 use drip_vm::{Limits, Vm};
 use std::io::{self, BufWriter, Read, Write};
 
-const LIMITS: Limits = Limits {
-    steps: 10_000,
-    depth: 200,
-    bytes: 256 << 20,
-};
-
-fn line(bytes: &[u8]) -> String {
+fn line(bytes: &[u8], event: usize) -> String {
     let Some(module) = decode(bytes).and_then(check).ok() else {
         return "refused".into();
     };
@@ -23,7 +17,13 @@ fn line(bytes: &[u8]) -> String {
     else {
         return "refused".into();
     };
-    let mut vm = Vm::new(module, LIMITS);
+    let limits = Limits {
+        steps: 10_000,
+        depth: 200,
+        bytes: 256 << 20,
+        event,
+    };
+    let mut vm = Vm::new(module, limits);
     match (vm.run(0, &[]), result) {
         (Err(drip_code::Bug::Stop(k)), _) => format!("bug Stop {k}"),
         (Err(bug), _) => format!("bug {bug:?}"),
@@ -48,16 +48,17 @@ fn main() -> io::Result<()> {
             }
         }
         "run" => {
+            let event = args[1].parse().unwrap();
             let mut input = Vec::new();
             io::stdin().lock().read_to_end(&mut input)?;
             let mut rest = &input[..];
             while let Some((length, after)) = rest.split_first_chunk() {
                 let (bytes, after) = after.split_at(u32::from_le_bytes(*length) as usize);
-                writeln!(out, "{}", line(bytes))?;
+                writeln!(out, "{}", line(bytes, event))?;
                 rest = after;
             }
         }
-        _ => panic!("compare make <count> <seed>, or compare run"),
+        _ => panic!("compare make <count> <seed>, or compare run <bytes of an event>"),
     }
     out.flush()
 }
