@@ -40,15 +40,18 @@ pub fn random_module(seed: u64) -> Module {
 
     // A body needs the inputs and results of the others, so these come first.
     let any = m.types.len();
-    let sigs: Vec<Sig> = (0..1 + rng.below(5))
-        .map(|at| Sig {
-            inputs: match at {
-                0 => vec![],
-                _ => (0..rng.below(5)).map(|_| rng.below(any) as u16).collect(),
-            },
-            result: (!rng.percent(if at == 0 { 3 } else { 15 })).then(|| rng.below(any) as u16),
+    let mut sigs: Vec<Sig> = (0..1 + rng.below(5))
+        .map(|_| Sig {
+            inputs: (0..rng.below(5)).map(|_| rng.below(any) as u16).collect(),
+            result: (!rng.percent(15)).then(|| rng.below(any) as u16),
         })
         .collect();
+    // A list, map or record shows more of what happened than a number does.
+    let shown = if rng.percent(80) { 4 } else { 0 };
+    sigs[0] = Sig {
+        inputs: vec![],
+        result: (!rng.percent(3)).then(|| (shown + rng.below(any - shown)) as u16),
+    };
     for me in 0..sigs.len() {
         let func = Body::new(&mut rng, &m, &sigs, me).build();
         m.funcs.push(func);
@@ -703,7 +706,12 @@ impl<'a> Body<'a> {
         match self.rng.below(4) {
             // Runs the block at least once.
             0..=1 => {
-                let times = 1 + self.rng.below(5) as i32;
+                // Some never end in time.
+                let times = if self.rng.percent(1) {
+                    1_000_000
+                } else {
+                    1 + self.rng.below(5) as i32
+                };
                 self.emit(Op::Int, end, 0, 0, times);
                 let top = self.code.len();
                 self.block();
