@@ -34,10 +34,8 @@ pub struct Vm {
     code: Vec<Ins>,
     funcs: Vec<load::Func>,
     heap: Heap,
-    /// Registers of all running functions. Holds `limits.depth` of the largest one.
+    /// Registers of all running functions, and before those of each one the place of its `Call`. Holds `limits.depth` of the largest one.
     stack: Vec<u64>,
-    /// Where each caller goes on.
-    calls: Vec<u32>,
 }
 
 impl Vm {
@@ -62,8 +60,9 @@ impl Vm {
         if self.limits.depth == 0 {
             return Err(Bug::Depth);
         }
-        self.stack[..self.funcs[func].regs].fill(0);
-        self.stack[..inputs.len()].copy_from_slice(inputs);
+        let regs = &mut self.stack[1..][..self.funcs[func].regs];
+        regs.fill(0);
+        regs[..inputs.len()].copy_from_slice(inputs);
         // SAFETY: the module is checked and `load` made the rest from it. The inputs were tested above, and the
         // other registers are zero, which is good for every type.
         unsafe { self.go(func) }

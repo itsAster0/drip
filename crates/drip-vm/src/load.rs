@@ -1,4 +1,5 @@
 use crate::heap::{Heap, Kind};
+use crate::run::{INPUTS, ZEROS};
 use crate::{Limits, Vm};
 use drip_code::{Checked, Ins, Op, Type};
 
@@ -23,6 +24,15 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
     for func in &module.funcs {
         let kinds = func.regs.iter().map(|&ty| heap.kinds[usize::from(ty)]);
         let regs = func.regs.len().max(1);
+        let inputs = usize::from(func.inputs);
+        // What `Call` has to know about a function is in the instruction before its first. It never runs.
+        code.push(Ins {
+            op: Op::Stop,
+            a: func.inputs,
+            b: (regs - 1) as u8,
+            c: u8::from(inputs > INPUTS || regs - inputs > ZEROS),
+            k: 0,
+        });
         funcs.push(Func {
             start: code.len() as u32,
             inputs: func.inputs,
@@ -35,14 +45,18 @@ pub fn load(module: Checked, limits: Limits) -> Vm {
         let rewrite = |(at, ins)| rewrite(ins, at, &func.regs, &module.types, &heap);
         code.extend((0..).zip(func.code.iter().copied()).map(rewrite));
     }
+    for at in 0..code.len() {
+        if code[at].op == Op::Call {
+            code[at].k = funcs[code[at].k as usize].start as i32 - at as i32;
+        }
+    }
     let largest = funcs.iter().map(|f| f.regs).max().unwrap_or(0);
     let depth = limits.depth as usize;
     Vm {
         code,
         funcs,
         heap,
-        stack: vec![0; depth.saturating_mul(largest).saturating_add(SPARE)],
-        calls: vec![0; depth.saturating_sub(1)],
+        stack: vec![0; depth.saturating_mul(largest + 1).saturating_add(SPARE)],
         module,
         limits,
     }

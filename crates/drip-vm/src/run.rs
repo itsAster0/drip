@@ -1,25 +1,38 @@
 use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
-use crate::load::Func;
+use crate::load::{Func, SPARE};
 use drip_code::{Bug, Ins, Op};
 
-/// Copied and zeroed for every call without looking at how many are needed.
-const INPUTS: usize = 2;
-const ZEROS: usize = 8;
-const _: () = assert!(INPUTS <= crate::load::SPARE && ZEROS <= crate::load::SPARE);
+/// What a small function gets without looking at how much it needs.
+pub const INPUTS: usize = 2;
+pub const ZEROS: usize = 8;
+const _: () = assert!(INPUTS <= SPARE && ZEROS <= SPARE);
+
+/// Where the first function goes back to.
+const NOWHERE: u64 = u64::MAX;
+
+/// The place of a `Call`, and how far it moves the registers. Both in one slot, so that going back waits for only one
+/// read.
+fn way_back(at: usize, size: usize) -> u64 {
+    (size as u64) << 32 | at as u64
+}
+
+fn caller(way_back: u64) -> (usize, usize) {
+    (way_back as u32 as usize, (way_back >> 32) as usize)
+}
 
 impl Vm {
     /// # Safety
-    /// The module keeps the rules of the check, `limits.depth` isn't 0, and the first registers in `stack` hold good
-    /// values for the types of this function.
+    /// The module keeps the rules of the check, `limits.depth` isn't 0, and `stack` holds, from place 1, good
+    /// values for the registers of this function.
     pub(crate) unsafe fn go(&mut self, func: usize) -> Result<Option<u64>, Bug> {
         let heap = &mut self.heap;
         let (ints, nums) = (self.module.ints.as_ptr(), self.module.nums.as_ptr());
         let code = self.code.as_ptr();
         let funcs = self.funcs.as_ptr();
-        let calls = &mut self.calls[..];
-        let mut depth = 0;
-        let mut r = self.stack.as_mut_ptr();
+        // Calls that may still go inside this one.
+        let mut left = self.limits.depth - 1;
+        self.stack[0] = NOWHERE;
         // When cleanup is due, the steps that are left move to `later`. So `Call`, `Back` and `Loop` find out about
         // it without a second test.
         let (mut steps, mut later) = (self.limits.steps, 0);
@@ -34,6 +47,8 @@ impl Vm {
         // stack, the code, the constants or the functions while this runs.
         unsafe {
             let mut i = code.add((*funcs.add(func)).start as usize);
+            // The place before the registers of a function says where its caller goes on.
+            let mut r = self.stack.as_mut_ptr().add(1);
 
             macro_rules! a {
                 () => {
@@ -94,7 +109,7 @@ impl Vm {
                         if later == 0 {
                             return Err(Bug::Time);
                         }
-                        clean(heap, &self.funcs, &self.code, &calls[..depth], i, r);
+                        clean(heap, &self.funcs, &self.code, i, r);
                         steps = later;
                         later = 0;
                         steps -= 1;
@@ -235,46 +250,49 @@ impl Vm {
 
                     Op::Call => {
                         step!();
-                        if depth == calls.len() {
+                        if left == 0 {
                             return Err(Bug::Depth);
                         }
-                        *calls.get_unchecked_mut(depth) = i.offset_from_unsigned(code) as u32;
-                        depth += 1;
-                        let to = &*funcs.add((*i).k as usize);
+                        left -= 1;
                         let from = r.add(usize::from((*i).b));
-                        r = r.add(usize::from((*i).c) + 1);
-                        let inputs = usize::from(to.inputs);
+                        // Over the last register of this function and the place for the way back.
+                        let size = usize::from((*i).c) + 2;
+                        r = r.add(size);
+                        *r.sub(1) = way_back(i.offset_from_unsigned(code), size);
+                        i = i.offset((*i).k as isize);
+                        let head = *i.sub(1);
                         // One by one: a wide read of registers that were just written waits for those writes.
                         *r = *from;
                         *r.add(1) = *from.add(1);
-                        if inputs > INPUTS {
-                            r.copy_from_nonoverlapping(from, inputs);
+                        r.add(usize::from(head.a))
+                            .cast::<[u64; ZEROS]>()
+                            .write([0; ZEROS]);
+                        if head.c != 0 {
+                            large_frame(from, r, head);
                         }
-                        r.add(inputs).cast::<[u64; ZEROS]>().write([0; ZEROS]);
-                        if to.regs > inputs + ZEROS {
-                            let rest = to.regs - inputs - ZEROS;
-                            r.add(inputs + ZEROS).write_bytes(0, rest);
-                        }
-                        i = code.add(to.start as usize);
                         continue;
                     }
                     Op::Ret => {
                         let value = a!();
-                        if depth == 0 {
+                        let back = *r.sub(1);
+                        if back == NOWHERE {
                             return Ok(Some(value));
                         }
-                        depth -= 1;
-                        i = code.add(*calls.get_unchecked(depth) as usize);
-                        r = r.sub(usize::from((*i).c) + 1);
+                        left += 1;
+                        let (at, size) = caller(back);
+                        i = code.add(at);
+                        r = r.sub(size);
                         a!() = value;
                     }
                     Op::RetNone => {
-                        if depth == 0 {
+                        let back = *r.sub(1);
+                        if back == NOWHERE {
                             return Ok(None);
                         }
-                        depth -= 1;
-                        i = code.add(*calls.get_unchecked(depth) as usize);
-                        r = r.sub(usize::from((*i).c) + 1);
+                        left += 1;
+                        let (at, size) = caller(back);
+                        i = code.add(at);
+                        r = r.sub(size);
                     }
                     Op::Stop => return Err(Bug::Stop((*i).k)),
 
@@ -394,32 +412,44 @@ impl Vm {
     }
 }
 
+/// The part of a call that small functions don't need.
+///
+/// # Safety
+/// `from` has the inputs that `head` tells of, and `to` room for all of its registers.
+#[cold]
+#[inline(never)]
+unsafe fn large_frame(from: *const u64, to: *mut u64, head: Ins) {
+    let (inputs, regs) = (usize::from(head.a), usize::from(head.b) + 1);
+    // SAFETY: as the caller promises. The two frames don't overlap.
+    unsafe {
+        to.copy_from_nonoverlapping(from, inputs);
+        to.add(inputs).write_bytes(0, regs - inputs);
+    }
+}
+
 /// Cleans up with the registers of all running functions as roots.
 ///
 /// # Safety
-/// `i` points into `code`, `r` to the registers of its function, and `calls` holds the `Call` that each caller is at.
+/// `i` points into `code`, and `r` to the registers of its function. Before each frame is the place of the `Call`
+/// that made it.
 #[cold]
 #[inline(never)]
-unsafe fn clean(
-    heap: &mut Heap,
-    funcs: &[Func],
-    code: &[Ins],
-    calls: &[u32],
-    i: *const Ins,
-    mut r: *const u64,
-) {
+unsafe fn clean(heap: &mut Heap, funcs: &[Func], code: &[Ins], i: *const Ins, r: *const u64) {
     let refs = |at: usize| {
         let after = funcs.partition_point(|func| func.start as usize <= at);
         funcs[after - 1].refs.iter()
     };
     // SAFETY: the caller promises that `i` points into `code`.
     let at = unsafe { i.offset_from_unsigned(code.as_ptr()) };
-    let frames = std::iter::once((r, at)).chain(calls.iter().rev().map(|&call| {
-        let call = call as usize;
-        // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
-        r = unsafe { r.sub(usize::from(code[call].c) + 1) };
-        (r, call)
-    }));
+    let frames = std::iter::successors(Some((r, at)), |&(r, _)| {
+        // SAFETY: each frame has this place before it.
+        let back = unsafe { *r.sub(1) };
+        (back != NOWHERE).then(|| {
+            let (at, size) = caller(back);
+            // SAFETY: `Call` moved `r` up by this much, so this is the frame of the caller.
+            (unsafe { r.sub(size) }, at)
+        })
+    });
     heap.clean(frames.flat_map(|(r, at)| {
         // SAFETY: these registers belong to the function that runs in this frame.
         refs(at).map(move |&(reg, kind)| (kind, unsafe { *r.add(usize::from(reg)) }))
