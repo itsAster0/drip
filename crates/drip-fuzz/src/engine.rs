@@ -94,6 +94,8 @@ struct Task {
     single: Option<(u32, u64)>,
     wait: Wait,
     done: bool,
+    /// The steps of its event since that had an answer from outside. Only the outermost task counts them.
+    used: u64,
 }
 
 /// How often something happened.
@@ -291,6 +293,7 @@ impl<I: Interpreter> Simple<I> {
             single,
             wait: Wait::Nothing,
             done: false,
+            used: 0,
         });
         number
     }
@@ -375,6 +378,8 @@ impl<I: Interpreter> Simple<I> {
                 return true;
             }
             self.seen.answers += 1;
+            let event = self.task(number).event;
+            self.task(event).used = 0;
         }
         self.run(number);
         self.tidy_versions();
@@ -389,8 +394,9 @@ impl<I: Interpreter> Simple<I> {
         let before = self.answers.changes;
         // Closed for all others, but this task still sees them.
         let mut closing = vec![];
+        let mut used = self.task(event).used;
         let rest = loop {
-            let rest = self.vm.run(number, &mut 0, &mut self.answers);
+            let rest = self.vm.run(number, &mut used, &mut self.answers);
             match rest {
                 Rest::Open { parent, kind, key } => {
                     let mut open = self.answers.scopes.iter();
@@ -447,6 +453,7 @@ impl<I: Interpreter> Simple<I> {
             }
         };
         self.seen.changes += self.answers.changes - before;
+        self.task(event).used = used;
         self.rest(number, rest);
         for scope in closing {
             self.vm.close(scope);
@@ -564,8 +571,11 @@ impl<I: Interpreter> Simple<I> {
     fn done(&mut self, number: u64) {
         self.task(number).done = true;
         let Some(around) = self.task(number).around else {
+            let used = self.task(number).used;
             for caller in self.callers(number) {
                 self.vm.pass(number, caller);
+                let event = self.task(caller).event;
+                self.task(event).used += used;
                 self.task(caller).wait = Wait::Nothing;
             }
             return self.end(number);

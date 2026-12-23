@@ -120,7 +120,7 @@ Each app has its length in bytes before it. A call is its number, then `u32`s:
 | `begin` 7 | Task, version, place of the start, scope, inputs |
 | `begin_single` 8 | Task, caller |
 | `begin_part` 9 | Task, caller, place |
-| `run` 10 | Task, answers of `current` |
+| `run` 10 | Task, the steps of its event before, answers of `current`, the steps after |
 | `answer` 12 | Task, results |
 | `opened` 13 | Task, scope |
 | `pass` 14 | Run, caller |
@@ -128,4 +128,5 @@ Each app has its length in bytes before it. A call is its number, then `u32`s:
 
 Answers of `current` are their number, then for each the scope around, the kind, and the scope or 0. Values are their number, then each with
 its case in `Value` as a byte before it. Both sides print the same lines: what the call gave, and after each run how it ended, how many
-changes there were so far, and all states. An app that needs too much memory is left out.
+changes there were so far, and all states. After `forget` stands the key. The steps of an event also count what was copied, which the
+model doesn't know, so it only looks whether they can be right. An app that needs too much memory is left out.

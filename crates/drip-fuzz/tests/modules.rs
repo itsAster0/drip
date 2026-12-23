@@ -168,7 +168,7 @@ fn tasks(
     work: Option<usize>,
 ) -> Simple<Vm> {
     let limits = Limits {
-        steps: 2_000,
+        steps: 10_000,
         depth: 50,
         copies: 100_000,
         bytes: 64 << 20,

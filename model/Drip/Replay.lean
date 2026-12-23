@@ -72,7 +72,9 @@ structure App where
 
 namespace App
 
-def steps : Nat := 2000
+def steps : Nat := 10000
+/-- What each run counts for its event, however short it is -/
+def eachRun : Nat := 1000
 /-- How many lists, maps and records can be inside each other in a value that goes outside -/
 def deepest : Nat := 100
 /-- How many items an `Ask` can copy -/
@@ -294,12 +296,18 @@ def putBack : Change → Do Unit
   | .field row k old => modify fun a =>
     { a with world.rows := a.world.rows.modify row fun r => { r with fields := r.fields.setIfInBounds k old } }
 
-def runTask (n : Nat) (current : Nat → Path → Option Nat) : Do Unit := do
+/-- `before` and `after` are how many steps its event has taken by the count of the engine. That one also counts what is copied,
+which isn't known here. -/
+def runTask (n before after : Nat) (current : Nat → Path → Option Nat) : Do Unit := do
   let t ← held n
   let .runs s := t.status | fail "it can't run"
   -- The task is only here now, so its lists change in place.
   modify fun a => { a with tasks := a.tasks.erase n }
+  let s := { s with steps := min s.steps (steps - before) }
   let mut e ← go t.mod t.part current s
+  if let .rest _ now := e then
+    let least := before + (s.steps - now.steps) + eachRun
+    if after < least || least + mostCopies / 64 < after then fail "another count of steps"
   if let .rest (.asks .Ask k inputs) _ := e then
     let effect ← must "an effect" t.mod.effects[k]?
     let w := (← get).world
@@ -313,14 +321,19 @@ def runTask (n : Nat) (current : Nat → Path → Option Nat) : Do Unit := do
       let scope := if f.inside then match (inputs[0]? : Option Value) with | some (.scope n) => n | _ => 0 else 1
       pure s!"single {(t.mod.starts[k]?.map (·.name)).getD ""} {scope}"
     | .rest (.asks .Together k _) _ => pure s!"together {(t.mod.groups[k]?.map (·.size)).getD 0}"
-    | .rest (.asks _ k inputs) _ => do
+    | .rest (.asks op k inputs) _ => do
       let kind ← must "a kind" (t.mod.kind? k)
       let path ← must "a kind" (t.mod.path k)
       let (parent, key) := if kind.parent = 0 then (1, inputs) else match (inputs[0]? : Option Value) with
         | some (.scope n) => (n, inputs.extract 1 inputs.size)
         | _ => (0, #[])
-      modify fun a => { a with opening := (path, parent, key) }
-      pure s!"open {parent} {← kindOf (some path)}"
+      if op = .Forget then
+        let w := (← get).world
+        let shown := (kind.key.zip key).toList.map fun (ty, v) => outward t.mod w (t.mod.ty ty) v
+        pure s!"forget {parent} {← kindOf (some path)} {" ".intercalate shown}"
+      else
+        modify fun a => { a with opening := (path, parent, key) }
+        pure s!"open {parent} {← kindOf (some path)}"
     | .rest (.close n) _ => pure s!"close {n}"
     | .rest .undo _ => pure "undo"
     | .done .. => pure "done"
@@ -329,7 +342,8 @@ def runTask (n : Nat) (current : Nat → Path → Option Nat) : Do Unit := do
     | .wrong => fail "wrong type"
   let (status, part) ← match e with
     | .rest (.asks op k inputs) s =>
-      if op = .Open then pure (Status.waits (.asks op k inputs) s, t.part)
+      if op = .Forget then pure (Status.runs (← must "results" (s.answer t.mod #[])), t.part)
+      else if op = .Open then pure (Status.waits (.asks op k inputs) s, t.part)
       else pure (Status.waits (.asks op k inputs) { s with steps }, ← newPart)
     | .rest _ s => pure (Status.runs s, t.part)
     | .done results _ => pure (Status.over results, t.part)
@@ -449,8 +463,10 @@ def call : Read (Do Unit) := do
       start n c.mod f c.places (inputs.extract first (first + (f.takes c.mod).size))
   | 10 =>
     let n ← nat
+    let before ← nat
     let all ← currents
-    return do runTask n (currentOf (← get) all)
+    let after ← nat
+    return do runTask n before after (currentOf (← get) all)
   | 11 =>
     let n ← nat
     return modify fun a => { a with tasks := a.tasks.erase n }

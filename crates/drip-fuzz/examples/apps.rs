@@ -314,17 +314,20 @@ impl Interpreter for Recorder {
         self.vm.begin_part(task, caller, part);
     }
     fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
-        self.call(10, &[task]);
+        self.call(10, &[task, *used]);
         let rest = self.with(engine, |vm, engine| {
             Interpreter::run(vm, task, used, engine)
         });
+        self.number(*used);
         let what = match rest {
             Rest::Ask { effect } => format!("ask {}", self.vm.text(effect)),
             Rest::Single { start, scope } => format!("single {} {scope}", self.vm.text(start)),
             Rest::Together { parts } => format!("together {parts}"),
             // The number of the key is the interpreter's own.
             Rest::Open { parent, kind, .. } => format!("open {parent} {kind}"),
-            Rest::Forget { parent, kind, .. } => format!("forget {parent} {kind}"),
+            Rest::Forget { parent, kind, key } => {
+                format!("forget {parent} {kind} {}", shown(&self.vm.key_values(key)))
+            }
             Rest::Close { scope } => format!("close {scope}"),
             Rest::Undo => "undo".into(),
             Rest::Done => "done".into(),
@@ -422,7 +425,8 @@ fn app(seed: u64) -> Option<(Vec<u8>, String)> {
     let first = check(random_tasks(seed, seed)).ok()?;
     let second = second(seed)?;
     let limits = Limits {
-        steps: 2_000,
+        // Each run counts as 1,000 of them.
+        steps: 10_000,
         depth: 200,
         // The model only counts what an `Ask` copies.
         copies: 1_000_000,

@@ -39,7 +39,8 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 ## Proved, for tasks that wait and for several versions
 
 An app starts tasks, answers them, stops them and loads versions, in any order (`Move` in [Tasks](Drip/Tasks.lean)). While a task
-waits, others may change everything they can reach.
+waits, others may change everything they can reach. The steps that a task may still take can be any number at any time, so the limit for
+a whole event changes nothing here.
 
 - **No task ever reads a value of the wrong type, or a register that holds nothing** (`never_wrong_tasks`). An answer has to have
   the types that the module says. Nothing else is assumed about it.
@@ -72,6 +73,7 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 
 ## Not proved
 
+- Anything about shapes: the check has them, but not what the engine reads and writes by them.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
 - Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records. For `GetS`, `SetS`,
