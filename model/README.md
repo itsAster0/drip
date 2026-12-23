@@ -5,6 +5,7 @@ modules made by hand, and fails if a proof has a gap. It needs [elan](https://gi
 
 `drip-model` reads the stream in [docs/module.md](../docs/module.md) from standard input and prints one line for each
 module. Besides the lines there, it could print `wrong type` or `no end`. Either would be a mistake in the model.
+`drip-model apps` does the calls of an engine to the interpreter again, one app after the other.
 
 | File | Holds |
 |---|---|
@@ -12,14 +13,20 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Read](Drip/Read.lean) | A module from its bytes |
 | [States](Drip/States.lean) | What is known of a register: set, lent, owned |
 | [Check](Drip/Check.lean) | What is refused |
+| [Same](Drip/Same.lean) | When types, states and scopes of two versions are the same |
 | [Num](Drip/Num.lean) and [Text](Drip/Text.lean) | The rest of two decimals, a decimal as text, and work on text |
-| [Run](Drip/Run.lean) | The interpreter |
+| [Run](Drip/Run.lean) | The interpreter. It stops where a task asks the engine for something |
+| [World](Drip/World.lean) | What all tasks have together: records, scopes, states and notes, from any number of versions |
 | [Show](Drip/Show.lean) | The line for a module |
-| [Proof](Drip/Proof.lean) | The proof |
+| [Proof](Drip/Proof.lean) | The proof for one task |
+| [Tasks](Drip/Tasks.lean) | The proof for many tasks of many versions |
+| [Wrong](Drip/Wrong.lean) | What goes wrong without two of the rules for versions |
+| [Replay](Drip/Replay.lean) | Does the calls of an engine again |
 | [Share](Drip/Share.lean) | Who owns a list: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
+| [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
-`./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 20,160 orders, and 100,000 random apps that
+`./compare` runs random modules and random apps in Rust and here. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 20,160 orders, and 100,000 random apps that
 `drip-live run` reads from standard input.
 
 ## Proved, for every instruction
@@ -28,6 +35,20 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
   is set, and each field, item and key, holds a value of its type (`set_holds`).
 - So a module that passes the check never ends in `wrong` (`never_wrong`): it never reads a register that holds nothing, or a
   value of another type. The results are as many as the function promised, and of those types (`results_good`).
+
+## Proved, for tasks that wait and for several versions
+
+An app starts tasks, answers them, stops them and loads versions, in any order (`Move` in [Tasks](Drip/Tasks.lean)). While a task
+waits, others may change everything they can reach.
+
+- **No task ever reads a value of the wrong type, or a register that holds nothing** (`never_wrong_tasks`). An answer has to have
+  the types that the module says. Nothing else is assumed about it.
+- Two versions share a state only when its scope, name, meaning and types are the same all the way down (`sameState_right`). So what
+  one version puts there, the other can read (`state_read`, `state_write`).
+- Loading a version leaves all values good for the older ones (`load_good`).
+
+Two rules can't be weaker, and `Wrong` has the smallest app for each: the types in the key of a scope belong to what a state means, and a
+`single fn` only gives its results to a caller of its own version.
 
 ## Proved about who owns a list
 
@@ -40,12 +61,22 @@ For `Move`, `Take`, `Lend`, `Call`, `Ret`, `Push`, `SetL`, `GetL`, `NewL`, `Int`
   (`one_owner`).
 - What is in a list always has the mark already. So `GetL` and copying a list never have to set one (`share_same`).
 
-At the end of the file, one small module for each of five rules shows what goes wrong without it.
+**Between tasks, one rule is enough: what goes to a state, a note, an answer or another task gets the mark first**
+([Others](Drip/Others.lean)). These hold for every module, and for the same instructions:
+
+- Whatever a task does until its next pause, all that states, notes and other tasks hold shows the same (`others_same`).
+- When another task goes on then, that is true for it too (`turn`).
+- Giving a value away with the mark, or taking one that has it, keeps it true (`pass_safe`, `take_safe`).
+
+At the end of `Share`, one small module for each of five rules shows what goes wrong without it.
 
 ## Not proved
 
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
-- Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records.
+- Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records. For `GetS`, `SetS`,
+  `Ask`, `Single` and `Together`, only that marking what they pass on is enough, not that each of them does it.
+- That what an engine does is always a `Move`. `drip-model apps` looks at each call
+  and says `wrong` when the engine may not make it.
 - Anything about the limit on memory or on copied items, or cleanup, and that frames can lie on each other.
 - That the Rust check and interpreter do the same. Random modules test that.

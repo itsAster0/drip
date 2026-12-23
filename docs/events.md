@@ -365,7 +365,9 @@ The compiler also has to:
   wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
 
-## What the model has to add
+## What the model added
+
+`model/README.md` says what is proved, and [live](live.md) has the rules of the engine.
 
 | File | |
 |---|---|
