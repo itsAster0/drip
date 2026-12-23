@@ -66,7 +66,7 @@ fn fmt_check_changes_nothing() {
 const HOME: &str =
     "use stops\nuse http\nneeds Http(\"a.com\")\n\nfn f() -> int { stops.totl(2) }\n";
 const STOPS: &str = "pub fn total(n: int) -> int { n * 2 }\n";
-const HTTP: &str = "pub effect Http(host: text) {\n  get(path: text) -> text!\n}\n";
+const HTTP: &str = "pub effect Http(host: text) {\n  get(url: text) -> text!\n}\n";
 
 fn app() -> [(&'static str, &'static str); 3] {
     [

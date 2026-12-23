@@ -290,7 +290,7 @@ impl<'t> Lower<'t> {
             ExprKind::Source { .. } | ExprKind::LocalSource { .. } => {
                 self.later("Sources", value.span, &ty)
             }
-            ExprKind::Has(..) => self.later("Effects", value.span, &ty),
+            ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
             ExprKind::Look(_) | ExprKind::ThemeValue(..) => self.later("Looks", value.span, &ty),
             ExprKind::Current(id) => self.current(*id),
             ExprKind::ScopeInput(id, at, scope) => {
