@@ -5,7 +5,7 @@ use std::io::{self, ErrorKind};
 use std::path::Path;
 
 use super::state::{Id, State};
-use super::{Error, File, List, Name, Signer, Verify, accept, can_run, open, sha256};
+use super::{Error, File, List, Name, Signer, Verify, accept, can_run, list_path, open, sha256};
 use crate::saved::disk::{Disk, Folder};
 
 const STATE: &str = "state";
@@ -52,6 +52,8 @@ struct Coming {
     signed: Vec<u8>,
     list: List,
     missing: BTreeSet<Name>,
+    /// The file that comes in pieces, and how much of it is here.
+    part: Option<(Name, u64)>,
 }
 
 impl Releases {
@@ -296,6 +298,7 @@ impl Releases {
             signed: signed.into(),
             list,
             missing: files.iter().map(|file| file.name).collect(),
+            part: None,
         });
         self.state.seen = self.state.seen.max(made_at);
         // The date can wait for the next save, and an error is in `trouble`.
@@ -336,6 +339,66 @@ impl Releases {
         write_whole(&mut *self.disk, &name.to_string(), bytes)?;
         coming.missing.remove(&name);
         Ok(())
+    }
+
+    /// Where the server has the newest release for this phone.
+    pub(super) fn list_path(&self) -> String {
+        list_path(&self.inside.short_name(), self.state.key.turn)
+    }
+
+    /// How many bytes of a missing file came before, also before a restart.
+    pub(super) fn begun(&mut self, file: &File) -> u64 {
+        let name = part_file(file.name);
+        let here = self.disk.read(&name).map_or(0, |bytes| bytes.len() as u64);
+        // One that is whole, but was never checked, comes again.
+        let here = if here < file.size.into() { here } else { 0 };
+        if let Some(coming) = &mut self.coming {
+            coming.part = Some((file.name, here));
+        }
+        here
+    }
+
+    /// Takes the next bytes of a file. Nothing is synced: after a loss of power they can be wrong, and then the hash of the
+    /// file is too.
+    pub(super) fn piece(&mut self, file: &File, at: u64, bytes: &[u8]) -> Result<(), Error> {
+        let part = self.coming.as_mut().and_then(|it| it.part.as_mut());
+        let (name, here) = part.ok_or(Error::NotWanted)?;
+        let end = at.saturating_add(bytes.len() as u64);
+        if *name != file.name || end > file.size.into() || at != *here && at != 0 {
+            return Err(Error::NotWanted);
+        }
+        let name = part_file(file.name);
+        if at == 0 {
+            self.disk.create(&name)?;
+        }
+        // Until it's known how much of a piece got there, no other one fits.
+        *here = u64::MAX;
+        self.disk.append(&name, bytes)?;
+        *here = end;
+        Ok(())
+    }
+
+    /// Checks a file that came in pieces.
+    pub(super) fn whole(&mut self, file: &File) -> Result<(), Error> {
+        let name = part_file(file.name);
+        let bytes = match self.disk.read(&name) {
+            Err(error) if error.kind() == ErrorKind::NotFound => Vec::new(),
+            bytes => bytes?,
+        };
+        if bytes.len() < file.size as usize {
+            let missing = self.coming.as_ref().map_or(0, |it| it.missing.len());
+            return Err(Error::Missing(missing));
+        }
+        let result = if is(file, &bytes) {
+            self.file(&bytes)
+        } else {
+            Err(Error::Damaged)
+        };
+        if !matches!(result, Err(Error::Disk(_))) {
+            // What stays behind only takes up room.
+            let _ = self.disk.remove(&name);
+        }
+        result
     }
 
     /// Once every file is here: from the next start on, this release runs. After an error of the disk, call it again.
@@ -401,6 +464,7 @@ impl Releases {
         }
         if let Some(coming) = &self.coming {
             need(coming.id.name, &coming.list);
+            needed.extend(coming.missing.iter().map(|name| part_file(*name)));
         }
         for name in self.disk.names()? {
             if !needed.contains(&name) {
@@ -413,6 +477,10 @@ impl Releases {
 
 fn list_file(name: Name) -> String {
     format!("{name}.list")
+}
+
+fn part_file(name: Name) -> String {
+    format!("{name}.part")
 }
 
 fn starts_file(name: Name) -> String {

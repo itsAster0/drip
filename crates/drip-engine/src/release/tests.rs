@@ -132,7 +132,7 @@ pub fn sample() -> List {
 }
 
 /// The first key after so many changes. In these tests a public key is also the private one.
-fn key(turn: u32) -> Key {
+pub fn key(turn: u32) -> Key {
     Key {
         turn,
         public: format!("first {turn}").into(),
@@ -151,17 +151,17 @@ fn verify() -> Box<Verify> {
 }
 
 /// As the owner of the first key in the list sends it.
-fn signed(list: &List) -> Vec<u8> {
+pub fn signed(list: &List) -> Vec<u8> {
     signed_by(&list.key.public, list)
 }
 
-fn signed_by(key: &[u8], list: &List) -> Vec<u8> {
+pub fn signed_by(key: &[u8], list: &List) -> Vec<u8> {
     let bytes = list.encode().unwrap();
     join(&sign(key, &bytes), &bytes)
 }
 
 /// A release for the sample build with these files.
-fn release(number: u64, files: &[&str]) -> Release {
+pub fn release(number: u64, files: &[&str]) -> Release {
     let mut list = sample();
     list.number = number;
     list.files = files.iter().map(|file| describe(file.as_bytes())).collect();
@@ -178,9 +178,9 @@ fn describe(bytes: &[u8]) -> File {
     }
 }
 
-type Start = (Releases, Option<Release>);
+pub type Start = (Releases, Option<Release>);
 
-fn start(disk: &Pretend, inside: List) -> Start {
+pub fn start(disk: &Pretend, inside: List) -> Start {
     try_start(disk, inside).unwrap()
 }
 
