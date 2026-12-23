@@ -33,6 +33,7 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] Memory that lasts: tables, the shared mark on lists, cleanup
 - [x] The trials from [trials](../trials), run against Luau on the same machine
 - [ ] The arena in the interpreter, and values that stay between runs
+- [ ] How long a whole cleanup stops the script, with 1,000 to 100,000 records
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
