@@ -384,3 +384,140 @@ fn the_example_passes_its_tests() {
     assert_eq!(code, 0, "{text}");
     assert!(text.ends_with("3 tests: 3 passed\n"), "{text}");
 }
+
+const SHOP: &str = r#"// Everything about the shop.
+use http
+needs Http("shop.example.com")
+
+/// One thing to buy.
+pub type Item {
+  key id: int
+  /// In cents.
+  price: int
+  note: text? = nil
+}
+pub enum BuyError {
+  SoldOut "There are none left"
+  Other(Error)
+}
+pub let most = 2 * 5
+pub state cart: [Item] = []
+pub saved source items: [Item] = fetch() fresh for 6h
+let hidden = 1
+
+fn fetch() -> [Item]! {
+  let page = Http.get("/items") else fail
+  return [Item { id: 1, price: page.status }]
+}
+
+/// What all of it costs.
+pub fn total(items: [Item]) -> int { items.sum(.price) }
+
+/// Buys it.
+/// It leaves the cart.
+pub fn buy(item: Item) -> nil!BuyError {
+  Http.post("/buy/{item.id}") else fail
+  cart = cart.filter(it => it != item)
+}
+
+pub fn each(run: (Item) -> nil) { for item in cart { run(item) } }
+
+pub scope Account(key number: text) { pub saved pinned: [int] = [] }
+
+pub view Row(item: Item) { text("{item.price}") }
+"#;
+const HTTP_PLUGIN: &str = include_str!("../../drip-compiler/tests/plugins/http.drip");
+
+#[test]
+fn docs_say_what_a_file_offers() {
+    let files = [("shop.drip", SHOP), ("plugins/http.drip", HTTP_PLUGIN)];
+    let want = r#"`shop` is a file of the app. Write `use shop` at the top of a file.
+Everything about the shop.
+It needs Http("shop.example.com")
+Its names have the file before them, such as `shop.Item`.
+
+/// One thing to buy.
+type Item {
+  key id: int
+  /// In cents.
+  price: int
+  note: text? = nil
+}
+
+enum BuyError {
+  SoldOut "There are none left"
+  Other(Error)
+}
+
+let most: int = 2 * 5
+
+state cart: [Item]
+
+saved source items: [Item]
+
+/// What all of it costs.
+fn total(items: [Item]) -> int
+
+/// Buys it.
+/// It leaves the cart.
+fn buy(item: Item) -> nil!BuyError  // may pause, may change state, may fail
+
+fn each(run: (Item) -> nil)  // does what `run` does
+
+scope Account(key number: text)
+
+saved pinned: [int]
+
+view Row(item: Item)
+"#;
+    let (_, code, text) = drip("docs", &files, &["docs", "shop.drip"]);
+    assert_eq!((code, text.as_str()), (0, want));
+    assert_eq!(drip("docs", &files, &["docs", "shop"]).2, want);
+
+    let want = r#"`http` is a plugin. Write `use http` at the top of a file.
+A stand-in for the plugin: only what it looks like.
+Its names have the file before them, such as `http.Page`, but not `Http`.
+
+type Page { body: text, status: int }
+
+effect Http(host: text) {
+  get(url: text) -> Page!
+  post(url: text, form: private [text: text] = [:]) -> Page!
+}  // each call may pause
+"#;
+    assert_eq!(drip("docs", &files, &["docs", "http"]).2, want);
+
+    let json = drip("docs", &files, &["docs", "shop", "--json"]).2;
+    let buy = r#"{"name":"buy","write":"shop.buy","kind":"function","text":"fn buy(item: Item) -> nil!BuyError","about":"Buys it.\nIt leaves the cart.","may_pause":true,"may_change_state":true,"may_fail":true,"calls":[]}"#;
+    assert!(json.contains(buy), "{json}");
+}
+
+#[test]
+fn docs_need_a_file_that_can_be_read() {
+    let files = [
+        ("bad.drip", BAD),
+        ("wrong.drip", "pub fn f() -> int { \"a\" }\n"),
+        ("own.drip", GOOD),
+    ];
+    let (_, code, text) = drip("docs-bad", &files, &["docs", "bad"]);
+    assert!(code == 1 && text.starts_with("bad.drip:1:5: "), "{text}");
+    let (_, code, text) = drip("docs-bad", &files, &["docs", "nothing"]);
+    assert_eq!(
+        (code, text.as_str()),
+        (
+            1,
+            "There is no `nothing.drip` here, and none in `plugins`\n"
+        )
+    );
+    // A mistake in a body says nothing about what the file offers.
+    assert!(
+        drip("docs-bad", &files, &["docs", "wrong"])
+            .2
+            .ends_with("\n\nfn f() -> int\n")
+    );
+    assert!(
+        drip("docs-bad", &files, &["docs", "own"])
+            .2
+            .ends_with("Nothing in it is `pub`, so others can't use anything of it.\n")
+    );
+}

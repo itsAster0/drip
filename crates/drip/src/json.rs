@@ -1,6 +1,6 @@
 //! What the command knows, as JSON.
 
-use drip_compiler::{Error, Place, Span, place};
+use drip_compiler::{Docs, Error, Place, Span, place};
 
 fn text(value: &str) -> String {
     let mut out = String::from("\"");
@@ -75,5 +75,30 @@ pub fn question(place: &Place) -> String {
         place.may_change,
         or_null(place.why.as_deref()),
         list(names)
+    )
+}
+
+pub fn docs(docs: &Docs) -> String {
+    let offers = docs.offers.iter().map(|it| {
+        format!(
+            "{{\"name\":{},\"write\":{},\"kind\":\"{}\",\"text\":{},\"about\":{},\"may_pause\":{},\"may_change_state\":{},\"may_fail\":{},\"calls\":{}}}",
+            text(&it.name),
+            text(&it.path),
+            it.kind,
+            text(&it.text),
+            or_null(it.doc.as_deref()),
+            it.may_pause,
+            it.may_change,
+            it.may_fail,
+            list(it.calls.iter().map(|name| text(name)))
+        )
+    });
+    format!(
+        "{{\"name\":{},\"plugin\":{},\"about\":{},\"needs\":{},\"offers\":[\n{}\n]}}",
+        text(&docs.name),
+        docs.plugin,
+        or_null(docs.about.as_deref()),
+        list(docs.needs.iter().map(|it| text(it))),
+        offers.collect::<Vec<_>>().join(",\n")
     )
 }

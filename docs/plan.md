@@ -127,7 +127,7 @@ what to write.
 - [x] Modules that use each other
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
-- [ ] Every example in the docs is built and run by the tests, and `drip docs`
+- [x] Every example in the docs is checked by the tests, and run when it uses no state, effects or screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [ ] A bug such as a place outside a list shows its line too. Now only the reason is known

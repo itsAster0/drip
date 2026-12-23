@@ -3,6 +3,7 @@
 mod at;
 mod build;
 mod check;
+mod docs;
 mod emit;
 mod error;
 mod fix;
@@ -21,6 +22,7 @@ mod words;
 pub use at::{Fit, Place, at};
 pub use build::{Built, Line, Run, build};
 pub use check::{Checked, Source, check};
+pub use docs::{Docs, Offer, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
 pub use fix::fix;
 pub use format::format;
