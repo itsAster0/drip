@@ -103,6 +103,7 @@ more, and damaged source never crashes it.
 - [x] A code for each error, `drip explain`, `--json` and `drip fix`
 - [x] Messages that show the way: the shortest chain of calls to a pause, and where an error became a text
 - [x] A question to the tool for one place in a file: which type is wanted, which names fit, and whether it may pause
+- [ ] The same question for types, looks and theme values. `drip explain E026` still needs an example
 
 **Done when** both examples pass, using stand-ins for the plugins they need, and every rule in the spec has one
 program that builds and one that doesn't.
