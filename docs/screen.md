@@ -116,3 +116,33 @@ rest. The engine then hears the newer value anyway.
 
 Kinds: 0 text, 1 number, 2 email, 3 password, 4 web address, 5 phone number, 6 search. A password is never kept by the
 renderer, never read out and never in a log.
+
+## Still missing for version 1
+
+Decided on 23 December 2026, from a list of the owner's and from [what Mate needed](plan.md#11-a-real-screen). Built in step 9 of the
+[plan](plan.md), unless it says 7. The bytes are drafts.
+
+| What | Bytes | Why this way |
+|---|---|---|
+| Tracks, for steps, repeating, and what follows a finger or scrolling | A table of tracks. For a node: which value follows which track, and its input | See [motion](later.md#motion) |
+| Moving and turning | Look: x, y and an angle, each `f32` | The spec already has `move: drag.x` |
+| Places to rest | For a box that hears drags and for a scroll: a count and that many places | Sheets, pagers, and pictures that stop one by one |
+| A list inside a sheet | A box that hears drags says whether it moves before a scroll inside it, or only when that one is at its end | Scrolls already hand over to each other. A box takes every drag for itself |
+| Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
+| What a field is for | `input`: user name, password, new password, one-time code. Bits: hide the text, no corrections, capitals. The greatest length. What the enter key says | Password managers and codes from messages. Hiding is apart from the kind, so a button that shows the password doesn't lose the first |
+| Links in a text | Piece: a number, 0 is none. Event: node and number | A screen reader lists them too |
+| A colour behind a piece | Style: one more colour | What was found in a search |
+| Saying that something changed | `says`: one more state bit. The text is read when it changes | A toast is made of a box and a text, so nothing else tells |
+| Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
+| Icons of the status bar | One change: light or dark | The engine works it out from the colour of the page, so no app has to think of it |
+| How the phone writes the time | `window`: 12 or 24 hours | Mate had to guess |
+
+**Needs nothing new here**
+
+- **Headers that stay at the top of a list** are a track: the header moves with the scroll from its own place to the next header's. The
+  engine knows both places. So it's never a frame late.
+- **Pull to refresh** is a drag that begins where the list ends, a track and a place to rest. It's a behaviour in Drip, in step 7.
+- **Stretching at the end of a list** and **a scroll in a scroll** work already.
+- **Text on a chart** is a `text` with `move` over a `canvas`, both in a `stack`. The engine measures it, and a screen reader finds it.
+- **Copying a room number** is a long press and an effect of a small plugin for the clipboard.
+- **A menu next to a button**, `popover` and `tooltip`: the engine knows where the button is.

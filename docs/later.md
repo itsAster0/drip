@@ -163,6 +163,44 @@ nearest one in the direction of the finger, moves there with a spring, and says 
 **New bytes** in [screen.md](screen.md): a table of tracks, as for motions. For a node: which value follows which track, and what its
 input is. For a drag: its places to rest. And an event that says a motion has ended, so that a part that goes stays until then.
 
+## Shaders and parts
+
+Decided on 23 December 2026, from the same list as [what screens still need](screen.md#still-missing-for-version-1).
+
+| What | Decision | Why |
+|---|---|---|
+| Selecting a piece of a text | After version 1 | A `text` is our own view, so handles and the menu have to be built. Copying all of it works without |
+| Two quick taps as an event | After version 1 | Each single tap would have to wait about 0.3 seconds to see if a second one comes. Zoom has its own |
+| Gradients and dashes in a `canvas`, a border with dashes | After version 1 | Small. When a real chart needs them |
+| Cutting a part to any shape, and one shape that turns into another | After version 1 | Mate's round badges are a `canvas` behind an icon |
+| A text that shrinks until it fits, or runs sideways | After version 1 | The first belongs to the engine, which measures anyway. The second is a track |
+| Text and pictures as shapes of a `canvas` | No | Parts over it do the same, and a screen reader finds them |
+| Vibrating, the clipboard, dragging to another app, moving pictures | Plugins | No other part needs them. Changing the order of a list isn't one: that's a drag and rows that move by themselves |
+
+### Shaders
+
+The owner wants them. **After version 1, as the first addition to looks.** A shimmer, the usual case, doesn't need one: it's a box with a
+gradient that a track moves. A plugin can bring a view with a shader from step 10 on.
+
+`fn shimmer(x: num, y: num, t: num) -> color` is an ordinary pure function, and `fill: shader(shimmer, t: over(1.2s, repeat: true), else: .card)`
+uses it. The names are examples.
+
+- **One source for each platform.** The compiler writes AGSL for Android, later Metal and WGSL. That happens on the developer's
+  computer, because [the phone's library never contains the compiler](../AGENTS.md#rules).
+- **It allows less than a pure function:** numbers, colours, `if`, and loops with a fixed count. No lists, texts or records. The build
+  counts the steps for one pixel and has a limit, so a mistake can't hold up the phone.
+- **`else:` has to be there.** AGSL needs Android 13, and Drip starts at 8. The build asks for the other fill, so nobody has to think of
+  old phones, and `has Shader` isn't needed.
+- **A theme** may name one of the app's shaders. One that a user made can't bring its own, because it [holds no code](spec.md#themes-and-looks).
+- **The phone can't check the text of a shader** as it checks a module. The signature of the release has to be enough. When Android
+  refuses one, the other fill counts.
+- **Pictures can differ a little** between phones, because graphics chips count less exactly. So the rule that a `num` is the same
+  everywhere doesn't hold in a shader, and a test compares the function and not the picture.
+- **Android gets it ready before it's first seen**, because that can take longer than a frame. Measure this first.
+
+**In the bytes:** a table of shaders, and one more kind of colour that is a place in it. Kinds 3 and up are free, so nothing has to be
+kept for it now. Its inputs are tracks.
+
 ## A release manager
 
 An idea for when every step of the [plan](plan.md) is done, also the comparison with Mate. It changes nothing in step 10.
