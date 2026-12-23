@@ -24,7 +24,8 @@ task waits for that call, it's dropped. Nothing else has to be compared.
 - A task has the scope it began in and those around it. Opening the key that is open already changes nothing.
 - Closing stops all tasks that wait in the scope or inside it, and cancels their calls. What they changed outside it stays.
 - The running task may close its own scope. It still sees that state until it waits or ends, and then the state goes. If it
-  waits, it's stopped and its call isn't made (`close_own`).
+  waits, it's stopped and its call isn't made (`close_own`). Only a `single fn` of a scope that is still open runs all the same, and
+  nobody waits for it.
 
 **Versions.**
 - A swap comes between events. New events use the new code, waiting tasks their old one.
