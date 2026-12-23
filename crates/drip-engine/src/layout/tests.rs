@@ -714,6 +714,25 @@ fn deep_and_wrong() {
 }
 
 #[test]
+fn a_part_hears_only_what_it_can() {
+    let mut tree = window(300, 300);
+    let card = put(&mut tree, WINDOW, Kind::Box, padded(1.0, 0.0));
+    let list = put(
+        &mut tree,
+        WINDOW,
+        Kind::Scroll { across: false },
+        padded(1.0, 0.0),
+    );
+    let text = put_text(&mut tree, WINDOW, "a");
+    assert_eq!(tree.set_hears(card, 15), Ok(()));
+    assert_eq!(tree.set_hears(card, 16), Err(Refused::OtherPart));
+    assert_eq!(tree.set_hears(list, 16), Ok(()));
+    assert_eq!(tree.set_hears(list, 1), Err(Refused::OtherPart));
+    assert_eq!(tree.set_hears(text, 1), Err(Refused::OtherPart));
+    assert_eq!(tree.set_hears(text, 0), Ok(()));
+}
+
+#[test]
 fn numbers_that_make_no_sense_do_no_harm() {
     let odd = [
         f32::NAN,
@@ -899,7 +918,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let _ = tree.set_look(id, rng.percent(60).then_some(look));
         }
         16 => {
-            tree.set_hears(id, rng.below(3) as u8).unwrap();
+            let _ = tree.set_hears(id, [0, 1, 2, 16][rng.below(4)]);
             let says = Says {
                 state: rng.below(3) as u8,
                 ..Says::default()

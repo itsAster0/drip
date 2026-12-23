@@ -3,7 +3,8 @@
 A small typed language for phone apps. Screens and logic are written in Drip and can change over the air. The engine is
 Rust, and the first renderer draws with Android's own views.
 
-**This is mostly a plan.** Only the first piece of the engine exists.
+**This is an experiment.** The interpreter, the type checker, layout, updates and the Android renderer exist, but nothing joins
+them yet, so no app runs.
 
 ```
 view CourseRow(course: Course) {
@@ -28,6 +29,7 @@ Three rules decide the rest:
 | [docs/plan.md](docs/plan.md) | The steps, and when each is done |
 | [docs/design.md](docs/design.md) | How it works inside, and why |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
+| [android](android/README.md) | The Android renderer and its demo |
 | [trials](trials) | The speed trials behind the design |
 
 The idea began in two other experiments: Perigee, which uses Luau, and a lab written in Blood.

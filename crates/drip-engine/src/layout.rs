@@ -638,9 +638,17 @@ impl Tree {
         Ok(())
     }
 
-    /// The bits of `hears` in docs/screen.md.
+    /// The bits of `hears` in docs/screen.md. The renderer refuses those that a part can't hear, so they stop here.
     pub fn set_hears(&mut self, id: Id, bits: u8) -> Result<(), Refused> {
         let n = self.known(id)?;
+        let able = match self.nodes[n].kind {
+            None => 0,
+            Some(Kind::Scroll { .. }) => 16,
+            Some(_) => 1 | 2 | 4 | 8,
+        };
+        if bits & !able != 0 {
+            return Err(Refused::OtherPart);
+        }
         if self.paint[n].hears.set(bits) {
             self.shown_or_not(id);
         }

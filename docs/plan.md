@@ -178,9 +178,13 @@ real script is taken out again.
 
 ## 9. Android
 
-- [ ] The thin library, and `box`, `text` and `scroll`
-- [ ] `image`, `canvas`, `input` and `phone`
-- [ ] TalkBack
+- [x] [The renderer](../android/README.md): every part and every event of [screen.md](screen.md), with a demo in place of the engine
+- [ ] The thin library that joins it to the engine
+- [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
+- [ ] Bytes for a part that follows the finger, for where a tap was, for the end of a motion, and for a screen that follows
+      the back gesture
+- [ ] Late events for a node whose number was used again have to be dropped
+- [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
@@ -238,6 +242,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Whether `.field` for a small function works beyond `sum` | 4 | Yes, wherever a function with one input is wanted |
 | The nine [questions about live swap](live.md#questions-for-the-owner) | 2 | Each has one there |
 | The name | A public release | Drip until then |
+| The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | A release whose app was closed before its first screen counts as bad for ever, although it may be good | 10 | Only after two starts without a first screen |
 | An undone release may have saved values that the older one can't read | 10 | Save nothing until the first screen is there |
 | A release that crashes later, after its first screen, is never undone | 10 | Also go back after three crashes in a row within ten seconds of the start |
