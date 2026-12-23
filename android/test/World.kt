@@ -150,11 +150,18 @@ class World(private val runner: Runner) {
     // Fingers. The places are pixels of the window, which fills the phone.
 
     private var pressed = 0L
+    private var now = 0L
 
     /** Waits for the app only at the start and the end. A finger doesn't wait for it on the way either. */
     private fun touch(action: Int, x: Float, y: Float) {
-        val now = SystemClock.uptimeMillis()
-        if (action == MotionEvent.ACTION_DOWN) pressed = now
+        // The events say that they come evenly. The emulator is often too slow for that, and a finger that waits 40 ms
+        // has no speed for Android.
+        if (action == MotionEvent.ACTION_DOWN) {
+            now = SystemClock.uptimeMillis()
+            pressed = now
+        } else {
+            now += 10
+        }
         val event = MotionEvent.obtain(pressed, now, action, x, y, 0)
         event.source = InputDevice.SOURCE_TOUCHSCREEN
         runner.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)
@@ -169,9 +176,10 @@ class World(private val runner: Runner) {
             SystemClock.sleep(10)
             touch(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * i / steps.toFloat(), fromY + (toY - fromY) * i / steps.toFloat())
         }
-        if (rest) repeat(20) {
+        // Android keeps its guess for a finger that doesn't move at all, and no real one is that still.
+        if (rest) for (i in 1..20) {
             SystemClock.sleep(10)
-            touch(MotionEvent.ACTION_MOVE, toX.toFloat(), toY.toFloat())
+            touch(MotionEvent.ACTION_MOVE, toX + i % 2f, toY + i % 2f)
         }
     }
 

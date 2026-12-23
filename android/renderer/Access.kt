@@ -26,18 +26,24 @@ internal class Access(private val view: View, private val screen: Screen) {
         val old = says
         says = new
         if (old == null && new == null) return
-        view.importantForAccessibility = when {
-            new == null -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            new.has(Says.HIDDEN) -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            new.role != 0 || view is TextPart -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-        }
         // These two tell the screen reader by themselves when they change.
         view.contentDescription = new?.label?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 28) view.isAccessibilityHeading = new?.role == 5
+        weigh()
         if (old != null && new != null && old.state != new.state) {
             changed(if (Build.VERSION.SDK_INT >= 30) AccessibilityEvent.CONTENT_CHANGE_TYPE_STATE_DESCRIPTION else 0)
+        }
+    }
+
+    /** Whether it is worth a stop. What only decorates isn't. Android decides for boxes that can be tapped. */
+    fun weigh() {
+        val says = says
+        view.importantForAccessibility = when {
+            says != null && says.has(Says.HIDDEN) -> View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+            says != null && (says.role != 0 || says.label.isNotEmpty()) || view is ScrollPart ||
+                !(view as? TextPart)?.lines?.words.isNullOrEmpty() -> View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            else -> View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         }
     }
 

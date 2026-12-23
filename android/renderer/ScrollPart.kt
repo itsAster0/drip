@@ -58,6 +58,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         setWillNotDraw(false)
         isFocusable = false
         isNestedScrollingEnabled = true
+        access.weigh()
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
     }
 

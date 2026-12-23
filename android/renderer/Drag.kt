@@ -5,6 +5,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.sign
 
 /** A finger that moves over a box which hears drags on [axes]. */
 internal class Drag(private val box: BoxPart, private val screen: Screen, val axes: Int) {
@@ -46,7 +47,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 tell(1, event)
             } else if (passed(event)) {
                 on = true
+                // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
+                val x = event.screenX(finger) - startX
+                val y = event.screenY(finger) - startY
                 start(event)
+                if (abs(x) >= abs(y)) startX -= x - slop * sign(x) else startY -= y - slop * sign(y)
                 box.parent?.requestDisallowInterceptTouchEvent(true)
                 tell(0, event)
             }

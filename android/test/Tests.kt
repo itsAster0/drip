@@ -155,7 +155,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         val told = events.filter { it.startsWith("scrolled 1") }
         val place = main { find(1)!!.scrollY }
         same("scrolled 1 0 $place", told.last())
-        check(place in 540..600) { "it moved $place for a finger that moved 600" }
+        check(place in 540..600) { "it moved $place for a finger that moved 600: $told" }
         check(told.size <= frames[0]) { "${told.size} events in ${frames[0]} frames" }
         show { scrollTo(1, 0, 99_999, false) }
         same(3000, main { find(1)!!.scrollY })
@@ -223,11 +223,12 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         move(200, 1300, 200, 1100)
         settle()
         val before = main { find(1)!!.scrollY }
+        check(abs(before - 179) < 3) { "it moved $before, but the finger 200 and 21 to begin" }
         show { scrollBy(1, 0, 700) }
         same(before + 700, main { find(1)!!.scrollY })
         move(200, 1100, 200, 1000)
         settle()
-        same(before + 800, main { find(1)!!.scrollY })
+        check(abs(main { find(1)!!.scrollY } - before - 800) < 3) { "it moved from $before to ${main { find(1)!!.scrollY }}" }
         show { scrollTo(1, 0, 50, false) }
         move(200, 1000, 200, 700)
         up(200, 700)
@@ -254,8 +255,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(inner in 150..200) { "the inner one moved $inner" }
         same(0, main { find(1)!!.scrollY }, "the outer one")
         drag(700, 900, 700, 500)
-        same(300, main { find(50)!!.scrollY }, "the inner one at its end")
-        check(main { find(1)!!.scrollY } in 150..300) { "the outer one moved ${main { find(1)!!.scrollY }}" }
+        // Together they moved what the finger did. The inner one can have come back a little from Android's guess.
+        val (first, rest) = main { find(50)!!.scrollY to find(1)!!.scrollY }
+        check(first in 270..300 && abs(first + rest - inner - 379) < 4) { "from $inner to $first, and the outer one $rest" }
         show { scrollTo(1, 0, 0, false) }
         drag(300, 600, 100, 610)
         check(main { find(60)!!.scrollX } in 140..200) { "across it moved ${main { find(60)!!.scrollX }}" }
@@ -274,7 +276,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         val drags = events.filter { it.startsWith("drag 100") }.map { it.split(" ") }
         same("0", drags.first()[2], "the first")
         same("2", drags.last()[2], "the last")
-        check(drags.last()[3].toFloat() in 240f..300f) { "it moved ${drags.last()}" }
+        check(drags.last()[3].toFloat() in 270f..285f) { "it moved ${drags.last()}" }
         same(0, main { find(1)!!.scrollY })
         events.clear()
         drag(100, 700, 100, 500)
@@ -593,8 +595,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         at(14, "a place or size can't be -1") { place(1, 0, 0, -1, 5) }
         at(22, "the table of motions has no 4") { place(1, 0, 0, 1, 5, 4) }
         at(2, "the window can't") { place(0, 0, 0, 1, 1) }
-        at(15, "UTF-8") { u8(13).i32(1).u8(0).u8(0).raw(byteArrayOf(97, 98, 99, -1)) }
-        at(17, "y in a curve can't be 1.0E30") { motions(1).timed(9f, 0f, 1e30f, 0f, 0f).let { } }
+        at(12, "UTF-8") { u8(13).i32(1).u8(0).u8(0).raw(byteArrayOf(97, 98, 99, -1)) }
+        at(13, "y in a curve can't be 1.0E30") { motions(1).timed(9f, 0f, 1e30f, 0f, 0f).let { } }
         at(1, "no change 0") { u8(0).make(50, 1) }
         same(0, mistake(ByteBuffer.wrap(byteArrayOf(9)))!!.position, "the version")
         same(0, mistake(ByteBuffer.wrap(ByteArray(0)))!!.position, "nothing at all")

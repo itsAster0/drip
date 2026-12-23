@@ -117,11 +117,7 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
             val changed = screen.spoken && field?.words != value?.words
             field = value
             invalidate()
-            importantForAccessibility = if (value?.words.isNullOrEmpty()) {
-                IMPORTANT_FOR_ACCESSIBILITY_AUTO
-            } else {
-                IMPORTANT_FOR_ACCESSIBILITY_YES
-            }
+            access.weigh()
             if (changed) access.changed(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT)
         }
 
