@@ -46,7 +46,10 @@ impl Reader<'_> {
     /// something else there.
     fn error_kind(&mut self) -> Res<Option<Path>> {
         let text = self.text(self.at);
-        if self.kind() == Kind::Name && self.gap() == 1 && text.starts_with(|c: char| c.is_ascii_uppercase()) {
+        if self.kind() == Kind::Name
+            && self.gap() == 1
+            && text.starts_with(|c: char| c.is_ascii_uppercase())
+        {
             let fix = format!("write `!{text}`");
             return Err(self.error("No space goes between the `!` and the kind of error", &fix));
         }

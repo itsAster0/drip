@@ -481,7 +481,18 @@ impl Writer<'_> {
             return self.pieces(index, points, STEP);
         }
         blocks.iter().for_each(|&at| self.open[at] = true);
-        self.words(index, start, end);
+        // Comments before an `else` give it a line of its own.
+        let mut from = start;
+        for &point in points
+            .iter()
+            .filter(|&&at| self.has_comments(at, at))
+            .collect::<Vec<_>>()
+        {
+            self.line(index, from, point - 1);
+            self.start_line(point, false);
+            from = point;
+        }
+        self.words(index, from, end);
     }
 
     fn file(&mut self) {

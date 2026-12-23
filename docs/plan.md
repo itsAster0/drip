@@ -56,10 +56,10 @@ shows up in the other, and the old code is gone from memory.
 
 ## 3. Reading source
 
-- [ ] Words, line breaks and text with values in it
-- [ ] The tree for everything in the [spec](spec.md)
-- [ ] Errors that show the line and go on to find the next one
-- [ ] `drip fmt`
+- [x] Words, line breaks and text with values in it
+- [x] The tree for everything in the [spec](spec.md)
+- [x] Errors that show the line and go on to find the next one
+- [x] `drip fmt`
 
 **Done when** both [examples](examples) and every piece of code in the spec can be read, formatting twice changes nothing
 more, and damaged source never crashes it.

@@ -382,6 +382,8 @@ impl Reader<'_> {
             );
         }
         self.unclosed = self.at;
+        // The line break before the next word ends what the bracket belongs to.
+        self.joined = usize::MAX;
     }
 
     // Shapes that many things share.
@@ -686,8 +688,12 @@ impl Reader<'_> {
         let name = self.name(&format!("the name of {what}"))?;
         if name.text.starts_with(|c: char| !c.is_ascii_uppercase()) {
             let mut letters = name.text.trim_start_matches('_').chars();
-            let fixed: String =
-                letters.next().map(|c| c.to_ascii_uppercase()).into_iter().chain(letters).collect();
+            let fixed: String = letters
+                .next()
+                .map(|c| c.to_ascii_uppercase())
+                .into_iter()
+                .chain(letters)
+                .collect();
             let message = format!("The name of {what} starts with a capital letter");
             self.error_at(name.span, message, &format!("write `{fixed}`"));
         }
