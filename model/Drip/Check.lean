@@ -106,6 +106,7 @@ def Module.row (m : Module) (i : Ins) : Option Asked :=
   | .Open => (m.kind? i.at).map fun kind =>
     { results := #[some (.scope i.at.toUInt16)]
       inputs := kind.outside ++ kind.key.map m.ty }
+  | .Forget => (m.kind? i.at).map fun kind => { results := #[], inputs := kind.outside ++ kind.key.map m.ty }
   | _ => none
 
 /-- The registers from `b` on have these types, which are there. -/
@@ -228,10 +229,11 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
     | none => false)
   | .Close => (a matches some (.scope _)) && f.sets
   | .Undo | .Quit => f.sets
-  | .Ask | .Single | .Together | .Open => 0 ≤ i.k && a.isSome && (match m.row i with
+  | .Ask | .Single | .Together | .Open | .Forget => 0 ≤ i.k && a.isSome && (match m.row i with
     | some row => m.checkRow f i.a.toNat row.results && m.checkRow f (i.a.toNat + row.beforeInputs) row.inputs
     | none => false) && (match i.op with
     | .Open => i.at < 65536 && (f.sets || (m.kind? i.at).any (·.many))
+    | .Forget => i.at < 65536 && f.sets
     | .Single => f.pauses && (m.startFunc i.at).all f.mayAll
     | .Together => f.pauses && (m.groupFuncs i.at).all (·.all f.mayAll)
     | _ => f.pauses)
@@ -303,7 +305,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
   | .Close => if isSet st a then some [next] else none
   | .Undo => some [next]
   | .Quit => some []
-  | .Ask | .Single | .Together | .Open => match m.row i with
+  | .Ask | .Single | .Together | .Open | .Forget => match m.row i with
     | some row =>
       if Nat.all row.inputs.size fun j _ => isSet st (a + row.beforeInputs + j)
       then some [(pc + 1, callState st a row.results.size)] else none
@@ -370,11 +372,72 @@ def Module.checkFunc (m : Module) (f : Func) : Bool :=
 /-- No two are the same. -/
 def apart [BEq α] [Hashable α] (xs : Array α) : Bool := (Std.HashSet.ofArray xs).size = xs.size
 
+/-- The slots of a shape -/
+def Module.slotsOf (m : Module) (shape : UInt16) : Option (Array UInt16) := m.shapes[shape.toNat]?.map (·.slots)
+
+/-- Two rows of the same types -/
+def Module.sameTypes (m : Module) (a b : Array UInt16) : Bool := a.map m.ty == b.map m.ty
+
+/-- An item of the type `item` holds a value with these slots. Several are the fields of a record that nobody sees. -/
+def Module.isItem (m : Module) (item : UInt16) (slots : Array UInt16) : Bool :=
+  if slots.size = 1 then m.sameTypes #[item] slots
+  else slots.size != 0 && match m.recordOf (m.ty item) with
+    | some (_, fields) => m.sameTypes fields slots
+    | none => false
+
+/-- What gives a field its value takes nothing, and neither pauses nor sets state. -/
+def Module.checkField (m : Module) (field : Field) : Bool :=
+  (m.slotsOf field.shape).any fun slots => match field.default with
+    | none => true
+    | some k => (m.funcs[k.toNat]?).any fun f =>
+      f.inputs == 0 && !f.pauses && !f.sets && m.sameTypes f.results slots
+
+/-- Each value of a case has its own places in the slots of the enum, after the first `front` ones. -/
+def Module.checkCase (m : Module) (slots : Array UInt16) (front : Nat) (case : Case) : Bool :=
+  case.values.all (fun part => part.slots.all (fun at_ => front ≤ at_.toNat && at_.toNat < slots.size) &&
+    (m.slotsOf part.shape).any (m.sameTypes (part.slots.map fun at_ => slots.getD at_.toNat 0))) &&
+  apart (case.values.flatMap (·.slots))
+
+/-- The slots of a shape are what its parts make of them. -/
+def Module.checkSaved (m : Module) (shape : Shape) : Bool :=
+  shape.slots.all (fun t => (m.ty t).isSome) &&
+  let only : Option Ty := if shape.slots.size = 1 then shape.slots[0]?.bind m.ty else none
+  match shape.is with
+  | .plain _ => (match only with
+    | some .int | some .num | some .bool | some .text => true
+    | _ => false)
+  | .list item => match only with
+    | some (.list t) => (m.slotsOf item).any (m.isItem t)
+    | _ => false
+  | .map key value => match only with
+    | some (.map k v) => (m.slotsOf key).any (m.sameTypes #[k]) && (m.slotsOf value).any (m.isItem v)
+    | _ => false
+  | .maybe inner => (m.slotsOf inner).any fun slots =>
+    if slots.size = 1 && (slots[0]?.bind m.ty).any Ty.canBeNil then
+      match only with
+      | some (.opt t) => m.sameTypes #[t] slots
+      | _ => false
+    else (shape.slots[0]?.bind m.ty) == some .bool && m.sameTypes (shape.slots.extract 1 shape.slots.size) slots
+  | .record _ fields => match m.recordOf only with
+    | some (_, types) => fields.all m.checkField && apart (fields.map (·.name)) &&
+      m.sameTypes types (fields.flatMap fun field => (m.slotsOf field.shape).getD #[])
+    | none => false
+  | .enum _ error cases =>
+    let slots := match m.recordOf only with
+      | some (_, types) => types
+      | none => shape.slots
+    let isText := match slots[1]?.bind m.ty with
+      | some (.opt t) => m.ty t == some .text
+      | _ => false
+    (slots[0]?.bind m.ty) == some .int && (!error || isText) &&
+      apart (cases.map (·.name)) && cases.all (m.checkCase slots (if error then 2 else 1))
+
 /-- What a state starts with neither pauses nor sets state, and takes only its scope. -/
 def Module.checkState (m : Module) (state : ScopeState) : Bool :=
   (state.scope = 0 || (m.kind? state.scope.toNat).isSome) && (m.funcs[state.first.toNat]?).any fun f =>
     !f.pauses && !f.sets && f.results.size != 0 &&
-    (if state.scope = 0 then f.inputs == 0 else f.inputs == 1 && m.reg f 0 == some (.scope state.scope))
+    ((if state.scope = 0 then f.inputs == 0 else f.inputs == 1 && m.reg f 0 == some (.scope state.scope)) &&
+      state.saved.all fun shape => (m.slotsOf shape).any (m.sameTypes f.results))
 
 /-- The engine sets the states of a source itself, so they have to hold what it puts there. -/
 def Module.checkSource (m : Module) (s : Source) : Bool :=
@@ -400,7 +463,8 @@ def Module.checkTables (m : Module) : Bool :=
     e.results.size ≤ 8) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
     !(s.after && s.every) && (!(s.after || s.every) || f.inputs.toNat == f.inside.toNat && f.results.size == 0)) &&
-  (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch))) &&
+  (apart (m.starts.map (·.name)) && m.sources.all m.checkSource && apart (m.sources.map (·.fetch)) &&
+    m.shapes.all m.checkSaved) &&
   m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
     (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool)
 

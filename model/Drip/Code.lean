@@ -30,7 +30,7 @@ inductive Op where
   | NewM | LenM | TryM | SetM | RemoveM | KeyM
   | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT
   | GetS | SetS | KeyS | Outer | Current | Open | Close
-  | Ask | Single | Together | Undo | Quit
+  | Ask | Single | Together | Undo | Quit | Forget
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
@@ -48,7 +48,7 @@ def Op.all : Array Op := #[
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
   .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT,
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
-  .Ask, .Single, .Together, .Undo, .Quit]
+  .Ask, .Single, .Together, .Undo, .Quit, .Forget]
 
 structure Ins where
   op : Op
@@ -102,9 +102,47 @@ structure ScopeState where
   name : String := ""
   /-- The type as the language has it -/
   means : String := ""
-  saved : Bool := false
+  /-- For a `saved`, its shape -/
+  saved : Option UInt16 := none
+  /-- Something in it is private, so the phone seals what it keeps of it. -/
+  «private» : Bool := false
   /-- The function that gives its first values, and so says which types it holds -/
   first : UInt32 := 0
+  deriving Inhabited
+
+structure Field where
+  name : String := ""
+  shape : UInt16 := 0
+  /-- The function that gives its value when it's left out -/
+  default : Option UInt32 := none
+  deriving Inhabited
+
+/-- One value of a case, and where it is in the slots of the enum -/
+structure Part where
+  shape : UInt16 := 0
+  slots : Array UInt8 := #[]
+  deriving Inhabited
+
+structure Case where
+  name : String := ""
+  values : Array Part := #[]
+  deriving Inhabited
+
+/-- Other shapes are places in `Module.shapes`. -/
+inductive Is where
+  | plain (name : String)
+  | list (item : UInt16)
+  | map (key value : UInt16)
+  | maybe (of : UInt16)
+  | record (name : String) (fields : Array Field)
+  | enum (name : String) (error : Bool) (cases : Array Case)
+  deriving Inhabited
+
+/-- A type as the language has it, for what is saved. The interpreter never looks at one. -/
+structure Shape where
+  /-- The types of the registers that hold a value of it -/
+  slots : Array UInt16 := #[]
+  is : Is := default
   deriving Inhabited
 
 structure Effect where
@@ -139,6 +177,7 @@ structure Module where
   records : Array Record := #[]
   scopes : Array Kind := #[]
   states : Array ScopeState := #[]
+  shapes : Array Shape := #[]
   effects : Array Effect := #[]
   starts : Array Start := #[]
   sources : Array Source := #[]

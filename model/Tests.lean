@@ -38,12 +38,25 @@ def Drip.Func.bytes (f : Func) : ByteArray :=
   number 1 f.inputs.toNat ++ flag f.pauses ++ flag f.sets ++ flag f.inside ++ many f.lent flag ++ many f.results (number 2 ·.toNat)
     ++ many f.regs (number 2 ·.toNat) ++ many f.code Ins.bytes
 
+def given (x : Option α) (one : α → ByteArray) : ByteArray := flag x.isSome ++ (x.map one).getD .empty
+
+def Drip.Is.bytes : Is → ByteArray
+  | .plain name => number 1 0 ++ text name
+  | .list item => number 1 1 ++ number 2 item.toNat
+  | .map key value => number 1 2 ++ number 2 key.toNat ++ number 2 value.toNat
+  | .maybe shape => number 1 3 ++ number 2 shape.toNat
+  | .record name fields => number 1 4 ++ text name ++ many fields fun f =>
+    text f.name ++ number 2 f.shape.toNat ++ given f.default (number 4 ·.toNat)
+  | .enum name error cases => number 1 5 ++ text name ++ flag error ++ many cases fun c =>
+    text c.name ++ many c.values fun part => number 2 part.shape.toNat ++ many part.slots (number 1 ·.toNat)
+
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
   "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
-    ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means ++ flag s.saved
-      ++ number 4 s.first.toNat)
+    ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
+      ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 4 s.first.toNat)
+    ++ many m.shapes (fun s => ids s.slots ++ s.is.bytes)
     ++ many m.effects (fun e => text e.name ++ ids e.inputs ++ ids e.results)
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after ++ flag s.every)
     ++ many m.sources (fun s => number 4 s.fetch.toNat ++ number 4 s.value.toNat ++ number 4 s.updated.toNat
@@ -191,7 +204,7 @@ def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArra
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (56 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (60 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
@@ -592,7 +605,64 @@ def fetching (change : Source → Source := id) : ByteArray :=
     starts := app.starts.append #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 }]
     sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }.bytes
 
+/-- `Card { id: int, note: text?, stars: int?, mood: Mood }` with `enum Mood { calm, loud(why: text, at: int) }`, a list of
+`int?` and an `error`. Function 1 gives the default of `stars`. -/
+def saving (change : Module → Module := id) : ByteArray :=
+  let m : Module := {
+    types := #[.int, .text, .bool, .opt 1, .record 0, .record 1, .list 5]
+    records := #[{ fields := #[0, 3, 2, 0, 0, 0, 1] }, { fields := #[2, 0] }]
+    states := #[{ name := "card", saved := some 5, «private» := true, first := 0 }]
+    shapes := #[
+      { slots := #[0], is := .plain "int" }, { slots := #[1], is := .plain "text" },
+      { slots := #[3], is := .maybe 1 }, { slots := #[2, 0], is := .maybe 0 },
+      { slots := #[0, 0, 1], is := .enum "Mood" false #[
+        { name := "calm" }, { name := "loud", values := #[{ shape := 1, slots := #[2] }, { shape := 0, slots := #[1] }] }] },
+      { slots := #[4], is := .record "Card" #[
+        { name := "id", shape := 0 }, { name := "note", shape := 2 }, { name := "stars", shape := 3, default := some 1 },
+        { name := "mood", shape := 4 }] },
+      { slots := #[6], is := .list 3 },
+      { slots := #[0, 3, 0], is := .enum "Problem" true #[{ name := "late", values := #[{ shape := 0, slots := #[2] }] }] }]
+    funcs := #[
+      { results := #[4], regs := #[4], code := #[i .NoRow, i .GetS 0, ret] },
+      { results := #[2, 0], regs := #[2, 0], code := #[i .Bool 0, i .Int 1, ret] }] }
+  (change m).bytes
+
+/-- The same with another shape at this place, and no state that needs the old one -/
+def shapedAs (k : Nat) (shape : Shape) : ByteArray :=
+  saving fun m => { m with states := #[{ name := "card", first := 0 }], shapes := m.shapes.setIfInBounds k shape }
+
 def asking : List (String × ByteArray) := [
+  -- What is saved
+  ("asks", saving),
+  ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 6, first := 0 }] }),
+  ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 8, first := 0 }] }),
+  ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with sets := true }) }),
+  ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with results := #[2] }) }),
+  ("asks", shapedAs 0 { slots := #[0], is := .plain "date" }),
+  ("refused", shapedAs 0 { slots := #[7], is := .plain "int" }),
+  ("refused", shapedAs 0 { slots := #[3], is := .plain "int" }),
+  ("refused", shapedAs 2 { slots := #[2, 1], is := .maybe 1 }),
+  ("refused", shapedAs 3 { slots := #[2], is := .maybe 0 }),
+  ("refused", shapedAs 6 { slots := #[6], is := .list 0 }),
+  ("refused", shapedAs 6 { slots := #[6], is := .list 8 }),
+  ("refused", shapedAs 7 { slots := #[0, 3, 0], is := .enum "Problem" true #[{ values := #[{ shape := 2, slots := #[1] }] }] }),
+  ("refused", shapedAs 7 { slots := #[0, 0], is := .enum "Problem" true #[] }),
+  ("refused", shapedAs 7 { slots := #[0, 0], is := .enum "Two" false #[
+    { values := #[{ shape := 0, slots := #[1] }, { shape := 0, slots := #[1] }] }] }),
+  ("refused", shapedAs 7 { slots := #[0], is := .enum "Two" false #[{ name := "a" }, { name := "a" }] }),
+  -- A `T?` whose T has a type that isn't there, before the check comes to T
+  ("refused", saving fun m => { m with states := #[], shapes := #[
+    { slots := #[2, 0], is := .maybe 1 }, { slots := #[99], is := .plain "int" }], funcs := #[] }),
+  -- Forgetting takes what `Open` takes, and gives nothing.
+  ("asks", does #[i .Int 5, i .Forget 4 (k := 1)]),
+  ("refused", does #[i .Forget 4 (k := 1)]),
+  ("refused", does #[i .Int 5, i .Forget 4]),
+  ("refused", does #[i .Int 5, i .Forget 4 (k := 1), i .KeyS 0 4]),
+  ("refused", does #[i .Int 5, i .Forget 4 (k := 1)] (sets := false)),
+  -- What runs by itself
+  ("asks", { app with starts := #[{ name := "page", func := 0, every := true }] }.bytes),
+  ("refused", { app with starts := #[{ name := "page", func := 3, every := true }] }.bytes),
+  ("refused", { app with starts := #[{ name := "page", func := 0, after := true, every := true }] }.bytes),
   -- Sources
   ("asks", fetching),
   ("refused", fetching ({ · with value := 9 })),

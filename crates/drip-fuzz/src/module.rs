@@ -3,6 +3,7 @@ use drip_code::{
 };
 
 use crate::Rng;
+use crate::shapes::Shapes;
 
 // The first four entries of each table of types.
 const INT: u16 = 0;
@@ -105,13 +106,18 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             first: sigs.len() as u32,
         });
         let inputs: Vec<u16> = (kind > 0).then(|| scoped(kind)).into_iter().collect();
+        // Lists, maps and records say more than numbers.
+        let mut results: Vec<u16> = (0..1 + rng.below(3))
+            .map(|_| (4 + rng.below(any - 4)) as u16)
+            .collect();
+        if rng.percent(40) {
+            // As an `enum` or a `T?` has it
+            results.insert(0, rng.pick(&[INT, BOOL]));
+        }
         sigs.push(Sig {
             lent: vec![false; inputs.len()],
             inputs,
-            // Lists, maps and records say more than numbers.
-            results: (0..1 + rng.below(3))
-                .map(|_| (4 + rng.below(any - 4)) as u16)
-                .collect(),
+            results,
             inside: None,
             first: true,
         });
@@ -136,15 +142,17 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             every: false,
         })
         .collect();
+    let mut changed = vec![];
     // This engine doesn't fetch, but the bytes and the check know sources.
-    if sigs[tasks - 1].inputs.is_empty() {
+    let fetch = &sigs[tasks - 1];
+    if fetch.inputs.len() == usize::from(fetch.inside.is_some()) {
+        let inside = fetch.inside;
+        let inputs = fetch.inputs.clone();
         let first = m.states.len() as u32;
-        for (at, results) in [vec![BOOL, INT], vec![BOOL], vec![BOOL]]
-            .into_iter()
-            .enumerate()
-        {
+        let holds = [vec![BOOL, INT], vec![BOOL], vec![BOOL], vec![INT]];
+        for (at, results) in holds.into_iter().enumerate() {
             m.states.push(ScopeState {
-                scope: 0,
+                scope: inside.unwrap_or(0),
                 name: format!("source {at}"),
                 means: String::new(),
                 saved: None,
@@ -152,24 +160,53 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 first: sigs.len() as u32,
             });
             sigs.push(Sig {
-                inputs: vec![],
-                lent: vec![],
+                lent: vec![false; inputs.len()],
+                inputs: inputs.clone(),
                 results,
                 inside: None,
                 first: true,
             });
         }
+        let alone =
+            |sig: &Sig| sig.inside == inside && sig.inputs == inputs && sig.results.is_empty();
+        changed = (0..tasks as u32)
+            .filter(|&at| alone(&sigs[at as usize]))
+            .collect();
         m.sources.push(Source {
             fetch: tasks as u32 - 1,
-            value: 0,
+            // The first states are in the app, an account and a term.
+            value: inside.unwrap_or(0).into(),
             updated: first,
             old: first + 1,
             loading: first + 2,
-            fresh: None,
-            keep: None,
-            changed: vec![],
+            fresh: rng.percent(50).then_some(first + 3),
+            keep: rng.percent(50).then_some(first + 3),
+            changed: changed.clone(),
         });
     }
+    // This engine starts them like all others.
+    for (at, start) in m.starts.iter_mut().enumerate() {
+        let sig = &sigs[at];
+        let alone = sig.inputs.len() == usize::from(sig.inside.is_some()) && sig.results.is_empty();
+        if alone && !changed.contains(&(at as u32)) {
+            let when = rng.below(3);
+            (start.after, start.every) = (when == 0, when == 1);
+        }
+    }
+    let mut shapes = Shapes::new(&mut rng, &m.types, &m.records, sigs.len());
+    for state in &mut m.states {
+        state.saved = shapes.of(&sigs[state.first as usize].results);
+        state.private = state.saved.is_some_and(|shape| shape % 3 == 0);
+    }
+    let defaults = shapes.defaults;
+    m.shapes = shapes.all;
+    sigs.extend(defaults.into_iter().map(|results| Sig {
+        inputs: vec![],
+        lent: vec![],
+        results,
+        inside: None,
+        first: true,
+    }));
     m.scopes[1].many = rng.percent(30);
     let last = tasks as u32 - 1;
     m.groups = vec![vec![last, last - 1], vec![last - 1], vec![last, last, last]];
@@ -208,10 +245,12 @@ pub fn moved(mut m: Module) -> Module {
     let effects = effects.flat_map(|it| it.inputs.iter_mut().chain(&mut it.results));
     let records = m.records.iter_mut().flat_map(|it| &mut it.fields);
     let scopes = m.scopes.iter_mut().flat_map(|it| &mut it.key);
+    let shapes = m.shapes.iter_mut().flat_map(|it| &mut it.slots);
     funcs
         .chain(effects)
         .chain(records)
         .chain(scopes)
+        .chain(shapes)
         .for_each(ty);
     let new = Record {
         name: "new".into(),

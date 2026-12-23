@@ -398,6 +398,8 @@ fn second(seed: u64) -> Option<Checked> {
         m.states[0].means = "other".into();
     } else if seed % 3 == 1 {
         m.states.pop();
+        // It may have been one of theirs.
+        m.sources.clear();
         let count = m.states.len() as i32;
         for ins in m.funcs.iter_mut().flat_map(|f| &mut f.code) {
             if matches!(ins.op, Op::GetS | Op::SetS) && ins.k == count {

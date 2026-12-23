@@ -431,9 +431,9 @@ impl<I: Interpreter> Simple<I> {
                 }
                 Rest::Forget { parent, kind, key } => {
                     self.trace.push(format!("forget {parent} {kind}"));
-                    if let Some(it) = self.answers.open(parent, kind)
-                        && it.key == key
-                    {
+                    let mut open = self.answers.scopes.iter();
+                    let same = |it: &&Scope| (it.parent, it.kind, it.key) == (parent, kind, key);
+                    if let Some(it) = open.find(same) {
                         let scope = it.number;
                         self.leave(scope, &mut closing);
                     }

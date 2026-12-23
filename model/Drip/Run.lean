@@ -121,7 +121,8 @@ structure State where
 
 /-- What a task asks of the engine -/
 inductive Rest where
-  /-- `Ask`, `Single`, `Together` or `Open`, with its `k` and inputs. It stands at that instruction until `State.answer`. -/
+  /-- `Ask`, `Single`, `Together`, `Open` or `Forget`, with its `k` and inputs. It stands at that instruction until
+  `State.answer`, which has no results for a `Forget`. -/
   | asks (op : Op) (k : Nat) (inputs : Array Value)
   /-- Stands after its instruction already, like `undo`. -/
   | close (scope : Nat)
@@ -585,7 +586,7 @@ def maxDepth : Nat := 200
           let _ ← s.use n
           .error (.rest (.asks i.op i.at inputs) s)
         | _ => wrong
-    | .Open => do
+    | .Open | .Forget => do
       let s ← s.useSteps 1
       let row ← need (m.row i)
       let kind ← need (m.kind? i.at)

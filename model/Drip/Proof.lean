@@ -1256,7 +1256,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
         | noScope => exact ((g.steps n).use (Has.noScope (k := 0))).bind fun _ _ => asks
         | scope h2 h3 => exact ((g.steps n).use (.scope h2 h3)).bind fun _ _ => asks
     · cases hc
-  case Open =>
+  case Open | Forget =>
     obtain ⟨⟨_, hc⟩, _⟩ := hc
     split at hc
     · next row hr =>
@@ -1270,7 +1270,7 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       refine (Ok.need hkind).bind fun _ e => ?_
       subst e
       refine ((g.steps n).spanRow hc.2 (all_true hw.1)).bind fun inputs h => ?_
-      have asks : EndGood m last (.rest (.asks .Open i.at inputs) { s with steps := n }) :=
+      have asks : EndGood m last (.rest (.asks _ i.at inputs) { s with steps := n }) :=
         ⟨⟨st, hknown, g.steps n⟩, i, _, hi, hop, rfl, hr, h⟩
       split
       · exact asks
