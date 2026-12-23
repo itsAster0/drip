@@ -103,8 +103,15 @@ took about twice as long, and the arena was still 2.7 and 4.6 times faster:
 | Reading a page of 600 KB with 20,000 words | 517 µs | 97 µs | 41,000, then 8 |
 
 **The gain isn't from fewer system calls.** Both made almost none once warm: 3 in 1,000 taps against 0. It comes from less
-bookkeeping. Android has another allocator, so this has to be measured there too. The program is
-[examples/arena.rs](../crates/drip-vm/examples/arena.rs).
+bookkeeping. The program is [examples/arena.rs](../crates/drip-vm/examples/arena.rs).
+
+The same on Android 14, with Android's allocator, best of 3 rounds. This was an emulator on a cloud machine: it shows which
+is faster, not how fast a phone is.
+
+| Event on Android | System | Arena | Faster | System calls, system and arena |
+|---|---|---|---|---|
+| A tap | 28.7 µs | 3.9 µs | 7.4 times | None for either once warm |
+| Reading a page | 1.8 ms | 0.68 ms | 2.7 times | 20 and 8 for each page |
 
 Rust 1.100 made this simple: `Vec` and `Box` can use our arena, without a crate from outside. A full arena is an error
 that the interpreter turns into a bug at that line.

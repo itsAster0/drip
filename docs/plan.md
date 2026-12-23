@@ -25,7 +25,7 @@ Programs are written by hand as instructions. There is no source yet.
 
 - [x] A workspace with Rust 1.100.1 and one command that runs every check
 - [x] An arena for each event
-- [ ] The arena measured on Android
+- [x] The arena measured on Android
 - [ ] The instructions for numbers, jumps, calls, text, lists, maps and records
 - [ ] The check
 - [ ] The model in Lean: the instructions, the check and a simple interpreter
