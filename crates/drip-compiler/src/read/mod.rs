@@ -47,7 +47,7 @@ pub enum PartKind {
     Block,
     /// `a && b && c`
     Signs,
-    /// `cards.filter(..).map(..)`
+    /// `cards.filter(..).map(..)`, and a `source` after its `=`.
     Dots,
     If,
     /// Always on one line.

@@ -1,6 +1,6 @@
 //! Everything that stands at the top of a file.
 
-use super::{Place, Reader, Res, Stop};
+use super::{PartKind, Place, Reader, Res, Stop};
 use crate::tree::*;
 use crate::words::Kind;
 
@@ -248,6 +248,7 @@ impl Reader<'_> {
     }
 
     fn source(&mut self, saved: bool) -> Res<Source> {
+        let start = self.at;
         let name = self.lower("a source")?;
         let inputs = if self.kind() == Kind::ParenOpen {
             self.inputs(false)?
@@ -257,6 +258,7 @@ impl Reader<'_> {
         let ty = self.optional_type()?;
         self.expect(Kind::Set, "`=` and the function that fetches it")?;
         self.join();
+        let point = self.at;
         let value = self.value()?;
         let fresh_for = self.age("fresh")?;
         let keep_for = self.age("keep")?;
@@ -268,6 +270,8 @@ impl Reader<'_> {
             };
             return Err(self.error(message, ""));
         }
+        // The longest declaration there is, often with nothing in it that can break.
+        self.part(PartKind::Dots, start, vec![point]);
         Ok(Source {
             saved,
             name,
