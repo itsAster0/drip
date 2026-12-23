@@ -93,6 +93,7 @@ fn module(funcs: Vec<Func>) -> Module {
         name: name.into(),
         means: String::new(),
         saved: None,
+        private: false,
         first,
     };
     let list = |n: i32| {
@@ -129,6 +130,7 @@ fn module(funcs: Vec<Func>) -> Module {
         name: at.to_string(),
         func: at as u32 + 4,
         after: false,
+        every: false,
     });
     let starts = starts.collect();
     all.extend(funcs);
@@ -574,6 +576,7 @@ fn a_state_is_zero_until_it_has_its_first_values() {
     for (name, first) in [("bad", 6), ("good", 7)] {
         more.states.push(ScopeState {
             name: name.into(),
+            private: false,
             first,
             ..more.states[0].clone()
         });

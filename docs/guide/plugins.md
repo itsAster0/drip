@@ -29,11 +29,16 @@ view ScanButton() {
 }
 ```
 
-- `needs Http("bus.example.com")` says what the file may use. Anything else is refused.
+- `needs Http("bus.example.com")` says what the file may use. Anything else is refused. It takes only the host, also as `"*.example.com"`.
+  `Http.get("/stops")` goes to the only one, and with several each call has the whole address, with `https://`.
 - A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails.
 - The engine asks the user for permission at the first use. A no is the error `.Denied`.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
 - The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
+
+- `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
+  says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
+  `permission: "android.permission.CAMERA" for Camera.scan`.
 
 ## What a plugin can add
 

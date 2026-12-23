@@ -13,10 +13,10 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name, or for a function one that begins with `(`. No script changes those, so two are the same when their fields are |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
-| `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, and `first` as `u32` |
+| `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as 0 or as 1 and a `u16`, `private` as `u8`, and `first` as `u32` |
 | `shapes` | A list. Each is its `slots` as a list of `u16`, the number of its case as `u8`, and then the parts below |
-| `effects` | A list. Each is its `name`, `tells` as `u8`, then `inputs` and `results` as lists of `u16` |
-| `starts` | A list. Each is its `name`, `func` as `u32`, and `after` as `u8` |
+| `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), `tells` as `u8`, then `inputs` and `results` as lists of `u16` |
+| `starts` | A list. Each is its `name`, `func` as `u32`, and `after` and `every` as `u8` |
 | `groups` | A list of lists of `u32` |
 | `ints` | A list of `i64` |
 | `nums` | A list of the 64 bits of each |
@@ -41,6 +41,14 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `code` | A list of 8 bytes each: the number of `op`, then `a` `b` `c`, and `k` as `i32` |
 
 A text, such as a name, is a list of UTF-8 bytes. What is yes or no is 1 or 0. Nothing may follow. Bytes that break a rule are refused, never a crash.
+
+**Addresses of an effect.** What a file says with `needs Http("a.com")` is in the name of the effects that it asks for:
+`http.Http.get a.com *.b.com`, in order and with spaces between them. Its first input is then the address, and
+[`needs::allow`](../crates/drip-code/src/needs.rs) compares the two before a plugin hears of the call. It's in the name because
+each file has its own addresses, and so neither the check, the interpreter nor the model has to know about it.
+
+A module has no version for an effect. What the effect looks like is its version, and that is in the
+[list of the release](release.md#the-list), which the phone compares with what the app build has.
 
 ## Numbers of the instructions
 

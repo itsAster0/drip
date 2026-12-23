@@ -3,9 +3,9 @@
 mod types;
 
 use super::{APP, End, Live, Out, Outside};
-use crate::saved::Saved;
 use crate::saved::tests::many;
 use crate::saved::tests::pretend::{Pretend, Rng};
+use crate::saved::{Saved, ToyVault};
 use drip_code::border::{Interpreter, Value};
 use drip_code::{
     Bug, Checked, Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type, check,
@@ -56,7 +56,7 @@ struct App {
 impl App {
     fn start(disk: &Pretend, module: &Checked) -> Self {
         let mut phone = Phone::default();
-        let saved = Saved::open_on(disk.clone()).unwrap();
+        let saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
         let live = Live::new(Vm::empty(LIMITS), module.clone(), Some(saved), &mut phone);
         App { live, phone }
     }
@@ -161,6 +161,14 @@ impl Release {
         assert_eq!(app.shown(&self.program), shown);
         app
     }
+
+    /// Nothing private is in the files as it is, also when an older release wrote it before it was private.
+    fn hides(&self, app: &mut App, disk: &Pretend) {
+        if self.program.private && app.flush() {
+            let saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+            assert!(saved.under(b"").all(|(key, _)| saved.is_private(key)));
+        }
+    }
 }
 
 /// What the random updates reach.
@@ -197,6 +205,7 @@ fn update(seed: u64) {
         drop(app);
         new.finds(&disk, &old, &old.after)
     };
+    new.hides(&mut app, &disk);
     if rng.percent(40) {
         // Nothing is written until the script sets it, so the older release finds what it left.
         drop(app);
@@ -281,6 +290,7 @@ fn accounts() -> Checked {
         name: name.into(),
         means: "int".into(),
         saved: Some(0),
+        private: false,
         first: scope.into(),
     };
     let scope = |name: &str, parent| Scope {
@@ -351,6 +361,7 @@ fn accounts() -> Checked {
             name: name.into(),
             func: module.funcs.len() as u32,
             after: false,
+            every: false,
         });
         module.funcs.push(func(2, &[], &regs, &code));
     }
@@ -523,6 +534,7 @@ fn loops() -> Checked {
                 name: name.into(),
                 func: at as u32,
                 after: false,
+                every: false,
             });
         }
         module.funcs.push(func);

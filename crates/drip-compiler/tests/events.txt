@@ -109,11 +109,11 @@ fn f() -> int! {
   return page.status
 }
 --- module
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 effect wait 1 -> 0
 effect Clock.now 0 -> 1
 start main.f() = 0
-0: pauses | Ask http.Http.get JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
+0: pauses | Ask http.Http.get a.com JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
 === `else undo` in an event and what it calls
 use http
 needs Http("a.com")
@@ -124,9 +124,9 @@ fn f() {
 }
 --- module
 state main.n: int in the app = 1
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f() = 0
-0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get JumpNot Undo Quit Ret 0
+0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get a.com JumpNot Undo Quit Ret 0
 1: | Ret 1
 === `single fn`
 use http
@@ -145,11 +145,11 @@ fn f(a: A) -> int {
 --- module
 scope main.A in the app, key 1
 state main.x: int in main.A = 2
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f(main.A) = 0
 start main.load(int) = 1
 0: pauses sets | Single main.load(int) JumpNot Ret 1 Ret 1
-1: inside pauses sets | SetS main.x Ask http.Http.get JumpNot Undo Ret 5 GetF Ret 5
+1: inside pauses sets | SetS main.x Ask http.Http.get a.com JumpNot Undo Ret 5 GetF Ret 5
 2: inside | Ret 1
 === `together`
 use http
@@ -163,12 +163,12 @@ fn f(n: int) -> int {
   return a + b.status
 }
 --- module
-effect http.Http.get 1 -> 5
+effect http.Http.get a.com 1 -> 5
 start main.f(int) = 0
 group [1, 2]
 0: pauses | Together 0 JumpNot Jump JumpNot Ret 1 GetF AddI Ret 1
-1: pauses | Ask http.Http.get JumpNot Ret 5 GetF AddI Ret 5
-2: pauses | IntT Join Ask http.Http.get Ret 5
+1: pauses | Ask http.Http.get a.com JumpNot Ret 5 GetF AddI Ret 5
+2: pauses | IntT Join Ask http.Http.get a.com Ret 5
 === `together` where nothing can pause
 fn one(n: int) -> int! { if n > 3 { fail("no") } else { n } }
 fn f(n: int) -> int {
@@ -215,11 +215,69 @@ on change(a) { Http.post("/log") else { return } }
 --- module
 state main.a: int? in the app = 1
 state main.on 0 last: int? in the app = 2
-effect http.Http.post 2 -> 5
+effect http.Http.post a.com 2 -> 5
 after start main.on 0 change = 0
-0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post JumpNot Ret 0 Ret 0
+0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0
 1: | Ret 2
 2: | GetS main.a Ret 2
+=== What is private is marked for the phone's secure store
+type Login { user: text, password: private text }
+scope A(key id: int) {
+  saved login: Login? = nil
+  saved dark = false
+  state code: private text = ""
+}
+fn f(new: Login) in A {
+  login = new
+  dark = true
+  code = new.password
+}
+--- module
+scope main.A in the app, key 1
+private state main.login: main.Login? in main.A = 1
+state main.dark: bool in main.A = 2
+state main.code: private text in main.A = 3
+start main.f(main.Login) = 0
+0: inside sets | Some SetS main.login SetS main.dark GetF SetS main.code Ret 0
+1: inside | Ret 1
+2: inside | Ret 1
+3: inside | Ret 1
+=== `on change` that waits
+use http
+needs Http("a.com")
+scope A(key id: int) {
+  state a = 1
+  on change(a, after: 300ms) { Http.post("/log") else { return } }
+}
+--- module
+scope main.A in the app, key 1
+state main.a: int in main.A = 1
+state main.on 0 last: int in main.A = 2
+effect wait 1 -> 0
+effect http.Http.post a.com 2 -> 5
+after start main.on 0 change = 0
+0: inside pauses sets | GetS main.a GetS main.on 0 last EqI JumpNot Ret 0 GetS main.a SetS main.on 0 last Ask wait GetS main.a GetS main.on 0 last EqI JumpNot NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0 Back
+1: inside | Ret 1
+2: inside | GetS main.a Ret 1
+=== `on every`
+state n = 0
+scope A(key id: int) {
+  state time = 1s
+  on every(time) { n += 1 }
+}
+on every(1m) { n = 0 }
+--- module
+scope main.A in the app, key 1
+state main.time: duration in main.A = 2
+state main.n: int in the app = 3
+effect every 3 -> 0
+effect every 2 -> 0
+every start main.on 0 every = 0
+every start main.on 1 every = 1
+0: inside pauses sets | GetS main.time Ask every GetS main.n AddIK SetS main.n Ret 0
+1: pauses sets | Ask every SetS main.n Ret 0
+2: inside | Ret 1
+3: | Ret 1
 === First values in order, also through functions
 state c = b() + 1
 state a = 1

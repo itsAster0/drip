@@ -569,6 +569,9 @@ impl<'t> Scan<'_, '_, 't> {
                         self.value(with, place);
                     }
                 }
+                if let Some(Some(after)) = call.inputs.get(2) {
+                    self.value(after, place);
+                }
             }
             Target::Calls => {}
             Target::Back => {
@@ -608,7 +611,7 @@ impl<'t> Scan<'_, '_, 't> {
                 self.function(input, Place::Draw);
             } else if !matches!(ty.open().0, Type::Fn(..)) {
                 self.value(input, place);
-            } else if is_word || !is_fn && gives_nothing(ty) {
+            } else if is_word || !is_fn && gives_nothing(ty) || id == c.known.own_event {
                 // It runs later, as an event of its own.
                 let calls = std::mem::take(&mut self.calls);
                 self.function(input, Place::Event);

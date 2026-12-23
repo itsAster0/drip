@@ -361,12 +361,40 @@ impl<'t> Types<'t> {
 
     /// A name that no other file has.
     pub fn path(&self, id: Id) -> String {
-        let decl = &self.app.decls[id];
-        let file = &self.app.files[decl.file];
-        match file.from {
-            From::Language => decl.name.clone(),
-            _ => format!("{}.{}", file.name, decl.name),
+        self.app.path(id)
+    }
+
+    /// Whether something in a value of this type is private.
+    pub fn holds_private(&self, ty: &Type) -> bool {
+        let mut left = vec![ty.clone()];
+        let mut seen = vec![];
+        while let Some(ty) = left.pop() {
+            match ty {
+                Type::Private(_) => return true,
+                Type::List(of) | Type::Maybe(of) => left.push((*of).clone()),
+                Type::Map(key, of) => left.extend([(*key).clone(), (*of).clone()]),
+                Type::Named(id, of) => {
+                    if !seen.contains(&id) {
+                        seen.push(id);
+                        match &self.app.decls[id].kind {
+                            DeclKind::New(inside) => left.push(inside.fill(id, &of)),
+                            DeclKind::Record { fields, .. } => {
+                                left.extend(fields.iter().map(|it| it.ty.fill(id, &of)));
+                            }
+                            DeclKind::Enum { cases, .. } => {
+                                let values = cases.iter().flat_map(|case| &case.values);
+                                left.extend(values.map(|(_, ty)| ty.fill(id, &of)));
+                            }
+                            _ => {}
+                        }
+                    }
+                    // Also those of a type that was there before with others.
+                    left.extend(of.iter().cloned());
+                }
+                _ => {}
+            }
         }
+        false
     }
 
     /// A type with everything in it that an old value depends on: also the cases of each `enum`. A record is only named, because

@@ -4,6 +4,7 @@
 //! keeps them on the phone. The developer's computer uses the first two as well, in the crate `drip-release`.
 
 mod compare;
+mod download;
 mod list;
 mod sha256;
 mod state;
@@ -15,6 +16,7 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 
 pub use compare::{Lack, lacks, saved_changes};
+pub use download::{Download, Next, Want, file_path, list_path};
 pub use list::{Feature, Field, File, Key, Kind, List, Look, Shape, Type};
 pub use sha256::{Name, sha256};
 pub use store::{Release, Releases};
@@ -70,6 +72,8 @@ pub enum Error {
     Saved(Vec<String>),
     /// No list that was offered has this file, or the phone has it already.
     NotWanted,
+    /// All bytes of a file came, and they aren't the ones that the list names.
+    Damaged,
     /// This many files haven't come yet.
     Missing(usize),
     /// `StorageFull` when the phone has no space left.
@@ -104,6 +108,7 @@ impl fmt::Display for Error {
             }
             Error::Saved(why) => write!(f, "saved values wouldn't fit: {}", why.join(", ")),
             Error::NotWanted => write!(f, "no release needs this file"),
+            Error::Damaged => write!(f, "a file came with wrong bytes"),
             Error::Missing(count) => write!(f, "{count} files haven't come yet"),
             Error::Disk(kind) => write!(f, "the release can't be read or written: {kind}"),
         }

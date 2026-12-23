@@ -707,12 +707,14 @@ fn module() -> Module {
         name: "lists".into(),
         means: String::new(),
         saved: None,
+        private: false,
         first,
     };
     let start = |func: u32| Start {
         name: func.to_string(),
         func,
         after: false,
+        every: false,
     };
     let effect = |inputs, results| Effect {
         name: String::new(),

@@ -59,6 +59,7 @@ pub struct Start {
     /// Equal for equal types of all inputs.
     pub inputs: u32,
     pub after: bool,
+    pub every: bool,
 }
 
 /// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.

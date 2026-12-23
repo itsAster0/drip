@@ -41,6 +41,7 @@ fn module() -> Module {
         name: name.into(),
         func,
         after: false,
+        every: false,
     };
     let record = |name: &str, fields: &[u16]| Record {
         name: name.into(),
@@ -64,6 +65,7 @@ fn module() -> Module {
             name: "courses".into(),
             means: String::new(),
             saved: None,
+            private: false,
             first: 0,
         }],
         effects: vec![

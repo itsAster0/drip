@@ -6,7 +6,7 @@ use super::store::Releases;
 use super::*;
 use crate::saved::tests::many;
 use crate::saved::tests::pretend::{Pretend, Rng};
-use crate::saved::{Saved, Value};
+use crate::saved::{Saved, ToyVault, Value};
 
 pub fn feature(kind: Kind, name: &str) -> Feature {
     Feature {
@@ -132,7 +132,7 @@ pub fn sample() -> List {
 }
 
 /// The first key after so many changes. In these tests a public key is also the private one.
-fn key(turn: u32) -> Key {
+pub fn key(turn: u32) -> Key {
     Key {
         turn,
         public: format!("first {turn}").into(),
@@ -151,17 +151,17 @@ fn verify() -> Box<Verify> {
 }
 
 /// As the owner of the first key in the list sends it.
-fn signed(list: &List) -> Vec<u8> {
+pub fn signed(list: &List) -> Vec<u8> {
     signed_by(&list.key.public, list)
 }
 
-fn signed_by(key: &[u8], list: &List) -> Vec<u8> {
+pub fn signed_by(key: &[u8], list: &List) -> Vec<u8> {
     let bytes = list.encode().unwrap();
     join(&sign(key, &bytes), &bytes)
 }
 
 /// A release for the sample build with these files.
-fn release(number: u64, files: &[&str]) -> Release {
+pub fn release(number: u64, files: &[&str]) -> Release {
     let mut list = sample();
     list.number = number;
     list.files = files.iter().map(|file| describe(file.as_bytes())).collect();
@@ -178,9 +178,9 @@ fn describe(bytes: &[u8]) -> File {
     }
 }
 
-type Start = (Releases, Option<Release>);
+pub type Start = (Releases, Option<Release>);
 
-fn start(disk: &Pretend, inside: List) -> Start {
+pub fn start(disk: &Pretend, inside: List) -> Start {
     try_start(disk, inside).unwrap()
 }
 
@@ -1025,7 +1025,7 @@ fn stopping_at_every_step() {
 fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64) {
     let (mut releases, running) = start(&disk.folder("releases/"), sample());
     let number = running.map_or(0, |release| release.list.number);
-    let mut saved = Saved::open_on(disk.folder("saved/")).unwrap();
+    let mut saved = Saved::open_on(disk.folder("saved/"), ToyVault::default()).unwrap();
     let read = |saved: &Saved| {
         let bytes = saved.get(b"by");
         bytes.map_or(0, |bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
@@ -1040,6 +1040,7 @@ fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64)
     let value = Value {
         bytes: number.to_le_bytes()[..].into(),
         fetched: false,
+        private: false,
     };
     let change = [(b"by"[..].into(), Some(value))];
     saved.write(change.into(), false).unwrap();

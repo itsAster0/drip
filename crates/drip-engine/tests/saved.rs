@@ -5,7 +5,7 @@ mod items;
 
 use drip_code::border::{APP, Interpreter, Value};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::Saved;
+use drip_engine::saved::{Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::fs;
 
@@ -26,7 +26,7 @@ fn a_tap_writes_one_record_of_a_thousand() {
         bytes: 64 << 20,
         event: 1 << 20,
     };
-    let saved = Saved::open(&folder).unwrap();
+    let saved = Saved::open(&folder, ToyVault::default()).unwrap();
     let mut live = Live::new(Vm::empty(limits), items::module(), Some(saved), &mut Phone);
     let mut writes = |name: &str, n: i64| {
         let size = || fs::metadata(folder.join("saved")).map_or(0, |file| file.len());

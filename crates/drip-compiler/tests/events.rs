@@ -2,9 +2,9 @@
 
 use drip_code::{Module, Op};
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, build, build_to_run, check};
+use drip_compiler::{Source, build, build_for, build_to_run, check};
 use drip_vm::Limits;
-use live::Outcome;
+use live::{MadeUp, Outcome};
 
 #[path = "../../drip/src/live.rs"]
 mod live;
@@ -47,7 +47,12 @@ fn outcome(text: &str, name: &str) -> String {
     if let Err(errors) = &built.runs[0].func {
         panic!("{errors:?}");
     }
-    match live::run(built.module.clone(), &built.runs[0].start, LIMITS, |_| true) {
+    match live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        LIMITS,
+        &mut MadeUp { left: 100_000 },
+    ) {
         Outcome::Gave(results) => match &app.decls[id].kind {
             DeclKind::Test(_) => match built.failed(id, &results) {
                 Some(_) => "failed".into(),
@@ -98,7 +103,8 @@ fn text(module: &Module) -> String {
     }
     for state in &module.states {
         out += &format!(
-            "state {}: {} in {} = {}\n",
+            "{}state {}: {} in {} = {}\n",
+            if state.private { "private " } else { "" },
             state.name,
             state.means,
             kind(state.scope),
@@ -114,8 +120,12 @@ fn text(module: &Module) -> String {
         );
     }
     for start in &module.starts {
-        let after = if start.after { "after " } else { "" };
-        out += &format!("{after}start {} = {}\n", start.name, start.func);
+        let when = match (start.after, start.every) {
+            (true, _) => "after ",
+            (_, true) => "every ",
+            _ => "",
+        };
+        out += &format!("{when}start {} = {}\n", start.name, start.func);
     }
     for group in &module.groups {
         out += &format!("group {group:?}\n");
@@ -225,4 +235,74 @@ fn what_ends_a_run_says_why() {
     for (text, name, want) in cases {
         assert_eq!(outcome(text, name), want, "{text}");
     }
+}
+
+const SCANNER: &str = "\
+effect Camera { scan() -> text!  photo() -> text!  on code: text }
+effect Clipboard { copy(it: text) }
+state found = \"\"
+fn scan_it() { found = Camera.scan() else { return } }
+fn main() {
+  if has Camera.scan { scan_it() } else { found = \"typed\" }
+  let way = if !has Camera.photo { 1 } else { 2 }
+  if found == \"\" && has Camera { Camera.photo() else { return } }
+  if !has Clipboard.copy { return }
+  Clipboard.copy(\"{way}\")
+}
+on Camera.code { it => found = it }
+";
+
+/// What a module for a build with these parts asks for and waits for.
+fn uses(text: &str, there: &[&str]) -> (Vec<String>, Vec<String>) {
+    let app = app(text);
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    let has = |id, part| there.contains(&&*app.effect_name(id, part));
+    let built = build_for(&app, &[main.unwrap()], &has).unwrap_or_else(|all| panic!("{all:?}"));
+    let good = built.runs.iter().all(|run| run.func.is_ok());
+    assert!(good, "{text}");
+    let asks = built.asks().into_iter();
+    let mut asks: Vec<String> = asks
+        .map(|ask| [vec![ask.name], ask.hosts].concat().join(" "))
+        .collect();
+    asks.sort();
+    asks.dedup();
+    let events = built.events().into_iter();
+    let events = events.map(|(id, part)| app.effect_name(id, part)).collect();
+    (asks, events)
+}
+
+#[test]
+fn a_build_gets_only_the_branch_that_it_can_run() {
+    let all = [
+        "main.Camera.scan",
+        "main.Camera.photo",
+        "main.Camera.code",
+        "main.Clipboard.copy",
+    ];
+    let (asks, events) = uses(SCANNER, &all);
+    assert_eq!(
+        asks,
+        [
+            "main.Camera.photo",
+            "main.Camera.scan",
+            "main.Clipboard.copy"
+        ]
+    );
+    assert_eq!(events, ["main.Camera.code"]);
+    // Without `photo` there is no whole `Camera`.
+    let (asks, events) = uses(SCANNER, &["main.Camera.scan", "main.Clipboard.copy"]);
+    assert_eq!(asks, ["main.Camera.scan", "main.Clipboard.copy"]);
+    assert!(events.is_empty());
+    assert_eq!(uses(SCANNER, &[]), (vec![], vec![]));
+    // Used without asking first, so it's still there, and whoever wants the module sees that.
+    let bare = "effect Camera { scan() -> text! }\nfn main() { Camera.scan() else { return } }";
+    assert_eq!(uses(bare, &[]).0, ["main.Camera.scan"]);
+}
+
+#[test]
+fn each_file_reaches_only_its_own_hosts() {
+    let text = "use http\nneeds Http(\"b.com\")\nneeds Http(\"a.com\")\nneeds Http(\"b.com\")\n\
+                fn main() { Http.get(\"https://a.com/\") else { return }  wait(1s) }";
+    let asks = uses(text, &["http.Http.get"]).0;
+    assert_eq!(asks, ["http.Http.get a.com b.com", "wait"]);
 }

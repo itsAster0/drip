@@ -34,6 +34,19 @@ const MOST_PARTS: usize = 100;
 /// A function gives back more than this many slots in one record.
 pub(crate) const MOST_RESULTS: usize = 8;
 
+/// What a module has besides the functions that were asked for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tells {
+    Nothing,
+    /// Every `on change`.
+    Changes,
+    /// These, and a start for each function and test that tells what it gave.
+    All,
+}
+
+/// Whether the app build that the module is for has this part of an effect.
+pub(crate) type Has<'t> = &'t dyn Fn(Id, usize) -> bool;
+
 /// Which function of the module something is.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Key {
@@ -53,6 +66,8 @@ enum Key {
     First(Hidden),
     /// Runs after an event: what starts a state again, or an `on change`.
     After(Id),
+    /// In a test: does what `event { }` was given.
+    Event,
     /// An `on` of a file or a scope.
     On(Id),
     /// In a test: counts, and gives the answer of the test when there is one.
@@ -85,8 +100,10 @@ pub(crate) enum Hidden {
     Count(Asked),
     /// In a test, the function that answers for something.
     Answer(Asked),
-    /// The time of a test.
-    Clock,
+    /// In a test, how late this answer comes.
+    Late(Asked),
+    /// In a test, the function that `event { }` was given.
+    Event,
     /// Of a `state` in a view.
     View(Id, LocalId, views::Keeps),
 }
@@ -104,6 +121,7 @@ pub(crate) struct State {
     pub scope: Option<Id>,
     #[expect(dead_code, reason = "emit needs it to write shapes")]
     pub saved: bool,
+    pub private: bool,
     pub first: FuncId,
     /// What starts it again.
     pub after: Option<usize>,
@@ -122,6 +140,7 @@ pub(crate) struct Start {
     pub name: String,
     pub func: FuncId,
     pub after: bool,
+    pub every: bool,
 }
 
 /// What the module has besides functions. Only what is used gets into it.
@@ -270,6 +289,7 @@ pub(crate) struct Lower<'t> {
     start_at: HashMap<FuncId, usize>,
     /// Effects are answered by the test, and not asked.
     test: bool,
+    has: Has<'t>,
     /// How many small functions each declaration has so far.
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
@@ -283,13 +303,13 @@ pub(crate) struct Lower<'t> {
 
 /// Makes these declarations and all that they use. Each is a function, a test or an `on`. With a test among them, effects are
 /// answered by the tests and never asked.
-/// With `tells`, each function and test gets a start that tells what it gave.
 pub(crate) fn lower<'t>(
     app: &'t App,
     roots: &[Id],
-    tells: bool,
+    tells: Tells,
+    has: Has<'t>,
 ) -> (Made<'t>, Vec<(FuncId, String)>) {
-    let mut lower = Lower::of(app);
+    let mut lower = Lower::of(app, has);
     lower.test = roots
         .iter()
         .any(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
@@ -297,15 +317,17 @@ pub(crate) fn lower<'t>(
         lower.find_answered();
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
-    if tells {
+    if tells == Tells::All {
         for (at, &id) in roots.iter().enumerate() {
             if let Some((func, name)) = lower.run_start(id) {
                 lower.others.push(func);
                 ids[at].1 = name;
             }
         }
-        let changes = lower.changes();
-        lower.others.extend(changes);
+    }
+    if tells != Tells::Nothing {
+        let more = lower.by_itself();
+        lower.others.extend(more);
     }
     // Nobody in the app asked for these.
     lower.asked.iter_mut().for_each(|asked| *asked = None);
@@ -313,6 +335,8 @@ pub(crate) fn lower<'t>(
     while let Some((id, job)) = lower.jobs.pop_front() {
         lower.make(id, job);
     }
+    // Only the engine calls it.
+    lower.others.extend(lower.known.get(&Key::Event));
     lower.types.finish();
     for report in lower.reports.values() {
         if let Some(fields) = lower.types.records.get_mut(usize::from(report.record)) {
@@ -367,7 +391,7 @@ fn new_block(place: Place) -> crate::ir::Block {
 }
 
 impl<'t> Lower<'t> {
-    fn of(app: &'t App) -> Self {
+    fn of(app: &'t App, has: Has<'t>) -> Self {
         let language = app.files.len() - 1;
         let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
         for (id, decl) in app.decls.iter().enumerate() {
@@ -403,6 +427,7 @@ impl<'t> Lower<'t> {
             effect_at: HashMap::new(),
             start_at: HashMap::new(),
             test: false,
+            has,
             smalls: HashMap::new(),
             answered: HashSet::new(),
             sites: HashMap::new(),
@@ -545,6 +570,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::First(state)) => self.first(id, &state),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
+            Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
             Job::Key(Key::Run(decl)) => self.run_body(id, decl),

@@ -64,6 +64,7 @@ pub fn module() -> Checked {
         name: name.into(),
         func,
         after: false,
+        every: false,
     };
     let shape = |slot, is| Shape {
         slots: vec![slot],
@@ -91,6 +92,7 @@ pub fn module() -> Checked {
             name: "items".into(),
             means: "[Item]".into(),
             saved: Option::Some(4),
+            private: false,
             first: 0,
         }],
         shapes: vec![

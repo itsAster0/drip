@@ -8,6 +8,7 @@ mod format;
 #[cfg(test)]
 pub(crate) mod tests;
 mod values;
+mod vault;
 
 use std::fmt;
 use std::io::{self, ErrorKind};
@@ -20,8 +21,9 @@ use std::time::{Duration, Instant};
 use disk::{Disk, Folder};
 use files::Files;
 use format::size_of;
-use values::{Batch, Values};
+use values::{Batch, Values, sealed};
 pub use values::{Bytes, Changes, Value};
+pub use vault::{ToyVault, Vault};
 
 /// The most that a value may take together with its key.
 pub const MAX_VALUE: usize = 1 << 20;
@@ -44,6 +46,8 @@ pub enum Error {
     TooDeep,
     /// Everything waits for [`Saved::let_go`].
     Held,
+    /// The phone's secure store can't seal something private now. It counts as a write that failed.
+    Vault,
     /// `StorageFull` when the phone has no space left.
     Disk(ErrorKind),
 }
@@ -78,6 +82,7 @@ impl fmt::Display for Error {
                 f,
                 "nothing is saved before the first screen of a new release is there"
             ),
+            Error::Vault => write!(f, "the phone's secure store doesn't take a private value"),
             Error::Disk(kind) => write!(f, "the saved values can't be read or written: {kind}"),
         }
     }
@@ -123,17 +128,18 @@ impl Shared {
 
 impl Saved {
     /// Reads everything. Damaged files are no error: see [`Saved::unread`].
-    pub fn open(folder: &Path) -> Result<Self, Error> {
-        Self::open_on(Folder::new(folder)?)
+    pub fn open(folder: &Path, vault: impl Vault) -> Result<Self, Error> {
+        Self::open_on(Folder::new(folder)?, vault)
     }
 
-    pub(crate) fn open_on(disk: impl Disk) -> Result<Self, Error> {
+    pub(crate) fn open_on(disk: impl Disk, mut vault: impl Vault) -> Result<Self, Error> {
         let (files, unread) = Files::open(disk, PIECE)?;
-        let values = files.values().clone();
+        let mut values = files.values().clone();
+        values.open_private(&mut vault);
         let shared = Arc::new(Shared::default());
         let theirs = shared.clone();
         let writer = thread::Builder::new().name("saved".into());
-        let writer = writer.spawn(move || run(&theirs, files))?;
+        let writer = writer.spawn(move || run(&theirs, files, vault))?;
         Ok(Saved {
             values,
             unread,
@@ -164,6 +170,11 @@ impl Saved {
 
     pub fn get(&self, key: &[u8]) -> Option<&[u8]> {
         self.values.get(key).map(|value| &**value)
+    }
+
+    /// Whether the value of this key is sealed in the files.
+    pub fn is_private(&self, key: &[u8]) -> bool {
+        self.values.is_private(key)
     }
 
     /// Every key that starts with `prefix`, with its value. End the prefix so that `1` doesn't also mean `12`.
@@ -254,11 +265,13 @@ impl Drop for Saved {
 }
 
 /// The writer's thread.
-fn run(shared: &Shared, mut files: Files<impl Disk>) {
+fn run(shared: &Shared, mut files: Files<impl Disk>, mut vault: impl Vault) {
     if let Err(error) = files.settle() {
         shared.inbox().trouble = Some(error.into());
     }
     let mut sync_at: Option<Instant> = None;
+    // What isn't sealed yet
+    let mut waits = Batch::default();
     loop {
         let mut inbox = shared.inbox();
         let due = loop {
@@ -273,24 +286,32 @@ fn run(shared: &Shared, mut files: Files<impl Disk>) {
             };
             inbox = woken.expect("nothing panics while it holds this");
         };
-        let batch = mem::take(&mut inbox.batch);
+        waits.add(mem::take(&mut inbox.batch));
         let flush = mem::take(&mut inbox.flush);
         let close = inbox.close;
         drop(inbox);
 
-        let write = flush || close || !batch.is_empty();
+        let write = flush || close || !waits.is_empty();
         let mut result = Ok(());
         if write {
-            result = files.write(&batch);
+            result = match sealed(&waits.changes, &mut vault) {
+                Some(changes) => {
+                    let batch = Batch {
+                        changes,
+                        ..mem::take(&mut waits)
+                    };
+                    files.write(&batch).map_err(Error::from)
+                }
+                None => Err(Error::Vault),
+            };
         }
         if flush || close || due {
-            result = result.and(files.sync());
+            result = result.and(files.sync().map_err(Error::from));
         }
         sync_at = files
             .unsynced
             .then(|| sync_at.unwrap_or_else(|| Instant::now() + SYNC_AFTER));
 
-        let result = result.map_err(Error::from);
         let mut inbox = shared.inbox();
         // A sync that went well says nothing about a write that failed before it.
         if write || result.is_err() {

@@ -132,7 +132,8 @@ what to write.
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   The starters of the four that need no screens, state or effects are made, with hidden tests
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
-- [ ] A bug such as a place outside a list shows its line too. Now only the reason is known
+- [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
+      [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
 - [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
@@ -142,7 +143,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing are `every`, `after:` and what needs a screen
+      else is drawn again. Missing is what needs a screen
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`. Missing is `Account.forget`
@@ -213,16 +214,17 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
-- [ ] The list of what an app build can do, `has` and `needs`
-- [ ] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
+- [x] The list of what an app build can do, `has` and `needs`, for effects. Parts and `needs` on a screen come with the screens
+- [x] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
 - [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
-- [ ] `drip release`, which decides between over the air and the store
+- [x] `drip release`, which decides between over the air and the store
 - [x] [Signed releases](release.md) that go back by themselves, on the phone's side and the computer's
 - [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day
       when the first one is lost
 - [ ] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-app-calls)
 - [ ] Looking for updates from native code, so that a broken script can't stop the repair
-- [ ] The download itself, and `drip release` as a command. It needs the compiler's lists
+- [x] The [download](release.md#the-download) without the network, and `drip release` as a command
+- [ ] The requests of the download, in the app's native code
 
 **Done when**
 - a plugin in another repository adds an effect, a word, a behaviour and a part, without a change to the engine

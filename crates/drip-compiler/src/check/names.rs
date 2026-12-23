@@ -317,6 +317,7 @@ impl<'a> Checker<'a> {
             look: id("Look"),
             whens: id("Whens"),
             change: id("change"),
+            own_event: id("event"),
             list_view: id("list"),
             drag: id("drag"),
             text: id("Text"),

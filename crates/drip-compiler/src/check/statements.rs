@@ -210,6 +210,7 @@ impl<'a> Checker<'a> {
                     for (trees, inputs) in all {
                         self.defaults(id, trees, &inputs, &name);
                     }
+                    self.effect_of_the_web(id);
                 }
             }
             Node::Theme(it) => self.theme(id, it),
@@ -315,8 +316,8 @@ impl<'a> Checker<'a> {
                 self.error(
                     "E077",
                     span,
-                    format!("`{name}` can't be saved yet, because the key of `{shown}` is private"),
-                    "the key would be in the file with it. Use `state`, or a key that isn't private",
+                    format!("`{name}` can't be saved, because the key of `{shown}` is private"),
+                    "the key says in the file which value it is, so it can't be sealed. Use `state`, or a key that isn't private",
                 );
                 return;
             }
@@ -330,13 +331,6 @@ impl<'a> Checker<'a> {
                 span,
                 format!("`{name}` can't be saved, because it holds {part}"),
                 "functions and what the engine owns can't be saved. Use `state`, or leave that part out",
-            );
-        } else if let Some(part) = self.private_part(ty) {
-            self.error(
-                "E077",
-                span,
-                format!("`{name}` can't be saved yet, because it holds {part}"),
-                "it belongs in the phone's secure store, which isn't built yet, and a file would hold it as it is. Use `state`, or save the rest without that part",
             );
         }
     }
@@ -575,6 +569,9 @@ impl<'a> Checker<'a> {
             let inputs = inputs.clone();
             let shown = c.path_of(effect);
             let given = c.effect_inputs(&shown, &inputs, args, it.span);
+            for value in given.iter().flatten() {
+                c.host_needed(value);
+            }
             Some((effect, given))
         });
         if let Some((effect, given)) = kind {
@@ -596,6 +593,65 @@ impl<'a> Checker<'a> {
                 })
                 .collect();
             self.decls[id].kind = DeclKind::Needs { effect, inputs };
+        }
+    }
+
+    /// A release says which addresses it may ask, so each has to be known when it's built.
+    fn host_needed(&mut self, value: &Expr) {
+        if value.ty.is_wrong() {
+            return;
+        }
+        let Some(host) = written(value) else {
+            let fix =
+                "write it here as a text, so that everyone can see where the file sends something";
+            self.error("E084", value.span, "This address is only known later", fix);
+            return;
+        };
+        if let Err(why) = drip_code::needs::is_host(host) {
+            let message = format!("`{host}` can't be an address here: {why}");
+            self.error(
+                "E084",
+                value.span,
+                message,
+                "write it like `\"example.com\"`",
+            );
+        }
+    }
+
+    /// The engine compares the address of each call with those that a file needs. It can't check anything else yet, so an effect
+    /// that asks for something else would only look safe.
+    fn effect_of_the_web(&mut self, id: Id) {
+        let DeclKind::Effect { inputs, calls } = &self.decls[id].kind else {
+            return;
+        };
+        let is = |input: &Input, name| input.name == name && input.ty == Type::Text;
+        let mut wrong = vec![];
+        match &**inputs {
+            [] => return,
+            [host] if is(host, "host") => {
+                for call in calls {
+                    if let EffectKind::Call { inputs, .. } = &call.kind
+                        && !inputs.first().is_some_and(|input| is(input, "url"))
+                    {
+                        let message =
+                            format!("The first input of `{}` isn't `url: text`", call.name);
+                        let fix = "the engine compares it with the `host` that a file needs";
+                        wrong.push((call.span, message, fix));
+                    }
+                }
+            }
+            [first, ..] => {
+                let message = "An effect can only ask for `host: text`".to_string();
+                wrong.push((
+                    first.span,
+                    message,
+                    "leave the other inputs to its functions",
+                ));
+            }
+        }
+        let file = self.decls[id].file;
+        for (span, message, fix) in wrong {
+            self.error_in(file, "E084", span, message, fix);
         }
     }
 

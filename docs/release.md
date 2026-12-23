@@ -92,8 +92,8 @@ exception: a record from which the newer one dropped a field that has no default
 - Its bytes stay on the disk until the script sets that value. A repaired release still finds them.
 - Every other value is read as usual. Putting an old copy of the files back would lose what the user did since.
 
-The files keep every key, whoever asks. The check of a value against its type belongs to `saved` in the engine, which isn't
-there yet.
+The files keep every key, whoever asks. The engine compares a value with its type: see
+[what a `saved` looks like](saved.md#what-a-saved-looks-like).
 
 ### The two keys
 
@@ -114,6 +114,55 @@ A new app build has its first key and the turn in its own list. It wins when its
 cloud machine with an AMD EPYC processor, without the phone's check of the signature and without the byte for each start. No
 phone was measured. If it's too slow there, the phone's own SHA-256 can take its place.
 
+### The download
+
+[`Download`](../crates/drip-engine/src/release/download.rs) says which bytes it wants, and the app's native code asks the server for
+them. A script has no part in it, so a broken one can't stop its own repair. The server is a folder of files:
+
+| File | Holds |
+|---|---|
+| `<short name of the build>/<turn of the first key>.list` | The newest release for such phones, signed |
+| `files/<SHA-256>` | A module |
+
+1. The list comes first, and is checked as a whole. A release that this build can't run costs nothing more.
+2. Then each missing file, one after the other. What comes is added to `<SHA-256>.part`. A phone that stops in the middle asks for the
+   rest the next time, with `Range`. A server that sends the whole file again is fine too.
+3. A whole file counts only when its hash is right. Otherwise all of it is thrown away. Pieces aren't synced, because the hash also
+   finds what a loss of power did to them.
+
+The native code stops reading at `most`, gives only the bytes of a good answer (200 or 206), and takes 404 for the list as "nothing
+new". The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
+
+## `drip release`
+
+`drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded. `drip keys app.drip` makes the
+keys before the first time. The manifest is the finished one, which the build of the app leaves as a text after merging all libraries.
+
+| In the folder `release` | |
+|---|---|
+| `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
+| `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
+| `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
+| `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. And which line each instruction comes from, with the sources, so it never goes to the server |
+
+`builds` and `sent` belong in git. Decided here:
+
+- **The version is `42.3`:** the newest app build, and how many releases came after it. Nobody writes it down, so nobody forgets it. A
+  build for the store gets the next first number, also when it's never published.
+- **The engine counts as changed** when the source that `drip` was built from did. A native half does when a file in its folder `native`
+  did, or its `min`.
+- **What a script uses is read from the finished module**, not from the source. So a branch that `has` takes out leaves no trace: no
+  feature, permission or address.
+- **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
+  is left out in silence, because it can never happen there, and nobody could write `has` around it.
+- **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
+- When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
+
+**Web addresses.** A file's `needs Http("a.com")` is in the module, next to each call. [`needs::allow`](../crates/drip-code/src/needs.rs)
+has to come before a plugin hears of a call. It takes only `https://`, and refuses what libraries read in different ways, such as
+`https://a.com@b.com`. `/marks` belongs to the only host of the file, and is refused when there are several, so that a form never goes to
+the wrong one. A plugin that follows a redirect has to ask `allow` again.
+
 ## On the computer
 
 - **Builds with the same features, types and permissions get one release.** What a feature looks like counts, never a version.
@@ -129,7 +178,32 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
   `sign_new_key` then signs the next release with the second key, also when nothing in the scripts changed. After that the
   second key goes away again. The next build for the store should have the new key inside.
 - **The server keeps that release** for phones that don't know the new key yet, for as long as such builds are in use. They
-  need it before any later one, so a phone has to say its turn when it asks.
+  need it before any later one, and find it under their own turn.
+- With the command: move `.keys/release.pem` away, call `drip keys`, and give `drip release` the file of the second key once, after the
+  manifest.
+
+## The line of a bug
+
+A module has no lines, so the app never loads them. The developer keeps them in a file for each module: which place in the source
+each instruction comes from, the names of functions, and the sources as they were at that release. `Built::lines` makes it.
+
+A phone tells of a bug with a short text: what it is, and the number of the function and instruction, first where it was and then
+of up to 31 callers. `drip bug` shows the same as `drip run` would:
+
+```text
+$ drip bug release/sent/3-1f0c.lines "Range 3:7 0:2"
+stops.drip:12:9: There is no item at this place of a list
+  12 |   let a = stops[at]
+     |           ^^^^^^^^^
+  in `nearest`
+  called at stops.drip:4 in `main`
+```
+
+- **No value is in the text**, so nothing private can leave the phone this way. That also means that a bug has to be repeated to see why.
+- **The file never goes to the server or into the app**, because the sources are in it.
+- The numbers fit only their own module. So `drip release` writes one file for each list in `sent`, with the same name and `.lines` at the
+  end, and the phone tells the number and the short name of its release too.
+- The interpreter keeps the last 32 bugs until the app takes them (`Vm::failures`), so that one event with several tells all.
 
 ## Who can do what
 
@@ -164,9 +238,11 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
 
 ## Still open
 
-- The command `drip release`, which needs the compiler to make the lists and to build once for each group.
-- The download itself. It has to stop reading at the size in the list, and to ask with the short name of the build's
-  list and the turn of its first key.
+- How the text of a bug reaches the developer. Now that is up to the app.
+- Screens in `drip release`. Until they run, an app starts at `fn main()`, and one with a screen is refused. `needs` on a screen and
+  parts from plugins belong to that too.
+- The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.
+- The requests of the download in the app's native code.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

@@ -78,7 +78,7 @@ impl<'t> Lower<'t> {
                 .collect();
             name += &format!("<{}>", of.join(", "));
         }
-        self.start_of(func, name.clone(), false);
+        self.start_of(func, name.clone());
         (func, name)
     }
 
@@ -86,7 +86,7 @@ impl<'t> Lower<'t> {
     fn call_start(&mut self, ty: &Type) -> FuncId {
         let func = self.function(Key::Calls(ty.clone()));
         let name = format!("call {}", self.types.means(ty, &mut vec![]));
-        self.start_of(func, name, false);
+        self.start_of(func, name);
         func
     }
 
@@ -330,7 +330,7 @@ impl<'t> Lower<'t> {
         all.sort_by_key(from);
         for (at, id) in all.into_iter().enumerate() {
             let func = self.function(Key::Dress(id));
-            self.start_of(func, format!("look {at}"), false);
+            self.start_of(func, format!("look {at}"));
             if !self.others.contains(&func) {
                 self.others.push(func);
             }

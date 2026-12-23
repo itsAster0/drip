@@ -461,6 +461,7 @@ mod tests {
                 name: "seen".into(),
                 means: "".into(),
                 saved: None,
+                private: false,
                 first: 6,
             }],
             effects: vec![Effect {
@@ -473,6 +474,7 @@ mod tests {
                 name: "reads".into(),
                 func: READS as u32,
                 after: false,
+                every: false,
             }],
             groups: vec![vec![7]],
             records: vec![record(vec![1, 0])],

@@ -29,8 +29,8 @@ Numbers are little-endian. A file starts with 16 bytes, which stay like this in 
 | Link | Only in `saved`: the number of the `fetched` file and how many of its bytes count, both `u64`. 0 bytes is no file |
 | Changes | Any number of them |
 
-A change is `1`, the lengths of key and value as `u32`, the key and the value. Or it's `0`, the length of the key as `u32`
-and the key, which removes it.
+A change is `1`, the lengths of key and value as `u32`, the key and the value. It's `2` when the value is sealed. Or it's `0`, the
+length of the key as `u32` and the key, which removes it.
 
 ## What a `saved` looks like
 
@@ -66,6 +66,27 @@ After that comes the value. The entry of a record has its fields, one after anot
 
 A record that nothing in the value leads to any more loses its entry in the same write.
 
+## What is private
+
+A `saved` with something `private` anywhere in it is sealed as a whole, one entry at a time. The phone brings the secure store as a
+[`Vault`](../crates/drip-engine/src/saved/vault.rs) with two functions, `seal` and `open`, when it opens the files. `ToyVault` is one
+for tests. In memory the values are as they are.
+
+| Decision | Reason |
+|---|---|
+| Sealed bytes go into the same file, not into the phone's own store for secrets | What one event changed stays together, `forget` removes it too, and the limits hold |
+| It's no effect that a script or a plugin could ask | A `saved` has its value before the first screen, without a pause and without an `else` |
+| The thread that writes seals | The Keystore of Android takes milliseconds. No tap waits for that |
+| The whole value, not only its private fields | The user name next to a password says something too, and nothing has to be put together again |
+| When `seal` fails, the write failed: the change stays in memory and the next one tries again | Nothing gets into a file unsealed, and no half of an event either |
+| When `open` fails, the value counts as never saved | A copy of the files on another phone has no key. The user signs in again |
+| When a release makes a value private, the next start seals what is there, as it is, and writes the files anew | The old text doesn't stay in the file, and an older release can still read it |
+
+`open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
+scopes, their keys and the length of a value can still be read. That is why a scope with a private key can't have a `saved` (E077).
+
+Still missing is the `Vault` of Android, in Kotlin with the Keystore, because it needs a phone or an emulator to try it.
+
 ## All or nothing
 
 A write goes in this order, and counts from the moment its record in `saved` is whole:
@@ -96,6 +117,7 @@ at once. If the app ends before that, none of it was ever on the disk, and the o
 | The disk is full, or a write fails | Nothing. The error is in `trouble()`, and the change stays in memory. The next `write` or `flush` tries all of it again, with new files |
 | Bytes in `saved` are damaged | Every change from the damaged record on. What comes before it is kept |
 | Bytes in `fetched-7` are damaged | The same, but only for values that can be fetched again |
+| The phone's secure store lost its key | The private values. The user has to sign in again |
 | `fetched-7` is gone | Only its values. This isn't an error, because the phone may clear them |
 | The files are from a newer version | Nothing. `open` refuses them and doesn't change them |
 

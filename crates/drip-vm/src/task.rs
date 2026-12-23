@@ -13,6 +13,9 @@ use drip_code::{Bug, Checked, Ins, Op, Type};
 /// What it costs to begin or go on, in steps. Without it, an event that only starts tasks would take minutes to use up its steps.
 const RUN: u64 = 1_000;
 
+/// How many bugs wait for `Vm::failures`.
+const FAILURES: usize = 32;
+
 /// Where the registers of the first function are in a stack. Before them is room for 8 results, which is the most.
 pub const FIRST: usize = 8;
 
@@ -149,15 +152,12 @@ impl Vm {
         used: &mut u64,
         engine: &mut impl Engine,
     ) -> Rest {
-        self.failure = None;
         if self.limits.depth == 0 {
-            self.failure = Some((
-                task.version,
-                Failure {
-                    bug: Bug::Depth,
-                    places: Vec::new(),
-                },
-            ));
+            let failure = Failure {
+                bug: Bug::Depth,
+                places: Vec::new(),
+            };
+            self.failed(task.version, failure);
             task.wait = Wait::Over;
             return Rest::Bug;
         }
@@ -180,13 +180,22 @@ impl Vm {
             Halt::Bug(bug) => Err(bug),
         };
         let rest = rest.unwrap_or_else(|bug| {
-            self.failure = Some((task.version, self.failure_at(task, bug)));
+            let failure = self.failure_at(task, bug);
+            self.failed(task.version, failure);
             Rest::Bug
         });
         if matches!(rest, Rest::Stopped | Rest::Bug) {
             task.wait = Wait::Over;
         }
         rest
+    }
+
+    fn failed(&mut self, version: u64, failure: Failure) {
+        // An app that never asks for them shouldn't fill its memory with them.
+        if self.failures.len() == FAILURES {
+            self.failures.remove(0);
+        }
+        self.failures.push((version, failure));
     }
 
     fn failure_at(&self, task: &mut Task, bug: Bug) -> Failure {
@@ -460,11 +469,7 @@ impl Vm {
         task.stack[FIRST] = scope;
         // The task that opens this scope still has to know which records are its own.
         task.epoch = 0;
-        let before = self.failure.take();
         let good = self.resume(&mut task, &mut 0, engine) == Rest::Done;
-        if good {
-            self.failure = before;
-        }
         (task, good)
     }
 
@@ -491,9 +496,16 @@ impl Vm {
         done.expect("nothing had to move");
     }
 
-    /// The bug of the last run, or the last one of `open` or `fill`, with the number of the version that its places are in.
+    /// The bugs since the last call of this, each with the number of the version that its places are in. They stay when other tasks end
+    /// well after them, because the engine runs all that can go on before the app hears of any of it. An answer of the wrong type
+    /// isn't here, because no instruction is at fault.
+    pub fn failures(&mut self) -> Vec<(u64, Failure)> {
+        std::mem::take(&mut self.failures)
+    }
+
+    /// The last bug that `failures` would give.
     pub fn failure(&self) -> Option<(u64, &Failure)> {
-        let (version, failure) = self.failure.as_ref()?;
+        let (version, failure) = self.failures.last()?;
         Some((*version, failure))
     }
 }
@@ -532,7 +544,6 @@ impl Interpreter for Vm {
             "the number of a scope is used again"
         );
         assert_eq!(scope == APP, kind == 0, "only the app has kind 0");
-        self.failure = None;
         let of = &self.world.kinds[kind as usize];
         if kind != 0 {
             let right = self.world.is_open(parent) && self.world.is_scope(parent, of.parent);
@@ -553,7 +564,6 @@ impl Interpreter for Vm {
     }
 
     fn fill(&mut self, engine: &mut impl Engine) -> usize {
-        self.failure = None;
         let open = self.world.scopes.iter().filter(|(_, scope)| scope.open);
         let mut open: Vec<u64> = open.map(|(&scope, _)| scope).collect();
         open.sort_unstable();
@@ -731,7 +741,7 @@ impl Interpreter for Vm {
                     bug,
                     places: Vec::new(),
                 };
-                self.failure = Some((task.version, failure));
+                self.failed(task.version, failure);
                 rest = Rest::Bug;
             }
         }

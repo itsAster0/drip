@@ -66,7 +66,7 @@ fn fmt_check_changes_nothing() {
 const HOME: &str =
     "use stops\nuse http\nneeds Http(\"a.com\")\n\nfn f() -> int { stops.totl(2) }\n";
 const STOPS: &str = "pub fn total(n: int) -> int { n * 2 }\n";
-const HTTP: &str = "pub effect Http(host: text) {\n  get(path: text) -> text!\n}\n";
+const HTTP: &str = "pub effect Http(host: text) {\n  get(url: text) -> text!\n}\n";
 
 fn app() -> [(&'static str, &'static str); 3] {
     [
@@ -226,7 +226,7 @@ fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
 
 type Login { user: text, password: private text }
 
-screen Home() { text("Hi") }
+screen Home() { icon("a") }
 fn start() { go(Home()) }
 
 test "adds up" { check(1 + 1 == 2) }
@@ -290,6 +290,16 @@ breaks.drip:1:41: There is no item at this place of a list
 
 /// `deep` stays a call, and `half` is built into it.
 #[test]
+fn a_bug_shows_when_something_else_ends_well_after_it() {
+    let script = "state n = 0\non change(n) { check_in([1], n) }\non change(n) { }\n\
+                  fn check_in(all: [int], at: int) { seen = all[at] }\nstate seen = 0\n\
+                  fn main() { n = 5 }\n";
+    let (_, code, text) = drip("bug-first", &[("a.drip", script)], &["run", "a.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("a.drip:4:"), "{text}");
+}
+
+#[test]
 fn a_bug_shows_its_callers() {
     let deep = "\
 fn main() -> int {
@@ -330,6 +340,44 @@ deep.drip:8:26: Something was divided by zero
     assert!(text.ends_with("  ..\n"), "{text}");
 }
 
+/// A release keeps the lines in a file. What the phone tells of a bug then shows the same as here, without the sources.
+#[test]
+fn bug_shows_the_lines_of_a_release() {
+    let text =
+        "fn main() -> int { last([1]) }\nfn last(list: [int]) -> int {\n  list[list.len]\n}\n";
+    let source = [drip_compiler::Source {
+        name: "app",
+        text,
+        plugin: false,
+    }];
+    let app = drip_compiler::check(&source).app.unwrap();
+    let main = app.decls.iter().position(|it| it.name == "main").unwrap();
+    let built = drip_compiler::build(&app, &[main]).unwrap_or_else(|_| panic!("it builds"));
+    let limits = drip_vm::Limits {
+        steps: 100,
+        depth: 10,
+        copies: 100,
+        bytes: 1 << 16,
+        event: 1 << 13,
+    };
+    let func = *built.runs[0].func.as_ref().unwrap();
+    let mut vm = drip_vm::Vm::new(built.module.clone(), limits);
+    let report = vm.run(func, &[]).unwrap_err().to_string();
+    let lines = built.lines(&[("app.drip", text)]).encode();
+
+    let (folder, code, shown) = drip("bug", &[("app.drip", text)], &["run", "app.drip"]);
+    assert_eq!(code, 1);
+    std::fs::write(folder.join("lines"), lines).unwrap();
+    let (_, code, text) = drip("bug", &[], &["bug", "lines", &report]);
+    assert_eq!((code, text), (0, shown));
+    let (_, code, text) = drip("bug", &[], &["bug", "app.drip", &report]);
+    let want = "app.drip isn't a file with the lines of a release\n";
+    assert_eq!((code, &*text), (1, want));
+    let (_, code, text) = drip("bug", &[], &["bug", "lines", "it broke"]);
+    let want = "`it broke` isn't what a phone tells of a bug, such as `Range 12:34 7:5`\n";
+    assert_eq!((code, &*text), (1, want));
+}
+
 #[test]
 fn test_shows_the_line_and_both_sides() {
     let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
@@ -362,9 +410,9 @@ sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
      |                  ^^^^^^^^^
 can't run yet: needs a screen
-sums.drip:12:14: E100: `go` can't run yet
-  12 | fn start() { go(Home()) }
-     |              ^^^^^^^^^^
+sums.drip:11:17: E100: `icon` can't run yet
+  11 | screen Home() { icon("a") }
+     |                 ^^^^^^^^^
 7 tests: 1 passed, 5 failed, 1 can't run yet
 "#;
     assert_eq!((code, &*text), (1, want));
@@ -379,9 +427,54 @@ fn waiting_in_a_test_takes_no_time() {
     assert!(
         text.contains("passed: an hour")
             && text.contains("failed: always")
-            && text.contains("It waited 100000 times and still didn't end"),
+            && text.contains("It waited 1000000 times and still didn't end"),
         "{text}"
     );
+}
+
+/// A bug in an event of a test is shown with its line and what called it. An `else undo` outside of one says what to do.
+#[test]
+fn events_of_a_test() {
+    let text = r#"state n = 0
+fn send() -> nil! { wait(1s) }
+fn save() {
+  n += 1
+  send() else undo
+}
+fn last(list: [int]) -> int { list[list.len] }
+test "an undo" {
+  answer(send, fail("no"))
+  check(!event { save() })
+  check(n == 0)
+}
+on change(n) { }
+test "a bug" {
+  event {
+    n = 1
+    wait(1s)
+    n = 2
+    n = last([1])
+  }
+  Clock.move(1s)
+}
+test "an undo of its own" {
+  answer(send, fail("no"))
+  save()
+}
+"#;
+    let (_, code, text) = drip("events", &[("a.drip", text)], &["test", "a.drip"]);
+    let want = r#"passed: an undo
+failed: a bug
+a.drip:7:31: There is no item at this place of a list
+  7 | fn last(list: [int]) -> int { list[list.len] }
+    |                               ^^^^^^^^^^^^^^
+  in `last`
+  called at a.drip:19 in `a bug`
+failed: an undo of its own
+An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
+3 tests: 1 passed, 2 failed
+"#;
+    assert_eq!((code, &*text), (1, want));
 }
 
 #[test]

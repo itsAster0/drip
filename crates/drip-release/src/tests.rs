@@ -60,7 +60,8 @@ fn plan(
     past: &[List],
     make: impl FnMut(&List) -> Result<Made, String>,
 ) -> Result<Plan, Vec<String>> {
-    super::plan(builds, now, past, NOW, make)
+    let mut make = make;
+    super::plan(builds, now, past, NOW, |can, _| make(can))
 }
 
 fn key(turn: u32, public: &[u8]) -> Key {
@@ -158,7 +159,7 @@ fn each_build_gets_the_release_that_fits() {
     assert_eq!(compiled, 2);
     assert_eq!(
         plan.to_string(),
-        "Release 4\n\
+        "Release 4, version 42.1\n\
          Over the air to builds 40, 41: 3 files, 192 bytes\n\
          Over the air to build 42: 3 files, 192 bytes\n\
          No new web addresses\n"
@@ -202,7 +203,7 @@ fn the_store_is_only_for_what_needs_it() {
     // Only scripts.
     assert_eq!(
         message(&http(0), scanner),
-        "Release 3\n\
+        "Release 3, version 41.1\n\
          Over the air to builds 40, 41: 3 files, 192 bytes\n\
          No new web addresses\n"
     );
@@ -217,7 +218,7 @@ fn the_store_is_only_for_what_needs_it() {
         .insert("http".into(), sha256(b"http, repaired"));
     assert_eq!(
         message(&repaired, unchanged),
-        "Release 3\n\
+        "Release 3, version 42.0\n\
          Nothing new for builds 40, 41\n\
          The store needs build 42:\n  \
            the native half of http changed\n\
@@ -229,7 +230,7 @@ fn the_store_is_only_for_what_needs_it() {
     // Both at once.
     assert_eq!(
         message(&with_camera(http(0)), scanner),
-        "Release 3\n\
+        "Release 3, version 42.0\n\
          Over the air to builds 40, 41: 3 files, 192 bytes\n\
          The store needs build 42:\n  \
            the native half of camera is new\n  \
@@ -251,7 +252,7 @@ fn the_store_is_only_for_what_needs_it() {
     let first = plan(&[], &http(0), &[], unchanged).unwrap();
     assert_eq!(
         first.to_string(),
-        "Release 1\n\
+        "Release 1, version 1.0\n\
          The store needs build 1:\n  \
            no build is in the store yet\n\
          New web addresses that the app may ask:\n  \
@@ -272,7 +273,7 @@ fn a_new_permission_never_goes_over_the_air() {
     let plan = plan(&builds, &now, &[], make).unwrap();
     assert_eq!(
         plan.to_string(),
-        "Release 3\n\
+        "Release 3, version 42.0\n\
          Only with an app from the store for build 41:\n  \
            the permission CONTACTS is missing\n\
          The store needs build 42:\n  \

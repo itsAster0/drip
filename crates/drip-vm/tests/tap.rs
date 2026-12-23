@@ -187,12 +187,14 @@ fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
         name: "rows".into(),
         means: String::new(),
         saved: None,
+        private: false,
         first: 1,
     });
     module.starts.push(Start {
         name: "tap".into(),
         func: 0,
         after: false,
+        every: false,
     });
     let mut vm = Vm::empty(Limits {
         steps: 10_000,

@@ -7,7 +7,7 @@ use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, Why, build_to_run, check, format, read, read_fragment};
 use drip_vm::Limits;
-use live::Outcome;
+use live::{MadeUp, Outcome};
 use std::collections::BTreeSet;
 
 #[path = "../../drip/src/live.rs"]
@@ -202,9 +202,12 @@ fn run(app: &App) -> (usize, String) {
             }
             continue;
         }
-        let results = match live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
-            true
-        }) {
+        let results = match live::run(
+            built.module.clone(),
+            &built.runs[at].start,
+            LIMITS,
+            &mut MadeUp { left: 100_000 },
+        ) {
             Outcome::Gave(results) => results,
             Outcome::Bug(failure) => {
                 let why = match failure.bug {

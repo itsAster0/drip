@@ -1,0 +1,611 @@
+//! `drip release` and `drip keys`. What goes which way is decided by drip-release. This finds out what the app uses and what its
+//! build can do, and keeps the files: `docs/release.md` says which.
+
+use crate::app::{self, load};
+use crate::lists::{add_own, add_part, add_saved};
+use crate::run::checked;
+use drip_code::encode;
+use drip_compiler::typed::{App, DeclKind, From, Id};
+use drip_compiler::{Spot, build_for, show_place};
+use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
+use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, plan};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+/// What the engine does by itself, without an effect that a script could name.
+const OWN: [&str; 1] = ["wait"];
+
+type Result<T, E = Vec<String>> = std::result::Result<T, E>;
+
+pub fn keys(file: &str) -> bool {
+    say(Keys::new(folder_of(file)).make_missing().map_err(one))
+}
+
+pub fn release(file: &str, manifest: &str, second: Option<&String>) -> bool {
+    say(make(file, Path::new(manifest), second.map(Path::new)))
+}
+
+fn say(result: Result<String>) -> bool {
+    match &result {
+        Ok(text) => println!("{}", text.trim_end()),
+        Err(problems) => problems
+            .iter()
+            .for_each(|it| eprintln!("{}", it.trim_end())),
+    }
+    result.is_ok()
+}
+
+fn one(why: String) -> Vec<String> {
+    vec![why]
+}
+
+fn folder_of(file: &str) -> &Path {
+    Path::new(file).parent().unwrap_or(Path::new(""))
+}
+
+fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<String> {
+    let (apps, problems) = load(&[&file.to_string()]);
+    let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
+        return Err(problems);
+    };
+    // It has shown the mistakes.
+    let typed = checked(app).ok_or(vec![])?;
+    let manifest = Manifest::read(&read(manifest_path)?);
+    let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
+    let scripts = Scripts::new(app, &typed, &manifest)?;
+    let project = folder_of(file);
+    let kept = Kept::read(&project.join("release"))?;
+
+    let keys = Keys::new(project);
+    if !project.join(".keys/release.pem").exists() {
+        return Err(one(format!(
+            "There is no key to sign with. `drip keys {file}` makes it"
+        )));
+    }
+    let key = kept.key(keys.first_public().map_err(one)?, second.is_some())?;
+    let now = scripts.build(&manifest, key)?;
+    let warnings = scripts.permissions(&now.list, &manifest)?;
+
+    let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let time = time.map_or(0, |time| time.as_secs());
+    let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
+        scripts.compile(can, who).map(|it| it.0)
+    })?;
+    let mut said = plan.to_string() + &warnings;
+    let air = plan.groups.iter().filter_map(|group| match &group.way {
+        Way::Air(release) => Some(&**release),
+        _ => None,
+    });
+    let air: Vec<&Release> = air.collect();
+    let signed = match second {
+        Some(second) => plan.sign_new_key(&keys, second, &kept.builds),
+        None => plan.sign(&keys, &kept.builds),
+    };
+    let signed = signed.map_err(one)?;
+
+    // What was sent is noted last. If this stops before, the same release is made again.
+    let server = kept.folder.join("server");
+    for release in &air {
+        write_modules(&server, release)?;
+    }
+    let turn = now.list.key.turn;
+    for release in &signed {
+        // With a new key, every phone that still has an older one has to find it.
+        let turns = if second.is_some() {
+            0..turn
+        } else {
+            turn..turn + 1
+        };
+        for turn in turns {
+            write(
+                &server.join(list_path(&release.short_name, turn)),
+                &release.bytes,
+            )?;
+        }
+    }
+    if !signed.is_empty() {
+        said += &format!(
+            "{} is for the web server. Copy its folder `files` before the rest\n",
+            server.display()
+        );
+    }
+    let mut build_list = vec![];
+    if let Some(store) = &plan.store {
+        build_list = bytes_of(&list_inside(&now.list, &store.inside.list))?;
+        let inside = kept.folder.join("app");
+        if inside.exists() {
+            fs::remove_dir_all(&inside).map_err(|error| at(&inside, error))?;
+        }
+        write_modules(&inside, &store.inside)?;
+        write(&inside.join("release.list"), &build_list)?;
+        write(
+            &inside.join("second.der"),
+            &keys.second_public().map_err(one)?,
+        )?;
+        write(&inside.join("version"), plan.version.as_bytes())?;
+        said += &format!(
+            "{} goes into the app for the store, with `versionCode` {} and `versionName` {}\n",
+            inside.display(),
+            store.build,
+            plan.version
+        );
+    }
+    let inside = plan.store.iter().map(|store| &store.inside);
+    for release in air.into_iter().chain(inside) {
+        let list = &release.list;
+        let name = format!("{}-{}.list", list.number, list.made_for);
+        let sent = kept.folder.join("sent").join(name);
+        // First the lines, so that no list of a release is without them.
+        for module in release.modules.keys() {
+            if let Some(lines) = scripts.lines.borrow().get(module) {
+                write(&sent.with_extension("lines"), lines)?;
+            }
+        }
+        write(&sent, &bytes_of(list)?)?;
+    }
+    if let Some(store) = &plan.store {
+        let native = now.native.iter();
+        let native: String = native.map(|(name, it)| format!("{name} {it}\n")).collect();
+        let builds = kept.folder.join("builds");
+        write(
+            &builds.join(format!("{}.native", store.build)),
+            native.as_bytes(),
+        )?;
+        write(&builds.join(format!("{}.list", store.build)), &build_list)?;
+    }
+    Ok(said)
+}
+
+/// The list that an app build carries: all that it can do, and the release inside it.
+fn list_inside(can: &List, release: &List) -> List {
+    let mut list = release.clone();
+    list.features.clone_from(&can.features);
+    list.permissions.clone_from(&can.permissions);
+    list.types.extend(can.types.clone());
+    list
+}
+
+/// The app with what its plugins need.
+struct Scripts<'a> {
+    app: &'a app::App,
+    typed: &'a App,
+    /// Where it starts.
+    main: Id,
+    /// Which plugin does the work of an effect, by its file.
+    doers: BTreeMap<Id, usize>,
+    /// The permissions that a part of an effect needs.
+    permissions: HashMap<(Id, usize), Vec<String>>,
+    native: BTreeMap<String, Name>,
+    /// Which line each instruction comes from, for each module that was made.
+    lines: RefCell<BTreeMap<Name, Vec<u8>>>,
+}
+
+/// Something in the scripts that needs a permission.
+struct Use {
+    part: (Id, usize),
+    permission: String,
+    place: Spot,
+}
+
+impl<'a> Scripts<'a> {
+    fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
+        let decls = || typed.decls.iter().enumerate();
+        let screen = decls().find(|(_, it)| {
+            matches!(it.kind, DeclKind::Screen(_)) && typed.files[it.file].from != From::Language
+        });
+        if let Some((_, screen)) = screen {
+            let shown = show_place(
+                &app.shown(),
+                screen.file,
+                screen.span,
+                "A screen can't be released yet",
+            );
+            return Err(one(shown));
+        }
+        let main = decls().find(|(_, it)| {
+            let plain = matches!(&it.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
+            it.file == 0 && it.name == "main" && plain
+        });
+        let (main, _) = main.ok_or(one(format!(
+            "{} has no `fn main()` without inputs, where the app starts",
+            app.files[0].path
+        )))?;
+        let mut doers = BTreeMap::new();
+        for picks in [false, true] {
+            for (_, decl) in decls() {
+                if let DeclKind::Answer { effect, with } = decl.kind
+                    && (with != decl.file) == picks
+                {
+                    doers.insert(effect, with);
+                }
+            }
+        }
+        let engine = Name::read(env!("DRIP_ENGINE")).expect("the build script wrote it");
+        let mut scripts = Scripts {
+            app,
+            typed,
+            main,
+            doers,
+            permissions: HashMap::new(),
+            native: BTreeMap::from([("engine".into(), engine)]),
+            lines: RefCell::default(),
+        };
+        let files: BTreeSet<usize> = scripts.doers.values().copied().collect();
+        let mut problems = vec![];
+        for file in files {
+            if let Err(why) = scripts.plugin(file, manifest) {
+                problems.extend(why);
+            }
+        }
+        if problems.is_empty() {
+            Ok(scripts)
+        } else {
+            Err(problems)
+        }
+    }
+
+    /// Reads what one plugin brings.
+    fn plugin(&mut self, file: usize, manifest: &Manifest) -> Result<()> {
+        let (path, name) = (
+            Path::new(&self.app.files[file].path),
+            &self.app.files[file].name,
+        );
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let native = folder.join("native");
+        if !folder.ends_with(name) || !native.is_dir() {
+            return Err(one(format!(
+                "The plugin `{name}` says that it does the work of an effect, but there is no `plugins/{name}/native` with its code"
+            )));
+        }
+        let about = folder.join("plugin.drip");
+        let plugin = if about.exists() {
+            let text = String::from_utf8_lossy(&read(&about)?).into_owned();
+            Plugin::read(&text).map_err(|why| one(format!("{}: {why}", about.display())))?
+        } else {
+            Plugin::default()
+        };
+        if let Some(oldest) = plugin.oldest.filter(|&it| it > manifest.oldest) {
+            return Err(one(format!(
+                "The plugin `{name}` needs Android {oldest}, and the app also runs on {}\n  Fix: write `android:minSdkVersion=\"{oldest}\"` in AndroidManifest.xml, or take the plugin out",
+                manifest.oldest
+            )));
+        }
+        for permission in plugin.permissions {
+            for it in &permission.uses {
+                let parts = self.parts(file, it);
+                if parts.is_empty() {
+                    return Err(one(format!(
+                        "{}: line {}: the plugin does nothing that is called `{it}`",
+                        about.display(),
+                        permission.line
+                    )));
+                }
+                for part in parts {
+                    let all = self.permissions.entry(part).or_default();
+                    all.push(permission.name.clone());
+                }
+            }
+        }
+        let mut all = format!("oldest {:?}\n", plugin.oldest);
+        for file in files_in(&native)? {
+            let name = file
+                .strip_prefix(&native)
+                .unwrap_or(&file)
+                .display()
+                .to_string();
+            all += &format!("{name} {}\n", sha256(&read(&file)?));
+        }
+        self.native.insert(name.clone(), sha256(all.as_bytes()));
+        Ok(())
+    }
+
+    /// `Camera.scan`, or `Camera` for all of it, when this plugin does it.
+    fn parts(&self, file: usize, name: &str) -> Vec<(Id, usize)> {
+        let (effect, part) = name.split_once('.').unwrap_or((name, ""));
+        let mine = self.doers.iter().filter(|(_, doer)| **doer == file);
+        let mine = mine.filter(|(id, _)| self.typed.decls[**id].name == effect);
+        let all = mine.flat_map(|(id, _)| self.parts_of(*id));
+        all.filter(|&(id, at)| part.is_empty() || self.shown(id, at) == name)
+            .collect()
+    }
+
+    fn parts_of(&self, effect: Id) -> Vec<(Id, usize)> {
+        match &self.typed.decls[effect].kind {
+            DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (effect, at)).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// `Camera.scan`
+    fn shown(&self, effect: Id, part: usize) -> String {
+        let decl = &self.typed.decls[effect];
+        match &decl.kind {
+            DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
+            _ => decl.name.clone(),
+        }
+    }
+
+    /// The app as it would be built now.
+    fn build(&self, manifest: &Manifest, key: Key) -> Result<drip_release::App> {
+        let mut list = List {
+            app: manifest.app.clone(),
+            key,
+            permissions: manifest.permissions.clone(),
+            ..List::default()
+        };
+        add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
+        for name in OWN {
+            add_own(&mut list, Kind::Effect, name.into());
+        }
+        for (id, decl) in self.typed.decls.iter().enumerate() {
+            let language = self.typed.files[decl.file].from == From::Language;
+            if self.doers.contains_key(&id) || language {
+                for (id, part) in self.parts_of(id) {
+                    add_part(&mut list, self.typed, id, part);
+                }
+            }
+        }
+        Ok(drip_release::App {
+            list,
+            native: self.native.clone(),
+        })
+    }
+
+    /// Makes the module for builds that can do what is in the list.
+    fn compile(&self, can: &List, who: &str) -> Result<(Made, Vec<Use>), String> {
+        let has = |effect: Id, part: usize| {
+            let mut one = List::default();
+            add_part(&mut one, self.typed, effect, part);
+            lacks(can, &one).is_empty()
+        };
+        let shown = self.app.shown();
+        let errors = |errors: &[drip_compiler::Error]| {
+            let all = errors.iter().map(|error| error.show_in(&shown));
+            all.collect::<Vec<_>>().join("\n")
+        };
+        let built = build_for(self.typed, &[self.main], &has).map_err(|all| errors(&all))?;
+        for run in &built.runs {
+            run.func.as_ref().map_err(|all| errors(all))?;
+        }
+        let mut list = List::default();
+        add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
+        let (mut uses, mut lost) = (vec![], vec![]);
+        for ask in built.asks() {
+            let Some(part) = ask.of else {
+                add_own(&mut list, Kind::Effect, ask.name);
+                continue;
+            };
+            if !has(part.0, part.1) {
+                lost.push(self.lacks(part, ask.place, who));
+                continue;
+            }
+            list.hosts.extend(ask.hosts);
+            uses.push((part, ask.place));
+        }
+        if !lost.is_empty() {
+            lost.dedup();
+            return Err(lost.join("\n"));
+        }
+        for event in built.events() {
+            let on = built.runs.iter().map(|run| &self.typed.decls[run.decl]);
+            let on = on.filter(|it| match &it.kind {
+                DeclKind::On(on) => matches!(on.event, drip_compiler::typed::Event::Effect(id, at) if (id, at) == event),
+                _ => false,
+            });
+            uses.extend(on.map(|decl| {
+                let place = Spot {
+                    file: decl.file,
+                    span: decl.span,
+                    ..Spot::default()
+                };
+                (event, place)
+            }));
+        }
+        let mut needs = vec![];
+        for ((effect, part), place) in uses {
+            add_part(&mut list, self.typed, effect, part);
+            let all = self.permissions.get(&(effect, part)).into_iter().flatten();
+            for permission in all {
+                list.permissions.insert(permission.clone());
+                needs.push(Use {
+                    part: (effect, part),
+                    permission: permission.clone(),
+                    place,
+                });
+            }
+        }
+        for id in built.saved() {
+            add_saved(&mut list, self.typed, id);
+        }
+        let module = encode(&built.module);
+        let lines = built.lines(&shown).encode();
+        self.lines.borrow_mut().insert(sha256(&module), lines);
+        let modules = vec![module];
+        Ok((Made { list, modules }, needs))
+    }
+
+    fn lacks(&self, (effect, part): (Id, usize), place: Spot, who: &str) -> String {
+        let name = self.shown(effect, part);
+        let decl = &self.typed.decls[effect];
+        let nobody =
+            !self.doers.contains_key(&effect) && self.typed.files[decl.file].from != From::Language;
+        let (why, fix) = if nobody {
+            let fix = format!("add a plugin that says `answer {}`", decl.name);
+            (format!("No plugin does the work of `{name}`"), fix)
+        } else {
+            let fix = format!(
+                "write `if has {name} {{ .. }} else {{ .. }}` around it. When nobody uses {who} any more, take it out of `release/builds`"
+            );
+            (format!("`{name}` isn't in {who} of the app"), fix)
+        };
+        self.with_fix(place, &why, &fix)
+    }
+
+    fn with_fix(&self, place: Spot, why: &str, fix: &str) -> String {
+        let shown = show_place(&self.app.shown(), place.file, place.span, why);
+        format!("{}\n  Fix: {fix}", shown.trim_end())
+    }
+
+    /// Compares what the scripts need with the finished manifest. One that is missing stops everything, and one too many is a
+    /// warning.
+    fn permissions(&self, now: &List, manifest: &Manifest) -> Result<String> {
+        let (_, needs) = self.compile(now, "the new build").map_err(one)?;
+        let mut missing: BTreeMap<&str, String> = BTreeMap::new();
+        for need in &needs {
+            let (name, permission) = (self.shown(need.part.0, need.part.1), &*need.permission);
+            if !manifest.permissions.contains(permission) {
+                missing.entry(permission).or_insert_with(|| {
+                    let why = format!(
+                        "`{name}` needs the permission {permission}, and the app doesn't have it"
+                    );
+                    let fix = format!(
+                        "add this line to AndroidManifest.xml: {}",
+                        line_for(permission)
+                    );
+                    self.with_fix(need.place, &why, &fix)
+                });
+            }
+        }
+        if !missing.is_empty() {
+            return Err(missing.into_values().collect());
+        }
+        let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
+        let idle = manifest.permissions.iter();
+        let idle = idle.filter(|it| !used.contains(it) && !manifest.own.contains(*it));
+        let idle = idle.map(|it| {
+            format!(
+                "Warning: the app has the permission {it}, and nothing in its scripts uses it. The store will ask why\n  \
+                 Fix: take this line out of AndroidManifest.xml: {}\n",
+                line_for(it)
+            )
+        });
+        Ok(idle.collect())
+    }
+}
+
+/// What earlier releases left in the folder `release`.
+struct Kept {
+    folder: PathBuf,
+    builds: Vec<Build>,
+    sent: Vec<List>,
+}
+
+impl Kept {
+    fn read(folder: &Path) -> Result<Self> {
+        let list = |path: &Path| {
+            let list = List::decode(&read(path)?);
+            list.map_err(|why| one(format!("{}: {why}", path.display())))
+        };
+        let lists = |name: &str| -> Result<Vec<PathBuf>> {
+            let folder = folder.join(name);
+            let all = if folder.is_dir() {
+                files_in(&folder)?
+            } else {
+                vec![]
+            };
+            let all = all.into_iter();
+            Ok(all
+                .filter(|it| it.extension().is_some_and(|it| it == "list"))
+                .collect())
+        };
+        let mut builds = vec![];
+        for path in lists("builds")? {
+            let wrong = |path: &Path| {
+                one(format!(
+                    "{} isn't what `drip release` wrote",
+                    path.display()
+                ))
+            };
+            let number = path
+                .file_stem()
+                .and_then(|name| name.to_str()?.parse().ok());
+            let native_path = path.with_extension("native");
+            let native = String::from_utf8_lossy(&read(&native_path)?).into_owned();
+            let native = native.lines().map(|line| {
+                let (name, contents) = line.rsplit_once(' ')?;
+                Some((name.to_string(), Name::read(contents)?))
+            });
+            builds.push(Build {
+                number: number.ok_or_else(|| wrong(&path))?,
+                app: drip_release::App {
+                    list: list(&path)?,
+                    native: native
+                        .collect::<Option<_>>()
+                        .ok_or_else(|| wrong(&native_path))?,
+                },
+            });
+        }
+        let sent = lists("sent")?;
+        let sent = sent.iter().map(|path| list(path)).collect::<Result<_>>()?;
+        Ok(Kept {
+            folder: folder.into(),
+            builds,
+            sent,
+        })
+    }
+
+    /// The first key with its turn, which goes up when the key isn't the one of the last release.
+    fn key(&self, public: Vec<u8>, second: bool) -> Result<Key> {
+        let builds = self.builds.iter().map(|build| &build.app.list);
+        let all = builds.chain(&self.sent).map(|list| &list.key);
+        let Some(last) = all.max_by_key(|key| key.turn) else {
+            return Ok(Key { turn: 0, public });
+        };
+        match (last.public == public, second) {
+            (true, false) => Ok(last.clone()),
+            (false, true) => Ok(Key {
+                turn: last.turn + 1,
+                public,
+            }),
+            (true, true) => Err(one(
+                "The phones know the first key already, so the second one isn't needed. Take it away again".into(),
+            )),
+            (false, false) => Err(one(
+                "The first key in `.keys` is another one than that of the last release, and the phones only take it when the second \
+                 key signs this release. Give its file too: `drip release app.drip AndroidManifest.xml second.pem`"
+                    .into(),
+            )),
+        }
+    }
+}
+
+fn bytes_of(list: &List) -> Result<Vec<u8>> {
+    list.encode().map_err(|why| one(format!("The list: {why}")))
+}
+
+fn write_modules(folder: &Path, release: &Release) -> Result<()> {
+    let mut modules = release.modules.iter();
+    modules.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
+}
+
+fn at(path: &Path, error: std::io::Error) -> Vec<String> {
+    one(format!("{}: {error}", path.display()))
+}
+
+fn read(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).map_err(|error| at(path, error))
+}
+
+fn write(path: &Path, bytes: &[u8]) -> Result<()> {
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let written = fs::create_dir_all(folder).and_then(|()| fs::write(path, bytes));
+    written.map_err(|error| at(path, error))
+}
+
+/// All files below a folder, in order. What the system adds by itself doesn't count.
+fn files_in(folder: &Path) -> Result<Vec<PathBuf>> {
+    let mut all = vec![];
+    for entry in fs::read_dir(folder).map_err(|error| at(folder, error))? {
+        let path = entry.map_err(|error| at(folder, error))?.path();
+        if path.is_dir() {
+            all.extend(files_in(&path)?);
+        } else if path.file_name().is_some_and(|name| name != ".DS_Store") {
+            all.push(path);
+        }
+    }
+    all.sort();
+    Ok(all)
+}

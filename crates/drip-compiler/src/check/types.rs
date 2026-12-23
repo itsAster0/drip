@@ -259,7 +259,6 @@ impl Checker<'_> {
                     || ability == Ability::Equal && matches!(own, Some(Ability::Key | Ability::Order | Ability::Number))
                     || ability == Ability::Order && own == Some(Ability::Number)
             }
-            (Type::Private(_), Ability::Save) => false,
             (Type::Private(of), _) => inside(of),
             (Type::Fn(..) | Type::View | Type::Look(_), _) => false,
             (Type::Maybe(of) | Type::List(of), Ability::Equal | Ability::Save) => inside(of),
@@ -276,9 +275,7 @@ impl Checker<'_> {
                 // Records are compared by which one it is. Their fields are asked about when they are saved.
                 (_, Ability::Equal) => true,
                 (Node::Record(_) | Node::Enum(_), Ability::Save) => {
-                    !self.is_handle(*id)
-                        && self.unsaved_part(ty).is_none()
-                        && self.private_part(ty).is_none()
+                    !self.is_handle(*id) && self.unsaved_part(ty).is_none()
                 }
                 _ => false,
             },

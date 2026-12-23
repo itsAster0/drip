@@ -73,6 +73,7 @@ pub struct Program {
     enums: Vec<OneEnum>,
     root: Ty,
     pub first: Tree,
+    pub private: bool,
 }
 
 const TEXTS: [&str; 5] = ["", "a", "ä", "two words", "0"];
@@ -117,6 +118,7 @@ impl Program {
                 .into(),
             enums,
             root: any_type(rng, 3, 0),
+            private: rng.percent(50),
             first: Tree {
                 root: Val::Int(0),
                 nodes: Vec::new(),
@@ -166,6 +168,7 @@ impl Program {
     /// The next release. Most changes are allowed.
     pub fn changed(&self, rng: &mut Rng) -> Self {
         let mut new = self.clone();
+        new.private = rng.percent(50);
         for _ in 0..1 + rng.below(3) {
             let record = rng.below(3);
             let fields = &mut new.records[record].1;
@@ -809,6 +812,7 @@ pub fn make(
         name: "set".into(),
         func: module.funcs.len() as u32,
         after: false,
+        every: false,
     }];
     module.funcs.push(Func {
         pauses: true,
@@ -825,6 +829,7 @@ pub fn make(
         name: "it".into(),
         means: program.means(),
         saved: Some(root),
+        private: program.private,
         first,
     }];
     let small = |f: &Func| f.results.len() <= 8 && f.regs.len() <= 250;
