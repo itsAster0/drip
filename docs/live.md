@@ -1,0 +1,94 @@
+# Live swap: the rules
+
+How step 2 of the [plan](plan.md) should be built. A small model of the engine in Lean shows that these rules hold in every order of
+steps: [Live.lean](../model/Drip/Live.lean). Names in `code` below are theorems there. `model/check` checks them.
+
+## Where the docs don't work
+
+| Rule in the docs | An order that breaks it | Instead |
+|---|---|---|
+| Undo: a value goes back if nothing else changed it since | Two likes without network, 0 to 1 to 2. The first fails: 2 stays. The second fails: back to 1, for good (`mine_leaves`) | The rule for undo below, with linked notes |
+| One old value is noted, before an event's first change | An event writes 1, waits, writes 2, has a bug. It has to go back to 1, not to the start (`bug_after_pause`) | A note for each part between two pauses |
+| A call carries the number of its scope and run | Call 1 is answered, call 2 goes out in the same run, answer 1 comes again. It's taken for answer 2, with the wrong type (`answer_twice`) | Each call has its own number |
+| State of another shape starts again, and paused tasks finish on the old code | A task waits, `count` becomes a text, the task writes a number into it (`type_waits`) | Such a swap stops all waiting tasks first |
+| State is compared by its shape | No account is open. An old task waits, the new version changes a type in `Account`, the old task opens one (`compare_code`) | Compare the new code with the loaded code |
+| The old code goes after its last task | A task waits, swap, a task waits, swap, and so on: no limit (`third_version`) | At most two versions |
+| A second call of a `single fn` joins the first | It runs in the old version, new code calls it and gets the old type (`single_waits`) | Join only a run of the same version |
+
+## Rules
+
+**Numbers.** Scopes, tasks, calls and versions take theirs from one counter that never goes back. An answer names its call. If no
+task waits for that call, it's dropped. Nothing else has to be compared.
+
+**Scopes.**
+- A task has the scope it began in and those around it. Opening the key that is open already changes nothing.
+- Closing stops all tasks that wait in the scope or inside it, and cancels their calls. What they changed outside it stays.
+- The running task may close its own scope. It still sees that state until it waits or ends, and then the state goes. If it
+  waits, it's stopped and its call isn't made (`close_own`).
+
+**Versions.**
+- A swap comes between events. New events use the new code, waiting tasks their old one.
+- State is found by its name, not by its place in the module. State that the new version lacks goes with the old code.
+- Two reasons to stop tasks: a state has another type in the new code than in a loaded version, which stops all of them, or a
+  third version would be loaded, which stops those of the oldest.
+- **While developing, the tasks are stopped. In a released app, the new version waits for the next start.**
+- A refresh joins a fetch of the same version, and replaces an older one. A `single fn` of an older version is waited for.
+
+**Undo.** One rule: **a cell holds what the newest write left that wasn't taken back.** `else undo` takes back all writes of
+its event, a bug those since the last pause.
+- Notes are one list, newest first: task, part, cell, old value. A part ends at each pause.
+- Before a write, a note is made, unless the newest note for that cell is from the same part of the same task.
+- Taking back a note: if a newer one for the cell exists, that one gets its old value. Otherwise the cell does.
+- When a task ends, its notes go, and all older notes for the same cells with them.
+- An answer from the server counts as a write for each field it brings, also when the value is the same (`same_forgets`).
+
+**Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
+their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
+
+## Proved, for every module and every order of steps
+
+| What | Theorem |
+|---|---|
+| A step changes state only in the scopes of its task, or drops state that is gone. A task's step doesn't depend on other scopes | `changes_own` `reads_own` |
+| An answer that nobody waits for changes nothing, at any later time: a second one, an old run, a closed scope | `late_answer` `answered` `closed_answer` |
+| A closed scope never comes back, also with the same key | `closed_stays` |
+| A task goes on in the version it began in, and that code is there | `same_code` `code_there` |
+| At most two versions. Between events, the older one has a task. Both give each state the same type | `two_versions` `old_code_is_used` `versions_agree` |
+| Never two fetches of one source, or two runs of one `single fn`, in one scope | `one_run` |
+| The rule for undo | `state_is_history` `undo_leaves_others` |
+| With cleanup or without it, the outside sees the same | `cleanup_unseen` |
+
+## Not proved, or not in the model
+
+- That the Rust engine does this. The traces below test it.
+- That every task ends. A call may never be answered, and a `single fn` can wait for itself.
+- Merging lists by `key`, `saved`, `on` with its queue, `together`, `get()`, state of views, and limits on time and memory.
+- That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
+- Records belong to no scope. `reads_own` and `changes_own` are about state, not about the fields of records.
+
+## Traces
+
+`drip-live orders` runs all 720 orders of the six steps in the plan, for a new version with the same state (`same`), with another
+type while developing (`other`) and in a released app (`released`). Each step runs until all tasks wait. A second, much simpler
+calculation says what has to be on the screen. All 2,160 are right. Each trace is a line with its order, then one for each step:
+
+`switch: began 8 7, cancel 6, ended 5 stopped, closed 4 | code 7 | tasks - | 1.12=(9 0) 9.10=0`
+
+After the name come the outputs in order, the loaded versions, newest first, the waiting tasks as `task@version`, and state as
+`scope.name=value`. A record is its fields 20 and 21, and `-` is nothing. Outputs: `began task version`, `start call effect input`,
+`cancel call`, `dropped call`, `ended task how`, `opened scope`, `closed scope`, `loaded version`, `later`, `joined task`. The app
+is at the top of [Orders.lean](../model/Orders.lean). `drip-live rules` finds the shortest order that breaks each simpler undo.
+
+## Questions for the owner
+
+| Question | Proposal |
+|---|---|
+| Two likes, only the first fails: 2 stays, not 1 (`not_followed`) | Accept it, as in [later](later.md). A refresh repairs it |
+| A scope closes while a like waits that changed state of the app. Nobody hears whether it worked (`stopped_stays`) | The change stays. A warning when an event changes outer state and then waits with `else undo` |
+| A `single fn` calls itself, also through others, and waits for ever (`waits_for_itself`) | Doesn't build |
+| A `single fn` has a bug, or uses `else undo`. What do its callers get? | A bug stops them too. `else undo` takes back its own changes, counts as a failure, and builds only in a `T!` |
+| Code outside calls `account.page()`, or keeps `account` and uses it after it closed. Not in the model | While it runs, the task belongs to that scope too. Using a closed one stops the task |
+| A state of the app keeps a record of an account, and the next account reads it (`record_outlives`) | Allowed, because the code says so. A warning when it builds |
+| An event reads the state of a view that is gone. The spec only speaks of changes | As for a scope: its state stays until the last event that sees it ends |
+| `Semester` with the same key in two accounts: are `saved` values apart? | Yes. The keys of all scopes around it are part of the name |
+| Events that wait for an `on` when a new version comes | They run in the new code. If the type of their input changed, they are dropped |

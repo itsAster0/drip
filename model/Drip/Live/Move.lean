@@ -532,19 +532,6 @@ theorem relink_below {q : Note → Bool} {notes : List Note} (h : ∀ x ∈ note
         exact ⟨hx.1, under_below (fun y hy => h y (by simp [hy])) hx.2⟩
       · exact ih y hy
 
-theorem settle_mem' {task : Nat} {final : List Cell} {notes : List Note} (h : n ∈ settle task final notes) : n ∈ notes := by
-  induction notes generalizing final with
-  | nil => simp [settle] at h
-  | cons x rest ih =>
-    unfold settle at h
-    split at h
-    · exact List.mem_cons_of_mem _ (ih h)
-    · split at h
-      · exact List.mem_cons_of_mem _ (ih h)
-      · rcases List.mem_cons.mp h with rfl | h
-        · exact List.mem_cons_self
-        · exact List.mem_cons_of_mem _ (ih h)
-
 theorem noted_move (h : Inj p) (notes : List Note) (c : Cell) (task part : Nat) :
     ((notes.map (·.move p)).find? (·.cell = c.move p)).any (fun n => n.task = task && n.part = part)
       = (notes.find? (·.cell = c)).any (fun n => n.task = task && n.part = part) := by
@@ -647,7 +634,7 @@ theorem act_alike (h : MemAlike p m m') (op : Op) (hb : op.below m'.rows = true)
   | settle task =>
     exact { h with
       notes := by simp only [Op.move, Mem.act, h.notes]; exact settle_move h.inj task [] _
-      notesBelow := fun n hn => h.notesBelow n (settle_mem' hn) }
+      notesBelow := fun n hn => h.notesBelow n (settle_mem hn) }
   | keep q =>
     have kept (c : Cell) : (c.move p).kept q = c.kept q := by cases c <;> rfl
     refine { h with notes := ?_, cells := ?_, notesBelow := ?_, cellsBelow := ?_, free := ?_, free' := ?_ }
@@ -710,8 +697,6 @@ theorem make_alike (h : MemAlike p m m') (next : p m'.rows = m.rows) : MemAlike 
 structure Fine (x : Plan) (rows : Nat) : Prop where
   below : x.Below rows
   noMake : .make ∉ x.ops
-
-theorem no_make {ops : List Op} (h : ∀ op ∈ ops, op.below 0 = true ∧ op ≠ .make) : .make ∉ ops := fun hm => (h _ hm).2 rfl
 
 theorem stop_noMake (k : Control) (q : Task → Bool) : .make ∉ (k.stop q).ops := by
   intro h

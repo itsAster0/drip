@@ -353,6 +353,19 @@ theorem newest_map {f : Write → Write} (hf : ∀ w, (f w).cell = w.cell) (log 
   funext w
   simp [hf]
 
+theorem settle_mem {task : Nat} {final : List Cell} {notes : List Note} (h : n ∈ Live.settle task final notes) : n ∈ notes := by
+  induction notes generalizing final with
+  | nil => simp [Live.settle] at h
+  | cons x rest ih =>
+    unfold Live.settle at h
+    split at h
+    · exact List.mem_cons_of_mem _ (ih h)
+    · split at h
+      · exact List.mem_cons_of_mem _ (ih h)
+      · rcases List.mem_cons.mp h with rfl | h
+        · exact List.mem_cons_self
+        · exact List.mem_cons_of_mem _ (ih h)
+
 theorem settle_gone {final : List Cell} (hc : c ∈ final) (notes : List Note) :
     ∀ n ∈ Live.settle task final notes, n.cell ≠ c := by
   induction notes generalizing final with

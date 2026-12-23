@@ -208,19 +208,6 @@ theorem relink_mem {taken : Note → Bool} {notes : List Note} (h : n ∈ relink
       · obtain ⟨y, hy, h⟩ := ih h
         exact ⟨y, by simp [hy], h⟩
 
-theorem settle_mem {task : Nat} {final : List Cell} {notes : List Note} (h : n ∈ settle task final notes) : n ∈ notes := by
-  induction notes generalizing final with
-  | nil => simp [settle] at h
-  | cons x rest ih =>
-    unfold settle at h
-    split at h
-    · exact List.mem_cons_of_mem _ (ih h)
-    · split at h
-      · exact List.mem_cons_of_mem _ (ih h)
-      · rcases List.mem_cons.mp h with rfl | h
-        · exact List.mem_cons_self
-        · exact List.mem_cons_of_mem _ (ih h)
-
 /-- Each note after an operation was there, or is about what was written. -/
 theorem act_notes {m : Mem} {op : Op} (h : n ∈ (m.act op).notes) :
     (∃ x ∈ m.notes, x.task = n.task ∧ x.cell = n.cell) ∨ ∃ part v, op = .write n.task part n.cell v := by
