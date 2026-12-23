@@ -264,6 +264,61 @@ theorem parts_load : let old := splits false (part 6 false) (part 7 false)
       .ended 4 .done (some 9), .ended 3 .done (some 8), .ended 2 .done (some 8)] ∧
       (after old steps).control.code.map (·.1) = [7] := by decide
 
+/-! ## Sources with inputs
+
+Source 7 with one input, such as `seats(bus)`. Each set of inputs has a scope of kind 2, whose key is the input. -/
+
+def seats : Module := ⟨[⟨0, 5, 0⟩, ⟨2, 7, 0⟩], [(7, [.call 1 7 0 false, .done 1]),
+  (1, [.peek 1 0 2 5 7, .peek 2 0 2 6 7, .write 0 5 1, .done 2])]⟩
+
+/-- Two buses are on the screen, and the answers come in the other order. Each goes to its own. -/
+theorem inputs_apart : let steps := [.entry 1 2 5 true, .refresh 2 7, .entry 1 2 6 true, .refresh 5 7, .answer 7 (some 60), .answer 4 (some 50)]
+    seen seats steps = [.opened 2, .began 3 0, .start 4 7 (some 5), .opened 5, .began 6 0, .start 7 7 (some 6),
+      .ended 6 .done (some 60), .ended 3 .done (some 50)] ∧
+    state (after seats steps) 2 7 = .num 50 ∧ state (after seats steps) 5 7 = .num 60 := by decide
+
+/-- The simpler rule: one value for the source, and state 8 says which bus it's for. The second refresh joins the fetch for bus 5,
+so bus 6 shows the seats of bus 5. -/
+def seatsOnce : Module := ⟨[⟨0, 7, 0⟩, ⟨0, 8, 0⟩], [(1, [.write 0 8 0, .done 0]), (7, [.read 1 0 8, .call 1 7 1 false, .done 1])]⟩
+theorem input_shared : let steps := [.event 1 1 5, .refresh 1 7, .event 1 1 6, .refresh 1 7, .answer 4 (some 50)]
+    seen seatsOnce steps = [.began 2 0, .ended 2 .done (some 5), .began 3 0, .start 4 7 (some 5), .began 5 0,
+      .ended 5 .done (some 6), .joined 3, .ended 3 .done (some 50)] ∧
+    state (after seatsOnce steps) 1 8 = .num 6 ∧ state (after seatsOnce steps) 1 7 = .num 50 := by decide
+
+/-- Another simpler rule: as with other scopes, the next key closes the one before. Two rows of a list would cancel each other. -/
+def seatsTurns : Module := ⟨[⟨2, 7, 0⟩], [(1, [.enter 0 2 5, .done 0]), (2, [.enter 0 2 6, .done 0]), (7, [.call 1 7 0 false, .done 1])]⟩
+theorem input_closes : seen seatsTurns [.event 1 1 0, .refresh 3 7, .event 1 2 0]
+    = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .start 5 7 (some 5), .began 6 0, .cancel 5,
+      .ended 4 .stopped none, .closed 3, .opened 7, .ended 6 .done (some 0)] := by decide
+
+/-- Bus 5 leaves the screen while it's fetched. Only its own fetch is cancelled. -/
+theorem input_leaves : seen seats [.entry 1 2 5 true, .refresh 2 7, .entry 1 2 6 true, .refresh 5 7, .leave 2 7, .answer 7 (some 60)]
+    = [.opened 2, .began 3 0, .start 4 7 (some 5), .opened 5, .began 6 0, .start 7 7 (some 6), .cancel 4,
+      .ended 3 .stopped none, .ended 6 .done (some 60)] := by decide
+
+/-- Bus 5 has its answer, leaves and comes back. If it's forgotten as soon as it leaves (0 kept), the page is empty again. -/
+theorem input_kept : let away kept := after seats [.entry 1 2 5 true, .refresh 2 7, .answer 4 (some 50), .leave 2 7, .forget kept, .entry 1 2 5 true]
+    state (away 1) 2 7 = .num 50 ∧ (away 1).control.scopes.map (·.num) = [1, 2] ∧
+    state (away 0) 2 7 = .num 0 ∧ (away 0).control.scopes.map (·.num) = [1, 6] := by decide
+
+/-- Of two that left, the one that left last is kept, not the one that came last. -/
+theorem input_order : (after seats [.entry 1 2 5 true, .entry 1 2 6 true, .leave 3 7, .leave 2 7, .forget 1]).control.scopes.map (·.num)
+    = [1, 2] := by decide
+
+/-- An event asks for bus 5, and no screen shows it. It isn't forgotten while it's fetched, or the answer would be lost. -/
+theorem input_busy : let steps := [.entry 1 2 5 false, .refresh 2 7, .forget 0, .answer 4 (some 50)]
+    seen seats steps = [.opened 2, .began 3 0, .start 4 7 (some 5), .ended 3 .done (some 50)] ∧
+    state (after seats steps) 2 7 = .num 50 ∧ (after seats (steps ++ [.forget 0])).control.scopes.map (·.num) = [1] := by decide
+
+/-- Bus 5 is forgotten and shown again. The answer to the first fetch comes now, and it's for a number that is gone. -/
+theorem input_late : let steps := [.entry 1 2 5 true, .refresh 2 7, .leave 2 7, .forget 0, .entry 1 2 5 true, .answer 4 (some 50)]
+    seen seats steps = [.opened 2, .began 3 0, .start 4 7 (some 5), .cancel 4, .ended 3 .stopped none, .closed 2, .opened 6,
+      .dropped 4] ∧ state (after seats steps) 6 7 = .num 0 := by decide
+
+/-- An event reads `seats(5).value` and `seats(6).value`. Nobody ever asked for 6, so it holds nothing, and reading doesn't change that. -/
+theorem input_read : let steps := [.entry 1 2 5 true, .refresh 2 7, .answer 4 (some 50), .event 1 1 0]
+    state (after seats steps) 1 5 = .num 50 ∧ (after seats steps).control.scopes.map (·.num) = [1, 2] := by decide
+
 /-- A `single fn` that calls itself waits for itself. Nothing but closing its scope ends that. -/
 def itself : Module := ⟨[], [(2, [.single 1 2 0 0 false, .done 1]), (1, [.single 1 2 0 0 false, .done 1])]⟩
 theorem waits_for_itself : ((after itself [.event 1 1 0]).control.tasks.map fun t => (t.id, t.wait)) = [(2, .run 3), (3, .run 3)]

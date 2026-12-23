@@ -14,6 +14,7 @@ steps: [Live.lean](../model/Drip/Live.lean). Names in `code` below are theorems 
 | State is compared by its shape | No account is open. An old task waits, the new version changes a type in `Account`, the old task opens one (`compare_code`) | Compare the new code with the loaded code |
 | The old code goes after its last task | A task waits, swap, a task waits, swap, and so on: no limit (`third_version`) | At most two versions |
 | When a task ends, its notes go (this page, before it had parts) | A part sets 2 and ends, then the event fails. If the part's notes went with it, 2 would stay (`part_settles`) | What a part changed belongs to the task around it |
+| A scope opens one key at a time, and a refresh joins the fetch that runs. Both taken for `seats(bus)` | Two rows show bus 5 and 6: one closes the other (`input_closes`). Or 6 joins the fetch for 5 and shows its seats (`input_shared`) | A small scope for each set of inputs, and many can be open |
 | A second call of a `single fn` joins the first | It runs in the old version, new code calls it and gets the old type (`single_waits`) | Join only a run of the same version |
 
 ## Rules
@@ -57,6 +58,19 @@ starts in the scopes and the version of the one around it. That one waits until 
 - **A `single fn` that a part calls isn't a part.** It goes on when the part is cancelled, because others may wait for it (`part_shares`). Two
   parts that call the same one share its run (`parts_join`).
 
+**Sources with inputs**, such as `seats(bus)`. **Each set of inputs has a small scope of its own**, inside the scope where the source is
+declared. Its key is the inputs. Its value, age, error and fetch belong to it, so the rules for scopes and answers do the rest:
+an answer for bus 5 never reaches bus 6 (`inputs_apart`). It differs from other scopes in three ways:
+- **Many are open at once.** Opening one closes no other. The same inputs find the same one.
+- **It leaves the screen:** its own fetch is cancelled, and no other (`input_leaves`). What it holds stays, so coming back shows no empty
+  page (`input_kept`).
+- **It's forgotten later.** After one leaves, the 32 that left last are kept. When the phone is short of memory, none is. A forgotten
+  one is closed: its state goes, and an old answer is dropped, also when the same inputs are shown again (`input_late`). What a
+  screen shows, or a task still fetches, is never forgotten (`input_busy`).
+
+An event may ask for one that no screen shows. It counts as left from then on. Reading the value of inputs that nobody asked for
+gives the empty value and makes nothing (`input_read`). When the scope around it closes, all of them go.
+
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
@@ -73,6 +87,8 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | The rule for undo | `state_is_history` `undo_leaves_others` |
 | While a part is there, the task around it waits for its parts, in the same scopes and version. When a task goes on, none is left | `waits_for_parts` `parts_are_over` |
 | `else undo` leaves nothing that the event or any of its parts ever wrote. One in a part goes outwards | `undo_is_whole` `undo_goes_out` |
+| Each set of inputs has one place. What a task for one of them does never reaches another | `one_input` `input_stays_apart` |
+| Forgetting stops no task. What a screen shows stays, and so do those that left last | `forget_stops_nobody` `forget_keeps` |
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
 
 ## Not proved, or not in the model
@@ -81,6 +97,8 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
 - Merging lists by `key`, `saved`, `on` with its queue, `get()`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
+- When a value is old, `fresh for` and `keep for`. Each set of inputs has its own `updated`, and the clock is outside.
+- That no more than the wanted number stay after forgetting. The traces test it.
 - Records belong to no scope. `reads_own` and `changes_own` are about state, not about the fields of records.
 
 ## Traces
@@ -110,6 +128,8 @@ is at the top of [Orders.lean](../model/Orders.lean). `drip-live rules` finds th
 | A scope closes while a like waits that changed state of the app. Nobody hears whether it worked (`stopped_stays`) | The change stays. A warning when an event changes outer state and then waits with `else undo` |
 | A `single fn` calls itself, also through others, and waits for ever (`waits_for_itself`) | Doesn't build |
 | A `single fn` has a bug, or uses `else undo`. What do its callers get? | A bug stops them too. `else undo` takes back its own changes, counts as a failure, and builds only in a `T!` |
+| How many sources with inputs are kept after they leave the screen? | 32 in the whole app. `saved` ones are on the phone anyway |
+| `else undo` in one part: only that part, or the whole event (`undo_in_part`)? | The whole event, as in a function that it calls |
 | Code outside calls `account.page()`, or keeps `account` and uses it after it closed. Not in the model | While it runs, the task belongs to that scope too. Using a closed one stops the task |
 | A state of the app keeps a record of an account, and the next account reads it (`record_outlives`) | Allowed, because the code says so. A warning when it builds |
 | An event reads the state of a view that is gone. The spec only speaks of changes | As for a scope: its state stays until the last event that sees it ends |

@@ -366,6 +366,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
   | num => exact go .rfl
   | add => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | read => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
+  | peek => simp only [exec]; split <;> exact go .rfl
   | write => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
   | make => exact go .rfl
   | get => simp only [exec]; split <;> first | exact go .rfl | exact over _ _ _
@@ -518,7 +519,20 @@ theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.o
       · exact h
       · exact tidy_nest (start_nest (stops _) ..)
     · exact start_nest h ..
-  | leave => exact tidy_nest (stops _)
+  | leave scope name =>
+    have he := leave_ops k scope name
+    have hs := stops (·.fetches scope name)
+    refine tidy_nest ⟨he.2.1 ▸ hs.waits.mono he.2.2.2, fun x hx => ?_⟩
+    rw [he.2.2.1, hr] at hx
+    cases hx
+  | entry scope kind key shown =>
+    have he := entry_tasks k scope kind key shown
+    refine ⟨?_, fun x hx => ?_⟩
+    · show Nested (k.entry ..).control.tasks (k.entry ..).control.next
+      exact he.1 ▸ h.waits.mono he.2.2.2.1
+    · rw [show (k.outside (.entry scope kind key shown)).control.running = k.running from he.2.1, hr] at hx
+      cases hx
+  | forget kept => exact tidy_nest ⟨shut_nested h.waits _, fun x hx => absurd (hr.symm.trans hx) (by simp)⟩
   | load new now =>
     simp only [Control.outside]
     apply tidy_nest

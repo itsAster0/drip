@@ -378,6 +378,7 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
   | num => simp [exec]
   | add => simp only [exec]; split <;> first | exact bug | simp
   | read => simp only [exec]; split <;> first | exact bug | simp
+  | peek => simp only [exec]; split <;> simp
   | write up name a =>
     simp only [exec]
     split
@@ -494,7 +495,9 @@ theorem plan_isOf (hg : Good k) (hn : Nest k) (m : Mem) (s : Step) (hs : ∀ new
           simp only [Plan.andThen, start_ops, List.append_nil]
           exact stop_ops _ _ _ _
       · exact ⟨[], by simp, .inl (start_ops ..)⟩
-    | leave => exact tidy_isOf (stop_ops _ _ _ _)
+    | leave scope name => exact tidy_isOf ((leave_ops k scope name).1 ▸ stop_ops _ _ _ _)
+    | entry scope kind key shown => exact ⟨[], by simp, .inl (entry_tasks k scope kind key shown).2.2.2.2⟩
+    | forget => exact tidy_isOf (stop_ops _ _ _ _)
     | load new now => exact absurd rfl (hs new now)
     | go => exact none
     | move => exact none
@@ -671,16 +674,27 @@ theorem changes_own (h : Reached e) (s : Step) (load : ∀ new now, s ≠ .load 
     · exact .inl rfl
   | _ => exact planned rfl rfl
 
-/-- **What a task does depends only on its own scopes and on records.** The state of any other scope could be anything. -/
+/-- **What a task does depends only on its own scopes, on sources with inputs right inside them, and on records.** The state
+of any other scope could be anything. -/
 theorem reads_own (k : Control) (t : Task) (i : Ins) (m m' : Mem) (rows : m.rows = m'.rows)
     (records : ∀ r name, look (.field r name) m.cells = look (.field r name) m'.cells)
-    (own : ∀ scope ∈ t.scopes, ∀ name, look (.slot scope name) m.cells = look (.slot scope name) m'.cells) :
+    (own : ∀ scope ∈ t.scopes, ∀ name, look (.slot scope name) m.cells = look (.slot scope name) m'.cells)
+    (inside : ∀ s ∈ k.scopes, ∀ up, s.chain.drop 1 = t.scopes.drop up → ∀ name,
+      look (.slot s.num name) m.cells = look (.slot s.num name) m'.cells) :
     exec k m t i = exec k m' t i := by
   cases i with
   | read r up name =>
     simp only [exec]
     split
     · next hs => rw [own _ (List.mem_of_getElem? hs)]
+    · rfl
+  | peek r up kind key name =>
+    simp only [exec]
+    split
+    · next s hf =>
+      have hs := List.find?_some hf
+      simp only [Scope.isIn, Bool.and_eq_true, decide_eq_true_eq] at hs
+      rw [inside s (List.mem_of_find?_eq_some hf) up hs.1.2.2]
     · rfl
   | get r a name =>
     simp only [exec]

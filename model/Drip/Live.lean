@@ -17,6 +17,8 @@ inductive Ins where
   | read (r up name : Nat)
   | write (up name a : Nat)
   | make (r : Nat)
+  /-- State of the source with inputs of this kind and key right inside that scope. 0 when it isn't kept -/
+  | peek (r up kind key name : Nat)
   | get (r a name : Nat)
   | set (a name r : Nat)
   /-- Asks the phone or a plugin, and waits. `undo` stands for `else undo`. Without it, a failure gives 0. -/
@@ -103,6 +105,16 @@ structure Task where
   outers : List Nat := []
   deriving DecidableEq, Repr
 
+/-- Who keeps a scope. A source with inputs has a scope of its own for each set of inputs, which is its key. Many of one
+kind can be open. Nobody closes them, so they are forgotten at some time after no screen shows them. -/
+inductive Stay where
+  /-- A usual scope -/
+  | always
+  | shown
+  /-- No screen shows it. The number grows with time -/
+  | left (since : Nat)
+  deriving DecidableEq, Repr
+
 structure Scope where
   num : Nat
   kind : Nat
@@ -111,6 +123,7 @@ structure Scope where
   chain : List Nat
   /-- A closed scope stays until the running task pauses or ends. -/
   live : Bool := true
+  stay : Stay := .always
   deriving DecidableEq, Repr
 
 /-- Everything apart from memory. -/
@@ -326,6 +339,44 @@ def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :
         scopes := p.control.scopes ++ [{ num := k.next, kind, key, chain := k.next :: chain }] }
       outs := p.outs ++ [.opened k.next] }
 
+/-! ## Sources with inputs -/
+
+/-- The one with this key right inside `chain` -/
+def Control.find (k : Control) (chain : List Nat) (kind key : Nat) : Option Scope :=
+  k.scopes.find? fun s => s.live && s.isIn chain kind && s.key = key
+
+def Control.mark (k : Control) (scope : Nat) (stay : Stay) : Control :=
+  { k with scopes := k.scopes.map fun s => if s.num = scope then { s with stay } else s }
+
+/-- Finds the scope for these inputs, or adds it. **The others of its kind stay.** `shown` says that a screen shows it. -/
+def Control.entry (k : Control) (scope kind key : Nat) (shown : Bool) : Plan :=
+  match k.scopes.find? fun s => s.num = scope && s.live with
+  | none => { control := k, outs := [.refused] }
+  | some home => match k.find home.chain kind key with
+    | some s => { control := if shown then k.mark s.num .shown else k }
+    | none =>
+      { control := { k with
+          next := k.next + 1
+          scopes := k.scopes ++ [{ num := k.next, kind, key, chain := k.next :: home.chain
+                                   stay := if shown then .shown else .left k.next }] }
+        outs := [.opened k.next] }
+
+/-- Some task waits in this scope, or in one inside it. -/
+def Control.isBusy (k : Control) (s : Scope) : Bool :=
+  k.tasks.any fun t => t.scopes.any fun n => k.scopes.any fun c => c.num = n && c.chain.contains s.num
+
+def Scope.since (s : Scope) : Nat := match s.stay with
+  | .left n => n
+  | _ => 0
+
+/-- Nobody shows it, and no task needs it. -/
+def Control.isIdle (k : Control) (s : Scope) : Bool :=
+  s.live && (match s.stay with | .left _ => true | _ => false) && !k.isBusy s
+
+/-- Of the sources with inputs that nobody needs, the `kept` that were left last stay. -/
+def Control.forget (k : Control) (kept : Nat) : Plan :=
+  k.shut fun s => k.isIdle s && kept ≤ (k.scopes.filter fun o => k.isIdle o && s.since < o.since).length
+
 /-! ## Steps -/
 
 /-- It's the run of this `single fn` in that scope. -/
@@ -359,6 +410,9 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
     | some scope => go next [.write t.id t.part (.slot scope name) (reg a)]
     | none => endBug k t
   | .make r => go (put r (.row m.rows)) [.make]
+  | .peek r up kind key name => match k.find (t.scopes.drop up) kind key with
+    | some s => go (put r (look (.slot s.num name) m.cells))
+    | none => go (put r (.num 0))
   | .get r a name => match reg a with
     | .row x => go (put r (look (.field x name) m.cells))
     | .num _ => endBug k t
@@ -420,6 +474,10 @@ inductive Step where
   | refresh (scope name : Nat)
   /-- No screen shows the source any more -/
   | leave (scope name : Nat)
+  /-- A source with inputs is shown, or asked for without a screen. Its number is for `refresh` and `leave` -/
+  | entry (scope kind key : Nat) (shown : Bool)
+  /-- Forgets sources with inputs that nobody needs, apart from so many -/
+  | forget (kept : Nat)
   /-- A new version. `now` is for developing: it stops tasks that are in the way -/
   | load (new : Module) (now : Bool)
   /-- Cleanup: two rows change places -/
@@ -440,12 +498,45 @@ def Control.start (k : Control) (scope fn : Nat) (job : Job) (input : Val) : Pla
     else { control := k, outs := [.refused] }
   | _, _ => { control := k, outs := [.refused] }
 
+/-- What a fetch starts with. For a source with inputs, that's the inputs -/
+def Control.keyOf (k : Control) (scope : Nat) : Int := ((k.scopes.find? (·.num = scope)).map (·.key)).getD 0
+
 def Task.fetches (scope name : Nat) (t : Task) : Bool := t.job = .source name && t.scopes.head? = some scope
 
 /-- Runs `more` after `first`. -/
 def Plan.andThen (first : Plan) (more : Control → Plan) : Plan :=
   let p := more first.control
   { p with ops := first.ops ++ p.ops, outs := first.outs ++ p.outs }
+
+/-- Its fetch is cancelled. What it holds stays. -/
+def Control.leave (k : Control) (scope name : Nat) : Plan :=
+  let p := k.stop (·.fetches scope name)
+  if k.scopes.any fun s => s.num = scope && s.stay = .shown then
+    { p with control := { p.control.mark scope (.left k.next) with next := k.next + 1 } }
+  else p
+
+/-! What these steps leave alone -/
+
+theorem entry_tasks (k : Control) (scope kind key : Nat) (shown : Bool) :
+    (k.entry scope kind key shown).control.tasks = k.tasks ∧ (k.entry scope kind key shown).control.running = k.running ∧
+    (k.entry scope kind key shown).control.code = k.code ∧ k.next ≤ (k.entry scope kind key shown).control.next ∧
+    (k.entry scope kind key shown).ops = [] := by
+  unfold Control.entry
+  split
+  · exact ⟨rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+  · split
+    · split <;> exact ⟨rfl, rfl, rfl, Nat.le_refl _, rfl⟩
+    · exact ⟨rfl, rfl, rfl, Nat.le_succ _, rfl⟩
+
+theorem leave_ops (k : Control) (scope name : Nat) :
+    (k.leave scope name).ops = (k.stop (·.fetches scope name)).ops ∧
+    (k.leave scope name).control.tasks = (k.stop (·.fetches scope name)).control.tasks ∧
+    (k.leave scope name).control.running = k.running ∧ k.next ≤ (k.leave scope name).control.next := by
+  unfold Control.leave
+  simp only
+  split
+  · exact ⟨rfl, rfl, rfl, Nat.le_succ _⟩
+  · exact ⟨rfl, rfl, rfl, Nat.le_refl _⟩
 
 /-- A new version comes between events. At most two stay: the newest, and one that tasks still need. -/
 def Control.load (k : Control) (new : Module) (now : Bool) : Plan :=
@@ -478,9 +569,11 @@ def Control.outside (k : Control) : Step → Plan
   | .refresh scope name => match k.tasks.find? (·.fetches scope name) with
     | some t =>
       if k.code.head?.map (·.1) = some t.ver then { control := k, outs := [.joined t.id] }
-      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num 0)).tidy
-    | none => k.start scope name (.source name) (.num 0)
-  | .leave scope name => (k.stop (·.fetches scope name)).tidy
+      else ((k.stop (·.fetches scope name)).andThen fun k => k.start scope name (.source name) (.num (k.keyOf scope))).tidy
+    | none => k.start scope name (.source name) (.num (k.keyOf scope))
+  | .leave scope name => (k.leave scope name).tidy
+  | .entry scope kind key shown => k.entry scope kind key shown
+  | .forget kept => (k.forget kept).tidy
   | .load new now => (k.load new now).tidy
   | _ => { control := k }
 

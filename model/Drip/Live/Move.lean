@@ -920,6 +920,15 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
       rw [this]
       exact goes r _ (h.mem.cellsBelow _)
     · exact bug
+  | peek r up kind key name =>
+    simp only [exec, show (t.move p).scopes = t.scopes from rfl, show (k.move p).find = k.find from rfl]
+    split
+    · next s _ =>
+      have := h.mem.cells (.slot s.num name) rfl
+      simp only [Cell.move] at this
+      rw [this]
+      exact goes r _ (h.mem.cellsBelow _)
+    · exact goes r (.num 0) rfl
   | write up name a =>
     simp only [exec, show (t.move p).scopes = t.scopes from rfl, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg]
     split
@@ -1123,6 +1132,32 @@ theorem load_move (p : Nat → Nat) (k : Control) (new : Module) (now : Bool) :
     · simp [Plan.move, Control.move, Op.move]
     · intro t; rfl
 
+theorem entry_move (p : Nat → Nat) (k : Control) (scope kind key : Nat) (shown : Bool) :
+    (k.move p).entry scope kind key shown = (k.entry scope kind key shown).move p := by
+  unfold Control.entry
+  rw [show (k.move p).scopes = k.scopes from rfl, show (k.move p).find = k.find from rfl]
+  split
+  · rfl
+  · split
+    · split <;> rfl
+    · rfl
+
+theorem leave_move (p : Nat → Nat) (k : Control) (scope name : Nat) :
+    (k.move p).leave scope name = (k.leave scope name).move p := by
+  have hq (t : Task) : (t.move p).fetches scope name = t.fetches scope name := by
+    obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
+    cases j <;> rfl
+  unfold Control.leave
+  simp only [stop_move p k hq, show (k.move p).scopes = k.scopes from rfl]
+  split <;> rfl
+
+theorem forget_move (p : Nat → Nat) (k : Control) (kept : Nat) : (k.move p).forget kept = (k.forget kept).move p := by
+  have busy (s : Scope) : (k.move p).isBusy s = k.isBusy s := any_move (fun _ => rfl) _
+  have idle : (k.move p).isIdle = k.isIdle := by funext s; unfold Control.isIdle; rw [busy]
+  unfold Control.forget
+  rw [idle, shut_move]
+  rfl
+
 theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
     (k.move p).outside s = (k.outside s).move p ∧ Fine (k.outside s) n := by
   have none (outs : List Out) : Fine { control := k, outs } n := ⟨⟨hk, by simp⟩, by simp⟩
@@ -1188,18 +1223,19 @@ theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
     simp only [Control.outside]
     rw [show (k.move p).tasks.find? (·.fetches scope name) = (k.tasks.find? (·.fetches scope name)).map (·.move p) from find_move hq _]
     cases hf : k.tasks.find? (·.fetches scope name) with
-    | none => exact ⟨start_move p k scope name rfl 0, start_below hk scope name _ rfl, by simp [start_noMake]⟩
+    | none => exact ⟨start_move p k scope name rfl (k.keyOf scope), start_below hk scope name _ rfl, by simp [start_noMake]⟩
     | some t =>
       simp only [Option.map_some, show (t.move p).ver = t.ver from rfl, show (k.move p).code = k.code from rfl]
       split
       · exact ⟨rfl, none _⟩
       · have hs := stop_below hk (·.fetches scope name)
-        have h2 := start_below (i := 0) hs.control scope name (.source name) rfl
+        have h2 := start_below (i := k.keyOf scope) hs.control scope name (.source name) rfl
         constructor
         · rw [← tidy_move, stop_move p k hq]
           congr 1
           unfold Plan.andThen
-          simp only [Plan.move, start_move p _ scope name (job := .source name) rfl 0, List.map_append]
+          simp only [Plan.move, show ∀ c : Control, (c.move p).keyOf scope = c.keyOf scope from fun _ => rfl,
+            start_move p _ scope name (job := .source name) rfl, List.map_append]
         · refine tidy_fine ⟨⟨h2.control, fun op ho => ?_⟩, ?_⟩
           · rcases List.mem_append.mp ho with ho | ho
             · exact hs.ops op ho
@@ -1207,10 +1243,26 @@ theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
           · simp only [Plan.andThen, start_noMake, List.append_nil]
             exact stop_noMake _ _
   | leave scope name =>
-    have hq (t : Task) : (t.move p).fetches scope name = t.fetches scope name := by
-      obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
-      cases j <;> rfl
-    exact ⟨by simp only [Control.outside, stop_move p k hq, tidy_move], tidy_fine ⟨stop_below hk _, stop_noMake _ _⟩⟩
+    have he := leave_ops k scope name
+    have hs := stop_below hk (·.fetches scope name)
+    refine ⟨by simp only [Control.outside, leave_move, tidy_move], tidy_fine ⟨⟨?_, he.1 ▸ hs.ops⟩, he.1 ▸ stop_noMake _ _⟩⟩
+    have hc := hs.control
+    unfold Control.below at hc ⊢
+    rw [he.2.1, he.2.2.1]
+    exact hc
+  | entry scope kind key shown =>
+    have he := entry_tasks k scope kind key shown
+    refine ⟨entry_move p k scope kind key shown, ⟨⟨?_, ?_⟩, ?_⟩⟩
+    · show (k.entry ..).control.below n = true
+      unfold Control.below at hk ⊢
+      rw [he.1, he.2.1]
+      exact hk
+    · show ∀ op ∈ (k.entry scope kind key shown).ops, _
+      rw [he.2.2.2.2]; simp
+    · show ¬Op.make ∈ (k.entry scope kind key shown).ops
+      rw [he.2.2.2.2]; simp
+  | forget kept =>
+    exact ⟨by simp only [Control.outside, forget_move, tidy_move], tidy_fine ⟨shut_below hk _, stop_noMake (k.closing _) _⟩⟩
   | load new now =>
     refine ⟨by simp only [Control.outside, load_move, tidy_move], tidy_fine ⟨load_below hk new now, ?_⟩⟩
     unfold Control.load

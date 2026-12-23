@@ -480,6 +480,7 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
   | num => exact go .rfl
   | add => simp only [exec]; split <;> first | exact go .rfl | exact bug
   | read => simp only [exec]; split <;> first | exact go .rfl | exact bug
+  | peek => simp only [exec]; split <;> exact go .rfl
   | write => simp only [exec]; split <;> first | exact wrote _ _ | exact bug
   | make => exact go .rfl
   | get => simp only [exec]; split <;> first | exact go .rfl | exact bug
@@ -652,7 +653,17 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : 
         simp only [Plan.andThen, List.foldl_append]
         exact start_owned (k := (k.stop (·.fetches scope name)).control) hr (stop_owned hg.tasks hn _ _ hl) ..
     · exact start_owned hr hl ..
-  | leave => exact tidy_owned (stop_owned hg.tasks hn _ _ hl)
+  | leave scope name =>
+    have he := leave_ops k scope name
+    apply tidy_owned
+    rw [he.1]
+    exact (stop_owned hg.tasks hn _ _ hl).scopes he.2.2.1 he.2.1 he.2.2.2
+  | entry scope kind key shown =>
+    have he := entry_tasks k scope kind key shown
+    show Owned (k.entry ..).control ((k.entry ..).ops.foldl _ log)
+    rw [he.2.2.2.2]
+    exact hl.scopes he.2.1 he.1 he.2.2.2.1
+  | forget kept => exact tidy_owned (shut_owned hg.tasks hn _ _ hl)
   | load new now =>
     simp only [Control.outside]
     apply tidy_owned

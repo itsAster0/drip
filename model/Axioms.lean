@@ -30,6 +30,10 @@ import Drip
 #print axioms Drip.Live.parts_are_over
 #print axioms Drip.Live.undo_is_whole
 #print axioms Drip.Live.undo_goes_out
+#print axioms Drip.Live.one_input
+#print axioms Drip.Live.input_stays_apart
+#print axioms Drip.Live.forget_stops_nobody
+#print axioms Drip.Live.forget_keeps
 #print axioms Drip.Live.Cases.all_loses
 #print axioms Drip.Live.Cases.mine_leaves
 #print axioms Drip.Live.Cases.same_forgets
@@ -59,6 +63,15 @@ import Drip
 #print axioms Drip.Live.Cases.stopped_stays
 #print axioms Drip.Live.Cases.single_joins
 #print axioms Drip.Live.Cases.single_waits
+#print axioms Drip.Live.Cases.inputs_apart
+#print axioms Drip.Live.Cases.input_shared
+#print axioms Drip.Live.Cases.input_closes
+#print axioms Drip.Live.Cases.input_leaves
+#print axioms Drip.Live.Cases.input_kept
+#print axioms Drip.Live.Cases.input_order
+#print axioms Drip.Live.Cases.input_busy
+#print axioms Drip.Live.Cases.input_late
+#print axioms Drip.Live.Cases.input_read
 #print axioms Drip.Live.Cases.waits_for_itself
 #print axioms Drip.Live.Cases.close_own
 #print axioms Drip.Live.Cases.record_outlives
