@@ -1,0 +1,200 @@
+//! The pages of `drip guide`: they are printed, short, and their code is right.
+
+use drip_compiler::{Error, format};
+use std::process::Command;
+
+const TOPICS: [&str; 9] = [
+    "habits", "types", "errors", "sources", "state", "screens", "looks", "plugins", "tests",
+];
+
+/// The spec allows this and the reader doesn't yet, so it is only in the text and never in a block.
+const REFUSED: &str = "fail(err, \"";
+
+fn drip(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(args)
+        .output()
+        .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (
+        out.status.code().unwrap(),
+        text(out.stdout),
+        text(out.stderr),
+    )
+}
+
+fn page(name: &str) -> String {
+    let path = format!("{}/../../docs/guide/{name}.md", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+/// Every block of code in a page, with the line it starts on.
+fn blocks(page: &str) -> Vec<(usize, String)> {
+    let mut blocks = vec![];
+    let mut open: Option<(usize, String)> = None;
+    for (at, line) in page.lines().enumerate() {
+        if line.starts_with("```") {
+            match open.take() {
+                Some(block) => blocks.push(block),
+                None => open = Some((at + 2, String::new())),
+            }
+        } else if let Some((_, code)) = &mut open {
+            code.push_str(line);
+            code.push('\n');
+        }
+    }
+    assert!(open.is_none(), "a block has no end");
+    blocks
+}
+
+/// The code between backticks in a line of text.
+fn inline(line: &str) -> Vec<&str> {
+    let parts: Vec<&str> = line.split('`').collect();
+    assert!(parts.len() % 2 == 1, "a backtick has no partner: {line}");
+    parts.into_iter().skip(1).step_by(2).collect()
+}
+
+/// A line of code as it would be in a function.
+fn in_function(code: &str) -> String {
+    format!("fn example() {{\n  {code}\n}}\n")
+}
+
+/// Formats a line that can be at the top of a file or in a function.
+fn format_line(code: &str) -> Result<String, Vec<Error>> {
+    let top = format!("{code}\n");
+    match format(&top) {
+        Ok(formatted) => Ok(formatted),
+        Err(_) => format(&in_function(code)),
+    }
+}
+
+/// The pairs in the table under a heading of habits.md.
+fn pairs(heading: &str) -> Vec<(String, String)> {
+    let page = page("habits");
+    let (_, rest) = page.split_once(&format!("## {heading}\n")).unwrap();
+    let part = rest.split("\n## ").next().unwrap();
+    let rows: Vec<_> = part
+        .lines()
+        .filter(|line| line.starts_with("| `"))
+        .map(|line| {
+            let cells: Vec<&str> = line.split(" | ").collect();
+            let code = |cell: &str| {
+                let all = inline(cell);
+                assert_eq!(all.len(), 1, "one piece of code in a cell: {line}");
+                all[0].to_string()
+            };
+            (code(cells[0]), code(cells[1]))
+        })
+        .collect();
+    assert!(rows.len() >= 15, "only {} pairs", rows.len());
+    rows
+}
+
+#[test]
+fn every_page_is_printed() {
+    let (code, text, _) = drip(&["guide"]);
+    assert_eq!(code, 0);
+    let (start, list) = text.split_at(page("guide").len());
+    assert_eq!(start, page("guide"));
+    for topic in TOPICS {
+        assert!(list.contains(&format!("drip guide {topic} ")), "{topic}");
+        assert_eq!(drip(&["guide", topic]), (0, page(topic), String::new()));
+    }
+    let files = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide"));
+    assert_eq!(files.unwrap().count(), TOPICS.len() + 1);
+}
+
+#[test]
+fn an_unknown_topic_names_the_closest() {
+    for (wrong, right) in [
+        ("source", "sources"),
+        ("Error", "errors"),
+        ("lokos", "looks"),
+        ("plugin", "plugins"),
+    ] {
+        let (code, out, text) = drip(&["guide", wrong]);
+        assert_eq!((code, out.as_str()), (2, ""));
+        let first = format!("There is no topic `{wrong}`. The closest is `drip guide {right}`\n");
+        assert!(text.starts_with(&first), "{text}");
+        assert!(text.contains("drip guide habits "), "{text}");
+    }
+    assert_eq!(drip(&["guide", "types", "errors"]).0, 2);
+}
+
+#[test]
+fn pages_are_short() {
+    // With the list of topics.
+    let lines = drip(&["guide"]).1.lines().count();
+    assert!(lines <= 200, "the guide has {lines} lines");
+    assert!(page("habits").lines().count() <= 100);
+    for topic in &TOPICS[1..] {
+        let lines = page(topic).lines().count();
+        assert!(lines <= 80, "{topic} has {lines} lines");
+    }
+}
+
+#[test]
+fn blocks_are_formatted_files() {
+    for name in TOPICS.iter().chain(&["guide"]) {
+        for (line, code) in blocks(&page(name)) {
+            let file = format!("{name}.md, block at {line}");
+            match format(&code) {
+                Ok(formatted) => assert_eq!(formatted, code, "{file}"),
+                Err(errors) => panic!("{}", errors[0].show(&file, &code)),
+            }
+        }
+    }
+}
+
+/// Code between backticks is a line of code, a type or a case. Single words such as `else` are left out.
+#[test]
+fn code_inside_the_text_can_be_read() {
+    let mut seen = 0;
+    for name in TOPICS[1..].iter().chain(&["guide"]) {
+        let page = page(name);
+        // Every second part is a block.
+        for line in page.split("```").step_by(2).flat_map(str::lines) {
+            for code in inline(line) {
+                let sign = code.starts_with('\\') || !code.contains(['(', '[', '{']);
+                if sign || code.starts_with(REFUSED) {
+                    continue;
+                }
+                seen += 1;
+                let good = format_line(code).is_ok()
+                    || format(&format!("fn example() -> {code} {{ }}")).is_ok()
+                    || format(&in_function(&format!("match a {{ {code} => 1 }}"))).is_ok();
+                assert!(good, "{name}.md: `{code}`");
+            }
+        }
+    }
+    assert!(seen >= 80, "only {seen} pieces");
+}
+
+#[test]
+fn right_habits_are_formatted() {
+    for heading in ["Wrong in how it's written", "Reads fine, but is wrong"] {
+        for (_, right) in pairs(heading) {
+            let formatted =
+                format_line(&right).unwrap_or_else(|errors| panic!("{right}: {errors:?}"));
+            let same = [format!("{right}\n"), in_function(&right)].contains(&formatted);
+            assert!(same, "{right} becomes {formatted}");
+        }
+    }
+}
+
+#[test]
+fn wrong_habits_are_wrong_as_the_page_says() {
+    for (wrong, _) in pairs("Wrong in how it's written") {
+        assert!(format_line(&wrong).is_err(), "{wrong} can be read");
+    }
+    for (wrong, _) in pairs("Reads fine, but is wrong") {
+        assert!(format_line(&wrong).is_ok(), "{wrong} can't be read");
+    }
+}
+
+/// When this fails, the tool has caught up: take the sentence out of guide.md, and this test and `REFUSED` with it.
+#[test]
+fn the_guide_names_what_the_tool_still_refuses() {
+    assert!(page("guide").contains("It also still refuses\n`fail(err, \"why\")`"));
+    assert!(format_line("fail(err, \"why\")").is_err());
+}
