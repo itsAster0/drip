@@ -3,10 +3,14 @@
 use crate::heap::Kind;
 use crate::load::load;
 use crate::run::{Halt, MOST_CALLS, go};
+use crate::value::Records;
 use crate::world::{Key, Scope, Spot, StateAt, Version, frames, way_back};
 use crate::{Failure, Slot, Vm};
-use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Code, Engine, Interpreter, Kept, Rest, Row as Place, Value};
 use drip_code::{Bug, Checked, Ins, Op, Type};
+
+/// What it costs to begin or go on, in steps. Without it, an event that only starts tasks would take minutes to use up its steps.
+const RUN: u64 = 1_000;
 
 /// Where the registers of the first function are in a stack. Before them is room for 8 results, which is the most.
 pub const FIRST: usize = 8;
@@ -136,8 +140,14 @@ impl Vm {
         self.world.tasks.push(task);
     }
 
-    /// Runs a task that isn't in `World::tasks`. What it made for the event is still there when it's `Done`.
-    pub(crate) fn resume(&mut self, task: &mut Task, engine: &mut impl Engine) -> Rest {
+    /// Runs a task that isn't in `World::tasks`. What it made for the event is still there when it's `Done`. `used` is as in
+    /// `Interpreter::run`.
+    pub(crate) fn resume(
+        &mut self,
+        task: &mut Task,
+        used: &mut u64,
+        engine: &mut impl Engine,
+    ) -> Rest {
         self.failure = None;
         if self.limits.depth == 0 {
             self.failure = Some((
@@ -150,10 +160,15 @@ impl Vm {
             task.wait = Wait::Over;
             return Rest::Bug;
         }
+        task.steps = task.steps.min(self.limits.steps.saturating_sub(*used));
+        let (steps, copies) = (task.steps, task.copies);
         // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
         // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
         // task came to rest, and cleanup started from them since then.
         let halt = unsafe { go(&mut self.heap, &mut self.world, task, engine) };
+        // Copying counts as for `Append`.
+        let took = steps - task.steps + (copies - task.copies) / 64;
+        *used = used.saturating_add(took + RUN);
         let rest = match halt {
             Halt::Done => {
                 task.wait = Wait::Done;
@@ -250,10 +265,10 @@ impl Vm {
         let version = version.number;
         let row = self.row(task);
         let first = task.stack.get(row.inputs).copied();
-        // An `Open` or a `Single` in a scope that is gone.
+        // An `Open`, a `Forget` or a `Single` in a scope that is gone.
         let of = &self.world.versions[self.world.version(version)];
         let inside = match ins.op {
-            Op::Open => of.module.scopes[k - 1].parent != 0,
+            Op::Open | Op::Forget => of.module.scopes[k - 1].parent != 0,
             Op::Single => of.module.funcs[of.module.starts[k].func as usize].inside,
             _ => false,
         };
@@ -266,7 +281,7 @@ impl Vm {
                 let effect = of.effects[k];
                 for (at, &ty) in row.takes.iter().enumerate() {
                     let value = task.stack[row.inputs + at];
-                    self.measure(value, ty, 0, &mut task.copies)?;
+                    self.measure(value, ty, Records::Copied, 0, &mut task.copies)?;
                 }
                 Rest::Ask { effect }
             }
@@ -277,19 +292,25 @@ impl Vm {
             Op::Together => Rest::Together {
                 parts: of.module.groups[k].len() as u32,
             },
-            _ => Rest::Open {
-                parent: scope,
-                kind: of.scopes[k].into(),
-                key: 0,
-            },
+            op => {
+                let (parent, kind, key) = (scope, of.scopes[k].into(), 0);
+                match op {
+                    Op::Open => Rest::Open { parent, kind, key },
+                    _ => Rest::Forget { parent, kind, key },
+                }
+            }
         };
         self.leave(task, engine)?;
-        if let Rest::Open { parent, kind, .. } = rest {
+        if let Rest::Open { parent, kind, .. } | Rest::Forget { parent, kind, .. } = rest {
             // The inputs may have moved, so it reads them only now.
             let from = usize::from(inside);
             let parts = (row.takes[from..].iter()).zip(&task.stack[row.inputs + from..]);
             let parts = parts.map(|(&ty, &value)| self.slot_of(ty, value)).collect();
             let key = self.key(kind as u16, parts);
+            if ins.op == Op::Forget {
+                task.at += 1;
+                return Ok(Rest::Forget { parent, kind, key });
+            }
             task.wait = Wait::Scope(key);
             return Ok(Rest::Open { parent, kind, key });
         }
@@ -395,23 +416,15 @@ impl Vm {
                 if open.kind != state.kind || std::mem::replace(&mut open.there[slot], true) {
                     continue;
                 }
-                if self.world.versions[version].module.states[place].saved
+                if self.world.versions[version].module.states[place]
+                    .saved
+                    .is_some()
                     && let Some(values) = engine.saved(scope, state.first)
-                    && self.restore(scope, state, &values)
+                    && self.restore(scope, state, values)
                 {
                     continue;
                 }
-                let mut task = self.new_task(0, version, state.func as usize);
-                // The task that opens this scope still has to know which records are its own.
-                task.epoch = 0;
-                if state.kind != 0 {
-                    task.stack[FIRST] = scope;
-                }
-                let before = self.failure.take();
-                let good = self.resume(&mut task, engine) == Rest::Done;
-                if good {
-                    self.failure = before;
-                }
+                let (task, good) = self.run_alone(version, state.func, scope, engine);
                 if good {
                     let count = usize::from(state.count);
                     let open = self.world.open_mut(scope).expect("nothing closed it");
@@ -433,12 +446,33 @@ impl Vm {
         bugs
     }
 
+    /// Runs a function that takes this scope or nothing, and gives a value. Whether it ended well comes with it.
+    fn run_alone(
+        &mut self,
+        version: usize,
+        func: u32,
+        scope: u64,
+        engine: &mut impl Engine,
+    ) -> (Task, bool) {
+        let mut task = self.new_task(0, version, func as usize);
+        // Without inputs, nothing reads this register before it's set.
+        task.stack[FIRST] = scope;
+        // The task that opens this scope still has to know which records are its own.
+        task.epoch = 0;
+        let before = self.failure.take();
+        let good = self.resume(&mut task, &mut 0, engine) == Rest::Done;
+        if good {
+            self.failure = before;
+        }
+        (task, good)
+    }
+
     /// Sets a state to what the phone kept, when it has the types.
-    fn restore(&mut self, scope: u64, state: StateAt, values: &[Value]) -> bool {
+    fn restore(&mut self, scope: u64, state: StateAt, kept: &Kept) -> bool {
         let slots = state.slot as usize..state.slot as usize + usize::from(state.count);
         let open = self.world.open(scope).expect("it was just opened");
         let types: Vec<u16> = open.values[slots.clone()].iter().map(|it| it.ty).collect();
-        let Some(values) = self.values(values, &types) else {
+        let Some(values) = self.kept(kept, &types) else {
             return false;
         };
         let open = self.world.open_mut(scope).expect("nothing closed it");
@@ -581,7 +615,9 @@ impl Interpreter for Vm {
     fn key_values(&self, key: u64) -> Vec<Value> {
         let key = self.world.keys.iter().find(|it| it.number == key);
         let parts = key.expect("an unknown key").parts.iter();
-        parts.map(|part| self.value(part.value, part.ty)).collect()
+        parts
+            .map(|part| self.value(part.value, part.ty, Records::Copied))
+            .collect()
     }
 
     fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
@@ -590,12 +626,39 @@ impl Interpreter for Vm {
         let count = values.take_while(|value| value.first == at.first).count();
         let open = self.world.open(scope).filter(|it| it.kind == at.kind)?;
         let values = open.values[at.slot as usize..][..count].iter();
-        let values = values.map(|it| {
-            self.measure(it.value, it.ty, 0, &mut u64::MAX.clone())
+        self.look(values.map(|it| (it.value, it.ty)))
+    }
+
+    fn row_values(&self, row: Place) -> Option<Vec<Value>> {
+        self.look(self.fields(row.record as u16, row.row as usize))
+    }
+
+    fn record(&self, column: u32) -> u32 {
+        self.heap.record_of[column as usize].into()
+    }
+
+    fn default_value(
+        &mut self,
+        version: u64,
+        func: u32,
+        engine: &mut impl Engine,
+    ) -> Option<Vec<Value>> {
+        let version = self.world.version(version);
+        let (task, good) = self.run_alone(version, func, 0, engine);
+        let of = &self.world.versions[version];
+        let results = of.module.funcs[func as usize].results.iter();
+        let results: Vec<u16> = results.map(|&ty| of.types[usize::from(ty)]).collect();
+        let values = task.stack[FIRST - results.len()..].iter().zip(results);
+        let values = values.map(|(&value, ty)| {
+            self.measure(value, ty, Records::Copied, 0, &mut u64::MAX.clone())
                 .ok()?;
-            Some(self.value(it.value, it.ty)).filter(|value| !has_scope(value))
+            Some(self.value(value, ty, Records::Copied))
         });
-        values.collect()
+        // After a bug there are no results to look at.
+        let values = if good { values.collect() } else { None };
+        self.end_event();
+        self.recycle(task);
+        values
     }
 
     fn begin(
@@ -627,7 +690,7 @@ impl Interpreter for Vm {
                 return false;
             }
         }
-        let Some(values) = self.values(&inputs, &types[first..]) else {
+        let Some(values) = self.values(inputs, &types[first..]) else {
             return false;
         };
         let mut task = self.new_task(number, at, func);
@@ -670,11 +733,11 @@ impl Interpreter for Vm {
         self.ready(task);
     }
 
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest {
         let mut task = self.take(task);
         assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
         std::mem::swap(&mut self.world.began, &mut task.began);
-        let mut rest = self.resume(&mut task, engine);
+        let mut rest = self.resume(&mut task, used, engine);
         std::mem::swap(&mut self.world.began, &mut task.began);
         if rest == Rest::Done {
             let version = &self.world.versions[self.world.version(task.version)];
@@ -703,7 +766,7 @@ impl Interpreter for Vm {
         if matches!(rest, Rest::Stopped | Rest::Bug) {
             self.end_event();
         }
-        if matches!(rest, Rest::Close { .. } | Rest::Undo) {
+        if matches!(rest, Rest::Close { .. } | Rest::Forget { .. } | Rest::Undo) {
             self.ready(task);
         } else {
             self.world.tasks.push(task);
@@ -740,14 +803,16 @@ impl Interpreter for Vm {
         assert_eq!(task.wait, Wait::Answer, "it doesn't wait for an effect");
         let row = self.row(task);
         let inputs = row.takes.iter().zip(&task.stack[row.inputs..]);
-        inputs.map(|(&ty, &value)| self.value(value, ty)).collect()
+        inputs
+            .map(|(&ty, &value)| self.value(value, ty, Records::Copied))
+            .collect()
     }
 
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
         let waits = self.world.task(task);
         assert_eq!(waits.wait, Wait::Answer, "it doesn't wait for an effect");
         let row = self.row(waits);
-        let Some(values) = self.values(&results, &row.gives) else {
+        let Some(values) = self.values(results, &row.gives) else {
             return false;
         };
         let mut task = self.take(task);
@@ -832,15 +897,6 @@ impl Interpreter for Vm {
     fn clean(&mut self, work: usize, engine: &impl Engine) -> bool {
         // SAFETY: nothing runs, so `World::kept` gives all that is used.
         unsafe { self.heap.clean_between(&self.world.kept(engine), work) }
-    }
-}
-
-fn has_scope(value: &Value) -> bool {
-    match value {
-        Value::Scope(_) => true,
-        Value::List(items) | Value::Record(items) => items.iter().any(has_scope),
-        Value::Map(items) => items.iter().any(|(_, item)| has_scope(item)),
-        _ => false,
     }
 }
 

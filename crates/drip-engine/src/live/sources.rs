@@ -44,6 +44,8 @@ pub(super) struct Sources {
     watched: Vec<(u32, usize, bool)>,
     places: Vec<Place>,
     touched: Vec<Touch>,
+    /// The scope and `value` of those that the phone kept in a type that can't become the one it has now.
+    misfits: Vec<(u64, u32)>,
     /// Milliseconds since 1970, as of the last `tick`.
     now: i64,
     /// Nothing gets old before that.
@@ -59,6 +61,7 @@ impl Sources {
             watched: Vec::new(),
             places: Vec::new(),
             touched: Vec::new(),
+            misfits: Vec::new(),
             now: 0,
             due: i64::MIN,
             crowded: false,
@@ -90,6 +93,13 @@ impl Sources {
         if let Ok(at) = at {
             let (_, source, old) = self.watched[at];
             self.look_at(Touch { scope, source, old });
+        }
+    }
+
+    /// The phone kept this state, but it can't be read any more.
+    pub fn does_not_fit(&mut self, scope: u64, state: u32) {
+        if self.all.iter().any(|it| it.value == state) {
+            self.misfits.push((scope, state));
         }
     }
 
@@ -256,7 +266,7 @@ impl<I: Interpreter> Live<I> {
             Some(number) => number,
             None => {
                 let number = self.number();
-                if !self.open_states(number, parent, kind, key) {
+                if !self.open_states(out, number, parent, kind, key) {
                     self.vm.close(number);
                     return None;
                 }
@@ -324,6 +334,13 @@ impl<I: Interpreter> Live<I> {
     /// Lets go of what is older than `keep`, and says which is old.
     fn age(&mut self, scope: u64, source: &Source) -> Option<Held> {
         let mut held = self.held(scope, source)?;
+        let misfit = |it: &(u64, u32)| *it == (scope, source.value);
+        if let Some(at) = self.sources.misfits.iter().position(misfit) {
+            // Its time was kept, but there is no value that it's the time of.
+            self.sources.misfits.remove(at);
+            self.keep(scope, source.updated, &[0, 0]);
+            held.updated = None;
+        }
         let now = self.sources.now;
         if let (Some(Some(at)), Some(keep)) = (held.updated, held.keep)
             && now >= at.saturating_add(keep)

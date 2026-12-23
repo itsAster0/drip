@@ -60,6 +60,22 @@ fn fetch_steady() -> [Course]! {
   return []
 }
 
+scope Account(key id: int) {
+  source mail: [text] = fetch_mail(id)
+  source folder(name: text): [text] = fetch_folder(id, name)
+}
+fn first_mail() -> text in Account { mail.value.get(0) ?? "nothing" }
+fn read_folder(name: text) -> [text]! in Account { folder(name).get() }
+fn kept_folder(name: text) -> [text] in Account { folder(name).value }
+fn fetch_mail(id: int) -> [text]! {
+  wait(1s)
+  return ["mail of {id}"]
+}
+fn fetch_folder(id: int, name: text) -> [text]! {
+  wait(1s)
+  return ["{name} of {id}"]
+}
+
 on courses.changed { changes =>
   changes_seen += 1
   for change in changes {
@@ -291,4 +307,24 @@ test "an answer by hand can be a failure" {
   let error = best.error else { fail("It has one") }
   check(error.message == "No signal")
   check(best.value == nil)
+}
+
+test "a scope opens with sample data" {
+  let account = Account.open(1) { answer(mail, ["sample"]) }
+  check(account.first_mail() == "sample")
+  let other = Account.open(2)
+  check(other.first_mail() == "nothing")
+  other.mail.refresh()
+  wait(2s)
+  check(other.first_mail() == "mail of 2")
+}
+
+test "a source with inputs in a scope goes with it" {
+  let one = Account.open(1)
+  let old = one.read_folder("old") else fail
+  check(old == ["old of 1"])
+  let two = Account.open(2)
+  check(two.kept_folder("old").len == 0)
+  let new = two.read_folder("old") else fail
+  check(new == ["old of 2"])
 }

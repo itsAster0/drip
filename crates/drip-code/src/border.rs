@@ -24,6 +24,7 @@ pub enum Cell {
 pub struct Code {
     /// All kinds of scopes but the app.
     pub kinds: Vec<Kind>,
+    /// In the order of the module, which says more about each `saved`.
     pub states: Vec<State>,
     pub starts: Vec<Start>,
     pub sources: Vec<Source>,
@@ -50,9 +51,6 @@ pub struct State {
     /// Its values are `first`, `first + 1`, .., as many as `count`.
     pub first: u32,
     pub count: u32,
-    pub saved: bool,
-    /// For a `saved`: a name whose text says all that `first` stands for. It's the same text in every release that can read the value.
-    pub means: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -96,6 +94,25 @@ pub enum Value {
     /// Its fields.
     Record(Vec<Value>),
     Scope(u64),
+    /// A record that stays where it is. Only [`Interpreter::state_values`] and [`Interpreter::row_values`] give it.
+    Row(Row),
+    /// The record at this place in [`Kept::rows`], and only there.
+    Kept(u32),
+}
+
+/// A record in the interpreter.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Row {
+    pub record: u32,
+    pub row: u32,
+}
+
+/// What the phone kept for a `saved`. A record can be in it several times, and lead to itself.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Kept {
+    pub values: Vec<Value>,
+    /// The fields of each record.
+    pub rows: Vec<Vec<Value>>,
 }
 
 impl Value {
@@ -118,6 +135,8 @@ pub enum Rest {
     Open { parent: u64, kind: u32, key: u64 },
     /// Closes a scope. No pause. The next `run` goes on.
     Close { scope: u64 },
+    /// Forgets what is saved for this key, which may be open or not. No pause. The next `run` goes on.
+    Forget { parent: u64, kind: u32, key: u64 },
     /// Takes back all that this task changed. No pause. The next `run` goes on.
     Undo,
 
@@ -137,7 +156,10 @@ pub trait Engine {
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
     /// What the phone kept for this `saved`. `open` and `fill` ask before they run the function for its first values, and only run it
     /// when nothing is there or it doesn't have the types.
-    fn saved(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    fn saved(&self, scope: u64, first: u32) -> Option<&Kept>;
+    /// Every record that the engine knows as part of a `saved`. Cleanup starts from them too, so that no other record gets the row of
+    /// one before the engine heard that it's gone.
+    fn rows(&self, each: &mut dyn FnMut(Row));
     /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
     fn notes(&self, each: &mut dyn FnMut(Cell, u64));
 }
@@ -174,10 +196,23 @@ pub trait Interpreter {
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
 
-    /// The values behind the key of a scope.
+    /// The values behind the key of a scope. Of one for `Forget` only until the next `run`.
     fn key_values(&self, key: u64) -> Vec<Value>;
-    /// All values of a state. Nothing when a scope is in them, or more than [`Value::DEEPEST`] inside each other.
+    /// All values of a state. A record in them is a [`Value::Row`], or `Nil` for the one that nobody may write. Nothing when lists and
+    /// maps are more than [`Value::DEEPEST`] inside each other.
     fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>>;
+    /// The same for the fields of a record.
+    fn row_values(&self, row: Row) -> Option<Vec<Value>>;
+    /// The record that a column belongs to.
+    fn record(&self, column: u32) -> u32;
+    /// Runs the function that gives a field its value when it's left out, a [`Field::default`](crate::Field::default) of this
+    /// version. Nothing after a bug. Each record in it is a new one.
+    fn default_value(
+        &mut self,
+        version: u64,
+        func: u32,
+        engine: &mut impl Engine,
+    ) -> Option<Vec<Value>>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
@@ -194,8 +229,9 @@ pub trait Interpreter {
     fn begin_single(&mut self, task: u64, caller: u64);
     /// A new task for one of the functions of the `Together` that `caller` waits at, counted from 0.
     fn begin_part(&mut self, task: u64, caller: u64, part: u32);
-    /// Runs the task until something of [`Rest`] comes up.
-    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest;
+    /// Runs the task until something of [`Rest`] comes up. `used` counts the steps of its whole event since something came from outside.
+    /// This adds its own, and ends with `Bug::Time` when they are more than an event may take.
+    fn run(&mut self, task: u64, used: &mut u64, engine: &mut impl Engine) -> Rest;
     /// The scopes that its functions are inside of right now.
     fn inside(&self, task: u64) -> Vec<u64>;
     fn free(&mut self, task: u64);

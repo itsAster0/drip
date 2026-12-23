@@ -69,6 +69,16 @@ struct App {
     forgotten: Vec<&'static [u8]>,
 }
 
+fn without(values: &Values, prefix: &[u8]) -> Changes {
+    let keys = values.under(prefix).map(|(key, _)| key);
+    keys.map(|key| (key.clone(), None)).collect()
+}
+
+fn forget(saved: &mut Saved, prefix: &[u8]) {
+    let changes = without(&saved.values, prefix);
+    saved.write(changes, true).unwrap();
+}
+
 const ACCOUNTS: [&str; 3] = ["ann|", "bob|", "app|"];
 
 impl App {
@@ -117,7 +127,7 @@ impl App {
     }
 
     fn forget(&mut self, prefix: &'static str) {
-        let changes = self.values.without_prefix(prefix.as_bytes());
+        let changes = without(&self.values, prefix.as_bytes());
         self.event(changes);
         self.batch.forget = true;
         self.forgotten.push(prefix.as_bytes());
@@ -496,7 +506,7 @@ fn the_thread_writes_whole_events() {
         for i in 1..=count {
             let value = i.to_string();
             let changes = [set("a", &value, false), set("b", &value, true)];
-            saved.write(changes.into()).unwrap();
+            saved.write(changes.into(), false).unwrap();
             assert_eq!(saved.get(b"b"), Some(value.as_bytes()));
             if rng.percent(10) && saved.flush().is_ok() {
                 promised = i;
@@ -526,17 +536,17 @@ fn held_values_reach_the_disk_only_once_they_may() {
     let disk = Pretend::new(0);
     let mut saved = Saved::open_on(disk.clone()).unwrap();
     let before = [set("a|x", "1", false), set("a|f", "2", true)];
-    saved.write(before.into()).unwrap();
+    saved.write(before.into(), false).unwrap();
     saved.flush().unwrap();
     drop(saved);
     let change = |saved: &mut Saved| {
-        saved.write(kept("b", "3")).unwrap();
+        saved.write(kept("b", "3"), false).unwrap();
         assert_eq!(saved.get(b"b"), Some(&b"3"[..]));
         saved.clear_fetched();
         assert_eq!(saved.get(b"a|f"), None);
-        saved.forget(b"a|");
+        forget(saved, b"a|");
         assert_eq!(saved.get(b"a|x"), None);
-        saved.write(kept("a|x", "4")).unwrap();
+        saved.write(kept("a|x", "4"), false).unwrap();
     };
 
     // The release never shows a screen. Not even closing the app writes anything.
@@ -571,7 +581,7 @@ fn write_does_not_wait_for_the_disk() {
         // The writer can't do anything while this is held.
         let _world = disk.world();
         for i in 0..1000 {
-            saved.write(kept("a", i.to_string())).unwrap();
+            saved.write(kept("a", i.to_string()), false).unwrap();
         }
         assert_eq!(saved.trouble(), None);
     }
@@ -583,9 +593,9 @@ fn write_does_not_wait_for_the_disk() {
 fn a_change_is_synced_without_a_flush() {
     let disk = Pretend::new(0);
     let mut saved = Saved::open_on(disk.clone()).unwrap();
-    saved.write(kept("a", "1")).unwrap();
+    saved.write(kept("a", "1"), false).unwrap();
     saved.flush().unwrap();
-    saved.write(kept("a", "a later value")).unwrap();
+    saved.write(kept("a", "a later value"), false).unwrap();
     let start = Instant::now();
     let is_safe = || {
         let world = disk.world();
@@ -602,13 +612,13 @@ fn a_change_is_synced_without_a_flush() {
 fn a_full_disk_loses_nothing() {
     let disk = Pretend::new(0);
     let mut saved = Saved::open_on(disk.clone()).unwrap();
-    saved.write(kept("a", "1")).unwrap();
-    saved.write(fetched("f", [7; 5000])).unwrap();
+    saved.write(kept("a", "1"), false).unwrap();
+    saved.write(fetched("f", [7; 5000]), false).unwrap();
     saved.flush().unwrap();
 
     let full = Error::Disk(ErrorKind::StorageFull);
     disk.world().space = 5200;
-    saved.write(kept("b", [1; 1000])).unwrap();
+    saved.write(kept("b", [1; 1000]), false).unwrap();
     assert_eq!(saved.flush(), Err(full));
     assert_eq!(saved.trouble(), Some(full));
     let (files, _) = Files::open(disk.clone(), PIECE).unwrap();
@@ -633,22 +643,28 @@ fn sizes_have_a_limit() {
     let most = MAX_VALUE - size_of(b"00", b"");
     let mut two = kept("00", vec![0; most + 1]);
     two.extend(kept("small", "1"));
-    assert_eq!(saved.write(two), Err(Error::ValueTooLarge(MAX_VALUE + 1)));
+    assert_eq!(
+        saved.write(two, false),
+        Err(Error::ValueTooLarge(MAX_VALUE + 1))
+    );
     assert_eq!(saved.get(b"small"), None);
 
     let count = MAX_STORE / MAX_VALUE;
     for i in 0..count {
         saved
-            .write(kept(&format!("{i:02}"), vec![0; most]))
+            .write(kept(&format!("{i:02}"), vec![0; most]), false)
             .unwrap();
     }
     let mut more = kept("small", "1");
     let size = MAX_STORE + size_of(b"small", b"1");
-    assert_eq!(saved.write(more.clone()), Err(Error::StoreTooLarge(size)));
+    assert_eq!(
+        saved.write(more.clone(), false),
+        Err(Error::StoreTooLarge(size))
+    );
     assert_eq!(saved.get(b"small"), None);
     // The same event has room when it also removes something.
     more.insert(b"00"[..].into(), None);
-    saved.write(more).unwrap();
+    saved.write(more, false).unwrap();
     saved.flush().unwrap();
     drop(saved);
     let saved = Saved::open_on(disk).unwrap();
@@ -686,16 +702,16 @@ impl Drop for RealFolder {
 fn on_a_real_disk() {
     let folder = RealFolder::new("saved");
     let mut saved = Saved::open(&folder.0).unwrap();
-    saved.write(kept("1|a", "one")).unwrap();
-    saved.write(fetched("1|b", "two")).unwrap();
-    saved.write(kept("12|a", "three")).unwrap();
+    saved.write(kept("1|a", "one"), false).unwrap();
+    saved.write(fetched("1|b", "two"), false).unwrap();
+    saved.write(kept("12|a", "three"), false).unwrap();
     drop(saved);
 
     let mut saved = Saved::open(&folder.0).unwrap();
     assert_eq!(saved.unread(), 0);
     assert_eq!(saved.get(b"1|a"), Some(&b"one"[..]));
     assert_eq!(saved.get(b"1|b"), Some(&b"two"[..]));
-    saved.forget(b"1|");
+    forget(&mut saved, b"1|");
     saved.flush().unwrap();
     assert_eq!(folder.names(), ["saved"]);
     let bytes = fs::read(folder.0.join("saved")).unwrap();
@@ -727,7 +743,7 @@ fn measure() {
     for i in 0..10_000 {
         let value = vec![i as u8; 500];
         let changes = [set(&key(i), value, i % 2 == 0)];
-        saved.write(changes.into()).unwrap();
+        saved.write(changes.into(), false).unwrap();
     }
     drop(saved);
     let bytes: u64 = folder
@@ -766,7 +782,7 @@ fn measure() {
                     })
                     .collect();
                 let start = Instant::now();
-                saved.write(changes).unwrap();
+                saved.write(changes, false).unwrap();
                 times.push(start.elapsed());
                 thread::sleep(Duration::from_millis(pause));
             }
@@ -778,14 +794,14 @@ fn measure() {
     }
     let mut times = Vec::new();
     for i in 0..100 {
-        saved.write(kept(&key(1), [i; 500])).unwrap();
+        saved.write(kept(&key(1), [i; 500]), false).unwrap();
         let start = Instant::now();
         saved.flush().unwrap();
         times.push(start.elapsed());
     }
     show("flush after one value", times);
     let start = Instant::now();
-    saved.forget(b"Account|");
+    forget(&mut saved, b"Account|");
     let given = start.elapsed();
     saved.flush().unwrap();
     println!(

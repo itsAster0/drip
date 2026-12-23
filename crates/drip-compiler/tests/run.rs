@@ -48,7 +48,13 @@ fn run_with(text: &str, limits: Limits) -> String {
     if let Err(errors) = &built.runs[0].func {
         return shown(errors);
     }
-    match live::run(built.module.clone(), &built.runs[0].start, limits, None, |_| true) {
+    match live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        limits,
+        None,
+        |_| true,
+    ) {
         Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
         Outcome::Gave(results) => match built.show(main, &results) {
             Ok(text) => text,
@@ -107,8 +113,8 @@ fn what_can_not_run_yet_says_so() {
             "`forget` can't run yet",
         ),
         (
-            "source all: [int] = load()\nfn load() -> [int]! {\n  wait(1s)\n  return []\n}\nfn main() { all.refresh() }",
-            "can't run yet",
+            "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\nfn main() {\n  let one = of(1)\n  one.refresh()\n}",
+            "A source as a value can't run yet",
         ),
         (
             "screen Home() { text(\"a\") }\nfn main() { go(Home()) }",

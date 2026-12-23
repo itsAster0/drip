@@ -30,13 +30,7 @@ pub(crate) struct Source {
 
 impl Source {
     pub fn states(&self) -> impl Iterator<Item = usize> {
-        let all = [
-            self.value,
-            self.updated,
-            self.old,
-            self.loading,
-            self.error,
-        ];
+        let all = [self.value, self.updated, self.old, self.loading, self.error];
         all.into_iter().chain(self.fresh).chain(self.keep)
     }
 }
@@ -135,10 +129,7 @@ impl<'t> Lower<'t> {
             Own::Updated => (" updated", Type::maybe(Type::Int)),
             Own::Old => (" old", Type::Bool),
             Own::Loading => (" loading", Type::Bool),
-            Own::Error => (
-                " error",
-                Type::maybe(Type::named(self.types.error, &[])),
-            ),
+            Own::Error => (" error", Type::maybe(Type::named(self.types.error, &[]))),
             Own::Fresh => (" fresh", Type::Int),
             Own::Keep => (" keep", Type::Int),
         };
@@ -522,9 +513,7 @@ impl<'t> Lower<'t> {
             return Type::Nil;
         };
         match &of[0] {
-            Type::List(of) => {
-                Type::list(Type::named(self.names["Change"][0], &[(**of).clone()]))
-            }
+            Type::List(of) => Type::list(Type::named(self.names["Change"][0], &[(**of).clone()])),
             _ => Type::Nil,
         }
     }
@@ -703,12 +692,16 @@ impl<'t> Lower<'t> {
         let key = self.keyed(of).expect("it has one");
         let put = Type::Fn([of.clone(), of.clone()].into(), Type::Bool.into());
         let func = self.function(Key::Put(source, of.clone()));
-        let called = format!("put {} {}", self.types.path(source), self.types.means(of, &mut vec![]));
+        let called = format!(
+            "put {} {}",
+            self.types.path(source),
+            self.types.means(of, &mut vec![])
+        );
         let put = self.closure(func, &put, vec![], called);
         let mut slots = vec![old, new];
         slots.extend(self.zeros(&key));
         slots.extend([tell, put]);
-        let result = Type::named(self.names["Merged"][0], &[of.clone()]);
+        let result = Type::named(self.names["Merged"][0], std::slice::from_ref(of));
         let merged = self.call_language("merged", &[of.clone(), key], slots, &result)[0];
         let Type::Named(id, types) = &result else {
             unreachable!("it was just made");
@@ -871,8 +864,8 @@ impl<'t> Lower<'t> {
         let any = self.bool(false);
         self.f.taken.insert(any);
         for (at, (ty, places)) in row.fields.iter().enumerate() {
-            let given = given.whole.contains(id)
-                || given.fields.get(id).is_none_or(|it| it.contains(&at));
+            let given =
+                given.whole.contains(id) || given.fields.get(id).is_none_or(|it| it.contains(&at));
             if *key == Some(at) || !given {
                 continue;
             }

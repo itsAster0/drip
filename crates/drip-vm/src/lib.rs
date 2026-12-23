@@ -16,7 +16,7 @@ mod world;
 
 pub use arena::Arena;
 
-use drip_code::border::{APP, Cell, Engine, Interpreter, Rest, Value};
+use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
 use drip_code::{Bug, Checked};
 use heap::{Heap, Kind};
 use std::iter;
@@ -27,7 +27,7 @@ const _: () = assert!(size_of::<usize>() == 8);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Limits {
-    /// For one task until it pauses.
+    /// For one task until it pauses, and for its whole event until that waits for something from outside.
     pub steps: u64,
     /// Calls inside each other. The function that `run` starts is the first one.
     pub depth: u32,
@@ -91,9 +91,10 @@ impl Engine for Nobody {
     fn current(&self, _: u64, _: u32) -> Option<u64> {
         None
     }
-    fn saved(&self, _: u64, _: u32) -> Option<Vec<Value>> {
+    fn saved(&self, _: u64, _: u32) -> Option<&Kept> {
         None
     }
+    fn rows(&self, _: &mut dyn FnMut(Row)) {}
     fn notes(&self, _: &mut dyn FnMut(Cell, u64)) {}
 }
 
@@ -170,7 +171,7 @@ impl Vm {
         }
         let len = code.results.len();
         task.stack[task::FIRST..][..inputs.len()].copy_from_slice(inputs);
-        let rest = self.resume(&mut task, &mut Nobody);
+        let rest = self.resume(&mut task, &mut 0, &mut Nobody);
         let mut values = [0; task::FIRST];
         values[..len].copy_from_slice(task.results(len));
         self.recycle(task);

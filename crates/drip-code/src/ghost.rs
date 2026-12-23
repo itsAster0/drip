@@ -486,6 +486,7 @@ impl Ghost<'_> {
                 }
                 return self.answer(t, &[self.open.unwrap()]);
             }
+            Op::Forget => self.open = None,
             Op::Close => {
                 if self.open == Some(get(self, a)) {
                     self.open = None;
@@ -585,10 +586,10 @@ const SETUP: usize = 16;
 
 fn random_ins(random: &mut Random, at: usize) -> Ins {
     use Op::*;
-    const OPS: [Op; 32] = [
+    const OPS: [Op; 33] = [
         NewL, NewL, Move, Take, Lend, Lend, Lend, Append, Append, Append, Append, Call, Call, Call,
         Call, JumpIf, JumpIf, Back, Some, JumpNil, Jump, GetS, GetS, SetS, SetS, Current, Open,
-        Ask, Single, Together, Undo, Close,
+        Ask, Single, Together, Undo, Close, Forget,
     ];
     let op = if random.below(60) == 0 {
         Quit
@@ -617,7 +618,7 @@ fn random_ins(random: &mut Random, at: usize) -> Ins {
             }
             k += usize::from(op == Call);
         }
-        Open | Close => a = SCOPE,
+        Open | Close | Forget => a = SCOPE,
         Together => (a, k) = (PARTS, 0),
         GetS | SetS => (b, k) = (SCOPE, random.below(2)),
         // Only the function inside an account has one there, and it may not lose it.
@@ -629,7 +630,7 @@ fn random_ins(random: &mut Random, at: usize) -> Ins {
         }
         _ => {}
     }
-    if op == Current || op == Open {
+    if matches!(op, Current | Open | Forget) {
         k = 1;
     }
     Ins {
@@ -705,7 +706,7 @@ fn module() -> Module {
         scope,
         name: "lists".into(),
         means: String::new(),
-        saved: false,
+        saved: None,
         first,
     };
     let start = |func: u32| Start {

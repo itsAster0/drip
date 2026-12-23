@@ -71,6 +71,7 @@ pub fn module(
         records: vec![],
         scopes: vec![],
         states: vec![],
+        shapes: vec![],
         effects: vec![],
         starts: vec![],
         sources: vec![],
@@ -342,9 +343,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
     states.extend(sources.iter().flat_map(|&at| tables.sources[at].states()));
     states.sort_unstable();
     states.dedup();
-    let states = after_needs(&states, |at| {
-        reads(tables.states[at].first)
-    });
+    let states = after_needs(&states, |at| reads(tables.states[at].first));
     let effects = used(&[Op::Ask]);
     let groups = used(&[Op::Together]);
     // What starts a state again comes after that of the states that it reads. Everything else that runs after an event sees
@@ -376,7 +375,8 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             scope: state.scope.map_or(0, |scope| types.kind(scope)),
             name: state.name.clone(),
             means: state.means.clone(),
-            saved: state.saved,
+            // Until the compiler writes shapes, nothing of a program is kept: see "Who builds what" in `docs/events.md`.
+            saved: None,
             first: func(state.first),
         })
         .collect();

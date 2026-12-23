@@ -150,7 +150,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [ ] `saved` itself, and which fetched answers go first when the limit is near
-- [ ] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
+- [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [ ] A saved name that is gone, or has moved to another file, stops the build and shows what would be lost
 
 **Done when** the test in [signin.drip](examples/signin.drip) passes, every line under

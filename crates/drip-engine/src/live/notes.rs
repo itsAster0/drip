@@ -53,8 +53,8 @@ impl Notes {
         }
     }
 
-    /// The task is about to change this cell, which holds `old`.
-    pub fn add(&mut self, last: &mut Last, task: u64, part: u32, cell: Cell, old: u64) {
+    /// The task is about to change this cell, which holds `old`. Says whether that is the first time in this part.
+    pub fn add(&mut self, last: &mut Last, task: u64, part: u32, cell: Cell, old: u64) -> bool {
         let at = if self.free == NONE {
             self.all.len() as u32
         } else {
@@ -64,7 +64,7 @@ impl Notes {
             Entry::Occupied(mut newest) => {
                 let note = &self.all[*newest.get() as usize];
                 if note.task == task && note.part == part {
-                    return;
+                    return false;
                 }
                 newest.insert(at)
             }
@@ -93,6 +93,7 @@ impl Notes {
             self.all.push(note);
         }
         last.0 = at;
+        true
     }
 
     /// Whether the task changed something in this part, which is its newest.
@@ -218,10 +219,10 @@ impl Hash for Key {
     }
 }
 
-/// Every change of a field looks here, and the numbers come from the engine. So it's quick, not safe against keys that
+/// For numbers. Every change of a field looks here, and they come from the engine. So it's quick, not safe against keys that
 /// somebody chose to be slow.
 #[derive(Default)]
-struct Quick(u64);
+pub struct Quick(u64);
 
 impl Hasher for Quick {
     fn write_u64(&mut self, n: u64) {
