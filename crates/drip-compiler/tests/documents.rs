@@ -201,7 +201,7 @@ fn run(app: &App) -> (usize, String) {
             }
             continue;
         }
-        let results = match live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
+        let results = match live::run(built.module.clone(), &built.runs[at].start, LIMITS, None, |_| {
             true
         }) {
             Outcome::Gave(results) => results,

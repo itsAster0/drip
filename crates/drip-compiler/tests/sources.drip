@@ -1,0 +1,294 @@
+// Sources in tests that need no screen. `tests/sources.rs` runs them, and shows sources too.
+
+type Mark { key id: int, points: num }
+type Teacher { key id: text, name: text }
+type Course {
+  key code: text
+  name: text
+  attended: int = 0
+  teacher: Teacher? = nil
+  marks: [Mark] = []
+  about: Room = Room { name: "" }
+  pinned: bool = false
+}
+type Room { name: text, floor: int = 0 }
+enum Way { Bus, Train(int) }
+
+source courses: [Course] = fetch_courses()
+source by_code: [text: int] = fetch_codes()
+source best: Course = fetch_best()
+source found(query: text): [text] = search(query)
+source seats(bus: int, night: bool): int = fetch_seats(bus, night) fresh for 1m
+source ways: [Way] = fetch_ways()
+source steady: [Course] = fetch_steady() fresh for time_left
+
+state time_left: duration = 1h
+state changes_seen = 0
+state log: [text] = []
+state fetches = 0
+state answers: [Course] = []
+
+fn fetch_courses() -> [Course]! {
+  let all = page() else fail
+  fetches += 1
+  return all.map(c => Course { code: c.code, name: c.name, attended: c.attended, teacher: c.teacher, marks: c.marks, about: c.about })
+}
+fn page() -> [Course]! {
+  wait(1s)
+  return answers
+}
+fn fetch_codes() -> [text: int]! { ["a": 1] }
+fn fetch_best() -> Course! {
+  let all = page() else fail
+  let one = all.get(0) else { fail("No course") }
+  return one
+}
+fn search(query: text) -> [text]! {
+  wait(if query == "app" { 5s } else { 1s })
+  return ["{query} pie", "{query} tart"]
+}
+fn fetch_seats(bus: int, night: bool) -> int! {
+  wait(1s)
+  if bus < 0 { fail("No such bus") }
+  fetches += 1
+  return bus * 10 + if night { 1 } else { 0 }
+}
+fn fetch_ways() -> [Way]! { [.Bus, .Train(3)] }
+fn fetch_steady() -> [Course]! {
+  wait(1s)
+  fetches += 1
+  return []
+}
+
+on courses.changed { changes =>
+  changes_seen += 1
+  for change in changes {
+    match change {
+      .Added(new) => { log.push("+{new.name}") }
+      .Removed(old) => { log.push("-{old.name}") }
+      .Changed(old, new) => { log.push("{old.name}>{new.name}") }
+      _ => { }
+    }
+  }
+}
+
+fn course(code: text, name: text) -> Course { Course { code, name } }
+
+test "a list is empty before its first answer, and other types are nil" {
+  check(courses.value.len == 0)
+  check(best.value == nil)
+  check(by_code.value.len == 0)
+  check(courses.updated == nil)
+  check(!courses.loading && !courses.is_old)
+  check(courses.error == nil)
+}
+
+test "get fetches when there is nothing, and then gives what is there" {
+  answers = [course("a", "Algebra")]
+  let one = courses.get() else fail
+  check(one.len == 1)
+  check(fetches == 1)
+  let two = courses.get() else fail
+  check(two.len == 1)
+  check(fetches == 1)
+  check(courses.value.len == 1)
+  check(courses.updated != nil)
+  check(!courses.loading)
+}
+
+test "refresh is seen as loading at once, and joins a fetch that runs" {
+  courses.refresh()
+  check(courses.loading)
+  wait(500ms)
+  check(courses.loading)
+  courses.refresh()
+  wait(2s)
+  check(!courses.loading)
+  check(fetches == 1)
+}
+
+test "a failure keeps the value, and a good answer clears the error" {
+  answers = [course("a", "Algebra")]
+  let first = best.get() else fail
+  check(first.name == "Algebra")
+  answers = []
+  best.refresh()
+  wait(2s)
+  let error = best.error else { fail("It has one") }
+  check(error.message == "No course")
+  let still = best.value else { fail("It has a value") }
+  check(still.name == "Algebra")
+  answers = [course("a", "Analysis")]
+  best.refresh()
+  wait(2s)
+  check(best.error == nil)
+}
+
+test "get gives the error of the fetch" {
+  let free = seats(-1, false).get() else error {
+    check(error.message == "No such bus")
+    return
+  }
+  check(free == 1)
+}
+
+test "each set of inputs has a value of its own" {
+  let day = seats(4, false).get() else fail
+  let night = seats(4, true).get() else fail
+  check(day == 40)
+  check(night == 41)
+  check(seats(4, false).value == 40)
+  check(seats(5, false).value == nil)
+}
+
+test "a late answer never replaces the one for a newer search" {
+  found("app").refresh()
+  wait(500ms)
+  found("apple").refresh()
+  wait(2s)
+  check(found("apple").value == ["apple pie", "apple tart"])
+  check(found("app").value.len == 0)
+  check(found("app").loading)
+  wait(5s)
+  check(found("app").value == ["app pie", "app tart"])
+  check(found("apple").value == ["apple pie", "apple tart"])
+}
+
+test "each set of inputs has an age of its own" {
+  seats(1, false).refresh()
+  wait(40s)
+  seats(2, false).refresh()
+  wait(30s)
+  check(seats(1, false).is_old)
+  check(!seats(2, false).is_old)
+}
+
+test "expire counts it as old, and get fetches it again" {
+  let one = seats(1, false).get() else fail
+  check(one == 10)
+  check(fetches == 1)
+  seats(1, false).expire()
+  check(seats(1, false).is_old)
+  let two = seats(1, false).get() else fail
+  check(two == 10)
+  check(fetches == 2)
+  check(!seats(1, false).is_old)
+}
+
+test "how long it's fresh can come from state" {
+  steady.refresh()
+  wait(2s)
+  check(!steady.is_old)
+  time_left = 1m
+  Clock.move(2m)
+  wait(1ms)
+  check(steady.is_old)
+}
+
+test "a clock that was set back makes it old" {
+  steady.refresh()
+  Clock.move(1h)
+  wait(2s)
+  check(!steady.is_old)
+  Clock.move(-30m)
+  wait(1ms)
+  check(steady.is_old)
+}
+
+test "a record keeps its place and gets the new fields" {
+  answers = [course("a", "Algebra"), course("b", "Botany")]
+  let before = courses.get() else fail
+  let a = before[0]
+  let b = before[1]
+  a.pinned = true
+  answers = [course("b", "Biology"), course("c", "Chemistry"), course("a", "Algebra")]
+  courses.refresh()
+  wait(2s)
+  check(courses.value.map(c => c.name) == ["Biology", "Chemistry", "Algebra"])
+  check(b.name == "Biology")
+  check(courses.value[0] == b)
+  check(courses.value[2] == a)
+  check(a.pinned)
+}
+
+test "records and lists inside are merged by their keys too" {
+  let teacher = Teacher { id: "t", name: "Tau" }
+  answers = [Course { code: "a", name: "A", teacher, marks: [Mark { id: 1, points: 1 }, Mark { id: 2, points: 2 }] }]
+  let before = courses.get() else fail
+  let one = before[0].marks[1]
+  let who = before[0].teacher
+  answers = [Course { code: "a", name: "A", teacher: Teacher { id: "t", name: "Theta" }, marks: [Mark { id: 2, points: 5 }] }]
+  courses.refresh()
+  wait(2s)
+  check(one.points == 5)
+  check(courses.value[0].marks == [one])
+  check(courses.value[0].teacher == who)
+  if let same = who { check(same.name == "Theta") }
+  answers = [Course { code: "a", name: "A", teacher: nil }]
+  courses.refresh()
+  wait(2s)
+  check(courses.value[0].teacher == nil)
+  check(log == ["A>A", "A>A"])
+}
+
+test "the same key twice is an error, and the old value stays" {
+  answers = [course("a", "Algebra")]
+  let before = courses.get() else fail
+  answers = [course("a", "One"), course("a", "Two")]
+  courses.refresh()
+  wait(2s)
+  check(courses.value.len == 1)
+  check(before[0].name == "Algebra")
+  let error = courses.error else { fail("It has one") }
+  check(error.message == "In the answer, `Course` number 2 has the same key as one before it")
+}
+
+test "changes say what is new, gone and different" {
+  answers = [course("a", "A"), course("b", "B"), course("c", "C")]
+  let before = courses.get() else fail
+  check(before.len == 3)
+  wait(1ms)
+  check(changes_seen == 0)
+  answers = [course("c", "C"), course("b", "Bee"), course("d", "D")]
+  courses.refresh()
+  wait(2s)
+  check(changes_seen == 1)
+  check(log == ["B>Bee", "+D", "-A"])
+}
+
+test "the same answer, or only another order, is no change" {
+  answers = [course("a", "A"), course("b", "B")]
+  let before = courses.get() else fail
+  answers = [course("b", "B"), course("a", "A")]
+  courses.refresh()
+  wait(2s)
+  check(changes_seen == 0)
+  check(before[0].name == "A")
+}
+
+test "an enum with something inside is compared by what it holds" {
+  let first = ways.get() else fail
+  ways.refresh()
+  wait(1ms)
+  check(ways.value == first)
+}
+
+test "an answer by hand is there at once, and is never fetched" {
+  answer(courses, [course("x", "X")])
+  check(courses.value.len == 1)
+  let all = courses.get() else fail
+  check(all[0].name == "X")
+  courses.refresh()
+  wait(5s)
+  Clock.move(100d)
+  wait(1s)
+  check(fetches == 0)
+  check(!courses.loading && !courses.is_old)
+}
+
+test "an answer by hand can be a failure" {
+  answer(best, fail("No signal"))
+  let error = best.error else { fail("It has one") }
+  check(error.message == "No signal")
+  check(best.value == nil)
+}

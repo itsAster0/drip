@@ -89,7 +89,7 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
                 };
                 // A bug is fine, and so is running out of steps.
                 let mut pauses = 0;
-                let _ = live::run(built.module.clone(), &run.start, limits, |_| {
+                let _ = live::run(built.module.clone(), &run.start, limits, None, |_| {
                     pauses += 1;
                     pauses < 100
                 });

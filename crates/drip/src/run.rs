@@ -117,7 +117,7 @@ pub fn run(file: &String) -> bool {
         return false;
     }
     let start = built.runs[0].start.clone();
-    let results = match live::run(built.module.clone(), &start, LIMITS, |time| {
+    let results = match live::run(built.module.clone(), &start, LIMITS, Some(live::clock()), |time| {
         std::thread::sleep(time);
         true
     }) {
@@ -183,7 +183,7 @@ pub fn test(files: &[&String]) -> bool {
             }
             let mut pauses = 0;
             // Its time is made up, so nothing has to wait for it.
-            let outcome = live::run(built.module.clone(), &built.runs[at].start, LIMITS, |_| {
+            let outcome = live::run(built.module.clone(), &built.runs[at].start, LIMITS, None, |_| {
                 pauses += 1;
                 pauses < PAUSES
             });

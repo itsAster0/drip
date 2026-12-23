@@ -2,7 +2,7 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
-use drip_compiler::GAVE;
+use drip_compiler::{GAVE, TIME};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_vm::{Failure, Limits, Vm};
 use std::time::{Duration, SystemTime};
@@ -29,16 +29,21 @@ impl Outside for Said {
     }
 }
 
-/// `start` is the name of a start that tells what it gave. `sleep` lets time go by, and says whether to go on after it.
+/// `start` is the name of a start that tells what it gave. `clock` is what time it is, in milliseconds since 1970, or nothing for a
+/// test, which says so itself. `sleep` lets time go by, and says whether to go on after it.
 pub fn run(
     module: Checked,
     start: &str,
     limits: Limits,
+    clock: Option<i64>,
     mut sleep: impl FnMut(Duration) -> bool,
 ) -> Outcome {
     let mut said = Said::default();
     let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
     let start = live.vm.name(start);
+    if let Some(time) = time(clock, Duration::ZERO) {
+        live.tick(&mut said, time);
+    }
     if said.0.is_empty() {
         live.event(&mut said, APP, start, vec![]);
     }
@@ -58,6 +63,7 @@ pub fn run(
             return Outcome::Bug(failure.1.clone());
         }
         let mut answers = vec![];
+        let mut told = None;
         for out in out {
             match out {
                 Out::Began { task, .. } => own = own.or(Some(task)),
@@ -72,10 +78,12 @@ pub fn run(
                         let time = Duration::from_millis(u64::try_from(*time).unwrap_or(0));
                         sleeping.push((now + time, call));
                     }
+                    (TIME, [Value::Int(time)]) => {
+                        told = Some(*time);
+                        answers.push((call, vec![]));
+                    }
                     ("Clock.now", _) => {
-                        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-                        let now = now.map_or(0, |now| now.as_millis() as i64);
-                        answers.push((call, vec![Value::Int(now)]));
+                        answers.push((call, vec![Value::Int(self::clock())]));
                     }
                     (name, _) => return Outcome::Needs(name.into()),
                 },
@@ -91,10 +99,25 @@ pub fn run(
                 return Outcome::TooLong;
             }
             now = time;
+            told = self::time(clock, now);
             answers.push((call, vec![]));
+        }
+        if let Some(time) = told {
+            live.tick(&mut said, time);
         }
         for (call, results) in answers {
             live.answer(&mut said, call, results);
         }
     }
+}
+
+/// `now` counts from the start.
+fn time(clock: Option<i64>, now: Duration) -> Option<i64> {
+    clock.map(|clock| clock + now.as_millis() as i64)
+}
+
+/// What time it is, in milliseconds since 1970.
+pub fn clock() -> i64 {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    now.map_or(0, |now| now.as_millis() as i64)
 }

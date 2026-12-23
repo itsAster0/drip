@@ -227,6 +227,9 @@ impl<I: Interpreter> Live<I> {
     /// Somebody else began the fetch.
     pub(super) fn touch_fetch(&mut self, scope: u64, fetch: u32) {
         if let Some(source) = self.sources.with(fetch) {
+            let is = |it: &Touch| (it.scope, it.source) == (scope, source);
+            // What expired before it began doesn't make its answer old.
+            self.sources.touched.retain(|it| !is(it));
             self.sources.look_at(Touch {
                 scope,
                 source,

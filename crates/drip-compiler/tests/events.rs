@@ -47,7 +47,7 @@ fn outcome(text: &str, name: &str) -> String {
     if let Err(errors) = &built.runs[0].func {
         panic!("{errors:?}");
     }
-    match live::run(built.module.clone(), &built.runs[0].start, LIMITS, |_| true) {
+    match live::run(built.module.clone(), &built.runs[0].start, LIMITS, None, |_| true) {
         Outcome::Gave(results) => match &app.decls[id].kind {
             DeclKind::Test(_) => match built.failed(id, &results) {
                 Some(_) => "failed".into(),

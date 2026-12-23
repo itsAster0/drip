@@ -79,20 +79,23 @@ fn merged<T, K: Key>(old: [T], new: [T], like: K, tell: bool, put: (T, T) -> boo
   var changes: [Change<T>] = []
   var changed = same < old.len || same < new.len
   for i in 0..same {
-    if put_one(old[i], new[i], tell, put) {
-      changed = true
-      if tell { changes.push(.Changed(new[i], old[i])) }
-    }
+    if tell {
+      let before = copy_of(old[i])
+      if put(old[i], new[i]) { changes.push(.Changed(before, old[i])) }
+    } else if put(old[i], new[i]) { changed = true }
   }
-  if same == old.len && same == new.len { return Merged { all: old, changed, twice: -1, changes } }
+  if same == old.len && same == new.len { return Merged { all: old, changed: changed || changes.len > 0, twice: -1, changes } }
 
   var left: [K: T] = [:]
   for i in same..old.len { left[key_of(old[i], like)] = old[i] }
   var all = old.slice(0, same)
   for i in same..new.len {
-    if let before = left[key_of(new[i], like)] {
-      if put_one(before, new[i], tell, put) && tell { changes.push(.Changed(new[i], before)) }
-      all.push(before)
+    if let there = left[key_of(new[i], like)] {
+      if tell {
+        let before = copy_of(there)
+        if put(there, new[i]) { changes.push(.Changed(before, there)) }
+      } else { put(there, new[i]) }
+      all.push(there)
     } else {
       all.push(new[i])
       if tell { changes.push(.Added(new[i])) }
