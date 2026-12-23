@@ -36,6 +36,7 @@ fn app(version: i64, shape: u64) -> Module {
             (3, keep),
             (10, fetch),
         ],
+        input: 0,
     }
 }
 

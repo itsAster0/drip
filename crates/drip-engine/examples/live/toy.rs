@@ -1,6 +1,8 @@
 //! Runs the instructions of the model in `model/Drip/Live.lean`, so that the same app runs there and here. It also stands in
 //! for memory and the phone, and writes down what it hears in the form of docs/live.md.
 
+#![allow(dead_code, reason = "the example and the tests each use a part of it")]
+
 use drip_engine::live::{
     Cell, Code, End, Func, Live, Out, Outside, Rest, Root, Running, State, With,
 };
@@ -8,10 +10,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 /// `r` and `a` are registers. `up` counts outwards: 0 is the scope of the task, 1 the one around it.
-#[allow(
-    dead_code,
-    reason = "`Into` and `Back` aren't in the model, so only the tests use them"
-)]
 #[derive(Clone, Copy, Debug)]
 pub enum Ins {
     /// r = n
@@ -39,7 +37,7 @@ pub enum Ins {
     Done(usize),
     Fail,
     Bug,
-    /// Calls code of the scope whose number is in a, as `account.page()` does.
+    /// Not in the model. Calls code of the scope whose number is in a, as `account.page()` does.
     Into(usize),
     /// Back from there.
     Back,
@@ -67,6 +65,8 @@ pub struct Module {
     /// Kind of the scope, name, shape
     pub states: Vec<(u32, u32, u64)>,
     pub funcs: Vec<(u32, Vec<Ins>)>,
+    /// The shape of what each function takes
+    pub input: u64,
 }
 
 impl Module {
@@ -74,7 +74,7 @@ impl Module {
         let state = |&(kind, name, shape): &_| State { kind, name, shape };
         let func = |(name, _): &(u32, _)| Func {
             name: *name,
-            input: 0,
+            input: self.input,
         };
         Code {
             states: self.states.iter().map(state).collect(),
@@ -91,11 +91,11 @@ struct Frame {
 }
 
 #[derive(Default)]
-struct Phone {
+pub struct Phone {
     modules: BTreeMap<u64, Rc<Module>>,
     /// Gets its number while it loads.
     new: Option<Rc<Module>>,
-    state: BTreeMap<(u64, u32), u64>,
+    pub state: BTreeMap<(u64, u32), u64>,
     rows: Vec<BTreeMap<u32, u64>>,
     frames: BTreeMap<u64, Frame>,
     said: Vec<Out>,
@@ -243,7 +243,7 @@ impl Outside for Phone {
 /// An app that runs, and one method for each thing that can happen to it.
 pub struct App {
     pub live: Live,
-    phone: Phone,
+    pub phone: Phone,
 }
 
 impl App {
