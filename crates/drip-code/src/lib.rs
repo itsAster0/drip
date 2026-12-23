@@ -9,7 +9,10 @@
 //! register that was never set can't break memory. The compiler is what finds that mistake.
 //!
 //! Lists and maps are values. An instruction that puts one in a second place marks it as shared, and one that
-//! changes a shared one copies it first. Nobody can see this from the outside.
+//! changes a shared one copies it first. Nobody can see this from the outside. Only the inputs of a [`Op::Call`] aren't
+//! marked, which is why a function can't change or give back a list or map in an input.
+//!
+//! Two types are the same when their entries in [`Module::types`] are equal.
 //!
 //! # Limits
 //!
@@ -135,11 +138,11 @@ pub enum Op {
     Loop,
 
     // nil
-    /// a: Opt(T) = b: T
+    /// a: Opt(T) = b: T. Shares a list or map
     Some,
     /// a: Opt(T) = nil
     Nil,
-    /// b: Opt(T). at k when it is nil, or else a: T = its value
+    /// b: Opt(T). at k when it is nil, or else a: T = its value, which shares a list or map
     JumpNil,
 
     // Functions

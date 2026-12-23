@@ -23,7 +23,8 @@ Nothing may follow. Bytes that break a rule are refused, never a crash.
 
 A stream holds any number of modules, each with its length in bytes before it as `u32`. For each, function 0 runs without
 inputs, with 10,000 steps and at most 200 calls inside each other. Function 0 is the first of the 200. A call uses its
-step before it looks at the depth. Each module gives one line:
+step before it looks at the depth. A module without functions, or
+whose function 0 has inputs, counts as `refused`. Each module gives one line:
 
 | Line | When |
 |---|---|

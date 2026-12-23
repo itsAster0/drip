@@ -74,7 +74,7 @@ single fn sign_in_again() -> nil! in Account {
   if rejected { fail("Update your VTOP password") }
   let step = try_login(known) else err {
     if err == .WrongPassword { rejected = true }
-    fail(err.message)
+    fail(err)
   }
   session = finish(step) else fail
 }

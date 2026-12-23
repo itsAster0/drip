@@ -26,8 +26,8 @@ Programs are written by hand as instructions. There is no source yet.
 - [x] A workspace with Rust 1.100.1 and one command that runs every check
 - [x] An arena for each event
 - [x] The arena measured on Android
-- [ ] The instructions for numbers, jumps, calls, text, lists, maps and records
-- [ ] The check
+- [x] The instructions for numbers, jumps, calls, text, lists, maps and records
+- [x] The check, and random and damaged modules for tests
 - [ ] The model in Lean: the instructions, the check and a simple interpreter
 - [ ] The fast interpreter, with limits on time, memory and depth
 - [ ] Memory that lasts: tables, the shared mark on lists, cleanup
@@ -91,6 +91,8 @@ come first.
 - [ ] The built-in functions for numbers, text, lists and maps
 - [ ] Modules that use each other
 - [ ] `drip check`, `drip run` and `drip test`
+- [ ] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
+- [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 - [ ] The proof for the rest of the instructions, without memory cleanup
 
@@ -116,6 +118,8 @@ saving leaves either all of an event's changes or none.
 - [ ] Layout, looks, themes and behaviours
 - [ ] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] The kit in Drip: button, card, switch, sheet, tabs
+- [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
+      after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
 **Done when** a test can open the attendance screen, tap and read what it shows, one changed course sends changes for its row
 only, and a new theme runs no script.
@@ -124,6 +128,7 @@ only, and a new theme runs no script.
 
 - [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
 - [ ] Work on columns and 256 numbers at a time
+- [ ] Keeping the answers of pure work in a view: a new name for a course doesn't add up all classes again
 - [ ] The profiler: time for each line of a script, and for a tap which views were drawn again, layout time, memory made,
       and why a source was fetched
 
@@ -145,6 +150,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
 - [ ] Words, behaviours and design systems from plugins
+- [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
+      and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
 - [ ] The list of what an app build can do, `has` and `needs`
 - [ ] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
