@@ -39,9 +39,6 @@ struct Coming {
     signed: Vec<u8>,
     list: List,
     missing: BTreeSet<Name>,
-    /// They were here already, but no kept release has them. A download that was cut off left them, and maybe not safe from
-    /// a loss of power.
-    unsafe_yet: BTreeSet<Name>,
 }
 
 impl Releases {
@@ -179,19 +176,15 @@ impl Releases {
         let mut files = list.files.clone();
         files.sort_unstable_by_key(|file| file.name);
         files.dedup_by_key(|file| file.name);
-        let (here, missing): (Vec<_>, Vec<_>) = files
-            .into_iter()
-            .partition(|file| self.read_file(file).is_some());
-        let safe = self.kept_files()?;
-        let names = here.iter().map(|file| file.name);
+        // One that a cut-off download left here is as good as any: it only got its name once it was whole and synced.
+        files.retain(|file| self.read_file(file).is_none());
         self.coming = Some(Coming {
             id,
             signed: signed.into(),
             list,
-            missing: missing.iter().map(|file| file.name).collect(),
-            unsafe_yet: names.filter(|name| !safe.contains(name)).collect(),
+            missing: files.iter().map(|file| file.name).collect(),
         });
-        Ok(missing)
+        Ok(files)
     }
 
     /// Takes one missing file, in any order. Don't read more from the network than its size in the list.
@@ -216,15 +209,8 @@ impl Releases {
         if !coming.missing.is_empty() {
             return Err(Error::Missing(coming.missing.len()));
         }
-        while let Some(name) = coming.unsafe_yet.first() {
-            // Written anew, because a sync that failed before the crash makes the next one say that all is well.
-            let name = name.to_string();
-            let bytes = self.disk.read(&name)?;
-            write_whole(&mut *self.disk, &name, &bytes)?;
-            coming.unsafe_yet.pop_first();
-        }
         write_whole(&mut *self.disk, &list_file(coming.id.name), &coming.signed)?;
-        self.disk.sync_folder()?;
+        // This also makes the names of the files safe. If only `state` gets there, `load` finds that they are gone.
         self.state.next = Some(coming.id);
         self.save()?;
         self.coming = None;
@@ -254,29 +240,23 @@ impl Releases {
         Ok(())
     }
 
-    /// The files of the releases in `state`.
-    fn kept_files(&self) -> io::Result<BTreeSet<Name>> {
-        let mut names = BTreeSet::new();
-        for id in self.state.kept() {
-            if let Some((_, list)) = self.read_list(id)? {
-                names.extend(list.files.iter().map(|file| file.name));
-            }
-        }
-        Ok(names)
-    }
-
     /// Removes every file that no kept release needs. Only once `state` is safe on the disk, or else an older one could
     /// come back and miss its files.
     fn remove_litter(&mut self) -> io::Result<()> {
-        let mut files = self.kept_files()?;
-        let mut lists: Vec<Name> = self.state.kept().map(|id| id.name).collect();
-        if let Some(coming) = &self.coming {
-            files.extend(coming.list.files.iter().map(|file| file.name));
-            lists.push(coming.id.name);
-        }
         let mut needed = BTreeSet::from([STATE.to_string()]);
-        needed.extend(files.iter().map(Name::to_string));
-        needed.extend(lists.into_iter().map(list_file));
+        let mut need = |name: Name, list: &List| {
+            needed.insert(list_file(name));
+            needed.extend(list.files.iter().map(|file| file.name.to_string()));
+        };
+        for id in self.state.kept() {
+            // A damaged list leads to no files, and `load` won't take it either.
+            if let Some((_, list)) = self.read_list(id)? {
+                need(id.name, &list);
+            }
+        }
+        if let Some(coming) = &self.coming {
+            need(coming.id.name, &coming.list);
+        }
         for name in self.disk.names()? {
             if !needed.contains(&name) {
                 self.disk.remove(&name)?;

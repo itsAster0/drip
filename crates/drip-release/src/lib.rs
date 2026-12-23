@@ -1,0 +1,321 @@
+//! Makes releases on the developer's computer: which app build gets what, whether the store is needed and why, and the
+//! signature. `docs/release.md` has the rules. The compiler and the command `drip release` come on top of this.
+//!
+//! [`plan`] decides, and its result shows itself as text. [`Plan::sign`] signs what goes over the air, and checks it again
+//! as a phone would.
+
+mod message;
+mod sign;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use drip_code::{check, decode};
+use drip_engine::release::{
+    File, Lack, List, MAX_FILE, Name, Verify, accept, join, lacks, open, saved_changes, sha256,
+};
+
+pub use sign::Keys;
+
+/// What an app build brings from the store.
+#[derive(Clone, Debug)]
+pub struct App {
+    /// Everything it can do, and the release that is inside it.
+    pub list: List,
+    /// The native half of each plugin and the engine itself, by what they contain. A repair that changes no feature only
+    /// shows here.
+    pub native: BTreeMap<String, Name>,
+}
+
+/// An app build from the store that somebody still uses.
+#[derive(Clone, Debug)]
+pub struct Build {
+    pub number: u32,
+    pub app: App,
+}
+
+/// A release that went over the air.
+#[derive(Clone, Debug)]
+pub struct Past {
+    /// The short name of the list it was made for.
+    pub made_for: String,
+    pub list: List,
+}
+
+/// What the compiler makes for one kind of build.
+#[derive(Clone, Debug)]
+pub struct Made {
+    /// `app`, `number` and `files` are filled in here.
+    pub list: List,
+    pub modules: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Release {
+    pub list: List,
+    pub modules: BTreeMap<Name, Vec<u8>>,
+}
+
+/// Builds that can do the same things, and so get the same release.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Group {
+    pub builds: Vec<u32>,
+    pub short_name: String,
+    pub way: Way,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Way {
+    /// Over the air.
+    Air(Release),
+    /// They have all of it already.
+    Nothing,
+    /// These builds can't run it, for these reasons. They keep what they have until their users update the app.
+    Store(Vec<String>),
+}
+
+/// A new app build is needed.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Store {
+    pub build: u32,
+    pub why: Vec<String>,
+    /// Goes inside the app, so it needs no signature.
+    pub inside: Release,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Plan {
+    pub number: u64,
+    pub groups: Vec<Group>,
+    pub store: Option<Store>,
+    /// Web addresses that some build may ask from now on, and couldn't before.
+    pub new_hosts: BTreeSet<String>,
+}
+
+/// Decides what goes over the air and whether the store is needed. `now` is the app as it would be built now, `past` is
+/// every release ever sent, and `make` compiles the scripts for a build that can do what is in the list. An error stops
+/// everything, and each line of it is one reason.
+pub fn plan(
+    builds: &[Build],
+    now: &App,
+    past: &[Past],
+    mut make: impl FnMut(&List) -> Result<Made, String>,
+) -> Result<Plan, Vec<String>> {
+    let inside = builds.iter().map(|build| &build.app.list);
+    let old: Vec<&List> = inside.chain(past.iter().map(|past| &past.list)).collect();
+    if let Some(other) = old.iter().find(|list| list.app != now.list.app) {
+        return Err(vec![format!(
+            "{} is another app than {}",
+            other.app, now.list.app
+        )]);
+    }
+    let last = old.iter().map(|list| list.number).max().unwrap_or(0);
+    let number = last
+        .checked_add(1)
+        .ok_or(vec!["there is no higher number left".to_string()])?;
+    let mut finish = |can: &List| {
+        let made = make(can).map_err(|why| vec![why])?;
+        let release = Release::new(made, &now.list.app, number)?;
+        // Every one, not only the last: a phone can still hold what an old release saved.
+        let mut changes = BTreeMap::new();
+        for list in &old {
+            for why in saved_changes(list, &release.list) {
+                changes.insert(why, list.number);
+            }
+        }
+        if changes.is_empty() {
+            return Ok(release);
+        }
+        let changes = changes.into_iter();
+        Err(changes
+            .map(|(why, number)| {
+                format!("saved {why}, unlike in release {number}. Give the new value a new name")
+            })
+            .collect::<Vec<_>>())
+    };
+
+    let mut by_list: BTreeMap<String, Vec<&Build>> = BTreeMap::new();
+    for build in builds {
+        by_list
+            .entry(build.app.list.short_name())
+            .or_default()
+            .push(build);
+    }
+    let mut groups = Vec::new();
+    let mut new_hosts = BTreeSet::new();
+    for (short_name, mut same) in by_list {
+        same.sort_by_key(|build| build.number);
+        let release = finish(&same[0].app.list)?;
+        let sent = past.iter().filter(|past| past.made_for == short_name);
+        let sent = sent.map(|past| &past.list).max_by_key(|list| list.number);
+        // What each build runs now, if it's up to date.
+        let has = same.iter().map(|build| {
+            let sent = sent.filter(|sent| sent.number > build.app.list.number);
+            sent.unwrap_or(&build.app.list)
+        });
+        let has: Vec<&List> = has.collect();
+        let lacks = lacks(&same[0].app.list, &release.list);
+        let way = if !lacks.is_empty() {
+            Way::Store(lacks.iter().map(ToString::to_string).collect())
+        } else if has.iter().all(|list| same_content(list, &release.list)) {
+            Way::Nothing
+        } else {
+            for list in has {
+                new_hosts.extend(release.list.hosts.difference(&list.hosts).cloned());
+            }
+            Way::Air(release)
+        };
+        groups.push(Group {
+            builds: same.iter().map(|build| build.number).collect(),
+            short_name,
+            way,
+        });
+    }
+    groups.sort_by(|a, b| a.builds.cmp(&b.builds));
+
+    let newest = builds.iter().max_by_key(|build| build.number);
+    let why = newest.map_or_else(
+        || vec!["no build is in the store yet".to_string()],
+        |newest| differences(&newest.app, now),
+    );
+    let mut store = None;
+    if !why.is_empty() {
+        let inside = finish(&now.list)?;
+        let lacks = lacks(&now.list, &inside.list);
+        if !lacks.is_empty() {
+            return Err(lacks
+                .iter()
+                .map(|lack| format!("in the new build {lack}"))
+                .collect());
+        }
+        let before = newest.map(|build| &build.app.list.hosts);
+        let fresh = inside.list.hosts.iter();
+        new_hosts.extend(
+            fresh
+                .filter(|h| !before.is_some_and(|b| b.contains(*h)))
+                .cloned(),
+        );
+        store = Some(Store {
+            build: newest.map_or(0, |build| build.number) + 1,
+            why,
+            inside,
+        });
+    }
+    Ok(Plan {
+        number,
+        groups,
+        store,
+        new_hosts,
+    })
+}
+
+impl Release {
+    fn new(made: Made, app: &str, number: u64) -> Result<Self, Vec<String>> {
+        let mut list = made.list;
+        list.app = app.into();
+        list.number = number;
+        list.files.clear();
+        let mut modules = BTreeMap::new();
+        for (at, bytes) in made.modules.into_iter().enumerate() {
+            let wrong = |why: &str| vec![format!("module {at} can't be sent: {why}")];
+            let size = u32::try_from(bytes.len())
+                .ok()
+                .filter(|size| *size <= MAX_FILE);
+            let size = size.ok_or_else(|| wrong("it's too large"))?;
+            let checked = decode(&bytes).and_then(check);
+            checked.map_err(|refused| wrong(refused.why))?;
+            let name = sha256(&bytes);
+            list.files.push(File { name, size });
+            modules.insert(name, bytes);
+        }
+        let encoded = list.encode();
+        encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
+        Ok(Release { list, modules })
+    }
+}
+
+/// The same scripts. What a build can do isn't compared, because its list says more than its scripts use.
+fn same_content(a: &List, b: &List) -> bool {
+    a.files == b.files && a.hosts == b.hosts && a.saved == b.saved
+}
+
+/// Why `new` has to go to the store when `old` is there.
+fn differences(old: &App, new: &App) -> Vec<String> {
+    let half = |name: &str| match name {
+        "engine" => "the engine".to_string(),
+        name => format!("the native half of {name}"),
+    };
+    let mut out = Vec::new();
+    for (name, contents) in &new.native {
+        match old.native.get(name) {
+            None => out.push(format!("{} is new", half(name))),
+            Some(before) if before != contents => out.push(format!("{} changed", half(name))),
+            Some(_) => {}
+        }
+    }
+    let gone = old
+        .native
+        .keys()
+        .filter(|name| !new.native.contains_key(*name));
+    out.extend(gone.map(|name| format!("{} is gone", half(name))));
+    out.extend(lacks(&old.list, &new.list).iter().map(|lack| match lack {
+        Lack::Missing(feature) => format!("{feature} is new"),
+        Lack::Changed(feature) => format!("{feature} looks different"),
+        Lack::Permission(name) => format!("the permission {name} is new"),
+    }));
+    out.extend(
+        lacks(&new.list, &old.list)
+            .iter()
+            .filter_map(|lack| match lack {
+                Lack::Missing(feature) => Some(format!("{feature} is gone")),
+                Lack::Changed(_) => None,
+                Lack::Permission(name) => Some(format!("the permission {name} is gone")),
+            }),
+    );
+    out
+}
+
+/// What the server gives to builds with this short name, next to the modules.
+#[derive(Clone, Debug)]
+pub struct Signed {
+    pub short_name: String,
+    pub bytes: Vec<u8>,
+}
+
+impl Plan {
+    /// Signs each release that goes over the air. `public` is the key inside the app builds. Every release is read and
+    /// checked with it again, as a phone does, so a wrong key or a damaged one shows here.
+    pub fn sign(
+        &self,
+        keys: &Keys,
+        public: &[u8],
+        builds: &[Build],
+    ) -> Result<Vec<Signed>, String> {
+        let public = public.to_vec();
+        let verify: Box<Verify> =
+            Box::new(move |list, signature| sign::verify(&public, list, signature));
+        let mut out = Vec::new();
+        for group in &self.groups {
+            let Way::Air(release) = &group.way else {
+                continue;
+            };
+            let list = release.list.encode()?;
+            let bytes = join(&keys.sign(&list)?, &list);
+            let (_, read) = open(&bytes, &*verify).map_err(|error| error.to_string())?;
+            for build in builds
+                .iter()
+                .filter(|build| group.builds.contains(&build.number))
+            {
+                let inside = &build.app.list;
+                accept(inside, inside, &read)
+                    .map_err(|error| format!("build {} would refuse it: {error}", build.number))?;
+            }
+            out.push(Signed {
+                short_name: group.short_name.clone(),
+                bytes,
+            });
+        }
+        Ok(out)
+    }
+}
