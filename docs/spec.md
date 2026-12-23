@@ -869,6 +869,8 @@ which can change without a new language: `text` `button` `list` `sheet` `tap` `g
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.
 
+Everything is worked out from left to right. So `x.count += f()` reads `x.count` before it calls `f`.
+
 ## Left out
 
 Classes, inheritance, `async` and `await`, exceptions, macros that change code, new operators, hidden
