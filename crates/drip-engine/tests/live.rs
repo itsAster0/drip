@@ -4,6 +4,7 @@
 #[path = "../examples/live/toy.rs"]
 mod toy;
 
+use drip_code::border::Value;
 use drip_engine::live::APP;
 use toy::{App, Ins, Ins::*, Module};
 
@@ -702,4 +703,158 @@ fn waits_for_on() {
     app.load(version(TEXT), RELEASED);
     app.answer(6, Some(0));
     app.heard("loaded 7, ended 5 done 0");
+}
+
+// Rules that only docs/events.md has
+
+const OTHER: u32 = 6;
+
+/// Function 1 sets the likes to its input. Function 9 runs after each change of the app, and adds 1 to state 6.
+fn counts(event: &[Ins], after: &[Ins]) -> App {
+    let mut module = module(
+        &[(0, LIKES, INT), (0, OTHER, INT)],
+        &[(1, event), (9, after)],
+    );
+    module.after = vec![(0, 9)];
+    App::new(module)
+}
+
+const COUNT: [Ins; 3] = [Read(1, 0, OTHER), Add(1, 1, 1), Write(0, OTHER, 1)];
+
+/// It runs once after an event that changed something. What it changes itself starts it no more.
+#[test]
+fn after_a_change() {
+    let mut app = counts(&[Write(0, LIKES, 0), Write(0, LIKES, 0)], &COUNT);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, ended 2 done 3, began 3 0, ended 3 done 0");
+    app.holds(APP, OTHER, 1);
+}
+
+/// A bug and `else undo` in the same run leave nothing that changed.
+#[test]
+fn no_after_without_a_change() {
+    for (event, end) in [
+        (&[Num(1, 1)][..], "done 3"),
+        (&[Write(0, LIKES, 0), Bug], "bug"),
+        (&[Write(0, LIKES, 0), Undo], "done 3"),
+    ] {
+        let mut app = counts(event, &COUNT);
+        app.event(APP, 1, 3);
+        app.heard(&format!("began 2 0, ended 2 {end}"));
+        app.holds(APP, LIKES, 0);
+    }
+}
+
+/// It runs at the pause, and again when that change is taken back.
+#[test]
+fn after_an_undo() {
+    let mut app = counts(&[Write(0, LIKES, 0), Call(1, 1, 0, true)], &COUNT);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, start 3 1 3, began 4 0, ended 4 done 0");
+    app.answer(3, None);
+    app.heard("ended 2 undone, began 5 0, ended 5 done 0");
+    app.holds(APP, LIKES, 0);
+    app.holds(APP, OTHER, 2);
+}
+
+/// Two events come while it waits. It runs once more for both.
+#[test]
+fn after_that_still_runs() {
+    let mut app = counts(&[Write(0, LIKES, 0)], &[Call(1, 1, 0, false)]);
+    app.event(APP, 1, 1);
+    app.event(APP, 1, 2);
+    app.event(APP, 1, 3);
+    app.heard("began 2 0, ended 2 done 1, began 3 0, start 4 1 0, began 5 0, ended 5 done 2, began 6 0, ended 6 done 3");
+    app.answer(4, Some(0));
+    app.heard("ended 3 done 0, began 7 0, start 8 1 0");
+    app.answer(8, Some(0));
+    app.heard("ended 7 done 0");
+}
+
+/// It calls a `single fn` that changes something each time. That ends too.
+#[test]
+fn after_calls_a_single() {
+    let after = [Single(1, 2, 0, 0, false)];
+    let mut module = module(
+        &[(0, LIKES, INT)],
+        &[(1, &[Write(0, LIKES, 0)]), (2, &[Write(0, LIKES, 0)]), (9, &after)],
+    );
+    module.after = vec![(0, 9)];
+    let mut app = App::new(module);
+    app.event(APP, 1, 1);
+    app.heard("began 2 0, ended 2 done 1, began 3 0, began 4 0, ended 4 done 0, ended 3 done 0");
+}
+
+/// The app comes first, then its scopes by number, and one that waits is answered after them.
+#[test]
+fn after_in_each_scope() {
+    let event = [Enter(0, ACCOUNT, 1), Single(1, 2, 0, 0, false)];
+    let mut module = module(
+        &[],
+        &[(1, &event), (2, &[Done(0)]), (8, &[Num(0, 8)]), (9, &[Num(0, 9)])],
+    );
+    module.after = vec![(ACCOUNT, 8), (0, 9)];
+    let mut app = App::new(module);
+    app.event(APP, 1, 0);
+    app.heard("began 2 0, opened 3, began 4 0, began 5 0, ended 5 done 9, began 6 0, ended 6 done 8, ended 4 done 0, ended 2 done 0");
+}
+
+/// `Undo` takes back what the event changed before and after a pause, and what its parts did. Then the event goes on.
+#[test]
+fn undo_goes_on() {
+    let event = [
+        Num(1, 1),
+        Write(0, LIKES, 1),
+        Together(2, vec![(2, 0)], false),
+        Undo,
+        Num(1, 7),
+        Write(0, OTHER, 1),
+    ];
+    let part = [Num(1, 2), Write(0, LIKES, 1), Write(0, OTHER, 1)];
+    let states = [(0, LIKES, INT), (0, OTHER, INT)];
+    let mut app = App::new(module(&states, &[(1, &event), (2, &part)]));
+    app.event(APP, 1, 0);
+    app.heard("began 2 0, began 3 0, ended 3 done 0, ended 2 done 0");
+    app.holds(APP, LIKES, 0);
+    app.holds(APP, OTHER, 7);
+    assert_eq!(app.notes(), 0);
+}
+
+/// The first values of account 2 have a bug. Account 1 stays open, and what the event changed goes back.
+#[test]
+fn open_with_a_bug() {
+    let switch = [Num(1, 3), Write(0, LIKES, 1), Enter(0, ACCOUNT, 2)];
+    let states = [(0, LIKES, INT), (ACCOUNT, OTHER, INT)];
+    let mut module = module(&states, &[(1, &[Enter(0, ACCOUNT, 1)]), (2, &switch)]);
+    module.bad = Some(2);
+    let mut app = App::new(module);
+    app.event(APP, 1, 0);
+    app.event(APP, 2, 0);
+    app.heard("began 2 0, opened 3, ended 2 done 0, began 4 0, ended 4 bug");
+    app.holds(APP, LIKES, 0);
+    assert_eq!(app.live.scopes().collect::<Vec<_>>(), [(1, 0), (3, ACCOUNT)]);
+}
+
+/// The new version has no accounts. The open one closes with the last task of the old version.
+#[test]
+fn kind_is_gone() {
+    let open = [Enter(0, ACCOUNT, 1), Call(1, 1, 0, false)];
+    let mut app = App::new(module(&[(ACCOUNT, OTHER, INT)], &[(1, &open)]));
+    app.event(APP, 1, 0);
+    let mut new = module(&[], &[]);
+    new.gone = vec![ACCOUNT];
+    app.load(new, RELEASED);
+    app.heard("began 2 0, opened 3, start 4 1 0, loaded 5");
+    app.answer(4, Some(0));
+    app.heard("ended 2 done 0, closed 3");
+}
+
+/// An answer of another type ends the task as a bug does, and an event with such an input is dropped.
+#[test]
+fn does_not_fit() {
+    let mut app = App::new(asks(INT));
+    app.live.event(&mut app.phone, APP, 1, vec![Value::Nil]);
+    app.event(APP, 1, 0);
+    app.live.answer(&mut app.phone, 3, vec![Value::Nil]);
+    app.heard("refused, began 2 0, start 3 1 0, ended 2 bug");
 }
