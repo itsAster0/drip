@@ -72,7 +72,7 @@ seven of the first ones.
 - [x] The proof for all instructions, without memory cleanup: what passes the check can't go wrong in the model
 - [x] The engine gives the same trace as the model for all 2,160 orders
 - [x] The two joined: [what the engine needs](../crates/drip-engine/src/live/vm.md) from the interpreter
-- [ ] Sources with inputs, such as `seats(bus)`, in the rules and the engine
+- [x] Sources with inputs, such as `seats(bus)`, in the rules and the engine
 
 **Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
 accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account
@@ -128,7 +128,7 @@ what to write.
 - [x] Modules that use each other
 - [x] `drip check`, `drip run` and `drip test`
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
-- [x] Every example in the docs is checked by the tests, and run when it uses no sources or screens. `drip docs`
+- [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   The starters of the four that need no screens, state or effects are made, with hidden tests
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
@@ -145,7 +145,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
       else is drawn again. Missing is what needs a screen
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
-- [ ] `source` with merging, `fresh for`, `keep for` and trying again after a failure
+- [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [ ] `scope`. Missing is `Account.forget`
 - [ ] Memory of its own for each scope, so that closing an account frees all of it at once. It needs a rule for a record that is
       kept outside its scope. Only if cleanup in pieces isn't enough
@@ -269,7 +269,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | The build stops. Then the owner writes `was weekly`, or says that it can go. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
-| How a fetched record says that a field was left out | 6 | |
+| How a fetched record says that a field was left out | 6 | It doesn't. A field with a default that [no `Course { .. }` of the fetch gives](sources.md#fields-that-the-answer-leaves-out) belongs to the app |
 | Should a function say which sources it makes old, instead of calling `expire()`? | 6 | Try `expire()` first |
 | How much an app may save, and what happens when the phone is full | 6 | 1 MB for a value and 32 MB together, because all of it is in memory. When the phone is full, fetched answers go first, and the app hears of it |
 | Two scopes of the same kind open at once | 6 | Not in version 1 |

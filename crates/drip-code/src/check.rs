@@ -1,5 +1,5 @@
 use crate::states::{Flow, State, give_away};
-use crate::{Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type};
+use crate::{Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Source, Start, Type};
 use std::collections::HashSet;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
@@ -93,6 +93,12 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         start(&module, it).map_err(refused(0, at))?;
         let new = names.insert((0, &*it.name));
         need(new, TWICE).map_err(refused(0, at))?;
+    }
+    let mut fetches = HashSet::new();
+    for (at, it) in module.sources.iter().enumerate() {
+        source(&module, it).map_err(refused(0, at))?;
+        need(fetches.insert(it.fetch), "two sources have the same fetch")
+            .map_err(refused(0, at))?;
     }
     for (at, parts) in module.groups.iter().enumerate() {
         group(&module, parts).map_err(refused(0, at))?;
@@ -304,6 +310,51 @@ fn start(m: &Module, start: &Start) -> Rule {
         "a function runs after events and all the time",
     )
 }
+
+/// The engine sets these states itself, so they have to hold what it puts there.
+fn source(m: &Module, source: &Source) -> Rule {
+    let state = |at: u32| {
+        let state = m.states.get(at as usize);
+        state.ok_or("a source names an unknown state")
+    };
+    let kind = state(source.value)?.scope;
+    let holds = |at: u32, want: &[Type]| {
+        let state = state(at)?;
+        need(state.scope == kind, APART)?;
+        let holds = m.holds(state).iter().map(|&t| m.types[usize::from(t)]);
+        need(
+            holds.eq(want.iter().copied()),
+            "a state of a source has the wrong type",
+        )
+    };
+    holds(source.updated, &[Type::Bool, Type::Int])?;
+    holds(source.old, &[Type::Bool])?;
+    holds(source.loading, &[Type::Bool])?;
+    for at in [source.fresh, source.keep].into_iter().flatten() {
+        holds(at, &[Type::Int])?;
+    }
+    let starts = |at: u32| {
+        let start = m.starts.get(at as usize);
+        let start = start.ok_or("a source names an unknown start")?;
+        let f = &m.funcs[start.func as usize];
+        let takes = match kind {
+            0 => f.inputs == 0,
+            _ => f.inside && f.inputs == 1 && m.types[usize::from(f.regs[0])] == Type::Scope(kind),
+        };
+        need(takes, APART)?;
+        need(!start.after, "a start of a source runs after events")?;
+        Ok(f)
+    };
+    let failed = starts(source.fetch)?.results.first();
+    let says = failed.is_some_and(|&t| m.types[usize::from(t)] == Type::Bool);
+    need(says, "a fetch doesn't say whether it failed")?;
+    source.changed.iter().try_for_each(|&at| {
+        let nothing = starts(at)?.results.is_empty();
+        need(nothing, "what runs after a new answer gives something")
+    })
+}
+
+const APART: &str = "the parts of a source aren't in one scope";
 
 fn group(m: &Module, parts: &[u32]) -> Rule {
     need(!parts.is_empty(), "a group is empty")?;
@@ -589,9 +640,11 @@ impl Place<'_> {
                 self.ty(a)?;
                 self.all_of(a, &row.results)?;
                 self.all_of(a + row.before_inputs(), &row.inputs)?;
-                let scopes = matches!(op, Op::Open | Op::Forget);
-                self.may(op != Op::Call && !scopes, scopes)?;
                 let k = k as usize;
+                // Opening one of many closes nothing and changes no state, so what draws may do it.
+                let opens = op == Op::Open && !m.scopes[k - 1].many;
+                let scopes = matches!(op, Op::Open | Op::Forget);
+                self.may(op != Op::Call && !scopes, opens || op == Op::Forget)?;
                 match op {
                     Op::Call => self.may_all(&m.funcs[k]),
                     Op::Single => self.may_all(&m.funcs[m.starts[k].func as usize]),
@@ -865,11 +918,13 @@ mod tests {
                     name: "Account".into(),
                     parent: 0,
                     key: vec![3, 0],
+                    many: false,
                 },
                 Scope {
                     name: "Term".into(),
                     parent: 1,
                     key: vec![3],
+                    many: false,
                 },
             ],
             // A Text and a Num of the account, and an Int of the app
@@ -886,6 +941,7 @@ mod tests {
                 after: false,
                 every: false,
             }],
+            sources: vec![],
             groups: vec![vec![3, 3]],
             ints: vec![1 << 40],
             nums: vec![0.5],
@@ -1517,6 +1573,7 @@ mod tests {
             name: "Account".into(),
             parent,
             key: vec![],
+            many: false,
         };
         assert_eq!(wrong(|m| m.scopes.push(one(1))), None);
         assert_eq!(wrong(|m| m.scopes.push(one(0))), Some(TWICE));
@@ -1608,6 +1665,74 @@ mod tests {
         assert_eq!(wrong(|m| m.starts[0].func = 6), func);
     }
 
+    /// A source of the account. Its states and functions come after those of `with`.
+    fn with_source() -> Module {
+        let mut m = with(ins(Op::Int, 2, 0, 0, 0));
+        let (funcs, states) = (m.funcs.len() as u32, m.states.len() as u32);
+        let scoped = |results: &[u16]| Func {
+            inside: true,
+            ..only(&[11], results)
+        };
+        // The value, when, old, loading and fresh, then a fetch, and what runs after it
+        let all: [&[u16]; 7] = [&[4], &[2, 0], &[2], &[2], &[0], &[2, 3], &[]];
+        m.funcs.extend(all.map(scoped));
+        for at in 0..5 {
+            m.states.push(state(1, &format!("source {at}"), funcs + at));
+        }
+        for at in 0..2 {
+            m.starts.push(Start {
+                name: format!("source {at}"),
+                func: funcs + 5 + at,
+                after: false,
+                every: false,
+            });
+        }
+        m.sources = vec![Source {
+            fetch: 1,
+            value: states,
+            updated: states + 1,
+            old: states + 2,
+            loading: states + 3,
+            fresh: Some(states + 4),
+            keep: Some(states + 4),
+            changed: vec![2],
+        }];
+        m
+    }
+
+    #[test]
+    fn the_parts_of_a_source_fit() {
+        assert!(check(with_source()).is_ok());
+        let wrong = |change: fn(&mut Module)| {
+            let mut m = with_source();
+            change(&mut m);
+            why(m)
+        };
+        let unknown = "a source names an unknown state";
+        assert_eq!(wrong(|m| m.sources[0].value = 99), unknown);
+        assert_eq!(wrong(|m| m.sources[0].keep = Some(99)), unknown);
+        let ty = "a state of a source has the wrong type";
+        assert_eq!(wrong(|m| m.sources[0].updated -= 1), ty);
+        assert_eq!(wrong(|m| m.sources[0].old += 2), ty);
+        assert_eq!(wrong(|m| m.sources[0].loading += 1), ty);
+        assert_eq!(wrong(|m| m.sources[0].fresh = Some(m.sources[0].old)), ty);
+        // `count`, of the app
+        assert_eq!(wrong(|m| m.sources[0].old = 1), APART);
+        assert_eq!(
+            wrong(|m| m.sources[0].fetch = 99),
+            "a source names an unknown start"
+        );
+        let says = "a fetch doesn't say whether it failed";
+        assert_eq!(wrong(|m| m.sources[0].fetch = 2), says);
+        let gives = "what runs after a new answer gives something";
+        assert_eq!(wrong(|m| m.sources[0].changed.push(1)), gives);
+        let after = "a start of a source runs after events";
+        assert_eq!(wrong(|m| m.starts[2].after = true), after);
+        assert_eq!(wrong(|m| m.funcs.last_mut().unwrap().inside = false), APART);
+        let twice = "two sources have the same fetch";
+        assert_eq!(wrong(|m| m.sources.push(m.sources[0].clone())), twice);
+    }
+
     #[test]
     fn every_part_of_a_group_says_whether_it_failed() {
         assert_eq!(wrong(|m| m.groups.push(vec![])), Some("a group is empty"));
@@ -1642,6 +1767,10 @@ mod tests {
                 "{one:?}"
             );
         }
+        let mut many = with(ins(Op::Open, OPENED, 0, 0, 2));
+        many.scopes[1].many = true;
+        many.funcs[0].sets = false;
+        assert!(check(many).is_ok());
         // Also through others. Function 1 is the one that `Call` and `Single` reach, and 3 both parts of the group.
         for (one, func) in [
             (ins(Op::Call, CALL, 0, 0, 1), 1),

@@ -160,8 +160,8 @@ fn each_build_gets_the_release_that_fits() {
     assert_eq!(
         plan.to_string(),
         "Release 4, version 42.1\n\
-         Over the air to builds 40, 41: 3 files, 192 bytes\n\
-         Over the air to build 42: 3 files, 192 bytes\n\
+         Over the air to builds 40, 41: 3 files, 204 bytes\n\
+         Over the air to build 42: 3 files, 204 bytes\n\
          No new web addresses\n"
     );
     // The release for 42 is refused by 41, and the other one has no trace of the camera.
@@ -204,7 +204,7 @@ fn the_store_is_only_for_what_needs_it() {
     assert_eq!(
         message(&http(0), scanner),
         "Release 3, version 41.1\n\
-         Over the air to builds 40, 41: 3 files, 192 bytes\n\
+         Over the air to builds 40, 41: 3 files, 204 bytes\n\
          No new web addresses\n"
     );
     assert_eq!(
@@ -231,7 +231,7 @@ fn the_store_is_only_for_what_needs_it() {
     assert_eq!(
         message(&with_camera(http(0)), scanner),
         "Release 3, version 42.0\n\
-         Over the air to builds 40, 41: 3 files, 192 bytes\n\
+         Over the air to builds 40, 41: 3 files, 204 bytes\n\
          The store needs build 42:\n  \
            the native half of camera is new\n  \
            the effect Camera.scan is new\n  \

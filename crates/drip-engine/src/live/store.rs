@@ -25,6 +25,8 @@ struct Known {
     private: bool,
     /// `Shapes::describe`
     described: Vec<u8>,
+    /// It's of a source, so the phone may lose it when it needs the space.
+    fetched: bool,
 }
 
 struct Entry {
@@ -131,6 +133,8 @@ impl Store {
                 described,
                 shapes: shapes.clone(),
                 shape,
+                fetched: (code.sources.iter())
+                    .any(|it| [it.value, it.updated, it.old].contains(&state.first)),
                 private,
             };
             self.states.insert(state.first, Rc::new(known));
@@ -543,7 +547,7 @@ impl Open {
     fn value(&self, bytes: Bytes) -> saved::Value {
         saved::Value {
             bytes,
-            fetched: false,
+            fetched: self.known.fetched,
             private: self.known.private,
         }
     }

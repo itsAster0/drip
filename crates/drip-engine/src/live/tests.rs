@@ -297,6 +297,7 @@ fn accounts() -> Checked {
         name: name.into(),
         parent,
         key: vec![int],
+        many: false,
     };
     let zero = |of: &[u16]| {
         let to = of.len() as u8;

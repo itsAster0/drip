@@ -6,11 +6,13 @@ mod blocks;
 mod calls;
 mod changes;
 mod made;
+mod sources;
 mod state;
 pub(crate) mod types;
 mod values;
 
 pub(crate) use made::apply;
+use sources::{Given, Own, Source};
 
 use crate::error::{Error, Span};
 use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
@@ -69,6 +71,16 @@ enum Key {
     Event,
     /// An `on` of a file or a scope.
     On(Id),
+    /// An `on` that hears what a new answer changed.
+    Changed(Id),
+    /// Fetches a source.
+    Fetch(Id),
+    /// Sets how long a source is fresh or kept, when that is worked out.
+    Age(Id, Own),
+    /// Puts the fields of a new record of this type into an old one, for this source.
+    Put(Id, Type),
+    /// Whether two values are the same down to the last field, also in records.
+    Alike(Type),
     /// In a test: counts, and gives the answer of the test when there is one.
     Asked(Asked),
     /// In a test: adds to this state.
@@ -87,6 +99,10 @@ pub(crate) enum Hidden {
     Own(Id),
     /// The last value after `for`, or of an `on change`.
     Last(Id),
+    /// One of the states of a source.
+    Source(Id, Own),
+    /// What changed in a source since this `on` ran.
+    Changes(Id),
     /// In a test, how often something was asked.
     Count(Asked),
     /// In a test, the function that answers for something.
@@ -114,6 +130,8 @@ pub(crate) struct State {
     pub first: FuncId,
     /// What starts it again.
     pub after: Option<usize>,
+    /// The source that it's a part of.
+    pub source: Option<usize>,
 }
 
 pub(crate) struct Effect {
@@ -135,6 +153,7 @@ pub(crate) struct Tables {
     pub states: Vec<State>,
     pub effects: Vec<Effect>,
     pub starts: Vec<Start>,
+    pub sources: Vec<Source>,
     pub groups: Vec<Vec<FuncId>>,
 }
 
@@ -143,9 +162,18 @@ impl Tables {
     pub fn funcs(&self, op: Op, at: usize) -> Vec<FuncId> {
         match op {
             Op::GetS | Op::SetS => {
+                let own = |state: &State| {
+                    let after = state.after.map(|at| self.starts[at].func);
+                    [Some(state.first), after].into_iter().flatten()
+                };
                 let state = &self.states[at];
-                let after = state.after.map(|at| self.starts[at].func);
-                [Some(state.first), after].into_iter().flatten().collect()
+                let mut all: Vec<FuncId> = own(state).collect();
+                if let Some(source) = state.source.map(|at| &self.sources[at]) {
+                    all.extend(source.states().flat_map(|at| own(&self.states[at])));
+                    let starts = source.changed.iter().chain([&source.fetch]);
+                    all.extend(starts.map(|&at| self.starts[at].func));
+                }
+                all
             }
             Op::Single => vec![self.starts[at].func],
             Op::Together => self.groups[at].clone(),
@@ -200,6 +228,8 @@ struct Frame<'t> {
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.
     single: bool,
+    /// It gives a state its first value.
+    first: bool,
     /// Slots that have a name or are used by others, so nothing else may set them.
     taken: HashSet<Slot>,
     /// Lists and maps that a later statement can change.
@@ -270,6 +300,9 @@ pub(crate) struct Lower<'t> {
     /// By name and inputs, because any function can tell what it gave.
     effect_at: HashMap<(String, Vec<u16>), usize>,
     start_at: HashMap<FuncId, usize>,
+    source_at: HashMap<Id, usize>,
+    /// What the fetch of each source gives, once somebody asked.
+    given: HashMap<Id, Rc<Given>>,
     /// Effects are answered by the test, and not asked.
     test: bool,
     has: Has<'t>,
@@ -405,6 +438,8 @@ impl<'t> Lower<'t> {
             state_at: HashMap::new(),
             effect_at: HashMap::new(),
             start_at: HashMap::new(),
+            source_at: HashMap::new(),
+            given: HashMap::new(),
             test: false,
             has,
             smalls: HashMap::new(),
@@ -547,6 +582,9 @@ impl<'t> Lower<'t> {
             Job::Key(Key::First(state)) => self.first(id, &state),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),
+            Job::Key(Key::Changed(decl)) => self.changed(id, decl),
+            Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
+            Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
@@ -924,6 +962,7 @@ impl<'t> Frame<'t> {
             loops: vec![],
             test: None,
             single: false,
+            first: false,
             taken: HashSet::new(),
             changing: HashSet::new(),
             zeros: HashMap::new(),

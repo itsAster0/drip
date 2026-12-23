@@ -74,6 +74,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
     let start = live.vm.name(start);
     let mut own = None;
     if !said.0.contains(&Out::BadFirst) {
+        live.tick(&mut said, time.now(Duration::ZERO));
         own = event(&mut live, &mut said, start);
     }
     // Time only goes on while everything waits, so the order never depends on how fast this computer is.
@@ -136,6 +137,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
             return Outcome::TooLong;
         }
         now = now.max(next);
+        live.tick(&mut said, time.now(now));
         let call = timers.over(now).expect("it was due next");
         let results = match events.remove(&call) {
             Some((_, done)) => vec![Value::Bool(done)],
