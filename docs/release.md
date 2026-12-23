@@ -25,6 +25,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
 | Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
+| Gone | A list of names of saved values that may leave the phone. None of them is among those above |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
@@ -74,6 +75,7 @@ and the SHA-256 of all this.
 |---|---|---|
 | `Releases::start` | Once, when the app starts | Picks what runs. When `is_new()`, call `saved.hold()` |
 | `shown` | The first screen is there | The release is good. When that went well, call `saved.let_go()`. After an error, call `shown` again |
+| `gone` | After `shown` went well | What `Live::remove_gone` takes: see [What is gone leaves the phone](#what-is-gone-leaves-the-phone) |
 | `went_well` | The app has run for ten seconds, or goes to the background | This start is no crash. An app is in the background before the user closes it, except with a forced stop |
 
 The engine has no clock. The app counts the ten seconds, and gives the time when it asks for `age`.
@@ -92,8 +94,24 @@ exception: a record from which the newer one dropped a field that has no default
 - Its bytes stay on the disk until the script sets that value. A repaired release still finds them.
 - Every other value is read as usual. Putting an old copy of the files back would lose what the user did since.
 
-The files keep every key, whoever asks. The engine compares a value with its type: see
+The files keep every key that a release here can still read. The engine compares a value with its type: see
 [what a `saved` looks like](saved.md#what-a-saved-looks-like).
+
+### What is gone leaves the phone
+
+A saved value that is gone from the source would stay on the phone for ever. So each list has the names from `release/gone` that some
+older release had and that aren't in the source any more. `Releases::gone` gives those that **no other release on this phone still
+has**: not the good one before, not the one inside the app, and not one that waits for the next start. Before the first screen of a new
+release it gives none.
+
+The app hands them to `Live::remove_gone` after the first screen, and `Live::clean` removes them in small steps. When one has to
+stay, the next start asks again.
+
+| Decision | Reason |
+|---|---|
+| Only what the developer wrote into `release/gone` | A `saved` that a release doesn't use can still be in the source, behind a `has` or for the next release. The phone can't tell that from one that is gone |
+| A value that the release inside the app has stays until the store brings a new app | After three crashes, or with a damaged file, that release runs again |
+| An answer that can be fetched again has no line, and leaves when the phone [needs the space](saved.md#limits) | Its name is in no list. Nobody uses it any more, so it's among the first to go |
 
 ### The two keys
 
@@ -143,7 +161,7 @@ keys before the first time. The manifest is the finished one, which the build of
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
-| `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays |
+| `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays. The phones [remove them](#what-is-gone-leaves-the-phone) |
 | `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. And which line each instruction comes from, with the sources, so it never goes to the server |
 
 `builds`, `gone` and `sent` belong in git. Decided here:

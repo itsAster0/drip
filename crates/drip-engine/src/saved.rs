@@ -193,6 +193,14 @@ impl Saved {
         all.next().map(|(key, _)| key)
     }
 
+    /// The first key after this one.
+    pub(crate) fn next(&self, after: &[u8]) -> Option<&Bytes> {
+        let from = (Bound::Excluded(after), Bound::Unbounded);
+        let mut kept = self.values.kept.map.range::<[u8], _>(from);
+        let kept = kept.next().map(|(key, _)| key);
+        kept.into_iter().chain(self.next_fetched(after)).min()
+    }
+
     /// Adds the removal of all that starts with this and can be fetched again, and gives how many bytes that takes now.
     pub(crate) fn remove_fetched(&self, prefix: &[u8], changes: &mut Changes) -> usize {
         let from = (Bound::Included(prefix), Bound::Unbounded);

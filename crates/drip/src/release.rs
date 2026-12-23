@@ -8,7 +8,7 @@ use drip_code::encode;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
-use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, line_for, lost, plan};
+use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -71,16 +71,23 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
 
     let time = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     let time = time.map_or(0, |time| time.as_secs());
-    let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
-        scripts.compile(can, who).map(|it| it.0)
-    })?;
-    let old = kept.builds.iter().map(|build| &build.app.list);
+    let old = || {
+        let inside = kept.builds.iter().map(|build| &build.app.list);
+        inside.chain(&kept.sent)
+    };
     let mut in_source = List::default();
     add_saved(&mut in_source, &typed, &saved(&typed));
+    let there = in_source.saved.keys().cloned().chain(all_sources(&typed));
+    let gone = gone(&there.collect(), old(), &kept.gone);
+    let plan = plan(&kept.builds, &now, &kept.sent, time, |can, who| {
+        let (mut made, _) = scripts.compile(can, who)?;
+        made.list.gone.clone_from(&gone);
+        Ok(made)
+    })?;
     // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
     let mut may_go = kept.gone.clone();
     may_go.extend(all_sources(&typed));
-    let lost = lost(&in_source, old.chain(&kept.sent), &may_go);
+    let lost = lost(&in_source, old(), &may_go);
     if !lost.is_empty() {
         return Err(lost);
     }

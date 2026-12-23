@@ -29,6 +29,8 @@ pub struct List {
     pub features: BTreeMap<Feature, Look>,
     /// Saved values by their whole name, with their types.
     pub saved: BTreeMap<String, Type>,
+    /// Those that are gone from the source, and that the developer said may be lost. The phone removes them.
+    pub gone: BTreeSet<String>,
     /// Web addresses that the scripts may ask.
     pub hosts: BTreeSet<String>,
     pub permissions: BTreeSet<String>,
@@ -219,6 +221,7 @@ impl List {
             out.text(name);
             out.ty(ty);
         });
+        out.list(&self.gone, |out, name| out.text(name));
         out.list(&self.hosts, |out, host| out.text(host));
         out.list(&self.permissions, |out, name| out.text(name));
         out.list(&self.files, |out, file| {
@@ -253,12 +256,16 @@ impl List {
             types: r.sorted(|r| Ok((r.text()?, r.shape()?)))?,
             features: r.sorted(Reader::feature)?,
             saved: r.sorted(|r| Ok((r.text()?, r.ty(DEPTH)?)))?,
+            gone: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             hosts: r.sorted(|r| Ok((r.host()?, ())))?.into_keys().collect(),
             permissions: r.sorted(|r| Ok((r.text()?, ())))?.into_keys().collect(),
             files: r.list(Reader::file)?,
         };
         if !r.0.is_empty() {
             return Err("something follows it");
+        }
+        if list.gone.iter().any(|name| list.saved.contains_key(name)) {
+            return Err("a saved value is used and gone");
         }
         let mut types = list.types_of_features();
         types.extend(list.saved.values());
@@ -553,6 +560,7 @@ mod tests {
                 },
             )]),
             saved: BTreeMap::from([("s".into(), named("R"))]),
+            gone: BTreeSet::from(["g".into()]),
             hosts: BTreeSet::from(["h.io".into()]),
             permissions: BTreeSet::from(["P".into()]),
             files: vec![File {
@@ -568,6 +576,7 @@ mod tests {
             b"\x01R\x02\x01\0\0\0\x01x\x0e\x02Id\x01",
             b"\x01\0\0\0\x01\x03C.s\x01\0\0\0\x01u\x09\x03\x0d\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01s\x0e\x01R",
+            b"\x01\0\0\0\x01g",
             b"\x01\0\0\0\x04h.io",
             b"\x01\0\0\0\x01P",
             b"\x01\0\0\0",

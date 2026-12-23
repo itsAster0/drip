@@ -1,6 +1,10 @@
 //! `drip release` from the scripts to a phone that takes the update. The keys are made here, and the server is a folder.
 
+use drip_code::border::{APP, Interpreter};
+use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
+use drip_engine::saved::{Saved, ToyVault};
+use drip_vm::Vm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -534,6 +538,122 @@ fn main() {
   for course in courses.value { course.pinned = true }
 }
 ";
+
+const WEEK: &str = "use http
+needs Http(\"a.com\")
+type Course { key id: int, name: text, pinned: bool = false }
+saved weekly = 1
+saved size = 1
+saved source marks(course: int): [Course] = fetch_all()
+scope Account(key id: text) {
+  saved pins: [Course] = []
+  saved dark = false
+}
+fn fetch_all() -> [Course]! {
+  let one = Http.get(\"/\") else fail
+  return [Course { id: 1, name: one }]
+}
+fn main() {
+  size += 1
+  weekly += 1
+  let one = Course { id: 1, name: \"b\", pinned: true }
+  marks(1).value = [one]
+  let account = Account.open(\"a\")
+  account.pins = [one]
+  account.dark = true
+}
+";
+
+struct Nobody;
+
+impl Outside for Nobody {
+    fn say(&mut self, out: Out) {
+        assert!(!matches!(out, Out::Refused | Out::NotSaved(_)), "{out:?}");
+    }
+}
+
+impl Project {
+    /// The app starts on a phone with this build, and the user does what `main` does. Gives how many entries the phone has after that for
+    /// each of these names.
+    fn use_app(&self, build: u32, names: [&str; 5]) -> [usize; 5] {
+        let (mut releases, runs) = self.phone("phone", build);
+        let list = runs.unwrap_or_else(|| self.build(build));
+        let path = format!("files/{}", list.files[0].name);
+        let module = ["release/server", "release/app"].map(|it| self.0.join(it).join(&path));
+        let module = module.iter().find_map(|it| std::fs::read(it).ok()).unwrap();
+        let module = drip_code::decode(&module)
+            .and_then(drip_code::check)
+            .unwrap();
+        let limits = drip_vm::Limits {
+            steps: 1 << 20,
+            depth: 100,
+            copies: 1 << 20,
+            bytes: 1 << 20,
+            event: 1 << 20,
+        };
+        let folder = self.0.join("values");
+        std::fs::create_dir_all(&folder).unwrap();
+        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let mut live = Live::new(Vm::empty(limits), module, Some(saved), &mut Nobody);
+        let main = live.vm.name("app.main()");
+        live.event(&mut Nobody, APP, main, vec![]);
+        releases.shown().unwrap();
+        releases.went_well().unwrap();
+        live.remove_gone(releases.gone());
+        while live.clean(1000) {}
+        let _ = self.look(&mut releases);
+        drop(live);
+        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        names.map(|name| {
+            let has = |key: &[u8]| key.windows(name.len()).any(|it| it == name.as_bytes());
+            saved.under(b"").filter(|(key, _)| has(key)).count()
+        })
+    }
+}
+
+/// From the line in `release/gone` to the files of a phone, by the names that the compiler, the release and the engine each make.
+#[test]
+fn what_is_gone_leaves_the_phone_when_nothing_can_need_it() {
+    let project = Project::new("leaves");
+    project.write("app.drip", WEEK);
+    project.release();
+    let names = [
+        "app.weekly",
+        "app.size",
+        "app.marks",
+        "app.pins",
+        "app.dark",
+    ];
+    // `marks` and `pins` have an entry for the record in it too.
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+
+    let mut without = WEEK.to_string();
+    for line in [
+        "saved weekly = 1\n",
+        "  weekly += 1\n",
+        "saved source marks(course: int): [Course] = fetch_all()\n",
+        "  marks(1).value = [one]\n",
+        "  saved pins: [Course] = []\n",
+        "  account.pins = [one]\n",
+    ] {
+        assert!(without.contains(line));
+        without = without.replace(line, "");
+    }
+    project.write("app.drip", &without);
+    let lines = "app.weekly\napp.marks in app.marks(int)\napp.pins in app.Account(text)\n";
+    project.write("release/gone", lines);
+    let text = project.release();
+    assert!(text.contains("Over the air"), "{text}");
+    // This start only looks for the update, and the next one runs it. The app from the store still has the old release inside.
+    project.use_app(1, names);
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+    assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
+
+    // With a new app from the store, nothing can go back to it.
+    project.write("plugins/http_android/native/Http.kt", "class Http2");
+    project.release();
+    assert_eq!(project.use_app(2, names), [0, 1, 0, 0, 1]);
+}
 
 /// No fetch gives `pinned`, so nothing could bring it back.
 #[test]

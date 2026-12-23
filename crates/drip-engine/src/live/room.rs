@@ -8,7 +8,7 @@ use super::sources::Sources;
 use super::store::{Store, put};
 use crate::saved::{Changes, Saved};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeSet, BinaryHeap};
 
 /// When a screen last showed it. Only the engine reads this one, so it has no shape: it's milliseconds since 1970.
 const USED: &str = " used";
@@ -26,6 +26,8 @@ pub struct Room {
     search: Option<Vec<u8>>,
     /// How many bytes the fetched values took when the last search began. Another one would find the same.
     searched_at: Option<usize>,
+    /// Names of `saved` values to remove, and the last key that was looked at.
+    gone: Option<(BTreeSet<String>, Vec<u8>)>,
 }
 
 enum Step {
@@ -38,17 +40,35 @@ enum Step {
 
 /// The parts of a key: what is before the name of the `saved`, the name, and where that ends.
 fn name_in(key: &[u8]) -> Option<(usize, &[u8], usize)> {
+    let parts = parts_of(key)?;
+    Some((parts.before, parts.name, parts.end))
+}
+
+struct Parts<'a> {
+    /// The name of each scope, and the kinds of the parts of its key.
+    scopes: Vec<(&'a [u8], Vec<u8>)>,
+    before: usize,
+    name: &'a [u8],
+    end: usize,
+}
+
+fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
     let mut at = 0;
     let number = |at: &mut usize| {
         let bytes = key.get(*at..*at + 4)?;
         *at += 4;
         Some(u32::from_le_bytes(bytes.try_into().ok()?) as usize)
     };
+    let mut scopes = vec![];
     while *key.get(at)? == 1 {
         at += 1;
-        at += number(&mut at)?;
+        let size = number(&mut at)?;
+        let name = key.get(at..at + size)?;
+        at += size;
+        let mut kinds = vec![];
         for _ in 0..number(&mut at)? {
             let kind = *key.get(at)?;
+            kinds.push(kind);
             at += 1;
             at += match kind {
                 0 => 8,
@@ -56,11 +76,43 @@ fn name_in(key: &[u8]) -> Option<(usize, &[u8], usize)> {
                 _ => number(&mut at)?,
             };
         }
+        scopes.push((name, kinds));
     }
     let before = at;
     at += 1;
     let size = number(&mut at)?;
-    Some((before, key.get(at..at + size)?, at + size))
+    let name = key.get(at..at + size)?;
+    let end = at + size;
+    Some(Parts {
+        scopes,
+        before,
+        name,
+        end,
+    })
+}
+
+/// The name of a `saved` as the list of a release has it, such as `app.pins in app.Account(text)`. All states of a source have the same.
+fn whole_name(parts: &Parts) -> String {
+    let text = String::from_utf8_lossy;
+    let mut name = text(value_of(parts.name)).into_owned();
+    for (scope, kinds) in parts.scopes.iter().rev() {
+        let kinds = kinds
+            .iter()
+            .map(|kind| ["int", "bool"].get(usize::from(*kind)).unwrap_or(&"text"));
+        let kinds: Vec<&str> = kinds.copied().collect();
+        name += &format!(" in {}({})", text(scope), kinds.join(", "));
+    }
+    name
+}
+
+/// The name of the value of the source that a state belongs to.
+fn value_of(name: &[u8]) -> &[u8] {
+    name.split(|&byte| byte == b' ').next().unwrap_or(name)
+}
+
+/// The end of all keys that start with this, which is that of a `saved`. Its records have four bytes more.
+fn end_of(key: &[u8]) -> Vec<u8> {
+    [key, &[u8::MAX; 4]].concat()
 }
 
 /// The start of the keys of a `saved` with this name.
@@ -108,6 +160,43 @@ impl Store {
                 }),
             );
         }
+    }
+
+    /// From now on `drop_gone` removes the values with these names.
+    pub fn remove_gone(&mut self, names: BTreeSet<String>) {
+        self.room.gone = Some((names, vec![])).filter(|it| !it.0.is_empty());
+    }
+
+    /// Does a bit of that, and says whether there is more to do.
+    pub fn drop_gone(&mut self) -> bool {
+        let Some((names, mut after)) = self.room.gone.take() else {
+            return false;
+        };
+        let mut changes = Changes::new();
+        let mut more = true;
+        for _ in 0..STEP {
+            let Some(key) = self.saved.next(&after) else {
+                more = false;
+                break;
+            };
+            let Some(parts) = parts_of(key) else {
+                after = key.to_vec();
+                continue;
+            };
+            let start = &key[..parts.end];
+            if names.contains(&whole_name(&parts)) {
+                changes.extend(self.saved.under(start).map(|(key, _)| (key.clone(), None)));
+            }
+            after = end_of(start);
+        }
+        if more {
+            self.room.gone = Some((names, after));
+        }
+        if changes.is_empty() {
+            return more;
+        }
+        // It only removes, so no limit is in the way.
+        self.saved.write(changes, false).is_ok() && more
     }
 
     /// Does a bit of the work once the limit is near: looks at some answers, or removes the one that wasn't used for longest. Says whether
@@ -186,7 +275,7 @@ impl Store {
                 after = key.to_vec();
                 continue;
             };
-            let value = name.split(|&byte| byte == b' ').next().unwrap_or(name);
+            let value = value_of(name);
             let answer = key_of(&key[..before], value);
             // Each answer once. Without its value the rest of it goes too.
             if value.len() == name.len() || !self.saved.is_fetched(&answer) {
@@ -194,7 +283,7 @@ impl Store {
                     .leaving
                     .push(Reverse((used(&self.saved, &answer), answer)));
             }
-            after = [&key[..end], &[u8::MAX; 4]].concat();
+            after = end_of(&key[..end]);
         }
         Some(after)
     }

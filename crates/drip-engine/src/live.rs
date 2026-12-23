@@ -21,6 +21,7 @@ use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
+use std::collections::BTreeSet;
 use store::Store;
 
 /// What the engine tells the app.
@@ -527,7 +528,14 @@ impl<I: Interpreter> Live<I> {
         let Some(store) = &mut self.store else {
             return more;
         };
-        more || store.make_room(&self.sources)
+        more || store.drop_gone() || store.make_room(&self.sources)
+    }
+
+    /// What `Releases::gone` gives leaves the phone, bit by bit in [`clean`](Self::clean).
+    pub fn remove_gone(&mut self, names: BTreeSet<String>) {
+        if let Some(store) = &mut self.store {
+            store.remove_gone(names);
+        }
     }
 
     /// The phone is short of space, so every answer goes from it that can be fetched again. The app still has those that it uses now.
