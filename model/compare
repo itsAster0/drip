@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs the same random modules in Rust and in the model, and stops at the first round with a different line.
-# model/compare [rounds of 100,000] [first seed]
+# Runs the same random modules in Rust and in the model, and stops at the first round with a different line. Each round also
+# has random apps with tasks, states, scopes and two versions, where the model does the same calls as the engine.
+# model/compare [rounds of 100,000 modules and 4,000 apps] [first seed]
 set -eu
 cd "$(dirname "$0")"
 rounds=${1:-10}
@@ -8,8 +9,21 @@ seed=${2:-1}
 out=.lake/compare-$seed # So that several can run at the same time.
 mkdir -p $out
 lake build drip-model
-cargo build --quiet --release --manifest-path ../Cargo.toml -p drip-fuzz --example compare
+cargo build --quiet --release --manifest-path ../Cargo.toml -p drip-fuzz --example compare --example apps
 rust=../target/release/examples/compare
+apps=../target/release/examples/apps
+
+# replay <share> <first seed>: 1,000 apps
+replay() {
+  $apps 1000 "$2" $out/calls$1 > $out/apps$1
+  .lake/build/bin/drip-model apps < $out/calls$1 | cmp $out/apps$1 -
+}
+
+# The modules made by hand
+lake build drip-tests
+.lake/build/bin/drip-tests lines > $out/lines
+.lake/build/bin/drip-tests bytes | $rust run 65536 | diff $out/lines -
+
 round=0
 while [ $round -lt "$rounds" ]; do
   $rust make 100000 $((seed + round * 100000)) > $out/modules
@@ -28,9 +42,20 @@ while [ $round -lt "$rounds" ]; do
     echo "Different in the round that starts at seed $((seed + round * 100000))"
     exit 1
   fi
+  jobs=
+  for share in 0 1 2 3; do
+    replay $share $((seed + round * 4000 + share * 1000)) &
+    jobs="$jobs $!"
+  done
+  for job in $jobs; do
+    wait $job || { echo "An app differs in the round that starts at seed $((seed + round * 100000))"; exit 1; }
+  done
   cat $out/rust >> $out/all
+  cat $out/apps? >> $out/said
   round=$((round + 1))
 done
 echo "The same in all $((rounds * 100000)) modules:"
-sed -E 's/^(bug [A-Za-z]+).*/\1/; t; s/^(refused|none)$/\1/; t; s/.*/a value/' $out/all | sort | uniq -c | sort -rn
+sed -E 's/^(bug [A-Za-z]+).*/\1/; t; s/^(refused|none|asks)$/\1/; t; s/.*/a value/' $out/all | sort | uniq -c | sort -rn
+echo "The same in all $(grep -c '^app$' $out/said) apps. What the tasks in them did:"
+grep -oE '^[0-9]+ (ask|single|together|open|close|undo|done|stopped|bug)' $out/said | cut -d ' ' -f 2 | sort | uniq -c | sort -rn
 rm -r $out

@@ -62,6 +62,8 @@ becomes `Unset`, and then stays so.
 
 ## Comparing
 
+`model/compare` does this with random modules, and then with random apps.
+
 A stream holds any number of modules, each with its length in bytes before it as `u32`. For each, function 0 runs without
 inputs, with 10,000 steps and at most 200 calls inside each other. Function 0 is the first of the 200. A call uses its
 step before it looks at the depth. There is no limit on copied items here. A module without functions, or
@@ -70,6 +72,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
+| `asks` | The check takes it, and some function has an instruction from 79 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
 | `none` | It ended without results |
 | `12 true` | The results, with a space between them |
@@ -84,4 +87,27 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Record | `(1 2)`, its fields. Inside 4 other records, `(..)` |
 | Nothing | `nil` |
 
-The model has no states, scopes and asking yet. Until then, no module that is compared has an instruction from 79 on.
+**Apps.** [apps.rs](../crates/drip-fuzz/examples/apps.rs) runs random apps with a small engine and writes down each call to
+[`Interpreter`](../crates/drip-code/src/border.rs). The model does the same calls, so it has no engine whose mistakes could hide one.
+Each app has its length in bytes before it. A call is its number, then `u32`s:
+
+| Call | Then |
+|---|---|
+| `load` 0 | Version, length, the module |
+| `unload` 1, `close` 4, `free` 11 | The version, scope or task |
+| `open` 2 | Scope, answers of `current` |
+| `fill` 3 | Answers of `current` |
+| `set` 5 | Which change goes back, counted from the first one of the app |
+| `forget` 6 | Scope, the function with the first values |
+| `begin` 7 | Task, version, place of the start, scope, inputs |
+| `begin_single` 8 | Task, caller |
+| `begin_part` 9 | Task, caller, place |
+| `run` 10 | Task, answers of `current` |
+| `answer` 12 | Task, results |
+| `opened` 13 | Task, scope |
+| `pass` 14 | Run, caller |
+| `join` 15 | Caller, the number of parts, each part or 0 |
+
+Answers of `current` are their number, then for each the scope around, the kind, and the scope or 0. Values are their number, then each with
+its case in `Value` as a byte before it. Both sides print the same lines: what the call gave, and after each run how it ended, how many
+changes there were so far, and all states. An app that needs too much memory is left out.

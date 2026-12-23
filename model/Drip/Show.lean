@@ -66,6 +66,8 @@ def line (bytes : ByteArray) : String :=
   | none => "refused"
   | some m =>
     if !m.check then "refused"
+    -- Only an engine can run it. `drip-model apps` does that.
+    else if m.funcs.any fun f => f.code.any fun i => i.op.ctorIdx ≥ Op.GetS.ctorIdx then "asks"
     else match m.funcs[0]? with
       | none => "refused"
       | some f =>
