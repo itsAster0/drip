@@ -1,0 +1,9 @@
+#!/bin/sh
+# Runs the tests on the emulator. An argument picks the tests with that in their name.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+tools/apk
+for apk in demo test; do $adb install -r "out/$apk.apk" > /dev/null; done
+$adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
+grep -q ' tests, 0 failed' out/tests.txt

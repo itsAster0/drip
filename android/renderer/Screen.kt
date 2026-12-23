@@ -46,6 +46,7 @@ internal class Screen(
 
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
+    val flying = ArrayList<ScrollPart>()
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
@@ -114,6 +115,10 @@ internal class Screen(
                 part.goTo(change.a, change.b, change.flag)
                 unsettled += part
             }
+            SCROLL_BY -> {
+                (view as ScrollPart).goBy(change.a, change.b)
+                unsettled += view
+            }
             HEARS -> if (view is ScrollPart) view.heard = change.a != 0 else (view as BoxPart).hears(change.a)
             SAYS -> (view as Part).access.says(change.value as Says)
             COLOURS -> {
@@ -152,7 +157,10 @@ internal class Screen(
             view.removeAllViewsInLayout()
         }
         part.reset()
-        if (view is ScrollPart) scrolled -= view
+        if (view is ScrollPart) {
+            scrolled -= view
+            flying -= view
+        }
         // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
         if (view is BoxPart && boxes.size < SPARE) boxes += view
         if (view is TextPart && words.size < SPARE) words += view
@@ -213,6 +221,7 @@ internal class Screen(
     }
 
     fun beforeFrame() {
+        for (i in flying.indices.reversed()) if (!flying[i].fly()) flying.removeAt(i)
         for (i in scrolled.indices) scrolled[i].tell()
         scrolled.clear()
         for (i in glasses.indices) glasses[i].recordGlass()

@@ -114,10 +114,10 @@ internal abstract class Leaf(protected val screen: Screen) : View(screen.context
 internal class TextPart(screen: Screen) : Leaf(screen) {
     var lines: Lines? = null
         set(value) {
-            val changed = screen.spoken && field?.layout?.text?.toString() != value?.layout?.text?.toString()
+            val changed = screen.spoken && field?.words != value?.words
             field = value
             invalidate()
-            importantForAccessibility = if (value?.layout?.text.isNullOrEmpty()) {
+            importantForAccessibility = if (value?.words.isNullOrEmpty()) {
                 IMPORTANT_FOR_ACCESSIBILITY_AUTO
             } else {
                 IMPORTANT_FOR_ACCESSIBILITY_YES
@@ -149,7 +149,7 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.text = lines?.layout?.text?.toString()
+        info.text = lines?.words
     }
 }
 

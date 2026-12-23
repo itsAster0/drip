@@ -140,11 +140,11 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     }
 
     // `EditText` asks for a layout when its text or its style changes. The engine has given it a place already, so it only
-    // needs to do its own part again, once for each frame.
+    // needs to do its own part again, once for each frame, and nobody above it has to know.
     private var waiting = false
 
     override fun requestLayout() {
-        super.requestLayout()
+        forceLayout()
         if (!waiting && isLaidOut) {
             waiting = true
             postOnAnimation(again)

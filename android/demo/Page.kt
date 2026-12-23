@@ -191,7 +191,6 @@ class Page(private val renderer: Renderer, private val leave: () -> Unit, privat
     private fun build() {
         index.clear()
         shown = IntRange.EMPTY
-        scrolled = 0
         out.motions(3).timed(200f, 0.2f, 0f, 0f, 1f).spring(500f, 26f).timed(250f, 0.4f, 0f, 0.2f, 1f)
         out.look(0, Skin(fill = Ink.at(PAGE)))
         out.make(SCROLL, Writer.SCROLL).put(0, SCROLL, 0).hears(SCROLL, 16)
@@ -245,7 +244,7 @@ class Page(private val renderer: Renderer, private val leave: () -> Unit, privat
         inside = y + rowHeight * ROWS + bottom
         add(SCROLL, Writer.BOX, LIST)
         out.place(LIST, 0, listTop, width, rowHeight * ROWS)
-        out.scroll(SCROLL, false, width, inside)
+        out.scroll(SCROLL, false, width, inside).scrollTo(SCROLL, 0, scrolled, false)
     }
 
     private fun course(y: Int, x: Int, space: Int, name: String, percent: String, ink: Int, first: Boolean): Int {
@@ -372,7 +371,10 @@ class Page(private val renderer: Renderer, private val leave: () -> Unit, privat
 
     private fun picture(y: Int, x: Int, space: Int): Int {
         val half = (space - px(16)) / 2
-        val tall = px(120)
+        val words = Words(say("Colours", "الألوان"), font(15, ACCENT, 600))
+        val button = max(px(48), size(words, -1).height + px(16))
+        val time = Math.round(32 * unit * letters)
+        val tall = 3 * px(16) + button + time
         val left = box(SCROLL, width, x, y, half, tall, Skin(corners = listOf(28, 6, 28, 6).map { px(it).toFloat() }, cutOff = true, fill = Ink.at(LINE)))
         val image = add(left, Writer.IMAGE)
         out.image(image, "hills.png", 1).says(image, 6, 0, say("Green hills", "تلال خضراء")).place(image, 0, 0, half, tall)
@@ -382,12 +384,11 @@ class Page(private val renderer: Renderer, private val leave: () -> Unit, privat
             Skin(fill = Ink.at(ACCENT), second = Ink.at(SECOND), angle = 135f, corners = round(20)),
         )
         val clock = add(right, Writer.PHONE)
-        out.phone(clock, "clock", "HH:mm".toByteArray()).place(clock, px(16), px(16), half - px(32), px(32))
+        out.phone(clock, "clock", "HH:mm".toByteArray()).place(clock, px(16), px(16), half - px(32), time)
         val skin = Skin(
             fill = Ink.at(ON_ACCENT), corners = round(12), pressed = Skin.Press(0.8f, 0.97f, Ink.at(ON_ACCENT)),
         )
-        val words = Words(say("Colours", "الألوان"), font(15, ACCENT, 600))
-        button(right, half, px(16), tall - px(16) - max(px(48), size(words, -1).height + px(16)), words, skin, SWAP)
+        button(right, half, px(16), tall - px(16) - button, words, skin, SWAP)
         return y + tall
     }
 

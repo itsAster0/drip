@@ -1,0 +1,230 @@
+package drip.test
+
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
+import drip.demo.Writer
+import drip.renderer.BadBytes
+import drip.renderer.Part
+import drip.renderer.PhoneView
+import drip.renderer.Renderer
+import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.FutureTask
+
+/** An event as text, such as `tap 7`. */
+private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt()) {
+    1 -> "tap ${event.getInt()}"
+    2 -> "long ${event.getInt()}"
+    3 -> "drag ${event.getInt()} ${event.get()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()}"
+    4 -> "scrolled ${event.getInt()} ${event.getInt()} ${event.getInt()}"
+    5 -> "typed ${event.getInt()} ${event.getInt()} " + ByteArray(event.getInt()).also { event.get(it) }.decodeToString()
+    6 -> "submit ${event.getInt()}"
+    7 -> "focus ${event.getInt()} ${event.get()}"
+    8 -> "back"
+    9 -> "window " + (listOf(event.getInt(), event.getInt(), event.getFloat(), event.getFloat()) + List(5) { event.getInt() } + List(3) { event.get() }).joinToString(" ")
+    10 -> "pictured ${event.getInt()} ${event.getInt()} ${event.getInt()}"
+    else -> "unknown $kind"
+}.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
+
+/** A renderer in an activity, with a thread in place of the engine's. */
+class World(private val runner: Runner) {
+    private val activity = runner.open()
+    private val thread = HandlerThread("engine").apply { start() }
+    private val engine = Handler(thread.looper)
+    val events = CopyOnWriteArrayList<String>()
+    val plugin = CopyOnWriteArrayList<String>()
+
+    /** Called on the main thread for each event, as an engine might answer. */
+    @Volatile
+    var answer: (String) -> Unit = {}
+
+    val renderer: Renderer = main {
+        Renderer(activity, mapOf("words" to { context ->
+            object : PhoneView {
+                override val view = android.widget.TextView(context)
+                override fun data(bytes: ByteBuffer) {
+                    val text = ByteArray(bytes.remaining()).also { bytes.get(it) }.decodeToString()
+                    plugin += text
+                    view.text = text
+                }
+            }
+        }), fetched = { source -> if (source.endsWith("good")) activity.assets.open("hills.png") else null }) {
+            val event = read(it)
+            events += event
+            answer(event)
+        }.also { it.open() }
+    }
+
+    init {
+        until("the window") { events.any { it.startsWith("window") } && renderer.view.hasWindowFocus() }
+        // Until it has come in, a finger would miss it.
+        SystemClock.sleep(400)
+    }
+
+    fun <T> main(work: () -> T): T {
+        val task = FutureTask(work)
+        runner.runOnMainSync(task)
+        return task.get()
+    }
+
+    fun <T> onEngine(work: () -> T): T {
+        val task = FutureTask(work)
+        engine.post(task)
+        return try {
+            task.get()
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw error.cause!!
+        }
+    }
+
+    /** Shows a block and waits until it is drawn. */
+    fun show(write: Writer.() -> Unit) {
+        val block = Writer.block().apply(write).take()
+        onEngine { renderer.present(block) }
+        settle()
+    }
+
+    fun settle() {
+        main {}
+        runner.waitForIdleSync()
+        SystemClock.sleep(50)
+    }
+
+    /** The mistake in a block, or null when there is none. */
+    fun mistake(block: ByteBuffer): BadBytes? = onEngine {
+        try {
+            renderer.present(block)
+            null
+        } catch (bad: BadBytes) {
+            bad
+        }
+    }
+
+    /** Width, height and baseline. */
+    fun measure(vararg questions: Pair<Int, drip.demo.Words>): List<List<Int>> = onEngine {
+        val block = Writer.questions(questions.size)
+        for ((width, words) in questions) block.question(width, words)
+        val answer = renderer.measure(block.take())
+        same(questions.size * 12, answer.remaining(), "bytes of the answer")
+        questions.map { List(3) { answer.getInt() } }
+    }
+
+    fun until(what: String, seconds: Int = 5, good: () -> Boolean) {
+        val end = SystemClock.uptimeMillis() + seconds * 1000
+        while (!main(good)) {
+            check(SystemClock.uptimeMillis() < end) { "waited too long for $what. Events: $events" }
+            SystemClock.sleep(16)
+        }
+    }
+
+    fun heard(event: String) = until(event) { event in events }
+
+    fun find(node: Int): View? = find(renderer.view, node)
+    private fun find(view: View, node: Int): View? {
+        if ((view as? Part)?.node?.id == node) return view
+        if (view is ViewGroup) for (i in 0 until view.childCount) find(view.getChildAt(i), node)?.let { return it }
+        return null
+    }
+
+    fun view(node: Int): View = main { find(node) } ?: throw Wrong("node $node isn't on the screen")
+
+    /** Left, top, width and height, where it is seen. */
+    fun seen(node: Int): List<Int> = main {
+        val view = find(node)!!
+        val at = IntArray(2).also { view.getLocationInWindow(it) }
+        listOf(at[0], at[1], view.width, view.height)
+    }
+
+    fun childrenOf(node: Int): List<Int> = main {
+        val group = find(node) as ViewGroup
+        List(group.childCount) { (group.getChildAt(it) as Part).node!!.id }
+    }
+
+    // Fingers. The places are pixels of the window, which fills the phone.
+
+    private var pressed = 0L
+
+    /** Waits for the app only at the start and the end. A finger doesn't wait for it on the way either. */
+    private fun touch(action: Int, x: Float, y: Float) {
+        val now = SystemClock.uptimeMillis()
+        if (action == MotionEvent.ACTION_DOWN) pressed = now
+        val event = MotionEvent.obtain(pressed, now, action, x, y, 0)
+        event.source = InputDevice.SOURCE_TOUCHSCREEN
+        runner.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)
+        event.recycle()
+    }
+
+    fun down(x: Int, y: Int) = touch(MotionEvent.ACTION_DOWN, x.toFloat(), y.toFloat())
+    fun up(x: Int, y: Int) = touch(MotionEvent.ACTION_UP, x.toFloat(), y.toFloat())
+    /** It rests at the end, unless something should fly on. Android guesses a little ahead of a finger that moves. */
+    fun move(fromX: Int, fromY: Int, toX: Int, toY: Int, steps: Int = 10, rest: Boolean = true) {
+        for (i in 1..steps) {
+            SystemClock.sleep(10)
+            touch(MotionEvent.ACTION_MOVE, fromX + (toX - fromX) * i / steps.toFloat(), fromY + (toY - fromY) * i / steps.toFloat())
+        }
+        if (rest) repeat(20) {
+            SystemClock.sleep(10)
+            touch(MotionEvent.ACTION_MOVE, toX.toFloat(), toY.toFloat())
+        }
+    }
+
+    fun drag(fromX: Int, fromY: Int, toX: Int, toY: Int) {
+        down(fromX, fromY)
+        move(fromX, fromY, toX, toY)
+        up(toX, toY)
+        settle()
+    }
+
+    fun tap(x: Int, y: Int) {
+        down(x, y)
+        SystemClock.sleep(30)
+        up(x, y)
+        settle()
+    }
+
+    fun type(text: String) = runner.sendStringSync(text)
+    fun key(code: Int) = runner.sendKeyDownUpSync(code)
+
+    // What is seen and spoken
+
+    /** What the app has drawn, without the bars and the keyboard above it. */
+    fun pixels(): Bitmap {
+        settle()
+        val bitmap = main { Bitmap.createBitmap(renderer.view.width, renderer.view.height, Bitmap.Config.ARGB_8888) }
+        val result = java.util.concurrent.SynchronousQueue<Int>()
+        android.view.PixelCopy.request(activity.window, bitmap, { result.put(it) }, engine)
+        same(android.view.PixelCopy.SUCCESS, result.take(), "the copy of the window")
+        return bitmap
+    }
+    fun pixel(x: Int, y: Int): Int = pixels().getPixel(x, y)
+
+    /** Everything a screen reader finds in the window, from top to bottom. */
+    fun spoken(): List<AccessibilityNodeInfo> {
+        // A test sees every view unless it asks for what a screen reader gets.
+        runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply {
+            flags = flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()
+        }
+        runner.uiAutomation.waitForIdle(200, 5000)
+        val root = runner.uiAutomation.rootInActiveWindow ?: throw Wrong("no window for screen readers")
+        val found = ArrayList<AccessibilityNodeInfo>()
+        fun add(node: AccessibilityNodeInfo) {
+            found += node
+            for (i in 0 until node.childCount) node.getChild(i)?.let(::add)
+        }
+        add(root)
+        return found
+    }
+
+    fun close() {
+        main { activity.finish() }
+        runner.waitForIdleSync()
+        thread.quitSafely()
+    }
+}

@@ -158,9 +158,10 @@ internal fun Reader.motion(): Motion = when (val kind = u8()) {
     1 -> {
         val time = f32(0f, 60_000f, "a time")
         val x1 = f32(0f, 1f, "x in a curve")
-        val y1 = f32()
+        // Android cuts the curve into steps of the same height, and a very high one would take forever.
+        val y1 = f32(-10f, 10f, "y in a curve")
         val x2 = f32(0f, 1f, "x in a curve")
-        val y2 = f32()
+        val y2 = f32(-10f, 10f, "y in a curve")
         Motion(time.toLong(), PathInterpolator(x1, y1, x2, y2))
     }
     2 -> spring(f32(0.01f, 1e6f, "stiffness"), f32(0.01f, 1e6f, "damping"))

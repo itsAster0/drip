@@ -34,7 +34,7 @@ the end, each a `u8` and its values:
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
 | 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | Goes to this place, and ends a drag or fling |
-| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 16 scrolling |
+| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
@@ -47,7 +47,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
 
-**Look**: fill colour, second colour `gradient` and its angle `f32`, corners 4 × `f32` (top left, top right, bottom right, bottom
+**Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
 left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, blur behind `f32`, cut
 off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
 without asking the engine.
@@ -62,8 +62,8 @@ own), space between letters `f32`, colour, bits `u8` (1 underline, 2 strike thro
 2 × `f32`, 1 line 2, 2 curve 6, 3 close). Each starts with its kind `u8` and ends with fill colour, line colour, line width `f32`
 and round ends `bool`. The count of shapes is a `u32` in front.
 
-**Motion**: kind `u8`. 1 is a time in ms `f32` and a curve of 4 × `f32`, as `cubic-bezier` in CSS. 2 is a spring: stiffness and
-damping `f32`. A new change to the same node starts from where it is now. With "remove animations" on, everything jumps to the
+**Motion**: kind `u8`. 1 is a time in ms `f32` and a curve of 4 × `f32`, as `cubic-bezier` in CSS. 2 is a spring with a mass of 1: stiffness and
+damping `f32`, in units of a second. A new change to the same node starts from where it is now. With "remove animations" on, everything jumps to the
 end.
 
 **Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab. State bits: 1 can be on,

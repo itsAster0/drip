@@ -55,6 +55,7 @@ internal const val COLOURS = 14
 internal const val MOTIONS = 15
 internal const val FOCUS = 16
 internal const val SHOW_PHONE = 17
+internal const val SCROLL_BY = 18
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -122,19 +123,15 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val nodeAt = at
                 val node = child()
                 val index = i32()
+                val old = node.parent
+                val count = parent.children.size - if (old === parent) 1 else 0
                 if (parent.part != BOX && parent.part != SCROLL) fail("a part ${parent.part} has no children", start + 1)
                 checkPlace(parent, node, nodeAt)
-                if (index !in 0..parent.children.size) {
-                    fail("the index is ${index.toUInt()}, but there are ${parent.children.size} children", at - 4)
-                }
-                // The index counts the children as they are now, so taking the node out first can move its place by one.
-                val old = node.parent
-                val oldIndex = old?.children?.indexOf(node) ?: -1
-                old?.children?.removeAt(oldIndex)
-                val new = if (old === parent && oldIndex < index) index - 1 else index
-                parent.children.add(new, node)
+                if (index !in 0..count) fail("the index is ${index.toUInt()}, but there are $count others", at - 4)
+                old?.children?.remove(node)
+                parent.children.add(index, node)
                 node.parent = parent
-                changes += Change(kind, node, a = new, other = parent)
+                changes += Change(kind, node, a = index, other = parent)
             }
             DROP -> {
                 val node = child()
@@ -204,6 +201,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (name !in phones) fail("this app has no view \"$name\"", nameAt)
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
+            SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             else -> fail("there is no change $kind", start)
         }
     }
@@ -253,7 +251,8 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
     }
 
     companion object {
-        const val DEEPEST = 100
+        /** The engine's own limit, and the window. */
+        const val DEEPEST = 201
     }
 }
 

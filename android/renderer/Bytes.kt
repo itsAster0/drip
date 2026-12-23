@@ -59,7 +59,7 @@ internal class Reader(block: ByteBuffer) {
 
     fun bool() = u8(1, "a bool") == 1
 
-    /** A place or a size. The limit keeps sums of them inside an Int. */
+    /** A place or a size. The limit keeps sums of them inside an Int. Android is exact only up to 16,777,216 pixels. */
     fun pixels(least: Int = -FAR): Int {
         val value = i32()
         if (value < least || value > FAR) fail("a place or size can't be $value", at - 4)
@@ -111,7 +111,7 @@ internal class Reader(block: ByteBuffer) {
     }
 
     companion object {
-        const val FAR = 1 shl 24
+        const val FAR = 1 shl 29
     }
 }
 

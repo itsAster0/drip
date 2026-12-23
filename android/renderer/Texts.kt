@@ -21,6 +21,9 @@ import kotlin.math.max
 /** A text that is laid out. It is measured on the engine's thread and drawn on the main one, without a second layout. */
 internal class Lines(val paragraph: Paragraph, val layout: StaticLayout, private val given: Int, private val side: Int) {
     val width: Int
+
+    /** What it says. The text of [layout] can have a letter more. */
+    val words = paragraph.pieces.joinToString("") { it.text }
     val height get() = layout.height
     val baseline get() = layout.getLineBaseline(0)
 
@@ -36,7 +39,7 @@ internal class Lines(val paragraph: Paragraph, val layout: StaticLayout, private
         width = ceil(widest).toInt()
         val last = layout.lineCount - 1
         whole = layout.getEllipsisCount(last) == 0 &&
-            layout.lineCount == layout.text.count { it == '\n' } + 1
+            layout.lineCount == words.count { it == '\n' } + 1
     }
 
     /** Whether a layout for [space] would break the same lines. */
@@ -122,8 +125,10 @@ internal class Texts(private val context: Context, private val colours: Colours)
     /** The plain text when one style says it all. Android draws that quicker than a text with spans. */
     private fun text(paragraph: Paragraph, side: Int): CharSequence {
         val pieces = paragraph.pieces
-        val plain = if (pieces.size == 1) pieces[0].text else buildString { pieces.forEach { append(it.text) } }
+        var plain = if (pieces.size == 1) pieces[0].text else buildString { pieces.forEach { append(it.text) } }
         val heights = if (pieces.isEmpty()) paragraph.style.lineHeight > 0 else pieces.any { it.style.lineHeight > 0 }
+        // Android asks nobody for the height of a line without letters. This one can't be seen.
+        if (heights && (plain.isEmpty() || plain.endsWith('\n'))) plain += "\u200B"
         val turns = side != Lines.CENTRE && plain.contains('\n')
         if (pieces.size < 2 && !heights && !turns) return plain
 

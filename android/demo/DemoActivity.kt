@@ -17,6 +17,8 @@ class DemoActivity : Activity() {
         super.onCreate(state)
         actionBar?.hide()
         thread.start()
+        // The tests bring a renderer of their own.
+        if (intent.hasExtra("empty")) return
         val engine = Handler(thread.looper)
         lateinit var page: Page
         renderer = Renderer(this, mapOf("clock" to ::Clock)) { event ->
@@ -48,7 +50,10 @@ class DemoActivity : Activity() {
 
 /** What a plugin would bring: a view of Android's own. Its data is the format of the time. */
 class Clock(context: android.content.Context) : PhoneView {
-    override val view = android.widget.TextClock(context)
+    override val view = android.widget.TextClock(context).apply {
+        setTextColor(-1)
+        textSize = 20f
+    }
 
     override fun data(bytes: ByteBuffer) {
         val format = ByteArray(bytes.remaining()).also(bytes::get).decodeToString()

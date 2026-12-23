@@ -84,7 +84,7 @@ internal class Access(private val view: View, private val screen: Screen) {
             if (works(child) || child.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
                 continue
             }
-            val own = child.contentDescription ?: (child as? TextPart)?.lines?.layout?.text
+            val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
             if (!own.isNullOrEmpty()) {
                 if (out.isNotEmpty()) out.append(", ")
                 out.append(own)

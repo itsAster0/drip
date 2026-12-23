@@ -40,6 +40,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private val slowest = ViewConfiguration.get(context).scaledMinimumFlingVelocity
 
     private var dragging = false
+
+    /** The engine has moved the page away from the finger, which has to come back for another drag. */
+    private var letGo = false
     private var finger = 0
     private var last = 0f
     private var startX = 0f
@@ -54,6 +57,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     init {
         setWillNotDraw(false)
         isFocusable = false
+        isNestedScrollingEnabled = true
         overScrollMode = OVER_SCROLL_IF_CONTENT_SCROLLS
     }
 
@@ -65,46 +69,57 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         isHorizontalScrollBarEnabled = false
     }
 
+    // What the engine wants waits for the end of the block, because the sizes that limit it may come later.
+
+    private class Wish(val x: Int, val y: Int, val smooth: Boolean)
+
+    private var wish: Wish? = null
+    private var byX = 0
+    private var byY = 0
+
+    fun goTo(x: Int, y: Int, smooth: Boolean) {
+        wish = Wish(x, y, smooth)
+        byX = 0
+        byY = 0
+    }
+
+    /** What is above the visible part got longer or shorter. This follows, so that nothing seems to move. */
+    fun goBy(x: Int, y: Int) {
+        byX += x
+        byY += y
+    }
+
     /** After a block: the size of this box or of what's inside may have changed. */
     fun settle() {
-        if (flung && !scroller.isFinished && range > flungTo && (if (across) scroller.finalX else scroller.finalY) == flungTo) {
-            // It became longer, so a fling that would have ended at the old end goes on.
-            fling(scroller.currVelocity.toInt())
-        }
         wish?.let { scroll(if (across) it.x else it.y, it.smooth) }
         wish = null
-        if (offset > range) move(range)
+        // A finger needs nothing for this: it only moves the page by what the finger moves. A fling counts from its start.
+        val by = if (across) byX else byY
+        byX = 0
+        byY = 0
+        carried += by
+        if (by != 0 || offset > range) move(offset + by)
         // The keyboard takes space from the field that opened it.
         if (length < settled) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
         settled = length
     }
 
     private var settled = 0
-    private var flung = false
-    private var flungTo = 0
 
     private fun move(to: Int) {
         val place = to.coerceIn(0, range)
         if (across) scrollTo(place, 0) else scrollTo(0, place)
     }
 
-    /** The engine's wish. It waits for the end of the block, because the sizes that limit it may come later. */
-    fun goTo(x: Int, y: Int, smooth: Boolean) {
-        wish = Wish(x, y, smooth)
-    }
-
-    private class Wish(val x: Int, val y: Int, val smooth: Boolean)
-
-    private var wish: Wish? = null
-
+    /** Goes to a place, and takes it from a finger or a fling. */
     private fun scroll(place: Int, smooth: Boolean) {
         scroller.abortAnimation()
+        letGo = true
         val to = place.coerceIn(0, range)
         if (!smooth || !ValueAnimator.areAnimatorsEnabled()) return move(to)
-        flung = false
-        val way = to - offset
-        if (across) scroller.startScroll(offset, 0, way, 0) else scroller.startScroll(0, offset, 0, way)
-        postInvalidateOnAnimation()
+        carried = 0
+        if (across) scroller.startScroll(offset, 0, to - offset, 0) else scroller.startScroll(0, offset, 0, to - offset)
+        goOn()
     }
 
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
@@ -120,24 +135,37 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         node?.let { screen.events.scrolled(it, scrollX, scrollY) }
     }
 
+    /** How far [goBy] has moved the page since [scroller] began. */
+    private var carried = 0
+
+    /** It has no end of its own, because the page can get longer or shorter on the way. */
     private fun fling(velocity: Int) {
-        flung = true
-        flungTo = range
-        // Android lets it go too far by half a screen, which gives the speed for the effect at the edge.
-        if (across) scroller.fling(offset, 0, velocity, 0, 0, range, 0, 0, width / 2, 0)
-        else scroller.fling(0, offset, 0, velocity, 0, 0, 0, range, 0, height / 2)
+        carried = 0
+        val first = Int.MIN_VALUE
+        val last = Int.MAX_VALUE
+        if (across) scroller.fling(offset, 0, velocity, 0, first, last, 0, 0) else scroller.fling(0, offset, 0, velocity, 0, 0, first, last)
+        goOn()
+    }
+
+    private fun goOn() {
+        if (this !in screen.flying) screen.flying += this
         postInvalidateOnAnimation()
     }
 
-    override fun computeScroll() {
-        if (!scroller.computeScrollOffset()) return
-        val to = if (across) scroller.currX else scroller.currY
+    /**
+     * The next step of a fling, before each frame. Android has `computeScroll` for this, but that comes while the frame is
+     * drawn, so the engine would hear of it a frame later. False at the end.
+     */
+    fun fly(): Boolean {
+        if (!scroller.computeScrollOffset()) return false
+        val to = carried + if (across) scroller.currX else scroller.currY
         move(to)
         if (to < 0 || to > range) {
             if (range > 0) (if (to < 0) before else after).onAbsorb(scroller.currVelocity.toInt())
             scroller.abortAnimation()
         }
         postInvalidateOnAnimation()
+        return true
     }
 
     // Fingers
@@ -147,6 +175,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private fun position(event: MotionEvent) = if (across) event.screenX(finger) else event.screenY(finger)
 
     private fun down(event: MotionEvent) {
+        letGo = false
         finger = event.getPointerId(0)
         last = position(event)
         startX = event.screenX(finger)
@@ -184,7 +213,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
                 // Something inside that wants the same direction has said so.
-                if (!dragging && nestedScrollAxes and axis == 0 && passed(event)) begin(event)
+                if (!dragging && !letGo && nestedScrollAxes and axis == 0 && passed(event)) begin(event)
             }
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end()
@@ -197,8 +226,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_DOWN -> if (!dragging) down(event)
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
-                if (!dragging && passed(event)) begin(event)
-                if (dragging) {
+                if (!dragging && !letGo && passed(event)) begin(event)
+                if (dragging && !letGo) {
                     val now = position(event)
                     drag(Math.round(last - now), event)
                     last -= Math.round(last - now)
@@ -210,7 +239,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             }
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP -> {
-                if (dragging) {
+                if (dragging && !letGo) {
                     speed?.addOnScreen(event)
                     speed?.computeCurrentVelocity(1000, screen.fastest)
                     val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f).toInt()
@@ -399,8 +428,9 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         super.reset()
         scroller.abortAnimation()
         heard = false
-        flung = false
         wish = null
+        byX = 0
+        byY = 0
         scrollTo(0, 0)
         told = 0
         settled = 0

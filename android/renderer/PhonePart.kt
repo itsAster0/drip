@@ -40,7 +40,7 @@ internal class PhonePart(private val screen: Screen) : FrameLayout(screen.contex
     private var waiting = false
 
     override fun requestLayout() {
-        super.requestLayout()
+        forceLayout()
         if (!waiting && isLaidOut) {
             waiting = true
             postOnAnimation(again)

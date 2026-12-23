@@ -1,0 +1,660 @@
+package drip.test
+
+import android.os.SystemClock
+import android.view.KeyEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.EditText
+import drip.demo.Font
+import drip.demo.Ink
+import drip.demo.Skin
+import drip.demo.Words
+import drip.demo.Writer
+import drip.renderer.TextPart
+import java.nio.ByteBuffer
+import java.util.Random
+import kotlin.math.abs
+
+private const val RED = 0xFFFF0000
+private const val GREEN = 0xFF00FF00
+private const val BLUE = 0xFF0000FF
+
+private val black = Font(40f, Ink.of(0xFF000000))
+private fun filled(colour: Long) = Skin(fill = Ink.of(colour))
+
+private fun Writer.box(parent: Int, node: Int, index: Int, x: Int, y: Int, width: Int, height: Int, skin: Skin = Skin()) =
+    make(node, Writer.BOX).put(parent, node, index).look(node, skin).place(node, x, y, width, height)
+
+private fun Writer.text(parent: Int, node: Int, index: Int, words: Words, x: Int, y: Int, width: Int, height: Int) =
+    make(node, Writer.TEXT).put(parent, node, index).show(node, words).place(node, x, y, width, height)
+
+private fun Writer.field(node: Int, y: Int, value: String = "", kind: Int = 0, lines: Int = 1) =
+    make(node, Writer.INPUT).put(0, node, 0).place(node, 100, y, 800, 120)
+        .input(node, 0, value, "hint", black, Ink.of(0xFF888888), kind, lines)
+
+/** A scroll box with ten boxes of 400 in it, numbered from 100 and all hearing taps. */
+private fun Writer.list(node: Int = 1, across: Boolean = false, y: Int = 400) {
+    make(node, Writer.SCROLL).put(0, node, 0).place(node, 0, y, 1000, 1000).hears(node, 16)
+    scroll(node, across, if (across) 4000 else 1000, if (across) 1000 else 4000)
+    for (i in 0 until 10) {
+        val x = if (across) i * 400 else 0
+        val pressed = Skin(fill = Ink.of(BLUE), pressed = Skin.Press(1f, 1f, Ink.of(RED)))
+        box(node, 100 + i, i, x, if (across) 0 else i * 400, 390, 390, pressed).hears(100 + i, 1)
+    }
+}
+
+val tests: List<Pair<String, World.() -> Unit>> = listOf(
+    "places are those of the engine, also inside each other" to {
+        show {
+            box(0, 1, 0, 100, 300, 500, 400)
+            box(1, 2, 0, -20, 30, 50, 60)
+            text(2, 3, 0, Words("Hi", black), 5, 7, 200, 80)
+        }
+        same(listOf(100, 300, 500, 400), seen(1), "outer")
+        same(listOf(80, 330, 50, 60), seen(2), "inner")
+        same(listOf(85, 337, 200, 80), seen(3), "text")
+    },
+
+    "put takes a node out and then counts the index" to {
+        show { for (i in 1..4) box(0, i, i - 1, 0, 0, 10, 10) }
+        show { put(0, 1, 2) }
+        same(listOf(2, 3, 1, 4), childrenOf(0))
+        show { put(0, 4, 0) }
+        same(listOf(4, 2, 3, 1), childrenOf(0))
+        show { put(0, 4, 3) }
+        same(listOf(2, 3, 1, 4), childrenOf(0))
+        show { put(1, 4, 0) }
+        same(listOf(2, 3, 1), childrenOf(0))
+        same(listOf(4), childrenOf(1))
+    },
+
+    "a dropped node can come back as something else" to {
+        show {
+            box(0, 1, 0, 100, 400, 400, 400, Skin(fill = Ink.of(RED), opacity = 0.5f, scale = 2f)).hears(1, 3).says(1, 1, 8, "Old")
+            text(1, 2, 0, Words("Old", black), 0, 0, 100, 60)
+        }
+        show { drop(1) }
+        same(null, main { find(2) }, "the text inside")
+        show { box(0, 2, 0, 100, 400, 400, 400) }
+        val view = view(2)
+        same(listOf(1f, 1f, false, null, 0), main { listOf(view.alpha, view.scaleX, view.isClickable, view.contentDescription, (view as android.view.ViewGroup).childCount) })
+        tap(300, 600)
+        same(emptyList<String>(), events.filter { it.startsWith("tap") })
+    },
+
+    "a field keeps its focus when it moves" to {
+        show {
+            box(0, 1, 0, 0, 300, 1000, 300)
+            field(2, 700)
+            focus(2)
+        }
+        heard("focus 2 1")
+        show { put(1, 2, 0) }
+        show { put(0, 2, 1) }
+        same(true, main { find(2)!!.isFocused })
+        same(listOf("focus 2 1"), events.filter { it.startsWith("focus") })
+    },
+
+    "taps and long presses" to {
+        show {
+            box(0, 1, 0, 100, 400, 400, 400).hears(1, 1)
+            box(0, 2, 1, 600, 400, 400, 400).hears(2, 3)
+            // One inside another: the inner one takes it.
+            box(1, 3, 0, 200, 0, 200, 400).hears(3, 1)
+        }
+        tap(200, 600)
+        heard("tap 1")
+        tap(400, 600)
+        heard("tap 3")
+        down(800, 600)
+        SystemClock.sleep(800)
+        up(800, 600)
+        heard("long 2")
+        tap(800, 600)
+        heard("tap 2")
+        same(listOf("tap 1", "tap 3", "long 2", "tap 2"), events.filter { it.startsWith("tap") || it.startsWith("long") })
+    },
+
+    "a press shows without the engine and ends with the finger" to {
+        show {
+            colours(intArrayOf(BLUE.toInt(), RED.toInt()))
+            box(0, 1, 0, 100, 400, 400, 400, Skin(fill = Ink.at(0), pressed = Skin.Press(1f, 0.9f, Ink.at(1)))).hears(1, 1)
+        }
+        same(BLUE.toInt(), pixel(300, 600), "before")
+        down(300, 600)
+        settle()
+        same(RED.toInt(), pixel(300, 600), "while pressed")
+        same(0.9f, main { find(1)!!.scaleX })
+        move(300, 600, 900, 1500)
+        settle()
+        same(BLUE.toInt(), pixel(300, 600), "after the finger left")
+        up(900, 1500)
+        settle()
+        same(emptyList<String>(), events.filter { it.startsWith("tap") })
+    },
+
+    "inside a scroll a press waits, and scrolling takes it away" to {
+        show { list() }
+        down(200, 600)
+        same(false, main { find(100)!!.isPressed }, "at once")
+        until("the press") { find(100)!!.isPressed }
+        move(200, 600, 200, 400)
+        same(false, main { find(100)!!.isPressed }, "after scrolling")
+        up(200, 400)
+        settle()
+        same(emptyList<String>(), events.filter { it.startsWith("tap") })
+        check(main { find(1)!!.scrollY } > 100) { "it didn't scroll" }
+        tap(200, 900)
+        check(events.any { it.startsWith("tap") }) { "a tap still works" }
+    },
+
+    "scrolling is told once for each frame and stays inside" to {
+        show { list() }
+        val frames = intArrayOf(0)
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener { frames[0]++; true } }
+        drag(200, 1300, 200, 700)
+        val told = events.filter { it.startsWith("scrolled 1") }
+        val place = main { find(1)!!.scrollY }
+        same("scrolled 1 0 $place", told.last())
+        check(place in 540..600) { "it moved $place for a finger that moved 600" }
+        check(told.size <= frames[0]) { "${told.size} events in ${frames[0]} frames" }
+        show { scrollTo(1, 0, 99_999, false) }
+        same(3000, main { find(1)!!.scrollY })
+        show { scrollTo(1, 0, 500, true) }
+        until("the smooth scroll") { find(1)!!.scrollY == 500 }
+        // Less inside than before
+        show { scrollTo(1, 0, 3000, false).scroll(1, false, 1000, 1500) }
+        same(500, main { find(1)!!.scrollY })
+        heard("scrolled 1 0 500")
+    },
+
+    "a fling goes on after the finger, and a finger stops it without a tap" to {
+        show { list().let { scroll(1, false, 1000, 200_000) } }
+        down(200, 1300)
+        move(200, 1300, 200, 700, 8, rest = false)
+        up(200, 700)
+        val first = main { find(1)!!.scrollY }
+        until("the fling") { find(1)!!.scrollY > first + 300 }
+        down(200, 700)
+        val stopped = main { find(1)!!.scrollY }
+        SystemClock.sleep(200)
+        up(200, 700)
+        same(stopped, main { find(1)!!.scrollY })
+        same(emptyList<String>(), events.filter { it.startsWith("tap") })
+    },
+
+    "scroll_by during a fling moves nothing that can be seen" to {
+        show {
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 400, 1000, 1000).hears(1, 16).scroll(1, false, 1000, 100_000)
+            box(1, 2, 0, 0, 0, 1000, 10, filled(RED))
+            scrollTo(1, 0, 20_000, false)
+        }
+        // Where the page is on the screen, and when, before each frame.
+        val seen = ArrayList<Pair<Long, Int>>()
+        main {
+            renderer.view.viewTreeObserver.addOnPreDrawListener {
+                seen += android.view.animation.AnimationUtils.currentAnimationTimeMillis() to find(2)!!.top - find(1)!!.scrollY
+                true
+            }
+        }
+        var top = 0
+        for (by in listOf(1500, -2500, 4000)) {
+            seen.clear()
+            down(200, 1300)
+            move(200, 1300, 200, 800, 8, rest = false)
+            up(200, 800)
+            val until = main { find(1)!!.scrollY } + 300
+            until("the fling") { find(1)!!.scrollY > until }
+            top += by
+            // All rows above got longer together, and the page as well.
+            onEngine { renderer.present(Writer.block().scrollBy(1, 0, by).place(2, 0, top, 1000, 10).scroll(1, false, 1000, 100_000 + top).take()) }
+            val count = main { seen.size }
+            until("more of the fling") { seen.size > count + 5 }
+            down(200, 800)
+            up(200, 800)
+            settle()
+            val ways = main { seen.toList() }.zipWithNext { a, b -> (a.second - b.second) to (b.first - a.first) }.filter { it.second > 0 }
+            for ((way, time) in ways) check(way >= 0 && way <= time * 12) { "by $by: $way pixels in $time ms, of $ways" }
+        }
+    },
+
+    "scroll_by under a finger lets it go on, and scroll_to doesn't" to {
+        show { list() }
+        down(200, 1300)
+        move(200, 1300, 200, 1100)
+        settle()
+        val before = main { find(1)!!.scrollY }
+        show { scrollBy(1, 0, 700) }
+        same(before + 700, main { find(1)!!.scrollY })
+        move(200, 1100, 200, 1000)
+        settle()
+        same(before + 800, main { find(1)!!.scrollY })
+        show { scrollTo(1, 0, 50, false) }
+        move(200, 1000, 200, 700)
+        up(200, 700)
+        settle()
+        same(50, main { find(1)!!.scrollY })
+        // Kept inside only after the whole block, and told.
+        show { scrollBy(1, 0, 5000).scroll(1, false, 1000, 9000) }
+        same(5050, main { find(1)!!.scrollY })
+        show { scrollBy(1, 0, 99_999) }
+        heard("scrolled 1 0 8000")
+    },
+
+    "a scroll box inside another goes first and passes on the rest" to {
+        show {
+            list()
+            // Its own 300 go first.
+            make(50, Writer.SCROLL).put(1, 50, 10).place(50, 500, 0, 400, 600).scroll(50, false, 400, 900).hears(50, 16)
+            box(50, 51, 0, 0, 0, 400, 900)
+            make(60, Writer.SCROLL).put(1, 60, 11).place(60, 0, 0, 400, 380).scroll(60, true, 2000, 380).hears(60, 16)
+            box(60, 61, 0, 0, 0, 2000, 380, filled(GREEN))
+        }
+        drag(700, 900, 700, 700)
+        val inner = main { find(50)!!.scrollY }
+        check(inner in 150..200) { "the inner one moved $inner" }
+        same(0, main { find(1)!!.scrollY }, "the outer one")
+        drag(700, 900, 700, 500)
+        same(300, main { find(50)!!.scrollY }, "the inner one at its end")
+        check(main { find(1)!!.scrollY } in 150..300) { "the outer one moved ${main { find(1)!!.scrollY }}" }
+        show { scrollTo(1, 0, 0, false) }
+        drag(300, 600, 100, 610)
+        check(main { find(60)!!.scrollX } in 140..200) { "across it moved ${main { find(60)!!.scrollX }}" }
+        same(0, main { find(1)!!.scrollY }, "the outer one")
+        drag(200, 700, 210, 500)
+        check(main { find(1)!!.scrollY } > 140) { "down over the one that goes across" }
+    },
+
+    "a drag across works inside a scroll, and down still scrolls" to {
+        show {
+            list()
+            box(100, 70, 0, 0, 0, 200, 200, filled(GREEN)).hears(70, 1)
+            hears(100, 4)
+        }
+        drag(100, 500, 400, 505)
+        val drags = events.filter { it.startsWith("drag 100") }.map { it.split(" ") }
+        same("0", drags.first()[2], "the first")
+        same("2", drags.last()[2], "the last")
+        check(drags.last()[3].toFloat() in 240f..300f) { "it moved ${drags.last()}" }
+        same(0, main { find(1)!!.scrollY })
+        events.clear()
+        drag(100, 700, 100, 500)
+        same(emptyList<String>(), events.filter { it.startsWith("drag") || it.startsWith("tap") })
+        check(main { find(1)!!.scrollY } > 100) { "it didn't scroll" }
+    },
+
+    "typing goes on while an old value arrives" to {
+        show { field(1, 500).focus(1) }
+        heard("focus 1 1")
+        type("abc")
+        heard("typed 1 3 abc")
+        // The engine knew only the first letter when it wrote these.
+        show { input(1, 1, "A", "hint", black, Ink.NONE) }
+        same("abc", main { (find(1) as EditText).text.toString() })
+        // This one knew all, so it counts.
+        show { input(1, 3, "ABC", "hint", black, Ink.NONE) }
+        same("ABC", main { (find(1) as EditText).text.toString() })
+        same(3, main { (find(1) as EditText).selectionStart }, "the cursor")
+        type("d")
+        heard("typed 1 4 ABCd")
+        same(4, events.count { it.startsWith("typed") })
+    },
+
+    "an engine that always answers late loses no letter" to {
+        show { field(1, 500).focus(1) }
+        heard("focus 1 1")
+        val late = android.os.Handler(android.os.Looper.getMainLooper())
+        val engine = java.util.concurrent.Executors.newSingleThreadExecutor()
+        answer = { event ->
+            if (event.startsWith("typed 1")) {
+                val (run, text) = event.removePrefix("typed 1 ").split(" ", limit = 2)
+                late.postDelayed({
+                    engine.execute { onEngine { renderer.present(Writer.block().input(1, run.toInt(), text, "hint", black, Ink.NONE).take()) } }
+                }, 70)
+            }
+        }
+        val text = "the quick brown fox jumps over the lazy dog"
+        type(text)
+        until("the text") { (find(1) as EditText).text.toString() == text }
+        SystemClock.sleep(400)
+        same(text, main { (find(1) as EditText).text.toString() })
+        engine.shutdown()
+    },
+
+    "enter submits one line and breaks several" to {
+        show { field(1, 500).field(2, 800, lines = 0).focus(1) }
+        heard("focus 1 1")
+        type("a")
+        key(KeyEvent.KEYCODE_ENTER)
+        heard("submit 1")
+        same(1, events.count { it.startsWith("submit") })
+        show { focus(2) }
+        heard("focus 1 0")
+        heard("focus 2 1")
+        type("b")
+        key(KeyEvent.KEYCODE_ENTER)
+        type("c")
+        until("the lines") { (find(2) as EditText).text.toString() == "b\nc" }
+        show { focus(0) }
+        heard("focus 2 0")
+        same(1, events.count { it.startsWith("submit") })
+    },
+
+    "the keyboard opens with the focus and is in the window" to {
+        show { field(1, 500).focus(1) }
+        until("the keyboard") { events.last { it.startsWith("window") }.split(" ")[9].toInt() > 300 }
+        show { focus(0) }
+        until("no keyboard") { events.last { it.startsWith("window") }.split(" ")[9].toInt() == 0 }
+    },
+
+    "a password isn't spoken" to {
+        show { field(1, 500, kind = 3).says(1, 0, 0, "Password").focus(1) }
+        heard("focus 1 1")
+        type("s3cret")
+        heard("typed 1 6 s3cret")
+        val field = spoken().single { it.className == "android.widget.EditText" }
+        same(true, field.isPassword)
+        same("Password", field.hintText.toString())
+        check(spoken().none { "s3cret" in "${it.text} ${it.contentDescription}" }) { "it is" }
+    },
+
+    "new colours are drawn without a layout" to {
+        show {
+            colours(intArrayOf(RED.toInt(), BLUE.toInt()))
+            box(0, 1, 0, 100, 400, 400, 400, Skin(fill = Ink.at(0)))
+            box(0, 2, 1, 500, 400, 400, 400, Skin(fill = Ink.at(0), second = Ink.at(0)))
+            text(0, 3, 2, Words(Font(400f, Ink.at(0)), listOf("\u2588" to Font(400f, Ink.at(0)), "\u2588" to Font(400f, Ink.at(1)))), 100, 1000, 900, 500)
+            make(4, Writer.CANVAS).put(0, 4, 3).place(4, 100, 1600, 400, 200)
+            canvas(4, 1).u8(2).f32(0f).f32(0f).f32(400f).f32(200f).f32(0f).ends(Ink.at(0), Ink.NONE, 0f, false)
+            make(5, Writer.INPUT).put(0, 5, 4).place(5, 100, 1900, 400, 100).input(5, 0, "x", "", Font(40f, Ink.at(0)), Ink.at(0))
+        }
+        val places = listOf(300 to 600, 700 to 600, 200 to 1250, 300 to 1700)
+        same(List(4) { RED.toInt() }, pixels().let { image -> places.map { image.getPixel(it.first, it.second) } }, "before")
+        val lines = main { (find(3) as TextPart).lines }
+        var layouts = 0
+        main { renderer.view.viewTreeObserver.addOnGlobalLayoutListener { layouts++ } }
+        show { colours(intArrayOf(GREEN.toInt(), BLUE.toInt())) }
+        same(List(4) { GREEN.toInt() }, pixels().let { image -> places.map { image.getPixel(it.first, it.second) } }, "after")
+        same(GREEN.toInt(), main { (find(5) as EditText).currentTextColor })
+        same(true, main { (find(3) as TextPart).lines === lines }, "the same layout of the text")
+        same(0, layouts, "layouts by Android")
+    },
+
+    "changes of the engine start no layout by Android" to {
+        show { list() }
+        var layouts = 0
+        main { renderer.view.viewTreeObserver.addOnGlobalLayoutListener { layouts++ } }
+        show {
+            for (i in 0 until 50) {
+                box(0, 200 + i, 0, 0, i * 20, 500, 20, filled(GREEN))
+                text(200 + i, 300 + i, 0, Words("Row $i", black), 0, 0, 200, 20)
+            }
+        }
+        show { for (i in 0 until 50) drop(200 + i) }
+        show { field(2, 500, "text").input(2, 0, "other text", "hint", black, Ink.NONE) }
+        same(0, layouts)
+    },
+
+    "a text is drawn with the layout that was measured" to {
+        val words = Words("The quick brown fox jumps over the lazy dog", black)
+        val (free, tight) = measure(-1 to words, 300 to words)
+        check(free[0] > 700 && tight[0] <= 300) { "$free $tight" }
+        check(tight[1] >= free[1] * 3) { "$free $tight" }
+        check(free[2] in 1 until free[1]) { "the baseline is ${free[2]} of ${free[1]}" }
+        show { text(0, 1, 0, words, 0, 300, tight[0], tight[1]).text(0, 2, 1, words, 0, 900, free[0] + 50, free[1]) }
+        val shown = main { listOf(1, 2).map { (find(it) as TextPart).lines!! } }
+        same(tight, shown[0].let { listOf(it.width, it.height, it.baseline) })
+        same(1, shown[1].layout.lineCount)
+        // Laid out once more with nothing known, the answer is the same.
+        val limited = Words("The quick brown fox jumps over the lazy dog", black, lines = 2)
+        val short = measure(300 to limited)[0]
+        show { text(0, 3, 0, limited, 0, 1200, short[0], short[1]) }
+        val cut = main { (find(3) as TextPart).lines!!.layout }
+        same(2, cut.lineCount)
+        check(cut.getEllipsisCount(1) > 0) { "no … at the end" }
+    },
+
+    "line height, an empty text and mixed sizes" to {
+        val high = black.copy(height = 90f)
+        val (empty, one, two, mixed) = measure(
+            -1 to Words(high, emptyList()), -1 to Words("a", high), -1 to Words("a\nb", high),
+            -1 to Words(black, listOf("small " to black, "large" to black.copy(size = 100f))),
+        )
+        same(listOf(0, 90), empty.take(2))
+        same(90, one[1])
+        same(180, two[1])
+        check(mixed[1] > 110) { "$mixed" }
+    },
+
+    "centre and end stay right in a wider place" to {
+        val block = Font(100f, Ink.of(RED))
+        val words = listOf(0, 1, 2).map { Words("\u2588", block, align = it) }
+        val size = measure(-1 to words[0])[0]
+        show { for (i in 0..2) text(0, i + 1, i, words[i], 100, 400 + i * 200, 800, size[1]) }
+        val image = pixels()
+        val red = List(3) { row ->
+            (0 until image.width).filter { image.getPixel(it, 400 + row * 200 + size[1] / 2) == RED.toInt() }.let { it.first() to it.last() }
+        }
+        check(abs(red[0].first - 100) < 8) { "start $red" }
+        check(abs((red[1].first + red[1].second) / 2 - 500) < 4) { "centre $red" }
+        check(abs(red[2].second - 900) < 8) { "end $red" }
+    },
+
+    "a motion ends in its place, and a new one starts from where it is" to {
+        show {
+            motions(2).timed(400f, 0f, 0f, 1f, 1f).spring(300f, 20f)
+            box(0, 1, 0, 0, 400, 100, 100, filled(RED))
+        }
+        show { place(1, 800, 400, 300, 100, 1) }
+        until("the middle") { val x = find(1)!!.let { it.left + it.translationX }; x > 200 && x < 700 }
+        val turned = main {
+            val x = find(1)!!.let { it.left + it.translationX }
+            x
+        }
+        onEngine { renderer.present(Writer.block().place(1, 0, 400, 100, 100, 2).take()) }
+        val seen = ArrayList<Float>()
+        until("the end") {
+            val x = find(1)!!.let { it.left + it.translationX }
+            seen += x
+            x == 0f && find(1)!!.width == 100 && seen.size > 5
+        }
+        check(seen.first() > turned - 150) { "it jumped from $turned to ${seen.first()}" }
+        show { look(1, Skin(fill = Ink.of(GREEN), opacity = 0.5f), 1) }
+        until("the look") { find(1)!!.alpha == 0.5f }
+    },
+
+    "boxes look as told" to {
+        show {
+            look(0, filled(0xFFFFFFFF))
+            box(0, 1, 0, 100, 400, 300, 300, Skin(fill = Ink.of(RED), corners = listOf(150f, 0f, 0f, 0f)))
+            box(0, 2, 1, 500, 400, 300, 300, Skin(fill = Ink.of(RED), second = Ink.of(BLUE), angle = 90f, border = 20f, edge = Ink.of(GREEN)))
+            box(0, 3, 2, 100, 900, 300, 300, Skin(cutOff = true, corners = List(4) { 150f }))
+            box(3, 4, 0, -50, -50, 400, 400, filled(RED))
+            box(0, 5, 3, 500, 900, 300, 300)
+            box(5, 6, 0, 200, 200, 200, 200, filled(RED))
+            box(0, 7, 4, 100, 1400, 300, 300, Skin(fill = Ink.of(0xFFFFFFFF), blur = 60f, down = 20f, shadow = Ink.of(0xFF000000)))
+        }
+        val image = pixels()
+        val white = -1
+        same(white, image.getPixel(110, 410), "the round corner")
+        same(RED.toInt(), image.getPixel(390, 410), "the sharp one")
+        same(GREEN.toInt(), image.getPixel(510, 550), "the border")
+        val left = image.getPixel(530, 550)
+        val right = image.getPixel(770, 550)
+        check((left shr 16 and 255) > 200 && (right and 255) > 200) { "the gradient goes from ${left.toUInt().toString(16)} to ${right.toUInt().toString(16)}" }
+        same(white, image.getPixel(110, 910), "cut off at the corner")
+        same(RED.toInt(), image.getPixel(250, 1050), "not cut off in the middle")
+        same(white, image.getPixel(250, 1210), "nor outside")
+        same(RED.toInt(), image.getPixel(850, 1250), "a box without it")
+        val near = image.getPixel(250, 1710) and 255
+        val far = image.getPixel(250, 1790) and 255
+        check(near < 200 && far > near) { "the shadow is $near near and $far far" }
+    },
+
+    "a screen reader finds roles, states and one label" to {
+        show {
+            text(0, 9, 0, Words("Title", black), 0, 200, 500, 60).says(9, 5)
+            box(0, 1, 1, 0, 400, 1000, 200).hears(1, 1).says(1, 1)
+            text(1, 2, 0, Words("Linear algebra", black), 0, 0, 600, 60)
+            text(1, 3, 1, Words("82%", black), 700, 0, 200, 60)
+            box(0, 4, 2, 0, 700, 1000, 200).hears(4, 1).says(4, 2, 3, "Remind me", "Every day")
+            box(0, 5, 3, 0, 1000, 1000, 200).says(5, 1, 8 or 4, "Send")
+            text(0, 6, 4, Words("Hidden", black), 0, 1300, 500, 60).says(6, 0, 16)
+            make(7, Writer.CANVAS).put(0, 7, 5).place(7, 0, 1500, 500, 100).says(7, 6, 0, "A chart")
+            make(8, Writer.CANVAS).put(0, 8, 6).place(8, 0, 1700, 500, 100)
+        }
+        val nodes = spoken()
+        fun one(name: String) = nodes.single { (it.contentDescription ?: it.text)?.toString() == name }
+        same(true, one("Title").isHeading)
+        one("Linear algebra, 82%").let {
+            same("android.widget.Button", it.className)
+            same(true, it.isClickable)
+            same(0, it.childCount, "stops inside")
+        }
+        one("Remind me").let {
+            same("android.widget.Switch", it.className)
+            @Suppress("DEPRECATION")
+            same(true to true, it.isCheckable to it.isChecked)
+            same("Every day", it.stateDescription)
+        }
+        one("Send").let { same(false to true, it.isEnabled to it.isSelected) }
+        same("android.widget.ImageView", one("A chart").className)
+        check(nodes.none { it.text == "Hidden" }) { "the hidden text is there" }
+        same(1, nodes.count { it.className == "android.widget.ImageView" || it.className == "android.view.View" }, "canvases")
+
+        one("Remind me").performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        heard("tap 4")
+        show { says(4, 2, 1, "Remind me") }
+        @Suppress("DEPRECATION")
+        same(false, spoken().single { it.contentDescription == "Remind me" }.isChecked)
+    },
+
+    "a screen reader can scroll" to {
+        show { list() }
+        val list = spoken().single { it.className == "android.widget.ScrollView" }
+        same(true, list.isScrollable)
+        list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        until("the page") { find(1)!!.scrollY == 1000 }
+    },
+
+    "pictures say their size, or that there is none" to {
+        show {
+            box(0, 9, 0, 0, 400, 1000, 1000)
+            for ((node, source) in listOf(1 to "hills.png", 2 to "missing.png", 3 to "https://x/good", 4 to "https://x/bad")) {
+                make(node, Writer.IMAGE).put(9, node, 0).place(node, 100, node * 200, 160, 120).image(node, source, 1)
+            }
+        }
+        for (event in listOf("pictured 1 320 240", "pictured 2 0 0", "pictured 3 320 240", "pictured 4 0 0")) heard(event)
+        // Tinted, it is a shape in one colour.
+        show { image(1, "hills.png", 2, Ink.of(RED)) }
+        same(RED.toInt(), pixel(180, 660))
+    },
+
+    "a view from a plugin gets its bytes" to {
+        show { make(1, Writer.PHONE).put(0, 1, 0).place(1, 100, 400, 600, 200).phone(1, "words", "one".toByteArray()) }
+        show { phone(1, "words", "two two two".toByteArray()) }
+        same(listOf("one", "two two two"), plugin.toList())
+        val inside = main { (find(1) as android.view.ViewGroup).getChildAt(0) }
+        until("its layout") { inside.width == 600 && inside.height == 200 && !inside.isLayoutRequested }
+        val bad = mistake(Writer.block().phone(1, "camera", ByteArray(0)).take())!!
+        same(6, bad.position)
+    },
+
+    "as many nodes inside each other as the engine allows" to {
+        show {
+            for (i in 1..200) box(i - 1, i, 0, 1, 1, 1000 - i, 1500, Skin(fill = Ink.of(RED), opacity = 0.99f)).hears(i, 1)
+        }
+        val mistake = mistake(Writer.block().make(201, 1).put(200, 201, 0).take())!!
+        check("inside each other" in mistake.why) { mistake.why }
+        tap(500, 900)
+        heard("tap 200")
+        check(spoken().size > 200) { "a screen reader finds ${spoken().size}" }
+        show { drop(1) }
+    },
+
+    "back" to {
+        key(KeyEvent.KEYCODE_BACK)
+        heard("back")
+    },
+
+    "mistakes have their place and leave what came before" to {
+        fun at(position: Int, words: String, write: Writer.() -> Unit) {
+            val mistake = mistake(Writer.block().apply(write).take()) ?: throw Wrong("no mistake: $words")
+            same(position, mistake.position, mistake.why)
+            check(words in mistake.why) { mistake.why }
+        }
+        at(1, "no change 99") { u8(99) }
+        at(2, "no node 7") { drop(7) }
+        at(6, "no part 9") { make(1, 9) }
+        at(8, "there is no node 5") { make(2, 2).drop(5) }
+        show { box(0, 1, 0, 0, 400, 100, 100); box(1, 3, 0, 0, 0, 10, 10) }
+        at(6, "into itself") { put(3, 1, 0) }
+        at(10, "the index is 5") { put(0, 3, 5) }
+        at(2, "has no children") { put(2, 3, 0) }
+        at(14, "a place or size can't be -1") { place(1, 0, 0, -1, 5) }
+        at(22, "the table of motions has no 4") { place(1, 0, 0, 1, 5, 4) }
+        at(2, "the window can't") { place(0, 0, 0, 1, 1) }
+        at(15, "UTF-8") { u8(13).i32(1).u8(0).u8(0).raw(byteArrayOf(97, 98, 99, -1)) }
+        at(17, "y in a curve can't be 1.0E30") { motions(1).timed(9f, 0f, 1e30f, 0f, 0f).let { } }
+        at(1, "no change 0") { u8(0).make(50, 1) }
+        same(0, mistake(ByteBuffer.wrap(byteArrayOf(9)))!!.position, "the version")
+        same(0, mistake(ByteBuffer.wrap(ByteArray(0)))!!.position, "nothing at all")
+        // The box before the mistake is there.
+        mistake(Writer.block().box(0, 60, 0, 0, 0, 5, 5).u8(200).take())
+        settle()
+        same(listOf(0, 0, 5, 5), seen(60))
+        onEngine {
+            try {
+                renderer.measure(Writer.questions(2).question(-1, Words("a", black)).take())
+                throw Wrong("a missing question")
+            } catch (_: drip.renderer.BadBytes) {
+            }
+        }
+    },
+
+    "thousands of damaged blocks do no harm" to {
+        val whole = Writer.block().apply {
+            colours(intArrayOf(RED.toInt(), BLUE.toInt())).motions(2).timed(100f, 0f, 0f, 1f, 1f).spring(300f, 20f)
+            box(0, 1, 0, 100, 400, 400, 400, Skin(fill = Ink.at(0), second = Ink.at(1), blur = 5f, shadow = Ink.at(1), behind = 3f, pressed = Skin.Press(1f, 1f, Ink.at(1)))).hears(1, 15)
+            text(1, 2, 0, Words(black, listOf("one" to black, "zwei \u00fc" to black.copy(size = 60f))), 0, 0, 200, 80)
+            field(3, 700, "value").says(3, 0, 0, "Name")
+            make(4, Writer.SCROLL).put(0, 4, 0).place(4, 0, 900, 500, 500, 1).scroll(4, false, 500, 2000).scrollTo(4, 0, 100, true)
+            make(5, Writer.CANVAS).put(4, 5, 0).place(5, 0, 0, 500, 500).canvas(5, 2)
+            u8(1).f32(0f).f32(0f).f32(10f).f32(10f).ends(Ink.NONE, Ink.at(0), 2f, true)
+            u8(4).i32(3).u8(0).f32(1f).f32(1f).u8(2).f32(1f).f32(1f).f32(1f).f32(1f).f32(9f).f32(9f).u8(3).ends(Ink.at(0), Ink.NONE, 0f, false)
+            make(6, Writer.IMAGE).put(4, 6, 0).place(6, 0, 0, 100, 100).image(6, "hills.png", 1)
+            make(7, Writer.PHONE).put(4, 7, 0).place(7, 0, 0, 100, 100).phone(7, "words", "x".toByteArray())
+            focus(3).put(4, 1, 0).drop(4).drop(3)
+        }.take()
+        val good = ByteArray(whole.remaining()).also { whole.get(it) }
+        same(null, mistake(ByteBuffer.wrap(good)), "the block without damage")
+        // Whatever a block left on the screen goes before the next.
+        fun clear() {
+            for (node in main { childrenOfWindow() }) mistake(Writer.block().drop(node).take())
+        }
+        for (length in 0 until good.size) {
+            mistake(ByteBuffer.wrap(good, 0, length))?.let { check(it.position in 0..length) { "$it in $length bytes" } }
+            settleQuickly()
+            clear()
+        }
+        val random = Random(1)
+        var refused = 0
+        repeat(5000) {
+            val bad = good.copyOf()
+            repeat(1 + random.nextInt(3)) { bad[random.nextInt(bad.size)] = if (random.nextBoolean()) random.nextInt().toByte() else -1 }
+            if (mistake(ByteBuffer.wrap(bad)) != null) refused++
+            if (it % 8 == 0) settle()
+            settleQuickly()
+            clear()
+        }
+        check(refused > 1000) { "only $refused were refused" }
+        show { box(0, 500, 0, 0, 400, 100, 100, filled(GREEN)) }
+        same(listOf(0, 400, 100, 100), seen(500), "after all of them")
+    },
+)
+
+private fun World.childrenOfWindow(): List<Int> {
+    val window = renderer.view as android.view.ViewGroup
+    return List(window.childCount) { (window.getChildAt(it) as drip.renderer.Part).node!!.id }
+}
+
+private fun World.settleQuickly() = main {}

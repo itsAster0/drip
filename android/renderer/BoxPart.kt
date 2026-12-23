@@ -229,6 +229,7 @@ internal open class BoxPart(screen: Screen) : Group(screen) {
         // Without this, a box that stops hearing under a finger would never let go.
         if (!isClickable && !isLongClickable) isPressed = false
         val axes = bits and (DRAG_ACROSS or DRAG_DOWN)
+        isNestedScrollingEnabled = axes != 0
         drag = if (axes == 0) null else drag?.takeIf { it.axes == axes } ?: Drag(this, screen, axes)
     }
 
