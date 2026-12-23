@@ -71,3 +71,25 @@ fn everything_passes() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// `answer(of, ..)` would be for all inputs at once. It's refused, and says what to write.
+#[test]
+fn one_answer_for_all_inputs_says_so() {
+    let text = "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\ntest \"all\" { answer(of, []) }";
+    let app = check(&[Source {
+        name: "main",
+        text,
+        plugin: false,
+    }]);
+    let app = app.app.unwrap_or_else(|| panic!("{:?}", app.errors));
+    let test = (app.decls.iter())
+        .position(|it| matches!(it.kind, DeclKind::Test(_)))
+        .unwrap();
+    let built = build_to_run(&app, &[test]).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let Err(errors) = &built.runs[0].func else {
+        panic!("it ran");
+    };
+    let shown = errors[0].show_in(&[("main", text)]);
+    assert!(shown.contains("One answer for all inputs"), "{shown}");
+    assert!(shown.contains("answer(seats(1), ..)"), "{shown}");
+}

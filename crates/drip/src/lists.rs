@@ -35,36 +35,39 @@ pub fn add_own(list: &mut List, kind: Kind, name: String) {
     list.features.insert(Feature { kind, name }, look);
 }
 
-/// Adds a `saved` with its type. Its name has all that the phone finds the value by.
-pub fn add_saved(list: &mut List, app: &App, id: Id) {
-    if let DeclKind::State {
-        saved: true, value, ..
-    } = &app.decls[id].kind
-    {
-        let ty = ty(list, app, &value.ty);
-        list.saved.insert(saved_name(app, id), ty);
+/// Adds these `saved` with their types. Their names have all that the phone finds a value by.
+pub fn add_saved(list: &mut List, app: &App, all: &[(Id, typed::Type)]) {
+    for (id, of) in all {
+        let ty = ty(list, app, of);
+        list.saved.insert(saved_name(app, *id), ty);
     }
 }
 
-/// Every `saved` in the source, also those that this release doesn't use.
-pub fn all_saved(app: &App) -> List {
-    let mut list = List::default();
-    for id in 0..app.decls.len() {
-        add_saved(&mut list, app, id);
-    }
-    list
+/// The names of each `saved source`.
+pub fn all_sources(app: &App) -> impl Iterator<Item = String> {
+    let all = (0..app.decls.len())
+        .filter(|&id| matches!(app.decls[id].kind, DeclKind::Source { saved: true, .. }));
+    all.map(|id| saved_name(app, id))
 }
 
-/// `main.pins in main.Account(text)`
+/// `main.pins in main.Account(text)`. The inputs of a source are a scope too: `main.seats in main.seats(int)`.
 fn saved_name(app: &App, id: Id) -> String {
     let mut name = app.path(id);
+    let mut inside = |scope, inputs: &[Input]| {
+        let keys: Vec<&str> = inputs.iter().map(|it| key_of(app, &it.ty)).collect();
+        name += &format!(" in {}({})", app.path(scope), keys.join(", "));
+    };
+    if let DeclKind::Source { inputs, .. } = &app.decls[id].kind
+        && !inputs.is_empty()
+    {
+        inside(id, inputs);
+    }
     let mut around = app.decls[id].scope;
     while let Some(scope) = around {
         let DeclKind::Scope { inputs, within } = &app.decls[scope].kind else {
             break;
         };
-        let keys: Vec<&str> = inputs.iter().map(|it| key_of(app, &it.ty)).collect();
-        name += &format!(" in {}({})", app.path(scope), keys.join(", "));
+        inside(scope, inputs);
         around = *within;
     }
     name

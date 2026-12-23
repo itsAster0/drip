@@ -21,7 +21,7 @@ pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
-pub use build::{Ask, Built, Run, build, build_for, build_to_run};
+pub use build::{Ask, Built, Run, build, build_for, build_to_run, saved};
 pub use check::{Checked, Source, check};
 pub use docs::{Docs, Offer, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};

@@ -318,3 +318,103 @@ test "a source with inputs in a scope goes with it" {
   let new = two.read_folder("old") else fail
   check(new == ["old of 2"])
 }
+
+// Listeners in other places than the source.
+
+state heard: [text] = []
+
+type Spot { key id: int, name: text }
+state spots: [Spot] = []
+source bus(number: int): [Spot] = fetch_spots(number)
+source all_spots: [Spot] = fetch_spots(0)
+fn fetch_spots(number: int) -> [Spot]! {
+  wait(1s)
+  return spots.map(it => Spot { id: it.id, name: "{it.name}{number}" })
+}
+
+scope Ride(key number: int) {
+  state on_ride = 0
+  state seen = "nothing" for on_ride
+  source stops: [Spot] = fetch_spots(number)
+  on all_spots.changed { changes =>
+    on_ride += changes.len
+    heard.push("ride {number}")
+  }
+  on bus(number).changed { changes => heard.push("bus {number}: {changes.len}") }
+}
+scope Leg(key part: text) in Ride {
+  state on_leg = 0
+  on stops.changed {
+    on_leg += 1
+    heard.push("leg {part} of {number}")
+  }
+}
+fn open_leg() -> Leg in Ride { Leg.open("a") }
+on bus(2).changed { changes => heard.push("two: {changes.len}") }
+
+fn spot(id: int, name: text) -> Spot { Spot { id, name } }
+
+/// Fetches with another answer than before.
+fn fetch_twice(first: () -> nil, second: () -> nil) {
+  spots = [spot(1, "a"), spot(2, "b")]
+  first()
+  wait(2s)
+  spots = [spot(1, "c"), spot(3, "d")]
+  second()
+  wait(2s)
+}
+
+test "an on in a scope hears of a source around it, while that scope is open" {
+  let ride = Ride.open(7)
+  ride.seen = "by hand"
+  fetch_twice(() => all_spots.refresh(), () => all_spots.refresh())
+  check(heard == ["ride 7"])
+  check(ride.on_ride == 3)
+  check(ride.seen == "nothing")
+  Ride.close()
+  spots = []
+  all_spots.refresh()
+  wait(2s)
+  check(heard.len == 1)
+  let next = Ride.open(8)
+  wait(1s)
+  check(next.on_ride == 0)
+}
+
+test "an on hears only of the inputs that it names" {
+  Ride.open(1)
+  fetch_twice(() => bus(3).refresh(), () => bus(3).refresh())
+  check(heard.len == 0)
+  fetch_twice(() => bus(1).refresh(), () => bus(1).refresh())
+  check(heard == ["bus 1: 3"])
+  fetch_twice(() => bus(2).refresh(), () => bus(2).refresh())
+  check(heard == ["bus 1: 3", "two: 3"])
+}
+
+test "an on two scopes inside hears of its own source only" {
+  let ride = Ride.open(1)
+  let leg = ride.open_leg()
+  fetch_twice(() => ride.stops.refresh(), () => ride.stops.refresh())
+  check(leg.on_leg == 1)
+  check(heard == ["leg a of 1"])
+}
+
+test "an answer for one set of inputs leaves the others alone" {
+  spots = [spot(1, "a")]
+  answer(bus(1), [spot(9, "by hand")])
+  answer(bus(2), fail("No signal"))
+  check(bus(1).value.map(it => it.name) == ["by hand"])
+  let given = bus(1).get() else fail
+  check(given.map(it => it.id) == [9])
+  check(bus(2).error != nil)
+  check(bus(2).value.len == 0)
+  let other = bus(3).get() else fail
+  check(other.map(it => it.name) == ["a3"])
+}
+
+test "an answer by hand stays with many places" {
+  answer(bus(1), [spot(9, "by hand")])
+  for number in 100..200 { bus(number).expire() }
+  wait(1s)
+  check(bus(1).value.len == 1)
+}

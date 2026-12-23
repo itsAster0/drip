@@ -3,9 +3,11 @@
 //! A state has an entry in the file for itself, and one for each record in it. So a change of one field writes one record.
 
 use super::notes::Quick;
-use super::shape::{Defaults, Entries, Fetched, Reader, Shapes, Writer, put, put_number};
+use super::room::Room;
+pub(super) use super::shape::put;
+use super::shape::{Defaults, Entries, Fetched, Reader, Shapes, Writer, put_number};
 use crate::saved::{self, Bytes, Changes, Saved};
-use drip_code::border::{Cell, Code, Interpreter, Kept, Row, State, Value};
+use drip_code::border::{Cell, Code, Interpreter, Kept, Row, Source, State, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::BuildHasherDefault;
 use std::rc::Rc;
@@ -25,8 +27,8 @@ struct Known {
     private: bool,
     /// `Shapes::describe`
     described: Vec<u8>,
-    /// It's of a source, so the phone may lose it when it needs the space.
-    fetched: bool,
+    /// For a state of a source: the name of its value, and how many places after that one it is.
+    source: Option<(Bytes, u32)>,
 }
 
 struct Entry {
@@ -47,6 +49,9 @@ struct Open {
     next: u32,
     /// Entries to write. Until the end of the event also those that are new, because a change of a new record needs no note.
     changed: Vec<u32>,
+    /// It can be fetched again, so the phone may lose it when it needs the space. That ends for all states of a source when something
+    /// else than its fetch sets its value: nothing would bring that back.
+    fetched: bool,
     /// The script set it in this event.
     set: bool,
     /// Something of it is in `Store::changes`.
@@ -69,13 +74,19 @@ pub struct Store {
     /// What waits for the interpreter to ask for it
     fetched: BTreeMap<(u64, u32), Fetched>,
     /// What changed since the last write
-    touched: Vec<Cell>,
-    changes: Changes,
+    touched: Vec<Touch>,
+    pub(super) changes: Changes,
     /// The files have something private that isn't sealed, from a release where it wasn't private yet.
     unsealed: bool,
     /// The keys that were forgotten since the last write start with these.
     forgotten: Vec<Vec<u8>>,
     too_deep: bool,
+    pub(super) room: Room,
+}
+
+struct Touch {
+    cell: Cell,
+    by_app: bool,
 }
 
 fn number_of(row: Row) -> u64 {
@@ -96,6 +107,7 @@ impl Store {
             unsealed: false,
             forgotten: Vec::new(),
             too_deep: false,
+            room: Room::default(),
         }
     }
 
@@ -121,10 +133,19 @@ impl Store {
                 continue;
             };
             let described = shapes.describe(shape);
+            let of = |source: &Source| {
+                let states = [source.value, source.updated, source.old];
+                let at = states.iter().position(|&it| it == state.first)?;
+                let value = code.states.iter().find(|it| it.first == source.value)?;
+                Some((bytes(value.name), at as u32))
+            };
+            let source = code.sources.iter().find_map(of);
             self.open.retain(|_, open| {
                 let known = &open.known;
                 known.state.first != state.first
-                    || (known.private == private && known.described == described)
+                    || (known.private == private
+                        && known.source == source
+                        && known.described == described)
             });
             let known = Known {
                 version,
@@ -133,8 +154,7 @@ impl Store {
                 described,
                 shapes: shapes.clone(),
                 shape,
-                fetched: (code.sources.iter())
-                    .any(|it| [it.value, it.updated, it.old].contains(&state.first)),
+                source,
                 private,
             };
             self.states.insert(state.first, Rc::new(known));
@@ -192,10 +212,22 @@ impl Store {
     }
 
     fn key(&self, scope: u64, known: &Known) -> Vec<u8> {
+        self.key_with(scope, &known.name)
+    }
+
+    fn key_with(&self, scope: u64, name: &[u8]) -> Vec<u8> {
         let mut key = self.scopes[&scope].1.clone();
         key.push(0);
-        put(&mut key, &known.name);
+        put(&mut key, name);
         key
+    }
+
+    /// What the keys of the value of a source start with, when it's saved.
+    pub fn answer(&self, scope: u64, value: u32) -> Option<Vec<u8>> {
+        let known = self.states.get(&value)?;
+        self.scopes
+            .contains_key(&scope)
+            .then(|| self.key(scope, known))
     }
 
     /// The states of this scope that aren't open yet.
@@ -242,7 +274,7 @@ impl Store {
     pub fn fetch(&mut self, scope: u64, first: u32, defaults: &Defaults) -> Result<(), u32> {
         let known = &self.states[&first];
         let entries = self.entries(&self.key(scope, known));
-        let Some((_, itself)) = entries.first() else {
+        let Some((ITSELF, itself)) = entries.first() else {
             return Ok(());
         };
         let reader = Reader::new(&known.shapes, known.shape, itself);
@@ -263,9 +295,15 @@ impl Store {
             let order = self.fetched.remove(&(scope, first)).map(|it| it.order);
             let order = order.unwrap_or_default();
             let highest = order.iter().map(|entry| entry.0).max();
+            // What the user set is still theirs after a restart, and the file says which that is.
+            let fetched = known.source.as_ref().is_some_and(|(value, _)| {
+                let kept = self.saved.find(&self.key_with(scope, value));
+                kept.is_none_or(|it| it.1)
+            });
             let mut open = Open {
                 key: self.key(scope, &known),
                 known,
+                fetched,
                 entries: Numbers::default(),
                 rows: Numbers::default(),
                 next: highest.unwrap_or(ITSELF) + 1,
@@ -292,23 +330,58 @@ impl Store {
                 open.apart = Some(open.image(scope, vm).unwrap_or_default());
             }
             open.changed.clear();
-            if open.known.private {
-                // The same bytes, so that an older release can still read them.
-                for (key, bytes) in self.saved.under(&open.key) {
-                    if !self.saved.is_private(key) {
-                        let change = self.changes.entry(key.clone());
-                        change.or_insert_with(|| Some(open.value(bytes.clone())));
-                        self.unsealed = true;
-                    }
+            // An older release may have written it another way. The bytes stay the same, so that it can still read them.
+            for (key, bytes) in self.saved.under(&open.key) {
+                let unsealed = open.known.private && !self.saved.is_private(key);
+                if unsealed || !open.fetched && self.saved.is_fetched(key) {
+                    let change = self.changes.entry(key.clone());
+                    change.or_insert_with(|| Some(open.value(bytes.clone())));
+                    self.unsealed |= unsealed;
                 }
             }
             self.open.insert((scope, first), open);
         }
     }
 
-    /// A cell changed, for the first time in this part of a task.
-    pub fn touch(&mut self, cell: Cell) {
-        self.touched.push(cell);
+    /// A cell changed, for the first time in this part of a task. `by_app` says that it was no fetch and not the engine.
+    pub fn touch(&mut self, cell: Cell, by_app: bool) {
+        self.touched.push(Touch { cell, by_app });
+    }
+
+    /// The engine emptied the value of a source, so nothing in it belongs to the user any more.
+    pub fn emptied(&mut self, scope: u64, value: u32) {
+        self.own(scope, value, true);
+    }
+
+    /// Whether all states of a source can be fetched again from now on.
+    fn own(&mut self, scope: u64, value: u32, fetched: bool) {
+        let Some(name) = self.states.get(&value).map(|it| it.name.clone()) else {
+            return;
+        };
+        for (_, open) in self.open.range_mut((scope, 0)..=(scope, u32::MAX)) {
+            let of = open.known.source.as_ref();
+            if open.fetched != fetched && of.is_some_and(|it| it.0 == name) {
+                open.fetched = fetched;
+                // All of it goes to the other file.
+                open.changed
+                    .extend(open.entries.keys().map(|&entry| entry as u32));
+            }
+        }
+    }
+
+    /// The files don't have what starts with this any more, but the app still has it.
+    pub(super) fn lose(&mut self, key: &[u8]) {
+        for open in self.open.values_mut().filter(|open| open.key == key) {
+            open.apart = Some(BTreeMap::new());
+        }
+    }
+
+    /// The phone needs the space of all that can be fetched again.
+    pub fn clear_fetched(&mut self) {
+        self.saved.clear_fetched();
+        for open in self.open.values_mut().filter(|open| open.fetched) {
+            open.apart = Some(BTreeMap::new());
+        }
     }
 
     pub fn rows(&self, each: &mut dyn FnMut(Row)) {
@@ -324,13 +397,21 @@ impl Store {
 
     /// Takes what changed since the last write out of the interpreter.
     pub fn collect(&mut self, vm: &impl Interpreter) {
-        for &cell in &self.touched {
+        let mut own = Vec::new();
+        for &Touch { cell, by_app } in &self.touched {
+            // Its value, and not when it came
+            let is_own = |open: &Open| {
+                by_app && open.fetched && open.known.source.as_ref().is_some_and(|it| it.1 == 0)
+            };
             match cell {
                 Cell::State { scope, value } => {
                     let before = self.open.range_mut((scope, 0)..=(scope, value));
                     if let Some((_, open)) = before.last()
                         && value - open.known.state.first < open.known.state.count
                     {
+                        if is_own(open) {
+                            own.push((scope, open.known.state.first));
+                        }
                         open.changed.push(ITSELF);
                         open.set = true;
                     }
@@ -338,13 +419,19 @@ impl Store {
                 Cell::Field { column, row } => {
                     let record = vm.record(column);
                     let row = number_of(Row { record, row });
-                    for open in self.open.values_mut() {
+                    for (&(scope, first), open) in &mut self.open {
                         if let Some(&entry) = open.rows.get(&row) {
+                            if is_own(open) {
+                                own.push((scope, first));
+                            }
                             open.changed.push(entry);
                         }
                     }
                 }
             }
+        }
+        for (scope, value) in own {
+            self.own(scope, value, false);
         }
         for (&(scope, _), open) in &mut self.open {
             if !open.changed.is_empty() {
@@ -364,12 +451,21 @@ impl Store {
         self.forgotten.push(path);
     }
 
-    /// Everything since the last time is saved together, or nothing but what was forgotten.
-    pub fn write(&mut self, vm: &impl Interpreter) -> Result<(), saved::Error> {
+    /// Everything since the last time is saved together, or nothing but what was forgotten. `shown` gives the [`answer`](Self::answer)s
+    /// on a screen.
+    pub fn write(
+        &mut self,
+        vm: &impl Interpreter,
+        shown: impl FnOnce(&Self) -> Vec<Vec<u8>>,
+    ) -> Result<(), saved::Error> {
         self.collect(vm);
         self.touched.clear();
         let forgotten = std::mem::take(&mut self.forgotten);
-        let changes = std::mem::take(&mut self.changes);
+        let mut changes = std::mem::take(&mut self.changes);
+        if self.saved.over(&changes) > 0 {
+            let shown = shown(self);
+            self.fit(&mut changes, &shown);
+        }
         // New files, so that the old value doesn't stay in them.
         let anew = std::mem::take(&mut self.unsealed) || !forgotten.is_empty();
         let result = if std::mem::take(&mut self.too_deep) {
@@ -547,7 +643,7 @@ impl Open {
     fn value(&self, bytes: Bytes) -> saved::Value {
         saved::Value {
             bytes,
-            fetched: self.known.fetched,
+            fetched: self.fetched,
             private: self.known.private,
         }
     }
@@ -555,10 +651,10 @@ impl Open {
     fn give(&mut self, entry: u32, bytes: &[u8], files: &Saved, changes: &mut Changes) {
         let key = self.key(entry);
         let there = match changes.get(&key) {
-            Some(change) => change.as_ref().map(|value| &*value.bytes),
-            None => files.get(&key),
+            Some(change) => change.as_ref().map(|value| (&*value.bytes, value.fetched)),
+            None => files.find(&key),
         };
-        if there != Some(bytes) {
+        if there != Some((bytes, self.fetched)) {
             let bytes = bytes.into();
             changes.insert(key, Some(self.value(bytes)));
             self.given = true;
@@ -602,7 +698,7 @@ fn leaves_out(old: &[u32], new: &[u32]) -> bool {
 }
 
 /// Every change whose key starts with this.
-fn under<'a>(
+pub(super) fn under<'a>(
     changes: &'a Changes,
     prefix: &'a [u8],
 ) -> impl Iterator<Item = (&'a Bytes, &'a Option<saved::Value>)> {

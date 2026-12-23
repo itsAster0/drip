@@ -6,6 +6,7 @@
 
 mod looks;
 mod notes;
+mod room;
 mod scopes;
 mod shape;
 mod sources;
@@ -26,6 +27,7 @@ use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
+use std::collections::BTreeSet;
 use store::Store;
 use views::Views;
 
@@ -271,7 +273,7 @@ impl Engine for Here<'_> {
             if let Some(store) = &mut self.store
                 && new
             {
-                store.touch(cell);
+                store.touch(cell, task.job != Job::Source);
             }
             if let Some(sources) = &mut self.sources {
                 sources.touch(cell);
@@ -423,6 +425,7 @@ impl<I: Interpreter> Live<I> {
         for (at, s) in self.scopes.0.iter().enumerate() {
             if let (Stage::Open, Stay::Left(since)) = (s.stage, s.stay)
                 && !self.tasks.iter().any(|t| self.sees(t, s.number))
+                && !self.is_by_hand(s.number, s.kind)
             {
                 idle.push((since, at));
             }
@@ -554,7 +557,8 @@ impl<I: Interpreter> Live<I> {
         self.drop_queued();
     }
 
-    /// Does some cleanup, and says whether there is more to do. Call it when nothing else is.
+    /// Does some cleanup, and says whether there is more to do. Call it when nothing else is. It also makes room for `saved` values, so
+    /// that no event has to do that.
     pub fn clean(&mut self, work: usize) -> bool {
         let engine = &here(
             &self.scopes,
@@ -562,7 +566,25 @@ impl<I: Interpreter> Live<I> {
             &mut self.store,
             &mut self.views,
         );
-        self.vm.clean(work, engine)
+        let more = self.vm.clean(work, engine);
+        let Some(store) = &mut self.store else {
+            return more;
+        };
+        more || store.drop_gone() || store.make_room(&self.sources)
+    }
+
+    /// What `Releases::gone` gives leaves the phone, bit by bit in [`clean`](Self::clean).
+    pub fn remove_gone(&mut self, names: BTreeSet<String>) {
+        if let Some(store) = &mut self.store {
+            store.remove_gone(names);
+        }
+    }
+
+    /// The phone is short of space, so every answer goes from it that can be fetched again. The app still has those that it uses now.
+    pub fn clear_fetched(&mut self) {
+        if let Some(store) = &mut self.store {
+            store.clear_fetched();
+        }
     }
 
     /// For `hold`, `let_go`, `flush` and the like.
@@ -843,7 +865,7 @@ impl<I: Interpreter> Live<I> {
             vm.set(cell, old);
             views.change(cell);
             if let Some(store) = store {
-                store.touch(cell);
+                store.touch(cell, false);
             }
             sources.touch(cell);
         });
@@ -911,8 +933,9 @@ impl<I: Interpreter> Live<I> {
         for task in &mut self.tasks {
             task.used = 0;
         }
+        let sources = &self.sources;
         if let Some(store) = &mut self.store
-            && let Err(error) = store.write(&self.vm)
+            && let Err(error) = store.write(&self.vm, |store| sources.shown(store))
         {
             out.say(Out::NotSaved(error));
         }

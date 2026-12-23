@@ -5,8 +5,8 @@ use crate::error::Error;
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
-use crate::lower::{Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
-use crate::typed::{App, Decl, DeclKind, Event, Id, On};
+use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
+use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
 use drip_code::needs::without_hosts;
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -57,6 +57,12 @@ pub fn build_for<'t>(
         has(effect, part).then_some(id)
     }));
     build_all(app, &wanted, Tells::Changes, has)
+}
+
+/// Every `saved` in the source with its type, when somebody would notice that it's lost. That is each one but a `saved source` in
+/// which every field is fetched again.
+pub fn saved(app: &App) -> Vec<(Id, Type)> {
+    lower::saved(app)
 }
 
 /// What an `on Push.opened` waits for.
@@ -387,14 +393,13 @@ impl Built<'_> {
             .collect()
     }
 
-    /// The states of the module that stay on the phone.
-    pub fn saved(&self) -> Vec<Id> {
+    /// Those of [`saved`] that are in the module.
+    pub fn saved(&self) -> Vec<(Id, Type)> {
         let states = self.module.states.iter();
         let names: HashSet<&str> = states.map(|it| &*it.name).collect();
-        (0..self.app.decls.len())
-            .filter(|&id| matches!(self.app.decls[id].kind, DeclKind::State { saved: true, .. }))
-            .filter(|&id| names.contains(&*self.app.path(id)))
-            .collect()
+        let mut all = saved(self.app);
+        all.retain(|(id, _)| names.contains(&*self.app.path(*id)));
+        all
     }
 
     /// Where an instruction of the module comes from.
