@@ -113,6 +113,8 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 - When it's interrupted, it goes on from where the part is now.
 - "Remove animations" and `less_motion` count without being asked for. What follows a finger still does.
 - Tests count late frames.
+- The renderer runs on the phone's main thread, so what else happens there must be short too. While something moves, a large change of
+  the screen is made in parts: new views are made ahead of time or spread over frames, never all in one.
 
 ### One track for layers 2, 3, 4 and 6
 
@@ -125,6 +127,16 @@ points the renderer draws a straight line, and outside of them it stays at the l
   pure one may, also a list.
 - Points are data, so a theme can hold them, also one from a user.
 - The cost of a frame is known: find two points and mix them.
+
+**Written as normal functions**, as the owner decided. The points are an ordinary map, so there is nothing new to learn, and mistakes get
+the usual messages. The names are examples:
+
+| For | How it could look |
+|---|---|
+| Steps | `scale: steps(400ms, [0: 0.0, 60: 1.2, 100: 1.0])`, in percent of the time |
+| Scrolling | `opacity: follow(scroll.y, [0: 1.0, 120: 0.0])` |
+| A finger | `move: drag.x`, as now |
+| A function of your own | `rotate: over(600ms, wobble)` |
 
 What a track can't do is a value that depends on two moving things at once, or on how fast the finger was. For the second there are
 springs, which start with the speed of the finger. If a real screen needs the first, the way is a small checked program in the
@@ -146,7 +158,7 @@ nearest one in the direction of the finger, moves there with a spring, and says 
 | `look icon` calls `wobble` | A theme [holds no code](spec.md#themes-and-looks), and can come from a user | The points of a track, worked out when the app is built |
 | Only `opacity`, `move`, `scale`, rotation and colour change | `place` has a motion for width and height too, and a card that opens needs it | The engine works out the last layout once. Only the edge of the part moves, and what is inside doesn't break its lines anew |
 | `rotate` | No look and no byte has it | Both get it together with tracks |
-| Late frames are measured on a real graphics chip | Only the emulator may be used, and that one draws with the processor | Tests count script runs and layouts during a motion, which must be 0. Real frames need a phone that the owner chooses |
+| Late frames are measured on a real graphics chip | Only the emulator may be used, and that one draws with the processor | Tests count script runs and layouts during a motion, which must be 0. Frame times come from the emulator for now, only to compare two versions |
 
 **New bytes** in [screen.md](screen.md): a table of tracks, as for motions. For a node: which value follows which track, and what its
 input is. For a drag: its places to rest. And an event that says a motion has ended, so that a part that goes stays until then.
