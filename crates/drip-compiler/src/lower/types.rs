@@ -1,0 +1,454 @@
+//! Which slots a type takes, as the table in the spec says.
+//!
+//! A `T?` that isn't one reference and an `enum` with values take several slots. A list, a map and the result of a function hold
+//! only one value, so there these go into a record that nobody sees.
+
+use crate::typed::*;
+use drip_code::Type as Raw;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// An `enum` with more slots than this is kept in a record.
+const WIDEST: usize = 8;
+/// So many types can be inside each other before an `enum` is kept in a record.
+const DEEPEST: usize = 32;
+/// Types that need themselves with another `T` never end.
+const MOST: usize = 5000;
+
+type Key = (Id, Rc<[Type]>);
+
+/// Where the fields of a record are.
+pub struct Row {
+    pub record: u16,
+    /// The type of each field, and its fields in the module.
+    pub fields: Vec<(Type, Vec<u16>)>,
+}
+
+/// Slots that several cases share, because only one case is there at a time.
+#[derive(Default, Clone)]
+pub struct Shared {
+    pub slots: Vec<u16>,
+}
+
+impl Shared {
+    /// Places for these types, apart from each other. `used` has the ones that are taken.
+    pub fn place(&mut self, types: &[u16], used: &mut Vec<u16>) -> Vec<u16> {
+        let mut places = vec![];
+        for ty in types {
+            let free = (0..self.slots.len())
+                .find(|&at| self.slots[at] == *ty && !used.contains(&(at as u16)));
+            let at = free.unwrap_or_else(|| {
+                self.slots.push(*ty);
+                self.slots.len() - 1
+            });
+            used.push(at as u16);
+            places.push(at as u16);
+        }
+        places
+    }
+}
+
+/// How an `enum` is kept: first which case, then the text that `fail(err, "why")` gave it if it can be an error, then values.
+pub struct Cases {
+    pub slots: Vec<u16>,
+    /// The record that holds the slots, when they aren't on their own.
+    pub record: Option<u16>,
+    /// For each case its values: their types and slots.
+    pub values: Vec<Vec<(Type, Vec<u16>)>>,
+}
+
+/// Every small function of one type, and every other one that is used as a value. Calling one asks which it is.
+pub struct Functions {
+    pub inputs: Vec<Type>,
+    pub result: Type,
+    pub record: u16,
+    pub shared: Shared,
+    /// The function, and where what it uses from outside is.
+    pub cases: Vec<(crate::ir::FuncId, Vec<u16>)>,
+}
+
+pub struct Types<'t> {
+    pub app: &'t App,
+    pub error: Id,
+    pub raw: Vec<Raw>,
+    numbers: HashMap<Raw, u16>,
+    pub records: Vec<Vec<u16>>,
+    tuples: HashMap<Rc<[u16]>, u16>,
+    /// The number of each record, whose fields may not be known yet.
+    named: HashMap<Key, u16>,
+    rows: HashMap<Key, Rc<Row>>,
+    cases: HashMap<Key, Rc<Cases>>,
+    /// What still has to get its fields.
+    waiting: Vec<Key>,
+    busy: Vec<Key>,
+    slots: HashMap<Type, Rc<[u16]>>,
+    pub functions: Vec<Functions>,
+    by_type: HashMap<Type, usize>,
+    /// Why a type can't be kept, until somebody reports it.
+    pub cannot: Option<String>,
+}
+
+impl<'t> Types<'t> {
+    pub fn new(app: &'t App, error: Id) -> Self {
+        Types {
+            app,
+            error,
+            raw: vec![],
+            numbers: HashMap::new(),
+            records: vec![],
+            tuples: HashMap::new(),
+            named: HashMap::new(),
+            rows: HashMap::new(),
+            cases: HashMap::new(),
+            waiting: vec![],
+            busy: vec![],
+            slots: HashMap::new(),
+            functions: vec![],
+            by_type: HashMap::new(),
+            cannot: None,
+        }
+    }
+
+    pub fn number(&mut self, raw: Raw) -> u16 {
+        if let Some(&number) = self.numbers.get(&raw) {
+            return number;
+        }
+        let Ok(number) = u16::try_from(self.raw.len()) else {
+            self.cannot = Some("The app has too many types".into());
+            return 0;
+        };
+        self.raw.push(raw);
+        self.numbers.insert(raw, number);
+        number
+    }
+
+    /// A record that gets its fields later.
+    pub fn new_record(&mut self) -> u16 {
+        let Ok(number) = u16::try_from(self.records.len()) else {
+            self.cannot = Some("The app has too many types".into());
+            return 0;
+        };
+        self.records.push(vec![]);
+        number
+    }
+
+    /// A record that nobody sees, for several slots in one.
+    pub fn tuple(&mut self, slots: &[u16]) -> u16 {
+        if let Some(&record) = self.tuples.get(slots) {
+            return record;
+        }
+        let record = self.new_record();
+        if let Some(fields) = self.records.get_mut(usize::from(record)) {
+            *fields = slots.to_vec();
+        }
+        self.tuples.insert(slots.into(), record);
+        record
+    }
+
+    /// The type inside of `private` and `new`.
+    pub fn core<'a>(&self, mut ty: &'a Type) -> &'a Type
+    where
+        't: 'a,
+    {
+        loop {
+            match ty {
+                Type::Private(of) => ty = of,
+                Type::Named(id, _) => match &self.app.decls[*id].kind {
+                    DeclKind::New(of) => ty = of,
+                    _ => return ty,
+                },
+                _ => return ty,
+            }
+        }
+    }
+
+    /// The type without what makes no difference while running.
+    pub fn stored(&self, ty: &Type) -> Type {
+        match self.core(ty) {
+            Type::Duration | Type::Time | Type::Date => Type::Int,
+            Type::List(of) => Type::list(self.stored(of)),
+            Type::Map(key, of) => Type::Map(self.stored(key).into(), self.stored(of).into()),
+            Type::Maybe(of) => Type::maybe(self.stored(of)),
+            Type::OrError(of, kind) => Type::OrError(self.stored(of).into(), *kind),
+            Type::Fn(inputs, result) => Type::Fn(
+                inputs.iter().map(|ty| self.stored(ty)).collect(),
+                self.stored(result).into(),
+            ),
+            Type::Named(id, of) => Type::Named(*id, of.iter().map(|ty| self.stored(ty)).collect()),
+            Type::Wrong => Type::Never,
+            ty => ty.clone(),
+        }
+    }
+
+    /// The slots of a type that went through `stored`.
+    pub fn slots(&mut self, ty: &Type) -> Rc<[u16]> {
+        if let Some(slots) = self.slots.get(ty) {
+            return slots.clone();
+        }
+        let slots: Rc<[u16]> = match ty {
+            Type::Nil | Type::Never | Type::Wrong => [].into(),
+            Type::Private(of) => self.slots(of),
+            Type::Int | Type::Duration | Type::Time | Type::Date => [self.number(Raw::Int)].into(),
+            Type::Num => [self.number(Raw::Num)].into(),
+            Type::Bool => [self.number(Raw::Bool)].into(),
+            Type::Text => [self.number(Raw::Text)].into(),
+            Type::List(of) => {
+                let item = self.item(of);
+                [self.number(Raw::List(item))].into()
+            }
+            Type::Map(key, of) => {
+                let key = self.slots(key).first().copied();
+                let key = key.unwrap_or_else(|| self.number(Raw::Int));
+                let item = self.item(of);
+                [self.number(Raw::Map(key, item))].into()
+            }
+            Type::Maybe(of) => {
+                let inside = self.slots(of);
+                match *inside {
+                    [one] if self.is_reference(one) => [self.number(Raw::Opt(one))].into(),
+                    _ => [&[self.number(Raw::Bool)], &*inside].concat().into(),
+                }
+            }
+            Type::OrError(of, kind) => {
+                let fields = self.failing(of, *kind);
+                let record = self.tuple(&fields);
+                [self.number(Raw::Record(record))].into()
+            }
+            Type::Fn(..) => {
+                let at = self.function(ty);
+                let record = self.functions[at].record;
+                [self.number(Raw::Record(record))].into()
+            }
+            Type::Named(id, of) => match &self.app.decls[*id].kind {
+                DeclKind::Record { .. } => {
+                    let record = self.record(*id, of);
+                    [self.number(Raw::Record(record))].into()
+                }
+                // What it takes can still change while it's being worked out.
+                DeclKind::Enum { .. } => return self.enum_slots(*id, of),
+                _ => {
+                    let name = &self.app.decls[*id].name;
+                    self.cannot = Some(format!("A `{name}` comes from the engine"));
+                    [].into()
+                }
+            },
+            Type::View | Type::Look(_) => {
+                self.cannot = Some("This draws something".into());
+                [].into()
+            }
+            Type::Generic(..) | Type::Open(_) => {
+                self.cannot = Some("Nothing says which type this is".into());
+                [].into()
+            }
+        };
+        if self.busy.is_empty() {
+            self.slots.insert(ty.clone(), slots.clone());
+        }
+        slots
+    }
+
+    /// How many slots a type takes that didn't go through `stored`.
+    pub fn stored_len(&mut self, ty: &Type) -> usize {
+        let ty = self.stored(ty);
+        self.slots(&ty).len()
+    }
+
+    fn is_reference(&self, ty: u16) -> bool {
+        matches!(
+            self.raw[usize::from(ty)],
+            Raw::Text | Raw::List(_) | Raw::Map(..) | Raw::Record(_)
+        )
+    }
+
+    /// The fields of a `T!`: whether it failed, the error, and the value.
+    pub fn failing(&mut self, of: &Type, kind: Id) -> Vec<u16> {
+        let mut fields = vec![self.number(Raw::Bool)];
+        fields.extend(&*self.slots(&Type::named(kind, &[])));
+        fields.extend(&*self.slots(of));
+        fields
+    }
+
+    /// The one slot that a value takes in a list or a map.
+    pub fn item(&mut self, ty: &Type) -> u16 {
+        let slots = self.slots(ty);
+        match *slots {
+            [] => self.number(Raw::Int),
+            [one] => one,
+            _ => {
+                let record = self.tuple(&slots);
+                self.number(Raw::Record(record))
+            }
+        }
+    }
+
+    fn record(&mut self, id: Id, of: &Rc<[Type]>) -> u16 {
+        let key = (id, of.clone());
+        if let Some(&record) = self.named.get(&key) {
+            return record;
+        }
+        if self.named.len() >= MOST {
+            self.cannot = Some(format!(
+                "`{}` needs itself for a new type each time",
+                self.app.decls[id].name
+            ));
+            return 0;
+        }
+        let record = self.new_record();
+        self.named.insert(key.clone(), record);
+        self.waiting.push(key);
+        record
+    }
+
+    /// The fields of a record type.
+    pub fn row(&mut self, id: Id, of: &Rc<[Type]>) -> Rc<Row> {
+        let key = (id, of.clone());
+        if let Some(row) = self.rows.get(&key) {
+            return row.clone();
+        }
+        let record = self.record(id, of);
+        let app = self.app;
+        let (mut fields, mut all) = (vec![], vec![]);
+        if let DeclKind::Record { fields: inputs, .. } = &app.decls[id].kind {
+            for input in inputs.iter() {
+                let ty = self.stored(&input.ty.fill(id, of));
+                let start = all.len();
+                all.extend(&*self.slots(&ty));
+                fields.push((ty, (start as u16..all.len() as u16).collect()));
+            }
+        }
+        if let Some(own) = self.records.get_mut(usize::from(record)) {
+            *own = all;
+        }
+        let row = Rc::new(Row { record, fields });
+        self.rows.insert(key, row.clone());
+        row
+    }
+
+    fn enum_slots(&mut self, id: Id, of: &Rc<[Type]>) -> Rc<[u16]> {
+        let key = (id, of.clone());
+        let known = self.cases.contains_key(&key) || self.named.contains_key(&key);
+        if !known && (self.busy.contains(&key) || self.busy.len() > DEEPEST) {
+            self.record(id, of);
+        }
+        if !self.named.contains_key(&key) {
+            let cases = self.cases(id, of);
+            if cases.record.is_none() {
+                return cases.slots.clone().into();
+            }
+        }
+        let record = self.named[&key];
+        [self.number(Raw::Record(record))].into()
+    }
+
+    /// How an `enum` is kept.
+    pub fn cases(&mut self, id: Id, of: &Rc<[Type]>) -> Rc<Cases> {
+        let key = (id, of.clone());
+        if let Some(cases) = self.cases.get(&key) {
+            return cases.clone();
+        }
+        let app = self.app;
+        let DeclKind::Enum { cases, .. } = &app.decls[id].kind else {
+            unreachable!("only an `enum` has cases");
+        };
+        self.busy.push(key.clone());
+        let mut shared = Shared::default();
+        shared.slots.push(self.number(Raw::Int));
+        let error = !cases.is_empty() && cases.iter().all(|case| self.says(case).is_some());
+        if error {
+            let text = self.number(Raw::Text);
+            shared.slots.push(self.number(Raw::Opt(text)));
+        }
+        let first: Vec<u16> = (0..shared.slots.len() as u16).collect();
+        let mut values = vec![];
+        for case in cases.iter() {
+            let mut used = first.clone();
+            let mut own = vec![];
+            for (_, ty) in &case.values {
+                let ty = self.stored(&ty.fill(id, of));
+                let slots = self.slots(&ty);
+                own.push((ty, shared.place(&slots, &mut used)));
+            }
+            values.push(own);
+        }
+        self.busy.pop();
+        if shared.slots.len() > WIDEST {
+            self.record(id, of);
+        }
+        let record = self.named.get(&key).copied();
+        if let Some(record) = record
+            && let Some(own) = self.records.get_mut(usize::from(record))
+        {
+            own.clone_from(&shared.slots);
+        }
+        let cases = Rc::new(Cases {
+            slots: shared.slots,
+            record,
+            values,
+        });
+        self.cases.insert(key, cases.clone());
+        cases
+    }
+
+    /// Where the message of a case comes from: a text of its own, or one of its values.
+    pub fn says<'c>(&self, case: &'c Case) -> Option<Says<'c>> {
+        if let Some(text) = &case.message {
+            return Some(Says::Text(text));
+        }
+        case.values
+            .iter()
+            .enumerate()
+            .find_map(|(at, (name, ty))| match ty {
+                Type::Named(id, _) if *id == self.error => Some(Says::Error(at)),
+                Type::Text if name == "message" => Some(Says::Value(at)),
+                _ => None,
+            })
+    }
+
+    /// The place of a function type in `functions`.
+    pub fn function(&mut self, ty: &Type) -> usize {
+        if let Some(&at) = self.by_type.get(ty) {
+            return at;
+        }
+        let Type::Fn(inputs, result) = ty else {
+            unreachable!("only for the types of functions");
+        };
+        let record = self.new_record();
+        let number = self.number(Raw::Int);
+        self.functions.push(Functions {
+            inputs: inputs.to_vec(),
+            result: (**result).clone(),
+            record,
+            shared: Shared {
+                slots: vec![number],
+            },
+            cases: vec![],
+        });
+        self.by_type.insert(ty.clone(), self.functions.len() - 1);
+        self.functions.len() - 1
+    }
+
+    /// Fills in the records that were only named so far. After this no type is new.
+    pub fn finish(&mut self) {
+        while let Some((id, of)) = self.waiting.pop() {
+            match self.app.decls[id].kind {
+                DeclKind::Enum { .. } => drop(self.cases(id, &of)),
+                _ => drop(self.row(id, &of)),
+            }
+        }
+        for at in 0..self.functions.len() {
+            let functions = &self.functions[at];
+            let (record, slots) = (functions.record, functions.shared.slots.clone());
+            if let Some(own) = self.records.get_mut(usize::from(record)) {
+                *own = slots;
+            }
+        }
+    }
+}
+
+pub enum Says<'c> {
+    Text(&'c str),
+    /// The value of the case with this number is an `Error`.
+    Error(usize),
+    /// The value with this number is the text.
+    Value(usize),
+}

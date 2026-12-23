@@ -6,7 +6,9 @@ version = 4
 name = "drip"
 version = "0.0.0"
 dependencies = [
+ "drip-code",
  "drip-compiler",
+ "drip-vm",
 ]
 
 [[package]]
@@ -16,6 +18,10 @@ version = "0.0.0"
 [[package]]
 name = "drip-compiler"
 version = "0.0.0"
+dependencies = [
+ "drip-code",
+ "drip-vm",
+]
 
 [[package]]
 name = "drip-engine"

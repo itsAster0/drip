@@ -80,6 +80,16 @@ fn quote(source: &str, span: Span) -> String {
     )
 }
 
+/// A message about a place, with the line itself. `files` has names and sources.
+pub fn show_place(files: &[(&str, &str)], file: usize, span: Span, message: &str) -> String {
+    let Some(&(file, source)) = files.get(file) else {
+        // It's in the language itself.
+        return format!("{message}\n");
+    };
+    let (line, column) = place(source, span.start);
+    format!("{file}:{line}:{column}: {message}\n") + &quote(source, span)
+}
+
 impl Error {
     /// Line and column, counted from 1. A column is one character.
     pub fn place(&self, source: &str) -> (usize, usize) {

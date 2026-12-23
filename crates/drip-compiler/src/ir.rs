@@ -1,0 +1,120 @@
+//! Small typed steps in blocks, between the tree with types and the instructions. `docs/ir.md` says more.
+//!
+//! A slot holds one value of one type of the module, and there can be as many as needed. Most are set once. The ones of a `var`,
+//! of a loop and of what a choice gives are set again. Nothing here says which register a slot gets.
+
+use crate::error::Span;
+use drip_code::Op;
+use std::rc::Rc;
+
+/// Index in [`Func::slots`].
+pub type Slot = usize;
+/// Index in [`Func::blocks`].
+pub type BlockId = usize;
+pub type FuncId = usize;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct Place {
+    pub file: usize,
+    pub span: Span,
+}
+
+pub struct Func {
+    /// Where it is in the source.
+    pub place: Place,
+    /// The first slots are the inputs. They are never set.
+    pub inputs: usize,
+    pub result: Option<u16>,
+    /// The type of each slot, as an index in the types of the module.
+    pub slots: Vec<u16>,
+    /// It starts with the first one.
+    pub blocks: Vec<Block>,
+}
+
+pub struct Block {
+    pub steps: Vec<Step>,
+    pub end: End,
+    /// Where its end is in the source.
+    pub place: Place,
+    /// A loop goes back to it.
+    pub again: bool,
+}
+
+pub struct Step {
+    pub what: What,
+    pub out: Option<Slot>,
+    pub from: Vec<Slot>,
+    pub place: Place,
+}
+
+pub enum What {
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    Text(Rc<str>),
+    /// The zero of a type, such as an empty list. Its slot is never set.
+    Zero,
+    /// The same value once more. Shares a list or map.
+    Copy,
+    /// A plain instruction: `out` is `a`, and `from` are `b` and `c`.
+    Do(Op),
+    /// An instruction that changes the list or map in the first slot of `from`, which is also `out`.
+    Change(Op),
+    Call(FuncId),
+    /// A record with these fields. The others are zero.
+    New(Vec<u16>),
+    Get(u16),
+    /// The record, and what goes into its field.
+    Set(u16),
+}
+
+/// How a block ends. Only `Jump` and `Loop` go back.
+#[derive(Clone)]
+pub enum End {
+    Jump(BlockId),
+    If {
+        test: Slot,
+        yes: BlockId,
+        no: BlockId,
+    },
+    /// `value` is what is in `of`, when it isn't `nil`.
+    Nil {
+        of: Slot,
+        value: Slot,
+        there: BlockId,
+        missing: BlockId,
+    },
+    /// `value` is the item of a list at a place, or of a map at a key, when it's there.
+    Find {
+        op: Op,
+        of: Slot,
+        at: Slot,
+        value: Slot,
+        there: BlockId,
+        missing: BlockId,
+    },
+    /// Adds 1 to `at`, and goes on with `again` when it's less than `to`.
+    Loop {
+        at: Slot,
+        to: Slot,
+        again: BlockId,
+        done: BlockId,
+    },
+    Give(Option<Slot>),
+    Stop(i32),
+}
+
+impl End {
+    /// The blocks that can follow. The last one is best placed right after this one.
+    pub fn next(&mut self) -> Vec<&mut BlockId> {
+        match self {
+            End::Jump(to) => vec![to],
+            End::If { yes, no, .. } => vec![no, yes],
+            End::Nil { there, missing, .. } | End::Find { there, missing, .. } => {
+                vec![missing, there]
+            }
+            End::Loop { again, done, .. } => vec![again, done],
+            End::Give(_) | End::Stop(_) => vec![],
+        }
+    }
+}

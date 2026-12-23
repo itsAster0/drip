@@ -1,0 +1,991 @@
+//! Random programs give the same as a second, simple way to work them out: the one in this file, which goes through the tree.
+
+use drip_compiler::{Source, build, check};
+use drip_vm::{Limits, Vm};
+use std::fmt::Write;
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, count: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % count as u64) as usize
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Type {
+    Int,
+    Bool,
+    Text,
+    List,
+    Maybe,
+    Shape,
+    Item,
+}
+
+const TYPES: [(Type, &str); 7] = [
+    (Type::Int, "int"),
+    (Type::Bool, "bool"),
+    (Type::Text, "text"),
+    (Type::List, "[int]"),
+    (Type::Maybe, "int?"),
+    (Type::Shape, "Shape"),
+    (Type::Item, "Item"),
+];
+
+const START: &str = "\
+enum Shape { Dot, Line(length: int), Named(name: text, sides: [int], extra: int?) }
+type Item { count: int, name: text, all: [int], more: int? }
+fn pick(n: int, a: int, b: int) -> int { if n % 2 == 0 { a } else { b } }
+fn grow(all: [int], n: int) -> [int] {
+  var new = all
+  new.push(n)
+  return new
+}
+fn list(all: [int]) -> [int] { all }
+fn maybe(n: int?) -> int? { n }
+fn careful(n: int) -> int! { if n % 3 == 0 { fail(\"no {n}\") } else { n * 2 } }
+fn size(shape: Shape) -> int {
+  return match shape {
+    .Line(length) => length
+    .Named(name, sides, extra) => name.len + sides.len + (extra ?? 0)
+    _ => 0
+  }
+}
+";
+
+#[derive(Clone, PartialEq, Debug)]
+enum Value {
+    Int(i64),
+    Bool(bool),
+    Text(String),
+    List(Vec<i64>),
+    Maybe(Option<i64>),
+    Dot,
+    Line(i64),
+    Named(String, Vec<i64>, Option<i64>),
+    /// Its place in the heap.
+    Item(usize),
+}
+use Value as V;
+
+/// An expression: how it's written, and its parts.
+#[derive(Clone)]
+enum Expr {
+    Const(Value),
+    Name(usize),
+    /// What stands before, between and after the parts, and what they give together.
+    Of(
+        &'static [&'static str],
+        fn(&mut Run, &[Value]) -> End,
+        Vec<Expr>,
+    ),
+    /// `if` with one expression in each branch
+    If(Box<[Expr; 3]>),
+    /// `??` `&&` `||`, whose right side only counts sometimes
+    Short(&'static str, Box<[Expr; 2]>),
+    /// A small function for each item of a list that uses a name from outside
+    Map(Box<Expr>, usize, usize),
+}
+
+enum Stmt {
+    Let(usize, bool, Type, Expr),
+    Set(usize, &'static str, Expr),
+    Push(usize, Expr),
+    SetField(usize, Expr),
+    PushField(usize, Expr),
+    SetAt(usize, Expr, Expr),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    /// The name, from where to where, and whether it leaves early.
+    For(usize, i64, i64, Expr, Vec<Stmt>),
+    /// The name of an item, the name of its place, the list.
+    Each(usize, usize, Expr, Vec<Stmt>),
+    IfLet(usize, Expr, Vec<Stmt>, Vec<Stmt>),
+    /// `let n = careful(..) else err { .. }`: the name, the input and the value to go on with.
+    Careful(usize, Expr, usize),
+}
+
+/// The name of the bug that ended it.
+type End = Result<Value, &'static str>;
+
+/// Some programs double a text or a list in a loop. What they give isn't compared.
+const TOO_LARGE: &str = "too large";
+
+#[derive(Default)]
+struct Run {
+    work: usize,
+    names: Vec<Value>,
+    items: Vec<(i64, String, Vec<i64>, Option<i64>)>,
+}
+
+struct Make {
+    random: Random,
+    /// The type of each name, whether it can be set, and whether it's visible.
+    names: Vec<(Type, bool, bool)>,
+    loops: usize,
+}
+
+fn int(value: &Value) -> i64 {
+    match value {
+        V::Int(n) => *n,
+        _ => panic!("not an int: {value:?}"),
+    }
+}
+
+fn list(value: &Value) -> &Vec<i64> {
+    match value {
+        V::List(all) => all,
+        _ => panic!("not a list: {value:?}"),
+    }
+}
+
+fn text(value: &Value) -> &String {
+    match value {
+        V::Text(text) => text,
+        _ => panic!("not a text: {value:?}"),
+    }
+}
+
+fn maybe(value: &Value) -> Option<i64> {
+    match value {
+        V::Maybe(n) => *n,
+        _ => panic!("not an int?: {value:?}"),
+    }
+}
+
+fn whole(value: Option<i64>) -> End {
+    value.map(V::Int).ok_or("Overflow")
+}
+
+fn same(a: &Value, b: &Value) -> End {
+    Ok(V::Bool(a == b))
+}
+
+const INTS: [Type; 3] = [Type::Int; 3];
+
+type Form = (
+    Type,
+    &'static [Type],
+    &'static [&'static str],
+    fn(&mut Run, &[Value]) -> End,
+);
+
+/// Every kind of expression with parts: its type, the types of its parts, how it's written and what it gives.
+const FORMS: &[Form] = &[
+    (
+        Type::Int,
+        &[INTS[0], INTS[1]],
+        &["(", " + ", ")"],
+        |_, v| whole(int(&v[0]).checked_add(int(&v[1]))),
+    ),
+    (
+        Type::Int,
+        &[INTS[0], INTS[1]],
+        &["(", " - ", ")"],
+        |_, v| whole(int(&v[0]).checked_sub(int(&v[1]))),
+    ),
+    (
+        Type::Int,
+        &[INTS[0], INTS[1]],
+        &["(", " * ", ")"],
+        |_, v| whole(int(&v[0]).checked_mul(int(&v[1]))),
+    ),
+    (
+        Type::Int,
+        &[INTS[0], INTS[1]],
+        &["div(", ", ", ")"],
+        |_, v| {
+            let (a, b) = (int(&v[0]), int(&v[1]));
+            if b == 0 {
+                return Err("DivZero");
+            }
+            let down = a.checked_div_euclid(b).map(|q| {
+                if b < 0 && a.rem_euclid(b) != 0 {
+                    q - 1
+                } else {
+                    q
+                }
+            });
+            whole(down)
+        },
+    ),
+    (Type::Int, &[Type::Int], &["(", " % 7)"], |_, v| {
+        whole(Some(int(&v[0]).rem_euclid(7)))
+    }),
+    (Type::Int, &[Type::Int], &["-(", ")"], |_, v| {
+        whole(int(&v[0]).checked_neg())
+    }),
+    (Type::Int, &INTS, &["pick(", ", ", ", ", ")"], |_, v| {
+        Ok(v[if int(&v[0]) % 2 == 0 { 1 } else { 2 }].clone())
+    }),
+    // The inputs by their names, in another order.
+    (
+        Type::Int,
+        &INTS,
+        &["pick(b: ", ", n: ", ", a: ", ")"],
+        |_, v| Ok(v[if int(&v[1]) % 2 == 0 { 2 } else { 0 }].clone()),
+    ),
+    (Type::Int, &[Type::List], &["", ".len"], |_, v| {
+        whole(Some(list(&v[0]).len() as i64))
+    }),
+    (Type::Int, &[Type::Text], &["", ".len"], |_, v| {
+        whole(Some(text(&v[0]).chars().count() as i64))
+    }),
+    (Type::Int, &[Type::List], &["", ".sum()"], |_, v| {
+        whole(
+            list(&v[0])
+                .iter()
+                .try_fold(0i64, |all, n| all.checked_add(*n)),
+        )
+    }),
+    (
+        Type::Int,
+        &[Type::List, Type::Int],
+        &["", "[", " % 3]"],
+        |_, v| {
+            let at = int(&v[1]).rem_euclid(3) as usize;
+            list(&v[0]).get(at).map(|n| V::Int(*n)).ok_or("Range")
+        },
+    ),
+    (Type::Int, &[Type::Shape], &["size(", ")"], |_, v| {
+        whole(Some(match &v[0] {
+            V::Line(length) => *length,
+            V::Named(name, sides, extra) => {
+                let sum = name.chars().count() as i64 + sides.len() as i64;
+                return whole(sum.checked_add(extra.unwrap_or(0)));
+            }
+            _ => 0,
+        }))
+    }),
+    (
+        Type::Int,
+        &[Type::Item],
+        &["", ".count"],
+        |run, v| match v[0] {
+            V::Item(at) => Ok(V::Int(run.items[at].0)),
+            _ => unreachable!(),
+        },
+    ),
+    (
+        Type::Bool,
+        &[Type::Int, Type::Int],
+        &["(", " < ", ")"],
+        |_, v| Ok(V::Bool(int(&v[0]) < int(&v[1]))),
+    ),
+    (
+        Type::Bool,
+        &[Type::Int, Type::Int],
+        &["(", " >= ", ")"],
+        |_, v| Ok(V::Bool(int(&v[0]) >= int(&v[1]))),
+    ),
+    (
+        Type::Bool,
+        &[Type::Int, Type::Int],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (
+        Type::Bool,
+        &[Type::Text, Type::Text],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (
+        Type::Bool,
+        &[Type::List, Type::List],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (
+        Type::Bool,
+        &[Type::Maybe, Type::Maybe],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (
+        Type::Bool,
+        &[Type::Shape, Type::Shape],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (
+        Type::Bool,
+        &[Type::Item, Type::Item],
+        &["(", " == ", ")"],
+        |_, v| same(&v[0], &v[1]),
+    ),
+    (Type::Bool, &[Type::Bool], &["!", ""], |_, v| {
+        Ok(V::Bool(v[0] == V::Bool(false)))
+    }),
+    (
+        Type::Bool,
+        &[Type::List, Type::Int],
+        &["", ".has(", ")"],
+        |_, v| Ok(V::Bool(list(&v[0]).contains(&int(&v[1])))),
+    ),
+    (
+        Type::Text,
+        &[Type::Int, Type::Bool],
+        &["\"{", "} and {", "}\""],
+        |_, v| match v[1] {
+            V::Bool(good) => Ok(V::Text(format!("{} and {good}", int(&v[0])))),
+            _ => unreachable!(),
+        },
+    ),
+    (
+        Type::Text,
+        &[Type::Text, Type::Text],
+        &["\"{", "}{", "}\""],
+        |_, v| Ok(V::Text(format!("{}{}", text(&v[0]), text(&v[1])))),
+    ),
+    (Type::List, &INTS, &["[", ", ", ", ", "]"], |_, v| {
+        Ok(V::List(v.iter().map(int).collect()))
+    }),
+    (
+        Type::List,
+        &[Type::List, Type::Int],
+        &["grow(", ", ", ")"],
+        |_, v| {
+            let mut all = list(&v[0]).clone();
+            all.push(int(&v[1]));
+            Ok(V::List(all))
+        },
+    ),
+    (Type::List, &[Type::List], &["", ".sort()"], |_, v| {
+        let mut all = list(&v[0]).clone();
+        all.sort_unstable();
+        Ok(V::List(all))
+    }),
+    (Type::List, &[Type::List], &["", ".reverse()"], |_, v| {
+        Ok(V::List(list(&v[0]).iter().rev().copied().collect()))
+    }),
+    (
+        Type::Maybe,
+        &[Type::List, Type::Int],
+        &["", ".get(", ")"],
+        |_, v| {
+            let at = usize::try_from(int(&v[1])).ok();
+            Ok(V::Maybe(at.and_then(|at| list(&v[0]).get(at).copied())))
+        },
+    ),
+    (Type::Maybe, &[Type::List], &["", ".max()"], |_, v| {
+        Ok(V::Maybe(list(&v[0]).iter().max().copied()))
+    }),
+    (Type::Shape, &[Type::Int], &["Shape.Line(", ")"], |_, v| {
+        Ok(V::Line(int(&v[0])))
+    }),
+    (
+        Type::Shape,
+        &[Type::Text, Type::List, Type::Maybe],
+        &["Shape.Named(", ", ", ", ", ")"],
+        |_, v| {
+            Ok(V::Named(
+                text(&v[0]).clone(),
+                list(&v[1]).clone(),
+                maybe(&v[2]),
+            ))
+        },
+    ),
+    (
+        Type::Item,
+        &[Type::Int, Type::Text, Type::List, Type::Maybe],
+        &["Item { count: ", ", name: ", ", all: ", ", more: ", " }"],
+        |run, v| {
+            let item = (
+                int(&v[0]),
+                text(&v[1]).clone(),
+                list(&v[2]).clone(),
+                maybe(&v[3]),
+            );
+            run.items.push(item);
+            Ok(V::Item(run.items.len() - 1))
+        },
+    ),
+    (
+        Type::Item,
+        &[Type::Item, Type::Int],
+        &["Item { ..", ", count: ", " }"],
+        |run, v| {
+            let V::Item(at) = v[0] else { unreachable!() };
+            let mut item = run.items[at].clone();
+            item.0 = int(&v[1]);
+            run.items.push(item);
+            Ok(V::Item(run.items.len() - 1))
+        },
+    ),
+];
+
+impl Make {
+    /// A visible name of this type.
+    fn name(&mut self, ty: Type, set: bool) -> Option<usize> {
+        let fit: Vec<usize> = (0..self.names.len())
+            .filter(|&at| {
+                let (own, var, visible) = self.names[at];
+                own == ty && visible && (var || !set)
+            })
+            .collect();
+        (!fit.is_empty()).then(|| fit[self.random.below(fit.len())])
+    }
+
+    fn new_name(&mut self, ty: Type, var: bool) -> usize {
+        self.names.push((ty, var, true));
+        self.names.len() - 1
+    }
+
+    fn constant(&mut self, ty: Type) -> Expr {
+        let n = self.random.below(12) as i64 - 3;
+        let words = ["", "a", "žl", "Milk \"1\""];
+        Expr::Const(match ty {
+            Type::Int if self.random.below(40) == 0 => V::Int(i64::MAX),
+            Type::Int => V::Int(n),
+            Type::Bool => V::Bool(n > 2),
+            Type::Text => V::Text(words[self.random.below(words.len())].into()),
+            Type::List => V::List((0..n.max(0)).collect()),
+            Type::Maybe => V::Maybe((n > 0).then_some(n)),
+            Type::Shape => V::Dot,
+            Type::Item => {
+                let form = FORMS.iter().find(|form| form.0 == Type::Item).unwrap();
+                let parts = form.1.iter().map(|ty| self.constant(*ty)).collect();
+                return Expr::Of(form.2, form.3, parts);
+            }
+        })
+    }
+
+    fn expr(&mut self, ty: Type, deep: usize) -> Expr {
+        let kind = self.random.below(10);
+        if deep == 0 || kind < 3 {
+            return match self.name(ty, false) {
+                Some(name) if self.random.below(4) > 0 => Expr::Name(name),
+                _ => self.constant(ty),
+            };
+        }
+        if kind == 3 {
+            let parts = [Type::Bool, ty, ty].map(|ty| self.expr(ty, deep - 1));
+            return Expr::If(Box::new(parts));
+        }
+        if kind == 5 && matches!(ty, Type::Int | Type::Bool) {
+            let (sign, left) = match ty {
+                Type::Int => ("??", Type::Maybe),
+                _ => (["&&", "||"][self.random.below(2)], ty),
+            };
+            let parts = [left, ty].map(|ty| self.expr(ty, deep - 1));
+            return Expr::Short(sign, Box::new(parts));
+        }
+        if kind == 4
+            && ty == Type::List
+            && let Some(outside) = self.name(Type::Int, false)
+        {
+            let of = self.expr(ty, deep - 1);
+            // The name of the item, which only the small function sees.
+            let item = self.new_name(Type::Int, false);
+            self.names[item].2 = false;
+            return Expr::Map(Box::new(of), item, outside);
+        }
+        let forms: Vec<&Form> = FORMS.iter().filter(|form| form.0 == ty).collect();
+        if forms.is_empty() {
+            return self.constant(ty);
+        }
+        let form = forms[self.random.below(forms.len())];
+        let parts = form.1.iter().map(|ty| self.expr(*ty, deep - 1)).collect();
+        Expr::Of(form.2, form.3, parts)
+    }
+
+    fn block(&mut self, deep: usize) -> Vec<Stmt> {
+        let seen = self.names.len();
+        let count = 1 + self.random.below(4);
+        let all = (0..count).filter_map(|_| self.statement(deep)).collect();
+        for name in &mut self.names[seen..] {
+            name.2 = false;
+        }
+        all
+    }
+
+    fn statement(&mut self, deep: usize) -> Option<Stmt> {
+        let ty = TYPES[self.random.below(TYPES.len())].0;
+        Some(match self.random.below(if deep == 0 { 9 } else { 14 }) {
+            0..=2 => {
+                let value = self.expr(ty, 3);
+                let var = self.random.below(3) > 0;
+                Stmt::Let(self.new_name(ty, var), var, ty, value)
+            }
+            3 | 4 => {
+                let name = self.name(ty, true)?;
+                let with = if ty == Type::Int {
+                    ["=", "+=", "-="][self.random.below(3)]
+                } else {
+                    "="
+                };
+                Stmt::Set(name, with, self.expr(ty, 3))
+            }
+            5 => Stmt::Push(self.name(Type::List, true)?, self.expr(Type::Int, 2)),
+            6 => Stmt::SetField(self.name(Type::Item, false)?, self.expr(Type::Int, 2)),
+            7 => Stmt::PushField(self.name(Type::Item, false)?, self.expr(Type::Int, 2)),
+            8 => {
+                let name = self.name(Type::List, true)?;
+                Stmt::SetAt(name, self.expr(Type::Int, 1), self.expr(Type::Int, 2))
+            }
+            9 | 10 => {
+                let test = self.expr(Type::Bool, 3);
+                Stmt::If(test, self.block(deep - 1), self.block(deep - 1))
+            }
+            11 => {
+                let from = self.random.below(3) as i64;
+                let to = from + self.random.below(5) as i64;
+                let seen = self.names.len();
+                let name = self.new_name(Type::Int, false);
+                self.loops += 1;
+                let body = self.block(deep - 1);
+                self.loops -= 1;
+                let leave = self.expr(Type::Bool, 2);
+                self.names[seen].2 = false;
+                Stmt::For(name, from, to, leave, body)
+            }
+            12 => {
+                let over = self.expr(Type::List, 2);
+                let (item, place) = (
+                    self.new_name(Type::Int, false),
+                    self.new_name(Type::Int, false),
+                );
+                let body = self.block(deep - 1);
+                self.names[item].2 = false;
+                self.names[place].2 = false;
+                Stmt::Each(item, place, over, body)
+            }
+            _ if self.random.below(2) == 0 => {
+                let of = self.expr(Type::Maybe, 2);
+                let name = self.new_name(Type::Int, false);
+                let there = self.block(deep - 1);
+                self.names[name].2 = false;
+                Stmt::IfLet(name, of, there, self.block(deep - 1))
+            }
+            _ => {
+                let input = self.expr(Type::Int, 2);
+                // The error's name comes after the name of the value.
+                let name = self.new_name(Type::Int, false);
+                let error = self.new_name(Type::Bool, false);
+                self.names[error].2 = false;
+                Stmt::Careful(name, input, error)
+            }
+        })
+    }
+}
+
+// How it's written.
+
+fn show(value: &Value) -> String {
+    let maybe = |n: &Option<i64>| n.map_or("nil".to_string(), |n| n.to_string());
+    match value {
+        V::Int(n) => n.to_string(),
+        V::Bool(good) => good.to_string(),
+        V::Text(text) => format!("{text:?}"),
+        // On its own, neither `[]` nor `3` says that it's an `[int]` or an `int?`.
+        V::List(all) => format!("list({all:?})"),
+        V::Maybe(n) => format!("maybe({})", maybe(n)),
+        V::Dot => "Shape.Dot".into(),
+        V::Line(n) => format!("Shape.Line({n})"),
+        V::Named(name, all, n) => format!("Shape.Named({name:?}, {all:?}, {})", maybe(n)),
+        V::Item(_) => unreachable!("an item isn't a constant"),
+    }
+}
+
+fn write_expr(expr: &Expr, out: &mut String) {
+    match expr {
+        Expr::Const(value) => *out += &show(value),
+        Expr::Name(name) => *out += &format!("n{name}"),
+        Expr::Of(words, _, parts) => {
+            for (word, part) in words.iter().zip(parts) {
+                *out += word;
+                write_expr(part, out);
+            }
+            *out += words[parts.len()];
+        }
+        Expr::If(parts) => {
+            for (word, part) in ["(if ", " { ", " } else { "].iter().zip(parts.iter()) {
+                *out += word;
+                write_expr(part, out);
+            }
+            *out += " })";
+        }
+        Expr::Short(sign, parts) => {
+            *out += "(";
+            write_expr(&parts[0], out);
+            *out += &format!(" {sign} ");
+            write_expr(&parts[1], out);
+            *out += ")";
+        }
+        Expr::Map(of, item, outside) => {
+            write_expr(of, out);
+            *out += &format!(".map(n{item} => n{item} - n{outside})");
+        }
+    }
+}
+
+fn write_all(all: &[Stmt], out: &mut String) {
+    let expr = |expr: &Expr| {
+        let mut out = String::new();
+        write_expr(expr, &mut out);
+        out
+    };
+    for one in all {
+        // Writing to a text can't fail.
+        _ = match one {
+            Stmt::Let(name, var, ty, value) => {
+                let word = if *var { "var" } else { "let" };
+                let ty = TYPES.iter().find(|it| it.0 == *ty).unwrap().1;
+                writeln!(out, "{word} n{name}: {ty} = {}", expr(value))
+            }
+            Stmt::Set(name, with, value) => writeln!(out, "n{name} {with} {}", expr(value)),
+            Stmt::Push(name, value) => writeln!(out, "n{name}.push({})", expr(value)),
+            Stmt::SetField(name, value) => writeln!(out, "n{name}.count += {}", expr(value)),
+            Stmt::PushField(name, value) => writeln!(out, "n{name}.all.push({})", expr(value)),
+            Stmt::SetAt(name, at, value) => {
+                writeln!(out, "n{name}[{} % 3] = {}", expr(at), expr(value))
+            }
+            Stmt::If(test, yes, no) => {
+                *out += &format!("if {} {{\n", expr(test));
+                write_all(yes, out);
+                *out += "} else {\n";
+                write_all(no, out);
+                writeln!(out, "}}")
+            }
+            Stmt::For(name, from, to, leave, body) => {
+                *out += &format!(
+                    "for n{name} in {from}..{to} {{\nif {} {{ break }}\n",
+                    expr(leave)
+                );
+                write_all(body, out);
+                writeln!(out, "}}")
+            }
+            Stmt::Each(item, place, over, body) => {
+                *out += &format!("for n{item}, n{place} in {} {{\n", expr(over));
+                write_all(body, out);
+                writeln!(out, "}}")
+            }
+            Stmt::IfLet(name, of, yes, no) => {
+                *out += &format!("if let n{name} = {} {{\n", expr(of));
+                write_all(yes, out);
+                *out += "} else {\n";
+                write_all(no, out);
+                writeln!(out, "}}")
+            }
+            Stmt::Careful(name, input, error) => writeln!(
+                out,
+                "let n{name} = careful({}) else n{error} {{ return n{error}.message }}",
+                expr(input)
+            ),
+        };
+    }
+}
+
+// What it gives.
+
+enum Leave {
+    Bug(&'static str),
+    /// A `return` with this text.
+    Give(String),
+}
+
+impl From<&'static str> for Leave {
+    fn from(bug: &'static str) -> Self {
+        Leave::Bug(bug)
+    }
+}
+
+impl Run {
+    fn expr(&mut self, expr: &Expr) -> End {
+        match expr {
+            Expr::Const(value) => Ok(value.clone()),
+            Expr::Name(name) => Ok(self.names[*name].clone()),
+            Expr::Of(_, work, parts) => {
+                let mut values = vec![];
+                for part in parts {
+                    values.push(self.expr(part)?);
+                }
+                let value = work(self, &values)?;
+                for value in values.iter().chain([&value]) {
+                    self.count(value)?;
+                }
+                Ok(value)
+            }
+            Expr::If(parts) => {
+                let good = self.expr(&parts[0])? == V::Bool(true);
+                self.expr(&parts[if good { 1 } else { 2 }])
+            }
+            Expr::Short(sign, parts) => {
+                let left = self.expr(&parts[0])?;
+                match (*sign, left) {
+                    ("??", V::Maybe(Some(n))) => Ok(V::Int(n)),
+                    ("&&", V::Bool(false)) => Ok(V::Bool(false)),
+                    ("||", V::Bool(true)) => Ok(V::Bool(true)),
+                    _ => self.expr(&parts[1]),
+                }
+            }
+            Expr::Map(of, _, outside) => {
+                let all = self.expr(of)?;
+                self.count(&all)?;
+                let less = int(&self.names[*outside]);
+                let all = list(&all).iter().map(|n| n.checked_sub(less));
+                all.collect::<Option<_>>().map(V::List).ok_or("Overflow")
+            }
+        }
+    }
+
+    fn count(&mut self, value: &Value) -> Result<(), &'static str> {
+        self.work += match value {
+            V::Text(text) => text.len(),
+            V::List(all) => all.len(),
+            _ => 1,
+        };
+        if self.work > 200_000 {
+            return Err(TOO_LARGE);
+        }
+        Ok(())
+    }
+
+    fn set(&mut self, name: usize, value: Value) {
+        if self.names.len() <= name {
+            self.names.resize(name + 1, V::Dot);
+        }
+        self.names[name] = value;
+    }
+
+    fn list(&mut self, name: usize) -> &mut Vec<i64> {
+        match &mut self.names[name] {
+            V::List(all) => all,
+            _ => unreachable!(),
+        }
+    }
+
+    fn all(&mut self, all: &[Stmt]) -> Result<(), Leave> {
+        for one in all {
+            self.work += 1;
+            match one {
+                Stmt::Let(name, _, _, value) => {
+                    let value = self.expr(value)?;
+                    self.set(*name, value);
+                }
+                Stmt::Set(name, with, value) => {
+                    let before = self.names[*name].clone();
+                    let value = self.expr(value)?;
+                    let value = match *with {
+                        "+=" => whole(int(&before).checked_add(int(&value)))?,
+                        "-=" => whole(int(&before).checked_sub(int(&value)))?,
+                        _ => value,
+                    };
+                    self.set(*name, value);
+                }
+                Stmt::Push(name, value) => {
+                    let value = int(&self.expr(value)?);
+                    // It may have to copy the list first.
+                    let list = self.names[*name].clone();
+                    self.count(&list)?;
+                    self.list(*name).push(value);
+                }
+                Stmt::SetField(name, value) => {
+                    let V::Item(at) = self.names[*name] else {
+                        unreachable!()
+                    };
+                    let value = int(&self.expr(value)?);
+                    let sum = self.items[at].0.checked_add(value);
+                    self.items[at].0 = sum.ok_or("Overflow")?;
+                }
+                Stmt::PushField(name, value) => {
+                    let V::Item(at) = self.names[*name] else {
+                        unreachable!()
+                    };
+                    let value = int(&self.expr(value)?);
+                    self.items[at].2.push(value);
+                }
+                Stmt::SetAt(name, at, value) => {
+                    let at = int(&self.expr(at)?).rem_euclid(3) as usize;
+                    let value = int(&self.expr(value)?);
+                    let item = self.list(*name).get_mut(at);
+                    *item.ok_or("Range")? = value;
+                }
+                Stmt::If(test, yes, no) => {
+                    let good = self.expr(test)? == V::Bool(true);
+                    self.all(if good { yes } else { no })?;
+                }
+                Stmt::For(name, from, to, leave, body) => {
+                    for at in *from..*to {
+                        self.set(*name, V::Int(at));
+                        if self.expr(leave)? == V::Bool(true) {
+                            break;
+                        }
+                        self.all(body)?;
+                    }
+                }
+                Stmt::Each(item, place, over, body) => {
+                    let over = self.expr(over)?;
+                    for (at, n) in list(&over).iter().enumerate() {
+                        self.set(*item, V::Int(*n));
+                        self.set(*place, V::Int(at as i64));
+                        self.all(body)?;
+                    }
+                }
+                Stmt::IfLet(name, of, yes, no) => match maybe(&self.expr(of)?) {
+                    Some(n) => {
+                        self.set(*name, V::Int(n));
+                        self.all(yes)?;
+                    }
+                    None => self.all(no)?,
+                },
+                Stmt::Careful(name, input, _) => {
+                    let n = int(&self.expr(input)?);
+                    if n % 3 == 0 {
+                        return Err(Leave::Give(format!("no {n}")));
+                    }
+                    let value = whole(n.checked_mul(2))?;
+                    self.set(*name, value);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The same text that `END` of the program makes.
+    fn shown(&self, name: usize) -> String {
+        let maybe = |n: &Option<i64>| n.map_or("nil".to_string(), |n| n.to_string());
+        let all = |all: &[i64]| {
+            let all: Vec<String> = all.iter().map(i64::to_string).collect();
+            all.join(",")
+        };
+        match &self.names[name] {
+            V::Int(n) => n.to_string(),
+            V::Bool(good) => good.to_string(),
+            V::Text(text) => text.clone(),
+            V::List(list) => all(list),
+            V::Maybe(n) => maybe(n),
+            V::Dot => "dot".into(),
+            V::Line(n) => format!("line {n}"),
+            V::Named(name, sides, n) => format!("{name} {} {}", all(sides), maybe(n)),
+            V::Item(at) => {
+                let (count, name, list, more) = &self.items[*at];
+                format!("{count} {name} {} {}", all(list), maybe(more))
+            }
+        }
+    }
+}
+
+const SHOW: &str = "\
+fn show_list(all: [int]) -> text { all.map(n => \"{n}\").join(\",\") }
+fn show_maybe(n: int?) -> text { if let there = n { \"{there}\" } else { \"nil\" } }
+fn show_shape(shape: Shape) -> text {
+  return match shape {
+    .Dot => \"dot\"
+    .Line(n) => \"line {n}\"
+    .Named(name, sides, extra) => \"{name} {show_list(sides)} {show_maybe(extra)}\"
+  }
+}
+fn show_item(it: Item) -> text { \"{it.count} {it.name} {show_list(it.all)} {show_maybe(it.more)}\" }
+";
+
+/// One program and what it should give.
+fn program(seed: u64) -> (String, Result<String, &'static str>) {
+    let mut make = Make {
+        random: Random(seed),
+        names: vec![],
+        loops: 0,
+    };
+    let mut body = vec![];
+    for (ty, _) in TYPES {
+        let value = make.expr(ty, 2);
+        body.push(Stmt::Let(make.new_name(ty, true), true, ty, value));
+    }
+    for _ in 0..8 {
+        body.extend(make.statement(3));
+    }
+    let mut out = format!("{START}{SHOW}fn main() -> text {{\n");
+    write_all(&body, &mut out);
+    let visible: Vec<usize> = (0..make.names.len())
+        .filter(|&at| make.names[at].2)
+        .collect();
+    let parts: Vec<String> = visible
+        .iter()
+        .map(|at| match make.names[*at].0 {
+            Type::List => format!("{{show_list(n{at})}}"),
+            Type::Maybe => format!("{{show_maybe(n{at})}}"),
+            Type::Shape => format!("{{show_shape(n{at})}}"),
+            Type::Item => format!("{{show_item(n{at})}}"),
+            _ => format!("{{n{at}}}"),
+        })
+        .collect();
+    out += &format!("return \"{}\"\n}}\n", parts.join("|"));
+
+    let mut run = Run::default();
+    let want = match run.all(&body) {
+        Ok(()) => {
+            let all: Vec<String> = visible.iter().map(|at| run.shown(*at)).collect();
+            Ok(all.join("|"))
+        }
+        Err(Leave::Give(text)) => Ok(text),
+        Err(Leave::Bug(bug)) => Err(bug),
+    };
+    (out, want)
+}
+
+fn try_program(seed: u64) -> bool {
+    let (text, want) = program(seed);
+    let sources = [Source {
+        name: "main",
+        text: &text,
+        plugin: false,
+    }];
+    let files = [("main", &*text)];
+    let checked = check(&sources);
+    let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
+    let app = checked.app.unwrap_or_else(|| panic!("{text}\n{shown}"));
+    let main = app.decls.iter().position(|it| it.name == "main").unwrap();
+    let built = build(&app, &[main]).unwrap_or_else(|errors| {
+        let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
+        panic!("{text}\n{shown}")
+    });
+    let func = built.runs[0].func.clone().unwrap_or_else(|errors| {
+        let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
+        panic!("{text}\n{shown}")
+    });
+    if want == Err(TOO_LARGE) {
+        return false;
+    }
+    let limits = Limits {
+        steps: 10_000_000,
+        depth: 1000,
+        bytes: 1 << 26,
+    };
+    let mut vm = Vm::new(built.module.clone(), limits);
+    let got = match vm.run(func, &[]) {
+        Ok(value) => {
+            let ty = built.module.funcs[func].result.unwrap();
+            let hex = vm.show(value.unwrap(), ty);
+            let hex = hex.trim_matches('"');
+            let bytes = (0..hex.len() / 2)
+                .map(|at| u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).unwrap())
+                .collect();
+            Ok(String::from_utf8(bytes).unwrap())
+        }
+        Err(bug) => Err(format!("{bug:?}")),
+    };
+    let good = want.is_ok();
+    let want = want.map_err(str::to_string);
+    assert!(got == want, "{text}\ngave {got:?}\nnot  {want:?}");
+    good
+}
+
+fn try_many(first: u64) {
+    let good = (0..400).filter(|at| try_program(first + at)).count();
+    // Most programs should get to their end.
+    assert!(good > 150, "only {good} of 400 end without a bug");
+}
+
+#[test]
+fn random_programs_1() {
+    try_many(0x9e37_79b9_7f4a_7c15);
+}
+
+#[test]
+fn random_programs_2() {
+    try_many(0x2545_f491_4f6c_dd1d);
+}

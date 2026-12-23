@@ -1,0 +1,657 @@
+// Programs for `run.rs`. Each begins after a line with what its `main` gives.
+
+// = 7
+fn main() -> int { 1 + 2 * 3 }
+
+// = "Hello 3 true {"
+fn main() -> text {
+  let n = 3
+  return "Hello {n} {n == 3} \{"
+}
+
+// = [3, -3, -7, 2, -1, 9223372036854775807]
+fn main() -> [int] {
+  let a = 7
+  let b = 2
+  return [div(a, b), a - 10, -a, -a % 3, a % -b, 9223372036854775807]
+}
+
+// = [3.5, 0.5, -2.5, 1, 0.1, inf, -1]
+fn main() -> [num] {
+  let a = 7
+  let x = 0.5
+  return [a / 2, 7.5 % 7, -(a - 4.5), x + x, 0.1, a / 0, a % -2.0]
+}
+
+// = [true, false, true, true, false, false]
+fn main() -> [bool] {
+  let a = 1
+  let x = 1.5
+  return [a < x, a > x, a <= 1, 2 >= a, x != 1.5, !(a == 1)]
+}
+
+// = bug DivZero
+fn main() -> int { let zero = 0  return div(1, zero) }
+
+// = bug Overflow
+fn main() -> int { let most = 9223372036854775807  return most + 1 }
+
+// = [3, -2, 3, 2, -1, -3, 2, 0]
+fn main() -> [int] { [round(2.5), floor(-1.5), ceil(2.1), ceil(2.0), ceil(-1.5), round(-2.5), round(2.4), round(0.49999999999999994)] }
+
+// = [1, 2, 5, 2.5]
+fn main() -> [num] { [min(1, 2), max(1, 2), abs(-5), abs(2.5)] }
+
+// = [true, false, true, false]
+fn main() -> [bool] {
+  let x = 4.0
+  let nothing = 0.0
+  return [x.is_whole, (x / 3).is_whole, (x * 9007199254740992).is_whole, (nothing / 0).is_whole]
+}
+
+// = [.D(2s), .D(1500ms), .D(1m), .N(2.5), .D(500ms), .B(true), .D(250ms)]
+fn main() -> [Shown] {
+  let a = 1500ms
+  return [.D(a + 500ms), .D(a), .D(1s * 60), .N(5s / 2s), .D(1s / 2), .B(1s > 999ms), .D(a % 1250ms)]
+}
+enum Shown { D(d: duration), N(n: num), B(b: bool) }
+
+// = 45
+fn main() -> int {
+  var total = 0
+  for i in 0..10 { total += i }
+  return total
+}
+
+// = [9, 8, 7, 5, 4, 3]
+fn main() -> [int] {
+  var all: [int] = []
+  for i in down(10, 0) {
+    if i == 6 { continue }
+    if i < 3 { break }
+    all.push(i)
+  }
+  return all
+}
+
+// = [10, 21, 32]
+fn main() -> [int] {
+  var xs = [10, 20, 30]
+  for x, i in xs {
+    xs[i] = x + i
+    xs.push(0)
+  }
+  return xs.slice(0, 3)
+}
+
+// = "a1b2c3 6"
+fn main() -> text {
+  var all = ""
+  var sum = 0
+  for name, value in ["a": 1, "b": 2, "c": 3] {
+    all = "{all}{name}{value}"
+    sum += value
+  }
+  return "{all} {sum}"
+}
+
+// = 1024
+fn main() -> int {
+  var n = 1
+  while n < 1000 { n *= 2 }
+  return n
+}
+
+// = 12
+fn main() -> int {
+  var count = 0
+  for a in 0..4 {
+    for b in 0..4 {
+      if a == b { continue }
+      count += 1
+    }
+  }
+  return count
+}
+
+// = "big"
+fn main() -> text { size(20) }
+fn size(n: int) -> text { if n > 10 { "big" } else if n > 5 { "medium" } else { "small" } }
+
+// = [1, 2, 3]
+fn main() -> [int] {
+  let xs = [1, 2]
+  var ys = xs
+  ys.push(3)
+  if xs.len != 2 { return [] }
+  return ys
+}
+
+// = [[1, 2], [9, 3, 5], []]
+fn main() -> [[int]] {
+  var all = [[1, 2], [3]]
+  let before = all
+  all.push([])
+  all[1][0] = 9
+  all[1].push(5)
+  all[1].insert(1, 3)
+  check(before[1] == [3])
+  return all
+}
+
+// = [0, 1, 2, 3]
+fn main() -> [int] {
+  var xs = [1, 3]
+  xs.insert(0, 0)
+  xs.insert(2, 2)
+  xs.insert(4, 4)
+  xs.remove(4)
+  return xs
+}
+
+// = bug Range
+fn main() -> int { let xs = [1]  return xs[1] }
+
+// = [:]
+fn main() -> [text: int] {
+  var m = ["a": 1]
+  m.clear()
+  return m
+}
+
+// = ["b": 5, "c": 3]
+fn main() -> [text: int] {
+  var m = ["a": 1, "b": 2]
+  m["c"] = 3
+  m["b"] += 3
+  m.remove("a")
+  return m
+}
+
+// = bug Stop(0)
+fn main() -> int {
+  var m: [text: int] = [:]
+  m["a"] += 1
+  return m.len
+}
+
+// = [1, -1, 1, 0]
+fn main() -> [int] {
+  let m = ["a": 1]
+  return [m["a"] ?? -1, m["b"] ?? -1, if m.has("a") { 1 } else { 0 }, if m.has("b") { 1 } else { 0 }]
+}
+
+// = Item { id: 1, name: "Milk", count: 3, note: nil }
+type Item { id: int, name: text, count: int = 1, note: text? = nil }
+fn main() -> Item {
+  let item = Item { id: 1, name: "Milk" }
+  let same = item
+  same.count += 2
+  return item
+}
+
+// = [true, false, false]
+type Item { id: int }
+fn main() -> [bool] {
+  let a = Item { id: 1 }
+  let b = Item { ..a }
+  return [a == a, a == b, [a] == [b]]
+}
+
+// = Pair { a: 2, b: [1, 2], c: 0.5 }
+type Pair { a: int, b: [int], c: num }
+fn main() -> Pair {
+  let one = Pair { a: 1, b: [1], c: 0.5 }
+  let two = Pair { ..one, a: 2 }
+  two.b.push(2)
+  check(one.b.len == 1)
+  return two
+}
+
+// = [.Circle(2), .Square(1, 2), .Empty]
+enum Shape { Circle(r: num), Square(w: num, h: num), Empty }
+fn main() -> [Shape] { [.Circle(2), .Square(1, 2), .Empty] }
+
+// = [12, 2, 0]
+enum Shape { Circle(r: int), Square(w: int, h: int), Empty }
+fn area(s: Shape) -> int {
+  return match s {
+    .Circle(r) => 3 * r * r
+    .Square(w, h) => w * h
+    _ => 0
+  }
+}
+fn main() -> [int] { [area(.Circle(2)), area(.Square(1, 2)), area(.Empty)] }
+
+// = [true, false, true, false, false]
+enum Shape { Circle(r: int), Named(name: text, at: [int]), Empty }
+fn main() -> [bool] {
+  let a: Shape = .Named("a", [1])
+  return [a == .Named("a", [1]), a == .Named("a", [2]), Shape.Empty == .Empty, a == .Empty, a == .Circle(1)]
+}
+
+// = .Node(.Node(.Leaf, 1, .Leaf), 2, .Leaf)
+enum Tree { Leaf, Node(left: Tree, value: int, right: Tree) }
+fn main() -> Tree { add(add(.Leaf, 2), 1) }
+fn add(tree: Tree, n: int) -> Tree {
+  return match tree {
+    .Leaf => .Node(.Leaf, n, .Leaf)
+    .Node(l, v, r) => if n < v { .Node(add(l, n), v, r) } else { .Node(l, v, add(r, n)) }
+  }
+}
+
+// = [5, 0, 5]
+fn main() -> [int] {
+  let a: int? = 5
+  let b: int? = nil
+  return [a ?? 0, b ?? 0, b ?? a ?? 7]
+}
+
+// = ["none", "some x", "some "]
+fn show(t: text?) -> text { if let there = t { "some {there}" } else { "none" } }
+fn main() -> [text] { [show(nil), show("x"), show("")] }
+
+// = [true, true, false, true]
+fn same(a: int?, b: int?) -> bool { a == b }
+fn main() -> [bool] { [same(nil, nil), same(1, 1), same(0, nil), same(nil, 2) == false] }
+
+// = 6
+fn main() -> int {
+  let x: int? = 3
+  if x != nil && x > 2 { return x * 2 }
+  return 0
+}
+
+// = 2.5
+fn half(n: int?) -> num {
+  let there = n else { return -1 }
+  return there / 2
+}
+fn main() -> num { half(5) }
+
+// = 1
+fn main() -> num? { let a: int? = 1  return a }
+
+// = error too low
+fn low(n: int) -> int! {
+  if n < 3 { fail("too low") }
+  return n
+}
+fn main() -> int! {
+  let good = low(3) else fail
+  let n = low(good - 1) else fail
+  return n
+}
+
+// = "too low There is no connection 4"
+fn low(n: int) -> int! {
+  if n == 0 { fail(.Offline) }
+  if n < 3 { fail("too low") }
+  return n
+}
+fn why(n: int) -> text {
+  let same = low(n) else err { return err.message }
+  return "{same}"
+}
+fn main() -> text { "{why(1)} {why(0)} {why(4)}" }
+
+// = ["Bad", "Inner", "There is no connection", "Changed Bad", "Changed There is no connection"]
+enum LoginError { Wrong "Bad", Slow(message: text), Other(Error) }
+fn plain(kind: int) -> int! {
+  if kind == 2 { fail(.Offline) }
+  return 0
+}
+fn login(kind: int) -> int!LoginError {
+  let n = plain(kind) else fail
+  if kind == 0 { fail(.Wrong) }
+  if kind == 1 { fail(.Slow("Inner")) }
+  return n
+}
+fn again(kind: int) -> int!LoginError {
+  let n = login(kind) else err { fail(err, "Changed {err.message}") }
+  return n
+}
+fn all(kind: int) -> int! {
+  let n = login(kind) else fail
+  return n
+}
+fn message(kind: int) -> text {
+  let n = all(kind) else err { return err.message }
+  return "{n}"
+}
+fn other(kind: int) -> text {
+  let n = again(kind) else err { return err.message }
+  return "{n}"
+}
+fn main() -> [text] { [message(0), message(1), message(2), other(0), other(2)] }
+
+// = [true, true, false]
+fn off(n: int) -> int! { if n == 0 { fail(.Offline) } else { fail("x") } }
+fn is(n: int, want: Error) -> bool {
+  let there = off(n) else err { return err == want }
+  return there == 0
+}
+fn main() -> [bool] { [is(0, .Offline), is(1, .Failed("x")), is(1, .Offline)] }
+
+// = error b
+fn part(name: text, good: bool) -> text! { if good { name } else { fail(name) } }
+fn main() -> text! {
+  let a, c = together(part("a", true), part("c", true)) else fail
+  let d, b = together(part(a, true), part("b", c != "c")) else fail
+  return "{a}{b}{c}{d}"
+}
+
+// = [2, 4, 6]
+fn main() -> [int] { [1, 2, 3].map(x => x * 2) }
+
+// = 63
+type Card { likes: int, name: text }
+fn main() -> int {
+  let cards = [Card { likes: 1, name: "a" }, Card { likes: 2, name: "b" }]
+  let by = 20
+  let more: (int) -> int = n => n * by
+  return cards.sum(.likes) + cards.map(card => more(card.likes)).sum()
+}
+
+// = [11, 12, 101]
+fn twice(f: (int) -> int, n: int) -> int { f(f(n)) }
+fn add_one(n: int) -> int { n + 1 }
+fn main() -> [int] {
+  let ten = 10
+  let adds: [(int) -> int] = [n => n + ten, add_one, n => n + 100]
+  var all: [int] = []
+  for add in adds { all.push(add(1)) }
+  check(twice(add_one, 1) == 3)
+  all[1] = twice(add_one, ten)
+  return all
+}
+
+// = [1, 1, 2]
+fn main() -> [int] {
+  var n = 1
+  let old = () => n
+  n = 2
+  let new = () => n
+  return [old(), old(), new()]
+}
+
+// = ["b", "2"]
+fn first<T>(xs: [T], by: (T) -> bool) -> T? { xs.find(by) }
+fn main() -> [text] {
+  let n = first([1, 2, 3], x => x > 1) ?? 0
+  return [first(["a", "b"], x => x == "b") ?? "", "{n}"]
+}
+
+// = Page { items: [1, 2], next: "x" }
+type Page<T> { items: [T], next: text? }
+fn page<T>(items: [T]) -> Page<T> { Page { items, next: "x" } }
+fn main() -> Page<int> { page([1, 2]) }
+
+// = CourseId("AP1")
+type CourseId = new text
+type Course { key id: CourseId, name: text }
+fn main() -> CourseId {
+  let all = [Course { id: CourseId("AP1"), name: "a" }, Course { id: CourseId("AP2"), name: "b" }]
+  let one = all.find(CourseId("AP2")) else { return CourseId("none") }
+  check(one.name == "b" && one.id.raw == "AP2")
+  return all[0].id
+}
+
+// = [1, 2, 3, 5, 8]
+fn main() -> [int] { [5, 3, 8, 1, 2].sort() }
+
+// = ["a2", "b2", "c1", "d1", "e0"]
+type Row { name: text, by: int }
+fn main() -> [text] {
+  let rows = [Row { name: "e", by: 0 }, Row { name: "c", by: 1 }, Row { name: "a", by: 2 }, Row { name: "d", by: 1 }, Row { name: "b", by: 2 }]
+  return rows.sort(row => -row.by).map(row => "{row.name}{row.by}")
+}
+
+// = [3, 2, 6, 1, 3, 2]
+fn main() -> [int] {
+  let xs = [1, 2, 3]
+  let least = xs.min() ?? 0
+  let most = xs.max(x => -x) ?? 0
+  check(xs.has(2) && !xs.has(4))
+  check(xs.get(3) == nil && xs.get(0) == 1)
+  return [xs.len, xs.count(x => x > 1), xs.sum(), most, xs.max() ?? 0, xs.filter(x => x != least).len]
+}
+
+// = "c, b, a|x|"
+fn main() -> text {
+  let none: [text] = []
+  return "{["a", "b", "c"].reverse().join(", ")}|{["x"].join("-")}|{none.join("-")}"
+}
+
+// = [3, 5]
+fn main() -> [int] { ["abc".len, "žluťa".len] }
+
+// = [.Mon: 1, .Tue: 2]
+enum Day { Mon, Tue }
+fn main() -> [Day: int] {
+  var m: [Day: int] = [.Mon: 1]
+  m[.Tue] = 2
+  return m
+}
+
+// = [5, 3, 120]
+let limit = 5
+let names = ["a", "b", "c"]
+let more = limit * 24
+fn main() -> [int] { [limit, names.len, more] }
+
+// = "13"
+fn main() -> text {
+  var log = ""
+  if log == "a" && note() { log = "no" } else { log = "{log}1" }
+  if log == "a" || note() { log = "{log}2" } else { log = "{log}3" }
+  return log
+}
+fn note() -> bool { [false, true][0] }
+
+// = false
+fn main() -> bool { let xs = [1]  return xs.len > 3 && xs[3] == 1 }
+
+// = [7, 13]
+fn main() -> [int] { [minus(b: 3, a: 10), minus(a: 13)] }
+fn minus(a: int, b: int = 0) -> int { a - b }
+
+// = Login { user: "me", password: private }
+type Login { user: text, password: private text }
+fn main() -> Login { Login { user: "me", password: "secret" } }
+
+// = 6
+fn main() -> int {
+  // An input that is a list goes on to another function and stays as it was.
+  let xs = [1, 2, 3]
+  return add_all(xs, 0) + (if xs.len == 3 { 0 } else { 100 })
+}
+fn add_all(xs: [int], at: int) -> int { if at == xs.len { 0 } else { xs[at] + add_all(xs, at + 1) } }
+
+// = 2.8
+fn main() -> num {
+  var t = 2.0
+  for i in 1..2 { t = t * 0.9 + i }
+  return t
+}
+
+// = nil
+fn main() { let x = 1  check(x == 1) }
+
+// = bug Stop(0)
+fn main() { let x = 1  check(x == 2) }
+
+// = bug Depth
+fn main() -> int { deep(0) }
+fn deep(n: int) -> int { deep(n + 1) + 1 }
+
+// = bug Time
+fn main() -> int {
+  var n = 0
+  while true { n = 1 - n }
+  return n
+}
+
+// = [.Big(1, 2, 3, 4, "x", true, 0.5, [7], nil), .Small]
+enum Wide { Big(a: int, b: int, c: int, d: int, e: text, f: bool, g: num, h: [int], i: int?), Small }
+fn main() -> [Wide] {
+  let one: Wide = .Big(1, 2, 3, 4, "x", true, 0.5, [7], nil)
+  check(one == .Big(1, 2, 3, 4, "x", true, 0.5, [7], nil))
+  check(one != .Big(1, 2, 3, 4, "x", true, 0.5, [7], 0))
+  check(one != .Small)
+  return [one, .Small]
+}
+
+// = ["a": .Seen(3), "b": .Never]
+enum Seen { Never, Seen(times: int) }
+fn main() -> [text: Seen] {
+  var m: [text: Seen] = ["a": .Seen(1)]
+  for i in 0..2 {
+    m["a"] = match m["a"] ?? .Never {
+      .Seen(n) => .Seen(n + 1)
+      .Never => .Seen(1)
+    }
+  }
+  m["b"] = .Never
+  return m
+}
+
+// = [Row { name: "b", cells: [5, 9], by: ["x": 3] }, Row { name: "a", cells: [], by: [:] }]
+type Row { name: text, cells: [int], by: [text: int] }
+fn main() -> [Row] {
+  var rows = [Row { name: "a", cells: [1, 2], by: ["x": 1] }, Row { name: "a", cells: [], by: [:] }]
+  rows[0].name = "b"
+  rows[0].cells[0] = 5
+  rows[0].cells[1] += 7
+  rows[0].by["x"] += 2
+  let copy = rows[1]
+  copy.cells.push(1)
+  rows[1].cells.clear()
+  return rows
+}
+
+// = [[[1, 9], [2]], [[3, 4]]]
+fn main() -> [[[int]]] {
+  var all = [[[1], [2]], [[3]]]
+  let old = all
+  all[0][0].push(8)
+  all[0][0][1] += 1
+  all[1][0].insert(1, 4)
+  check(old == [[[1], [2]], [[3]]])
+  return all
+}
+
+// = [.P(.Named("x", 5)), .Q(nil)]
+enum Pick { None, Named(name: text, n: int) }
+type Box { a: Pick?, b: Pick? }
+fn choose(good: bool) -> Pick? { if good { .Named("x", 5) } else { nil } }
+fn main() -> [Shown] { [.P(choose(true) ?? .None), .Q(choose(false))] }
+enum Shown { P(p: Pick), Q(q: Pick?) }
+
+// = Box { a: .Named("x", 5), b: nil }
+enum Pick { None, Named(name: text, n: int) }
+type Box { a: Pick?, b: Pick? }
+fn choose(good: bool) -> Pick? { if good { .Named("x", 5) } else { nil } }
+fn main() -> Box {
+  let all = Box { a: choose(true), b: choose(false) }
+  check(all.a == choose(true) && all.b == nil && all.a != all.b)
+  return all
+}
+
+// = [111, 1101]
+fn main() -> [int] {
+  let one = 1
+  var all: [int] = []
+  for ten in [10, 100] {
+    let add: (int) -> (int) -> int = a => b => a * ten + b * ten * 10 + one * ten
+    all.push(add(0)(1) + one)
+  }
+  return all
+}
+
+// = .Pages(3, 7)
+enum Load { Waiting, Pages(n: int, total: int), Bad(why: Error) }
+fn load(n: int) -> Load! { if n > 2 { .Pages(n, 7) } else { fail(.TimedOut) } }
+fn main() -> Load {
+  let first = load(1) else err {
+    let second = load(3) else { return .Waiting }
+    check(err == .TimedOut)
+    return second
+  }
+  return first
+}
+
+// = [1, 3]
+fn main() -> [int] {
+  var all: [int] = []
+  for i in 0..10 {
+    let there = odd(i) else { continue }
+    all.push(there)
+  }
+  return all
+}
+fn odd(n: int) -> int? { if n % 2 == 1 && n < 5 { n } else { nil } }
+
+// = [0, 1, 3, 4]
+enum Step { Skip, Stop, Go }
+fn step(n: int) -> Step { if n == 2 { .Skip } else if n == 5 { .Stop } else { .Go } }
+fn main() -> [int] {
+  var all: [int] = []
+  for i in 0..10 {
+    match step(i) {
+      .Skip => { continue }
+      .Stop => { break }
+      .Go => { all.push(i) }
+    }
+  }
+  return all
+}
+
+// = "a=1 b=2 "
+fn main() -> text {
+  var m = ["a": 1, "b": 2]
+  var out = ""
+  for key, value in m {
+    m["{key}{key}"] = 0
+    out = "{out}{key}={value} "
+  }
+  check(m.len == 4)
+  return out
+}
+
+// = error There is no connection
+enum Mine { Odd(Error), Plain "Plain" }
+fn a() -> int! { fail(.Offline) }
+fn b() -> text!Mine {
+  let n = a() else fail
+  return "{n}"
+}
+fn main() -> int! {
+  let x, y = together(b(), a()) else fail
+  return x.len + y
+}
+
+// = [3, 5]
+fn pair<A, B>(a: A, b: B, with: (A, B) -> int) -> int { with(a, b) }
+fn main() -> [int] { [pair("abc", nothing(), (a, b) => a.len + (b ?? 0)), pair(2, [1, 2, 3], (a, b) => a + b.len)] }
+fn nothing() -> int? { nil }
+
+// = [6, 24]
+fn main() -> [int] { [3, 4].map(fact) }
+fn fact(n: int) -> int { if n < 2 { 1 } else { n * fact(n - 1) } }
+
+// = [2, 1]
+fn main() -> [int] {
+  var a = 1
+  var b = 2
+  let old = a
+  a = b
+  b = old
+  return [a, b]
+}
+
+// = 2s
+fn main() -> duration { [500ms, 1500ms].sum() }
+
+// = [true, true, false]
+fn main() -> [bool] { [["a": 1, "b": 2] == ["a": 1, "b": 2], [["a"]] == [["a"]], ["a": 1, "b": 2] == ["b": 2, "a": 1]] }

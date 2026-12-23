@@ -203,7 +203,8 @@ fn a_wrong_command_shows_how_to_use_it() {
     for args in [
         &[][..],
         &["fmt"],
-        &["run", "a.drip"],
+        &["build", "a.drip"],
+        &["run", "a.drip", "b.drip"],
         &["check", "--check", "a.drip"],
         &["fix", "--json", "a.drip"],
         &["explain"],
@@ -213,4 +214,122 @@ fn a_wrong_command_shows_how_to_use_it() {
         assert_eq!(code, 2);
         assert!(text.contains("drip fmt <files> [--check]"), "{text}");
     }
+}
+
+const SUMS: &str = r#"use other
+
+fn main() -> [int] { [1, other.double(2)] }
+
+fn broken(n: int) -> int { [1][n] }
+
+fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
+
+type Login { user: text, password: private text }
+
+state clicks = 0
+fn click() { clicks += 1 }
+
+test "adds up" { check(1 + 1 == 2) }
+
+test "is wrong" {
+  let names = ["a", "b"]
+  check(names.len == 2)
+  check(names == ["a"])
+}
+
+test "hides what is private" {
+  let login = Login { user: "me", password: "hunter2" }
+  check([login] == [])
+}
+
+test "is only false" {
+  let names = ["a"]
+  check(names.has("b"))
+}
+
+test "breaks" { check(broken(3) == 1) }
+
+test "ends with an error" {
+  let n = low(1) else fail
+  check(n == 1)
+}
+
+test "needs state" { click() }
+"#;
+
+const OTHER: &str = r#"pub fn double(n: int) -> int { n * 2 }
+test "is not one of ours" { check(false) }
+"#;
+
+#[test]
+fn run_prints_what_main_gives() {
+    let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
+    assert_eq!(drip("run", &files, &["run", "sums.drip"]).1, 0);
+    assert_eq!(drip("run", &files, &["run", "sums.drip"]).2, "[1, 4]\n");
+    let (_, code, text) = drip("run", &files, &["run", "other.drip"]);
+    assert_eq!(code, 1);
+    assert!(text.contains("has no `fn main()`"), "{text}");
+}
+
+#[test]
+fn run_says_what_went_wrong() {
+    let fails = "fn main() -> int! { fail(\"No signal\") }\n";
+    let breaks = "fn main() -> int { let xs = [1]  return xs[1] }\n";
+    let files = [("fails.drip", fails), ("breaks.drip", breaks)];
+    let (_, code, text) = drip("run-wrong", &files, &["run", "fails.drip"]);
+    assert_eq!((code, &*text), (1, "It failed: No signal\n"));
+    let (_, code, text) = drip("run-wrong", &files, &["run", "breaks.drip"]);
+    let want = "There is no item at this place of a list\n";
+    assert_eq!((code, &*text), (1, want));
+}
+
+#[test]
+fn test_shows_the_line_and_both_sides() {
+    let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
+    let (_, code, text) = drip("test", &files, &["test", "sums.drip"]);
+    let want = r#"passed: adds up
+failed: is wrong
+sums.drip:19:3: This is false
+  19 |   check(names == ["a"])
+     |   ^^^^^^^^^^^^^^^^^^^^^
+  Left:  ["a", "b"]
+  Right: ["a"]
+failed: hides what is private
+sums.drip:24:3: This is false
+  24 |   check([login] == [])
+     |   ^^^^^^^^^^^^^^^^^^^^
+  Left:  [Login { user: "me", password: private }]
+  Right: []
+failed: is only false
+sums.drip:29:3: This is false
+  29 |   check(names.has("b"))
+     |   ^^^^^^^^^^^^^^^^^^^^^
+failed: breaks
+There is no item at this place of a list
+failed: ends with an error
+sums.drip:35:18: It ended with an error: Too low
+  35 |   let n = low(1) else fail
+     |                  ^^^^^^^^^
+can't run yet: needs state
+sums.drip:12:14: E100: State can't run yet
+  12 | fn click() { clicks += 1 }
+     |              ^^^^^^
+7 tests: 1 passed, 5 failed, 1 can't run yet
+"#;
+    assert_eq!((code, &*text), (1, want));
+}
+
+#[test]
+fn the_example_passes_its_tests() {
+    let attendance = include_str!("../../../docs/examples/attendance.drip");
+    let vtop = include_str!("../../drip-compiler/tests/plugins/vtop.drip");
+    let http = include_str!("../../drip-compiler/tests/plugins/http.drip");
+    let files = [
+        ("attendance.drip", attendance),
+        ("vtop.drip", vtop),
+        ("plugins/http.drip", http),
+    ];
+    let (_, code, text) = drip("example", &files, &["test", "attendance.drip"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(text.ends_with("3 tests: 3 passed\n"), "{text}");
 }

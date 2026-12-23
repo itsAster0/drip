@@ -63,8 +63,8 @@ fn every_example_is_what_it_says() {
         assert_eq!(codes(wrong), BTreeSet::from([code]), "{wrong}");
         assert_eq!(codes(right), BTreeSet::new(), "{code}: {right}");
     }
-    // An example of too many cases has 257 of them.
-    assert_eq!(without, ["E026"]);
+    // An example of too many cases has 257 of them. The others come from the build, which `check` leaves out.
+    assert_eq!(without, ["E026", "E100", "E101", "E102"]);
 }
 
 #[test]

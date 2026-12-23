@@ -2,6 +2,7 @@
 //
 // - An empty body means that the engine does it. `Engine.wait` and `touched` stand for pausing and changing state, so
 //   the compiler works out what a function here may do the same way as for any other.
+// - What can be written in Drip is, and the rest of the functions of this file help with that.
 // - A function whose first input is `self` is called with a dot: `xs.get(3)`.
 // - A type without fields is a handle.
 // - The types without `pub` say which members a built-in type has. `Look` and `Whens` say what a look can set and
@@ -60,16 +61,70 @@ pub fn changed<T>(self: Source<[T]>) -> Event<[Change<T>]> { }
 
 // Numbers.
 
-pub fn min<T: Order>(a: T, b: T) -> T { }
-pub fn max<T: Order>(a: T, b: T) -> T { }
-pub fn abs<T: Number>(n: T) -> T { }
-pub fn round(n: num) -> int { }
+// The smallest numbers without a part after the point begin here.
+let whole_from = 9007199254740992.0
+
+fn whole(n: num) -> bool {
+  if n < whole_from && -whole_from < n { floor(n) == n } else { n - n == 0 }
+}
+
+// What `%` gives for a `num`. It is exact, because each step takes away the largest double of `b` that fits.
+fn remainder(a: num, b: num) -> num {
+  let size = abs(b)
+  var left = abs(a)
+  if size == 0 || left - left != 0 || b != b { return (a - a) / 0 }
+  if size <= left {
+    var step = size
+    while step <= left / 2 { step = step * 2 }
+    while size <= step {
+      if step <= left { left -= step }
+      step = step / 2
+    }
+  }
+  if left == 0 { return 0 }
+  if a < 0 { left = -left }
+  if (left < 0) != (b < 0) { return left + b }
+  return left
+}
+
+// What the compiler puts in, for each kind of number.
+fn zero<N: Number>() -> N { }
+fn plus<N: Number>(a: N, b: N) -> N { }
+fn minus<N: Number>(a: N, b: N) -> N { }
+
+pub fn min<T: Order>(a: T, b: T) -> T { if b < a { b } else { a } }
+pub fn max<T: Order>(a: T, b: T) -> T { if a < b { b } else { a } }
+pub fn abs<T: Number>(n: T) -> T {
+  let nothing: T = zero()
+  return if nothing < n { n } else { minus(nothing, n) }
+}
+/// To the nearest whole number. A half goes away from zero.
+pub fn round(n: num) -> int {
+  let down = floor(n)
+  let over = n - down
+  if over > 0.5 || over == 0.5 && n > 0 { return down + 1 }
+  return down
+}
 pub fn floor(n: num) -> int { }
-pub fn ceil(n: num) -> int { }
+pub fn ceil(n: num) -> int {
+  let down = floor(n)
+  if down < n { return down + 1 }
+  return down
+}
 /// Whole numbers, rounded down.
 pub fn div(a: int, b: int) -> int { }
-/// From `from` down to the number after `to`.
-pub fn down(from: int, to: int) -> [int] { }
+
+fn range(from: int, to: int) -> [int] {
+  var all: [int] = []
+  for i in from..to { all.push(i) }
+  return all
+}
+/// From the number before `from` down to `to`.
+pub fn down(from: int, to: int) -> [int] {
+  var all: [int] = []
+  for i in down(from, to) { all.push(i) }
+  return all
+}
 
 // Text and time.
 
@@ -82,34 +137,174 @@ pub fn split(self: text, at: text) -> [text] { }
 
 pub fn push<T>(self: [T], item: T) { }
 pub fn insert<T>(self: [T], at: int, item: T) { }
+fn inserted<T>(old: [T], at: int, item: T) -> [T] {
+  var all = old
+  all.push(item)
+  var free = old.len
+  while at < free {
+    all[free] = all[free - 1]
+    free -= 1
+  }
+  all[at] = item
+  return all
+}
 pub fn remove<T>(self: [T], at: int) { }
 pub fn clear<T>(self: [T]) { }
 pub fn get<T>(self: [T], at: int) -> T? { }
 // The key of a `T`, which the compiler puts in.
 pub fn find<T>(self: [T], key: T) -> T? { }
-pub fn find<T>(self: [T], by: (T) -> bool) -> T? { }
-pub fn has<T: Equal>(self: [T], item: T) -> bool { }
-pub fn count<T>(self: [T], by: (T) -> bool) -> int { }
-pub fn sum<N: Number>(self: [N]) -> N { }
-pub fn sum<T, N: Number>(self: [T], by: (T) -> N) -> N { }
-pub fn min<T: Order>(self: [T]) -> T? { }
-pub fn min<T, O: Order>(self: [T], by: (T) -> O) -> T? { }
-pub fn max<T: Order>(self: [T]) -> T? { }
-pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? { }
-pub fn sort<T: Order>(self: [T]) -> [T] { }
-pub fn sort<T, O: Order>(self: [T], by: (T) -> O) -> [T] { }
-pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] { }
-pub fn map<T, U>(self: [T], by: (T) -> U) -> [U] { }
-pub fn slice<T>(self: [T], from: int, to: int) -> [T] { }
-pub fn join(self: [text], with: text) -> text { }
-pub fn reverse<T>(self: [T]) -> [T] { }
+fn key_of<T, K>(item: T, like: K) -> K { }
+fn find_key<T, K: Equal>(all: [T], key: K) -> T? {
+  for item in all {
+    if key_of(item, key) == key { return item }
+  }
+  return nil
+}
+pub fn find<T>(self: [T], by: (T) -> bool) -> T? {
+  for item in self {
+    if by(item) { return item }
+  }
+  return nil
+}
+pub fn has<T: Equal>(self: [T], item: T) -> bool {
+  for one in self {
+    if one == item { return true }
+  }
+  return false
+}
+pub fn count<T>(self: [T], by: (T) -> bool) -> int {
+  var all = 0
+  for item in self {
+    if by(item) { all += 1 }
+  }
+  return all
+}
+pub fn sum<N: Number>(self: [N]) -> N { self.sum(n => n) }
+pub fn sum<T, N: Number>(self: [T], by: (T) -> N) -> N {
+  var all: N = zero()
+  for item in self { all = plus(all, by(item)) }
+  return all
+}
+pub fn min<T: Order>(self: [T]) -> T? { self.min(item => item) }
+pub fn min<T, O: Order>(self: [T], by: (T) -> O) -> T? {
+  var best: T? = nil
+  var lowest: O? = nil
+  for item in self {
+    let value = by(item)
+    let better = if let before = lowest { value < before } else { true }
+    if better {
+      best = item
+      lowest = value
+    }
+  }
+  return best
+}
+pub fn max<T: Order>(self: [T]) -> T? { self.max(item => item) }
+pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? {
+  var best: T? = nil
+  var highest: O? = nil
+  for item in self {
+    let value = by(item)
+    let better = if let before = highest { before < value } else { true }
+    if better {
+      best = item
+      highest = value
+    }
+  }
+  return best
+}
+pub fn sort<T: Order>(self: [T]) -> [T] { sorted(self, self) }
+pub fn sort<T, O: Order>(self: [T], by: (T) -> O) -> [T] { sorted(self, self.map(by)) }
+// Joins pieces that are in order already, each time twice as long. Equal ones keep their order.
+fn sorted<T, O: Order>(items: [T], values: [O]) -> [T] {
+  var from = items
+  var by = values
+  var size = 1
+  while size < from.len {
+    var next: [T] = []
+    var next_by: [O] = []
+    var start = 0
+    while start < from.len {
+      let middle = min(start + size, from.len)
+      let end = min(middle + size, from.len)
+      var left = start
+      var right = middle
+      while left < middle || right < end {
+        let second = left == middle || right < end && by[right] < by[left]
+        let at = if second { right } else { left }
+        next.push(from[at])
+        next_by.push(by[at])
+        if second { right += 1 } else { left += 1 }
+      }
+      start = end
+    }
+    from = next
+    by = next_by
+    size = size * 2
+  }
+  return from
+}
+pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] {
+  var all: [T] = []
+  for item in self {
+    if by(item) { all.push(item) }
+  }
+  return all
+}
+pub fn map<T, U>(self: [T], by: (T) -> U) -> [U] {
+  var all: [U] = []
+  for item in self { all.push(by(item)) }
+  return all
+}
+/// The items from `from` to before `to`, which all have to be there.
+pub fn slice<T>(self: [T], from: int, to: int) -> [T] {
+  var all: [T] = []
+  for i in from..to { all.push(self[i]) }
+  return all
+}
+pub fn join(self: [text], with: text) -> text {
+  if self.len == 0 { return "" }
+  return joined(self, with, 0, self.len)
+}
+// In halves, so that a long list isn't copied once for each item.
+fn joined(all: [text], with: text, from: int, to: int) -> text {
+  if to - from == 1 { return all[from] }
+  let middle = div(from + to, 2)
+  return "{joined(all, with, from, middle)}{with}{joined(all, with, middle, to)}"
+}
+pub fn reverse<T>(self: [T]) -> [T] {
+  var all: [T] = []
+  for i in down(self.len, 0) { all.push(self[i]) }
+  return all
+}
+fn same_list<T: Equal>(a: [T], b: [T]) -> bool {
+  if a.len != b.len { return false }
+  for item, i in a {
+    if item != b[i] { return false }
+  }
+  return true
+}
 
 // Maps.
 
 pub fn remove<K: Key, V>(self: [K: V], key: K) { }
 pub fn clear<K: Key, V>(self: [K: V]) { }
-pub fn get<K: Key, V>(self: [K: V], key: K) -> V? { }
-pub fn has<K: Key, V>(self: [K: V], key: K) -> bool { }
+pub fn get<K: Key, V>(self: [K: V], key: K) -> V? { self[key] }
+pub fn has<K: Key, V>(self: [K: V], key: K) -> bool {
+  return if let found = self[key] { true } else { false }
+}
+fn key_at<K: Key, V>(map: [K: V], at: int) -> K { }
+fn same_map<K: Key, V: Equal>(a: [K: V], b: [K: V]) -> bool {
+  if a.len != b.len { return false }
+  var at = 0
+  for key, value in a {
+    if key != key_at(b, at) { return false }
+    let other = b[key] else { return false }
+    if value != other { return false }
+    at += 1
+  }
+  return true
+}
 
 // The phone.
 
@@ -137,7 +332,7 @@ pub fn ask<T>(screen: Screen<T>) -> T? {
 }
 pub fn toast(message: text) { touched += 1 }
 /// Gives the work inside a name when tracing.
-pub fn span<T>(name: text, run: () -> T) -> T { }
+pub fn span<T>(name: text, run: () -> T) -> T { run() }
 
 // Tests.
 

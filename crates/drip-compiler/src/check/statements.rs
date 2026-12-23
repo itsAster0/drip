@@ -236,6 +236,7 @@ impl<'a> Checker<'a> {
                     c.ctx.result = Some(result);
                     c.block(&it.body)
                 });
+                self.decls[id].name.clone_from(&it.name);
                 self.decls[id].kind = DeclKind::Test(body);
             }
             Node::Word(it) => self.word(id, it),

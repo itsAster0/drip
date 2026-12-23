@@ -566,6 +566,14 @@ fn f(password: private text) { log(password) }
 --- right
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
+=== E100 This can't run yet
+The code is right, but a part of the language that it uses isn't built yet, such as state, effects or screens. `drip check`
+doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
+=== E101 This is too large
+A function can have 256 values at once, and a record or an `enum` 256 fields. A function for any type can be used with 1,000 types.
+Split it into smaller ones.
+=== E102 A mistake of the compiler
+The code may be right. The compiler noticed that it was about to make something wrong of it, and stopped. Please report it.
 === W01 An old value is written back after a pause
 While a function waits, other events run and can change the same field. Writing the old value back loses what they did. Read the field
 again after the pause. Pick another name for a copy that is meant to be old.

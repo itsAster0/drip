@@ -16,6 +16,8 @@ pub struct File {
 #[derive(Default)]
 pub struct App {
     pub files: Vec<File>,
+    /// So many of them, at the start, were asked for. The others are only used by those.
+    pub given: usize,
 }
 
 impl App {
@@ -94,6 +96,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         problems.extend(app.add(path, plugin).err());
     }
     for (folder, app) in &mut apps {
+        app.given = app.files.len();
         problems.extend(app.add_used(folder).err());
     }
     let apps = apps.into_values().filter(|app| !app.files.is_empty());

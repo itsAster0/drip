@@ -1,6 +1,8 @@
-//! Damaged and random source is refused, but never stops the checker, `fix` or `at`.
+//! Damaged and random source is refused, but never stops the checker, `fix`, `at` or the build.
 
-use drip_compiler::{Source, at, check, fix};
+use drip_compiler::typed::{App, DeclKind};
+use drip_compiler::{Source, at, build, check, fix};
+use drip_vm::{Limits, Vm};
 
 struct Random(u64);
 
@@ -44,11 +46,52 @@ fn try_all(text: &str, random: &mut Random) {
     if checked.errors.iter().any(|error| !error.edits.is_empty()) {
         fix(&sources);
     }
+    if let Some(app) = &checked.app {
+        build_all(app, &files);
+    }
     let mut place = random.below(text.len() + 1);
     while !text.is_char_boundary(place) {
         place -= 1;
     }
     at(&sources, 0, place);
+}
+
+/// Every function and test of an app without mistakes makes a module, or says why it can't. What has no inputs also runs.
+fn build_all(app: &App, files: &[(&str, &str)]) {
+    let wanted: Vec<usize> = (0..app.decls.len())
+        .filter(|&id| match &app.decls[id].kind {
+            DeclKind::Fn(function) => {
+                app.decls[id].file < files.len() && function.generics.is_empty()
+            }
+            DeclKind::Test(_) => true,
+            _ => false,
+        })
+        .collect();
+    let built = build(app, &wanted).unwrap_or_else(|errors| {
+        let errors: String = errors.iter().map(|it| it.show_in(files)).collect();
+        panic!("no module: {errors}")
+    });
+    for run in &built.runs {
+        match &run.func {
+            Ok(func) if built.module.funcs[*func].inputs == 0 => {
+                let limits = Limits {
+                    steps: 1000,
+                    depth: 50,
+                    bytes: 1 << 16,
+                };
+                // A bug is fine, and so is running out of steps.
+                let _ = Vm::new(built.module.clone(), limits).run(*func, &[]);
+            }
+            Ok(_) => {}
+            Err(errors) => {
+                assert!(!errors.is_empty());
+                for error in errors {
+                    let shown = error.show_in(files);
+                    assert_ne!(error.code, "E102", "{shown}");
+                }
+            }
+        }
+    }
 }
 
 fn split(text: &str) -> Vec<&str> {

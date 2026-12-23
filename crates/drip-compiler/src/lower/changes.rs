@@ -1,0 +1,259 @@
+//! `x = 1`, `x += 1` and what changes a list or a map.
+
+use super::*;
+use crate::tree::Binary;
+
+/// Something that can be set, after what says where it is was worked out.
+enum Spot {
+    Var(Vec<Slot>),
+    Field {
+        record: Slot,
+        fields: Vec<u16>,
+    },
+    /// The item at a place of a list or for a key of a map, which is at a spot too.
+    Item {
+        of: Box<Spot>,
+        at: Slot,
+        map: bool,
+    },
+}
+
+impl<'t> Lower<'t> {
+    /// `later`: something is worked out before the spot is set.
+    fn spot(&mut self, to: &'t Expr, later: bool) -> Option<Spot> {
+        let keep = |lower: &mut Self, slots: Vec<Slot>| {
+            if later { lower.fixed(slots) } else { slots }
+        };
+        Some(match &to.kind {
+            ExprKind::Local(local) => Spot::Var(self.f.code.slots.get(local)?.clone()),
+            ExprKind::Field(of, field) => {
+                let ty = self.ty(&of.ty);
+                let Type::Named(id, types) = &ty else {
+                    return None;
+                };
+                let slots = self.expr(of);
+                let record = *keep(self, slots).first()?;
+                let row = self.types.row(*id, types);
+                Spot::Field {
+                    record,
+                    fields: row.fields.get(*field)?.1.clone(),
+                }
+            }
+            ExprKind::Index(of, at) => {
+                let ty = self.ty(&of.ty);
+                let of = self.spot(of, later || self.sets(at))?;
+                let (at, map) = match &ty {
+                    Type::Map(key, _) => {
+                        let slots = self.expr_as(at, key);
+                        (self.key(&slots), true)
+                    }
+                    _ => (self.expr_as(at, &Type::Int)[0], false),
+                };
+                Spot::Item {
+                    of: Box::new(of),
+                    at: keep(self, vec![at])[0],
+                    map,
+                }
+            }
+            ExprKind::Decl(..) => {
+                self.cannot(to.span, "State can't run yet", "");
+                return None;
+            }
+            _ => {
+                self.own_mistake(to.span, "this can't be set");
+                return None;
+            }
+        })
+    }
+
+    /// What is there now.
+    fn at_spot(&mut self, spot: &Spot, ty: &Type) -> Vec<Slot> {
+        match spot {
+            Spot::Var(slots) => slots.clone(),
+            Spot::Field { record, fields } => {
+                let types = self.slots(ty);
+                self.fields(*record, fields, &types)
+            }
+            Spot::Item { of, at, map } => {
+                let raw = self.holder(*at, *map, ty);
+                let list = self.whole(of, raw);
+                if *map {
+                    return self.find(Op::TryM, list, *at, ty, |lower| {
+                        lower.stop("There is nothing at this key to change");
+                    });
+                }
+                let raw = self.item(ty);
+                let one = self.fresh(What::Do(Op::GetL), raw, vec![list, *at]);
+                self.all_slots(one, ty)
+            }
+        }
+    }
+
+    /// Changes the list or map at a spot, and puts it back where that isn't one of our own slots.
+    fn change_at(&mut self, spot: &Spot, raw: u16, change: &mut dyn FnMut(&mut Self, Slot)) {
+        match spot {
+            Spot::Var(slots) => change(self, slots[0]),
+            Spot::Field { record, fields } => {
+                let one = self.fresh(What::Get(fields[0]), raw, vec![*record]);
+                change(self, one);
+                self.step(What::Set(fields[0]), None, vec![*record, one]);
+            }
+            Spot::Item { of, at, .. } => {
+                let outer = self.raw(Raw::List(raw));
+                self.change_at(of, outer, &mut |lower, list| {
+                    let one = lower.fresh(What::Do(Op::GetL), raw, vec![list, *at]);
+                    change(lower, one);
+                    lower.step(What::Change(Op::SetL), Some(list), vec![list, *at, one]);
+                });
+            }
+        }
+    }
+
+    /// The type of a list or a map with items of this type.
+    fn holder(&mut self, at: Slot, map: bool, ty: &Type) -> u16 {
+        let item = self.item(ty);
+        let key = self.f.func.slots[at];
+        self.raw(if map {
+            Raw::Map(key, item)
+        } else {
+            Raw::List(item)
+        })
+    }
+
+    fn put(&mut self, spot: &Spot, ty: &Type, slots: Vec<Slot>) {
+        match spot {
+            Spot::Var(to) => self.copy_all(&slots, to),
+            Spot::Field { record, fields } => {
+                for (slot, at) in slots.into_iter().zip(fields) {
+                    self.step(What::Set(*at), None, vec![*record, slot]);
+                }
+            }
+            Spot::Item { of, at, map } => {
+                let item = self.one_slot(slots);
+                let op = if *map { Op::SetM } else { Op::SetL };
+                let raw = self.holder(*at, *map, ty);
+                self.change_at(of, raw, &mut |lower, list| {
+                    lower.step(What::Change(op), Some(list), vec![list, *at, item]);
+                });
+            }
+        }
+    }
+
+    pub(super) fn set(
+        &mut self,
+        to: &'t Expr,
+        with: Option<Binary>,
+        value: &'t Expr,
+        handler: Option<&'t Handler>,
+    ) {
+        let ty = self.ty(&to.ty);
+        let later = self.sets(value);
+        let Some(spot) = self.spot(to, later) else {
+            // It has its error already, and so may the value.
+            self.expr(value);
+            return;
+        };
+        let slots = match (with, handler) {
+            (Some(with), _) => {
+                let mut before = self.at_spot(&spot, &ty);
+                if later {
+                    before = self.fixed(before);
+                }
+                let right = self.ty(&value.ty);
+                let slots = self.expr(value);
+                let slots = if slots.is_empty() {
+                    self.zeros(&ty)
+                } else {
+                    slots
+                };
+                self.sign(with, (before, &ty), (slots, &right), &ty)
+            }
+            (None, Some(handler)) => {
+                let (slots, got) = self.handled(value, handler);
+                self.adapt(slots, &got, &ty)
+            }
+            (None, None) => self.expr_as(value, &ty),
+        };
+        self.put(&spot, &ty, slots);
+    }
+
+    /// `push`, `insert`, `remove` and `clear`.
+    pub(super) fn change(&mut self, call: &'t Call, id: Id) {
+        let mut inputs = call.inputs.iter().flatten();
+        let Some(of) = inputs.next() else {
+            return self.own_mistake(self.f.place.span, "a change of nothing");
+        };
+        let ty = self.ty(&of.ty);
+        let types: Vec<Type> = match &ty {
+            Type::List(of) => match &*self.app.decls[id].name {
+                "push" => vec![(**of).clone()],
+                _ => vec![Type::Int, (**of).clone()],
+            },
+            Type::Map(key, _) => vec![(**key).clone()],
+            _ => return self.own_mistake(of.span, "a change of something without items"),
+        };
+        let rest = &call.inputs[1..];
+        let later = rest.iter().flatten().any(|input| self.sets(input));
+        let Some(spot) = self.spot(of, later) else {
+            return;
+        };
+        let given = self.in_order(rest, &types);
+        let raw = self.slots(&ty)[0];
+        let name = &*self.app.decls[id].name;
+        match (name, &ty) {
+            ("push", _) => {
+                let item = self.one_slot(given.concat());
+                self.change_at(&spot, raw, &mut |lower, list| {
+                    lower.step(What::Change(Op::Push), Some(list), vec![list, item]);
+                });
+            }
+            ("remove", _) => {
+                let (op, at) = match &ty {
+                    Type::Map(..) => (Op::RemoveM, self.key(&given[0])),
+                    _ => (Op::RemoveL, given[0][0]),
+                };
+                self.change_at(&spot, raw, &mut |lower, list| {
+                    lower.step(What::Change(op), Some(list), vec![list, at]);
+                });
+            }
+            ("insert", Type::List(item)) => {
+                let list = self.whole(&spot, raw);
+                let slots = [vec![list], given.concat()].concat();
+                let new = self.call_language("inserted", &[(**item).clone()], slots, &ty);
+                self.put_whole(&spot, raw, new[0]);
+            }
+            _ => {
+                let empty = self.zero(raw);
+                self.put_whole(&spot, raw, empty);
+            }
+        }
+    }
+
+    /// The list or map at a spot, with this type of the module.
+    fn whole(&mut self, spot: &Spot, raw: u16) -> Slot {
+        match spot {
+            Spot::Var(slots) => slots[0],
+            Spot::Field { record, fields } => self.fresh(What::Get(fields[0]), raw, vec![*record]),
+            Spot::Item { of, at, .. } => {
+                let outer = self.raw(Raw::List(raw));
+                let list = self.whole(of, outer);
+                self.fresh(What::Do(Op::GetL), raw, vec![list, *at])
+            }
+        }
+    }
+
+    fn put_whole(&mut self, spot: &Spot, raw: u16, new: Slot) {
+        match spot {
+            Spot::Var(slots) => self.copy(new, slots[0]),
+            Spot::Field { record, fields } => {
+                self.step(What::Set(fields[0]), None, vec![*record, new]);
+            }
+            Spot::Item { of, at, .. } => {
+                let outer = self.raw(Raw::List(raw));
+                self.change_at(of, outer, &mut |lower, list| {
+                    lower.step(What::Change(Op::SetL), Some(list), vec![list, *at, new]);
+                });
+            }
+        }
+    }
+}
