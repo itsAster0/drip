@@ -399,7 +399,11 @@ impl Vm {
                 if state.kind != 0 {
                     task.stack[FIRST] = scope;
                 }
+                let before = self.failure.take();
                 let good = self.resume(&mut task, engine) == Rest::Done;
+                if good {
+                    self.failure = before;
+                }
                 if good {
                     let count = usize::from(state.count);
                     let open = self.world.open_mut(scope).expect("nothing closed it");
@@ -428,7 +432,7 @@ impl Vm {
         done.expect("nothing had to move");
     }
 
-    /// The bug of the last run, `open` or `fill`, with the number of the version that its places are in.
+    /// The bug of the last run, or the last one of `open` or `fill`, with the number of the version that its places are in.
     pub fn failure(&self) -> Option<(u64, &Failure)> {
         let (version, failure) = self.failure.as_ref()?;
         Some((*version, failure))
@@ -469,6 +473,7 @@ impl Interpreter for Vm {
             "the number of a scope is used again"
         );
         assert_eq!(scope == APP, kind == 0, "only the app has kind 0");
+        self.failure = None;
         let of = &self.world.kinds[kind as usize];
         if kind != 0 {
             let right = self.world.is_open(parent) && self.world.is_scope(parent, of.parent);
@@ -489,6 +494,7 @@ impl Interpreter for Vm {
     }
 
     fn fill(&mut self, engine: &mut impl Engine) -> usize {
+        self.failure = None;
         let open = self.world.scopes.iter().filter(|(_, scope)| scope.open);
         let mut open: Vec<u64> = open.map(|(&scope, _)| scope).collect();
         open.sort_unstable();
@@ -623,7 +629,9 @@ impl Interpreter for Vm {
     fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest {
         let mut task = self.take(task);
         assert_eq!(task.wait, Wait::Nothing, "the task can't go on yet");
+        std::mem::swap(&mut self.world.began, &mut task.began);
         let mut rest = self.resume(&mut task, engine);
+        std::mem::swap(&mut self.world.began, &mut task.began);
         if rest == Rest::Done {
             let version = &self.world.versions[self.world.version(task.version)];
             let results = &version.module.funcs[task.func].results;

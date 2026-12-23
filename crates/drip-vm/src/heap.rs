@@ -79,7 +79,7 @@ pub struct Map {
     key_kind: Kind,
     /// Of the values.
     kind: Kind,
-    shared: bool,
+    pub shared: bool,
 }
 
 const GONE: u32 = u32::MAX;
