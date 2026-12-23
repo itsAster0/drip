@@ -414,6 +414,7 @@ impl Reader<'_> {
     fn enum_(&mut self) -> Res<ItemKind> {
         self.bump();
         let name = self.capital("an enum")?;
+        let generics = self.generics()?;
         if self.kind() != Kind::BraceOpen {
             return Err(self.expected("the cases in `{ }`"));
         }
@@ -453,7 +454,11 @@ impl Reader<'_> {
                 span: r.span(start),
             })
         });
-        Ok(ItemKind::Enum(Enum { name, cases }))
+        Ok(ItemKind::Enum(Enum {
+            name,
+            generics,
+            cases,
+        }))
     }
 
     fn effect(&mut self) -> Res<ItemKind> {

@@ -1,7 +1,7 @@
 //! Types, and the inputs and fields that have one.
 
 use super::{Reader, Res};
-use crate::tree::{Field, Generic, Path, Ty, TyKind};
+use crate::tree::{Field, Generic, Name, Path, Ty, TyKind};
 use crate::words::Kind;
 
 impl Reader<'_> {
@@ -195,7 +195,19 @@ impl Reader<'_> {
             }
             self.bump();
         }
-        let name = self.lower(what)?;
+        // Any word can name an input, as in `t.date(in: zone)`.
+        let reserved = what == "an input"
+            && crate::words::reserved(self.text(self.at)).is_some()
+            && self.ahead(1) == Kind::Colon;
+        let name = if reserved {
+            let at = self.bump();
+            Name {
+                text: self.text(at).to_string(),
+                span: self.word_span(at),
+            }
+        } else {
+            self.lower(what)?
+        };
         if !self.eat(Kind::Colon) {
             let (found, name) = (self.found(), &name.text);
             let message = format!("`{name}` needs a type, but found {found}");

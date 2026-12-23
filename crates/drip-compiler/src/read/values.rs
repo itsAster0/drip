@@ -891,9 +891,19 @@ impl Reader<'_> {
                     return Err(self.error("`fail` needs to say why", "write `fail(\"why\")`"));
                 }
                 self.tighten();
-                let why = self.only(Kind::ParenClose, "`fail` takes one value: why it failed")?;
+                let (open, errors) = (self.at, self.errors.len());
+                let mut values = self.list(Kind::ParenClose, Self::value).into_iter();
+                let (Some(why), message, None) = (values.next(), values.next(), values.next())
+                else {
+                    if self.errors.len() > errors {
+                        return Err(Stop);
+                    }
+                    let message = "`fail` takes why it failed, or an error and a message";
+                    let fix = "write `fail(\"why\")` or `fail(err, \"why\")`";
+                    return Err(self.error_at(self.span(open), message, fix));
+                };
                 return Ok(Expr {
-                    kind: ExprKind::Fail(Box::new(why)),
+                    kind: ExprKind::Fail(Box::new(why), message.map(Box::new)),
                     span: self.span(start),
                 });
             }

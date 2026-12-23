@@ -263,9 +263,11 @@ impl Reader<'_> {
             Some(fix.to_string())
         };
         self.errors.push(Error {
+            code: "E001",
             span,
             message: message.into(),
             fix,
+            ..Error::default()
         });
         Stop
     }

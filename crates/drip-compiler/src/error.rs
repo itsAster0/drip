@@ -13,45 +13,110 @@ impl fmt::Debug for Span {
     }
 }
 
+/// Something to take out of the source and what to put there.
 #[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Edit {
+    /// Which of the checked files.
+    pub file: usize,
+    pub span: Span,
+    pub text: String,
+}
+
+/// Another place that has to do with an error, such as a step on the way to a pause.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Note {
+    pub file: usize,
+    pub span: Span,
+    pub message: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Error {
+    /// `E001` for everything that can't be read. The others are in [`crate::codes`].
+    pub code: &'static str,
+    /// It builds all the same.
+    pub warning: bool,
+    /// Which of the checked files.
+    pub file: usize,
     pub span: Span,
     pub message: String,
     /// What to do about it, when that is clear.
     pub fix: Option<String>,
+    /// The exact change, only when there is one right answer.
+    pub edits: Vec<Edit>,
+    pub notes: Vec<Note>,
+}
+
+/// Line and column of a byte, counted from 1. A column is one character.
+pub fn place(source: &str, at: usize) -> (usize, usize) {
+    let before = &source[..at];
+    let line_start = before.rfind('\n').map_or(0, |at| at + 1);
+    (
+        before.matches('\n').count() + 1,
+        before[line_start..].chars().count() + 1,
+    )
+}
+
+/// The line of a place with marks below it.
+fn quote(source: &str, span: Span) -> String {
+    let (line, column) = place(source, span.start);
+    let text = source.split('\n').nth(line - 1).unwrap_or("").trim_end();
+    // A tab or a control character would move the marks, or do something to the terminal.
+    let clean: String = text
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let marked = source[span.start..span.end]
+        .split('\n')
+        .next()
+        .unwrap_or("")
+        .chars()
+        .count();
+    let number = line.to_string();
+    let (margin, before) = (" ".repeat(number.len()), " ".repeat(column - 1));
+    format!(
+        "  {number} | {clean}\n  {margin} | {before}{}\n",
+        "^".repeat(marked.max(1))
+    )
 }
 
 impl Error {
     /// Line and column, counted from 1. A column is one character.
     pub fn place(&self, source: &str) -> (usize, usize) {
-        let before = &source[..self.span.start];
-        let line_start = before.rfind('\n').map_or(0, |at| at + 1);
-        (
-            before.matches('\n').count() + 1,
-            before[line_start..].chars().count() + 1,
-        )
+        place(source, self.span.start)
     }
 
     /// The message with its place, the line itself and the fix.
     pub fn show(&self, file: &str, source: &str) -> String {
         let (line, column) = self.place(source);
-        let text = source.split('\n').nth(line - 1).unwrap_or("").trim_end();
-        // A tab or a control character would move the marks, or do something to the terminal.
-        let clean: String = text
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
-        let marked = source[self.span.start..self.span.end]
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .chars()
-            .count();
-        let number = line.to_string();
         let mut out = format!("{file}:{line}:{column}: {}\n", self.message);
-        out += &format!("  {number} | {clean}\n");
-        let (margin, before) = (" ".repeat(number.len()), " ".repeat(column - 1));
-        out += &format!("  {margin} | {before}{}\n", "^".repeat(marked.max(1)));
+        out += &quote(source, self.span);
+        if let Some(fix) = &self.fix {
+            out += &format!("  Fix: {fix}\n");
+        }
+        out
+    }
+
+    /// The same for one of several files, with its code and the other places. `files` has names and sources.
+    pub fn show_in(&self, files: &[(&str, &str)]) -> String {
+        let (file, source) = files[self.file];
+        let (line, column) = self.place(source);
+        let kind = if self.warning { "warning " } else { "" };
+        let mut out = format!(
+            "{file}:{line}:{column}: {kind}{}: {}\n",
+            self.code, self.message
+        );
+        out += &quote(source, self.span);
+        for note in &self.notes {
+            // A place in the language itself is no help.
+            let Some(&(file, source)) = files.get(note.file) else {
+                out += &format!("  {}\n", note.message);
+                continue;
+            };
+            let (line, column) = place(source, note.span.start);
+            out += &format!("  {file}:{line}:{column}: {}\n", note.message);
+            out += &quote(source, note.span);
+        }
         if let Some(fix) = &self.fix {
             out += &format!("  Fix: {fix}\n");
         }

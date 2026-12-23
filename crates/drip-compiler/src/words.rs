@@ -204,9 +204,11 @@ impl Splitter<'_> {
             Some(fix.to_string())
         };
         self.out.errors.push(Error {
+            code: "E001",
             span: Span { start, end },
             message: message.into(),
             fix,
+            ..Error::default()
         });
     }
 
