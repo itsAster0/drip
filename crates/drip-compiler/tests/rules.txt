@@ -1767,7 +1767,7 @@ look card { padding: 12 }
 app:1:13: E070: A look has nothing to set called `padding`
   1 | look card { padding: 12 }
     |             ^^^^^^^
-  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `opacity`, `glass`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale` and `move`
+  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `opacity`, `glass`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down` and `rotate`
 === Looks: a name in a view needs a look
 --- good
 look text.soon { ink: .bad }

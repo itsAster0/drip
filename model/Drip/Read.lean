@@ -93,7 +93,7 @@ def module : Read Module := do
     scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16, many := ← flag })
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← flag, first := ← u32 })
-    effects := ← list (return { name := ← text, inputs := ← list u16, results := ← list u16 })
+    effects := ← list (return { name := ← text, tells := ← flag, inputs := ← list u16, results := ← list u16 })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })
     sources := ← list (return {
       fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32

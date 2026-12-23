@@ -197,6 +197,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
     });
     list(&mut out, &module.effects, |out, effect| {
         text(out, &effect.name);
+        out.push(effect.tells.into());
         list(out, &effect.inputs, u16_out);
         list(out, &effect.results, u16_out);
     });
@@ -212,6 +213,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         }
         u32_out(out, &source.old);
         u32_out(out, &source.loading);
+        u32_out(out, &source.error);
         for at in [source.fresh, source.keep] {
             u32_out(out, &at.map_or(0, |at| at.wrapping_add(1)));
         }
@@ -307,9 +309,10 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 is: r.is()?,
             })
         })?,
-        effects: r.list(12, |r| {
+        effects: r.list(13, |r| {
             Ok(Effect {
                 name: r.text()?,
+                tells: r.bool()?,
                 inputs: r.list(2, Reader::u16)?,
                 results: r.list(2, Reader::u16)?,
             })
@@ -322,13 +325,14 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 every: r.bool()?,
             })
         })?,
-        sources: r.list(32, |r| {
+        sources: r.list(36, |r| {
             Ok(Source {
                 fetch: r.u32()?,
                 value: r.u32()?,
                 updated: r.u32()?,
                 old: r.u32()?,
                 loading: r.u32()?,
+                error: r.u32()?,
                 fresh: r.u32()?.checked_sub(1),
                 keep: r.u32()?.checked_sub(1),
                 changed: r.list(4, Reader::u32)?,
@@ -544,6 +548,7 @@ mod tests {
             shapes: shapes(),
             effects: vec![Effect {
                 name: "http.get".into(),
+                tells: false,
                 inputs: vec![3],
                 results: vec![2, 3],
             }],
@@ -573,6 +578,7 @@ mod tests {
                 updated: 3,
                 old: 4,
                 loading: 0x0102_0304,
+                error: 5,
                 fresh: None,
                 keep: Some(0),
                 changed: vec![0x0102_0304],
@@ -701,6 +707,7 @@ mod tests {
             shapes: shapes(),
             effects: vec![Effect {
                 name: "e".into(),
+                tells: false,
                 inputs: vec![1],
                 results: vec![2],
             }],
@@ -716,6 +723,7 @@ mod tests {
                 updated: 3,
                 old: 4,
                 loading: 5,
+                error: 7,
                 fresh: Some(6),
                 keep: None,
                 changed: vec![8],
@@ -757,9 +765,10 @@ mod tests {
             b"\x01\0\0\0b\x06\0\x01\x07\0\0\0",
             b"\0\0\0\0\x05\x01\0\0\0E\x01\x01\0\0\0",
             b"\x01\0\0\0C\x01\0\0\0\x05\0\x02\0\0\0\x02\x03",
-            b"\x01\0\0\0\x01\0\0\0e\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
+            b"\x01\0\0\0\x01\0\0\0e\0\x01\0\0\0\x01\0\x01\0\0\0\x02\0",
             b"\x01\0\0\0\x01\0\0\0t\x04\0\0\0\x01\0",
             b"\x01\0\0\0\x01\0\0\0\x02\0\0\0\x03\0\0\0\x04\0\0\0\x05\0\0\0",
+            b"\x07\0\0\0",
             b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",

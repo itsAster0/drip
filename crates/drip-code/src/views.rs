@@ -1,0 +1,123 @@
+//! What the interpreter and the engine ask of each other for screens, besides [`border`](crate::border). `docs/views.md` says what
+//! it is for.
+
+use crate::border::{Cell, Value};
+
+/// A value that the engine keeps, and gives back as it is. `ty` is the number of its type in every version.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Held {
+    pub ty: u16,
+    pub value: u64,
+}
+
+/// An input of an effect that [tells](crate::Effect::tells).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Told<'a> {
+    /// An `Opt` without a value.
+    Nil,
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    Text(&'a str),
+    /// Anything else. When a start has the name of the effect, all inputs come like this, because they are for that start.
+    Held(Held),
+}
+
+/// Stands for which scope of this kind is open right inside `parent`. No state has such a number.
+pub fn open_in(parent: u64, kind: u32) -> Cell {
+    Cell::State {
+        scope: parent,
+        value: u32::MAX - kind,
+    }
+}
+
+/// What an engine hears in the middle of a run. One without screens leaves all of it out.
+pub trait Hears {
+    /// Whether it wants [`reads`](Self::reads). Without it, a run does nothing for them.
+    const READS: bool = false;
+    /// Comes before a read of a cell. Row 0 of a column, which is no record, stands for all of its rows.
+    fn reads(&mut self, _: Cell) {}
+    /// Comes after [`Engine::changes`](crate::border::Engine::changes), when the cell gets something else than it had. A list or a map that
+    /// changed is another one.
+    fn differs(&mut self, _: Cell) {}
+    /// The task asks for an effect that tells. The run goes on right after it.
+    fn tells(&mut self, _effect: u32, _inputs: &mut dyn Iterator<Item = Told<'_>>) {}
+    /// Every value that it still keeps. Cleanup starts from these too.
+    fn held(&self, _each: &mut dyn FnMut(Held)) {}
+}
+
+/// What an engine with screens needs of the interpreter.
+pub trait Draws {
+    /// As [`Interpreter::begin`](crate::border::Interpreter::begin), with values that the engine kept before the others.
+    fn begin_held(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        held: &[Held],
+        inputs: Vec<Value>,
+    ) -> bool;
+    /// Whether a view that gets one instead of the other shows the same. A record that a script can change is only like itself.
+    fn alike(&self, one: Held, other: Held) -> bool;
+    /// The items of a list, each with a number that finds it again in another list.
+    fn items(&self, list: Held, each: &mut dyn FnMut(Held, u64));
+}
+
+/// The number that stands for a name, such as that of a look. A module has no list of them, and the same name has the same number in
+/// every version.
+pub fn number_of(name: &str) -> i64 {
+    // FNV-1a
+    let mix = |hash: u64, byte: u8| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01b3);
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325, mix);
+    // With so many bits it is exact as a `num` too, and two names never meet by chance.
+    (hash >> 12) as i64
+}
+
+/// What a value of the theme with this name becomes, as a colour, a space or a corner, and as the size of a font. No value that
+/// someone writes is negative there.
+pub fn named(name: &str) -> i64 {
+    -1 - number_of(name)
+}
+
+/// What a look can set, in the order of `Look` in the file of the language. A part tells the place here, and then the value: a colour, a
+/// whole number, and which case of an `enum` as `Int`, the number in a case as `Num`, and of a font the name, the size and
+/// whether it's bold.
+pub const LOOK: [&str; 25] = [
+    "pad",
+    "gap",
+    "width",
+    "height",
+    "align",
+    "justify",
+    "fill",
+    "gradient",
+    "opacity",
+    "glass",
+    "blur",
+    "corners",
+    "border",
+    "shadow",
+    "ink",
+    "font",
+    "text_align",
+    "lines",
+    "enter",
+    "exit",
+    "transition",
+    "scale",
+    "move",
+    "move_down",
+    "rotate",
+];
+
+/// When a part of a look counts. The first is 1, the next 2, then 4, and so on, and all that are in the sum have to be so.
+pub const WHENS: [&str; 7] = [
+    "pressed",
+    "focused",
+    "selected",
+    "disabled",
+    "dark",
+    "wide",
+    "less_motion",
+];

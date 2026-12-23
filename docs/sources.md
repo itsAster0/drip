@@ -19,11 +19,11 @@ merging costs. **No new instruction:** a source is states, one function that fet
 | `updated` | Bool, Int | A `time?`. The engine sets it |
 | `old` | Bool | `is_old`. `expire()` sets it, and so does the engine |
 | `loading` | Bool | `refresh()` sets it, and so does the engine |
+| `error` | Any | Why the last fetch failed. Only the script uses it, but a screen that shows it shows the source |
 | `fresh` `keep` | Int | How many milliseconds, when the source has them |
 | `changed` | Starts | Each `on x.changed`, which takes only the scope |
 
-All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`. `error` is a state too, but only
-the script uses it, so the entry doesn't name it.
+All of these are in one kind of scope. `value`, `updated` and `old` are saved in a `saved source`.
 
 `check` looks at the types and scopes of an entry. That makes it safe: the engine writes only a Bool, an Int, and zero, which is a
 value of every type.
@@ -47,7 +47,8 @@ anything else.
 ## What the engine does
 
 It learns the time from `tick`, which the app calls before everything else that comes from outside, and when `next_tick` asks for
-it. It learns from `look` whether a screen shows a source, and from `online` that the network is back.
+it. It learns from [what the views read](views.md#which-sources-a-screen-shows) whether a screen shows a source, and from `online`
+that the network is back.
 
 - **`loading` is always the truth.** After each event it's true exactly when a fetch runs, also after a bug, a cancel or
   a new version.
@@ -129,7 +130,6 @@ The slowest took 1.9 ms. A screen with 120 pictures a second has 8.3 ms for each
 
 - **Removing answers when the phone needs the space**, those not used for longest first. Now an event that goes over the
   [limit](saved.md#limits) is refused.
-- `page(x)`, and telling the engine what a screen shows: step 7 of the plan. The calls for it are there.
 - A source inside of a view.
 - `on x.changed` in another scope than the source, and for one with inputs.
 - `answer(..)` for one with inputs, and a source as a value, such as `let s = seats(bus)`.

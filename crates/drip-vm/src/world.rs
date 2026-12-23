@@ -70,6 +70,8 @@ pub struct Version {
     pub scopes: Vec<u16>,
     pub states: Vec<StateAt>,
     pub effects: Vec<u32>,
+    /// Whether a start has the name of the effect.
+    pub starts_too: Vec<bool>,
     pub starts: Vec<u32>,
     /// The places of its texts.
     pub texts: Vec<u64>,
@@ -201,6 +203,8 @@ pub struct World {
     pub values: Vec<ValueAt>,
     /// The kinds of the records and of the values, by the numbers in `Cell::Field`.
     pub columns: Vec<(Kind, Kind)>,
+    /// The same as `Heap::kinds`, which cleanup can't read while it runs.
+    pub type_kinds: Vec<Kind>,
     /// What `Vm::add_slot` made.
     pub slots: Vec<Slot>,
 }
@@ -322,6 +326,9 @@ impl World {
                     },
                 }
             }
+            engine.held(&mut |it| {
+                found(self.type_kinds[usize::from(it.ty)], it.value);
+            });
             engine.notes(&mut |cell, old| match cell {
                 Cell::State { value, .. } => {
                     let at = self.values[value as usize];

@@ -44,7 +44,7 @@ view Notice(title: text, late: bool) {
 | Fill | `fill` `gradient` `opacity` `glass` `blur` |
 | Edge | `corners` `border` `shadow` |
 | Text | `ink` `font` `text_align` `lines` |
-| Motion | `enter` `exit` `transition` `scale` |
+| Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
 
 ## Another theme
 

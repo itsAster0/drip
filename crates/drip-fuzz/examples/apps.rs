@@ -30,6 +30,8 @@ struct Listener<'a, E> {
     currents: RefCell<Vec<[u64; 3]>>,
 }
 
+impl<E: Engine> drip_code::views::Hears for Listener<'_, E> {}
+
 impl<E: Engine> Engine for Listener<'_, E> {
     fn changes(&mut self, cell: Cell, old: u64) {
         self.changes.push((cell, old));
@@ -158,6 +160,8 @@ impl<E: Engine> Any for E {
         Engine::notes(self, each);
     }
 }
+
+impl drip_code::views::Hears for &mut dyn Any {}
 
 impl Engine for &mut dyn Any {
     fn changes(&mut self, cell: Cell, old: u64) {

@@ -42,6 +42,8 @@ pub(super) struct Sources {
     all: Vec<Rc<Source>>,
     /// The number of each state that can change what the engine does, in order, with its source and whether it's `old`.
     watched: Vec<(u32, usize, bool)>,
+    /// The number of each state that a screen can show, in order, with the fetch of its source.
+    seen: Vec<(u32, u32)>,
     places: Vec<Place>,
     touched: Vec<Touch>,
     /// The scope and `value` of those that the phone kept in a type that can't become the one it has now.
@@ -59,6 +61,7 @@ impl Sources {
         Sources {
             all: Vec::new(),
             watched: Vec::new(),
+            seen: Vec::new(),
             places: Vec::new(),
             touched: Vec::new(),
             misfits: Vec::new(),
@@ -71,17 +74,44 @@ impl Sources {
     pub fn learn(&mut self, code: &Code) {
         self.all = code.sources.iter().cloned().map(Rc::new).collect();
         self.watched.clear();
+        self.seen.clear();
         for (at, source) in self.all.iter().enumerate() {
             let others = [source.updated, source.loading].into_iter();
             let others = others.chain(source.fresh).chain(source.keep);
             self.watched.extend(others.map(|state| (state, at, false)));
             self.watched.push((source.old, at, true));
+            for first in [
+                source.value,
+                source.updated,
+                source.old,
+                source.loading,
+                source.error,
+            ] {
+                let state = code.states.iter().find(|it| it.first == first);
+                let count = state.map_or(1, |it| it.count);
+                self.seen
+                    .extend((first..first + count).map(|it| (it, source.fetch)));
+            }
         }
         self.watched.sort_unstable();
+        self.seen.sort_unstable();
         self.touched.clear();
         let all = &self.all;
         self.places
             .retain(|place| all.iter().any(|it| it.fetch == place.fetch));
+    }
+
+    pub fn any(&self) -> bool {
+        !self.all.is_empty()
+    }
+
+    /// The scope and the fetch of the source that this cell belongs to.
+    pub fn of_cell(&self, cell: Cell) -> Option<(u64, u32)> {
+        let Cell::State { scope, value } = cell else {
+            return None;
+        };
+        let at = self.seen.binary_search_by_key(&value, |it| it.0).ok()?;
+        Some((scope, self.seen[at].1))
     }
 
     /// The script is about to set this cell, or something puts it back.
@@ -187,30 +217,58 @@ impl<I: Interpreter> Live<I> {
 
     /// Whether any screen shows this source now. `fetch` is the name of its start.
     pub fn look(&mut self, out: &mut impl Outside, scope: u64, fetch: u32, shown: bool) {
-        let Some(source) = self.sources.with(fetch) else {
-            out.say(Out::Refused);
-            return;
-        };
-        if !self.scopes.is_open(scope) {
+        if !self.sources.has(fetch) || !self.scopes.is_open(scope) {
             out.say(Out::Refused);
             return;
         }
+        self.set_shown(scope, fetch, shown);
+        if shown {
+            self.settle(out);
+        } else {
+            self.leave(out, scope, fetch);
+        }
+    }
+
+    /// The screens show these sources and no others: the scope and the fetch of each, in order.
+    pub(super) fn show_only(&mut self, out: &mut impl Outside, all: &[(u64, u32)]) {
+        let places = self.sources.places.iter();
+        let was: Vec<(u64, u32)> = places
+            .filter(|it| it.shown)
+            .map(|it| (it.scope, it.fetch))
+            .collect();
+        // All of them first, so that none goes because there are too many.
+        let mut new = false;
+        for &(scope, fetch) in all {
+            if !was.contains(&(scope, fetch)) && self.scopes.is_open(scope) {
+                self.set_shown(scope, fetch, true);
+                new = true;
+            }
+        }
+        for (scope, fetch) in was {
+            if all.binary_search(&(scope, fetch)).is_err() && self.scopes.is_open(scope) {
+                self.set_shown(scope, fetch, false);
+                self.leave(out, scope, fetch);
+            }
+        }
+        if new {
+            self.settle(out);
+        }
+    }
+
+    fn set_shown(&mut self, scope: u64, fetch: u32, shown: bool) {
         let place = self.sources.place(scope, fetch);
         place.shown = shown;
         (place.tries, place.again) = (0, i64::MIN);
+        let source = self.sources.with(fetch).expect("a source that is there");
         self.sources.look_at(Touch {
             scope,
             source,
             old: false,
         });
-        if shown {
-            if self.is_many(scope) {
-                self.scopes.keep(scope, Stay::Shown);
-            }
-            self.settle(out);
-        } else {
+        if !shown {
             self.sources.crowded = true;
-            self.leave(out, scope, fetch);
+        } else if self.is_many(scope) {
+            self.scopes.keep(scope, Stay::Shown);
         }
     }
 }
@@ -324,6 +382,7 @@ impl<I: Interpreter> Live<I> {
             let cell = Cell::State { scope, value };
             self.notes.forget(cell);
             self.vm.set(cell, new);
+            self.views.change(cell);
             if let Some(store) = &mut self.store {
                 store.touch(cell);
             }

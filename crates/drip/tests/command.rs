@@ -226,7 +226,7 @@ fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
 
 type Login { user: text, password: private text }
 
-screen Home() { text("Hi") }
+screen Home() { icon("a") }
 fn start() { go(Home()) }
 
 test "adds up" { check(1 + 1 == 2) }
@@ -410,9 +410,9 @@ sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
      |                  ^^^^^^^^^
 can't run yet: needs a screen
-sums.drip:12:14: E100: `go` can't run yet
-  12 | fn start() { go(Home()) }
-     |              ^^^^^^^^^^
+sums.drip:11:17: E100: `icon` can't run yet
+  11 | screen Home() { icon("a") }
+     |                 ^^^^^^^^^
 7 tests: 1 passed, 5 failed, 1 can't run yet
 "#;
     assert_eq!((code, &*text), (1, want));

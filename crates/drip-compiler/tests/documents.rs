@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 #[path = "../../drip/src/live.rs"]
 mod live;
 
-const DOCUMENTS: [(&str, &str); 12] = [
+const DOCUMENTS: [(&str, &str); 13] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -26,6 +26,7 @@ const DOCUMENTS: [(&str, &str); 12] = [
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
     ("tests.md", include_str!("../../../docs/guide/tests.md")),
+    ("views.md", include_str!("../../../docs/views.md")),
 ];
 const EXAMPLES: [(&str, &str); 2] = [
     (

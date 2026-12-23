@@ -1767,7 +1767,7 @@ impl<'a> Checker<'a> {
         if self.key_of(&given.of[0]).is_some() {
             return;
         }
-        let Some(Some(row)) = given.inputs.get(1) else {
+        let Some(Some(row)) = given.inputs.last() else {
             return;
         };
         let file = self.ctx.file;

@@ -522,6 +522,7 @@ fn loops() -> Checked {
         types: vec![Type::Int, Type::Bool],
         effects: vec![Effect {
             name: "wait".into(),
+            tells: false,
             inputs: Vec::new(),
             results: Vec::new(),
         }],
