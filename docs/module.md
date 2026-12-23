@@ -83,3 +83,5 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Map | `{"61":1 "62":2}` in its order |
 | Record | `(1 2)`, its fields. Inside 4 other records, `(..)` |
 | Nothing | `nil` |
+
+The model has no states, scopes and asking yet. Until then, no module that is compared has an instruction from 79 on.

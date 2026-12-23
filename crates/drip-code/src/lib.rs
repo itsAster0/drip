@@ -1,5 +1,6 @@
 //! The instructions of Drip and the module that holds them. The compiler writes it, `check` accepts or
-//! refuses it, and the interpreter runs what was accepted. The model in `model/` says the same in Lean.
+//! refuses it, and the interpreter runs what was accepted. The model in `model/` says the same in Lean. What the interpreter and
+//! the engine ask of each other is in [`border`].
 //!
 //! # Values
 //!
@@ -110,6 +111,7 @@
 //! row, so [`Checked::states`] there tells what cleanup starts from. [`Checked::waiting`] is only for the functions that called
 //! this one. A list that another task gets from here, as an input or as a result of `Single`, has the mark from then on.
 
+pub mod border;
 mod bytes;
 mod check;
 #[cfg(test)]

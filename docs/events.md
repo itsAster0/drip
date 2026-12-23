@@ -1,74 +1,364 @@
-# State and events in a module
+# State and events
 
-What step 6 of the [plan](plan.md) adds to version 2 of [the module](module.md), and how the interpreter and the
-[engine](live.md) share the work. Not built yet.
+What step 6 of the [plan](plan.md) adds to [the module](module.md), and how the interpreter and the [engine](live.md) share the
+work. The module is built and checked in [drip-code](../crates/drip-code/src/lib.rs), which describes each instruction. The
+interpreter, the engine and the compiler still have to be built, by this page.
 
-**The interpreter runs instructions and owns every value. The engine decides what runs, and never looks at a value.** The border
-is `Outside` in `drip-engine`, with the list of what it needs in [vm.md](../crates/drip-engine/src/live/vm.md).
+**The interpreter runs instructions and owns every value. The engine decides what runs, and never looks at a value.**
 
-## New parts of a module
+## New in a module
 
 | Part | Holds |
 |---|---|
-| `scopes` | For each kind: its name, the kind it's in, and the type of its key. Kind 0 is the app |
-| `cells` | For each `state`: its scope, name, type, whether it's `saved`, and the function that gives its first value |
-| `effects` | For each effect that is used: its name, the types of its inputs and of its results |
-| `starts` | Functions that the engine may start, by name: each `on`, tap, fetch and `single fn` |
-
-- Names are texts. The interpreter gives each name one number that stays the same in every version, so the engine compares numbers.
-- Two types of different versions are the same when they look the same all the way down, with the names of records and
-  fields. The interpreter works that out when it loads a module, and gives equal ones the same table.
-- **`Func::may`** says whether a function may pause and whether it may set state. One that may not can't call one that may, and
-  the check refuses it. Drawing starts only functions that may do neither.
-
-## New type
-
-`Scope(kind)`: an open scope, by its number. Numbers start at 1 and are never used again, so 0 is `nil` and `Opt` of it works like that
-of a record. It points to nothing, so cleanup ignores it.
-
-## New instructions
+| `scopes` | Each kind of scope: its name, the kind around it, and the types of its key. Kind 0 is the app, and isn't in the table |
+| `states` | Each `state` and `saved`: its kind of scope, name, type as the language has it, and the function for its first values |
+| `effects` | Each effect that is used: its name, the types of its inputs and results |
+| `starts` | Functions that the engine starts, by name: events, `on` and `single fn` |
+| `groups` | The functions of each `together` |
+| `Func` | `pauses`, `sets`: what it may do. `inside`: it belongs to the scope in its first input |
 
 | Instruction | |
 |---|---|
-| `GetS a, k` | a = state k. Shares a list or map |
-| `SetS b, k` | State k = b. Shares, like `SetF` |
-| `CallIn a, b, k` | Like `Call a, k`, inside the scope in b. b is before a. Afterwards the function is where it was before |
-| `Ask a, k` | Effect k. Inputs and results lie as in `Call`. The task pauses, and goes on after it with the results |
-| `Single a, k` | The same for a `single fn` |
-| `Undo` | Ends the task. Everything it changed since it started goes back |
+| `GetS` `SetS` | Read or set all values of a state, in the scope that a register holds |
+| `KeyS` `Outer` `Current` | A part of the key of a scope, the scope around it, the one that is open inside it |
+| `Open` `Close` | Open or close a scope. No pause |
+| `Ask` | An effect. Pauses |
+| `Single` `Together` | A `single fn`, or several functions at once. Pauses |
+| `Undo` | Everything this task changed goes back, and it goes on |
+| `Quit` | Ends the task from any depth |
 
-- **Which scope.** A task has at most one open scope of each kind that it's in. `GetS` finds the state through that. A function says in
-  which scope it runs, and the check wants a caller to be in the same one, in one inside it, or to use `CallIn`.
-- **A closed scope.** `GetS` of a state that is gone reads the zero of its type, and `SetS` does nothing. The engine stops a task of a closed
-  scope at its next pause.
-- **Failures.** `T!` is already several results: whether it failed, the error, and the value. An effect gives the same, so a failure
-  needs no rule of its own. For `else undo` the compiler tests the first one and uses `Undo`.
-- `together` needs tasks inside a task, and rules for them in the model first. So it isn't here.
-- `value`, `loading`, `error` and `updated` of a source are cells that only the engine sets. `refresh`, `expire`, opening and closing a
-  scope are effects of the engine itself, by name. So sources and scopes need no instruction.
+**A scope is a value with a type, `Scope(kind)`.** A function `in Account` gets it as its first input. So there is no
+hidden scope that an instruction depends on, and calling into a scope is a plain `Call`.
 
-## Notes
+## What the language becomes
 
-`undo` and bugs put old values back. The interpreter tells the engine before the first change of a cell or of a field that lasts, with
-the old value. An old value is in a second place then, so a list in it is marked as shared: the first change of an event
-copies it, and later ones don't.
+| In the language | In the module |
+|---|---|
+| `T?` | `Opt`, or a Bool and the value for types that have no `Opt` |
+| `T!` as a result | A Bool that is true when it failed, then the error, then the value. What doesn't count is zero. More than 8 results: the value goes into a record |
+| `else fail`, `else err { }` | `JumpNot` on that Bool. `Ret` with the error, or the block |
+| `fail(..)` | `Ret` |
+| `else undo` in an event | `Undo`, `Quit` |
+| `else undo` in a called `T!` function | `Undo`, then `Ret` with the error. In any other one `Undo`, `Quit` |
+| `state x = v` | A state. `v` is its `first` function |
+| `x`, `x = v` inside a scope | `GetS`, `SetS` with register 0 as the scope, or with `Outer` of it |
+| `account.login = login` | `SetS` with the register of `account` |
+| `account.page(path)` | `Call`, with the account as the first input |
+| `Account.open(number)` | `Open`. The function goes on in the scope it was in. The account is only a value for it |
+| `Account.close()` | `Current`, then `Close` when there is one |
+| `Account.current` | `Current`: a Bool and the scope |
+| `Http.get(url) else ..` | `Ask`, with the results of a `T!`. The clock, random numbers, `wait` and `ask(OtpSheet(otp))` are effects too |
+| `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
+| `together(f(a), g(b))` | `Together`. Something that isn't one call gets a function of its own. The code after it looks at the first Bool of each part before it uses a value |
+| `on App.active { }`, a tap | A start |
+| `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
+| `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
+| `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app. Without an answer it is `Stop` |
 
-- A record made by this event needs no notes. A bug or `undo` leaves nothing that leads to it.
-- While drawing and in `drip run` there is nobody to tell, and that costs one test.
+`docs/examples/signin.drip` needs nothing else, but its `screen`.
 
-## Stacks
+- `sign_in` is a start of the app: `Single`, `Ask` in a loop, `Open`, three `SetS`, `Ret`. When an account was open, that one closes,
+  and `sign_in` goes on because it isn't in it.
+- `sign_in_again` is a start in `Account`. Two pages that call it wait at one run. When the account closes, all three stop.
+- `session == used` is `EqR`: another sign-in makes another record.
 
-- A task that pauses keeps its registers and its place. What it made in the arena moves out then, so an event that waits for the
-  network holds only what it still uses, and the arena starts again for the next one.
-- Stacks that are done are kept for the next task. A tap on a warm app asks the system for no memory.
-- Cleanup starts from the states of all open scopes, the stacks of all tasks, and what the engine holds: notes, inputs and answers
-  that wait. It finds which registers count as it does for a function that waits for a call.
+## What was wrong in the first plan
 
-## What the check adds
+| It said | Why not | Now |
+|---|---|---|
+| A task has one hidden scope for each kind, and `CallIn` changes it | `Account.open` in the middle of a function, `account.x = v` and `Account?` had no answer | Scopes are values |
+| The first change of an event copies a list, later ones don't | The list in the state is shared as soon as it's read or set, so each `GetS`, change, `SetS` copies it | It says so. Changing in place is left out for now |
+| A record made by this event needs no notes | After a pause, a bug has to put its fields back to how they were at the pause | Only one made since the last pause needs none |
+| A closed state reads as zero | The task would go on with an empty password | The task ends |
+| `Undo` ends the task | A called function may fail and its caller go on | `Undo` goes on, `Quit` ends |
+| `together` isn't here | `signin.drip` needs it | `Together` |
 
-- `Ask`, `Single` and `CallIn` follow the rules of `Call`. Inputs of `Ask` and `Single` are owned, because they outlive the call.
-- `SetS` in a function that may not set state, and a pause in one that may not pause, are refused.
-- The function for a first value has no inputs, may do neither, and gives the type of its cell.
+## Rules for running
+
+**Numbers.** Scopes, tasks and versions get theirs from the engine, from 1 and never twice. The app is scope 1. Names, kinds and
+states get theirs from the interpreter, the same in every version.
+
+**A task** has a stack of its own. `run` runs it until something of `Rest` comes up:
+
+| `Rest` | The engine |
+|---|---|
+| `Ask` | Reads `asked`, does the effect, then `answer` and `run` |
+| `Single` | Joins the run of this start and scope when it has the same version and `same` says yes. With no run there: a new task with `begin_single`. Otherwise it waits until that run ends, and looks again. Then `pass` and `run` |
+| `Together` | `begin_part` for each, in order. Then `join` and `run` |
+| `Open` | When the scope with this key is open there, `opened` and `run`. Otherwise it takes a new number and calls `open`. If that is `true`: the old one closes, `opened`, `run`. If it is `false`: `close` of the new one, and the task ends as by a bug. The old one stays open |
+| `Close` | Closes it and all inside, as below, then `run` |
+| `Undo` | `set` for each note it takes back, by the [rule for undo](live.md#rules), then `run` |
+| `Done` `Stopped` `Bug` | For a bug, `set` for the notes since the last pause. Then what waits for it, then `free` |
+
+**A pause** is `Ask`, `Single` or `Together`. The engine then starts a new part for notes, and asks `inside` which scopes the task
+belongs to. When one of them is closed, the task is stopped and nothing is asked. When a scope closes, each waiting task that is
+inside it, or inside a scope in it, is stopped.
+
+**Closing.** Other tasks stop at once. `close` comes when the running task waits or ends, so it still sees its states until then.
+After `close`, whatever uses that scope is `Stopped`.
+
+**Single.** The run is a task of its own, with its own notes. It goes on when its callers are gone. `Done`: `pass` to each that joined.
+`Bug` or `Stopped`: they are stopped too. So a `single fn` that may reach a `Quit` doesn't build. Waiting for itself doesn't either.
+
+**Together.** The parts and the task that waits for them are one task for notes, `Undo` and counting parts of notes. A part that is
+`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. A `Bug` or `Stopped`
+in one ends them all, and the bug takes back what all of them changed since the last pause of any.
+
+**Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
+a record made since the last pause. So `Undo` doesn't change the fields of such a record.
+
+**After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
+in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
+at once in a scope. When it still runs, it runs once more after that. What these change starts none again. A task that waits is only
+answered after them.
+
+**A new version** comes between runs. In this order:
+
+1. `load`. It changes nothing yet, so the engine can compare `Code` and say "later".
+2. Stop the tasks that [the rules](live.md#rules) name. `free` them.
+3. `unload` versions without tasks, `close` scopes whose kind no version has, `forget` states that no version has.
+4. `fill`.
+5. Only then start or answer something.
+
+At the start of the app: `load`, then `open` for scope 1.
+
+**When something from outside doesn't fit** its types, `begin` and `answer` give `false`. An event is dropped then. An answer ends the
+task as by a bug.
+
+## The calls
+
+[`drip_code::border`](../crates/drip-code/src/border.rs) has them, and a test compares it with this page. drip-vm implements
+`Interpreter`, and drip-engine implements `Engine`. Neither needs the other one, so each is tested alone with a simple stand-in.
+What the engine tells the app, such as "ask the network", is its own matter: `Outside` keeps only `say`.
+
+```rust
+/// The scope of the whole app. Its kind is 0.
+pub const APP: u64 = 1;
+
+/// One value that `Undo` and bugs can put back.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Cell {
+    /// A state has a `value` for each of its values, by [`State::first`].
+    State { scope: u64, value: u32 },
+    /// Each field of each record type has a column of its own.
+    Field { column: u32, row: u32 },
+}
+
+/// What the engine has to know about a version.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Code {
+    /// All kinds of scopes but the app.
+    pub kinds: Vec<Kind>,
+    pub states: Vec<State>,
+    pub starts: Vec<Start>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Kind {
+    pub kind: u32,
+    /// The kind around it. 0 is the app.
+    pub parent: u32,
+}
+
+/// Two versions fit when a state with the same kind and name has the same `first` in both. That number stands for the name, the
+/// types and [`ScopeState::means`](crate::ScopeState::means) together. So a cell never holds a value of another type, whatever the
+/// engine does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct State {
+    pub kind: u32,
+    pub name: u32,
+    /// Its values are `first`, `first + 1`, .., as many as `count`.
+    pub first: u32,
+    pub count: u32,
+    pub saved: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Start {
+    pub name: u32,
+    /// The kind of scope that it runs in. 0 is the app.
+    pub kind: u32,
+    /// Equal for equal types of all inputs.
+    pub inputs: u32,
+    pub after: bool,
+}
+
+/// A value outside of the interpreter, for plugins, the app and tests. The value of an `Opt` is `Nil` or what is in it.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Value {
+    Nil,
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+    List(Vec<Value>),
+    /// In its order. No key is there twice.
+    Map(Vec<(Value, Value)>),
+    /// Its fields.
+    Record(Vec<Value>),
+    Scope(u64),
+}
+
+/// Why [`Interpreter::run`] came back. After the first three the task waits, and that is a pause.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Rest {
+    /// The name of an effect. Goes on after [`Interpreter::answer`].
+    Ask { effect: u32 },
+    /// The name of a `single fn` and the scope that it runs in. Goes on after [`Interpreter::pass`].
+    Single { start: u32, scope: u64 },
+    /// How many functions start at once. Goes on after [`Interpreter::join`].
+    Together { parts: u32 },
+
+    /// Opens a scope. No pause. Goes on after [`Interpreter::opened`].
+    Open { parent: u64, kind: u32, key: u64 },
+    /// Closes a scope. No pause. The next `run` goes on.
+    Close { scope: u64 },
+    /// Takes back all that this task changed. No pause. The next `run` goes on.
+    Undo,
+
+    /// It's over, and its results are there until [`Interpreter::free`].
+    Done,
+    /// It's over without results: `Quit`, or its scope is gone.
+    Stopped,
+    /// It's over. The interpreter keeps the bug and its place until the next `run`, for whoever owns it to show.
+    Bug,
+}
+
+/// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
+pub trait Engine {
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    fn changes(&mut self, cell: Cell, old: u64);
+    /// The open scope of this kind right inside `parent`.
+    fn current(&self, parent: u64, kind: u32) -> Option<u64>;
+    /// Every note that something can still go back to. Cleanup starts from the row in the cell, and from the old value.
+    fn notes(&self, each: &mut dyn FnMut(Cell, u64));
+}
+
+/// All that the engine needs to run scripts.
+pub trait Interpreter {
+    // Names and versions
+    fn name(&mut self, text: &str) -> u32;
+    fn text(&self, name: u32) -> &str;
+    /// Changes no state and runs nothing.
+    fn load(&mut self, version: u64, module: Checked) -> Code;
+    /// No task needs this version any more.
+    fn unload(&mut self, version: u64);
+
+    // Scopes and states
+    /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
+    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    fn open(
+        &mut self,
+        scope: u64,
+        parent: u64,
+        kind: u32,
+        key: u64,
+        engine: &mut impl Engine,
+    ) -> bool;
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
+    /// stays zero. Gives how many of those there are.
+    fn fill(&mut self, engine: &mut impl Engine) -> usize;
+    /// The scope goes, with its states. Its number stays known to be closed.
+    fn close(&mut self, scope: u64);
+    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    fn set(&mut self, cell: Cell, old: u64);
+    /// No loaded version has this state any more. All its values in this scope go.
+    fn forget(&mut self, scope: u64, first: u32);
+
+    // Tasks. Each has a stack of its own, until `free`
+    /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`
+    /// are the others. Gives `false`, and makes no task, when they don't fit.
+    fn begin(
+        &mut self,
+        task: u64,
+        version: u64,
+        start: u32,
+        scope: u64,
+        inputs: Vec<Value>,
+    ) -> bool;
+    /// A new task for the `Single` that `caller` waits at.
+    fn begin_single(&mut self, task: u64, caller: u64);
+    /// A new task for one of the functions of the `Together` that `caller` waits at, counted from 0.
+    fn begin_part(&mut self, task: u64, caller: u64, part: u32);
+    /// Runs the task until something of [`Rest`] comes up.
+    fn run(&mut self, task: u64, engine: &mut impl Engine) -> Rest;
+    /// The scopes that its functions are inside of right now.
+    fn inside(&self, task: u64) -> Vec<u64>;
+    fn free(&mut self, task: u64);
+
+    // What a task waits for
+    /// The inputs of the `Ask` that it waits at.
+    fn asked(&self, task: u64) -> Vec<Value>;
+    /// The results of that `Ask`. When they don't have its types, gives `false` and changes nothing.
+    fn answer(&mut self, task: u64, results: Vec<Value>) -> bool;
+    /// The result of its `Open`, which is a scope of that kind.
+    fn opened(&mut self, task: u64, scope: u64);
+    /// Whether `caller` waits at a `Single` with the inputs that `run` began with. Only when all are Int, Num, Bool, Text or
+    /// Scope, or there are none.
+    fn same(&self, run: u64, caller: u64) -> bool;
+    /// The results of `run`, which is done, are those of the `Single` that `caller` waits at.
+    fn pass(&mut self, run: u64, caller: u64);
+    /// Whether a part that is done gave `true` as its first result.
+    fn failed(&self, part: u64) -> bool;
+    /// The results of the parts, in their order, are those of the `Together` that `caller` waits at. `None` was stopped, and
+    /// gives zeros.
+    fn join(&mut self, parts: &[Option<u64>], caller: u64);
+
+    // Memory
+    /// Does some cleanup between runs, and says whether there is more to do.
+    fn clean(&mut self, work: usize, engine: &impl Engine) -> bool;
+}
+```
+
+## Why it's safe
+
+| Danger | What prevents it |
+|---|---|
+| A state is read with another type, also with two versions loaded | The number of a state stands for its kind, name, types and `means`. Another type is another number, so another place. The engine's comparing only decides which tasks stop |
+| A state is read before it is set | `open` and `fill` make every value zero first. Zero is a value of every type |
+| The number of a scope is used as another type | It has a type of its own that only `Open`, `Outer`, `Current`, `NoRow` and inputs give. Numbers are never used again. The interpreter keeps the kind of each number, and compares it wherever the engine or the outside gives it one |
+| A scope of an older version is used | A kind has the same number only when its name, the kinds around it and its key are the same |
+| An answer has the wrong type | The interpreter compares each value down to the last item, before it changes anything |
+| Cleanup misses what a waiting task uses | It starts from the stacks of all tasks until `free`, those that are done too. The last function counts by `Checked::states` at its instruction, with the inputs in their row. Its callers count by `Checked::waiting` |
+| Cleanup misses an old value | It starts from `notes`: the row of each field, and each old value |
+| A list changes that a note, a state or another task still has | Each list in a state, field, item, note, or given to another task has the mark, and a list with the mark is copied before a change |
+| What a pause leaves in the arena | It moves out at each pause, before anything else runs |
+| A function loses the scope it's in | The check refuses to set, take or give away register 0 of one that is `inside` |
+
+A random check in drip-code runs accepted modules in several tasks, with scopes, notes and shared runs, and looks at each of these
+that concerns registers and marks.
+
+## Left out for now
+
+- **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
+- **`saved` on the disk.** The flag is there. Reading and writing [the files](saved.md) needs values as bytes.
+- `after: 300ms`, `every`, `Account.forget`.
+- Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
+- Changing a list in a state in place. It needs an instruction that takes it out and back, and a rule for notes.
+
+## Who builds what
+
+| Who | Builds | Tests alone with |
+|---|---|---|
+| Interpreter | `Interpreter` in drip-vm: stacks by task, versions, states, `Value` | An `Engine` that keeps a list of notes, and a script of answers |
+| Engine | `Engine` in drip-engine. `Live` calls `Interpreter` instead of `Outside` | An `Interpreter` with made-up steps, as the traces have now |
+| Compiler | The table above | `check`, and the module as text |
+
+The compiler also has to:
+
+- Sort first values so that each comes after those it reads. A circle doesn't build.
+- Write `means` and the names of records with everything that an old value depends on, down to the cases of each `enum`.
+- Refuse `else undo` that a `single fn` can reach outside of a `T!`, and a `single fn` that can wait for itself.
+- Refuse `on change` that sets state other than its own hidden one.
+
+## What the model has to add
+
+| File | |
+|---|---|
+| `Code` `Read` `Check` `States` | The type, the five tables, the flags and the twelve instructions, version 3 of the bytes |
+| `Run` | States and scopes. At each pause, any answer and any change by others of the right types. `never_wrong` then holds for tasks that wait, and for two versions |
+| `Share` | The mark for states, notes, and what goes from one task to another |
+| `Live` | `together`, `Undo` that goes on, `Quit`, failures as results, first values, starts with `after`. Then `state_is_history`, `one_run` and `cleanup_unseen` again |
 
 **Done when** two versions of one module run on the real interpreter through all 2,160 orders of the [live](live.md) model with the same
 trace, a bug in the middle of an event leaves every state as it was, and a warm tap that sets a state asks the system for no memory.
