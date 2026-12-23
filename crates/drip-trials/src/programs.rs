@@ -1,6 +1,6 @@
 //! The five trials as instructions, written by hand. Function 0 is the start and has one input.
 
-use drip_code::{Func, Ins, Module, Op, Type};
+use drip_code::{Func, Ins, Module, Op, Record, Type};
 
 /// Every module here has the same types. These are their places in `Module::types`.
 const TYPES: [Type; 5] = [
@@ -53,7 +53,10 @@ impl Body {
     fn module(self, result: u16, nums: &[f64]) -> Module {
         Module {
             types: TYPES.to_vec(),
-            records: vec![vec![INT; 3]],
+            records: vec![Record {
+                name: String::new(),
+                fields: vec![INT; 3],
+            }],
             nums: nums.to_vec(),
             funcs: vec![Func {
                 inputs: 1,
@@ -61,6 +64,9 @@ impl Body {
                 results: vec![result],
                 regs: self.regs,
                 code: self.code,
+                pauses: false,
+                sets: false,
+                inside: false,
             }],
             ..Module::default()
         }
