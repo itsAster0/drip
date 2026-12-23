@@ -27,7 +27,7 @@ theorem input_stays_apart (h : Reached e) (ha : a ∈ e.control.scopes) (hb : b 
     (own : ∀ t, e.control.acts s = some t → t.scopes = b.chain) :
     look (.slot a.num name) (e.step s).1.mem.cells = look (.slot a.num name) e.mem.cells ∨
       (e.step s).1.control.declared a.num name = false ∧ look (.slot a.num name) (e.step s).1.mem.cells = .num 0 := by
-  refine changes_own h s load moves fun t ht hin => ?_
+  refine changes_own h s load moves (h.good.1.scopesOld a ha) fun t ht hin => ?_
   rw [own t ht] at hin
   have hc := h.good.1.scopesChain b hb
   have hd := h.good.1.scopesDown a ha
@@ -78,13 +78,24 @@ theorem free_none (a : Answer) (t : Task) : t.free [] a = t := by
   unfold Task.free
   split <;> simp
 
+/-- While an `after` has to run, nothing is forgotten yet. -/
+theorem forget_step {e : Engine} (idle : e.control.running = none) (kept : Nat) :
+    (∃ d c q, (e.step (.forget kept)).1.control = { e.control with due := d, changed := c, quiet := q }) ∨
+    ∃ d c q, (e.step (.forget kept)).1.control = { (e.control.forget kept).tidy.control with due := d, changed := c, quiet := q } := by
+  show (∃ d c q, ((act e.control e.mem (.forget kept)).notice e.control e.mem (.forget kept)).control = _) ∨
+    ∃ d c q, ((act e.control e.mem (.forget kept)).notice e.control e.mem (.forget kept)).control = _
+  cases hn : e.control.nextAfter with
+  | some a => rw [act_waits idle hn e.mem (by simp)]; exact .inl ⟨_, _, _, rfl⟩
+  | none =>
+    have : act e.control e.mem (.forget kept) = (e.control.forget kept).tidy := by simp only [act, idle, hn, Control.outside]
+    rw [this]; exact .inr ⟨_, _, _, rfl⟩
+
 /-- **Forgetting stops no task**, so nothing that somebody waits for gets lost. -/
 theorem forget_stops_nobody (h : Reached e) (idle : e.control.running = none) (kept : Nat) :
     (e.step (.forget kept)).1.control.tasks = e.control.tasks := by
   have hg := h.good.1
-  have hs : (e.step (.forget kept)).1.control = (e.control.forget kept).tidy.control := by
-    simp [Engine.step, plan, idle, Control.outside]
-  rw [hs]
+  rcases forget_step idle kept with ⟨_, _, _, hs⟩ | ⟨_, _, _, hs⟩ <;> rw [hs]
+  show (e.control.forget kept).tidy.control.tasks = _
   generalize e.control = k at *
   have ht : (k.forget kept).tidy.control.tasks = (k.forget kept).control.tasks := by
     unfold Plan.tidy; split <;> rfl
@@ -121,9 +132,9 @@ theorem forget_keeps {e : Engine} (idle : e.control.running = none) (hs : s ∈ 
     (needed : ∀ g ∈ e.control.scopes, g.num ∈ s.chain → g.stay = .always ∨ g.stay = .shown ∨
       (e.control.scopes.filter fun o => e.control.isIdle o && g.since < o.since).length < kept) :
     (e.step (.forget kept)).1.control.isLive s.num = true := by
-  have he : (e.step (.forget kept)).1.control = (e.control.forget kept).tidy.control := by
-    simp [Engine.step, plan, idle, Control.outside]
-  rw [he]
+  rcases forget_step idle kept with ⟨_, _, _, he⟩ | ⟨_, _, _, he⟩ <;> rw [he]
+  · exact isLive_iff.mpr ⟨s, hs, rfl, hl⟩
+  show (e.control.forget kept).tidy.control.isLive s.num = true
   have ht : (e.control.forget kept).tidy.control.isLive s.num = (e.control.forget kept).control.isLive s.num := by
     unfold Plan.tidy
     split

@@ -1,6 +1,8 @@
 //! Runs checked Drip instructions, and keeps the memory they use.
 
 mod arena;
+#[cfg(test)]
+mod dangers;
 mod heap;
 mod load;
 mod run;

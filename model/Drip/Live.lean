@@ -31,6 +31,10 @@ inductive Ins where
   /-- Opens a scope inside that one, and closes the one of its kind that was open there -/
   | enter (up kind key : Nat)
   | exit (up kind : Nat)
+  /-- Takes back all that the event changed, and goes on -/
+  | undo
+  /-- Ends the whole event from any depth. What it changed stays, so `else undo` is `undo` and then this. -/
+  | quit
   /-- The end, with an answer -/
   | done (a : Nat)
   | fail
@@ -48,6 +52,10 @@ structure Slot where
 structure Module where
   slots : List Slot
   funs : List (Nat × List Ins)
+  /-- The first value of a state, by its kind and name, or none when working it out has a bug. All others start as zero. -/
+  firsts : List (Nat × Nat × Option Int)
+  /-- Starts with `after`: the kind of the scope and the function -/
+  afters : List (Nat × Nat)
   deriving DecidableEq, Repr
 
 /-- No state has one type in the first and another in the second. -/
@@ -81,6 +89,8 @@ inductive Job where
   | event
   | source (name : Nat)
   | single (name : Nat) (input : Val)
+  /-- An `on`, which never runs twice at once in a scope. Only those with `after` are here. -/
+  | on (name : Nat)
   /-- One of those that a `together` started, and which one -/
   | part (place : Nat)
   deriving DecidableEq, Repr
@@ -136,6 +146,12 @@ structure Control where
   /-- Those that wait, oldest first -/
   tasks : List Task
   running : Option Task
+  /-- Starts with `after` that have to run before anything else does: the scope and the function -/
+  due : List (Nat × Nat) := []
+  /-- The running task has changed a scope, or taken back something that others may have seen. -/
+  changed : Bool := false
+  /-- Tasks that began because of an `after`. What these change starts none. -/
+  quiet : List Nat := []
   deriving Repr
 
 structure Engine where
@@ -278,8 +294,12 @@ def endDone (k : Control) (t : Task) (v : Val) : Plan :=
 
 def endFailed (k : Control) (t : Task) : Plan := k.over t .failed [] (.ended t.id .failed none)
 
-/-- `else undo`: everything since the start goes back. -/
-def endUndone (k : Control) (t : Task) : Plan := k.over t .undone [.back t.id 0] (.ended t.id .undone none)
+/-- Takes back all that the event of `t` changed, from its start on. **All at once**: if each task around a part did it when it goes on,
+an `after` could run in between and see half of it. -/
+def Control.backs (k : Control) (t : Task) : List Op := (t :: k.tasks.filter (·.root = t.root)).map (.back ·.id 0)
+
+/-- `else undo` -/
+def endUndone (k : Control) (t : Task) : Plan := k.over t .undone (k.backs t) (.ended t.id .undone none)
 
 /-- Only what it changed since its last pause goes back. Those that wait for it have the bug too. -/
 def endBug (k : Control) (t : Task) : Plan := k.over t .bug [.back t.id t.part] (.ended t.id .bug none)
@@ -327,7 +347,20 @@ def Control.shut (k : Control) (which : Scope → Bool) : Plan :=
 /-- The scope of this kind right inside `chain`. -/
 def Scope.isIn (s : Scope) (chain : List Nat) (kind : Nat) : Bool := s.kind = kind && s.chain.drop 1 = chain
 
-/-- Opening the scope that is open already changes nothing. -/
+/-- What a state starts with. It's zero when nothing else is given, or when working it out has a bug. -/
+def Module.start (m : Module) (kind name : Nat) : Int :=
+  ((m.firsts.find? fun f => f.1 = kind && f.2.1 = name).bind (·.2.2)).getD 0
+
+/-- The first values of the states of a kind that `which` picks, the zeros too: with two versions, the zero of the new one counts and
+not what the old one starts with. -/
+def Module.first (m : Module) (which : Nat → Nat → Bool) (scope kind : Nat) : List Op :=
+  (m.slots.filter fun x => x.kind = kind && which kind x.name).map fun x => .first scope x.name (m.start kind x.name)
+
+/-- Working out some first value of this kind has a bug. -/
+def Control.badFirst (k : Control) (kind : Nat) : Bool := k.code.any fun c => c.2.firsts.any fun f => f.1 = kind && f.2.2.isNone
+
+/-- Opening the scope that is open already changes nothing. A new one gets its first values, last those of the newest version,
+so that these count. -/
 def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :=
   if !chain.all k.isLive || chain.isEmpty then { control := k }
   else if k.scopes.any fun s => s.live && s.isIn chain kind && s.key = key then { control := k }
@@ -337,13 +370,14 @@ def Control.openScope (k : Control) (chain : List Nat) (kind key : Nat) : Plan :
       control := { p.control with
         next := k.next + 1
         scopes := p.control.scopes ++ [{ num := k.next, kind, key, chain := k.next :: chain }] }
+      ops := p.ops ++ k.code.reverse.flatMap fun c => c.2.first (fun _ _ => true) k.next kind
       outs := p.outs ++ [.opened k.next] }
-
-/-! ## Sources with inputs -/
 
 /-- The one with this key right inside `chain` -/
 def Control.find (k : Control) (chain : List Nat) (kind key : Nat) : Option Scope :=
   k.scopes.find? fun s => s.live && s.isIn chain kind && s.key = key
+
+/-! ## Sources with inputs -/
 
 def Control.mark (k : Control) (scope : Nat) (stay : Stay) : Control :=
   { k with scopes := k.scopes.map fun s => if s.num = scope then { s with stay } else s }
@@ -391,6 +425,23 @@ def Task.split (t : Task) (id place : Nat) : List (Nat × Val) → List Task
   | (fn, input) :: rest =>
     { id, job := .part place, scopes := t.scopes, ver := t.ver, fn, regs := newRegs input, wait := .got (.ok input)
       outers := t.id :: t.outers } :: t.split (id + 1) (place + 1) rest
+
+/-- What a task does next: its version is looked up each time, as it was when it began. -/
+def Control.fetch (k : Control) (t : Task) : Option Ins := do
+  let code ← k.code.find? (·.1 = t.ver)
+  let fn ← code.2.funs.find? (·.1 = t.fn)
+  return fn.2.getD t.place (.done 0)
+
+/-- It only works something out: nobody else sees a difference. -/
+def Ins.calm : Ins → Bool
+  | .num .. | .add .. | .read .. | .make .. | .peek .. | .get .. => true
+  | _ => false
+
+/-- The task took back its event, and changed nothing since. -/
+def Control.justUndid (k : Control) (t : Task) : Bool :=
+  match (k.code.find? (·.1 = t.ver)).bind fun c => c.2.funs.find? (·.1 = t.fn) with
+  | some f => ((f.2.take t.place).reverse.dropWhile Ins.calm).head? = some .undo
+  | none => false
 
 /-- One step of the running task. `k` is the control without it running. -/
 def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
@@ -446,20 +497,21 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
       pause { k with next := k.next + parts.length, tasks := k.tasks ++ new } { next with wait := .parts, into := r, undo }
         (new.map fun x => .began x.id t.ver)
   | .enter up kind key =>
-    let p := k.openScope (t.scopes.drop up) kind key
-    { p with control := { p.control with running := some next } }
+    let around := t.scopes.drop up
+    if !around.all k.isLive || around.isEmpty then endStopped k t
+    -- The old one stays open when the new one can't start.
+    else if k.badFirst kind && (k.find around kind key).isNone then endBug { k with next := k.next + 1 } t
+    else
+      let p := k.openScope around kind key
+      { p with control := { p.control with running := some next } }
   | .exit up kind =>
     let p := k.shut (·.isIn (t.scopes.drop up) kind)
     { p with control := { p.control with running := some next } }
+  | .undo => go next (k.backs t)
+  | .quit => if k.justUndid t then endUndone k t else endStopped k t
   | .done a => endDone k t (reg a)
   | .fail => endFailed k t
   | .bug => endBug k t
-
-/-- What a task does next: its version is looked up each time, as it was when it began. -/
-def Control.fetch (k : Control) (t : Task) : Option Ins := do
-  let code ← k.code.find? (·.1 = t.ver)
-  let fn ← code.2.funs.find? (·.1 = t.fn)
-  return fn.2.getD t.place (.done 0)
 
 inductive Step where
   /-- Something happened in this scope, for the function with this name -/
@@ -552,7 +604,9 @@ def Control.load (k : Control) (new : Module) (now : Bool) : Plan :=
       c.2.slots.all fun x => new.slots.all fun y =>
         !(x.kind = s.kind && x.name = name && y.kind = s.kind && y.name = name) || x.ty = y.ty
     { control := { p.control with next := k.next + 1, code := (k.next, new) :: k.code }
-      ops := p.ops ++ [.keep same]
+      ops := p.ops ++ .keep same :: k.scopes.flatMap fun s =>
+        new.first (fun kind name => k.code.all fun c => !c.2.slots.any fun x => x.kind = kind && x.name = name &&
+          new.slots.any fun y => y.kind = kind && y.name = name && y.ty = x.ty) s.num s.kind
       outs := p.outs ++ [.loaded k.next] }
 
 /-- What comes from outside, while nothing runs. -/
@@ -578,15 +632,81 @@ def Control.outside (k : Control) : Step → Plan
   | .load new now => (k.load new now).tidy
   | _ => { control := k }
 
-/-- Every step apart from cleanup. While a task runs, only `go` does something. -/
-def plan (k : Control) (m : Mem) (s : Step) : Plan :=
+/-- The same `after` doesn't run in that scope already. -/
+def Control.canStart (k : Control) (after : Nat × Nat) : Bool :=
+  !k.tasks.any fun t => t.job = .on after.2 && t.scopes.head? = some after.1
+
+/-- The first `after` that has to run and can -/
+def Control.nextAfter (k : Control) : Option (Nat × Nat) := k.due.find? k.canStart
+
+/-- Every step apart from cleanup. While a task runs, or an `after` has to, only `go` does something. -/
+def act (k : Control) (m : Mem) (s : Step) : Plan :=
   match k.running with
   | some t =>
     if s = .go then match k.fetch t with
       | some i => (exec { k with running := none } m t i).tidy
       | none => { control := k, outs := [.lost] }
     else { control := k, outs := [.refused] }
-  | none => k.outside s
+  | none => match k.nextAfter with
+    | some (scope, fn) =>
+      if s = .go then { k with due := k.due.erase (scope, fn) }.start scope fn (.on fn) (.num 0)
+      else { control := k, outs := [.refused] }
+    | none => k.outside s
+
+def Task.ready (t : Task) : Bool := match t.wait with
+  | .got _ => true
+  | _ => false
+
+/-- The task that goes on in a step, if one does -/
+def Control.acts (k : Control) (s : Step) : Option Task :=
+  match k.running with
+  | some t => if s = .go then some t else none
+  | none => if k.nextAfter.isSome then none else match s with
+    | .wake id => (k.tasks.find? (·.id = id)).filter (·.ready)
+    | .answer call _ => k.tasks.find? (·.wait = .call call)
+    | _ => none
+
+/-- All starts with `after` of the newest version, in the scopes that are open -/
+def Control.afters (k : Control) : List (Nat × Nat) :=
+  (k.scopes.filter (·.live)).flatMap fun s =>
+    (((k.code.head?.map (·.2.afters)).getD []).filter (·.1 = s.kind)).map fun a => (s.num, a.2)
+
+def Op.takesBack : Op → Bool
+  | .back .. => true
+  | _ => false
+
+/-- What this takes back was there before the last pause of `t`, so others may have seen it. -/
+def Op.tookOld (t : Task) (m : Mem) : Op → Bool
+  | .back task part => m.notes.any fun n => n.task = task && part ≤ n.part && !(n.task = t.id && n.part = t.part)
+  | _ => false
+
+/-- Task `t` changed something in this step that others can see: a scope, or by taking back. -/
+def Plan.changes (p : Plan) (t : Task) (m : Mem) : Bool :=
+  p.ops.any (·.tookOld t m) || p.outs.any fun o => match o with | .opened _ | .closed _ => true | _ => false
+
+/-- What `t` changed since its last pause stays. -/
+def Plan.keeps (p : Plan) (t : Task) (m : Mem) : Bool :=
+  !p.ops.any Op.takesBack && (m.notes.any (fun n => n.task = t.id && n.part = t.part) ||
+    p.ops.any fun o => match o with | .write .. => true | _ => false)
+
+/-- Remembers what a step means for the starts with `after`. **When a task comes to a pause or an end and something changed,
+all of them are due**, unless an `after` began it. -/
+def Plan.notice (p : Plan) (k : Control) (m : Mem) (s : Step) : Plan :=
+  let rests := p.control.running.isNone
+  let changed := match k.acts s with
+    | some t => !k.quiet.contains t.id && (k.changed || p.changes t m || rests && p.keeps t m)
+    | none => k.changed
+  -- One that waits for its turn keeps its place, and runs once.
+  let waits := p.control.due.filter p.control.afters.contains
+  let quiet := match k.acts s with
+    | some t => k.quiet.contains t.id
+    | none => k.running.isNone && k.nextAfter.isSome
+  { p with control := { p.control with
+      changed := changed && !rests
+      due := waits ++ if changed && rests then p.control.afters.filter (!waits.contains ·) else []
+      quiet := if quiet then p.control.quiet ++ (List.range (p.control.next - k.next)).map (k.next + ·) else p.control.quiet } }
+
+def plan (k : Control) (m : Mem) (s : Step) : Plan := (act k m s).notice k m s
 
 /-! ## Cleanup -/
 
@@ -607,6 +727,7 @@ def Job.move (p : Nat → Nat) : Job → Job
   | .event => .event
   | .source name => .source name
   | .single name input => .single name (input.move p)
+  | .on name => .on name
   | .part place => .part place
 
 def Task.move (p : Nat → Nat) (t : Task) : Task :=
@@ -645,7 +766,7 @@ def Engine.begin (m : Module) : Engine :=
   { control :=
       { next := 2, code := [(0, m)], scopes := [{ num := 1, kind := 0, key := 0, chain := [1] }], tasks := []
         running := none }
-    mem := {} }
+    mem := (m.first (fun _ _ => true) 1 0).foldl Mem.act {} }
 
 /-- Many steps, one after the other. -/
 def Engine.run (e : Engine) (steps : List Step) : Engine := steps.foldl (fun e s => (e.step s).1) e

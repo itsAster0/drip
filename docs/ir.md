@@ -50,6 +50,22 @@ A call is the slowest thing in a script, so a call of a small function is replac
   its callers.
 - A function that nothing calls any more isn't in the module, unless it was asked for.
 
+## State and effects
+
+[events.md](events.md) says which instruction each thing becomes, and `tests/events.txt` shows a module for most of them.
+
+- `src/lower/state.rs` makes the tables: scopes, states, effects, starts and groups. Only what the code uses gets into the module.
+- What isn't written in the source is a hidden state or a function too: the last value of a `for` or an `on change`, one part of a
+  `together`, and in a test the answers, the counts and the clock. Its name says what it stands for, so a new version finds it again.
+- What a function gets from outside, such as the scope that it's `in`, comes before its inputs.
+- `src/build.rs` works out for each function whether it may pause or change state, also through its calls. A first value may do neither.
+  When it shares a function with something that does, it gets a copy of its own.
+- First values stand in the order in which they read each other. The check refuses a circle.
+- `drip run` and `drip test` run a start that asks for one more effect at the end, `gave`, with its results. So nothing else has to
+  know how to read them.
+- In a test, `wait` and answered effects are pauses, but the time is made up. So a test finds what goes wrong while something else runs,
+  and gives the same each time.
+
 ## Lists that nobody shares
 
 Changing a list that is marked as shared copies it, so the mark is only set where it has to be.
@@ -74,6 +90,8 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 - A bug is a part of what a program does. Only steps that can't be one are left out when nobody reads them.
 - Every slot is set on each way to where it's read. The check refuses anything else.
 - The end of a loop over a list comes after its start, because `Each` only goes back. One that never gets there twice isn't a loop.
+- In `if n < 2 { return n }` the `return` goes behind what follows. Then the number is a part of the comparison, and the
+  interpreter does both in one step.
 - One `SumF` replaces a loop only when the sum starts at zero. Otherwise it could be too large at another item.
 - What can't run yet is an error with the code E100 at the place that needs it. It is only shown when something runs that uses it.
 
@@ -85,6 +103,7 @@ They stand in `src/language.drip`. Most are written in Drip there. The ones with
 ## Tests
 
 - `tests/programs.drip`: programs with what they give.
+- `tests/events.drip`: tests that use state, scopes and effects. `tests/events.txt`: the modules of small programs with these.
 - `tests/random.rs`: random programs, compared with a second way to work them out.
 - `tests/damage.rs`: damaged source never stops the build and never makes a module that is refused.
 - `tests/speed.rs`: the time for 1,000 lines.

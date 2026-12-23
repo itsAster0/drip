@@ -53,6 +53,7 @@ def ty : Read Ty := do
   | 5, _, _ => return .map x y
   | 6, _, 0 => return .record x
   | 7, _, 0 => return .opt x
+  | 8, _, 0 => return .scope x
   | _, _, _ => failure
 
 def text : Read String := do
@@ -77,16 +78,24 @@ def flag : Read Bool := do
   | _ => failure
 
 def func : Read Func :=
-  return { inputs := ← u8, lent := ← list flag, results := ← list u16, regs := ← list u16, code := ← list ins }
+  return {
+    inputs := ← u8, pauses := ← flag, sets := ← flag, inside := ← flag
+    lent := ← list flag, results := ← list u16, regs := ← list u16, code := ← list ins }
 
 def module : Read Module := do
   -- `DRIP`
   if (← u32) ≠ 0x50495244 then failure
   -- The version
-  if (← u32) ≠ 2 then failure
+  if (← u32) ≠ 3 then failure
   let m : Module := {
     types := ← list ty
-    records := ← list (list u16)
+    records := ← list (return { name := ← text, fields := ← list u16 })
+    scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16 })
+    states := ← list (return {
+      scope := ← u16, name := ← text, means := ← text, saved := ← flag, first := ← u32 })
+    effects := ← list (return { name := ← text, inputs := ← list u16, results := ← list u16 })
+    starts := ← list (return { name := ← text, func := ← u32, after := ← flag })
+    groups := ← list (list u32)
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text

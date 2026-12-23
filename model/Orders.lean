@@ -19,7 +19,9 @@ def app (ver : Int) (ty : Nat) : Module :=
     funs := [(1, [.enter 0 1 1, .done 0]), (2, [.enter 0 1 2, .done 0]),
       -- One record that stays between two that don't
       (3, [.make 1, .make 2, .num 3 9, .set 2 20 3, .write 0 12 2, .make 1, .done 0]),
-      (10, fetch ver)] }
+      (10, fetch ver)]
+    firsts := []
+    afters := [] }
 
 /-! ## Cleanup -/
 
@@ -224,7 +226,9 @@ def splits (way : Way) : Module :=
     funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (3, [.num 1 9, .write 0 12 1, .done 0]),
       (4, [.num 1 1, .write 1 12 1, .together 2 [(5, 0), (6, 0)] (way = .undone), .num 1 4, .write 0 10 1, .done 2]),
       (5, [.num 1 2, .write 1 12 1, .call 1 5 0 false, .done 1]),
-      (6, [.num 1 3, .write 1 12 1, .call 1 6 0 (way = .inside), if way = .good then .done 1 else .fail])] }
+      (6, [.num 1 3, .write 1 12 1, .call 1 6 0 (way = .inside), if way = .good then .done 1 else .fail])]
+    firsts := []
+    afters := [] }
 
 /-- What has to be there, worked out without tasks or notes. `without` is state 12 if the event had never been. -/
 structure RightSplit where
@@ -311,7 +315,9 @@ def Ends.name : Ends → String
 
 def seats : Module :=
   { slots := [⟨0, 12, 0⟩, ⟨1, 10, 0⟩, ⟨2, 10, 0⟩]
-    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (10, [.call 1 7 0 false, .done 1])] }
+    funs := [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]), (10, [.call 1 7 0 false, .done 1])]
+    firsts := []
+    afters := [] }
 
 /-- One set of inputs, worked out without scopes or tasks -/
 structure Seats where
@@ -490,10 +496,16 @@ def readIns : Read Ins := do
   | 12 => return .fail
   | 15 => return .peek (← nat) (← nat) (← nat) (← nat) (← nat)
   | 14 => return .together (← nat) (← many (return (← nat, ← nat))) (← yes)
+  | 16 => return .undo
+  | 17 => return .quit
   | _ => return .bug
 
+def readFirst : Read (Option Int) := do if ← yes then return some (← next) else return none
+
 def readModule : Read Module :=
-  return { slots := ← many (return ⟨← nat, ← nat, ← nat⟩), funs := ← many (return (← nat, ← many readIns)) }
+  return { slots := ← many (return ⟨← nat, ← nat, ← nat⟩), funs := ← many (return (← nat, ← many readIns))
+           firsts := ← many (return (← nat, ← nat, ← readFirst))
+           afters := ← many (return (← nat, ← nat)) }
 
 /-- A step with its name. Cleanup is many steps, which depend on what is there. -/
 def readStep (modules : List Module) : Read (String × (Engine → List Step)) := do
@@ -503,7 +515,7 @@ def readStep (modules : List Module) : Read (String × (Engine → List Step)) :
   | 2 => let s := Step.answer (← nat) none; return ("answer", fun _ => [s])
   | 3 => let s := Step.refresh (← nat) (← nat); return ("refresh", fun _ => [s])
   | 4 => let s := Step.leave (← nat) (← nat); return ("leave", fun _ => [s])
-  | 5 => let s := Step.load (modules.getD (← nat) ⟨[], []⟩) (← yes); return ("load", fun _ => [s])
+  | 5 => let s := Step.load (modules.getD (← nat) ⟨[], [], [], []⟩) (← yes); return ("load", fun _ => [s])
   | 7 => let s := Step.entry (← nat) (← nat) (← nat) (← yes); return ("source", fun _ => [s])
   | 8 => let s := Step.forget (← nat); return ("forget", fun _ => [s])
   | _ => return ("move", Engine.cleanup)
@@ -511,7 +523,7 @@ def readStep (modules : List Module) : Read (String × (Engine → List Step)) :
 /-- Goes on until every task waits, in the order of `Cases.settled`, but without its limit. -/
 partial def Drip.Live.Engine.settle (e : Engine) (outs : List Out) : Engine × List Out :=
   let on (s : Step) := let (e, more) := e.step s; e.settle (outs ++ more)
-  if e.control.running.isSome then on .go
+  if e.control.running.isSome || e.control.nextAfter.isSome then on .go
   else match e.control.tasks.find? fun t => match t.wait with | .got _ => true | _ => false with
     | some t => on (.wake t.id)
     | none => (e, outs)
@@ -534,7 +546,7 @@ def runLine (line : String) : String := Id.run do
     let name ← next
     let modules ← many readModule
     return (name, modules, ← many (readStep modules)) : Read _).run ((line.splitOn " ").filterMap (·.toInt?))
-  let mut e := Engine.begin (modules.getD 0 ⟨[], []⟩)
+  let mut e := Engine.begin (modules.getD 0 ⟨[], [], [], []⟩)
   let mut text := s!"run {name}\n"
   for (name, steps) in steps do
     let mut outs := []

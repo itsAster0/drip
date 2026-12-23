@@ -1,7 +1,8 @@
 //! A tap that an app does all the time makes no call to the system's allocator once it's warm.
 //! `cargo test --release -p drip-vm --test tap -- --nocapture` also shows how long one takes.
 
-use drip_code::{Func, Ins, Module, Op, Record, Type, check};
+use drip_code::border::{self, APP, Engine, Interpreter, Rest};
+use drip_code::{Func, Ins, Module, Op, Record, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -129,6 +130,89 @@ fn a_warm_tap_asks_the_system_for_nothing() {
         (CALLS.get() - calls, start.elapsed() / n)
     };
     // Each cleanup ends at another point, so it takes a while until all tables have been as large as they get.
+    let cold = taps(10_000);
+    let warm = taps(5_000);
+    println!("cold: {cold:?}, warm: {warm:?}, calls to the allocator and time of one tap");
+    assert!(cold.0 > 0, "nothing was counted");
+    assert_eq!(warm.0, 0);
+}
+
+/// Notes for `Undo` until the event ends, in a list that stays as long as it was.
+struct Notes(Vec<(border::Cell, u64)>);
+
+impl Engine for Notes {
+    fn changes(&mut self, cell: border::Cell, old: u64) {
+        self.0.push((cell, old));
+    }
+    fn current(&self, _: u64, _: u32) -> Option<u64> {
+        None
+    }
+    fn saved(&self, _: u64, _: u32) -> Option<&drip_code::border::Kept> {
+        None
+    }
+
+    fn rows(&self, _: &mut dyn FnMut(drip_code::border::Row)) {}
+
+    fn notes(&self, each: &mut dyn FnMut(border::Cell, u64)) {
+        self.0.iter().for_each(|&(cell, old)| each(cell, old));
+    }
+}
+
+/// The same tap as a task of an engine. It reads the records in a state, and sets that to new ones.
+#[test]
+fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
+    let mut module = tap();
+    let empty = Func {
+        inputs: 0,
+        lent: vec![],
+        regs: vec![ROWS],
+        code: vec![i(Op::NewL, 0, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)],
+        sets: false,
+        ..module.funcs[0].clone()
+    };
+    let tap = &mut module.funcs[0];
+    (tap.inputs, tap.lent, tap.results) = (0, vec![], vec![]);
+    tap.code.pop();
+    tap.code
+        .extend([i(Op::SetS, 11, 0, 0, 0), i(Op::Ret, 0, 0, 0, 0)]);
+    tap.code.insert(0, i(Op::GetS, 0, 0, 0, 0));
+    for ins in tap.code.iter_mut().filter(|ins| ins.op == Op::Loop) {
+        ins.k += 1;
+    }
+    module.funcs.push(empty);
+    module.states.push(ScopeState {
+        scope: 0,
+        name: "rows".into(),
+        means: String::new(),
+        saved: None,
+        first: 1,
+    });
+    module.starts.push(Start {
+        name: "tap".into(),
+        func: 0,
+        after: false,
+    });
+    let mut vm = Vm::empty(Limits {
+        steps: 10_000,
+        depth: 200,
+        copies: 10_000,
+        bytes: 16 << 20,
+        event: 1 << 20,
+    });
+    let mut notes = Notes(Vec::new());
+    vm.load(1, check(module).expect("a good module"));
+    assert!(vm.open(APP, 0, 0, 0, &mut notes));
+    let start = vm.name("tap");
+    let mut taps = |n: u32| {
+        let (calls, began) = (CALLS.get(), Instant::now());
+        for task in 1..=u64::from(n) {
+            assert!(vm.begin(task, 1, start, APP, Vec::new()));
+            assert_eq!(Interpreter::run(&mut vm, task, &mut notes), Rest::Done);
+            vm.free(task);
+            notes.0.clear();
+        }
+        (CALLS.get() - calls, began.elapsed() / n)
+    };
     let cold = taps(10_000);
     let warm = taps(5_000);
     println!("cold: {cold:?}, warm: {warm:?}, calls to the allocator and time of one tap");

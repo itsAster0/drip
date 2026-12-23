@@ -1,0 +1,259 @@
+=== `T!` as a result, and `else`
+enum Oops { No "No", Other(Error) }
+fn f(n: int) -> int {
+  let all = g(n, 1) else { return 0 }
+  return all
+}
+fn g(n: int, m: int) -> int!Oops {
+  if n > m { fail(.No) }
+  let next = g(n, m + 1) else fail
+  return next
+}
+--- module
+start main.f(int) = 0
+0: | Call 1 JumpNot Ret 1 Ret 1
+1: | JumpLeI Ret 7 AddIK Call 1 JumpNot Ret 7 Ret 7
+=== A state of the app
+state count = 1
+state last: text? = nil
+fn f() -> int {
+  count += 1
+  last = "x"
+  return count
+}
+--- module
+state main.count: int in the app = 1
+state main.last: text? in the app = 2
+start main.f() = 0
+0: sets | GetS main.count AddIK SetS main.count Some SetS main.last GetS main.count Ret 1
+1: | Ret 1
+2: | Ret 1
+=== A state with two values, and one with nine
+type R { a: int }
+enum E { None, All(a: int, b: num, c: bool, d: text, e: [int], f: [text], g: [num], h: R) }
+state small: int? = nil
+state large: E = .None
+fn f() -> bool {
+  small = 3
+  large = .None
+  return if let one = small { one == 3 } else { false }
+}
+--- module
+state main.small: int? in the app = 1
+state main.large: main.E { None, All(int, num, bool, text, [int], [text], [num], main.R) } in the app = 2
+start main.f() = 0
+0: sets | SetS main.small Num NewL NewL NewL New SetS main.large GetS main.small JumpNot EqI Ret 1 Ret 1
+1: | Ret 2
+2: | Num NewL NewL NewL New Ret 1
+=== Inside a scope, and in one around it
+scope A(key n: int) { state x = 1 }
+scope B(key m: text) in A { state y = 2 }
+fn f() -> int in B {
+  y = x
+  return y + n
+}
+--- module
+scope main.A in the app, key 1
+scope main.B in main.A, key 1
+state main.x: int in main.A = 1
+state main.y: int in main.B = 2
+start main.f() = 0
+0: inside sets | Outer GetS main.x SetS main.y GetS main.y Outer KeyS AddI Ret 1
+1: inside | Ret 1
+2: inside | Ret 1
+=== A scope as a value
+scope A(key n: int) {
+  state x = 1
+}
+fn add(m: int) in A {
+  wait(1s)
+  x += m
+}
+fn f(a: A) {
+  a.x = 5
+  a.add(3)
+}
+--- module
+scope main.A in the app, key 1
+state main.x: int in main.A = 1
+effect wait 1 -> 0
+start main.f(main.A) = 0
+0: pauses sets | SetS main.x Call 2 Ret 0
+1: inside | Ret 1
+2: inside pauses sets | Ask wait GetS main.x AddI SetS main.x Ret 0
+=== Open, close and the one that is open
+scope A(key n: int) { state x = 1 }
+scope B(key m: int) in A { state y = 1 }
+fn f() -> int {
+  let a = A.open(4)
+  let b = B.open(5)
+  A.close()
+  return if let one = A.current { one.x } else { b.y }
+}
+--- module
+scope main.A in the app, key 1
+scope main.B in main.A, key 1
+state main.x: int in main.A = 1
+state main.y: int in main.B = 2
+start main.f() = 0
+0: sets | Open main.A Current main.A JumpNot Open main.B Current main.A JumpNot Close Current main.A JumpNot GetS main.x Ret 1 GetS main.y Ret 1 Stop
+1: inside | Ret 1
+2: inside | Ret 1
+=== Effects
+use http
+needs Http("a.com")
+fn f() -> int! {
+  let page = Http.get("/") else fail
+  wait(1s)
+  if Clock.now() < Clock.now() { return 1 }
+  return page.status
+}
+--- module
+effect http.Http.get 1 -> 5
+effect wait 1 -> 0
+effect Clock.now 0 -> 1
+start main.f() = 0
+0: pauses | Ask http.Http.get JumpNot Ret 5 Ask wait Ask Clock.now Ask Clock.now JumpLeI Ret 5 GetF Ret 5
+=== `else undo` in an event and what it calls
+use http
+needs Http("a.com")
+state n = 1
+fn f() {
+  n += 1
+  Http.get("/") else undo
+}
+--- module
+state main.n: int in the app = 1
+effect http.Http.get 1 -> 5
+start main.f() = 0
+0: pauses sets | GetS main.n AddIK SetS main.n Ask http.Http.get JumpNot Undo Quit Ret 0
+1: | Ret 1
+=== `single fn`
+use http
+needs Http("a.com")
+state n = 1
+scope A(key id: int) { state x = 1 }
+single fn load(m: int) -> int! in A {
+  x = m
+  let page = Http.get("/") else undo
+  return page.status
+}
+fn f(a: A) -> int {
+  let got = a.load(3) else { return 0 }
+  return got
+}
+--- module
+scope main.A in the app, key 1
+state main.x: int in main.A = 2
+effect http.Http.get 1 -> 5
+start main.f(main.A) = 0
+start main.load(int) = 1
+0: pauses sets | Single main.load(int) JumpNot Ret 1 Ret 1
+1: inside pauses sets | SetS main.x Ask http.Http.get JumpNot Undo Ret 5 GetF Ret 5
+2: inside | Ret 1
+=== `together`
+use http
+needs Http("a.com")
+fn one(n: int) -> int! {
+  let page = Http.get("/") else fail
+  return n + page.status
+}
+fn f(n: int) -> int {
+  let a, b = together(one(n), Http.get("/{n}")) else { return 0 }
+  return a + b.status
+}
+--- module
+effect http.Http.get 1 -> 5
+start main.f(int) = 0
+group [1, 2]
+0: pauses | Together 0 JumpNot Jump JumpNot Ret 1 GetF AddI Ret 1
+1: pauses | Ask http.Http.get JumpNot Ret 5 GetF AddI Ret 5
+2: pauses | IntT Join Ask http.Http.get Ret 5
+=== `together` where nothing can pause
+fn one(n: int) -> int! { if n > 3 { fail("no") } else { n } }
+fn f(n: int) -> int {
+  let a, b = together(one(n), one(2)) else { return 0 }
+  return a + b
+}
+--- module
+start main.f(int) = 0
+0: | JumpLtIK Jump JumpNot Jump JumpLtIK Jump JumpNot Ret 1 AddI Ret 1
+=== Events
+state active = 0
+scope A(key n: int) { state x = 1  on App.active { x += 1 } }
+on App.active { active += 1 }
+--- module
+scope main.A in the app, key 1
+state main.x: int in main.A = 2
+state main.active: int in the app = 3
+start main.on 0 App.active(nil) = 0
+start main.on 1 App.active(nil) = 1
+0: inside sets | GetS main.x AddIK SetS main.x Ret 0
+1: sets | GetS main.active AddIK SetS main.active Ret 0
+2: inside | Ret 1
+3: | Ret 1
+=== A state that starts again
+state page = 1
+state row = page * 2 for page
+fn f() { row += 1 }
+--- module
+state main.page: int in the app = 3
+state main.row: int in the app = 1
+state main.row last: int in the app = 4
+start main.f() = 0
+after start main.row for = 2
+0: sets | GetS main.row AddIK SetS main.row Ret 0
+1: | GetS main.page MulIK Ret 1
+2: sets | GetS main.page GetS main.row last EqI JumpNot Ret 0 SetS main.row last GetS main.page MulIK SetS main.row Ret 0
+3: | Ret 1
+4: | GetS main.page Ret 1
+=== `on change`
+use http
+needs Http("a.com")
+state a: int? = nil
+on change(a) { Http.post("/log") else { return } }
+--- module
+state main.a: int? in the app = 1
+state main.on 0 last: int? in the app = 2
+effect http.Http.post 2 -> 5
+after start main.on 0 change = 0
+0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post JumpNot Ret 0 Ret 0
+1: | Ret 2
+2: | GetS main.a Ret 2
+=== First values in order, also through functions
+state c = b() + 1
+state a = 1
+fn b() -> int { a * 2 }
+fn f() -> int { c }
+--- module
+state main.a: int in the app = 2
+state main.c: int in the app = 1
+start main.f() = 0
+0: | GetS main.c Ret 1
+1: | GetS main.a MulIK AddIK Ret 1
+2: | Ret 1
+=== A first value stays harmless beside another function of its type
+state n = 1
+state all = [1].map(x => x + 1)
+fn f() -> [int] {
+  let more = [1].map(x => {
+    n += 1
+    return x
+  })
+  return if more.len > 0 { all } else { more }
+}
+--- module
+state main.all: [int] in the app = 2
+state main.n: int in the app = 1
+start main.f() = 0
+0: sets | NewL Push New NewL Jump GetF JumpLeI GetS main.n AddIK SetS main.n Jump AddIK Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
+1: | Ret 1
+2: | NewL Push NewL Jump AddIK Push Each Ret 1
+=== A comparison that goes right to a `return`
+fn f(n: int) -> int {
+  if n < 2 { return n }
+  return f(n - 1) + f(n - 2)
+}
+--- module
+start main.f(int) = 0
+0: | JumpLtIK AddIK Call 0 AddIK Call 0 AddI Ret 1 Ret 1

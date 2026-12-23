@@ -65,6 +65,15 @@ pub struct Functions {
     pub shared: Shared,
     /// The function, and where what it uses from outside is.
     pub cases: Vec<(crate::ir::FuncId, Vec<u16>)>,
+    /// What tells each function apart, also in another version.
+    pub called: Vec<String>,
+}
+
+/// Slots that a function gives as one result or as one each.
+pub struct Part {
+    pub slots: Vec<u16>,
+    /// They are in a record, which is this type.
+    pub record: Option<u16>,
 }
 
 pub struct Types<'t> {
@@ -73,6 +82,12 @@ pub struct Types<'t> {
     pub raw: Vec<Raw>,
     numbers: HashMap<Raw, u16>,
     pub records: Vec<Vec<u16>>,
+    /// What each record is called, with all that a value of an older version depends on. There after `finish`.
+    pub names: Vec<String>,
+    /// The kinds of scopes that are used, each after the one around it. The number of the first is 1.
+    pub scopes: Vec<Id>,
+    /// The types of the key of each. There after `finish`.
+    pub keys: Vec<Vec<u16>>,
     tuples: HashMap<Rc<[u16]>, u16>,
     /// The number of each record, whose fields may not be known yet.
     named: HashMap<Key, u16>,
@@ -97,6 +112,9 @@ impl<'t> Types<'t> {
             raw: vec![Raw::Int],
             numbers: HashMap::from([(Raw::Int, 0)]),
             records: vec![],
+            names: vec![],
+            scopes: vec![],
+            keys: vec![],
             tuples: HashMap::new(),
             named: HashMap::new(),
             rows: HashMap::new(),
@@ -228,6 +246,12 @@ impl<'t> Types<'t> {
                 }
                 // What it takes can still change while it's being worked out.
                 DeclKind::Enum { .. } => return self.enum_slots(*id, of),
+                DeclKind::Scope { .. } => {
+                    let kind = self.scope(*id);
+                    [self.number(Raw::Scope(kind))].into()
+                }
+                // Something that a plugin holds. Its number says which.
+                DeclKind::Handle(_) if self.is_held(*id) => [self.number(Raw::Int)].into(),
                 _ => {
                     let name = &self.app.decls[*id].name;
                     self.cannot = Some(format!("A `{name}` comes from the engine"));
@@ -249,10 +273,173 @@ impl<'t> Types<'t> {
         slots
     }
 
-    /// How many slots a type takes that didn't go through `stored`.
-    pub fn stored_len(&mut self, ty: &Type) -> usize {
-        let ty = self.stored(ty);
-        self.slots(&ty).len()
+    /// The number of a kind of scope. Those around it get theirs first.
+    pub fn scope(&mut self, id: Id) -> u16 {
+        if let Some(at) = self.scopes.iter().position(|&it| it == id) {
+            return at as u16 + 1;
+        }
+        if let Some(outer) = self.outer(id) {
+            self.scope(outer);
+        }
+        self.scopes.push(id);
+        self.scopes.len() as u16
+    }
+
+    /// The number of a kind that has one.
+    pub fn kind(&self, id: Id) -> u16 {
+        let at = self.scopes.iter().position(|&it| it == id);
+        at.expect("it has a number") as u16 + 1
+    }
+
+    /// The scope around a scope. Nothing for one that is right inside the app.
+    pub fn outer(&self, id: Id) -> Option<Id> {
+        match self.app.decls[id].kind {
+            DeclKind::Scope { within, .. } => within,
+            _ => None,
+        }
+    }
+
+    /// Whether this handle can be in a register. The others of the language belong to screens and events.
+    fn is_held(&self, id: Id) -> bool {
+        let decl = &self.app.decls[id];
+        self.app.files[decl.file].from != From::Language || ["Image", "Zone"].contains(&&*decl.name)
+    }
+
+    /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still
+    /// says on its own whether it failed, and its error only goes into a record when that isn't enough.
+    pub fn parts(&mut self, ty: &Type) -> Vec<Part> {
+        let slots = self.slots(ty);
+        if slots.len() <= super::MOST_RESULTS {
+            let slots = slots.to_vec();
+            return vec![Part {
+                slots,
+                record: None,
+            }];
+        }
+        let Type::OrError(of, kind) = ty else {
+            let record = Some(self.item(ty));
+            let slots = slots.to_vec();
+            return vec![Part { slots, record }];
+        };
+        let (error, of) = (Type::named(*kind, &[]), (**of).clone());
+        let errors = self.slots(&error).to_vec();
+        let values = self.slots(&of).to_vec();
+        let value = (values.len() > 1).then(|| self.item(&of));
+        let many = 1 + errors.len() + values.len().min(1) > super::MOST_RESULTS;
+        let error = many.then(|| self.item(&error));
+        let failed = Part {
+            slots: vec![self.number(Raw::Bool)],
+            record: None,
+        };
+        let part = |slots, record| Part { slots, record };
+        vec![failed, part(errors, error), part(values, value)]
+    }
+
+    /// The types of the results of a function that gives this.
+    pub fn results(&mut self, ty: &Type) -> Vec<u16> {
+        let parts = self.parts(ty).into_iter();
+        parts
+            .flat_map(|part| part.record.map_or(part.slots, |record| vec![record]))
+            .collect()
+    }
+
+    /// A name that no other file has.
+    pub fn path(&self, id: Id) -> String {
+        let decl = &self.app.decls[id];
+        let file = &self.app.files[decl.file];
+        match file.from {
+            From::Language => decl.name.clone(),
+            _ => format!("{}.{}", file.name, decl.name),
+        }
+    }
+
+    /// A type with everything in it that an old value depends on: also the cases of each `enum`. A record is only named, because
+    /// its own entry says the rest. `inside` are the ones that this is a part of.
+    pub fn means(&self, ty: &Type, inside: &mut Vec<Id>) -> String {
+        let all = |types: &[Type], inside: &mut Vec<Id>| {
+            let all: Vec<String> = types.iter().map(|ty| self.means(ty, inside)).collect();
+            all.join(", ")
+        };
+        match ty {
+            Type::Nil => "nil".into(),
+            Type::Int => "int".into(),
+            Type::Num => "num".into(),
+            Type::Bool => "bool".into(),
+            Type::Text => "text".into(),
+            Type::Duration => "duration".into(),
+            Type::Time => "time".into(),
+            Type::Date => "date".into(),
+            Type::List(of) => format!("[{}]", self.means(of, inside)),
+            Type::Map(key, of) => {
+                format!("[{}: {}]", self.means(key, inside), self.means(of, inside))
+            }
+            Type::Maybe(of) => format!("{}?", self.means(of, inside)),
+            Type::OrError(of, kind) => {
+                let kind = self.means(&Type::named(*kind, &[]), inside);
+                format!("{}!{kind}", self.means(of, inside))
+            }
+            Type::Private(of) => format!("private {}", self.means(of, inside)),
+            Type::Fn(inputs, result) => {
+                format!(
+                    "({}) -> {}",
+                    all(inputs, inside),
+                    self.means(result, inside)
+                )
+            }
+            Type::Named(id, of) => {
+                let mut name = self.path(*id);
+                if !of.is_empty() {
+                    name += &format!("<{}>", all(of, inside));
+                }
+                if inside.contains(id) {
+                    return name;
+                }
+                inside.push(*id);
+                match &self.app.decls[*id].kind {
+                    DeclKind::New(of) => name += &format!(" = {}", self.means(of, inside)),
+                    DeclKind::Enum { cases, .. } => {
+                        let cases: Vec<String> = cases
+                            .iter()
+                            .map(|case| {
+                                let values = case.values.iter().map(|(_, ty)| ty.fill(*id, of));
+                                let values: Vec<Type> = values.collect();
+                                match &*values {
+                                    [] => case.name.clone(),
+                                    values => format!("{}({})", case.name, all(values, inside)),
+                                }
+                            })
+                            .collect();
+                        name += &format!(" {{ {} }}", cases.join(", "));
+                    }
+                    _ => {}
+                }
+                inside.pop();
+                name
+            }
+            Type::View
+            | Type::Look(_)
+            | Type::Generic(..)
+            | Type::Open(_)
+            | Type::Wrong
+            | Type::Never => "nothing".into(),
+        }
+    }
+
+    /// What a record of the source is called in the module.
+    fn name_of(&self, id: Id, of: &Rc<[Type]>) -> String {
+        let DeclKind::Record { fields, .. } = &self.app.decls[id].kind else {
+            return self.means(&Type::Named(id, of.clone()), &mut vec![]);
+        };
+        let fields: Vec<String> = fields
+            .iter()
+            .map(|field| {
+                let ty = self.means(&field.ty.fill(id, of), &mut vec![]);
+                format!("{}: {ty}", field.name)
+            })
+            .collect();
+        // Not `means`, which only names it.
+        let own = self.means(&Type::Named(id, of.clone()), &mut vec![id]);
+        format!("{own} {{ {} }}", fields.join(", "))
     }
 
     fn is_reference(&self, ty: u16) -> bool {
@@ -416,6 +603,7 @@ impl<'t> Types<'t> {
                 slots: vec![number],
             },
             cases: vec![],
+            called: vec![],
         });
         self.by_type.insert(ty.clone(), self.functions.len() - 1);
         self.functions.len() - 1
@@ -434,6 +622,35 @@ impl<'t> Types<'t> {
             let (record, slots) = (functions.record, functions.shared.slots.clone());
             if let Some(own) = self.records.get_mut(usize::from(record)) {
                 *own = slots;
+            }
+        }
+        for scope in self.scopes.clone() {
+            let app = self.app;
+            let DeclKind::Scope { inputs, .. } = &app.decls[scope].kind else {
+                continue;
+            };
+            let key = inputs.iter().map(|input| {
+                let ty = self.stored(&input.ty);
+                // `Open` says so when it isn't good as a key.
+                self.slots(&ty).first().copied().unwrap_or(0)
+            });
+            let key = key.collect();
+            self.keys.push(key);
+        }
+        self.names = vec![String::new(); self.records.len()];
+        for ((id, of), &record) in &self.named {
+            let name = self.name_of(*id, of);
+            if let Some(own) = self.names.get_mut(usize::from(record)) {
+                *own = name;
+            }
+        }
+        for functions in &self.functions {
+            // The number of a function in an old value has to mean the same one.
+            let inputs = functions.inputs.clone().into();
+            let ty = Type::Fn(inputs, functions.result.clone().into());
+            let name = self.means(&ty, &mut vec![]) + " " + &functions.called.join(", ");
+            if let Some(own) = self.names.get_mut(usize::from(functions.record)) {
+                *own = name;
             }
         }
     }

@@ -13,8 +13,8 @@ structure Write where
   owner : Option (Nat × Nat)
   cell : Cell
   val : Val
-  /-- The event that wrote it. This never changes. -/
-  event : Nat
+  /-- The event that wrote it. This never changes. None wrote the first values. -/
+  event : Option Nat
 
 /-- Newest first -/
 abbrev Log := List Write
@@ -38,14 +38,18 @@ def Write.give (task to part : Nat) (w : Write) : Write :=
   | some (x, _) => if x = task then { w with owner := some (to, part) } else w
   | none => w
 
+/-- Some task can still take back the newest write to this cell. -/
+def held (c : Cell) (log : Log) : Bool := ((log.find? (·.cell = c)).bind (·.owner)).isSome
+
 /-- `event` is the one that goes on in this step. -/
 def Op.log (event : Nat) (log : Log) : Op → Log
-  | .write task part c v => ⟨some (task, part), c, v, event⟩ :: log
+  | .write task part c v => ⟨some (task, part), c, v, some event⟩ :: log
   | .make => log
   | .back task part => log.filter (·.stays fun t p => t = task && part ≤ p)
   | .settle task => log.map (·.settle task)
   | .give task to part => log.map (·.give task to part)
   | .keep which => log.filter (·.cell.kept which)
+  | .first scope name n => if held (.slot scope name) log then log else ⟨none, .slot scope name, .num n, none⟩ :: log
 
 /-! ## The newest write -/
 
@@ -538,6 +542,51 @@ theorem Law.keep {m : Mem} (h : Law m log) (keep : Cell → Bool) (rows : Nat) :
         have := (List.mem_filter.mp hn).2
         simp [hnc, hc] at this
 
+/-- A note for a cell is there exactly while somebody can take back its newest write. -/
+theorem noted_held {notes : List Note} {log : Log} (h : Fits c notes log) : notes.any (·.cell = c) = held c log := by
+  cases hn : notes.any (·.cell = c) with
+  | false =>
+    have := (fits_none fun n hm hc => by
+      have := List.any_eq_false.mp hn n hm
+      simp [hc] at this).mp h
+    unfold held
+    unfold newest at this
+    cases hf : log.find? (·.cell = c) with
+    | none => rfl
+    | some w => simp [this w hf]
+  | true =>
+    induction notes with
+    | nil => cases hn
+    | cons n rest ih =>
+      by_cases hc : n.cell = c
+      · obtain ⟨mine, older, rfl, hm, ho, _, _⟩ := (fits_here hc).mp h
+        obtain ⟨w, hw, hwc, hf⟩ := newest_front hm older
+        unfold newest at hf
+        simp [held, hf, ho w hw hwc]
+      · exact ih ((fits_there hc).mp h) (by simpa [hc] using hn)
+
+theorem Law.first {m : Mem} (h : Law m log) (scope name : Nat) (n : Int) (event : Nat) :
+    Law (m.act (.first scope name n)) ((Op.first scope name n).log event log) := by
+  simp only [Mem.act, Op.log, noted_held (h.notes (.slot scope name))]
+  split
+  · exact h
+  · next hh =>
+    constructor
+    · intro d
+      simp only [look_put, last, h.cells]
+    · intro d
+      by_cases hd : d = .slot scope name
+      · subst hd
+        rw [fits_none]
+        · intro w hw
+          simp only [newest, List.find?_cons, decide_true] at hw
+          cases hw; rfl
+        · intro x hx hc
+          apply hh
+          rw [← noted_held (h.notes (.slot scope name))]
+          exact List.any_eq_true.mpr ⟨x, hx, by simp [hc]⟩
+      · exact Fits.skip (front := [⟨none, .slot scope name, .num n, none⟩]) (by simpa using Ne.symm hd) (h.notes d)
+
 theorem act_law {m : Mem} (h : Law m log) (event : Nat) (op : Op) : Law (m.act op) (op.log event log) := by
   cases op with
   | write => exact h.write
@@ -546,6 +595,7 @@ theorem act_law {m : Mem} (h : Law m log) (event : Nat) (op : Op) : Law (m.act o
   | settle task => exact h.settle task
   | give task to part => exact ⟨fun c => by simp only [Op.log, last_give]; exact h.cells c, fun c => give_fits (h.notes c)⟩
   | keep keep => exact h.keep (Cell.kept keep) m.rows
+  | first scope name n => exact h.first scope name n event
 
 theorem acts_law {m : Mem} (h : Law m log) (event : Nat) (ops : List Op) :
     Law (ops.foldl Mem.act m) (ops.foldl (Op.log event) log) := by
@@ -609,13 +659,6 @@ theorem fits_move (h : ∀ r, p (p r) = r) {notes : List Note} {log : Log} (hf :
 
 /-! ## Every order of steps -/
 
-/-- The task that goes on in a step -/
-def Control.acts (k : Control) : Step → Option Task
-  | .go => k.running
-  | .wake id => k.tasks.find? (·.id = id)
-  | .answer call _ => k.tasks.find? (·.wait = .call call)
-  | _ => none
-
 /-- The event that goes on in a step -/
 def Control.event (k : Control) (s : Step) : Nat := ((k.acts s).map Task.root).getD 0
 
@@ -658,11 +701,15 @@ theorem run_law {e : Engine} (h : Law e.mem log) (steps : List Step) : Law (e.ru
   | nil => exact h
   | cons s rest ih => exact ih (step_law h s)
 
-/-- **For every order of steps:** a cell holds what the newest write left that wasn't taken back, or zero. `Op.log` says
-what is taken back: after `else undo` all writes of that task, after a bug those since its last pause. -/
+/-- The first values of the app -/
+def Module.begins (m : Module) : Log := (m.first (fun _ _ => true) 1 0).foldl (Op.log 0) []
+
+/-- **For every order of steps:** a cell holds what the newest write left that wasn't taken back. Without one it holds its
+first value, or zero. `Op.log` says what is taken back: after `else undo` all writes of that event, after a bug those since
+the task's last pause. -/
 theorem state_is_history (m : Module) (steps : List Step) (c : Cell) :
-    look c ((Engine.begin m).run steps).mem.cells = last c ((Engine.begin m).history [] steps) :=
-  (run_law ⟨fun _ => rfl, fun _ => by simp [Engine.begin, Fits, newest]⟩ steps).cells c
+    look c ((Engine.begin m).run steps).mem.cells = last c ((Engine.begin m).history m.begins steps) :=
+  (run_law (acts_law ⟨fun _ => rfl, fun _ => by simp [Fits, newest]⟩ 0 _) steps).cells c
 
 /-- So `else undo` leaves in each cell what the newest write of another task put there. -/
 theorem undo_leaves_others {m : Mem} (h : Law m log) (task : Nat) (c : Cell) :

@@ -2,7 +2,8 @@
 
 namespace Drip
 
-/-- What a register, field, item or key holds. The numbers are places in `Module.types` and `Module.records`. -/
+/-- What a register, field, item or key holds. The numbers are places in `Module.types` and `Module.records`, and the
+number of a kind of scope. -/
 inductive Ty where
   | int
   | num
@@ -12,6 +13,7 @@ inductive Ty where
   | map (key value : UInt16)
   | record (record : UInt16)
   | opt (value : UInt16)
+  | scope (kind : UInt16)
   deriving DecidableEq, Repr, Inhabited
 
 inductive Op where
@@ -27,6 +29,8 @@ inductive Op where
   | NewL | LenL | GetL | TryL | GetLF | Each | SumF | SetL | Push | Insert | Append | RemoveL
   | NewM | LenM | TryM | SetM | RemoveM | KeyM
   | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT
+  | GetS | SetS | KeyS | Outer | Current | Open | Close
+  | Ask | Single | Together | Undo | Quit
   deriving DecidableEq, Repr, Inhabited
 
 /-- Each operation at its number in the module file. -/
@@ -42,7 +46,9 @@ def Op.all : Array Op := #[
   .New, .NoRow, .GetF, .SetF,
   .NewL, .LenL, .GetL, .TryL, .GetLF, .Each, .SumF, .SetL, .Push, .Insert, .Append, .RemoveL,
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
-  .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT]
+  .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT,
+  .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
+  .Ask, .Single, .Together, .Undo, .Quit]
 
 structure Ins where
   op : Op
@@ -62,14 +68,65 @@ structure Func where
   results : Array UInt16 := #[]
   regs : Array UInt16 := #[]
   code : Array Ins := #[]
+  /-- It may wait for the engine. -/
+  pauses : Bool := false
+  /-- It may change states and fields, and open and close scopes. -/
+  sets : Bool := false
+  /-- It runs in the scope of its first input. -/
+  inside : Bool := false
   deriving Inhabited
 
 /-- How far the first input is after `a` of a `Call`. -/
 @[inline] def Func.beforeInputs (f : Func) : Nat := max f.results.size 1
 
+structure Record where
+  name : String := ""
+  /-- The type of each field -/
+  fields : Array UInt16 := #[]
+  deriving Inhabited
+
+/-- A kind of scope. Its number is its place in `Module.scopes` plus 1, and 0 is the app. -/
+structure Kind where
+  name : String := ""
+  /-- The kind it's inside of -/
+  parent : UInt16 := 0
+  key : Array UInt16 := #[]
+  deriving Inhabited
+
+/-- A `state` or `saved` -/
+structure ScopeState where
+  /-- The kind of scope it belongs to -/
+  scope : UInt16 := 0
+  name : String := ""
+  /-- The type as the language has it -/
+  means : String := ""
+  saved : Bool := false
+  /-- The function that gives its first values, and so says which types it holds -/
+  first : UInt32 := 0
+  deriving Inhabited
+
+structure Effect where
+  name : String := ""
+  inputs : Array UInt16 := #[]
+  results : Array UInt16 := #[]
+  deriving Inhabited
+
+/-- A function that the engine can start as a task -/
+structure Start where
+  name : String := ""
+  func : UInt32 := 0
+  after : Bool := false
+  deriving Inhabited
+
 structure Module where
   types : Array Ty := #[]
-  records : Array (Array UInt16) := #[]
+  records : Array Record := #[]
+  scopes : Array Kind := #[]
+  states : Array ScopeState := #[]
+  effects : Array Effect := #[]
+  starts : Array Start := #[]
+  /-- The functions of each `Together` -/
+  groups : Array (Array UInt32) := #[]
   ints : Array Int64 := #[]
   nums : Array Float := #[]
   texts : Array String := #[]

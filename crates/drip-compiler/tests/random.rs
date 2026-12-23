@@ -189,6 +189,14 @@ fn same(a: &Value, b: &Value) -> End {
     Ok(V::Bool(a == b))
 }
 
+/// The parts of a text between each `at`. An empty one gives each character.
+fn parts(all: &Value, at: &Value) -> Vec<String> {
+    match text(at).as_str() {
+        "" => text(all).chars().map(String::from).collect(),
+        at => text(all).split(at).map(String::from).collect(),
+    }
+}
+
 const INTS: [Type; 3] = [Type::Int; 3];
 
 type Form = (
@@ -365,6 +373,65 @@ const FORMS: &[Form] = &[
         &[Type::Text, Type::Text],
         &["\"{", "}{", "}\""],
         |_, v| Ok(V::Text(format!("{}{}", text(&v[0]), text(&v[1])))),
+    ),
+    (
+        Type::Text,
+        &[Type::Text, Type::Int, Type::Int],
+        // Only sometimes a part that isn't there
+        &["\"a{", "}\".slice(", " % 2, ", " % 2 + 1)"],
+        |_, v| {
+            let all = format!("a{}", text(&v[0]));
+            let (from, to) = (int(&v[1]).rem_euclid(2), int(&v[2]).rem_euclid(2) + 1);
+            if to > all.chars().count() as i64 {
+                return Err("Range");
+            }
+            let part = all.chars().skip(from as usize);
+            Ok(V::Text(part.take((to - from) as usize).collect()))
+        },
+    ),
+    (
+        Type::Text,
+        &[Type::Text, Type::Text, Type::Text],
+        &["", ".split(", ").join(", ")"],
+        |_, v| Ok(V::Text(parts(&v[0], &v[1]).join(text(&v[2])))),
+    ),
+    (
+        Type::Text,
+        &[Type::Text, Type::Text],
+        &["", ".split(", ").sort().join(\"-\")"],
+        |_, v| {
+            let mut all = parts(&v[0], &v[1]);
+            all.sort();
+            Ok(V::Text(all.join("-")))
+        },
+    ),
+    (
+        Type::Int,
+        &[Type::Text, Type::Text],
+        &["", ".split(", ").len"],
+        |_, v| whole(Some(parts(&v[0], &v[1]).len() as i64)),
+    ),
+    (
+        Type::Bool,
+        &[Type::Text, Type::Text],
+        &["(", " < ", ")"],
+        |_, v| Ok(V::Bool(text(&v[0]) < text(&v[1]))),
+    ),
+    (
+        Type::Bool,
+        &[Type::Text, Type::Text],
+        &["", ".has(", ")"],
+        |_, v| Ok(V::Bool(text(&v[0]).contains(text(&v[1])))),
+    ),
+    (
+        Type::Maybe,
+        &[Type::Text, Type::Text],
+        &["", ".find(", ")"],
+        |_, v| {
+            let all = text(&v[0]);
+            let at = all.find(text(&v[1]));
+            Ok(V::Maybe(at.map(|at| all[..at].chars().count() as i64)))
+        },
     ),
     (Type::List, &INTS, &["[", ", ", ", ", "]"], |_, v| {
         Ok(V::List(v.iter().map(int).collect()))

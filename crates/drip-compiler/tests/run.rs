@@ -1,7 +1,11 @@
 //! Programs and what they give: from source to a module, through its check, and through the interpreter.
 
-use drip_compiler::{Source, build, check, typed::DeclKind};
-use drip_vm::{Limits, Vm};
+use drip_compiler::{Source, build, build_to_run, check, typed::DeclKind};
+use drip_vm::Limits;
+use live::Outcome;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
 
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
@@ -37,25 +41,21 @@ fn run_with(text: &str, limits: Limits) -> String {
         let errors: Vec<String> = errors.iter().map(|it| it.show_in(&files)).collect();
         errors.join("\n")
     };
-    let mut built = match build(&app, &[main]) {
+    let mut built = match build_to_run(&app, &[main]) {
         Ok(built) => built,
         Err(errors) => return shown(&errors),
     };
-    let func = match &built.runs[0].func {
-        Ok(func) => *func,
-        Err(errors) => return shown(errors),
-    };
-    let mut vm = Vm::new(built.module.clone(), limits);
-    match vm.run(func, &[]) {
-        Err(failure) => format!("bug {:?}", failure.bug),
-        Ok(values) => {
-            let both = values.iter().zip(&built.module.funcs[func].results);
-            let results: Vec<String> = both.map(|(&value, &ty)| vm.show(value, ty)).collect();
-            match built.show(main, &results) {
-                Ok(text) => text,
-                Err(message) => format!("error {message}"),
-            }
-        }
+    if let Err(errors) = &built.runs[0].func {
+        return shown(errors);
+    }
+    match live::run(built.module.clone(), &built.runs[0].start, limits, |_| true) {
+        Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
+        Outcome::Gave(results) => match built.show(main, &results) {
+            Ok(text) => text,
+            Err(message) => format!("error {message}"),
+        },
+        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
+        Outcome::Needs(effect) => format!("needs {effect}"),
     }
 }
 
@@ -102,16 +102,13 @@ fn the_same_source_gives_the_same_module() {
 #[test]
 fn what_can_not_run_yet_says_so() {
     let programs = [
-        ("state n = 1\nfn main() -> int { n }", "State can't run yet"),
-        ("state n = 1\nfn main() { n += 1 }", "State can't run yet"),
-        ("fn main() { wait(1s) }", "`wait` can't run yet"),
         (
-            "fn main() -> time { Clock.now() }",
-            "Effects such as `Clock.now` can't run yet",
+            "scope A(key n: int) { }\nfn main() { A.forget(1) }",
+            "`forget` can't run yet",
         ),
         (
-            "fn main() -> int { one() }\nsingle fn one() -> int { 1 }",
-            "A `single fn` can't run yet",
+            "source all: [int] = load()\nfn load() -> [int]! {\n  wait(1s)\n  return []\n}\nfn main() { all.refresh() }",
+            "can't run yet",
         ),
         (
             "screen Home() { text(\"a\") }\nfn main() { go(Home()) }",

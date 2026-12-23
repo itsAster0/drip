@@ -12,4 +12,5 @@ unsafe_code = "forbid"
 drip-code = { path = "../drip-code" }
 
 [dev-dependencies]
+drip-engine = { path = "../drip-engine" }
 drip-vm = { path = "../drip-vm" }

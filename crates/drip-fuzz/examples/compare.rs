@@ -2,7 +2,7 @@
 //! them damaged. `compare run <bytes of an event> [work]` reads such a stream and writes a line for each. With `work` it
 //! cleans up all the time, in pieces of this much. `model/compare` runs both sides.
 
-use drip_code::{Bug, check, decode, encode};
+use drip_code::{Bug, Op, check, decode, encode};
 use drip_vm::{Limits, Vm};
 use std::io::{self, BufWriter, Read, Write};
 
@@ -10,6 +10,11 @@ fn line(bytes: &[u8], event: usize, work: Option<usize>) -> String {
     let Some(module) = decode(bytes).and_then(check).ok() else {
         return "refused".into();
     };
+    // Only an engine can run it. `apps.rs` does that.
+    let mut all = module.funcs.iter().flat_map(|f| &f.code);
+    if all.any(|ins| ins.op as u8 >= Op::GetS as u8) {
+        return "asks".into();
+    }
     let Some(func) = module.funcs.first().filter(|f| f.inputs == 0) else {
         return "refused".into();
     };
@@ -46,7 +51,12 @@ fn main() -> io::Result<()> {
         "make" => {
             let (count, seed): (u64, u64) = (args[1].parse().unwrap(), args[2].parse().unwrap());
             for seed in seed..seed + count {
-                let mut bytes = encode(&drip_fuzz::random_module(seed));
+                // A quarter has tasks and states, and a quarter of these is damaged too.
+                let mut bytes = encode(&if seed / 4 % 4 == 0 {
+                    drip_fuzz::random_tasks(seed, seed)
+                } else {
+                    drip_fuzz::random_module(seed)
+                });
                 if seed.is_multiple_of(4) {
                     bytes = drip_fuzz::damage(&bytes, seed);
                 }

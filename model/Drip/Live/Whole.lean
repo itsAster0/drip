@@ -10,9 +10,9 @@ namespace Drip.Live
 variable {k k' : Control} {t t' : Task} {log log' : Log}
 
 structure Owned (k : Control) (log : Log) : Prop where
-  theirs : ∀ w ∈ log, ∀ x p, w.owner = some (x, p) → ∃ t ∈ k.all, t.id = x ∧ t.root = w.event
-  final : ∀ w ∈ log, w.owner = none → ∀ t ∈ k.all, AllThere k.tasks t → t.root ≠ w.event
-  old : ∀ w ∈ log, w.event < k.next
+  theirs : ∀ w ∈ log, ∀ x p, w.owner = some (x, p) → ∃ t ∈ k.all, t.id = x ∧ some t.root = w.event
+  final : ∀ w ∈ log, w.owner = none → ∀ t ∈ k.all, AllThere k.tasks t → some t.root ≠ w.event
+  old : ∀ w ∈ log, ∀ ev, w.event = some ev → ev < k.next
 
 /-- Every event that goes on was there before, or is new. -/
 structure Later (k k' : Control) : Prop where
@@ -21,9 +21,9 @@ structure Later (k k' : Control) : Prop where
 
 /-- What a step may do to a write: nothing, give it to another task of the event, or make it final when the event is over. -/
 theorem Owned.change (h : Owned k log) (l : Later k k') (hw : ∀ w ∈ log', ∃ w₀ ∈ log, w.event = w₀.event ∧
-    ((w.owner = w₀.owner ∧ ∀ x p, w₀.owner = some (x, p) → ∃ t ∈ k'.all, t.id = x ∧ t.root = w₀.event) ∨
-     (∃ t ∈ k'.all, ∃ p, w.owner = some (t.id, p) ∧ t.root = w₀.event) ∨
-     (w.owner = none ∧ ∀ t ∈ k'.all, AllThere k'.tasks t → t.root ≠ w₀.event))) : Owned k' log' := by
+    ((w.owner = w₀.owner ∧ ∀ x p, w₀.owner = some (x, p) → ∃ t ∈ k'.all, t.id = x ∧ some t.root = w₀.event) ∨
+     (∃ t ∈ k'.all, ∃ p, w.owner = some (t.id, p) ∧ some t.root = w₀.event) ∨
+     (w.owner = none ∧ ∀ t ∈ k'.all, AllThere k'.tasks t → some t.root ≠ w₀.event))) : Owned k' log' := by
   refine ⟨?_, ?_, ?_⟩
   · intro w hin x p ho
     obtain ⟨w₀, h₀, he, hc⟩ := hw w hin
@@ -40,12 +40,12 @@ theorem Owned.change (h : Owned k log) (l : Later k k') (hw : ∀ w ∈ log', �
     rcases hc with ⟨hs, _⟩ | ⟨_, _, q, hs, _⟩ | ⟨_, hf⟩
     · rcases l.tasks t ht hall with ⟨x, hx, hxa, hr⟩ | hr
       · exact hr ▸ h.final w₀ h₀ (hs ▸ ho) x hx hxa
-      · exact fun he => absurd (h.old w₀ h₀) (Nat.not_lt_of_le (he ▸ hr))
+      · exact fun he => absurd (h.old w₀ h₀ _ he.symm) (Nat.not_lt_of_le hr)
     · rw [hs] at ho; cases ho
     · exact hf t ht hall
-  · intro w hin
+  · intro w hin ev hev
     obtain ⟨w₀, h₀, he, _⟩ := hw w hin
-    exact he ▸ Nat.lt_of_lt_of_le (h.old w₀ h₀) l.next
+    exact Nat.lt_of_lt_of_le (h.old w₀ h₀ ev (he ▸ hev)) l.next
 
 /-- Nothing happens to the writes. -/
 theorem Owned.keep (h : Owned k log) (l : Later k k')
@@ -53,13 +53,51 @@ theorem Owned.keep (h : Owned k log) (l : Later k k')
   h.change l fun w hw => ⟨w, hw, rfl, .inl ⟨rfl, fun x p ho => by
     obtain ⟨t, ht, hi, hr⟩ := h.theirs w hw x p ho
     obtain ⟨t', ht', hi', hr'⟩ := stay t ht
-    exact ⟨t', ht', hi'.trans hi, hr'.trans hr⟩⟩⟩
+    exact ⟨t', ht', hi'.trans hi, hr' ▸ hr⟩⟩⟩
 
 theorem Owned.filter (h : Owned k log) (q : Write → Bool) : Owned k (log.filter q) :=
   ⟨fun w hw => h.theirs w (List.mem_filter.mp hw).1, fun w hw => h.final w (List.mem_filter.mp hw).1,
     fun w hw => h.old w (List.mem_filter.mp hw).1⟩
 
+theorem Owned.fewer (h : Owned k log) (hs : ∀ w ∈ log', w ∈ log) : Owned k log' :=
+  ⟨fun w hw => h.theirs w (hs w hw), fun w hw => h.final w (hs w hw), fun w hw => h.old w (hs w hw)⟩
+
 /-! ## What lists of operations do to a write -/
+
+/-- Taking back only leaves writes out: all those of the tasks. -/
+theorem backs_mem {l : List Task} {ev : Nat} (h : w ∈ (l.map fun x => Op.back x.id 0).foldl (Op.log ev) log) :
+    w ∈ log ∧ ∀ x ∈ l, ∀ p, w.owner ≠ some (x.id, p) := by
+  induction l generalizing log with
+  | nil => exact ⟨h, by simp⟩
+  | cons x l ih =>
+    have := ih h
+    have hw := List.mem_filter.mp this.1
+    refine ⟨hw.1, fun y hy p ho => ?_⟩
+    rcases List.mem_cons.mp hy with rfl | hy
+    · simp [Write.stays, ho] at hw
+    · exact this.2 y hy p ho
+
+theorem backs_owned {l : List Task} {ev : Nat} (h : Owned k log) :
+    Owned k ((l.map fun x => Op.back x.id 0).foldl (Op.log ev) log) := h.fewer fun _ hw => (backs_mem hw).1
+
+/-- First values belong to no event. -/
+theorem firsts_owned {ops : List Op} {ev : Nat} (hf : ∀ op ∈ ops, ∃ scope name n, op = .first scope name n) (h : Owned k log) :
+    Owned k (ops.foldl (Op.log ev) log) := by
+  induction ops generalizing log with
+  | nil => exact h
+  | cons op ops ih =>
+    refine ih (fun op hop => hf op (by simp [hop])) ?_
+    obtain ⟨scope, name, n, rfl⟩ := hf op (by simp)
+    simp only [Op.log]
+    split
+    · exact h
+    · refine ⟨fun w hw x p ho => ?_, fun w hw ho t ht ha => ?_, fun w hw ev he => ?_⟩ <;> rcases List.mem_cons.mp hw with rfl | hw
+      · cases ho
+      · exact h.theirs w hw x p ho
+      · simp
+      · exact h.final w hw ho t ht ha
+      · cases he
+      · exact h.old w hw ev he
 
 theorem settles_mem {ids : List Nat} {ev : Nat} (h : w ∈ (ids.map Op.settle).foldl (Op.log ev) log) :
     ∃ w₀ ∈ log, w.event = w₀.event ∧ ((w.owner = w₀.owner ∧ ∀ x p, w₀.owner = some (x, p) → x ∉ ids) ∨
@@ -243,7 +281,7 @@ theorem over_owned (hg : TasksGood k.next k.code (t :: k.tasks)) (h : Nested k.t
         have : y = t := same_task hg hy List.mem_cons_self (hyi.trans (List.mem_singleton.mp hm))
         obtain ⟨u, hu, rfl⟩ := List.mem_map.mp (show z ∈ List.map _ _ from hz)
         rw [← (free_placed [t.id] a.outside u).root, ← hyr, this]
-        exact hlast u hu
+        exact fun he => hlast u hu (Option.some.inj he)
 
 /-! ## Stopping -/
 
@@ -288,7 +326,7 @@ theorem stop_owned (hg : TasksGood k.next k.code k.all) (hn : Nest k) (which : T
       have hu := List.mem_filter.mp hu
       have : y = u := same_task hg hy (List.mem_append.mpr (.inr hu.1)) (hyi.trans hui.symm)
       subst this
-      have hroot : z.root = y.root := hroot.trans hyr.symm
+      have hroot : z.root = y.root := Option.some.inj (hroot.trans hyr.symm)
       rcases List.mem_append.mp hz with hz | hz
       · -- The running task goes on only if nobody of its event was stopped.
         have hrun : k.running = some z := Option.mem_toList.mp hz
@@ -359,7 +397,7 @@ theorem stopped_owned (hg : TasksGood k.next k.code (t :: k.tasks)) (h : Nested 
           rw [same_task hg hy (List.mem_cons_of_mem _ hv.1) (hyi.trans hvi.symm)]
           exact whole v hv.2
       rw [← hur, ← hyr, this]
-      exact hne
+      exact fun he => hne (Option.some.inj he)
 
 /-! ## The other steps of a task -/
 
@@ -387,14 +425,15 @@ theorem write_owned (hg : Good (k.with t)) (hr : Runs k.tasks k.next t) (hl : Ow
     rcases List.mem_cons.mp hw with rfl | hw
     · cases ho
     · exact hl.final w hw ho
-  · intro w hw
+  · intro w hw ev hev
     rcases List.mem_cons.mp hw with rfl | hw
-    · show t.root < k.next
+    · cases hev
+      show t.root < k.next
       unfold Task.root
       cases he : t.outers.getLast? with
       | none => exact (hg.tasks.known t List.mem_cons_self).1
       | some o => exact hr.old o (List.mem_of_getLast? he)
-    · exact hl.old w hw
+    · exact hl.old w hw ev hev
 
 /-- More tasks: new events, or parts of the one that runs -/
 theorem more_owned (hr : Runs k.tasks k.next t) (h : Nested k.tasks k.next) (hl : Owned (k.with t) log) (new : List Task)
@@ -451,7 +490,11 @@ theorem open_owned (hg : TasksGood k.next k.code k.all) (hn : Nest k) (chain : L
   · exact h
   · split
     · exact h
-    · exact (shut_owned hg hn _ ev h).scopes rfl rfl (Nat.le_succ _)
+    · simp only [List.foldl_append]
+      refine Owned.scopes (k := (k.shut (·.isIn chain kind)).control) (firsts_owned ?_ (shut_owned hg hn _ ev h)) rfl rfl (Nat.le_succ k.next)
+      intro op hop
+      obtain ⟨c, _, hop⟩ := List.mem_flatMap.mp hop
+      exact ⟨_, first_ops _ _ _ _ op hop⟩
 
 theorem split_mem (t : Task) (id place : Nat) (parts : List (Nat × Val)) :
     ∀ x ∈ t.split id place parts, id ≤ x.id ∧ x.root = t.root := by
@@ -551,13 +594,25 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
           rw [this] at hno
           cases hno
   | enter up kind key =>
-    have hk : TasksGood k.next k.code (k.with t).all := hg.tasks
-    have := open_owned (k := k.with t) hk ⟨h, fun x hx => by cases hx; exact hr⟩ (t.scopes.drop up) kind key t.root hl
-    rw [open_with, open_with_ops] at this
-    exact go_owned (k := (k.openScope (t.scopes.drop up) kind key).control) this .rfl
+    simp only [exec]
+    split
+    · exact stopped_owned hg.tasks h _ hl
+    · split
+      · have hl' : Owned (({ k with next := k.next + 1 } : Control).with t) log := hl.scopes rfl rfl (Nat.le_succ _)
+        exact over_owned (k := { k with next := k.next + 1 }) (hg.tasks.mono (Nat.le_succ _)) h hr _ _ _ _ (hl'.filter _)
+      · have hk : TasksGood k.next k.code (k.with t).all := hg.tasks
+        have := open_owned (k := k.with t) hk ⟨h, fun x hx => by cases hx; exact hr⟩ (t.scopes.drop up) kind key t.root hl
+        rw [open_with, open_with_ops] at this
+        exact go_owned (k := (k.openScope (t.scopes.drop up) kind key).control) this .rfl
   | exit up kind =>
     have := shut_owned (k := k.with t) hg.tasks ⟨h, fun x hx => by cases hx; exact hr⟩ (·.isIn (t.scopes.drop up) kind) t.root hl
     exact go_owned (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) this .rfl
+  | undo => exact go_owned (backs_owned hl) .rfl
+  | quit =>
+    simp only [exec]
+    split
+    · exact over_owned hg.tasks h hr _ _ _ _ (backs_owned hl)
+    · exact stopped_owned hg.tasks h _ hl
   | done a =>
     refine over_owned hg.tasks h hr _ _ _ _ ?_
     split
@@ -583,9 +638,9 @@ theorem resume_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Ru
   | failed =>
     simp only [resume]
     split
-    · exact over_owned hg.tasks h hr _ _ _ _ (hl.filter _)
+    · exact over_owned hg.tasks h hr _ _ _ _ (backs_owned hl)
     · exact go_owned hl .rfl
-  | undone => exact over_owned hg.tasks h hr _ _ _ _ (hl.filter _)
+  | undone => exact over_owned hg.tasks h hr _ _ _ _ (backs_owned hl)
   | bug => exact over_owned hg.tasks h hr _ _ _ _ (hl.filter _)
 
 theorem taken_owned (hg : Good k) (hn : Nested k.tasks n) (hr : k.running = none) (ht : t ∈ k.tasks) (hl : Owned k log) :
@@ -619,7 +674,7 @@ theorem start_owned (hr : k.running = none) (hl : Owned k log) (scope fn : Nat) 
     · exact hl
   · exact hl
 
-theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : Owned k log) (s : Step) :
+theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (first : k.nextAfter = none) (hl : Owned k log) (s : Step) :
     Owned (k.outside s).control ((k.outside s).ops.foldl (Op.log (k.event s)) log) := by
   have goes {t : Task} (ht : t ∈ k.tasks) (hw : t.wait ≠ .parts) (a : Answer) (he : k.event s = t.root) :
       let p := (resume { k with tasks := k.tasks.filter (·.id ≠ t.id) } t a).tidy
@@ -631,9 +686,11 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : 
   | wake id =>
     simp only [Control.outside]
     split
-    · next hf =>
+    · next t hf =>
       split
-      · next hw => exact goes (List.mem_of_find?_eq_some hf) (by simp [hw]) _ (by simp [Control.event, Control.acts, hf])
+      · next hw => exact goes (List.mem_of_find?_eq_some hf) (by simp [hw]) _ (by
+        have hy : t.ready = true := by unfold Task.ready; rw [hw]
+        simp [Control.event, Control.acts, hr, first, hf, Option.filter_some, hy])
       · exact hl
     · exact hl
   | answer call a =>
@@ -642,7 +699,7 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : 
     · next hf =>
       have hw := List.find?_some hf
       simp only [decide_eq_true_eq] at hw
-      exact goes (List.mem_of_find?_eq_some hf) (by simp [hw]) _ (by simp only [Control.event, Control.acts, hf]; rfl)
+      exact goes (List.mem_of_find?_eq_some hf) (by simp [hw]) _ (by simp only [Control.event, Control.acts, hr, first, hf]; rfl)
     · exact hl
   | refresh scope name =>
     simp only [Control.outside]
@@ -671,16 +728,19 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : 
     simp only
     split
     · exact hl
-    · simp only [List.foldl_append]
-      exact ((stop_owned hg.tasks hn _ _ hl).filter _).scopes rfl rfl (Nat.le_succ _)
+    · simp only [List.foldl_append, List.foldl_cons]
+      refine Owned.scopes (firsts_owned ?_ ((stop_owned hg.tasks hn _ _ hl).filter _)) rfl rfl (Nat.le_succ _)
+      intro op hop
+      obtain ⟨c, _, hop⟩ := List.mem_flatMap.mp hop
+      exact ⟨_, first_ops _ _ _ _ op hop⟩
   | go => exact hl
   | move => exact hl
   | cut => exact hl
 
 theorem step_owned {e : Engine} (hg : Good e.control) (hn : Nest e.control) (hl : Owned e.control log) (s : Step) :
     Owned (e.step s).1.control (e.log log s) := by
-  have planned : Owned (plan e.control e.mem s).control ((plan e.control e.mem s).ops.foldl (Op.log (e.control.event s)) log) := by
-    unfold plan
+  have acted : Owned (act e.control e.mem s).control ((act e.control e.mem s).ops.foldl (Op.log (e.control.event s)) log) := by
+    unfold act
     split
     · next t hr =>
       split
@@ -690,11 +750,19 @@ theorem step_owned {e : Engine} (hg : Good e.control) (hn : Nest e.control) (hl 
         · have hk : ({ e.control with running := none } : Control).with t = e.control := by
             cases hc : e.control; simp only [hc] at hr; simp [hr]
           have := exec_owned (k := { e.control with running := none }) (hk ▸ hg) hn.waits (hn.runs t hr) (hk ▸ hl) e.mem
-          simp only [Control.event, Control.acts, hr, Option.map_some, Option.getD_some]
+          simp only [Control.event, Control.acts, hr, ite_true, Option.map_some, Option.getD_some]
           exact tidy_owned (this _)
         · exact hl
       · exact hl
-    · next hr => exact outside_owned hg hn hr hl s
+    · next hr =>
+      split
+      · next scope fn _ =>
+        split
+        · exact start_owned (k := { e.control with due := e.control.due.erase (scope, fn) }) hr (hl.scopes rfl rfl (Nat.le_refl _)) ..
+        · exact hl
+      · next hd => exact outside_owned hg hn hr hd hl s
+  have planned : Owned (plan e.control e.mem s).control ((plan e.control e.mem s).ops.foldl (Op.log (e.control.event s)) log) :=
+    acted.scopes rfl rfl (Nat.le_refl _)
   cases s with
   | move i j =>
     simp only [Engine.step, Engine.log]
@@ -735,52 +803,85 @@ def Undoes (t : Task) (s : Step) : Prop :=
   s = .wake t.id ∧ (t.wait = .got .undone ∨ t.wait = .got .failed ∧ t.undo = true) ∨
   ∃ c, s = .answer c none ∧ t.wait = .call c ∧ t.undo = true
 
-/-- **When an event is undone, nothing of it is left**: no write that it or any of its parts ever made, however long ago
-these ended. What a cell holds then is in `state_is_history`. -/
+theorem begins_owned (m : Module) : Owned (Engine.begin m).control m.begins :=
+  firsts_owned (fun op hop => ⟨1, first_ops _ _ _ _ op hop⟩) ⟨by simp, by simp, by simp⟩
+
+theorem history_owned (m : Module) (steps : List Step) :
+    Owned ((Engine.begin m).run steps).control ((Engine.begin m).history m.begins steps) :=
+  run_owned (begin_good m).1 (begin_good m).2 (begin_nest m) (begins_owned m) steps
+
+/-- No other operation brings a write of an event. -/
+theorem events_mem {ops : List Op} {ev : Nat} (hno : ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v) {log : Log}
+    (hw : w ∈ ops.foldl (Op.log ev) log) : w.event = none ∨ ∃ w₀ ∈ log, w₀.event = w.event := by
+  induction ops generalizing log with
+  | nil => exact .inr ⟨w, hw, rfl⟩
+  | cons op ops ih =>
+    refine (ih (fun op hop => hno op (by simp [hop])) hw).elim .inl fun ⟨w₁, h₁, he⟩ => ?_
+    cases op with
+    | write task part c v => exact absurd rfl (hno _ (by simp) task part c v)
+    | make => exact .inr ⟨w₁, h₁, he⟩
+    | back => exact .inr ⟨w₁, (List.mem_filter.mp h₁).1, he⟩
+    | first scope name n =>
+      simp only [Op.log] at h₁
+      split at h₁
+      · exact .inr ⟨w₁, h₁, he⟩
+      · rcases List.mem_cons.mp h₁ with rfl | h₁
+        · exact .inl he.symm
+        · exact .inr ⟨w₁, h₁, he⟩
+    | settle =>
+      obtain ⟨w₀, h₀, rfl⟩ := List.mem_map.mp h₁
+      refine .inr ⟨w₀, h₀, he ▸ ?_⟩
+      unfold Write.settle; split <;> rfl
+    | give =>
+      obtain ⟨w₀, h₀, rfl⟩ := List.mem_map.mp h₁
+      refine .inr ⟨w₀, h₀, he ▸ ?_⟩
+      unfold Write.give; (repeat' split) <;> rfl
+    | keep => exact .inr ⟨w₁, (List.mem_filter.mp h₁).1, he⟩
+
+/-- Taking back what all tasks of an event wrote leaves nothing of it, while they are there. -/
+theorem backs_all (hl : Owned k log) (ht : t ∈ k.all) (hall : AllThere k.tasks t) {l : List Task}
+    (hall' : ∀ x ∈ k.all, x.root = t.root → x ∈ l) {ev : Nat} (hw : w ∈ (l.map fun x => Op.back x.id 0).foldl (Op.log ev) log) :
+    w.event ≠ some t.root := by
+  intro he
+  obtain ⟨hw, hno⟩ := backs_mem hw
+  cases ho : w.owner with
+  | none => exact hl.final w hw ho t ht hall he.symm
+  | some y =>
+    obtain ⟨y, p⟩ := y
+    obtain ⟨x, hx, rfl, hxr⟩ := hl.theirs w hw y p ho
+    exact hno x (hall' x hx (Option.some.inj (hxr.trans he))) p ho
+
+/-- **When an event is undone, nothing of it is left**: no write that it or any of its parts ever made, however long ago these ended,
+and whichever of them it was that failed. What a cell holds then is in `state_is_history`. -/
 theorem undo_is_whole (m : Module) (before : List Step) (s : Step) :
     let e := (Engine.begin m).run before
-    e.control.running = none → t ∈ e.control.tasks → t.outers = [] → Undoes t s →
-    ∀ w ∈ e.log ((Engine.begin m).history [] before) s, w.event ≠ t.id := by
-  intro e idle ht hevent hs w hw
+    e.control.running = none → e.control.nextAfter = none → t ∈ e.control.tasks → Undoes t s →
+    ∀ w ∈ e.log ((Engine.begin m).history m.begins before) s, w.event ≠ some t.root := by
+  intro e idle first ht hs w hw
   have h : Reached e := ⟨m, before, rfl⟩
-  have hl : Owned e.control ((Engine.begin m).history [] before) :=
-    run_owned (begin_good m).1 (begin_good m).2 (begin_nest m) ⟨by simp, by simp, by simp⟩ before
-  generalize (Engine.begin m).history [] before = log at hl hw
+  have hl : Owned e.control ((Engine.begin m).history m.begins before) := history_owned m before
+  generalize (Engine.begin m).history m.begins before = log at hl hw
   have hg := h.good.1
-  have hn := h.nest
-  have hroot : t.root = t.id := by simp [Task.root, hevent]
   have hall : e.control.all = e.control.tasks := by simp [Control.all, idle]
-  have hparts : t.wait ≠ .parts := by
-    rcases hs with ⟨_, hw | hw⟩ | ⟨_, _, hw, _⟩ <;> simp [hw]
-  -- Before the step, whatever the event wrote still belongs to this task.
-  have mine : ∀ w ∈ log, w.event = t.id → ∃ p, w.owner = some (t.id, p) := by
-    intro w hw he
-    cases ho : w.owner with
-    | none => exact absurd (hroot.trans he.symm) (hl.final w hw ho t (hall ▸ ht) (hn.waits.there t ht))
-    | some y =>
-      obtain ⟨y, p⟩ := y
-      obtain ⟨x, hx, rfl, hr⟩ := hl.theirs w hw y p ho
-      rw [hall] at hx
-      refine ⟨p, ?_⟩
-      unfold Task.root at hr
-      cases hlast : x.outers.getLast? with
-      | none => simp only [hlast, Option.getD_none] at hr; rw [hr, he]
-      | some o =>
-        simp only [hlast, Option.getD_some] at hr
-        exact absurd (hn.waits.around x hx t ht (he ▸ hr ▸ List.mem_of_getLast? hlast)).1 hparts
-  -- The step takes back all writes of the task first.
-  have back : ∃ ops, (plan e.control e.mem s).ops = .back t.id 0 :: ops ∧ ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v := by
-    have undone (k : Control) : ∃ ops, (endUndone k t).tidy.ops = .back t.id 0 :: ops ∧
-        ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v := by
-      have : k.outer t = none := by simp [Control.outer, hevent]
-      have he : (endUndone k t).ops = [.back t.id 0, .settle t.id] := by
+  let k : Control := { e.control with tasks := e.control.tasks.filter (·.id ≠ t.id) }
+  -- The step takes back all writes of the event first.
+  have back : ∃ ops, (act e.control e.mem s).ops = k.backs t ++ ops ∧ ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v := by
+    have undone : ∃ ops, (endUndone k t).tidy.ops = k.backs t ++ ops ∧ ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v := by
+      have he : ∃ ops, (endUndone k t).ops = k.backs t ++ ops ∧ ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v := by
         unfold endUndone Control.over
-        rw [this]
-        rfl
+        split
+        · refine ⟨_, rfl, fun op hop => ?_⟩
+          obtain ⟨_, _, rfl⟩ := List.mem_map.mp hop
+          simp
+        · exact ⟨_, rfl, by simp⟩
+      obtain ⟨ops, he, hno⟩ := he
       unfold Plan.tidy
       split
-      · exact ⟨[.settle t.id], he, by simp⟩
-      · exact ⟨[.settle t.id, .keep _], by simp only [he]; rfl, by simp⟩
+      · exact ⟨ops, he, hno⟩
+      · refine ⟨ops ++ [.keep _], by simp only [he, List.append_assoc]; rfl, fun op hop => ?_⟩
+        rcases List.mem_append.mp hop with hop | hop
+        · exact hno op hop
+        · rw [List.mem_singleton.mp hop]; simp
     have one {x : Task} (hx : x ∈ e.control.tasks) (he : x.id = t.id) : x = t :=
       same_task hg.tasks (hall ▸ hx) (hall ▸ ht) he
     clear hw
@@ -789,49 +890,55 @@ theorem undo_is_whole (m : Module) (before : List Step) (s : Step) :
         cases hf : e.control.tasks.find? (·.id = t.id) with
         | none => exact absurd rfl (by simpa using List.find?_eq_none.mp hf t ht : ¬t.id = t.id)
         | some x => rw [one (List.mem_of_find?_eq_some hf) (by simpa using List.find?_some hf)]
-      simp only [plan, idle, Control.outside, hf]
+      simp only [act, idle, first, Control.outside, hf]
       rcases hw with hw | ⟨hw, hu⟩
-      · simp only [hw, resume]; exact undone _
-      · simp only [hw, resume, hu, ite_true]; exact undone _
+      · simp only [hw, resume]; exact undone
+      · simp only [hw, resume, hu, ite_true]; exact undone
     · have hf : e.control.tasks.find? (·.wait = .call c) = some t := by
         cases hf : e.control.tasks.find? (·.wait = .call c) with
         | none => exact absurd hw (by simpa using List.find?_eq_none.mp hf t ht)
         | some x => rw [one_waits hg (List.mem_of_find?_eq_some hf) ht (by simpa using List.find?_some hf) hw]
-      simp only [plan, idle, Control.outside, hf, resume, hu, ite_true]
-      exact undone _
+      simp only [act, idle, first, Control.outside, hf, resume, hu, ite_true]
+      exact undone
   obtain ⟨ops, hops, hno⟩ := back
-  have hlog : e.log log s = ops.foldl (Op.log (e.control.event s)) (log.filter (·.stays fun x p => x = t.id && 0 ≤ p)) := by
-    have : e.log log s = (plan e.control e.mem s).ops.foldl (Op.log (e.control.event s)) log := by
-      rcases hs with ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl
-    rw [this, hops]
-    rfl
-  rw [hlog] at hw
-  -- No other operation brings a write.
-  have events (ops : List Op) (hno : ∀ op ∈ ops, ∀ task part c v, op ≠ .write task part c v) (log : Log) :
-      ∀ w ∈ ops.foldl (Op.log (e.control.event s)) log, ∃ w₀ ∈ log, w₀.event = w.event := by
-    induction ops generalizing log with
-    | nil => exact fun w hw => ⟨w, hw, rfl⟩
-    | cons op ops ih =>
-      intro w hw
-      obtain ⟨w₁, h₁, he⟩ := ih (fun op hop => hno op (by simp [hop])) _ w hw
-      cases op with
-      | write task part c v => exact absurd rfl (hno _ (by simp) task part c v)
-      | make => exact ⟨w₁, h₁, he⟩
-      | back => exact ⟨w₁, (List.mem_filter.mp h₁).1, he⟩
-      | settle =>
-        obtain ⟨w₀, h₀, rfl⟩ := List.mem_map.mp h₁
-        refine ⟨w₀, h₀, he ▸ ?_⟩
-        unfold Write.settle; split <;> rfl
-      | give =>
-        obtain ⟨w₀, h₀, rfl⟩ := List.mem_map.mp h₁
-        refine ⟨w₀, h₀, he ▸ ?_⟩
-        unfold Write.give; (repeat' split) <;> rfl
-      | keep => exact ⟨w₁, (List.mem_filter.mp h₁).1, he⟩
-  obtain ⟨w₀, h₀, he⟩ := events ops hno _ w hw
-  have h₀ := List.mem_filter.mp h₀
+  have hlog : e.log log s = (act e.control e.mem s).ops.foldl (Op.log (e.control.event s)) log := by
+    rcases hs with ⟨rfl, _⟩ | ⟨_, rfl, _⟩ <;> rfl
+  rw [hlog, hops, List.foldl_append] at hw
   intro hc
-  obtain ⟨p, ho⟩ := mine w₀ h₀.1 (he.trans hc)
-  simp [Write.stays, ho] at h₀
+  obtain ⟨w₀, h₀, he⟩ := (events_mem hno hw).resolve_left (by simp [hc])
+  refine backs_all hl (hall ▸ ht) (h.nest.waits.there t ht) (l := t :: k.tasks.filter (·.root = t.root)) ?_ h₀ (he.trans hc)
+  intro x hx hr
+  by_cases hi : x.id = t.id
+  · rw [same_task hg.tasks hx (hall ▸ ht) hi]; exact List.mem_cons_self
+  · exact List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hall ▸ hx, by simpa using hi⟩, by simpa using hr⟩)
+
+/-- **After `undo`, nothing of the event is left either, and the task goes on.** That is so for a part too: what the tasks around
+it and the other parts changed is gone as well. The event must still be there: when it was stopped around the task because a
+scope closed, the writes of the others are final already. -/
+theorem undo_goes_on (m : Module) (before : List Step) :
+    let e := (Engine.begin m).run before
+    e.control.running = some t → e.control.fetch t = some .undo → AllThere e.control.tasks t →
+    (e.step .go).1.control.running = some { t with place := t.place + 1 } ∧
+      ∀ w ∈ e.log ((Engine.begin m).history m.begins before) .go, w.event ≠ some t.root := by
+  intro e hr hf hall
+  have h : Reached e := ⟨m, before, rfl⟩
+  have hl : Owned e.control ((Engine.begin m).history m.begins before) := history_owned m before
+  generalize (Engine.begin m).history m.begins before = log at hl
+  have ht : t ∈ e.control.all := by simp [Control.all, hr]
+  have ha : act e.control e.mem .go = { control := e.control.with { t with place := t.place + 1 }, ops := e.control.backs t } := by
+    rw [act_task hr hf]
+    rfl
+  constructor
+  · show (act e.control e.mem .go).control.running = _
+    rw [ha]
+  · intro w hw
+    have hw : w ∈ (act e.control e.mem .go).ops.foldl (Op.log (e.control.event .go)) log := hw
+    rw [ha] at hw
+    refine backs_all hl ht hall (fun x hx hxr => ?_) hw
+    rcases List.mem_append.mp hx with hx | hx
+    · simp only [hr, Option.toList_some, List.mem_singleton] at hx
+      simp [hx]
+    · exact List.mem_cons_of_mem _ (List.mem_filter.mpr ⟨hx, by simpa using hxr⟩)
 
 /-- `else undo` in a part goes outwards: the task around it goes on with that, and so it's undone too. -/
 theorem undo_goes_out (h : Nested k.tasks n) (ho : k.outer t = some o) :

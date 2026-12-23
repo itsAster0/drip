@@ -14,6 +14,10 @@ def number (size : Nat) (n : Nat) : ByteArray :=
 def many (xs : Array α) (one : α → ByteArray) : ByteArray :=
   xs.foldl (fun out x => out ++ one x) (number 4 xs.size)
 
+def flag (b : Bool) : ByteArray := number 1 b.toNat
+
+def text (t : String) : ByteArray := many t.toUTF8.data (⟨#[·]⟩)
+
 def Drip.Ty.bytes (t : Ty) : ByteArray :=
   let (case, x, y) : Nat × UInt16 × UInt16 := match t with
     | .int => (0, 0, 0)
@@ -24,19 +28,27 @@ def Drip.Ty.bytes (t : Ty) : ByteArray :=
     | .map k v => (5, k, v)
     | .record r => (6, r, 0)
     | .opt t => (7, t, 0)
+    | .scope kind => (8, kind, 0)
   number 1 case ++ number 2 x.toNat ++ number 2 y.toNat
 
 def Drip.Ins.bytes (i : Ins) : ByteArray :=
   ⟨#[(Op.all.idxOf i.op).toUInt8, i.a, i.b, i.c]⟩ ++ number 4 i.k.toUInt32.toNat
 
 def Drip.Func.bytes (f : Func) : ByteArray :=
-  number 1 f.inputs.toNat ++ many f.lent (fun lent => number 1 lent.toNat) ++ many f.results (number 2 ·.toNat)
+  number 1 f.inputs.toNat ++ flag f.pauses ++ flag f.sets ++ flag f.inside ++ many f.lent flag ++ many f.results (number 2 ·.toNat)
     ++ many f.regs (number 2 ·.toNat) ++ many f.code Ins.bytes
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
-  "DRIP".toUTF8 ++ number 4 2 ++ many m.types Ty.bytes ++ many m.records (many · (number 2 ·.toNat))
+  let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
+  "DRIP".toUTF8 ++ number 4 3 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+    ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key)
+    ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means ++ flag s.saved
+      ++ number 4 s.first.toNat)
+    ++ many m.effects (fun e => text e.name ++ ids e.inputs ++ ids e.results)
+    ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after)
+    ++ many m.groups (many · (number 4 ·.toNat))
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
-    ++ many m.texts (fun t => many t.toUTF8.data (⟨#[·]⟩)) ++ many m.funcs Func.bytes
+    ++ many m.texts text ++ many m.funcs Func.bytes
 
 /-! ## The modules -/
 
@@ -60,7 +72,7 @@ def types : Array Ty := #[
 
 def base : Module := {
   types
-  records := #[#[0, 3], #[0, 7], #[1]]
+  records := #[{ fields := #[0, 3] }, { fields := #[0, 7] }, { fields := #[1] }]
   ints := #[9223372036854775807, -9223372036854775808]
   nums := #[1.5, -2.5, 0.0, 1e300, 9223372036854775808.0, -0.0, -9223372036854775808.0,
     7.5, 0.1, 1125899906842624.25, 1e21, 5e-7, 123.456, 1e23, 4.35]
@@ -86,6 +98,7 @@ def zero (type r : Nat) : Ins :=
   | .map _ _ => i .NewM r
   | .record _ => i .NoRow r
   | .opt _ => i .Nil r
+  | .scope _ => i .NoRow r
 
 /-- Starts with a zero in each register that isn't an input. The jumps in `code` count from its own start. -/
 def ready (f : Func) : Func :=
@@ -94,7 +107,7 @@ def ready (f : Func) : Func :=
     | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .JumpNil | .TryL | .TryM | .Each =>
       { x with k := x.k + first.size.toInt32 }
     | _ => x
-  { f with code := first ++ f.code.map moved }
+  { f with code := first ++ f.code.map moved, sets := f.sets || f.code.any (·.op == .SetF) }
 
 /-- Function 0 with these registers, which start as zero. -/
 def one (results : Array UInt16) (regs : Array UInt16) (code : Array Ins) : ByteArray :=
@@ -170,12 +183,12 @@ def good : Module := { base with funcs := #[{ code := #[ret] }] }
 
 /-- `good` with other types or records. -/
 def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArray :=
-  { good with types, records }.bytes
+  { good with types, records := records.map fun fields => { fields } }.bytes
 
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (32 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (52 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
@@ -543,13 +556,92 @@ def tests : Array (String × ByteArray) := #[
     i .JumpIf 1 (k := 3), i .Lend 2 0, i .Jump (k := 4), i .Move 2 0, i .LenL 3 2, ret]),
   ("refused", input #[true] #[5, 3] #[i .Text 1, i .RemoveM 0 1, ret])]
 
+/-! ## Tasks and states
+
+`drip-model` doesn't run these: `asks` says that the check takes them. -/
+
+/-- Registers: two numbers, two Bools, an account and a number, which is where `Open` wants its key -/
+def app : Module := {
+  types := #[.int, .bool, .scope 1, .list 0]
+  scopes := #[{ name := "Account", parent := 0, key := #[0] }]
+  states := #[{ scope := 0, name := "count", first := 1 }, { scope := 1, name := "likes", first := 2 }]
+  effects := #[{ name := "get", inputs := #[0], results := #[0] }]
+  starts := #[{ name := "page", func := 3 }]
+  groups := #[#[4, 4]]
+  funcs := #[
+    { regs := #[0, 0, 1, 1, 2, 0], pauses := true, sets := true, code := #[i .Quit] },
+    { results := #[0], regs := #[0], code := #[i .Int 0, ret] },
+    { inputs := 1, lent := #[false], results := #[0], regs := #[2, 0], code := #[i .Int 1, ret 1] },
+    { results := #[0], regs := #[0], pauses := true, code := #[i .Int 0, ret] },
+    { results := #[1], regs := #[1], code := #[i .Bool 0, ret] }] }
+
+/-- Function 0 does this, and then ends. -/
+def does (code : Array Ins) (pauses := true) (sets := true) : ByteArray :=
+  { app with funcs := app.funcs.modify 0 fun f => { f with pauses, sets, code := code.push ret } }.bytes
+
+def asking : List (String × ByteArray) := [
+  ("asks", app.bytes),
+  ("refused", "DRIP".toUTF8 ++ number 4 2 ++ app.bytes.extract 8 app.bytes.size),
+  -- States: the register, its type, the scope, the table and the flag
+  ("asks", does #[i .GetS 0, i .SetS 0]),
+  ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),
+  ("refused", does #[i .SetS 0]),
+  ("refused", does #[i .GetS 2]),
+  ("refused", does #[i .GetS 0 (k := 2)]),
+  ("refused", does #[i .GetS 0 4 (k := 1)]),
+  ("asks", does #[i .NoRow 4, i .GetS 0 4 (k := 1)]),
+  ("refused", does #[i .Int 1, i .GetS 0 1 (k := 1)]),
+  ("refused", does #[i .GetS 0, i .SetS 0] (sets := false)),
+  -- Asking takes its inputs, gives its results, and unsets what is after them
+  ("asks", does #[i .Int 1, i .Ask 0, i .Move 1 0]),
+  ("refused", does #[i .Ask 0]),
+  ("refused", does #[i .Int 1, i .Ask 0, i .Move 0 1]),
+  ("refused", does #[i .Int 1, i .Ask 0 (k := 1)]),
+  ("refused", does #[i .Int 1, i .Ask 0] (pauses := false)),
+  ("asks", does #[i .Single 0]),
+  ("refused", does #[i .Single 2]),
+  ("refused", does #[i .Single 0] (pauses := false)),
+  ("refused", does #[i .Call 0 (k := 3)] (pauses := false)),
+  ("asks", does #[i .Together 2, i .JumpIf 3 (k := 2)]),
+  ("refused", does #[i .Together 1]),
+  -- Scopes
+  ("asks", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 0 4]),
+  ("refused", does #[i .Open 4 (k := 1)]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 2 4]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1), i .KeyS 0 4 (k := 1)]),
+  ("refused", does #[i .Int 5, i .Open 4 (k := 1)] (sets := false)),
+  ("asks", does #[i .Current 3 (k := 1), i .Close 4]),
+  ("refused", does #[i .Current 2 (k := 1)]),
+  ("refused", does #[i .Close 4]),
+  ("refused", does #[i .NoRow 4, i .Outer 4 4]),
+  -- What takes back or ends the event
+  ("asks", does #[i .Undo]),
+  ("refused", does #[i .Undo] (sets := false)),
+  ("refused", does #[i .Quit] (sets := false)),
+  -- The tables
+  ("refused", { app with scopes := #[{ name := "Account", parent := 1, key := #[0] }] }.bytes),
+  ("refused", { app with scopes := #[{ name := "Account", parent := 0, key := #[3] }] }.bytes),
+  ("refused", { app with states := app.states.push { scope := 0, name := "count", first := 1 } }.bytes),
+  ("asks", { app with states := app.states.push { scope := 1, name := "count", first := 2 } }.bytes),
+  ("refused", { app with states := #[{ scope := 1, name := "likes", first := 1 }] }.bytes),
+  ("refused", { app with states := #[{ scope := 0, name := "count", first := 3 }] }.bytes),
+  ("refused", { app with starts := app.starts ++ app.starts }.bytes),
+  ("refused", { app with starts := #[{ name := "page", func := 3, after := true }] }.bytes),
+  ("asks", { app with starts := #[{ name := "page", func := 0, after := true }] }.bytes),
+  ("refused", { app with groups := #[#[]] }.bytes),
+  ("refused", { app with groups := #[#[1]] }.bytes),
+  -- The scope that a function is inside of stays in its first register.
+  ("refused", { app with funcs := app.funcs.modify 0 ({ · with inside := true }) }.bytes),
+  ("asks", { app with funcs := app.funcs.modify 2 ({ · with inside := true }) }.bytes),
+  ("refused", { app with funcs := app.funcs.modify 2 ({ · with inside := true, code := #[i .NoRow 0, i .Int 1, ret 1] }) }.bytes)]
+
 def main (args : List String) : IO UInt32 := do
   match args with
   | ["bytes"] =>
     let output ← IO.getStdout
-    for (_, bytes) in tests do output.write (number 4 bytes.size ++ bytes)
+    for (_, bytes) in tests ++ asking do output.write (number 4 bytes.size ++ bytes)
     return 0
   | ["lines"] =>
-    for (line, _) in tests do IO.println line
+    for (line, _) in tests ++ asking do IO.println line
     return 0
   | _ => IO.eprintln "drip-tests bytes, or drip-tests lines"; return 2

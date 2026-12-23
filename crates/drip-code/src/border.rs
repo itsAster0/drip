@@ -131,7 +131,7 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
@@ -157,7 +157,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
     fn open(
         &mut self,
         scope: u64,
@@ -166,12 +166,12 @@ pub trait Interpreter {
         key: u64,
         engine: &mut impl Engine,
     ) -> bool;
-    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
-    /// stays zero. Gives how many of those there are.
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug,
+    /// or uses a closed scope, stays zero. Gives how many of those there are.
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);

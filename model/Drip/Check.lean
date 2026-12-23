@@ -1,4 +1,5 @@
 import Drip.States
+import Std.Data.HashSet
 
 /-! The check. It looks at the types of all instructions, and then works out the states of the registers.
 
@@ -22,6 +23,10 @@ def Ty.canBeNil : Ty → Bool
   | .text | .list _ | .map _ _ | .record _ => true
   | _ => false
 
+/-- Nothing for the app, which is kind 0 -/
+@[inline] def Module.kind? (m : Module) (kind : Nat) : Option Kind :=
+  if kind = 0 then none else m.scopes[kind - 1]?
+
 /-- A type only names ones before it, except through a record. -/
 def Module.checkType (m : Module) (place : Nat) : Ty → Bool
   | .int | .num | .bool | .text => true
@@ -29,6 +34,7 @@ def Module.checkType (m : Module) (place : Nat) : Ty → Bool
   | .map k v => k.toNat < place && v.toNat < place && (m.ty k).any Ty.isKey
   | .record r => r.toNat < m.records.size
   | .opt t => t.toNat < place && (m.ty t).any Ty.canBeNil
+  | .scope kind => (m.kind? kind.toNat).isSome
 
 /-- A list, a map or an `Opt` of one. -/
 def Module.canLend (m : Module) : Option Ty → Bool
@@ -41,9 +47,12 @@ def Module.canLend (m : Module) : Option Ty → Bool
   | some (.list t) => m.ty t
   | _ => none
 
+/-- The types of the fields of a record -/
+@[inline] def Module.fieldsOf (m : Module) (r : UInt16) : Option (Array UInt16) := m.records[r.toNat]?.map (·.fields)
+
 /-- A record type, and the types of its fields. -/
 @[inline] def Module.recordOf (m : Module) : Option Ty → Option (UInt16 × Array UInt16)
-  | some (.record r) => m.records[r.toNat]?.map (r, ·)
+  | some (.record r) => (m.fieldsOf r).map (r, ·)
   | _ => none
 
 /-- The type of field `k` of a record type. -/
@@ -52,7 +61,7 @@ def Module.fieldOf (m : Module) (t : Option Ty) (k : Nat) : Option Ty :=
 
 /-- The last instruction is one of these. -/
 def Op.ends : Op → _root_.Bool
-  | .Ret | .Stop | .Back | .Jump => true
+  | .Ret | .Stop | .Back | .Jump | .Quit => true
   | _ => false
 
 /-- `r` has the type `t`, which is there. -/
@@ -62,6 +71,60 @@ def Module.is (m : Module) (f : Func) (r : UInt8) (t : Option Ty) : Bool :=
 /-- The registers from `b` on have the types `types`. -/
 def Module.checkSpan (m : Module) (f : Func) (b : Nat) (types : Array UInt16) (count : Nat) : Bool :=
   Nat.all count fun j _ => (m.reg f (b + j)).isSome && m.reg f (b + j) == types[j]?.bind m.ty
+
+/-! ## Rows, scopes and states -/
+
+/-- The registers of an instruction that asks the engine, from its `a` on -/
+structure Asked where
+  results : Array (Option Ty)
+  inputs : Array (Option Ty)
+
+/-- How far the first input is after `a` -/
+@[inline] def Asked.beforeInputs (row : Asked) : Nat := max row.results.size 1
+
+/-- The scope that it's opened in, unless that is the app -/
+def Kind.outside (kind : Kind) : Array (Option Ty) := if kind.parent == 0 then #[] else #[some (.scope kind.parent)]
+
+def Func.gives (m : Module) (f : Func) : Array (Option Ty) := f.results.map m.ty
+
+def Func.takes (m : Module) (f : Func) : Array (Option Ty) := (f.regs.extract 0 f.inputs.toNat).map m.ty
+
+/-- The function of a start -/
+def Module.startFunc (m : Module) (k : Nat) : Option Func := do m.funcs[(← m.starts[k]?).func.toNat]?
+
+/-- The functions of a group -/
+def Module.groupFuncs (m : Module) (k : Nat) : Option (List Func) := do
+  (← m.groups[k]?).toList.mapM fun f => m.funcs[f.toNat]?
+
+/-- Nothing for an instruction that doesn't ask, or when `k` is outside its table -/
+def Module.row (m : Module) (i : Ins) : Option Asked :=
+  match i.op with
+  | .Ask => (m.effects[i.at]?).map fun e => { results := e.results.map m.ty, inputs := e.inputs.map m.ty }
+  | .Single => (m.startFunc i.at).map fun f => { results := f.gives m, inputs := f.takes m }
+  | .Together => (m.groupFuncs i.at).map fun parts =>
+    { results := (parts.map (·.gives m)).toArray.flatten, inputs := (parts.map (·.takes m)).toArray.flatten }
+  | .Open => (m.kind? i.at).map fun kind =>
+    { results := #[some (.scope i.at.toUInt16)]
+      inputs := kind.outside ++ kind.key.map m.ty }
+  | _ => none
+
+/-- The registers from `b` on have these types, which are there. -/
+def Module.checkRow (m : Module) (f : Func) (b : Nat) (types : Array (Option Ty)) : Bool :=
+  Nat.all types.size fun j _ => (m.reg f (b + j)).isSome && some (m.reg f (b + j)) == types[j]?
+
+/-- The types of the values of a state -/
+def Module.holds (m : Module) (state : ScopeState) : Option (Array UInt16) := (m.funcs[state.first.toNat]?).map (·.results)
+
+/-- State `k`, and the types of its values -/
+def Module.stateAt (m : Module) (k : Nat) : Option (ScopeState × Array UInt16) :=
+  (m.states[k]?).bind fun state => (m.holds state).map (state, ·)
+
+/-- `r` is a scope of this kind. For the app, `r` says nothing. -/
+def Module.ofKind (m : Module) (f : Func) (r : UInt8) (kind : UInt16) : Bool :=
+  kind = 0 || m.reg f r.toNat == some (.scope kind)
+
+/-- A function that may pause or set state is only called by one that may do so too. -/
+def Func.mayAll (f g : Func) : Bool := (f.pauses || !g.pauses) && (f.sets || !g.sets)
 
 /-- Types, constants and jumps -/
 def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
@@ -85,7 +148,7 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .ToNum => a == some .num && b == some .int
   | .Floor => a == some .int && b == some .num
   | .ScaleN => a == some .num && b == some .int && c == some .num
-  | .EqI => a == some .bool && (b == some .int || b == some .bool) && b == c
+  | .EqI => a == some .bool && (b == some .int || b == some .bool || b matches some (.scope _)) && b == c
   | .LtI | .LeI => a == some .bool && b == some .int && c == some .int
   | .EqN | .LtN | .LeN => a == some .bool && b == some .num && c == some .num
   | .EqT | .LtT => a == some .bool && b == some .text && c == some .text
@@ -106,16 +169,16 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
     | _ => false)
   | .Call => 0 ≤ i.k && (match m.funcs[i.at]? with
     | some g => a.isSome && m.checkSpan f i.a.toNat g.results g.results.size &&
-        m.checkSpan f (i.a.toNat + g.beforeInputs) g.regs g.inputs.toNat
+        m.checkSpan f (i.a.toNat + g.beforeInputs) g.regs g.inputs.toNat && f.mayAll g
     | none => false)
   | .Ret => m.checkSpan f i.a.toNat f.results f.results.size
   | .Stop => true
   | .New => (match m.recordOf a with
     | some (_, fields) => m.checkSpan f i.b.toNat fields fields.size
     | none => false)
-  | .NoRow => (a matches some (.record _))
+  | .NoRow => (a matches some (.record _)) || (a matches some (.scope _))
   | .GetF => 0 ≤ i.k && m.is f i.a (m.fieldOf b i.at)
-  | .SetF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at)
+  | .SetF => 0 ≤ i.k && m.is f i.b (m.fieldOf a i.at) && f.sets
   | .NewL => (a matches some (.list _))
   | .LenL => a == some .int && (b matches some (.list _))
   | .GetL => m.is f i.a (m.itemOf b) && c == some .int
@@ -150,11 +213,42 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .CutT => a == some .text && b == some .text && c == some .int && m.reg f (i.c.toNat + 1) == some .int
   | .SplitT => m.itemOf a == some .text && b == some .text && c == some .text
 
+  | .GetS | .SetS => 0 ≤ i.k && (i.op != .SetS || f.sets) && (match m.stateAt i.at with
+    | some (state, types) => m.ofKind f i.b state.scope && m.checkSpan f i.a.toNat types types.size
+    | none => false)
+  | .KeyS => 0 ≤ i.k && (match b with
+    | some (.scope kind) => m.is f i.a (((m.kind? kind.toNat).bind (·.key[i.at]?)).bind m.ty)
+    | _ => false)
+  | .Outer => (match b with
+    | some (.scope kind) => (m.kind? kind.toNat).any fun k => k.parent != 0 && a == some (.scope k.parent)
+    | _ => false)
+  | .Current => 0 ≤ i.k && i.at < 65536 && (match m.kind? i.at with
+    | some kind => m.ofKind f i.b kind.parent && a == some .bool &&
+      m.reg f (i.a.toNat + 1) == some (.scope i.at.toUInt16)
+    | none => false)
+  | .Close => (a matches some (.scope _)) && f.sets
+  | .Undo | .Quit => f.sets
+  | .Ask | .Single | .Together | .Open => 0 ≤ i.k && a.isSome && (match m.row i with
+    | some row => m.checkRow f i.a.toNat row.results && m.checkRow f (i.a.toNat + row.beforeInputs) row.inputs
+    | none => false) && (match i.op with
+    | .Open => i.at < 65536 && f.sets
+    | .Single => f.pauses && (m.startFunc i.at).all f.mayAll
+    | .Together => f.pauses && (m.groupFuncs i.at).all (·.all f.mayAll)
+    | _ => f.pauses)
+
 /-! ## States -/
 
-/-- The ways that lead on from an instruction, each with its place and the states there. `none` when a register that it needs
-isn't set or owned. -/
-def Module.ways (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : Option (List (Nat × States)) :=
+/-- Whether an instruction leaves register `r` as it is. Of one that sets several from `a` on, only when `r` is 0. -/
+def Ins.keeps (i : Ins) : Bool :=
+  match i.op with
+  | .Jump | .Back | .JumpIf | .JumpNot | .JumpLtI | .JumpLeI | .JumpLtIK | .Loop | .MulAddN | .SetF | .Ret | .Stop
+  | .SetS | .Close | .Undo | .Quit => true
+  | .Take => i.a != 0 && i.b != 0
+  | _ => i.a != 0
+
+
+/-- `ways` without the rule for the scope that a function is inside of. -/
+def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : Option (List (Nat × States)) :=
   let a := i.a.toNat
   let b := i.b.toNat
   let c := i.c.toNat
@@ -194,6 +288,31 @@ def Module.ways (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : Opt
   | .Push | .RemoveL | .RemoveM => if isSet st b && isOwned st a then some [put] else none
   | .SetL | .SetM | .Insert => if isSet st b && isSet st c && isOwned st a then some [put] else none
   | .Append => if isSet st b && a != b && stateOf st b != .lent a && isOwned st a then some [put] else none
+  | .GetS => match m.stateAt i.at with
+    | some (state, types) =>
+      if state.scope = 0 || isSet st b then some [(pc + 1, rowState st a types.size)] else none
+    | none => none
+  | .SetS => match m.stateAt i.at with
+    | some (state, types) =>
+      if (state.scope = 0 || isSet st b) && Nat.all types.size fun j _ => isSet st (a + j) then some [next] else none
+    | none => none
+  | .KeyS | .Outer => if isSet st b then some [put] else none
+  | .Current => match m.kind? i.at with
+    | some kind => if kind.parent = 0 || isSet st b then some [(pc + 1, rowState st a 2)] else none
+    | none => none
+  | .Close => if isSet st a then some [next] else none
+  | .Undo => some [next]
+  | .Quit => some []
+  | .Ask | .Single | .Together | .Open => match m.row i with
+    | some row =>
+      if Nat.all row.inputs.size fun j _ => isSet st (a + row.beforeInputs + j)
+      then some [(pc + 1, callState st a row.results.size)] else none
+    | none => none
+
+/-- The ways that lead on from an instruction, each with its place and the states there. `none` when a register that it needs
+isn't set or owned. -/
+def Module.ways (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : Option (List (Nat × States)) :=
+  if !f.inside || i.keeps then m.waysOn f pc i st else none
 
 /-- What is known at each instruction. `none` when no way leads there yet. -/
 abbrev Known := Array (Option States)
@@ -243,14 +362,38 @@ def Module.checkShape (m : Module) (f : Func) : Bool :=
   f.results.size ≤ 8 && f.results.all (fun t => (m.ty t).isSome) &&
   f.inputs.toNat ≤ f.regs.size && f.lent.size == f.inputs.toNat &&
   Nat.all f.lent.size (fun j _ => !f.lent[j] || m.canLend (m.reg f j)) &&
-  f.code.back?.any (·.op.ends)
+  f.code.back?.any (·.op.ends) && (!f.inside || f.inputs != 0 && (m.reg f 0 matches some (.scope _)))
 
 def Module.checkFunc (m : Module) (f : Func) : Bool :=
   m.checkShape f && Nat.all f.code.size (fun pc _ => m.checkIns f pc f.code[pc]) && m.checkKnown f (m.known f)
 
+/-- No two are the same. -/
+def apart [BEq α] [Hashable α] (xs : Array α) : Bool := (Std.HashSet.ofArray xs).size = xs.size
+
+/-- What a state starts with neither pauses nor sets state, and takes only its scope. -/
+def Module.checkState (m : Module) (state : ScopeState) : Bool :=
+  (state.scope = 0 || (m.kind? state.scope.toNat).isSome) && (m.funcs[state.first.toNat]?).any fun f =>
+    !f.pauses && !f.sets && f.results.size != 0 &&
+    (if state.scope = 0 then f.inputs == 0 else f.inputs == 1 && m.reg f 0 == some (.scope state.scope))
+
+def Module.checkTables (m : Module) : Bool :=
+  Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
+    m.scopes[place].key.all fun t => (m.ty t).any Ty.isKey) &&
+  apart (m.scopes.map fun s => (s.parent, s.name)) &&
+  m.states.all m.checkState &&
+  apart (m.states.map fun s => (s.scope, s.name)) &&
+  m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
+    e.results.size ≤ 8) &&
+  m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
+    !s.after || f.inputs.toNat == f.inside.toNat && f.results.size == 0) &&
+  apart (m.starts.map (·.name)) &&
+  m.groups.all (fun parts => parts.size != 0 && parts.all fun k =>
+    (m.funcs[k.toNat]?).any fun f => (f.results[0]?.bind m.ty) == some .bool)
+
 def Module.check (m : Module) : Bool :=
   Nat.all m.types.size (fun place _ => m.checkType place m.types[place]) &&
-  m.records.all (fun fields => fields.size ≤ 256 && fields.all fun t => (m.ty t).isSome) &&
+  m.records.all (fun r => r.fields.size ≤ 256 && r.fields.all fun t => (m.ty t).isSome) &&
+  m.checkTables &&
   m.funcs.all m.checkFunc
 
 end Drip

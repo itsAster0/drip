@@ -53,7 +53,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `on App.active { }`, a tap | A start |
 | `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
-| `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app. Without an answer it is `Stop` |
+| `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 
 `docs/examples/signin.drip` needs nothing else, but its `screen`.
 
@@ -96,18 +96,20 @@ belongs to. When one of them is closed, the task is stopped and nothing is asked
 inside it, or inside a scope in it, is stopped.
 
 **Closing.** Other tasks stop at once. `close` comes when the running task waits or ends, so it still sees its states until then.
-After `close`, whatever uses that scope is `Stopped`.
+After `close`, whatever uses that scope is `Stopped`, also a `Single` in it.
 
 **Single.** The run is a task of its own, with its own notes. It goes on when its callers are gone. `Done`: `pass` to each that joined.
 `Bug` or `Stopped`: they are stopped too. So a `single fn` that may reach a `Quit` doesn't build. Waiting for itself doesn't either.
 
 **Together.** The parts and the task that waits for them are one event. A part that is
-`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. A `Bug` or `Stopped`
+`Done` stays until `join`, and `failed` says whether it stops the others. Those are `None` in `join`. Their results are zeros, so their first Bool says that they didn't fail: the
+code looks at the first Bool of every part before it uses a value of any. A `Bug` or `Stopped`
 in one ends them all. A bug takes back what its own part changed since that part's last pause, and `Undo` in a part what all of
 them changed. [Live swap](live.md#rules) has the whole rule, with its proof.
 
 **Notes.** `changes` comes before every change of a cell, and the engine leaves out what it doesn't need. The interpreter doesn't call it for
-a record made since the last pause. So `Undo` doesn't change the fields of such a record.
+a record that the task made itself since its last pause. So `Undo` doesn't change the fields of such a record. One that a first value made
+while the task opened a scope isn't its own.
 
 **After an event.** When a run has come to a pause or an end, and it changed something that wasn't taken back, all starts with `after` run once
 in each open scope of their kind, the app first, then scopes by number, in the order of the newest module. Each is an `on`: never twice
@@ -264,7 +266,7 @@ pub enum Rest {
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
 pub trait Engine {
-    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record made since the last pause.
+    /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
     fn current(&self, parent: u64, kind: u32) -> Option<u64>;
@@ -290,7 +292,7 @@ pub trait Interpreter {
 
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
-    /// A bug gives `false`. For the app itself, `parent`, `kind` and `key` are 0.
+    /// A bug gives `false`, and so does a first value that uses a closed scope. For the app itself, `parent`, `kind` and `key` are 0.
     fn open(
         &mut self,
         scope: u64,
@@ -299,12 +301,12 @@ pub trait Interpreter {
         key: u64,
         engine: &mut impl Engine,
     ) -> bool;
-    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug
-    /// stays zero. Gives how many of those there are.
+    /// After a new version: the same for all states that aren't there yet, in all scopes. A state whose first value has a bug,
+    /// or uses a closed scope, stays zero. Gives how many of those there are.
     fn fill(&mut self, engine: &mut impl Engine) -> usize;
     /// The scope goes, with its states. Its number stays known to be closed.
     fn close(&mut self, scope: u64);
-    /// Puts back an old value from a note. That is no change, so there is no note of it.
+    /// Puts back an old value from a note. That is no change, so there is no note of it. Does nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
     /// No loaded version has this state any more. All its values in this scope go.
     fn forget(&mut self, scope: u64, first: u32);
@@ -377,6 +379,7 @@ pub trait Interpreter {
 | A scope of an older version is used | A kind has the same number only when its name, the kinds around it and its key are the same |
 | An answer has the wrong type | The interpreter compares each value down to the last item, before it changes anything |
 | Cleanup misses what a waiting task uses | It starts from the stacks of all tasks until `free`, those that are done too. The last function counts by `Checked::states` at its instruction, with the inputs in their row. Its callers count by `Checked::waiting` |
+| Cleanup misses what a run began with | `same` compares it when the registers have something else by then. So it's kept until `free`, also while the run runs |
 | Cleanup misses an old value | It starts from `notes`: the row of each field, and each old value |
 | A list changes that a note, a state or another task still has | Each list in a state, field, item, note, or given to another task has the mark, and a list with the mark is copied before a change |
 | What a pause leaves in the arena | It moves out at each pause, before anything else runs |
@@ -385,13 +388,16 @@ pub trait Interpreter {
 A random check in drip-code runs accepted modules in several tasks, with scopes, notes and shared runs, and looks at each of these
 that concerns registers and marks.
 
+drip-vm has a test for each row in `dangers.rs`. The random apps of drip-fuzz run on the real interpreter with a simple engine, two
+versions, answers and closed scopes. With cleanup at every chance and with a tiny arena they give the same.
+
 ## Left out for now
 
 - **Sources.** A fetch will be a start that sets states itself. What is missing is a row for "loading" and being stopped.
 - **Saved records that change with a release.** A `saved` whose type isn't the same any more counts as never saved, also when a record
   only has a new field. Its bytes stay until the script sets it.
 - **`private` parts of a `saved`.** They belong in the phone's secure store, and the interface doesn't say which these are. Until it
-  does, a `saved` with a `private` type anywhere in it doesn't build, so none can get into a file as it is.
+  does, a `saved` with a `private` type anywhere in it doesn't build (E077), so none can get into a file as it is.
 - **A number for the key of a source with inputs**, from values. Only a script can open a scope with a key now.
 - `after: 300ms`, `every`, `Account.forget`.
 - Views and screens as scopes, their inputs, and what a tap brings along: step 7. So also the inside of `ask(OtpSheet(otp))`.
@@ -413,7 +419,9 @@ The compiler also has to:
   wait for itself.
 - Refuse `on change` that sets state other than its own hidden one.
 
-## What the model has to add
+## What the model added
+
+`model/README.md` says what is proved, and [live](live.md) has the rules of the engine.
 
 | File | |
 |---|---|

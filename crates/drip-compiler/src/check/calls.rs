@@ -1286,7 +1286,10 @@ impl<'a> Checker<'a> {
                         "be the key of a map",
                         "a key is an `int`, a `text`, an `enum` without values, or a `new` type of these",
                     ),
-                    Ability::Save => ("be saved", "leave functions and handles out of it"),
+                    Ability::Save => (
+                        "be saved",
+                        "leave functions, handles and what is private out of it",
+                    ),
                     Ability::Number => {
                         ("be added up", "say which number, as in `items.sum(.price)`")
                     }

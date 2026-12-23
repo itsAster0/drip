@@ -1,6 +1,7 @@
 //! Statements, choices and loops, and what happens when something fails.
 
 use super::*;
+use crate::check::walk::{Part, each_expr};
 use crate::tree::{Binary, Unary};
 
 /// Where a choice puts its value: these slots, for a value of this type.
@@ -37,7 +38,7 @@ impl<'t> Lower<'t> {
     }
 
     /// Ends the function with this value. A choice ends it in each branch.
-    fn give_value(&mut self, value: &'t Expr, result: &Type) {
+    pub(super) fn give_value(&mut self, value: &'t Expr, result: &Type) {
         if self.f.test.is_some() {
             // What a test calls last can fail like any other call.
             let ty = self.ty(&value.ty);
@@ -724,11 +725,17 @@ impl<'t> Lower<'t> {
     fn failed(&mut self, error: Vec<Slot>, kind: Id, handler: &'t Handler) {
         match &handler.kind {
             HandlerKind::Fail(pass) => self.fail_with(error, kind, *pass, None, handler.span),
-            HandlerKind::Undo => self.cannot(
-                handler.span,
-                "`else undo` needs state, and that can't run yet",
-                "",
-            ),
+            HandlerKind::Undo(pass) => {
+                self.f.place.span = handler.span;
+                self.step(What::Undo, None, vec![]);
+                // Others wait for a `single fn`, so they get the error. Anything else is over with the whole event.
+                match pass {
+                    Some(pass) if self.f.single => {
+                        self.fail_with(error, kind, *pass, None, handler.span);
+                    }
+                    _ => self.end(End::Quit),
+                }
+            }
             HandlerKind::Block { error: name, body } => {
                 if let Some(local) = name {
                     self.bind(*local, error);
@@ -739,8 +746,19 @@ impl<'t> Lower<'t> {
         self.stop("An `else` went on without a value");
     }
 
-    /// Nothing that can pause runs yet, so one after the other gives the same as all at once.
+    /// Parts that can't pause run one after the other, which gives the same as all at once.
     fn together(&mut self, locals: &'t [LocalId], calls: &'t [Expr], handler: &'t Handler) {
+        let mut pauses = false;
+        for call in calls {
+            each_expr(Part::Expr(call), &mut |value| {
+                pauses |= matches!(&value.kind, ExprKind::Call(call) if call.does.pauses);
+            });
+        }
+        let mut given = if pauses {
+            self.parts_at_once(calls).into_iter()
+        } else {
+            vec![].into_iter()
+        };
         let mut kinds = vec![];
         for call in calls {
             if let Type::OrError(_, kind) = self.ty(&call.ty) {
@@ -753,10 +771,14 @@ impl<'t> Lower<'t> {
         let (bad, done) = (self.block(), self.block());
         let mut values = vec![];
         for call in calls {
-            let slots = self.expr(call);
-            let Type::OrError(_, kind) = self.ty(&call.ty) else {
+            let (slots, ty) = match given.next() {
+                Some((slots, ty)) => (slots, ty),
+                None => (self.expr(call), self.ty(&call.ty)),
+            };
+            let Type::OrError(_, kind) = &ty else {
                 return self.own_mistake(call.span, "a part of `together` that can't fail");
             };
+            let kind = *kind;
             let to = if same { kind } else { self.types.error };
             let into = match &error {
                 Some(slots) => Vec::clone(slots),

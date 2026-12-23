@@ -380,8 +380,12 @@ pub struct Handler {
 
 pub enum HandlerKind {
     Fail(Pass),
-    Undo,
-    Block { error: Option<LocalId>, body: Block },
+    /// In a `single fn` it also hands the error on like this.
+    Undo(Option<Pass>),
+    Block {
+        error: Option<LocalId>,
+        body: Block,
+    },
 }
 
 /// How an error of one kind becomes one of another.

@@ -3,6 +3,7 @@
 use super::Consts;
 use crate::ir::*;
 use crate::lower::types::Types;
+use crate::lower::{State, Tables};
 use drip_code::{Op, Type as Raw};
 use std::collections::{HashMap, HashSet};
 
@@ -15,9 +16,9 @@ pub struct Low {
     /// `c` when it is a number itself.
     pub small: u8,
     pub k: K,
-    /// The values in a row that a call, a new record or the end of a function takes.
+    /// The values in a row that it takes, such as a call, a new record or the end of a function.
     pub row: Vec<Slot>,
-    /// What a call gives.
+    /// What it gives in a row, such as a call.
     pub outs: Vec<Slot>,
     pub place: Place,
 }
@@ -50,6 +51,19 @@ impl Low {
         }
     }
 
+    /// It has its results and inputs in a row like a call, and takes all registers after that.
+    pub fn is_call(&self) -> bool {
+        matches!(
+            self.op,
+            Op::Call | Op::Ask | Op::Single | Op::Together | Op::Open
+        )
+    }
+
+    /// How many registers at the start of its row are for what it gives.
+    pub fn results(&self) -> usize {
+        self.outs.len().max(usize::from(self.is_call()))
+    }
+
     pub fn reads(&self) -> impl Iterator<Item = Slot> {
         let a = self.a.filter(|_| self.reads_a());
         let own = [a, self.b, self.c].into_iter().flatten();
@@ -60,7 +74,13 @@ impl Low {
         let a = self.a.filter(|_| {
             !matches!(
                 self.op,
-                Op::JumpIf | Op::JumpNot | Op::JumpLtI | Op::JumpLeI | Op::JumpLtIK | Op::SetF
+                Op::JumpIf
+                    | Op::JumpNot
+                    | Op::JumpLtI
+                    | Op::JumpLeI
+                    | Op::JumpLtIK
+                    | Op::SetF
+                    | Op::Close
             )
         });
         let c = self.c.filter(|_| self.op == Op::Each);
@@ -77,6 +97,7 @@ impl Low {
                 | Op::JumpLtIK
                 | Op::Loop
                 | Op::SetF
+                | Op::Close
                 | Op::SetL
                 | Op::Push
                 | Op::Insert
@@ -93,6 +114,7 @@ struct Select<'f> {
     func: &'f mut Func,
     raw: &'f [Raw],
     records: &'f [Vec<u16>],
+    states: &'f [State],
     consts: &'f mut Consts,
     /// How often each slot is read and set.
     reads: Vec<u32>,
@@ -105,7 +127,13 @@ struct Select<'f> {
     lows: Vec<Low>,
 }
 
-pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Consts) -> Selected {
+pub fn select(
+    func: &mut Func,
+    order: &[BlockId],
+    types: &Types,
+    tables: &Tables,
+    consts: &mut Consts,
+) -> Selected {
     let (mut reads, mut sets) = (vec![0; func.slots.len()], vec![0; func.slots.len()]);
     let (mut ints, mut zeros) = (HashMap::new(), HashSet::new());
     for &block in order {
@@ -136,6 +164,7 @@ pub fn select(func: &mut Func, order: &[BlockId], types: &Types, consts: &mut Co
         func,
         raw: &types.raw,
         records: &types.records,
+        states: &tables.states,
         consts,
         reads,
         sets,
@@ -416,6 +445,12 @@ impl Select<'_> {
                     ..one(Op::Move, 0)
                 }
             }
+            // Its two places are in a row.
+            What::Do(Op::CutT) => Low {
+                b: Some(self.read(from[0], place)),
+                row: from[1..].iter().map(|&it| self.read(it, place)).collect(),
+                ..one(Op::CutT, 0)
+            },
             What::Do(op) => {
                 if let Some(low) = self.with_number(*op, from, out, place) {
                     low
@@ -460,6 +495,55 @@ impl Select<'_> {
                 b: Some(self.read(from[1], place)),
                 ..one(Op::SetF, i32::from(*at))
             },
+            What::State(at) => {
+                // One value needs no row.
+                let single = step.out.len() == 1;
+                Low {
+                    a: out.filter(|_| single),
+                    b: from.first().map(|&scope| self.read(scope, place)),
+                    k: K::Number(*at as i32),
+                    outs: if single { vec![] } else { step.out.clone() },
+                    ..Low::new(Op::GetS, place)
+                }
+            }
+            What::SetState(at) => {
+                let scoped = usize::from(self.states[*at].scope.is_some());
+                let (values, scope) = from.split_at(from.len() - scoped);
+                Low {
+                    b: scope.first().map(|&scope| self.read(scope, place)),
+                    k: K::Number(*at as i32),
+                    row: values.iter().map(|&it| self.read(it, place)).collect(),
+                    ..Low::new(Op::SetS, place)
+                }
+            }
+            What::Key(at) => Low {
+                b: Some(self.read(from[0], place)),
+                ..one(Op::KeyS, i32::from(*at))
+            },
+            What::Current(kind) => Low {
+                b: from.first().map(|&scope| self.read(scope, place)),
+                k: K::Number(i32::from(*kind)),
+                outs: step.out.clone(),
+                ..Low::new(Op::Current, place)
+            },
+            What::Close => Low {
+                a: Some(self.read(from[0], place)),
+                ..Low::new(Op::Close, place)
+            },
+            What::Undo => Low::new(Op::Undo, place),
+            What::Open(_) | What::Ask(_) | What::Single(_) | What::Together(_) => {
+                let (op, k) = match (step.what.table(), &step.what) {
+                    (Some((op, at)), _) => (op, at as i32),
+                    (None, What::Open(kind)) => (Op::Open, i32::from(*kind)),
+                    _ => unreachable!("only these are here"),
+                };
+                Low {
+                    k: K::Number(k),
+                    row: from.iter().map(|&it| self.read(it, place)).collect(),
+                    outs: step.out.clone(),
+                    ..Low::new(op, place)
+                }
+            }
         };
         self.push(low);
     }
@@ -683,6 +767,7 @@ impl Select<'_> {
                 k: K::Number(why),
                 ..low(Op::Stop)
             }),
+            End::Quit => self.push(low(Op::Quit)),
         }
     }
 }

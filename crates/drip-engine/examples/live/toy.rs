@@ -49,8 +49,10 @@ pub enum Ins {
     Into(usize),
     /// Back from there.
     Back,
-    /// Not in the model. Takes back all that the event changed, and goes on.
+    /// Takes back all that the event changed, and goes on.
     Undo,
+    /// Ends the whole event. What it changed stays.
+    Quit,
 }
 
 /// A slot is a number times two, or a row times two and one.
@@ -82,6 +84,8 @@ pub struct Module {
     pub input: u64,
     /// The functions with `after`: kind of the scope, name
     pub after: Vec<(u32, u32)>,
+    /// Kind, name and first value of a state, or none when working it out has a bug. All others start as zero.
+    pub firsts: Vec<(u32, u32, Option<i64>)>,
     /// Kinds of scopes that this version doesn't have
     pub gone: Vec<u32>,
     /// The key of a scope whose first values have a bug
@@ -312,10 +316,7 @@ impl Toy {
                 }
                 Ins::Enter(up, kind, key) => {
                     let parent = self.up(frame, up);
-                    // In the model nothing happens then. An app would be stopped.
-                    if self.is_open(engine, parent) {
-                        return Rest::Open { parent, kind, key };
-                    }
+                    return Rest::Open { parent, kind, key };
                 }
                 Ins::Exit(up, kind) => {
                     if let Some(scope) = engine.current(self.up(frame, up), kind) {
@@ -347,8 +348,25 @@ impl Toy {
                     frame.inside.pop();
                 }
                 Ins::Undo => return Rest::Undo,
+                Ins::Quit => return Rest::Stopped,
             }
         }
+    }
+
+    /// Gives every state that isn't there yet its first value, that of the newest version. Counts those with a bug.
+    fn start_states(&mut self, scope: u64, kind: u32) -> usize {
+        let mut bugs = 0;
+        for module in self.modules.values().rev() {
+            for state in module.states.iter().filter(|s| s.0 == kind) {
+                let first = module.firsts.iter().find(|f| (f.0, f.1) == (kind, state.1));
+                bugs += usize::from(first.is_some_and(|f| f.2.is_none()));
+                let value = first.and_then(|f| f.2).map_or(0, number);
+                let at = self.cells.iter().position(|c| c == state);
+                let at = at.expect("it got its place at the load") as u32;
+                self.state.entry((scope, at)).or_insert(value);
+            }
+        }
+        bugs
     }
 
     fn add(&mut self, task: u64, version: u64, func: u32, scope: u64, input: u64) -> &mut Frame {
@@ -454,14 +472,17 @@ impl Interpreter for Toy {
     ) -> bool {
         self.scopes.insert(scope, (parent, kind, key));
         self.first_values(scope, engine);
-        self.modules.values().all(|m| m.bad != Some(key))
+        self.start_states(scope, kind) == 0 && self.modules.values().all(|m| m.bad != Some(key))
     }
 
     fn fill(&mut self, engine: &mut impl Engine) -> usize {
-        for scope in self.scopes.keys().copied().collect::<Vec<_>>() {
+        let scopes: Vec<_> = self.scopes.iter().map(|(&s, about)| (s, about.1)).collect();
+        let mut bugs = 0;
+        for (scope, kind) in scopes {
             self.first_values(scope, engine);
+            bugs += self.start_states(scope, kind);
         }
-        0
+        bugs
     }
 
     fn close(&mut self, scope: u64) {
