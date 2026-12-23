@@ -825,6 +825,7 @@ pub fn make(
         name: "it".into(),
         means: program.means(),
         saved: Some(root),
+        private: false,
         first,
     }];
     let small = |f: &Func| f.results.len() <= 8 && f.regs.len() <= 250;

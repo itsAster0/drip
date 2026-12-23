@@ -707,6 +707,7 @@ fn module() -> Module {
         name: "lists".into(),
         means: String::new(),
         saved: None,
+        private: false,
         first,
     };
     let start = |func: u32| Start {

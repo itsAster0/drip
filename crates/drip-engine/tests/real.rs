@@ -103,6 +103,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
         name: name.into(),
         means: format!("type {shape}"),
         saved: Some(if of == INT { 0 } else { 1 }),
+        private: false,
         first: scope.into(),
     };
     let start = |(at, (name, _)): (usize, &(&str, _))| Start {

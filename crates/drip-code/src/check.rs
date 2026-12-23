@@ -931,6 +931,7 @@ mod tests {
             name: name.into(),
             means: String::new(),
             saved: None,
+            private: false,
             first,
         }
     }

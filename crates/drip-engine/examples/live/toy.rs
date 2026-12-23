@@ -752,6 +752,7 @@ fn module_of(toy: &Module) -> Checked {
             name: format!("state {name}"),
             means: String::new(),
             saved: toy.saved.contains(&name).then_some(shape as u16),
+            private: false,
             first: place as u32,
         });
         module.funcs.push(Func {

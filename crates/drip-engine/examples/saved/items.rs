@@ -92,6 +92,7 @@ pub fn module() -> Checked {
             name: "items".into(),
             means: "[Item]".into(),
             saved: Option::Some(4),
+            private: false,
             first: 0,
         }],
         shapes: vec![

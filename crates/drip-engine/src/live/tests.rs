@@ -281,6 +281,7 @@ fn accounts() -> Checked {
         name: name.into(),
         means: "int".into(),
         saved: Some(0),
+        private: false,
         first: scope.into(),
     };
     let scope = |name: &str, parent| Scope {

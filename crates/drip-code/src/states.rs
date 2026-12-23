@@ -461,6 +461,7 @@ mod tests {
                 name: "seen".into(),
                 means: "".into(),
                 saved: None,
+                private: false,
                 first: 6,
             }],
             effects: vec![Effect {

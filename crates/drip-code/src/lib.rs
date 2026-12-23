@@ -450,6 +450,8 @@ pub struct ScopeState {
     pub means: String,
     /// For a `saved`, which stays on the phone after the app closes: its shape, as an index in [`Module::shapes`].
     pub saved: Option<u16>,
+    /// Something in it is private. What the phone keeps of it is sealed by its secure store before it goes into a file.
+    pub private: bool,
     /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
     /// for the app. Those of one scope run in the order of the table.
     pub first: u32,

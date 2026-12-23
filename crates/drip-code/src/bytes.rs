@@ -147,6 +147,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &state.name);
         text(out, &state.means);
         maybe(out, state.saved.as_ref(), u16_out);
+        out.push(u8::from(state.private));
         u32_out(out, &state.first);
     });
     list(&mut out, &module.shapes, |out, shape| {
@@ -276,12 +277,13 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 key: r.list(2, Reader::u16)?,
             })
         })?,
-        states: r.list(15, |r| {
+        states: r.list(16, |r| {
             Ok(ScopeState {
                 scope: r.u16()?,
                 name: r.text()?,
                 means: r.text()?,
                 saved: r.maybe(Reader::u16)?,
+                private: r.bool()?,
                 first: r.u32()?,
             })
         })?,
@@ -509,6 +511,7 @@ mod tests {
                 name: "login".into(),
                 means: "Login?".into(),
                 saved: Some(0x0102),
+                private: true,
                 first: 0x0102_0304,
             }],
             shapes: shapes(),
@@ -654,6 +657,7 @@ mod tests {
                 name: "s".into(),
                 means: "m".into(),
                 saved: Some(0x0102),
+                private: true,
                 first: 3,
             }],
             shapes: shapes(),
@@ -694,7 +698,7 @@ mod tests {
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0",
-            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x03\0\0\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x03\0\0\0",
             b"\x06\0\0\0",
             b"\x01\0\0\0\x04\0\x00\x03\0\0\0int",
             b"\0\0\0\0\x01\x05\0",
