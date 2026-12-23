@@ -14,7 +14,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16` |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, and `key` as a list of `u16` |
 | `states` | A list. Each is its `scope` as `u16`, `name`, `means`, `saved` as `u8`, and `first` as `u32` |
-| `effects` | A list. Each is its `name`, then `inputs` and `results` as lists of `u16` |
+| `effects` | A list. Each is its `name`, with the web addresses that it may reach after it (see below), then `inputs` and `results` as lists of `u16` |
 | `starts` | A list. Each is its `name`, `func` as `u32`, and `after` as `u8` |
 | `groups` | A list of lists of `u32` |
 | `ints` | A list of `i64` |
@@ -32,6 +32,14 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 | `code` | A list of 8 bytes each: the number of `op`, then `a` `b` `c`, and `k` as `i32` |
 
 A text, such as a name, is a list of UTF-8 bytes. What is yes or no is 1 or 0. Nothing may follow. Bytes that break a rule are refused, never a crash.
+
+**Addresses of an effect.** What a file says with `needs Http("a.com")` is in the name of the effects that it asks for:
+`http.Http.get a.com *.b.com`, in order and with spaces between them. Its first input is then the address, and
+[`needs::allow`](../crates/drip-code/src/needs.rs) compares the two before a plugin hears of the call. It's in the name because
+each file has its own addresses, and so neither the check, the interpreter nor the model has to know about it.
+
+A module has no version for an effect. What the effect looks like is its version, and that is in the
+[list of the release](release.md#the-list), which the phone compares with what the app build has.
 
 ## Numbers of the instructions
 

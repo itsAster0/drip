@@ -120,6 +120,7 @@ mod bytes;
 mod check;
 #[cfg(test)]
 mod ghost;
+pub mod needs;
 mod states;
 
 pub use bytes::{OPS, decode, encode};
@@ -449,6 +450,7 @@ pub struct ScopeState {
 /// Something that a plugin or the engine does.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Effect {
+    /// With the web addresses that it may reach, when it has to do with those: see [`needs`].
     pub name: String,
     pub inputs: Vec<u16>,
     /// At most 8. A `T!` is whether it failed, then the error, then the value.
