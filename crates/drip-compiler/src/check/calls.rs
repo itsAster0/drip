@@ -246,13 +246,39 @@ impl<'a> Checker<'a> {
             Node::Record(it) => {
                 let named = args.iter().all(|arg| arg.name.is_some()) && block.is_none();
                 let source = self.source(span);
+                // Values without a name are meant for the fields in their order.
+                let fields = match &it.kind {
+                    tree::TypeKind::Record(fields) => &fields[..],
+                    _ => &[],
+                };
+                let mut given = vec![];
+                for (at, arg) in args.iter().enumerate() {
+                    let name = arg.name.as_ref().or(fields.get(at).map(|it| &it.name));
+                    let value = self.source(arg.value.span);
+                    if let Some(name) = name.filter(|_| !value.contains('\n')) {
+                        given.push(format!("{}: {value}", name.text));
+                    }
+                }
+                let unknown = args.iter().filter_map(|arg| arg.name.as_ref()).any(|name| {
+                    let known = |field: &tree::Field| field.name.text == name.text;
+                    !fields.iter().any(known)
+                });
+                let fix = if unknown {
+                    let all = fields.iter().map(|it| format!("{}: ..", it.name.text));
+                    let all = all.collect::<Vec<_>>().join(", ");
+                    format!("write `{shown} {{ {all} }}`. Those are its fields")
+                } else if given.is_empty() || given.len() < args.len() {
+                    format!("write `{shown} {{ .. }}`")
+                } else {
+                    format!("write `{shown} {{ {} }}`", given.join(", "))
+                };
                 let error = self.error(
                     "E021",
                     span,
                     format!("A record is made with braces, not with `{shown}( )`"),
-                    format!("write `{shown} {{ .. }}`"),
+                    fix,
                 );
-                if named && !it.name.text.is_empty() && source.ends_with(')') {
+                if named && !unknown && !it.name.text.is_empty() && source.ends_with(')') {
                     let open = Span {
                         start: name.end,
                         end: name.end + 1,

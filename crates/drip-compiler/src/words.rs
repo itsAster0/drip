@@ -595,7 +595,7 @@ impl Splitter<'_> {
                         start,
                         self.at,
                         "There is no `;`. The end of the line ends a statement",
-                        "leave it out",
+                        "leave out every one",
                     );
                 }
                 if self.ends_line(0) {

@@ -115,9 +115,9 @@ impl<'a> Checker<'a> {
         };
         let fails = matches!(self.ctx.result, Some(Type::OrError(..)));
         let fix = if fails {
-            "give it a name with `let x = .. else fail`, or handle it with `else err { }`"
+            "write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`"
         } else {
-            "give it a name with `let x = .. else err { }`, and say in the block what happens then"
+            "write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then"
         };
         self.error(
             "E014",
@@ -245,6 +245,15 @@ impl<'a> Checker<'a> {
     }
 
     fn does_not_fit(&mut self, value: &Expr, want: &Type, role: Role) {
+        // Part of it comes from a mistake that is already reported.
+        let mut broken = false;
+        value.ty.with(&mut |ty| {
+            broken |= matches!(ty, Type::Wrong);
+            None
+        });
+        if broken {
+            return;
+        }
         let span = value.span;
         let (got, shown) = (self.show(&value.ty), self.show(want));
         let source = self.source(span);

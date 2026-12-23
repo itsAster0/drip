@@ -353,7 +353,12 @@ impl<'a> Checker<'a> {
             (_, Type::Time, Type::Time) => "`time - time` gives a `duration`".to_string(),
             (_, Type::Duration, Type::Int | Type::Num)
             | (_, Type::Int | Type::Num, Type::Duration) => {
-                "say which unit the number has, as in `300ms`".to_string()
+                let number = if *l == Type::Duration { right } else { left };
+                let source = self.source(number.span);
+                match number.kind {
+                    ExprKind::Int(_) => format!("write `{source}s`, or the unit that you mean"),
+                    _ => format!("say which unit the number has, as in `{source} * 1s`"),
+                }
             }
             (_, Type::Generic(..), _) => {
                 format!("write `{left_type}: Order`, or take a function that gives a number")

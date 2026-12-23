@@ -116,6 +116,9 @@ that is kept on purpose and not written back.
 Then **someone who hasn't seen Drip** gets ten broken programs and only the messages. If they can't fix eight, the messages
 come first.
 
+Done: all ten were repaired, with at most four runs of the tool each. In a first round it was seven, and what misled there now says
+what to write.
+
 ## 5. From source to running
 
 - [x] [The IR](ir.md), and instructions from it
@@ -135,6 +138,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 
 ## 6. State and events
 
+- [ ] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
 - [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
       else is drawn again
 - [ ] Effects, `else`, `else undo`, `together`, `single fn`
