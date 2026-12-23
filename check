@@ -1,0 +1,15 @@
+#!/bin/sh
+# Every check. Run it in a sandbox: boat run --no-env --push . -- ./check
+set -eu
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --quiet -- -D warnings
+cargo test --workspace --quiet
+# Nothing from outside in the phone's library.
+if cargo tree -p drip-vm -e normal --prefix none | grep -v '^drip-'; then echo "drip-vm uses a crate from outside"; exit 1; fi
+# `unsafe` code also runs in Miri, which needs a nightly compiler.
+if [ "${MIRI:-1}" = 1 ]; then
+  nightly=nightly-2026-12-23
+  rustup toolchain install $nightly --profile minimal --component miri,rust-src --no-self-update
+  cargo +$nightly miri test -p drip-vm --lib --quiet
+fi
+echo "All checks passed"

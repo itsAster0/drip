@@ -3,7 +3,7 @@
 Steps are done in order. The two riskiest ideas come first, before the language exists. Each step ends with a check. **If
 it fails, stop and think again**, don't go on.
 
-Status: planned. Nothing is built.
+Status: step 1 has begun. Only the arena is built.
 
 | Step | What | Risk it removes |
 |---|---|---|
@@ -23,17 +23,21 @@ Status: planned. Nothing is built.
 
 Programs are written by hand as instructions. There is no source yet.
 
-- [ ] A workspace with `drip-code` and `drip-vm`, and one command that runs every check
+- [x] A workspace with Rust 1.100.1 and one command that runs every check
+- [x] An arena for each event
+- [ ] The arena measured on Android
 - [ ] The instructions for numbers, jumps, calls, text, lists, maps and records
-- [ ] The check, and the slow interpreter for tests
+- [ ] The check
+- [ ] The model in Lean: the instructions, the check and a simple interpreter
 - [ ] The fast interpreter, with limits on time, memory and depth
-- [ ] Memory: tables, the shared mark on lists, cleanup
+- [ ] Memory that lasts: tables, the shared mark on lists, cleanup
 - [ ] The trials from [trials](../trials), run against Luau on the same machine
 
 **Done when**, with cleanup and limits on:
 - none of the five trials is slower than Luau's interpreter. Joined steps are allowed
 - calls and number loops take at most 6 times as long as compiled Rust. The trial without cleanup took about 4
-- 1,000,000 random programs that pass the check give the same answer in both interpreters
+- 1,000,000 random programs that pass the check give the same answer in Rust and in the model
+- a warm tap makes no call to the system's allocator
 - 1,000,000 damaged modules are refused or run safely
 
 ## 2. Live swap
@@ -44,10 +48,11 @@ Two versions of one module, written by hand, and a pretend network.
 - [ ] Scope and run numbers on every call
 - [ ] The notes that `undo` and bugs use
 - [ ] Swapping between events
+- [ ] The proof starts, with numbers, jumps and calls: what passes the check can't go wrong in the model
 
 **Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
-accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account shows up in the
-other, and the old code is gone from memory.
+accounts, open the first account again, deliver the old answer. The old answer is dropped, no state of one account
+shows up in the other, and the old code is gone from memory.
 
 ## 3. Reading source
 
@@ -80,8 +85,10 @@ come first.
 - [ ] Modules that use each other
 - [ ] `drip check`, `drip run` and `drip test`
 
-**Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, and a file of 1,000 lines is ready to run
-in less than 100 ms after a change.
+- [ ] The proof for the rest of the instructions, without memory cleanup
+
+**Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
+in less than 100 ms after a change, and the proof has no gaps left open.
 
 ## 6. State and events
 
@@ -97,7 +104,7 @@ saving leaves either all of an event's changes or none.
 ## 7. Screens, without a phone
 
 - [ ] `screen`, `view`, `list`, `page`, `ask`
-- [ ] Layout, looks and themes
+- [ ] Layout, looks, themes and behaviours
 - [ ] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] The kit in Drip: button, card, switch, sheet, tabs
 
@@ -111,7 +118,8 @@ only, and a new theme runs no script.
 - [ ] The profiler: time for each line of a script
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
-off and on. One that gains less than 10% in a real script is taken out again.
+off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a
+real script is taken out again.
 
 ## 9. Android
 
@@ -125,12 +133,18 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 10. Plugins and updates
 
-- [ ] The public plugin interface: `Http`, `Html` and share, with no private ways in
-- [ ] `has`, `needs` and words from plugins
+- [ ] The interface for native halves, and `app.drip` that picks who answers an effect
+- [ ] Words, behaviours and design systems from plugins
+- [ ] Three examples outside the engine: `http_android`, `html` and `share`
+- [ ] The list of what an app build can do, `has` and `needs`
 - [ ] Signed releases, downloading only what changed, going back
 
-**Done when** a plugin outside this repository works like a built-in one, one release runs on two different engines,
-and a bad one goes back by itself.
+**Done when**
+- a plugin in another repository adds an effect, a word, a behaviour and a part, without a change to the engine
+- `http_android` can be swapped for another one without a change to the app's scripts
+- one release runs on an app build with a new native plugin and on one without it, and each gets the version that fits
+- a release that uses something without `else` doesn't build, and one made for the wrong build is refused by the phone
+- a bad release goes back by itself
 
 ## 11. A real screen
 
@@ -146,6 +160,7 @@ size and lines of code. **That table decides which of the two goes on.**
 |---|---|---|
 | Lists and maps as values. This is new since the first draft | 1 | Yes. A change to a list can't surprise code elsewhere, and `==` works on them |
 | Only a type's own file can set its fields. Also new | 4 | Yes |
+| `text.len` counts Unicode characters, not what a reader sees. That avoids a large table in the phone's library | 5 | Yes |
 | The name | A public release | Drip until then |
 | How a fetched record says that a field was left out | 6 | |
 | How much an app may save, and what happens when the phone is full | 6 | |

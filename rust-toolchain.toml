@@ -1,0 +1,4 @@
+[toolchain]
+# 1.100 is the first with custom allocators for Vec and Box.
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

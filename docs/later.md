@@ -10,6 +10,7 @@ later breaks no code.
 | Changing the type of saved values | `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }` | A second release that needs it. Until then, a new name |
 | Calls that have to arrive | `saved fn save_note(id: CourseId, note: text) -> nil!` | A decision about waiting calls whose inputs change in an update |
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
+| Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | iPhone | A renderer for UIKit, with the same three calls | The Android app working |

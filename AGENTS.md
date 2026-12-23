@@ -11,7 +11,8 @@ Drip is a small typed language for phone apps, with its engine in Rust. Start wi
 
 ## Rules
 
-- **A new dependency needs the owner's yes**, also when the design proposes it.
+- **No crates from outside in the phone's library.** Anywhere else, a new dependency needs the owner's yes.
+- **The engine stays small.** HTTP, crypto and other features are plugins, through the public interface only.
 - **`unsafe` only in `drip-vm` and the Android library**, with a comment that says which check makes it safe.
 - **The phone's library never contains the compiler.**
 - **Hot code:** better instructions first, then plain Rust, SIMD by hand, C, assembly. Measure before and after. The
@@ -27,5 +28,6 @@ Drip is a small typed language for phone apps, with its engine in Rust. Start wi
 
 Use a Boat sandbox for builds, tests and long jobs, not this computer.
 
-- One job: `boat run --no-env --push . -- <command>`. It makes a machine, runs, and deletes it.
+- Every check: `boat run --no-env --push . -- 'PATH=$HOME/.cargo/bin:$PATH ./check'`. Any other job works the same way.
+  It makes a machine, runs, and deletes it.
 - `boat --help` shows the rest. Pass GitHub access only to a machine that has to commit.

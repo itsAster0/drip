@@ -13,11 +13,12 @@ Perigee, with Luau, is the thing to beat. Both are experiments.
 
 | Topic | Decision |
 |---|---|
-| **Built in** | Rust for everything except the phone's own side. Kotlin for the Android renderer, kept thin |
+| **Built in** | Rust 1.100 or newer for everything except the phone's own side. Kotlin for the Android renderer, kept thin |
+| **Nothing from outside** | The phone's library uses no crate that isn't ours. What the phone can do itself, we ask it to do |
 | **Types** | Every value has one known type at build time. While running, it's a raw 64-bit slot that nobody checks or converts |
 | **Compiling** | On the developer's computer. Phones get instructions, never source or machine code |
 | **On the phone** | Check the signature, then check the instructions. A signature shows who sent them, not that they are safe |
-| **Plugins** | Rust, with the same public interface as the built-in features. They add functions, effects, parts, handles and words of one shape, never instructions |
+| **Plugins** | Drip, Rust, Kotlin or a mix. HTTP, crypto, storage beyond `saved` and the rest are plugins. They add functions, effects, parts, behaviours, handles and words of one shape, never instructions |
 | **Screens** | A script describes a screen and holds no pointers to it |
 | **Renderer** | Seven basic parts and three calls, so it can be swapped |
 | **Tracing** | Built in. Every instruction keeps its place in the source, which only the developer has |
@@ -71,11 +72,41 @@ The check refuses a module with a wrong type, a jump to a wrong place, a registe
 function, field or effect that this engine doesn't have. After it, the interpreter skips those checks. It still checks
 overflow, `div` by zero, the ends of lists, and the limits on time, memory and depth of calls.
 
-**The interpreter uses Rust's `unsafe`, so a hole in the check is a hole in the app.** For that reason there is also a
-slow interpreter without `unsafe`, used only in tests. Random programs that pass the check have to give the same answer in
-both.
+**The interpreter uses Rust's `unsafe` where that makes it faster, so a hole in the check is a hole in the app.** Four
+things guard against one:
+
+| What | Shows |
+|---|---|
+| A model in Lean: the instructions, the check and a simple interpreter | It can be run, so it is the reference for tests |
+| A proof about that model | A module that passes the check never mixes up types, reads a register before it's set, or leaves its memory |
+| Millions of random programs, run by the model and by the Rust interpreter | Both give the same answer |
+| Miri while testing, and Kani for small `unsafe` functions | No forbidden use of memory in what they cover |
+
+**This doesn't prove that the Rust code has no bugs.** It proves the design, and tests how well the code follows it. Lean
+can't read Rust with raw pointers yet. Memory cleanup is tested first and proved later, if at all. Each new instruction
+needs its line in the model and in the proof, which is one more reason to have few.
 
 ## Memory
+
+**Each event has an arena.** What it makes goes there, by moving a pointer. When the event ends, all of it is freed at once.
+A paused event keeps its arena. What is stored in a state is copied out, so only things that last need cleanup.
+
+One event with the system's allocator and with the arena, best of 3 rounds on a cloud machine. On a slower machine both
+took about twice as long, and the arena was still 2.7 and 4.6 times faster:
+
+| Event | System | Arena | Calls to the allocator |
+|---|---|---|---|
+| A tap that makes 300 short texts | 13.7 µs | 3.9 µs | 818, then 0 |
+| Reading a page of 600 KB with 20,000 words | 517 µs | 97 µs | 41,000, then 8 |
+
+**The gain isn't from fewer system calls.** Both made almost none once warm: 3 in 1,000 taps against 0. It comes from less
+bookkeeping. Android has another allocator, so this has to be measured there too. The program is
+[examples/arena.rs](../crates/drip-vm/examples/arena.rs).
+
+Rust 1.100 made this simple: `Vec` and `Box` can use our arena, without a crate from outside. A full arena is an error
+that the interpreter turns into a bug at that line.
+
+What lasts longer than an event:
 
 | What | How it's kept |
 |---|---|
@@ -84,7 +115,7 @@ both.
 | Text | A block that never changes |
 | Handles | A number and a version. The engine or a plugin owns the thing itself |
 
-- **Cleanup marks what is reachable and frees the rest.** It runs between events, when enough was made since the last
+- **Cleanup marks what is reachable and frees the rest.** It runs between events, when enough was stored since the last
   time. In a long event it can also run at a loop or a call.
 - **No counting of references.** Counting would add work to nearly every instruction, and records can point to each other.
 - Cleanup can move rows back into the order of their list, so that work on columns stays fast.
@@ -175,12 +206,58 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
 - What follows a finger, and animations that are running, stay in the renderer. The engine hears where they ended.
 - A `box` can say what it is, such as a switch that is on, for TalkBack.
 
+## Plugins
+
+| Half | Holds | Changes |
+|---|---|---|
+| Drip | Functions, views, looks, behaviours, words, and what its effects look like | Over the air |
+| Native | The work behind effects, and native views. Rust, Kotlin or both | Only with a new app from the store |
+
+- **A native half gets three calls:** `start`, `cancel` and `complete`, as in the [contracts](#three-contracts). It never
+  sees the engine's memory. Large data goes by handle.
+- It can also hear when the app opens, goes to the background, runs low on memory or closes, and can bring a native view.
+- Native code isn't fenced in: it can do what the app can do. Drip code can only do what its `needs` allow.
+- **What we give:** the interface and small examples, such as `http_android`. It would use Android's `HttpEngine` on
+  Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
+- Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
+
 ## Updates
 
 - A release is a set of modules, each named by what it contains. A phone downloads those it lacks and swaps all at once.
-- It's built once for each supported engine. The build fails when one of them lacks something the code uses without `has`.
 - A release that doesn't show its first screen is undone at the next start.
-- Signatures use Ed25519.
+- **Signatures use the phone's own code**: ECDSA with P-256 and SHA-256, which every Android version we support has. The
+  phone keeps only the public key. Signing uses `openssl` on the developer's computer.
+- Google Play doesn't allow downloading native code. So an update holds instructions only, never a native half.
+
+### When a plugin adds native code
+
+Every app build that goes to the store saves a **list of what it can do**: each instruction, effect, part and event, with its
+types. Later releases are built against the lists of all app builds still in use.
+
+| Change | Way to the phone |
+|---|---|
+| Drip code, looks, themes, or a plugin that is only Drip | Over the air, to every build |
+| A plugin with a new native half | A new app build. Older ones don't have it |
+| Code that uses it | Over the air, to every build. Each gets the version that fits |
+
+An example. Build 41 is in use, and the app gets a scanner:
+
+1. Add the plugin `camera` and send build 42 to the store. Its list has `Camera.scan`. The list of 41 doesn't.
+2. Write the screen: `if has Camera.scan { ScanButton() } else { TypeTheCode() }`. Without the `else`, the build fails and
+   names build 41.
+3. Release over the air. It's made twice: 42 gets the button, and 41 gets the text field without any trace of the scanner.
+4. When nobody uses 41 any more, take it off the list. The build then says that the `else` can go.
+
+- **`has` compares what a function looks like, not version numbers.** A native function that changes its inputs counts as
+  another function, so old scripts never call it in the wrong way.
+- So a plugin's native half may add functions freely. Changing one means keeping the old one until no build needs it.
+- A phone that asks for an update sends the short name of its list and gets the release made for it. If there is none, it
+  keeps what it has.
+- The phone checks again that the release uses nothing it lacks, and refuses it otherwise.
+- Two app builds with the same list share one release.
+
+Expo solves this with one number for all native code: a build gets no updates made for another number. Here a build that
+lacks one plugin still gets everything else.
 
 ## Where app logic goes
 
@@ -193,15 +270,19 @@ A page that can't be read is a failure, not an empty list, so saved data stays.
 
 ## Dependencies
 
-None so far. These are proposed, and each needs a yes when its step comes:
+**None in the phone's library, and `check` keeps it so.** What others would take a crate for:
 
-| Crate | For | Step |
-|---|---|---|
-| `proptest` | Random programs, in tests only | 1 |
-| `unicode-segmentation` | `text.len` counts what a reader sees. Adds tables to the phone's library | 5 |
-| `taffy` | Layout | 7 |
-| `memchr` | Searching text with SIMD | 8 |
-| `ed25519-dalek` | Signatures | 10 |
+| For | Instead |
+|---|---|
+| Arena | Our own, about 200 lines, with custom allocators from Rust 1.100 |
+| Layout | Our own rows, columns, stacks and grids. That's far less than all of CSS |
+| Signatures and hashes | The phone's |
+| HTTP, crypto, databases, image decoding | Plugins, and the phone's own |
+| Searching text | Rust's library, then SIMD by hand if a measurement asks for it |
+| Calling Java from Rust | The few functions we need, declared by hand |
+| Random programs for tests | A small generator of our own |
+
+Lean, Miri and Kani run on our machines only. A native half may use crates, and the app that picks it pays for their size.
 
 ## Risks
 
@@ -209,6 +290,8 @@ None so far. These are proposed, and each needs a yes when its step comes:
 |---|---|
 | Memory cleanup makes the interpreter much slower | Step 1 |
 | Live swap mixes up state while requests are running | Step 2 |
+| The check has a hole | Steps 1 and 5, with the model and its proof |
+| Our own layout has mistakes that a known one doesn't | Step 7 |
 | Error messages are hard to follow | Step 4 |
 | Lists as values copy more than expected | Steps 1 and 6 |
 | Layout costs more than scripts. In Perigee it took 77% of a tap with 200 cards | Step 9 |

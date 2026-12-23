@@ -2,6 +2,7 @@
 // VIT-AP Mate's sign-in: a captcha, sometimes a code by email, and signing in again when VTOP ends the
 // session. Left out: `vtop_pages`, which reads VTOP's pages, the `captcha` plugin and the test's pages.
 use captcha
+use http
 use vtop_pages
 needs Http("vtop.vitap.ac.in")
 

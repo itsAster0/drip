@@ -3,7 +3,7 @@
 A small typed language for phone apps. Screens and logic are written in Drip and can change over the air. The engine is
 Rust, and the first renderer draws with Android's own views.
 
-**This is a plan. Nothing is built yet.**
+**This is mostly a plan.** Only the first piece of the engine exists.
 
 ```
 view CourseRow(course: Course) {

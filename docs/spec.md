@@ -12,6 +12,7 @@ Three rules decide the rest:
 ## A whole screen
 
 ```
+use http
 use vtop
 needs Http("vtop.vitap.ac.in")
 
@@ -115,7 +116,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 - `"Hello {name}"` puts values in. `\{` writes a brace.
 - `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
-- `text.len` counts the characters that a reader sees.
+- `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
 
@@ -387,7 +388,7 @@ on change(next_class, after: 300ms) { LiveNote.show(next_class) }
   keep only the newest.
 - An event may pause by itself, so there is no word for starting work without waiting for it.
 - A plugin says what it sends: `effect Push { on opened: Note }`.
-- Work without a screen is a `job`, from the background plugin. See [Words from plugins](#words-from-plugins).
+- Work without a screen is a `job`, from a plugin. See [Words that make a name](#words-that-make-a-name).
 
 ## Several things at once
 
@@ -585,11 +586,45 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature.
-- Plugins declare effects: `effect Camera { photo() -> Image!  on code: text }`.
+- The language has no effects of its own. `Http`, `Camera` and the rest come from [plugins](#plugins).
 
-### Words from plugins
+## Plugins
 
-A plugin can add a word. It's a function that also makes a name:
+A plugin is a package that others `use`. It can hold Drip code, native code (Rust, Kotlin or both), or all of them.
+
+| A plugin can add | How | Looks like |
+|---|---|---|
+| Functions and types | `pub fn` `pub type` | `money.format(12.5)` |
+| Something the phone does | `pub effect` | `Http.get(url)` |
+| Blocks that read like keywords | A function whose last input is a block | `retry(3) { sync() }` |
+| Words that make a name | `pub word fn` | `job CheckForChanges(every: 2h) { }` |
+| Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
+| Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
+| Looks, themes, a whole design system | `pub look` `pub theme` | `Theme.use(Paper)` |
+
+Only effects and native views need native code. The rest is Drip, so it can change over the air. **The features that come
+with the engine use the same things**, so nothing is possible for them alone.
+
+### Effects
+
+```
+// The plugin `http`: only what it looks like
+pub effect Http(host: text) {
+  get(url: text) -> Page!
+  post(url: text, form: private [text: text]) -> Page!
+}
+
+// The plugin `camera`
+pub effect Camera { photo() -> Image!  on code: text }
+```
+
+- **What an effect looks like and who does the work are apart.** The app's `app.drip` names who does it:
+  `answer Http with http_android`. So a plugin that needs `Http` works with any of them, and an app can bring its own.
+- Two plugins that do the same effect don't build until the app picks one.
+- What `needs` allows is checked by the engine before a plugin hears of the call.
+- Tests answer effects without the native code.
+
+### Words that make a name
 
 ```
 // In the plugin `background`
@@ -613,6 +648,27 @@ let CheckForChanges = background.job("CheckForChanges", every: 2h) { sync() }
 - A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
+
+### Behaviours
+
+A behaviour adds something to the part around it, as `tap { }` does. It draws nothing itself.
+
+```
+pub behavior Swipe(away: () -> nil) {
+  let drag = drag(.sideways)
+  look { move: drag.x }
+  on drag.end { if abs(drag.x) > 120 { away() } }
+}
+
+card {
+  Swipe { remove(course) }
+  text(course.name)
+}
+```
+
+- It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part.
+- **A value that follows a finger, such as `move: drag.x`, is moved by the renderer.** The script hears of the end.
+- Several on one part work in the order they are written. Two that want the same drag don't build.
 
 ## Private values
 
@@ -721,7 +777,7 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-24 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+25 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine:
 
 | For | Words |
@@ -729,7 +785,7 @@ they are ordinary names, so `let key = 1` is fine:
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `scope` `on` `undo` |
-| Screens | `screen` `view` `look` `theme` |
+| Screens | `screen` `view` `look` `theme` `behavior` |
 | The phone | `effect` `needs` `has` |
 | Plugins | `word` |
 | Tests | `test` |
