@@ -1,11 +1,16 @@
 //! The compiler of Drip. It reads source into a tree, formats it, and works out its names and types.
 
 mod at;
+mod build;
 mod check;
+mod emit;
 mod error;
 mod fix;
 mod format;
+mod ir;
+mod lower;
 mod read;
+mod show;
 #[cfg(test)]
 mod tests;
 pub mod tree;
@@ -13,10 +18,13 @@ pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
+pub use build::{Built, Run, build};
 pub use check::{Checked, Source, check};
 pub use error::{Edit, Error, Note, Span, place};
 pub use fix::fix;
 pub use format::format;
+pub use ir::Place as Spot;
+pub use show::Why;
 
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {

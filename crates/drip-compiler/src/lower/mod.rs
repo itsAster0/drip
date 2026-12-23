@@ -1,0 +1,704 @@
+//! Makes the IR from the tree with types: only for what is used, and a function for any type once for each type it is used with.
+//!
+//! What comes first in the source runs first, and each input once.
+
+mod blocks;
+mod calls;
+mod changes;
+mod made;
+pub(crate) mod types;
+mod values;
+
+pub(crate) use made::apply;
+
+use crate::error::{Error, Span};
+use crate::ir::{BlockId, End, Func, FuncId, Place, Slot, Step, What};
+use crate::typed::*;
+use drip_code::{Op, Type as Raw};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
+use types::{Shared, Types};
+
+/// Something of the language that has no instruction and no way around it yet.
+pub(crate) const NOT_YET: &str = "E100";
+/// Something that is larger than a module can hold.
+pub(crate) const TOO_LARGE: &str = "E101";
+/// A mistake of the compiler.
+pub(crate) const OWN_MISTAKE: &str = "E102";
+
+/// One function for this many types at most, and types with at most this many parts.
+const MOST_VERSIONS: usize = 1000;
+const MOST_PARTS: usize = 100;
+
+/// Which function of the module something is.
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Key {
+    Decl(Id, Rc<[Type]>),
+    /// A `let` outside of functions.
+    Let(Id),
+    Test(Id),
+    /// `==` for this type.
+    Same(Type),
+    /// The message of this kind of error.
+    Message(Id),
+    /// An error of this kind as a plain `Error`.
+    Plain(Id),
+    /// Calls a value of this function type.
+    Apply(usize),
+}
+
+/// What still has to be made.
+enum Job<'t> {
+    Key(Key),
+    Small {
+        inputs: &'t [Option<LocalId>],
+        body: &'t Block,
+        ty: Type,
+        code: Code<'t>,
+        /// The locals from outside that it uses.
+        outside: Vec<LocalId>,
+    },
+}
+
+/// Where in the source we are, and what its names and `T`s stand for.
+#[derive(Clone)]
+struct Code<'t> {
+    file: usize,
+    owner: Id,
+    of: Rc<[Type]>,
+    locals: &'t [Local],
+    slots: HashMap<LocalId, Vec<Slot>>,
+}
+
+/// The function that is being made.
+struct Frame<'t> {
+    id: FuncId,
+    func: Func,
+    now: BlockId,
+    place: Place,
+    code: Code<'t>,
+    result: Type,
+    /// Where `continue` and `break` go.
+    loops: Vec<(BlockId, BlockId)>,
+    /// The test that this is.
+    test: Option<Id>,
+    /// Slots that have a name or are used by others, so nothing else may set them.
+    taken: HashSet<Slot>,
+    /// Lists and maps that a later statement can change.
+    changing: HashSet<Slot>,
+    zeros: HashMap<u16, Slot>,
+}
+
+/// What a failed test gives, which is a record that all of its checks share.
+pub struct Report {
+    pub record: u16,
+    pub shared: Shared,
+    pub checks: Vec<Check>,
+}
+
+pub struct Check {
+    pub place: Place,
+    pub kind: CheckKind,
+}
+
+pub enum CheckKind {
+    /// Only that it was false.
+    False,
+    /// The two sides of a comparison: their types and fields. A private one has no fields.
+    Sides([(Type, Vec<u16>); 2]),
+    /// The test ended with an error. The field has its message.
+    Error(u16),
+}
+
+/// Why a function ends with [`drip_code::Bug::Stop`].
+pub struct Stop {
+    pub place: Place,
+    pub why: &'static str,
+}
+
+/// All that was made, before anything is left out.
+pub struct Made<'t> {
+    pub types: Types<'t>,
+    /// Not there for a call of a value: that needs to know what is used.
+    pub funcs: Vec<Option<Func>>,
+    pub errors: HashMap<FuncId, Vec<Error>>,
+    /// What a function calls, and which functions it makes a value of.
+    pub uses: Vec<Vec<FuncId>>,
+    pub applies: HashMap<FuncId, usize>,
+    pub reports: HashMap<Id, Report>,
+    pub stops: Vec<Stop>,
+}
+
+pub(crate) struct Lower<'t> {
+    app: &'t App,
+    language: usize,
+    /// The declarations of the language that are looked for here.
+    names: HashMap<&'t str, Vec<Id>>,
+    types: Types<'t>,
+    known: HashMap<Key, FuncId>,
+    versions: HashMap<Id, usize>,
+    jobs: VecDeque<(FuncId, Job<'t>)>,
+    funcs: Vec<Option<Func>>,
+    /// Who asked for a function first, and where.
+    asked: Vec<Option<(FuncId, Place)>>,
+    uses: Vec<Vec<FuncId>>,
+    errors: HashMap<FuncId, Vec<Error>>,
+    reports: HashMap<Id, Report>,
+    stops: Vec<Stop>,
+    f: Frame<'t>,
+}
+
+/// Makes these declarations and all that they use. Each is a function without inputs or a test.
+pub(crate) fn lower<'t>(app: &'t App, roots: &[Id]) -> (Made<'t>, Vec<FuncId>) {
+    let mut lower = Lower::of(app);
+    let ids = roots
+        .iter()
+        .map(|&id| match app.decls[id].kind {
+            DeclKind::Test(_) => lower.function(Key::Test(id)),
+            _ => lower.function(Key::Decl(id, [].into())),
+        })
+        .collect();
+    // Nobody in the app asked for these.
+    lower.asked.iter_mut().for_each(|asked| *asked = None);
+    lower.uses.iter_mut().for_each(Vec::clear);
+    while let Some((id, job)) = lower.jobs.pop_front() {
+        lower.make(id, job);
+    }
+    lower.types.finish();
+    for report in lower.reports.values() {
+        if let Some(fields) = lower.types.records.get_mut(usize::from(report.record)) {
+            fields.clone_from(&report.shared.slots);
+        }
+    }
+    let applies = lower
+        .known
+        .iter()
+        .filter_map(|(key, &id)| match key {
+            Key::Apply(at) => Some((id, *at)),
+            _ => None,
+        })
+        .collect();
+    let made = Made {
+        types: lower.types,
+        funcs: lower.funcs,
+        errors: lower.errors,
+        uses: lower.uses,
+        applies,
+        reports: lower.reports,
+        stops: lower.stops,
+    };
+    (made, ids)
+}
+
+fn empty(place: Place) -> Func {
+    Func {
+        place,
+        inputs: 0,
+        result: None,
+        slots: vec![],
+        blocks: vec![new_block(place)],
+    }
+}
+
+fn new_block(place: Place) -> crate::ir::Block {
+    crate::ir::Block {
+        steps: vec![],
+        // Only what is never reached keeps it.
+        end: End::Stop(-1),
+        place,
+        again: false,
+    }
+}
+
+impl<'t> Lower<'t> {
+    fn of(app: &'t App) -> Self {
+        let language = app.files.len() - 1;
+        let mut names: HashMap<&str, Vec<Id>> = HashMap::new();
+        for (id, decl) in app.decls.iter().enumerate() {
+            if decl.file == language {
+                names.entry(&decl.name).or_default().push(id);
+            }
+        }
+        let error = names["Error"][0];
+        let code = Code {
+            file: 0,
+            owner: 0,
+            of: [].into(),
+            locals: &[],
+            slots: HashMap::new(),
+        };
+        Lower {
+            app,
+            language,
+            names,
+            types: Types::new(app, error),
+            known: HashMap::new(),
+            versions: HashMap::new(),
+            jobs: VecDeque::new(),
+            funcs: vec![],
+            asked: vec![],
+            uses: vec![],
+            errors: HashMap::new(),
+            reports: HashMap::new(),
+            stops: vec![],
+            f: Frame::new(0, Place::default(), code),
+        }
+    }
+
+    // Functions.
+
+    fn reserve(&mut self) -> FuncId {
+        self.funcs.push(None);
+        self.uses.push(vec![]);
+        self.asked.push(Some((self.f.id, self.f.place)));
+        self.funcs.len() - 1
+    }
+
+    /// The function for this, which is made later when it's new.
+    fn function(&mut self, key: Key) -> FuncId {
+        let id = match self.known.get(&key) {
+            Some(&id) => id,
+            None => {
+                let id = self.reserve();
+                self.known.insert(key.clone(), id);
+                let apply = matches!(key, Key::Apply(_));
+                let many = match &key {
+                    Key::Decl(of, types) => {
+                        let versions = self.versions.entry(*of).or_default();
+                        *versions += 1;
+                        *versions > MOST_VERSIONS || types.iter().any(too_many_parts)
+                    }
+                    _ => false,
+                };
+                if many {
+                    self.error(
+                        TOO_LARGE,
+                        self.f.place.span,
+                        "This function needs itself for a new type each time, which never ends",
+                        "call it with the same types that it was called with",
+                    );
+                } else if !apply {
+                    self.jobs.push_back((id, Job::Key(key)));
+                }
+                id
+            }
+        };
+        if let Some(uses) = self.uses.get_mut(self.f.id) {
+            uses.push(id);
+        }
+        id
+    }
+
+    fn make(&mut self, id: FuncId, job: Job<'t>) {
+        let app = self.app;
+        let code = |decl: Id, of: Rc<[Type]>, locals| Code {
+            file: app.decls[decl].file,
+            owner: decl,
+            of,
+            locals,
+            slots: HashMap::new(),
+        };
+        match job {
+            Job::Key(Key::Decl(decl, of)) => {
+                let DeclKind::Fn(function) = &app.decls[decl].kind else {
+                    unreachable!("only functions are called");
+                };
+                let locals = function.body.as_ref().map_or(&[][..], |body| &body.locals);
+                self.start(id, code(decl, of, locals), app.decls[decl].span);
+                let result = self.ty(&function.result);
+                self.gives(&result);
+                let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
+                let slots: Vec<Vec<Slot>> = inputs.iter().map(|ty| self.input(ty)).collect();
+                match &function.body {
+                    Some(body) => {
+                        self.f.code.slots = slots.into_iter().enumerate().collect();
+                        self.body(&body.block);
+                    }
+                    None => {
+                        let given = self.built_in(decl, &inputs, slots, &result);
+                        self.give(given, &result);
+                    }
+                }
+            }
+            Job::Key(Key::Let(decl)) => {
+                let DeclKind::Let(value) = &app.decls[decl].kind else {
+                    unreachable!("only a `let` is asked for like this");
+                };
+                let code = code(decl, [].into(), &value.body.locals);
+                self.start(id, code, app.decls[decl].span);
+                let result = self.ty(&value.ty);
+                self.gives(&result);
+                self.body(&value.body.block);
+            }
+            Job::Key(Key::Test(decl)) => {
+                let DeclKind::Test(body) = &app.decls[decl].kind else {
+                    unreachable!("only a test is asked for like this");
+                };
+                self.start(
+                    id,
+                    code(decl, [].into(), &body.locals),
+                    app.decls[decl].span,
+                );
+                self.test(decl, body);
+            }
+            Job::Small {
+                inputs,
+                body,
+                ty,
+                code,
+                outside,
+            } => {
+                let Type::Fn(types, result) = &ty else {
+                    unreachable!("a small function has the type of one");
+                };
+                self.start(id, code, body.span);
+                self.gives(result);
+                for local in outside {
+                    let ty = self.ty(&self.f.code.locals[local].ty);
+                    let slots = self.input(&ty);
+                    self.f.code.slots.insert(local, slots);
+                }
+                for (local, ty) in inputs.iter().zip(types.iter()) {
+                    let slots = self.input(ty);
+                    if let Some(local) = local {
+                        self.f.code.slots.insert(*local, slots);
+                    }
+                }
+                self.body(body);
+            }
+            Job::Key(key) => self.make_own(id, key),
+        }
+        let func = std::mem::replace(&mut self.f.func, empty(Place::default()));
+        self.funcs[id] = Some(func);
+    }
+
+    fn start(&mut self, id: FuncId, code: Code<'t>, span: Span) {
+        let place = Place {
+            file: code.file,
+            span,
+        };
+        self.f = Frame::new(id, place, code);
+    }
+
+    /// Slots for one more input.
+    fn input(&mut self, ty: &Type) -> Vec<Slot> {
+        let types = self.slots(ty);
+        let slots: Vec<Slot> = types.iter().map(|&ty| self.slot(ty)).collect();
+        self.f.func.inputs += slots.len();
+        self.f.taken.extend(&slots);
+        slots
+    }
+
+    /// Says what the function gives.
+    fn gives(&mut self, ty: &Type) {
+        self.f.result = ty.clone();
+        let slots = self.slots(ty);
+        self.f.func.result = match *slots {
+            [] => None,
+            [one] => Some(one),
+            _ => Some(self.item(ty)),
+        };
+    }
+
+    // Types.
+
+    /// A type of the source as it's stored, with what the `T`s are here.
+    fn ty(&self, ty: &Type) -> Type {
+        self.types.stored(&self.filled(ty))
+    }
+
+    fn filled(&self, ty: &Type) -> Type {
+        ty.fill(self.f.code.owner, &self.f.code.of)
+    }
+
+    fn slots(&mut self, ty: &Type) -> Rc<[u16]> {
+        let slots = self.types.slots(ty);
+        self.report_type();
+        slots
+    }
+
+    fn item(&mut self, ty: &Type) -> u16 {
+        let item = self.types.item(ty);
+        self.report_type();
+        item
+    }
+
+    fn report_type(&mut self) {
+        if let Some(why) = self.types.cannot.take() {
+            self.cannot(
+                self.f.place.span,
+                format!("{why}, and that can't run yet"),
+                "",
+            );
+        }
+    }
+
+    fn raw(&mut self, raw: Raw) -> u16 {
+        self.types.number(raw)
+    }
+
+    // Errors.
+
+    fn error(
+        &mut self,
+        code: &'static str,
+        span: Span,
+        message: impl Into<String>,
+        fix: impl Into<String>,
+    ) {
+        // A place in the language itself is no help, so this goes to who asked for it.
+        let (mut place, mut id) = (
+            Place {
+                file: self.f.code.file,
+                span,
+            },
+            self.f.id,
+        );
+        while place.file == self.language
+            && let Some(&Some((by, at))) = self.asked.get(id)
+        {
+            (place, id) = (at, by);
+        }
+        let fix = fix.into();
+        let error = Error {
+            code,
+            file: place.file,
+            span: place.span,
+            message: message.into(),
+            fix: (!fix.is_empty()).then_some(fix),
+            ..Error::default()
+        };
+        let errors = self.errors.entry(self.f.id).or_default();
+        if !errors.contains(&error) {
+            errors.push(error);
+        }
+    }
+
+    /// Something that can't run yet.
+    fn cannot(&mut self, span: Span, message: impl Into<String>, fix: impl Into<String>) {
+        self.error(NOT_YET, span, message, fix);
+    }
+
+    // Slots, steps and blocks.
+
+    fn slot(&mut self, ty: u16) -> Slot {
+        self.f.func.slots.push(ty);
+        self.f.func.slots.len() - 1
+    }
+
+    fn new_slots(&mut self, ty: &Type) -> Vec<Slot> {
+        let types = self.slots(ty);
+        types.iter().map(|&ty| self.slot(ty)).collect()
+    }
+
+    fn step(&mut self, what: What, out: Option<Slot>, from: Vec<Slot>) {
+        let step = Step {
+            what,
+            out,
+            from,
+            place: self.f.place,
+        };
+        self.f.func.blocks[self.f.now].steps.push(step);
+    }
+
+    /// A step that gives one new value.
+    fn new(&mut self, what: What, ty: u16, from: Vec<Slot>) -> Slot {
+        let out = self.slot(ty);
+        self.step(what, Some(out), from);
+        out
+    }
+
+    fn act(&mut self, op: Op, ty: Raw, from: &[Slot]) -> Slot {
+        let ty = self.raw(ty);
+        self.new(What::Do(op), ty, from.to_vec())
+    }
+
+    fn int(&mut self, value: i64) -> Slot {
+        let ty = self.raw(Raw::Int);
+        self.new(What::Int(value), ty, vec![])
+    }
+
+    fn num(&mut self, value: f64) -> Slot {
+        let ty = self.raw(Raw::Num);
+        self.new(What::Num(value), ty, vec![])
+    }
+
+    fn bool(&mut self, value: bool) -> Slot {
+        let ty = self.raw(Raw::Bool);
+        self.new(What::Bool(value), ty, vec![])
+    }
+
+    fn text_of(&mut self, text: &str) -> Slot {
+        let ty = self.raw(Raw::Text);
+        self.new(What::Text(text.into()), ty, vec![])
+    }
+
+    /// The zero of a type of the module. There is one slot for each in a function.
+    fn zero(&mut self, ty: u16) -> Slot {
+        if let Some(&slot) = self.f.zeros.get(&ty) {
+            return slot;
+        }
+        let slot = self.slot(ty);
+        let place = self.f.place;
+        self.f.func.blocks[0].steps.insert(
+            0,
+            Step {
+                what: What::Zero,
+                out: Some(slot),
+                from: vec![],
+                place,
+            },
+        );
+        self.f.zeros.insert(ty, slot);
+        self.f.taken.insert(slot);
+        slot
+    }
+
+    fn zeros(&mut self, ty: &Type) -> Vec<Slot> {
+        let types = self.slots(ty);
+        types.iter().map(|&ty| self.zero(ty)).collect()
+    }
+
+    /// Puts a value in a slot. When the last step made it only for this, that step puts it there itself.
+    fn copy(&mut self, from: Slot, to: Slot) {
+        if from == to {
+            return;
+        }
+        let last = self.f.func.blocks[self.f.now].steps.last_mut();
+        if let Some(last) = last
+            && last.out == Some(from)
+            && !matches!(last.what, What::Zero | What::Change(_))
+            && !self.f.taken.contains(&from)
+        {
+            last.out = Some(to);
+            return;
+        }
+        self.step(What::Copy, Some(to), vec![from]);
+    }
+
+    fn copy_all(&mut self, from: &[Slot], to: &[Slot]) {
+        // From the end, because the last step made the last one.
+        for (&from, &to) in from.iter().zip(to).rev() {
+            self.copy(from, to);
+        }
+    }
+
+    fn block(&mut self) -> BlockId {
+        let place = self.f.place;
+        self.f.func.blocks.push(new_block(place));
+        self.f.func.blocks.len() - 1
+    }
+
+    /// Ends the block. What follows is never reached until another one begins.
+    fn end(&mut self, end: End) {
+        let place = self.f.place;
+        let block = &mut self.f.func.blocks[self.f.now];
+        (block.end, block.place) = (end, place);
+        self.f.now = self.block();
+    }
+
+    fn jump(&mut self, to: BlockId) {
+        self.end(End::Jump(to));
+    }
+
+    fn begin(&mut self, block: BlockId) {
+        self.f.now = block;
+    }
+
+    /// Ends with a bug that has this place.
+    fn stop(&mut self, why: &'static str) {
+        let place = self.f.place;
+        self.stops.push(Stop { place, why });
+        self.end(End::Stop(self.stops.len() as i32 - 1));
+    }
+
+    /// Several slots as one record.
+    fn pack(&mut self, slots: Vec<Slot>) -> Slot {
+        let types: Vec<u16> = slots.iter().map(|&slot| self.f.func.slots[slot]).collect();
+        let record = self.types.tuple(&types);
+        let ty = self.raw(Raw::Record(record));
+        self.new(What::New((0..types.len() as u16).collect()), ty, slots)
+    }
+
+    /// Some fields of a record.
+    fn fields(&mut self, record: Slot, fields: &[u16], types: &[u16]) -> Vec<Slot> {
+        fields
+            .iter()
+            .zip(types)
+            .map(|(&at, &ty)| self.new(What::Get(at), ty, vec![record]))
+            .collect()
+    }
+
+    /// A value as the one slot that it takes in a list or a map.
+    fn to_item(&mut self, slots: Vec<Slot>) -> Slot {
+        match *slots {
+            [] => self.int(0),
+            [one] => one,
+            _ => self.pack(slots),
+        }
+    }
+
+    fn from_item(&mut self, item: Slot, ty: &Type) -> Vec<Slot> {
+        let types = self.slots(ty);
+        match *types {
+            [] => vec![],
+            [_] => vec![item],
+            _ => {
+                let all: Vec<u16> = (0..types.len() as u16).collect();
+                self.fields(item, &all, &types)
+            }
+        }
+    }
+
+    fn call_function(&mut self, id: FuncId, inputs: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        let slots = self.slots(result);
+        if slots.is_empty() {
+            self.step(What::Call(id), None, inputs);
+            return vec![];
+        }
+        let ty = self.item(result);
+        let given = self.new(What::Call(id), ty, inputs);
+        self.from_item(given, result)
+    }
+
+    /// Ends the function with a value of the type that it gives.
+    fn give(&mut self, slots: Vec<Slot>, ty: &Type) {
+        if slots.is_empty() {
+            return self.end(End::Give(None));
+        }
+        let mut one = self.to_item(slots);
+        let raw = self.types.raw[usize::from(self.f.func.slots[one])];
+        // A list in an input can't be given back as it is.
+        if one < self.f.func.inputs && matches!(raw, Raw::List(_) | Raw::Map(..)) {
+            let ty = self.item(ty);
+            one = self.new(What::Copy, ty, vec![one]);
+        }
+        self.end(End::Give(Some(one)));
+    }
+}
+
+impl<'t> Frame<'t> {
+    fn new(id: FuncId, place: Place, code: Code<'t>) -> Self {
+        Frame {
+            id,
+            func: empty(place),
+            now: 0,
+            place,
+            code,
+            result: Type::Nil,
+            loops: vec![],
+            test: None,
+            taken: HashSet::new(),
+            changing: HashSet::new(),
+            zeros: HashMap::new(),
+        }
+    }
+}
+
+fn too_many_parts(ty: &Type) -> bool {
+    let mut parts = 0;
+    ty.any(&mut |_| {
+        parts += 1;
+        parts > MOST_PARTS
+    })
+}

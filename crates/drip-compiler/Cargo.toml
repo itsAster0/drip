@@ -7,3 +7,9 @@ publish.workspace = true
 
 [lints.rust]
 unsafe_code = "forbid"
+
+[dependencies]
+drip-code = { path = "../drip-code" }
+
+[dev-dependencies]
+drip-vm = { path = "../drip-vm" }
