@@ -10,6 +10,7 @@ mod fix;
 mod format;
 mod inline;
 mod ir;
+mod lines;
 mod lower;
 mod read;
 mod show;
@@ -20,17 +21,22 @@ pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
-pub use build::{Ask, Built, Line, Run, build, build_for, build_to_run};
+pub use build::{Ask, Built, Run, build, build_for, build_to_run};
 pub use check::{Checked, Source, check};
 pub use docs::{Docs, Offer, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
 pub use fix::fix;
 pub use format::format;
 pub use ir::Place as Spot;
+pub use lines::Lines;
 pub use show::Why;
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";
+
+/// The effect of a test by which the engine starts an event of its own, and the name of its start. It waits until nothing goes on
+/// any more without time going by, and gives whether that event came to its end.
+pub const EVENT: &str = "event";
 
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {

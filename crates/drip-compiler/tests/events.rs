@@ -4,7 +4,7 @@ use drip_code::{Module, Op};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build, build_for, build_to_run, check};
 use drip_vm::Limits;
-use live::Outcome;
+use live::{MadeUp, Outcome};
 
 #[path = "../../drip/src/live.rs"]
 mod live;
@@ -47,7 +47,12 @@ fn outcome(text: &str, name: &str) -> String {
     if let Err(errors) = &built.runs[0].func {
         panic!("{errors:?}");
     }
-    match live::run(built.module.clone(), &built.runs[0].start, LIMITS, |_| true) {
+    match live::run(
+        built.module.clone(),
+        &built.runs[0].start,
+        LIMITS,
+        &mut MadeUp { left: 100_000 },
+    ) {
         Outcome::Gave(results) => match &app.decls[id].kind {
             DeclKind::Test(_) => match built.failed(id, &results) {
                 Some(_) => "failed".into(),
@@ -98,7 +103,8 @@ fn text(module: &Module) -> String {
     }
     for state in &module.states {
         out += &format!(
-            "state {}: {} in {} = {}\n",
+            "{}state {}: {} in {} = {}\n",
+            if state.private { "private " } else { "" },
             state.name,
             state.means,
             kind(state.scope),
@@ -114,8 +120,12 @@ fn text(module: &Module) -> String {
         );
     }
     for start in &module.starts {
-        let after = if start.after { "after " } else { "" };
-        out += &format!("{after}start {} = {}\n", start.name, start.func);
+        let when = match (start.after, start.every) {
+            (true, _) => "after ",
+            (_, true) => "every ",
+            _ => "",
+        };
+        out += &format!("{when}start {} = {}\n", start.name, start.func);
     }
     for group in &module.groups {
         out += &format!("group {group:?}\n");

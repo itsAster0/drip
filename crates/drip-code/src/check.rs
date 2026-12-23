@@ -296,8 +296,12 @@ fn start(m: &Module, start: &Start) -> Rule {
     let f = func(m, start.func)?;
     let alone = f.inputs == u8::from(f.inside) && f.results.is_empty();
     need(
-        !start.after || alone,
-        "a function that runs after events takes or gives something",
+        !(start.after || start.every) || alone,
+        "a function that runs by itself takes or gives something",
+    )?;
+    need(
+        !(start.after && start.every),
+        "a function runs after events and all the time",
     )
 }
 
@@ -880,6 +884,7 @@ mod tests {
                 name: "sign_in".into(),
                 func: 1,
                 after: false,
+                every: false,
             }],
             groups: vec![vec![3, 3]],
             ints: vec![1 << 40],
@@ -926,6 +931,7 @@ mod tests {
             name: name.into(),
             means: String::new(),
             saved: None,
+            private: false,
             first,
         }
     }
@@ -1520,6 +1526,7 @@ mod tests {
             name: name.into(),
             func: 2,
             after: false,
+            every: false,
         };
         assert_eq!(wrong(|m| m.starts.push(start("login"))), None);
         assert_eq!(wrong(|m| m.starts.push(start("sign_in"))), Some(TWICE));
@@ -1560,14 +1567,15 @@ mod tests {
     }
 
     #[test]
-    fn what_runs_after_events_takes_only_its_scope() {
-        let start = |f: Func, after| {
+    fn what_runs_by_itself_takes_only_its_scope() {
+        let start = |f: Func, (after, every)| {
             wrong(|m| {
                 m.funcs.push(f);
                 m.starts.push(Start {
                     name: "change".into(),
                     func: 6,
                     after,
+                    every,
                 });
             })
         };
@@ -1575,17 +1583,26 @@ mod tests {
             inside: true,
             ..only(inputs, results)
         };
-        assert_eq!(start(only(&[], &[]), true), None);
-        assert_eq!(start(inside(&[11], &[]), true), None);
-        let why = Some("a function that runs after events takes or gives something");
+        let itself = [(true, false), (false, true)];
+        for when in itself {
+            assert_eq!(start(only(&[], &[]), when), None);
+            assert_eq!(start(inside(&[11], &[]), when), None);
+        }
+        assert_eq!(
+            start(only(&[], &[]), (true, true)),
+            Some("a function runs after events and all the time")
+        );
+        let why = Some("a function that runs by itself takes or gives something");
         for f in [
             only(&[0], &[]),
             only(&[11], &[]),
             only(&[], &[0]),
             inside(&[11, 0], &[]),
         ] {
-            assert_eq!(start(f.clone(), true), why);
-            assert_eq!(start(f, false), None);
+            for when in itself {
+                assert_eq!(start(f.clone(), when), why);
+            }
+            assert_eq!(start(f, (false, false)), None);
         }
         let func = Some("a table names an unknown function");
         assert_eq!(wrong(|m| m.starts[0].func = 6), func);

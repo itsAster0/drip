@@ -75,6 +75,15 @@ impl Failure {
     pub const MOST: usize = 32;
 }
 
+/// What the phone tells the developer, such as `Range 12:34 7:5`. No value of the app is in it. `drip bug` shows the lines.
+impl std::fmt::Display for Failure {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(to, "{:?}", self.bug)?;
+        let mut places = self.places.iter();
+        places.try_for_each(|it| write!(to, " {}:{}", it.func, it.at))
+    }
+}
+
 /// A value that stays between runs, and its type.
 #[derive(Clone, Copy)]
 struct Slot {
@@ -109,7 +118,7 @@ pub struct Vm {
     spare: Vec<task::Task>,
     /// The last number for `Heap::epoch`.
     epoch: u32,
-    failure: Option<(u64, Failure)>,
+    failures: Vec<(u64, Failure)>,
 }
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
@@ -126,7 +135,7 @@ impl Vm {
             world: world::World::default(),
             spare: Vec::new(),
             epoch: 0,
-            failure: None,
+            failures: Vec::new(),
         }
     }
 
@@ -151,7 +160,7 @@ impl Vm {
         if !self.world.is_open(APP) && !Interpreter::open(self, APP, 0, 0, 0, &mut Nobody) {
             Interpreter::close(self, APP);
             self.world.scopes.remove(&APP);
-            return Err(self.failure.take().expect("a first value had a bug").1);
+            return Err(self.failures.pop().expect("a first value had a bug").1);
         }
         let mut task = self.new_task(0, 0, func);
         let code = &self.world.versions[0].module.funcs[func];
@@ -177,7 +186,7 @@ impl Vm {
         self.recycle(task);
         match rest {
             Rest::Done => Ok(Results { values, len }),
-            Rest::Bug => Err(self.failure.take().expect("it was just kept").1),
+            Rest::Bug => Err(self.failures.pop().expect("it was just kept").1),
             _ => panic!("the function needs an engine"),
         }
     }

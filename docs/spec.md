@@ -228,8 +228,9 @@ button("Dark") { dark = !dark }          // nothing else to do
   at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
   events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
-- **Nothing `private` can be saved yet**, also not deep inside of a type or as the key of a scope around it. It belongs in the phone's secure
-  store, which isn't built yet, and in a file it could be read as it is. The build says so. Use `state`, or save the rest without it.
+- **A value with something `private` in it is sealed** by the phone's secure store before it goes into the file, all of it. Nothing
+  else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
+  have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
@@ -458,6 +459,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 - **`on change` can't change state.** It only brings something outside in step, such as a notification or
   the calendar. So one change never sets off a row of others. It runs once after the event, not while
   drawing.
+- `every` waits first, and keeps its rhythm however long the block takes. Of the turns that were missed meanwhile, one comes.
+- `after: 300ms` runs once the value stayed the same for that long.
 - One `on` never runs twice at the same time. What comes in meanwhile waits in order. `every` and `change`
   keep only the newest.
 - An event may pause by itself, so there is no word for starting work without waiting for it.
@@ -516,7 +519,7 @@ for one of four abilities:
 | `Equal` | `==` | Everything except functions, and lists or maps of them |
 | `Order` | `<` and `sort` | Numbers, text, dates and times |
 | `Key` | Being the key of a map | `int`, `text`, plain enums, and `new` types of these |
-| `Save` | Being `saved` | Everything except functions, handles and what is private |
+| `Save` | Being `saved` | Everything except functions and handles |
 
 Types have these by themselves. Nobody writes them down for a type, and there are no others. The build makes
 one version for each way a value is stored, and only those that are used.
@@ -803,6 +806,22 @@ test "old courses are fetched again" {
 
 `answer` works for effects, and for any function that may pause. Effects without an answer fail the test. Time and random numbers are effects too, so a test always gives
 the same result.
+
+```
+test "a like without network goes back" {
+  let card = cards[0]
+  answer(Http.post, fail("offline"), after: 1s)
+  event { like(card) }
+  check(card.likes == 1)
+  Clock.move(1s)
+  check(card.likes == 0)
+}
+```
+
+- **`event { }` runs its block as an event of its own**, as a tap does. So `else undo` ends that event and not the test. It's a normal
+  function: tests get no syntax of their own.
+- The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
+- `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 
 ## How it runs
 

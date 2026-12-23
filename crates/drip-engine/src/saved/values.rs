@@ -1,10 +1,11 @@
 //! The values in memory. The engine's thread has them and so does the writing thread, and both share the bytes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
 use super::format::size_of;
+use super::vault::Vault;
 
 pub type Bytes = Arc<[u8]>;
 
@@ -13,6 +14,8 @@ pub struct Value {
     pub bytes: Bytes,
     /// It can be fetched again, as the answer of a `saved source`. `clear_fetched` removes only these.
     pub fetched: bool,
+    /// It's sealed in the files.
+    pub private: bool,
 }
 
 /// What one event changed. `None` removes the key.
@@ -22,13 +25,20 @@ pub type Changes = BTreeMap<Bytes, Option<Value>>;
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Side {
     pub map: BTreeMap<Bytes, Bytes>,
+    /// The keys of private values. The writer's thread has these values as they are in the files, the engine's thread as they are.
+    pub private: BTreeSet<Bytes>,
     /// How many bytes they take in a file that holds nothing else.
     pub size: usize,
 }
 
 impl Side {
-    pub fn set(&mut self, key: Bytes, value: Bytes) {
+    pub fn set(&mut self, key: Bytes, value: Bytes, private: bool) {
         self.size += size_of(&key, &value);
+        if private {
+            self.private.insert(key.clone());
+        } else {
+            self.private.remove(&key);
+        }
         if let Some(old) = self.map.insert(key.clone(), value) {
             self.size -= size_of(&key, &old);
         }
@@ -37,6 +47,7 @@ impl Side {
     pub fn remove(&mut self, key: &[u8]) {
         if let Some(old) = self.map.remove(key) {
             self.size -= size_of(key, &old);
+            self.private.remove(key);
         }
     }
 }
@@ -57,6 +68,22 @@ impl Values {
         self.kept.map.get(key).or_else(|| self.fetched.map.get(key))
     }
 
+    pub fn is_private(&self, key: &[u8]) -> bool {
+        self.kept.private.contains(key) || self.fetched.private.contains(key)
+    }
+
+    /// Opens every private value. One that the store can't open counts as never saved.
+    pub fn open_private(&mut self, vault: &mut impl Vault) {
+        for side in [&mut self.kept, &mut self.fetched] {
+            for key in side.private.clone() {
+                match vault.open(&side.map[&key]) {
+                    Some(value) => side.set(key, value.into(), true),
+                    None => side.remove(&key),
+                }
+            }
+        }
+    }
+
     pub fn size_after(&self, changes: &Changes) -> usize {
         let mut size = self.size();
         for (key, change) in changes {
@@ -74,7 +101,7 @@ impl Values {
             };
             other.remove(key);
             match change {
-                Some(value) => side.set(key.clone(), value.bytes.clone()),
+                Some(value) => side.set(key.clone(), value.bytes.clone(), value.private),
                 None => side.remove(key),
             }
         }
@@ -93,6 +120,15 @@ impl Values {
         let keys = self.fetched.map.keys();
         keys.map(|key| (key.clone(), None)).collect()
     }
+}
+
+/// The changes as they go into the files. `None` when the phone's secure store can't seal them now.
+pub fn sealed(changes: &Changes, vault: &mut impl Vault) -> Option<Changes> {
+    let mut sealed = changes.clone();
+    for value in sealed.values_mut().flatten().filter(|it| it.private) {
+        value.bytes = vault.seal(&value.bytes)?.into();
+    }
+    Some(sealed)
 }
 
 /// Everything that waits to be written: one or more whole events. A value that a later event replaced isn't in it any more,

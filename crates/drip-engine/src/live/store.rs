@@ -22,6 +22,7 @@ struct Known {
     name: Bytes,
     shapes: Rc<Shapes>,
     shape: u16,
+    private: bool,
     /// `Shapes::describe`
     described: Vec<u8>,
 }
@@ -68,6 +69,8 @@ pub struct Store {
     /// What changed since the last write
     touched: Vec<Cell>,
     changes: Changes,
+    /// The files have something private that isn't sealed, from a release where it wasn't private yet.
+    unsealed: bool,
     /// The keys that were forgotten since the last write start with these.
     forgotten: Vec<Vec<u8>>,
     too_deep: bool,
@@ -88,17 +91,18 @@ impl Store {
             fetched: BTreeMap::new(),
             touched: Vec::new(),
             changes: Changes::new(),
+            unsealed: false,
             forgotten: Vec::new(),
             too_deep: false,
         }
     }
 
-    /// `saved` has the shape of each state that is one.
+    /// `saved` has the shape of each state that is one, and whether something in it is private.
     pub fn learn(
         &mut self,
         version: u64,
         code: &Code,
-        saved: &[Option<u16>],
+        saved: &[Option<(u16, bool)>],
         shapes: Shapes,
         vm: &impl Interpreter,
     ) {
@@ -110,13 +114,15 @@ impl Store {
         for (&state, &shape) in code.states.iter().zip(saved) {
             let same = |old: &State| (old.kind, old.name) == (state.kind, state.name);
             self.states.retain(|_, old| !same(&old.state));
-            let Some(shape) = shape else {
+            let Some((shape, private)) = shape else {
                 self.open.retain(|_, open| !same(&open.known.state));
                 continue;
             };
             let described = shapes.describe(shape);
             self.open.retain(|_, open| {
-                open.known.state.first != state.first || open.known.described == described
+                let known = &open.known;
+                known.state.first != state.first
+                    || (known.private == private && known.described == described)
             });
             let known = Known {
                 version,
@@ -125,6 +131,7 @@ impl Store {
                 described,
                 shapes: shapes.clone(),
                 shape,
+                private,
             };
             self.states.insert(state.first, Rc::new(known));
         }
@@ -281,6 +288,16 @@ impl Store {
                 open.apart = Some(open.image(scope, vm).unwrap_or_default());
             }
             open.changed.clear();
+            if open.known.private {
+                // The same bytes, so that an older release can still read them.
+                for (key, bytes) in self.saved.under(&open.key) {
+                    if !self.saved.is_private(key) {
+                        let change = self.changes.entry(key.clone());
+                        change.or_insert_with(|| Some(open.value(bytes.clone())));
+                        self.unsealed = true;
+                    }
+                }
+            }
             self.open.insert((scope, first), open);
         }
     }
@@ -349,12 +366,14 @@ impl Store {
         self.touched.clear();
         let forgotten = std::mem::take(&mut self.forgotten);
         let changes = std::mem::take(&mut self.changes);
+        // New files, so that the old value doesn't stay in them.
+        let anew = std::mem::take(&mut self.unsealed) || !forgotten.is_empty();
         let result = if std::mem::take(&mut self.too_deep) {
             Err(saved::Error::TooDeep)
         } else if changes.is_empty() && forgotten.is_empty() {
             Ok(())
         } else {
-            self.saved.write(changes, !forgotten.is_empty())
+            self.saved.write(changes, anew)
         };
         if result.is_err() && !forgotten.is_empty() {
             let mut changes = Changes::new();
@@ -521,6 +540,14 @@ impl Open {
         Some(())
     }
 
+    fn value(&self, bytes: Bytes) -> saved::Value {
+        saved::Value {
+            bytes,
+            fetched: false,
+            private: self.known.private,
+        }
+    }
+
     fn give(&mut self, entry: u32, bytes: &[u8], files: &Saved, changes: &mut Changes) {
         let key = self.key(entry);
         let there = match changes.get(&key) {
@@ -529,8 +556,7 @@ impl Open {
         };
         if there != Some(bytes) {
             let bytes = bytes.into();
-            let fetched = false;
-            changes.insert(key, Some(saved::Value { bytes, fetched }));
+            changes.insert(key, Some(self.value(bytes)));
             self.given = true;
         }
     }

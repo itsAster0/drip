@@ -385,6 +385,7 @@ match its version and work without a network.
 | `drip guide` | The whole language on one page of at most 200 lines, then `drip guide sources` and other topics |
 | `drip guide habits` | What people write from JavaScript, Kotlin, Swift and Rust, and what to write here |
 | `drip docs Camera.scan` | Inputs, result, errors, whether it may pause, permissions and an example. Comes from the `///` in the source, also for plugins |
+| `drip bug lines "Range 3:7"` | The line of a bug that a phone told of |
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
 | `drip show Attendance` | The screen as text: its parts, places and what a screen reader says. No phone needed |

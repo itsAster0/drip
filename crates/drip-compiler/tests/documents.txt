@@ -233,6 +233,16 @@ HERE
 fn example(page: text) {
 HERE
 }
+=== spec.md: test "a like without network goes back" {
+use http
+needs Http("a.com")
+type Card { key id: int, likes: int }
+let cards = [Card { id: 1, likes: 0 }]
+fn like(card: Card) {
+  card.likes += 1
+  Http.post("/like/{card.id}") else undo
+}
+HERE
 === spec.md: test "old courses are fetched again" {
 use http
 needs Http("a.com")

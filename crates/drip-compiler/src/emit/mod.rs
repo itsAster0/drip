@@ -367,6 +367,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             means: state.means.clone(),
             // Until the compiler writes shapes, nothing of a program is kept: see "Who builds what" in `docs/events.md`.
             saved: None,
+            private: state.private,
             first: func(state.first),
         })
         .collect();
@@ -386,6 +387,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             name: start.name.clone(),
             func: func(start.func),
             after: start.after,
+            every: start.every,
         })
         .collect();
     module.groups = groups
