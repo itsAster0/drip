@@ -47,7 +47,7 @@ visible part, and what it needs when there is nothing left.
 - A text is as wide as its longest line, wraps when it gets less, and is as tall as its lines. An input with one line
   is as large as its hint, so typing moves nothing.
 - A picture keeps its shape when only one of its sides is given or when it has to shrink.
-- A `list` is a scroll that only has the rows near the visible part. So it can't be as tall as its rows, and has
+- A `list` is a scroll that only has the rows near the visible part, and half as many again on each side. So it can't be as tall as its rows, and has
   `fill` or a fixed size.
 
 ## Pixels

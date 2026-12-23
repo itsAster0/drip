@@ -5,11 +5,6 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
-import drip.demo.Font
-import drip.demo.Ink
-import drip.demo.Skin
-import drip.demo.Words
-import drip.demo.Writer
 import drip.renderer.TextPart
 import java.nio.ByteBuffer
 import java.util.Random

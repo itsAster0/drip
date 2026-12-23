@@ -1,0 +1,30 @@
+#!/bin/sh
+# Builds the library in Rust for phones and for the emulator, as small as it gets, into out/lib. Needs the Android NDK.
+set -eu
+cd "$(dirname "$0")/.."
+sdk=${ANDROID_HOME:-$HOME/android}
+ndk=$(ls -d "$sdk"/ndk/* | sort -V | tail -1)
+tools=$(echo "$ndk"/toolchains/llvm/prebuilt/*/bin)
+min=26
+
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/android"
+# A panic comes to Java as an exception, so it has to be caught at the border. See crates/drip-android/src/lib.rs.
+export CARGO_PROFILE_RELEASE_OPT_LEVEL=${OPT:-s} CARGO_PROFILE_RELEASE_PANIC=unwind CARGO_PROFILE_RELEASE_STRIP=symbols
+# Android 15 can have pages of 16 kB.
+export RUSTFLAGS="-Clink-arg=-Wl,-z,max-page-size=16384 -Clink-arg=-Wl,--build-id=none"
+export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$tools/aarch64-linux-android$min-clang"
+export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$tools/x86_64-linux-android$min-clang"
+
+for arch in aarch64:arm64-v8a x86_64:x86_64; do
+  target=${arch%:*}-linux-android
+  folder=out/lib/${arch#*:}
+  "$tools/$target$min-clang" -Wall -Werror -fsyntax-only crates/drip-android/src/jni.c
+  cargo build --release --quiet -p drip-android --target "$target"
+  mkdir -p "$folder"
+  cp "$CARGO_TARGET_DIR/$target/release/libdrip.so" "$folder/"
+  # The border and nothing else.
+  names=$("$tools/llvm-nm" -D --defined-only --format=just-symbols "$folder/libdrip.so" | sort | tr '\n' ' ')
+  [ "$names" = "Java_drip_engine_Engine_close Java_drip_engine_Engine_open Java_drip_engine_Engine_run Java_drip_engine_Engine_send " ] ||
+    { echo "The library shows other names: $names"; exit 1; }
+done
+wc -c out/lib/*/libdrip.so

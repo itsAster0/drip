@@ -21,28 +21,27 @@ for _ in $(seq 60); do
 done
 $adb logcat -d -s drip:I | grep -o 'round .*' > out/rounds.txt
 python3 - << 'END'
-from statistics import median
-rows = [line.split()[1:] for line in open("out/rounds.txt")]
-print("100 rows,", rows[0][5], "bytes. ms, the first time and then the median of", len(rows) - 1)
-for i, name in enumerate(["the demo writes and measures", "present, on the engine's thread", "views, on the main thread", "until it is drawn"]):
-    print(f"  {name}: {rows[0][i]}, {median(float(row[i]) for row in rows[1:]):.2f}")
+rows = [[float(word) for word in line.split()[1:]] for line in open("out/rounds.txt")]
+first, taps = rows[0], rows[1:]
+print(f"ms                                 first screen   {len(taps)} taps: median   90% under")
+names = ["events, layout and the texts", "the renderer reads the block", "until the main thread has shown it", "all, from the event until then"]
+for i, name in enumerate(names):
+    times = sorted(row[i] for row in taps)
+    print(f"  {name:<38}{first[i]:>7.2f}{times[len(times) // 2]:>18.2f}{times[len(times) * 9 // 10]:>12.2f}")
+print(f"  bytes{first[4]:>40.0f}{taps[-1][4]:>18.0f}")
 END
 
-for flat in "" "--es flat 1"; do
-  open $flat
-  sleep 2
-  # Beside the fields, down to the list.
-  for _ in 1 2 3 4; do $adb shell input swipe 15 2000 15 600 400; done
-  sleep 2
-  $adb shell dumpsys gfxinfo drip.demo reset > /dev/null
-  : > out/frames.txt
-  # Android keeps only the last 120 frames.
-  for _ in 1 2 3 4 5 6; do
-    $adb shell 'input swipe 540 1900 540 700 200; sleep 1; input swipe 540 1900 540 700 200; sleep 1'
-    $adb shell dumpsys gfxinfo drip.demo framestats >> out/frames.txt
-  done
-  echo "Flings of the list ${flat:+without blur}"
-  python3 - << 'END'
+open
+sleep 2
+$adb shell dumpsys gfxinfo drip.demo reset > /dev/null
+: > out/frames.txt
+# Android keeps only the last 120 frames.
+for _ in 1 2 3 4 5 6; do
+  $adb shell 'input swipe 540 1900 540 700 200; sleep 1; input swipe 540 1900 540 700 200; sleep 1'
+  $adb shell dumpsys gfxinfo drip.demo framestats >> out/frames.txt
+done
+echo "Flings of the list"
+python3 - << 'END'
 frames, names = {}, []
 for line in open("out/frames.txt"):
     if line.startswith("Flags,"): names = line.strip().split(",")
@@ -58,5 +57,4 @@ print(f"  {len(rows)} frames, {late} of them late")
 show("the main thread's part", [row["SyncQueued"] - row["HandleInputStart"] for row in rows])
 show("the whole frame", [row["FrameCompleted"] - row["IntendedVsync"] for row in rows])
 END
-done
 $adb shell am force-stop drip.demo

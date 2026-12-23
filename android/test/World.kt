@@ -9,7 +9,6 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
-import drip.demo.Writer
 import drip.renderer.BadBytes
 import drip.renderer.Part
 import drip.renderer.PhoneView
@@ -33,9 +32,9 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 
-/** A renderer in an activity, with a thread in place of the engine's. */
-class World(private val runner: Runner) {
-    private val activity = runner.open()
+/** A renderer in an activity, with a thread in place of the engine's. With [library] it is the demo with its engine in Rust. */
+class World(val runner: Runner, private val library: Boolean) {
+    private val activity = runner.open(library)
     private val thread = HandlerThread("engine").apply { start() }
     private val engine = Handler(thread.looper)
     val events = CopyOnWriteArrayList<String>()
@@ -45,7 +44,7 @@ class World(private val runner: Runner) {
     @Volatile
     var answer: (String) -> Unit = {}
 
-    val renderer: Renderer = main {
+    val renderer: Renderer = if (library) (activity as drip.demo.DemoActivity).renderer else main {
         Renderer(activity, mapOf("words" to { context ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
@@ -66,7 +65,10 @@ class World(private val runner: Runner) {
     }
 
     init {
-        until("the window") { events.any { it.startsWith("window") } && renderer.view.hasWindowFocus() }
+        until("the window") {
+            renderer.view.hasWindowFocus() &&
+                if (library) (renderer.view as ViewGroup).childCount > 0 else events.any { it.startsWith("window") }
+        }
         // Until it has come in, a finger would miss it.
         SystemClock.sleep(400)
     }
@@ -111,7 +113,7 @@ class World(private val runner: Runner) {
     }
 
     /** Width, height and baseline. */
-    fun measure(vararg questions: Pair<Int, drip.demo.Words>): List<List<Int>> = onEngine {
+    fun measure(vararg questions: Pair<Int, Words>): List<List<Int>> = onEngine {
         val block = Writer.questions(questions.size)
         for ((width, words) in questions) block.question(width, words)
         val answer = renderer.measure(block.take())
@@ -198,6 +200,15 @@ class World(private val runner: Runner) {
         SystemClock.sleep(30)
         up(x, y)
         settle()
+    }
+
+    val finishing get() = activity.isFinishing
+
+    /** Turns the phone on its side, or back. */
+    fun turn(side: Boolean) {
+        runner.uiAutomation.setRotation(
+            if (side) android.app.UiAutomation.ROTATION_FREEZE_90 else android.app.UiAutomation.ROTATION_FREEZE_0,
+        )
     }
 
     fun type(text: String) = runner.sendStringSync(text)

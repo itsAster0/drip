@@ -1,3 +1,4 @@
+use super::wire::Wire;
 use super::write::change;
 use super::*;
 
@@ -125,7 +126,7 @@ fn padded(pad: f32, gap: f32) -> Values {
 }
 
 fn lay_out(tree: &mut Tree) {
-    tree.layout(&mut |block| Ruler::default().measure(block))
+    tree.layout(&mut |block: &[u8]| Ruler::default().measure(block))
         .unwrap();
 }
 
@@ -195,7 +196,7 @@ fn a_screen_of_the_spec() {
     assert_eq!(place(&tree, row), [16, 64, 336, 20]);
     assert_eq!(place(&tree, left), [0, 0, 70, 20]);
     assert_eq!(place(&tree, right), [236, 0, 100, 20]);
-    assert_eq!(tree.nodes[list as usize].inside, [368, 9 * 100 + 8 * 12]);
+    assert_eq!(tree.nodes[slot(list)].inside, [368, 9 * 100 + 8 * 12]);
 }
 
 #[test]
@@ -464,19 +465,25 @@ fn texts_are_asked_for_together_and_remembered() {
         ));
         put_text(&mut tree, row, "Present");
     }
-    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    tree.layout(&mut |block: &[u8]| ruler.measure(block))
+        .unwrap();
     // How wide all want to be, with "Present" only once, and then how tall the long ones are.
     assert_eq!((ruler.calls, ruler.questions), (2, 201));
     tree.set_content(rows[3], words("a long text that wraps 4"))
         .unwrap();
     tree.set_window(200, 1000, 1.0, true);
-    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    tree.layout(&mut |block: &[u8]| ruler.measure(block))
+        .unwrap();
     assert_eq!((ruler.calls, ruler.questions), (2, 201));
     // An answer that can't be right is an error, and the next try starts again.
     tree.set_content(rows[3], words("new")).unwrap();
-    assert!(tree.layout(&mut |_| vec![0; 11]).is_err());
-    assert!(tree.layout(&mut |_| write_answers(&[[-1, 0, 0]])).is_err());
-    tree.layout(&mut |block| ruler.measure(block)).unwrap();
+    assert!(tree.layout(&mut |_: &[u8]| vec![0; 11]).is_err());
+    assert!(
+        tree.layout(&mut |_: &[u8]| write_answers(&[[-1, 0, 0]]))
+            .is_err()
+    );
+    tree.layout(&mut |block: &[u8]| ruler.measure(block))
+        .unwrap();
     assert_eq!(tree.size(rows[3]).unwrap(), [30, 20]);
 }
 
@@ -696,7 +703,7 @@ fn deep_and_wrong() {
     assert_eq!(tree.insert(WINDOW, 0, top), Err(Refused::TooDeep));
     let mut screen = Screen::new();
     screen
-        .apply(&tree.present(&mut |_| Vec::new()).unwrap())
+        .apply(&tree.present(&mut |_: &[u8]| Vec::new()).unwrap())
         .unwrap();
     check_screen(&tree, &screen);
 
@@ -754,6 +761,7 @@ fn numbers_that_make_no_sense_do_no_harm() {
         );
         let mut holders = vec![WINDOW];
         for _ in 0..12 {
+            let place = rng.pick(&[0, 7, 65_534, 65_535, u32::MAX]);
             let mut one = || rng.pick(&odd);
             let values = Values {
                 pad: [[one(), one()], [one(), one()]],
@@ -763,17 +771,60 @@ fn numbers_that_make_no_sense_do_no_harm() {
                 largest: [one(), one()],
                 ..Values::default()
             };
+            let look = Look {
+                fill: Color::Named(place),
+                angle: one(),
+                corners: [one(), one(), one(), one()],
+                border: one(),
+                shadow: one(),
+                shadow_down: one(),
+                opacity: one(),
+                scale: one(),
+                blur: one(),
+                ..Look::default()
+            };
+            let style = Style {
+                size: one(),
+                line_height: one(),
+                spacing: one(),
+                ..Style::default()
+            };
+            let motion = Motion::Time {
+                ms: one(),
+                curve: [one(), one(), one(), one()],
+            };
+            let spring = Motion::Spring {
+                stiffness: one(),
+                damping: one(),
+            };
+            tree.set_motions(vec![motion, spring]);
+            let number = rng.below(9) as u16;
             let parent = rng.pick(&holders);
             let grid = Kind::Grid(Columns::Smallest(rng.pick(&odd)));
             let kind = rng.pick(&[Kind::Row, Kind::Column, DOWN, grid]);
-            holders.push(put(&mut tree, parent, kind, values));
-            put_text(&mut tree, parent, "some words");
+            let holder = put(&mut tree, parent, kind, values);
+            holders.push(holder);
+            tree.set_motion(holder, number).unwrap();
+            let _ = tree.set_look(holder, Some(look));
+            let text = Paragraph {
+                style: style.clone(),
+                pieces: vec![Piece {
+                    text: "some words".into(),
+                    style: Style {
+                        weight: number * 400,
+                        lines: number as u8,
+                        ..style
+                    },
+                }],
+                ..Paragraph::default()
+            };
+            put_leaf(&mut tree, parent, Content::Text(text), Values::default());
         }
         let mut screen = Screen::new();
         screen
             .apply(
                 &tree
-                    .present(&mut |block| Ruler::default().measure(block))
+                    .present(&mut |block: &[u8]| Ruler::default().measure(block))
                     .unwrap(),
             )
             .unwrap();
@@ -874,7 +925,7 @@ fn random_kind(rng: &mut Rng) -> Kind {
 
 fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
     let holds = |tree: &Tree, id: Id| {
-        tree.nodes[id as usize]
+        tree.nodes[slot(id)]
             .kind
             .is_some_and(|kind| kind != Kind::Space)
     };
@@ -887,7 +938,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 _ => tree.add_leaf(random_content(rng)),
             };
             tree.set_values(new, random_values(rng)).unwrap();
-            if tree.nodes[new as usize].own.is_none() {
+            if tree.nodes[slot(new)].own.is_none() {
                 let _ = tree.set_own_size(new, [rng.below(200) as i32, rng.below(200) as i32]);
             }
             if holds(tree, id) {
@@ -903,7 +954,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
         9 => {
             if known.len() > 30 || rng.percent(30) {
                 let _ = tree.remove(id);
-                known.retain(|&id| tree.nodes[id as usize].alive);
+                known.retain(|&id| tree.known(id).is_ok());
             }
         }
         10..13 => tree.set_values(id, random_values(rng)).unwrap(),
@@ -913,6 +964,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
         15 => {
             let look = Look {
                 angle: rng.below(3) as f32,
+                fill: Color::Named(rng.below(3) as u32),
                 ..Look::default()
             };
             let _ = tree.set_look(id, rng.percent(60).then_some(look));
@@ -923,7 +975,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 state: rng.below(3) as u8,
                 ..Says::default()
             };
-            tree.set_says(id, rng.percent(50).then_some(says)).unwrap();
+            let _ = tree.set_says(id, rng.percent(50).then_some(says));
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -940,6 +992,12 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                     rng.percent(30),
                 );
             }
+            tree.set_colors((0..3 + rng.below(3)).map(|_| rng.below(9) as u32).collect());
+            tree.set_motions(vec![Motion::Spring {
+                stiffness: 1.0 + rng.below(5) as f32,
+                damping: 1.0,
+            }]);
+            tree.set_motion(id, rng.below(3) as u16).unwrap();
         }
     }
 }
@@ -954,26 +1012,69 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
         tree.right_to_left,
     );
     new.set_values(WINDOW, tree.nodes[0].values).unwrap();
+    new.set_look(WINDOW, tree.paint[0].look.now.as_deref().cloned())
+        .unwrap();
+    new.set_hears(WINDOW, tree.paint[0].hears.now).unwrap();
+    new.set_colors(tree.colors.now.clone());
+    new.set_motions(tree.motions.now.clone());
     let mut pairs = vec![(WINDOW, WINDOW)];
     let mut next = 0;
     while next < pairs.len() {
         let (old_parent, new_parent) = pairs[next];
         next += 1;
         for &kid in tree.kids(old_parent) {
-            let (node, paint) = (&tree.nodes[kid as usize], &tree.paint[kid as usize]);
+            let (node, paint) = (&tree.nodes[slot(kid)], &tree.paint[slot(kid)]);
             let id = match (node.kind, &paint.content.now) {
                 (Some(kind), _) => new.add(kind),
                 (None, content) => new.add_leaf(content.clone().unwrap()),
             };
             new.set_values(id, node.values).unwrap();
-            if let (Some(own), false) = (node.own, tree.is_text(kid as usize)) {
+            if let (Some(own), false) = (node.own, tree.is_text(slot(kid))) {
                 new.set_own_size(id, own).unwrap();
             }
+            if node.kind.is_some() {
+                let _ = new.set_look(id, paint.look.now.as_deref().cloned());
+            }
+            new.set_hears(id, paint.hears.now).unwrap();
+            new.set_says(id, paint.says.now.as_deref().cloned())
+                .unwrap();
             new.insert(new_parent, usize::MAX, id).unwrap();
             pairs.push((kid, id));
         }
     }
     (new, pairs)
+}
+
+/// Everything a user can notice, without numbers of nodes. A box that draws, hears and says nothing is left out, because a
+/// renderer that once needed one keeps it. What is in such a box counts from the one around it.
+fn noticed(screen: &Screen) -> String {
+    fn add(screen: &Screen, id: Id, from: [i32; 2], depth: usize, out: &mut String) {
+        for &kid in &screen.nodes[&id].kids {
+            let mut node = screen.nodes[&kid].clone();
+            node.place[0] += from[0];
+            node.place[1] += from[1];
+            let at = [node.place[0], node.place[1]];
+            let plain = Look::default() == node.look && Says::default() == node.says;
+            if node.part == 1 && plain && node.hears == 0 {
+                add(screen, kid, at, depth, out);
+                continue;
+            }
+            // Where the user has scrolled to isn't in the tree.
+            (node.kids, node.parent, node.scrolled) = (Vec::new(), None, [0; 2]);
+            *out += &format!("{:1$}{node:?}\n", "", depth);
+            add(screen, kid, [0; 2], depth + 1, out);
+        }
+    }
+    let window = &screen.nodes[&WINDOW];
+    // Places at the end that can't be seen are there because something once used them.
+    let used = screen.colors.iter().rposition(|&color| color != 0);
+    let colors = &screen.colors[..used.map_or(0, |last| last + 1)];
+    let mut out = format!(
+        "{:?} {} {colors:?} {:?}\n",
+        window.look, window.hears, screen.motions
+    );
+    add(screen, WINDOW, [0; 2], 0, &mut out);
+    out
 }
 
 /// Whether the renderer has exactly what the tree says.
@@ -983,33 +1084,33 @@ fn check_screen(tree: &Tree, screen: &Screen) {
     while let Some(host) = left.pop() {
         found += 1;
         let mut kids = Vec::new();
-        tree.gather(host as usize, &mut kids);
+        tree.gather(slot(host), &mut kids);
         assert_eq!(screen.nodes[&host].kids, kids);
         for &kid in &kids {
             let (node, paint, shown) = (
-                &tree.nodes[kid as usize],
-                &tree.paint[kid as usize],
+                &tree.nodes[slot(kid)],
+                &tree.paint[slot(kid)],
                 &screen.nodes[&kid],
             );
             // Added up here in another way than in `write`.
             let [mut x, mut y] = node.at;
             let mut up = node.parent;
             while up != host {
-                x += tree.nodes[up as usize].at[X];
-                y += tree.nodes[up as usize].at[Y];
-                up = tree.nodes[up as usize].parent;
+                x += tree.nodes[slot(up)].at[X];
+                y += tree.nodes[slot(up)].at[Y];
+                up = tree.nodes[slot(up)].parent;
             }
             let mut place = [x, y, node.size[X], node.size[Y]];
             if node.kind.is_none() {
                 let ([start, end], [top, bottom]) =
-                    (tree.pads(kid as usize, X), tree.pads(kid as usize, Y));
+                    (tree.pads(slot(kid), X), tree.pads(slot(kid), Y));
                 place[0] += if tree.right_to_left { end } else { start } as i32;
                 place[1] += top as i32;
                 place[2] = (place[2] - (start + end) as i32).max(0);
                 place[3] = (place[3] - (top + bottom) as i32).max(0);
             }
             assert_eq!(shown.place, place);
-            assert_eq!(shown.part, tree.part(kid as usize));
+            assert_eq!(shown.part, tree.part(slot(kid)));
             assert_eq!(shown.content, paint.content.now);
             assert_eq!(
                 shown.look,
@@ -1037,38 +1138,60 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
         let mut tree = window(300, 400);
         let mut screen = Screen::new();
         let mut known = vec![WINDOW];
+        let mut dropped: Vec<Id> = Vec::new();
         for round in 0..40 {
-            for _ in 0..1 + rng.below(if round == 0 { 40 } else { 5 }) {
+            let before: Vec<Id> = screen.nodes.keys().copied().collect();
+            for _ in 0..1 + rng.below(if round == 0 { 90 } else { 5 }) {
                 random_change(&mut tree, &mut rng, &mut known);
             }
             let mut ruler = Ruler::default();
             if rng.percent(5) {
                 // One that fails in between changes nothing about what comes out later.
-                let _ = tree.layout(&mut |_| vec![0]);
+                let _ = tree.layout(&mut |_: &[u8]| vec![0]);
             }
             if rng.percent(20) {
-                tree.layout(&mut |block| ruler.measure(block)).unwrap();
+                tree.layout(&mut |block: &[u8]| ruler.measure(block))
+                    .unwrap();
                 random_change(&mut tree, &mut rng, &mut known);
                 ruler.calls = 0;
             }
-            let block = tree.present(&mut |block| ruler.measure(block)).unwrap();
+            let block = tree
+                .present(&mut |block: &[u8]| ruler.measure(block))
+                .unwrap();
             assert!(ruler.calls <= 2);
             screen
                 .apply(&block)
                 .unwrap_or_else(|mistake| panic!("seed {seed}, round {round}: {mistake:?}"));
             check_screen(&tree, &screen);
+            dropped.extend(before.iter().filter(|&&id| tree.known(id).is_err()));
+            for id in &dropped {
+                assert!(!screen.nodes.contains_key(id), "a number came back");
+                let tap = [&[1], &id.to_le_bytes()[..]].concat();
+                assert_eq!(tree.deliver(&tap), Ok(None));
+            }
             let (mut new, pairs) = copy(&tree);
-            lay_out(&mut new);
+            let mut fresh = Screen::new();
+            let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+            fresh.apply(&new.present(ruler).unwrap()).unwrap();
+            assert_eq!(
+                noticed(&screen),
+                noticed(&fresh),
+                "seed {seed}, round {round}"
+            );
             most = most.max(pairs.len());
             for (old, same) in pairs {
-                let (a, b) = (&tree.nodes[old as usize], &new.nodes[same as usize]);
+                let (a, b) = (&tree.nodes[slot(old)], &new.nodes[slot(same)]);
                 assert_eq!(
                     (a.at, a.size, a.inside),
                     (b.at, b.size, b.inside),
                     "seed {seed}, round {round}, node {old}"
                 );
             }
-            assert!(tree.present(&mut |_| unreachable!()).unwrap().is_empty());
+            assert!(
+                tree.present(&mut |_: &[u8]| unreachable!())
+                    .unwrap()
+                    .is_empty()
+            );
         }
     }
     assert!(most > 40, "the trees were small: {most}");
@@ -1399,7 +1522,8 @@ fn the_bytes_of_present_are_those_of_the_docs() {
     ]);
     add(&[&[12, 1, 0, 0, 0, 3]]);
     // make 2 as a text, put it into 1, place, text: a style, align, lines, one piece
-    let style = [0u8; 4 + 4 + 2 + 1 + 4 + 4 + 5 + 1];
+    let size = 16f32.to_le_bytes();
+    let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 1]].concat();
     add(&[
         &[1, 2, 0, 0, 0, 2],
         &[2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
@@ -1424,7 +1548,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
     ]);
     add(&[&[16, 2, 0, 0, 0]]);
     assert_eq!(
-        tree.present(&mut |block| Ruler::default().measure(block))
+        tree.present(&mut |block: &[u8]| Ruler::default().measure(block))
             .unwrap(),
         out
     );
@@ -1648,4 +1772,256 @@ fn speed() {
             "scrolling by one row of {count}: {scroll:.1} µs, {making:.1} of them for making it and {writing:.1} for writing, {visits} visits, {rows} rows in the tree"
         );
     }
+}
+
+fn tap(id: Id) -> Vec<u8> {
+    [&[1], &id.to_le_bytes()[..]].concat()
+}
+
+#[test]
+fn an_event_reaches_only_the_node_it_was_for() {
+    let mut tree = window(300, 300);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let card = |tree: &mut Tree| {
+        let card = put(tree, WINDOW, Kind::Box, Values::default());
+        tree.set_hears(card, hears::TAP).unwrap();
+        card
+    };
+    let first = card(&mut tree);
+    // The renderer doesn't have it yet, so this can't be about it.
+    assert_eq!(tree.deliver(&tap(first)), Ok(None));
+    tree.present(ruler).unwrap();
+    assert_eq!(tree.deliver(&tap(first)), Ok(Some(Event::Tap(first))));
+    // It is gone, and the next one is in its slot.
+    tree.remove(first).unwrap();
+    assert_eq!(tree.deliver(&tap(first)), Ok(None));
+    tree.present(ruler).unwrap();
+    let second = card(&mut tree);
+    assert_eq!(slot(first), slot(second));
+    tree.present(ruler).unwrap();
+    assert_eq!(tree.deliver(&tap(first)), Ok(None));
+    assert_eq!(tree.deliver(&tap(second)), Ok(Some(Event::Tap(second))));
+    assert_eq!(tree.set_hears(first, 0), Err(Refused::NoNode));
+    // The numbers come round without touching the slot of another node.
+    let mut last = second;
+    for _ in 0..5000 {
+        tree.remove(last).unwrap();
+        tree.present(ruler).unwrap();
+        last = card(&mut tree);
+        tree.present(ruler).unwrap();
+        assert_eq!(slot(last), slot(first));
+    }
+    assert_eq!(tree.deliver(&tap(last)), Ok(Some(Event::Tap(last))));
+
+    tree.set_hears(last, hears::LONG).unwrap();
+    assert_eq!(tree.deliver(&tap(last)), Ok(None));
+    assert_eq!(tree.deliver(&[8]), Ok(Some(Event::Back)));
+    assert!(tree.deliver(&[8, 0]).is_err());
+}
+
+#[test]
+fn what_the_renderer_knows_already_is_taken_over() {
+    let mut tree = Tree::new();
+    let mut screen = Screen::new();
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let bytes = |parts: &[&[u8]]| parts.concat();
+    let int = i32::to_le_bytes;
+    let sizes = [int(500), int(700)].concat();
+    let window = bytes(&[
+        &[9],
+        &sizes,
+        &2f32.to_le_bytes(),
+        &1f32.to_le_bytes(),
+        &[0; 20],
+        &[0; 3],
+    ]);
+    assert!(matches!(
+        tree.deliver(&window),
+        Ok(Some(Event::Window(Window { width: 500, .. })))
+    ));
+    let column = put(&mut tree, WINDOW, Kind::Column, Values::default());
+    let field = put_leaf(
+        &mut tree,
+        column,
+        Content::Input(Input {
+            lines: 1,
+            ..Input::default()
+        }),
+        Values::default(),
+    );
+    let picture = Content::Image {
+        source: "a".into(),
+        fit: Fit::Fit,
+        tint: Color::None,
+    };
+    let values = Values {
+        align: Some(Align::Start),
+        ..Values::default()
+    };
+    tree.set_values(column, values).unwrap();
+    let picture = put_leaf(&mut tree, column, picture, Values::default());
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(tree.size(WINDOW), Some([500, 700]));
+
+    let typed = bytes(&[
+        &[5],
+        &field.to_le_bytes(),
+        &int(1),
+        &int(2),
+        "ab".as_bytes(),
+    ]);
+    assert!(matches!(
+        tree.deliver(&typed),
+        Ok(Some(Event::Typed { run: 1, .. }))
+    ));
+    assert!(tree.present(ruler).unwrap().is_empty());
+    let pictured = bytes(&[&[10], &picture.to_le_bytes(), &int(40), &int(30)]);
+    assert!(matches!(
+        tree.deliver(&pictured),
+        Ok(Some(Event::Pictured { .. }))
+    ));
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&picture].place[2..], [40, 30]);
+    // A field can't be tapped. The renderer never says so.
+    assert_eq!(tree.deliver(&tap(field)).map_err(|wrong| wrong.at), Err(1));
+}
+
+#[test]
+fn the_screen_as_text() {
+    let mut tree = window(300, 400);
+    tree.set_colors(vec![1, 2]);
+    let look = |fill| Look {
+        fill,
+        ..Look::default()
+    };
+    tree.set_look(WINDOW, Some(look(Color::Named(1)))).unwrap();
+    let list = put(&mut tree, WINDOW, DOWN, sized(FILL, FILL));
+    tree.set_hears(list, hears::SCROLLING).unwrap();
+    let card = put(&mut tree, list, Kind::Column, padded(10.0, 0.0));
+    tree.set_look(
+        card,
+        Some(Look {
+            corners: [8.0; 4],
+            opacity: 0.5,
+            ..look(Color::Is(0xff00_ff00))
+        }),
+    )
+    .unwrap();
+    tree.set_hears(card, hears::TAP | hears::LONG).unwrap();
+    let says = Says {
+        role: Role::Button,
+        state: 8,
+        label: "Save it".into(),
+        value: String::new(),
+    };
+    tree.set_says(card, Some(says)).unwrap();
+    put_text(&mut tree, card, "Save \"it\"");
+    let field = |kind, value: &str| {
+        Content::Input(Input {
+            kind,
+            value: value.into(),
+            hint: "Hint".into(),
+            lines: 1,
+            on: true,
+            ..Input::default()
+        })
+    };
+    let first = put_leaf(
+        &mut tree,
+        list,
+        field(InputKind::Email, "a@b"),
+        Values::default(),
+    );
+    put_leaf(
+        &mut tree,
+        list,
+        field(InputKind::Password, "secret"),
+        Values::default(),
+    );
+    tree.set_focus(first).unwrap();
+    let mut screen = Screen::new();
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(
+        screen.to_string(),
+        "window fill=1
+  scroll 0,0 300x400 down inside=300x400 at=0,0 hears=scrolling
+    box 0,0 300x40 fill=#ff00ff00 corners=8 opacity=0.5 hears=tap,long role=button disabled says=\"Save it\"
+      text 10,10 280x20 \"Save \\\"it\\\"\" size=16
+    input 0,40 300x20 \"a@b\" hint=\"Hint\" kind=email focus
+    input 0,60 300x20 (a password) hint=\"Hint\" kind=password
+"
+    );
+}
+
+/// Blocks of a random screen, one after the other. Each is only good after the ones before it.
+fn random_blocks(rng: &mut Rng) -> Vec<Vec<u8>> {
+    let mut tree = window(300, 400);
+    let mut known = vec![WINDOW];
+    let mut blocks = Vec::new();
+    for _ in 0..3 {
+        for _ in 0..25 {
+            random_change(&mut tree, rng, &mut known);
+        }
+        let list = tree.nodes.iter().find(|node| {
+            node.alive && matches!(node.kind, Some(Kind::Scroll { .. })) && node.parent != NOBODY
+        });
+        if let Some(id) = list.map(|node| node.id) {
+            tree.scroll_to(id, [0, rng.below(90) as i32], true).unwrap();
+        }
+        tree.set_focus(rng.pick(&known)).unwrap();
+        let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+        blocks.push(tree.present(ruler).unwrap());
+    }
+    blocks
+}
+
+fn damage(block: &mut Vec<u8>, rng: &mut Rng) {
+    for _ in 0..rng.below(3) {
+        if block.is_empty() {
+            return;
+        }
+        let at = rng.below(block.len());
+        match rng.below(6) {
+            0 => block.truncate(at),
+            // Close to what was there, so that other nodes and sizes are hit, too.
+            1..4 => block[at] = block[at].wrapping_add(rng.pick(&[1, 2, 255])),
+            _ => block[at] = rng.below(256) as u8,
+        }
+    }
+}
+
+/// Some screens with damage in the last block. For each one: how many blocks, each with its size, and whether all are good.
+/// `tools/android-test` gives this to the renderer on the phone, which has to say the same.
+fn verdicts(count: usize) -> (Vec<u8>, usize) {
+    let mut rng = Rng(3);
+    let (mut out, mut good) = (Vec::new(), 0);
+    for _ in 0..count {
+        let mut blocks = random_blocks(&mut rng);
+        blocks.retain(|block| !block.is_empty());
+        if let Some(last) = blocks.last_mut() {
+            damage(last, &mut rng);
+        }
+        blocks.retain(|block| !block.is_empty());
+        let mut screen = Screen::new();
+        screen.phones = Some(vec!["map".into()]);
+        let fine = blocks.iter().all(|block| screen.apply(block).is_ok());
+        good += usize::from(fine);
+        blocks.put(&mut out);
+        fine.put(&mut out);
+    }
+    (out, good)
+}
+
+#[test]
+fn damaged_blocks_are_refused_and_do_no_harm() {
+    let (_, good) = verdicts(2000);
+    assert!((500..1500).contains(&good), "{good} of 2000 were good");
+}
+
+/// `VERDICTS=file cargo test -p drip-engine -- --ignored write_verdicts`
+#[test]
+#[ignore = "writes a file for the tests on the phone"]
+fn write_verdicts() {
+    std::fs::write(std::env::var("VERDICTS").unwrap(), verdicts(1500).0).unwrap();
 }

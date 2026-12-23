@@ -3,7 +3,7 @@
 //! scroll, and the user sees nothing of it.
 
 use super::solve::{X, Y};
-use super::{Id, Kind, Measure, Mistake, Refused, Size, Tree, Values};
+use super::{Id, Kind, Measure, Mistake, Refused, Size, Tree, Values, slot};
 use std::ops::Range;
 
 /// The most rows at once, also when a script makes rows without a height.
@@ -72,14 +72,14 @@ impl List {
     pub fn scrolled(&mut self, tree: &Tree, to: [i32; 2]) {
         self.at = i64::from(to[self.axis]);
         if self.axis == X && tree.right_to_left {
-            self.at = i64::from(tree.paint[self.scroll as usize].furthest) - self.at;
+            self.at = i64::from(tree.paint[slot(self.scroll)].furthest) - self.at;
         }
     }
 
     /// `count` new rows before the one that is at `row` now. Call `update` after it.
     pub fn insert(&mut self, tree: &mut Tree, row: usize, count: usize) {
         let row = row.min(self.lengths.len());
-        let gap = tree.gap(self.scroll as usize) as i64;
+        let gap = tree.gap(slot(self.scroll)) as i64;
         let added = i64::from(self.guess) * count as i64;
         // At the very start, new rows come into sight.
         if self.at > 0 && row <= self.visible(tree).0 {
@@ -106,7 +106,7 @@ impl List {
     pub fn remove(&mut self, tree: &mut Tree, rows: Range<usize>) {
         let end = rows.end.min(self.lengths.len());
         let rows = rows.start.min(end)..end;
-        let gap = tree.gap(self.scroll as usize) as i64;
+        let gap = tree.gap(slot(self.scroll)) as i64;
         let (visible, start) = self.visible(tree);
         let length = |range: Range<usize>, list: &List| -> i64 {
             list.lengths[range]
@@ -138,7 +138,7 @@ impl List {
         &mut self,
         tree: &mut Tree,
         make: &mut dyn FnMut(&mut Tree, usize, Id),
-        measure: Measure,
+        measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
         tree.layout(measure)?;
         self.learn(tree, self.anchor(tree));
@@ -197,7 +197,7 @@ impl List {
     }
 
     fn pad(&self, tree: &Tree) -> i64 {
-        tree.pads(self.scroll as usize, self.axis)[0] as i64
+        tree.pads(slot(self.scroll), self.axis)[0] as i64
     }
 
     fn move_by(&mut self, by: i64) {
@@ -238,14 +238,11 @@ impl List {
 
     /// The first row that can be seen, and where it starts.
     fn visible(&self, tree: &Tree) -> (usize, i64) {
-        self.row_at(
-            self.at - self.pad(tree),
-            tree.gap(self.scroll as usize) as i64,
-        )
+        self.row_at(self.at - self.pad(tree), tree.gap(slot(self.scroll)) as i64)
     }
 
     fn wanted(&mut self, tree: &Tree) -> Range<usize> {
-        let n = self.scroll as usize;
+        let n = slot(self.scroll);
         let (gap, pads) = (tree.gap(n) as i64, tree.pads(n, self.axis));
         let (view, count) = (self.view, self.lengths.len());
         if count == 0 || view <= 0 {
@@ -274,7 +271,7 @@ impl List {
     }
 
     fn set_rest(&self, tree: &mut Tree) {
-        let gap = tree.gap(self.scroll as usize) as i64;
+        let gap = tree.gap(slot(self.scroll)) as i64;
         let made = self.made();
         let end = self.start_of(made.end);
         let after = self.total - end + gap * (self.lengths.len() - made.end) as i64;
@@ -301,7 +298,7 @@ impl List {
 
     /// Takes over the lengths from a layout, and keeps `anchor` where it is.
     fn learn(&mut self, tree: &Tree, anchor: usize) {
-        self.view = i64::from(tree.nodes[self.scroll as usize].size[self.axis]);
+        self.view = i64::from(tree.nodes[slot(self.scroll)].size[self.axis]);
         if self.rows.is_empty() {
             return;
         }
@@ -309,7 +306,7 @@ impl List {
         let mut moved = 0;
         for (row, id) in made.clone().zip(&self.rows) {
             let Some(id) = *id else { continue };
-            let length = tree.nodes[id as usize].size[self.axis].max(0);
+            let length = tree.nodes[slot(id)].size[self.axis].max(0);
             let more = i64::from(length - self.lengths[row]);
             self.lengths[row] = length;
             self.total += more;

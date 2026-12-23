@@ -1,7 +1,7 @@
 #!/bin/sh
-# Builds the renderer, its demo and its tests into out/. Needs the Android SDK, a JDK and kotlinc.
+# Builds the library, the renderer, the demo and the tests into out/. Needs the Android SDK and NDK, a JDK, kotlinc and Rust.
 #   tools/apk            out/demo.apk and out/test.apk, to work with
-#   tools/apk release    out/release.apk, as small as it gets
+#   tools/apk release    out/release.apk, as small as it gets, and out/phone.apk with only the library for ARM
 set -eu
 cd "$(dirname "$0")/.."
 kind=${1:-debug}
@@ -18,11 +18,13 @@ compile() { # name, class path, sources
     -Xno-receiver-assertions -cp "$path:$stdlib" -d "out/$name.jar" "$@"
 }
 
-pack() { # name, manifest, folder with the dex, assets
+pack() { # name, manifest, folder with the dex, assets, folder with lib
   "$tools/aapt2" link -o "out/$1.base" --manifest "$2" -I "$android/android.jar" --min-sdk-version $min \
     --target-sdk-version 36 ${4:+-A "$4"}
   (cd "$3" && zip -q -X "$OLDPWD/out/$1.base" classes*.dex)
-  "$tools/zipalign" -f 4 "out/$1.base" "out/$1.aligned"
+  # Android reads the library straight from the file, so it isn't compressed and starts on a page of 16 kB.
+  if [ "${5:-}" ]; then (cd "$5" && zip -q -X -0 -r "$OLDPWD/out/$1.base" lib); fi
+  "$tools/zipalign" -f -P 16 4 "out/$1.base" "out/$1.aligned"
   "$tools/apksigner" sign --ks .keys/debug.jks --ks-pass pass:android --min-sdk-version $min --v4-signing-enabled false \
     --out "out/$1.apk" "out/$1.aligned"
   rm "out/$1.base" "out/$1.aligned"
@@ -31,23 +33,32 @@ pack() { # name, manifest, folder with the dex, assets
 mkdir -p out .keys
 [ -f .keys/debug.jks ] || keytool -genkeypair -keystore .keys/debug.jks -storepass android -keypass android -alias debug \
   -keyalg RSA -validity 10000 -dname CN=drip 2> /dev/null
+tools/android-library > out/library.txt &
+library=$!
 rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex
-compile demo "$android/android.jar" android/renderer/*.kt android/demo/*.kt
+compile demo "$android/android.jar" android/renderer/*.kt android/engine/*.kt android/demo/*.kt
+wait $library
+cat out/library.txt
 
 if [ "$kind" = release ]; then
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \
     --pg-conf android/demo/keep.pro --output out/release-dex out/demo.jar "$stdlib"
-  pack release android/demo/AndroidManifest.xml out/release-dex android/demo/assets
-  ls -l out/release-dex/classes.dex out/release.apk
+  rm -rf out/phone && mkdir -p out/phone/lib && cp -r out/lib/arm64-v8a out/phone/lib
+  pack release android/demo/AndroidManifest.xml out/release-dex android/demo/assets out
+  pack phone android/demo/AndroidManifest.xml out/release-dex android/demo/assets out/phone
+  wc -c out/release-dex/classes.dex out/release.apk out/phone.apk
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
   sed 's/<application/<application android:debuggable="true"/' android/demo/AndroidManifest.xml > out/debug.xml
-  pack demo out/debug.xml out/debug-dex android/demo/assets
+  pack demo out/debug.xml out/debug-dex android/demo/assets out
   # The tests may use what is `internal` in the renderer.
   friends="-Xfriend-paths=out/demo.jar"
   compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --classpath out/demo.jar --classpath "$stdlib" \
     --output out/test-dex out/test.jar
-  pack test android/test/AndroidManifest.xml out/test-dex
+  # Damaged blocks, and what the renderer for tests in Rust says about each.
+  mkdir -p out/test-assets
+  VERDICTS="$PWD/out/test-assets/verdicts" cargo test --quiet -p drip-engine --lib -- --ignored write_verdicts > /dev/null
+  pack test android/test/AndroidManifest.xml out/test-dex out/test-assets
   ls -l out/demo.apk out/test.apk
 fi

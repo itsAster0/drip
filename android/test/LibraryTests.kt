@@ -1,0 +1,198 @@
+package drip.test
+
+import android.view.KeyEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.EditText
+import drip.engine.Engine
+import drip.renderer.BadBytes
+import drip.renderer.BoxPart
+import drip.renderer.Colours
+import drip.renderer.ScrollPart
+import drip.renderer.TextPart
+import drip.renderer.Texts
+import drip.renderer.Tree
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+private fun View.parts(): List<View> =
+    listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
+
+private fun View.words() = parts().filterIsInstance<TextPart>().map { it.lines?.words ?: "" }
+
+/** A row as its texts, and where it is seen: top and bottom in the window. */
+private class Row(val title: String, val count: String, val top: Int, val bottom: Int) {
+    val number get() = title.split(" ")[1].toInt()
+}
+
+private fun World.rows(): List<Row> = main {
+    val list = renderer.view.parts().filterIsInstance<ScrollPart>().single()
+    val start = IntArray(2).also(list::getLocationInWindow)[1]
+    List(list.childCount) {
+        val row = list.getChildAt(it)
+        val (title, count) = row.words()
+        val top = start + row.top - list.scrollY
+        Row(title, count, top, top + row.height)
+    }.sortedBy { it.top }
+}
+
+private fun World.row(number: Int) = rows().single { it.number == number }
+private fun World.tap(row: Row) = tap(500, (row.top + row.bottom) / 2)
+private fun World.texts() = main { renderer.view.words() }
+
+private fun direct(vararg bytes: Byte): ByteBuffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() }
+
+private inline fun <reified T : Throwable> thrown(work: () -> Unit): T {
+    try {
+        work()
+    } catch (error: Throwable) {
+        return error as? T ?: throw error
+    }
+    throw Wrong("nothing was thrown")
+}
+
+/** These run the demo as an app does: with the engine in Rust, through the library. */
+val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "library: a tap changes one row" to {
+        tap(row(3))
+        until("the first tap") { "1 tap" in renderer.view.words() }
+        same("1 tap", row(3).count)
+        tap(row(3))
+        until("the second tap") { "2 taps" in renderer.view.words() }
+        same(1, rows().count { it.count != "not yet" }, "rows that changed")
+    },
+
+    "library: only rows near the screen exist, without a hole" to {
+        val height = main { renderer.view.height }
+        same(1, rows().first().number)
+        var last = 0
+        repeat(6) {
+            down(500, 1900)
+            move(500, 1900, 500, 700, steps = 6, rest = false)
+            up(500, 700)
+            Thread.sleep(700)
+            val rows = rows()
+            check(rows.size < 80) { "${rows.size} rows" }
+            check(rows.first().number > last || last < 40) { "still at ${rows.first().number}" }
+            last = rows.first().number
+            rows.zipWithNext { a, b ->
+                same(a.number + 1, b.number, "the next row")
+                check(b.top - a.bottom in 1..60) { "${b.top - a.bottom} pixels between ${a.number} and ${b.number}" }
+            }
+            check(rows.last().bottom >= height - 200) { "the last row ends at ${rows.last().bottom} of $height" }
+        }
+        check(last > 40) { "only came to row $last" }
+        // A tap finds the right one far down, too. During a fling it would only stop it.
+        var before = -1
+        until("the end of the fling") {
+            val now = renderer.view.parts().filterIsInstance<ScrollPart>().single().scrollY
+            (now == before).also { before = now }
+        }
+        val row = rows().first { it.top > 1000 }
+        tap(row)
+        until("the tap") { "1 tap" in renderer.view.words() }
+        same("1 tap", row(row.number).count)
+    },
+
+    "library: a tapped row is still tapped when it comes back" to {
+        tap(row(2))
+        until("the tap") { "1 tap" in renderer.view.words() }
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        for (place in listOf(400_000, 0)) {
+            main { list.scrollTo(0, place) }
+            until("the rows at $place") { list.childCount > 0 && (place > 0) != ("Row 1" in list.words()) }
+        }
+        same("1 tap", row(2).count)
+    },
+
+    "library: typing says hello, and enter ends it" to {
+        val field = main { renderer.view.parts().filterIsInstance<EditText>().single() }
+        val at = main { IntArray(2).also(field::getLocationInWindow) }
+        tap(at[0] + 50, at[1] + 20)
+        until("the focus") { field.hasFocus() }
+        type("ada")
+        until("hello") { "Hello, ada" in renderer.view.words() }
+        same("ada", main { field.text.toString() })
+        key(KeyEvent.KEYCODE_ENTER)
+        until("the end of typing") { !field.hasFocus() }
+        same("ada", main { field.text.toString() })
+    },
+
+    "library: another width moves everything" to {
+        val before = main { renderer.view.width }
+        turn(true)
+        until("the wide window") { renderer.view.width > before && renderer.view.parts().filterIsInstance<BoxPart>().any { it.width > before } }
+        check("Row 1" in texts()) { "${texts()}" }
+        turn(false)
+        until("the first window") { renderer.view.width == before && renderer.view.parts().all { it is ViewGroup || it.width <= before } }
+    },
+
+    "library: back ends the app" to {
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end") { finishing }
+    },
+
+    "library: a mistake is an exception, and a closed engine does nothing" to {
+        val engine = Engine()
+        val heap = thrown<IllegalStateException> { engine.deliver(ByteBuffer.wrap(byteArrayOf(8))) }
+        check("a buffer with -1 bytes" in heap.message!!) { "${heap.message}" }
+        engine.deliver(direct(1, 2))
+        val event = thrown<IllegalStateException> { engine.work() }
+        check("an event with a mistake" in event.message!!) { "${event.message}" }
+        engine.close()
+        engine.close()
+        engine.deliver(direct(8))
+        engine.work()
+    },
+
+    "library: what Kotlin throws comes out again" to {
+        // The window of a phone, 1000 x 2000.
+        val window = ByteBuffer.allocateDirect(40).order(ByteOrder.LITTLE_ENDIAN)
+        window.put(9).putInt(1000).putInt(2000).putFloat(2f).putFloat(1f).position(40).flip()
+        for (bad in listOf("measure", "present", "answer")) {
+            val engine = Engine()
+            engine.deliver(window)
+            val error = thrown<Throwable> {
+                engine.connect(
+                    present = { throw BadBytes(7, "present") },
+                    measure = { questions ->
+                        if (bad == "measure") throw BadBytes(5, "measure")
+                        val count = questions.order(ByteOrder.LITTLE_ENDIAN).getInt()
+                        // Too few bytes for the last question must not be read.
+                        val answers = ByteBuffer.allocateDirect(12 * count - if (bad == "answer") 1 else 0)
+                        while (answers.remaining() >= 4) answers.order(ByteOrder.LITTLE_ENDIAN).putInt(10)
+                        answers.apply { flip() }
+                    },
+                )
+                engine.work()
+            }
+            when (bad) {
+                "answer" -> check(error is IllegalStateException && "an answer of measure" in error.message!!) { "$error" }
+                else -> same(bad, (error as BadBytes).why)
+            }
+            engine.close()
+        }
+    },
+
+    "library: the renderer refuses what the one for tests in Rust refuses" to {
+        val bytes = runner.context.assets.open("verdicts").readBytes()
+        val all = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        var count = 0
+        var refused = 0
+        while (all.hasRemaining()) {
+            val blocks = List(all.getInt()) { ByteArray(all.getInt()).also { all.get(it) } }
+            val good = all.get().toInt() == 1
+            var mistake: BadBytes? = null
+            onEngine {
+                val tree = Tree(Texts(runner.targetContext, Colours()), setOf("map"))
+                for (block in blocks) if (mistake == null) tree.read(ByteBuffer.wrap(block)) { mistake = it }
+            }
+            check(good == (mistake == null)) {
+                "screen $count: Rust finds it ${if (good) "good" else "bad"}, and Kotlin says $mistake. The last block: ${blocks.last().joinToString(" ") { "%02x".format(it) }}"
+            }
+            count++
+            if (!good) refused++
+        }
+        check(refused > 200 && count - refused > 200) { "$refused of $count were refused" }
+    },
+)

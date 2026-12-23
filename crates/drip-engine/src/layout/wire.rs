@@ -10,11 +10,17 @@ pub struct Mistake {
 pub(super) struct Reader<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
+    /// The highest place in the table of colours that was read, and where.
+    pub highest_color: Option<(u32, usize)>,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Self {
-        Reader { bytes, at: 0 }
+        Reader {
+            bytes,
+            at: 0,
+            highest_color: None,
+        }
     }
 
     pub fn wrong<T>(&self, at: usize, what: &'static str) -> Result<T, Mistake> {
@@ -45,6 +51,47 @@ impl<'a> Reader<'a> {
 pub(super) trait Wire: Sized {
     fn put(&self, out: &mut Vec<u8>);
     fn get(r: &mut Reader) -> Result<Self, Mistake>;
+
+    /// How long the table of colours has to be for it.
+    fn colors(&self) -> usize {
+        0
+    }
+}
+
+/// A number that has to stay in its limits. Writing moves it there, because a script can work out anything. Reading refuses it.
+pub(super) trait Limited: Wire + Copy + PartialEq {
+    type Limit: Copy;
+    fn within(self, least: Self::Limit, most: Self::Limit) -> Self;
+
+    fn get_within(r: &mut Reader, least: Self::Limit, most: Self::Limit) -> Result<Self, Mistake> {
+        let at = r.at;
+        let found = Self::get(r)?;
+        if found == found.within(least, most) {
+            Ok(found)
+        } else {
+            r.wrong(at, "a number outside its limits")
+        }
+    }
+}
+
+macro_rules! limited {
+    ($($type:ty)*) => { $(
+        impl Limited for $type {
+            type Limit = $type;
+            fn within(self, least: $type, most: $type) -> $type {
+                // Also what isn't a number becomes the least.
+                if self >= least { self.min(most) } else { least }
+            }
+        }
+    )* };
+}
+limited!(u8 u16 i32 f32);
+
+impl<const N: usize> Limited for [f32; N] {
+    type Limit = f32;
+    fn within(self, least: f32, most: f32) -> Self {
+        self.map(|item| item.within(least, most))
+    }
 }
 
 macro_rules! numbers {
@@ -119,6 +166,9 @@ impl<T: Wire> Wire for Vec<T> {
         let count = u32::get(r)?;
         (0..count).map(|_| T::get(r)).collect()
     }
+    fn colors(&self) -> usize {
+        self.iter().map(T::colors).max().unwrap_or(0)
+    }
 }
 
 /// A list whose count is only a `u16`. What is too much is left out.
@@ -160,24 +210,32 @@ impl<T: Wire> Wire for Option<T> {
             None
         })
     }
+    fn colors(&self) -> usize {
+        self.as_ref().map_or(0, T::colors)
+    }
 }
 
-/// A record whose fields cross in the order they are written here.
+/// A record whose fields cross in the order they are written here. Some have limits, which are those of the renderer.
 macro_rules! records {
-    ($($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $field:ident: $type:ty,)* })*) => { $(
+    ($($(#[$about:meta])* $name:ident { $($(#[$note:meta])* $field:ident: $type:ty $(= $least:literal to $most:literal)?,)* })*) => { $(
         $(#[$about])*
         #[derive(Clone, PartialEq, Debug)]
         pub struct $name { $($(#[$note])* pub $field: $type,)* }
 
         impl Wire for $name {
             fn put(&self, out: &mut Vec<u8>) {
-                $(self.$field.put(out);)*
+                $(self.$field$(.within($least, $most))?.put(out);)*
             }
             fn get(r: &mut Reader) -> Result<Self, Mistake> {
-                Ok($name { $($field: Wire::get(r)?,)* })
+                Ok($name { $($field: records!(@get r $($least $most)?),)* })
+            }
+            fn colors(&self) -> usize {
+                0 $(.max(self.$field.colors()))*
             }
         }
     )* };
+    (@get $r:ident) => { Wire::get($r)? };
+    (@get $r:ident $least:literal $most:literal) => { Limited::get_within($r, $least, $most)? };
 }
 
 /// Names for a `u8`. The first one is what counts when nothing is said.
@@ -220,16 +278,20 @@ pub enum Color {
     None,
     /// `0xAARRGGBB`
     Is(u32),
-    /// A place in the table of colours.
+    /// A place in the table of colours. One that nothing is in can't be seen.
     Named(u32),
 }
+
+/// The last place that a table with a `u16` as its count can have.
+const MOST_COLORS: u32 = u16::MAX as u32 - 1;
 
 impl Wire for Color {
     fn put(&self, out: &mut Vec<u8>) {
         let (kind, value) = match *self {
             Color::None => (0u8, 0),
             Color::Is(value) => (1, value),
-            Color::Named(place) => (2, place),
+            Color::Named(place) if place <= MOST_COLORS => (2, place),
+            Color::Named(_) => (0, 0),
         };
         kind.put(out);
         value.put(out);
@@ -240,27 +302,38 @@ impl Wire for Color {
         match kind {
             0 => Ok(Color::None),
             1 => Ok(Color::Is(value)),
-            2 => Ok(Color::Named(value)),
+            2 if value <= MOST_COLORS => {
+                if r.highest_color.is_none_or(|(highest, _)| value > highest) {
+                    r.highest_color = Some((value, at));
+                }
+                Ok(Color::Named(value))
+            }
+            2 => r.wrong(at, "a place that no table of colours has"),
             _ => r.wrong(at, "an unknown kind of colour"),
+        }
+    }
+    fn colors(&self) -> usize {
+        match *self {
+            Color::Named(place) if place <= MOST_COLORS => place as usize + 1,
+            _ => 0,
         }
     }
 }
 
 records! {
-    #[derive(Default)]
     Style {
         /// Empty is the phone's own.
         font: String,
         /// Pixels, with the user's font scale.
-        size: f32,
-        weight: u16,
+        size: f32 = 0.01 to 10_000.0,
+        weight: u16 = 1 to 1000,
         slanted: bool,
         /// 0 is the font's own.
-        line_height: f32,
-        spacing: f32,
+        line_height: f32 = 0.0 to 100_000.0,
+        spacing: f32 = -10_000.0 to 10_000.0,
         color: Color,
         /// 1 underline, 2 strike through.
-        lines: u8,
+        lines: u8 = 0 to 3,
     }
 
     Piece {
@@ -270,8 +343,8 @@ records! {
 
     /// While a finger is on it.
     Pressed {
-        opacity: f32,
-        scale: f32,
+        opacity: f32 = 0.0 to 1.0,
+        scale: f32 = 0.0 to 1000.0,
         fill: Color,
     }
 
@@ -281,15 +354,15 @@ records! {
         gradient: Color,
         angle: f32,
         /// Top left, top right, bottom right, bottom left.
-        corners: [f32; 4],
-        border: f32,
+        corners: [f32; 4] = 0.0 to 100_000.0,
+        border: f32 = 0.0 to 100_000.0,
         border_color: Color,
-        shadow: f32,
+        shadow: f32 = 0.0 to 100_000.0,
         shadow_down: f32,
         shadow_color: Color,
-        opacity: f32,
-        scale: f32,
-        blur: f32,
+        opacity: f32 = 0.0 to 1.0,
+        scale: f32 = 0.0 to 1000.0,
+        blur: f32 = 0.0 to 100_000.0,
         cut_off: bool,
         pressed: Option<Pressed>,
     }
@@ -299,7 +372,7 @@ records! {
     Says {
         role: Role,
         /// 1 can be on, 2 is on, 4 selected, 8 disabled, 16 hidden.
-        state: u8,
+        state: u8 = 0 to 31,
         label: String,
         value: String,
     }
@@ -322,7 +395,7 @@ records! {
         form: Form,
         fill: Color,
         line: Color,
-        width: f32,
+        width: f32 = 0.0 to 100_000.0,
         round: bool,
     }
 
@@ -339,6 +412,21 @@ records! {
         dark: bool,
         less_motion: bool,
         right_to_left: bool,
+    }
+}
+
+impl Default for Style {
+    fn default() -> Self {
+        Style {
+            font: String::new(),
+            size: 16.0,
+            weight: 400,
+            slanted: false,
+            line_height: 0.0,
+            spacing: 0.0,
+            color: Color::None,
+            lines: 0,
+        }
     }
 }
 
@@ -387,6 +475,9 @@ impl Wire for Paragraph {
             lines: Wire::get(r)?,
             pieces: get_short(r)?,
         })
+    }
+    fn colors(&self) -> usize {
+        self.style.colors().max(self.pieces.colors())
     }
 }
 
@@ -465,22 +556,39 @@ pub enum Motion {
 impl Wire for Motion {
     fn put(&self, out: &mut Vec<u8>) {
         match self {
-            Motion::Time { ms, curve } => (1u8.put(out), ms.put(out), curve.put(out)),
-            Motion::Spring { stiffness, damping } => {
-                (2u8.put(out), stiffness.put(out), damping.put(out))
+            Motion::Time {
+                ms,
+                curve: [x1, y1, x2, y2],
+            } => {
+                1u8.put(out);
+                ms.within(0.0, 60_000.0).put(out);
+                x1.within(0.0, 1.0).put(out);
+                y1.within(-10.0, 10.0).put(out);
+                x2.within(0.0, 1.0).put(out);
+                y2.within(-10.0, 10.0).put(out);
             }
-        };
+            Motion::Spring { stiffness, damping } => {
+                2u8.put(out);
+                stiffness.within(0.01, 1e6).put(out);
+                damping.within(0.01, 1e6).put(out);
+            }
+        }
     }
     fn get(r: &mut Reader) -> Result<Self, Mistake> {
         let at = r.at;
         Ok(match u8::get(r)? {
             1 => Motion::Time {
-                ms: Wire::get(r)?,
-                curve: Wire::get(r)?,
+                ms: Limited::get_within(r, 0.0, 60_000.0)?,
+                curve: [
+                    Limited::get_within(r, 0.0, 1.0)?,
+                    Limited::get_within(r, -10.0, 10.0)?,
+                    Limited::get_within(r, 0.0, 1.0)?,
+                    Limited::get_within(r, -10.0, 10.0)?,
+                ],
             },
             2 => Motion::Spring {
-                stiffness: Wire::get(r)?,
-                damping: Wire::get(r)?,
+                stiffness: Limited::get_within(r, 0.01, 1e6)?,
+                damping: Limited::get_within(r, 0.01, 1e6)?,
             },
             _ => return r.wrong(at, "an unknown kind of motion"),
         })

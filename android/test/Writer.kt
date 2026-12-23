@@ -1,9 +1,9 @@
-package drip.demo
+package drip.test
 
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-// Stands in for the engine's writer: only what the demo and the tests need, and nothing is checked.
+// Stands in for the engine, so that a test can write any block. Nothing is checked.
 
 class Ink(val kind: Int, val value: Int) {
     companion object {

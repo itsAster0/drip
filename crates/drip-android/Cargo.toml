@@ -1,0 +1,16 @@
+[package]
+name = "drip-android"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+name = "drip"
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+drip-engine = { path = "../drip-engine" }

@@ -1,8 +1,10 @@
-//! The renderer for tests: reads `present` back into a tree, and is as strict as docs/screen.md allows.
+//! The renderer for tests: reads `present` back into a tree, and refuses what the one on the phone refuses.
 
-use super::wire::{Input, Look, Mistake, Motion, Paragraph, Reader, Says, Wire, get_short};
+use super::wire::{
+    Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, Wire, get_short,
+};
 use super::write::{VERSION, change};
-use super::{Content, Id, WINDOW};
+use super::{Content, FAR, Id, MAX_DEPTH, WINDOW, hears};
 use std::collections::BTreeMap;
 
 /// A node as a renderer has it.
@@ -28,6 +30,8 @@ pub struct Screen {
     pub colors: Vec<u32>,
     pub motions: Vec<Motion>,
     pub focus: Id,
+    /// The names of the views that plugins bring. `None` allows all.
+    pub phones: Option<Vec<String>>,
     /// How many changes were read, over all blocks.
     pub changes: usize,
 }
@@ -47,6 +51,7 @@ impl Screen {
             colors: Vec::new(),
             motions: Vec::new(),
             focus: WINDOW,
+            phones: None,
             changes: 0,
         }
     }
@@ -64,6 +69,11 @@ impl Screen {
             self.change(r)?;
             self.changes += 1;
         }
+        if let Some((place, at)) = r.highest_color
+            && place as usize >= self.colors.len()
+        {
+            return r.wrong(at, "a place that isn't in the table of colours");
+        }
         // Only now, because a scroll can move before or after what is inside changes its size.
         for node in self.nodes.values_mut() {
             if let Some((_, inside)) = node.scroll {
@@ -71,11 +81,6 @@ impl Screen {
                     let furthest = (inside[axis] - node.place[2 + axis]).max(0);
                     node.scrolled[axis] = node.scrolled[axis].clamp(0, furthest);
                 }
-            }
-        }
-        for node in self.nodes.keys() {
-            if *node != WINDOW && self.nodes[node].parent.is_none() {
-                return r.wrong(r.at, "a node that was made but never put anywhere");
             }
         }
         Ok(())
@@ -91,6 +96,32 @@ impl Screen {
             }
             Some(node) => Ok(node),
         }
+    }
+
+    /// Any node but the window, which stays where it is.
+    fn child(&mut self, r: &mut Reader) -> Result<&mut Shown, Mistake> {
+        if self.window_is_next(r) {
+            return r.wrong(r.at, "the window can't be changed like this");
+        }
+        self.node(r, &[])
+    }
+
+    fn window_is_next(&self, r: &Reader) -> bool {
+        r.bytes[r.at..].starts_with(&WINDOW.to_le_bytes())
+    }
+
+    fn motion(&self, r: &mut Reader) -> Result<(), Mistake> {
+        let at = r.at;
+        if usize::from(u16::get(r)?) > self.motions.len() {
+            return r.wrong(at, "a motion that isn't in the table");
+        }
+        Ok(())
+    }
+
+    /// How many nodes are inside each other, with this one.
+    fn height(&self, id: Id) -> usize {
+        let kids = self.nodes[&id].kids.iter();
+        1 + kids.map(|&kid| self.height(kid)).max().unwrap_or(0)
     }
 
     fn change(&mut self, r: &mut Reader) -> Result<(), Mistake> {
@@ -111,16 +142,21 @@ impl Screen {
                 self.node(r, &[1, 6])?;
                 r.at -= 4;
                 let (parent, id, index) = (Id::get(r)?, Id::get(r)?, u32::get(r)? as usize);
-                let mut up = Some(parent);
+                let (mut above, mut up) = (0, Some(parent));
                 while let Some(one) = up {
                     if one == id {
                         return r.wrong(start, "a node inside itself");
                     }
+                    above += 1;
                     up = self.nodes[&one].parent;
                 }
-                let Some(node) = self.nodes.get_mut(&id) else {
-                    return r.wrong(start, "a node that doesn't exist");
-                };
+                if id == WINDOW || !self.nodes.contains_key(&id) {
+                    return r.wrong(start, "can't put this node anywhere");
+                }
+                if above + self.height(id) > MAX_DEPTH + 1 {
+                    return r.wrong(start, "too many nodes inside each other");
+                }
+                let node = self.nodes.get_mut(&id).expect("it was looked up");
                 if let Some(old) = node.parent.replace(parent) {
                     self.nodes
                         .get_mut(&old)
@@ -136,31 +172,28 @@ impl Screen {
             }
             change::DROP => {
                 let id = Id::get(r)?;
-                let Some(parent) = self.nodes.get(&id).and_then(|node| node.parent) else {
+                if id == WINDOW || !self.nodes.contains_key(&id) {
                     return r.wrong(start, "can't drop this node");
-                };
-                self.nodes
-                    .get_mut(&parent)
-                    .expect("a parent exists")
-                    .kids
-                    .retain(|&kid| kid != id);
+                }
+                if let Some(parent) = self.nodes[&id].parent {
+                    let parent = self.nodes.get_mut(&parent).expect("a parent exists");
+                    parent.kids.retain(|&kid| kid != id);
+                }
                 let mut left = vec![id];
                 while let Some(id) = left.pop() {
                     left.extend(self.nodes.remove(&id).expect("a child exists").kids);
                 }
             }
             change::PLACE => {
-                let node = self.node(r, &[])?;
-                node.place = Wire::get(r)?;
-                u16::get(r)?;
-                if node.place[2] < 0 || node.place[3] < 0 {
-                    return r.wrong(start, "a size below 0");
-                }
+                let node = self.child(r)?;
+                let (at, size) = (far(r)?, size(r)?);
+                node.place = [at[0], at[1], size[0], size[1]];
+                self.motion(r)?;
             }
             change::LOOK => {
                 let node = self.node(r, &[1])?;
                 node.look = Wire::get(r)?;
-                u16::get(r)?;
+                self.motion(r)?;
             }
             change::TEXT => {
                 let node = self.node(r, &[2])?;
@@ -184,24 +217,33 @@ impl Screen {
             }
             change::SCROLL => {
                 let node = self.node(r, &[6])?;
-                node.scroll = Some((Wire::get(r)?, Wire::get(r)?));
+                node.scroll = Some((Wire::get(r)?, size(r)?));
             }
             change::SCROLL_TO => {
                 let node = self.node(r, &[6])?;
-                node.scrolled = Wire::get(r)?;
+                node.scrolled = far(r)?;
                 bool::get(r)?;
             }
             change::SCROLL_BY => {
                 let node = self.node(r, &[6])?;
-                let by = <[i32; 2]>::get(r)?;
+                let by = far(r)?;
                 node.scrolled = [0, 1].map(|axis| node.scrolled[axis].saturating_add(by[axis]));
             }
             change::HEARS => {
                 let node = self.node(r, &[])?;
-                node.hears = Wire::get(r)?;
+                let able = match node.part {
+                    1 => hears::TAP | hears::LONG | hears::DRAG_ACROSS | hears::DRAG_DOWN,
+                    6 => hears::SCROLLING,
+                    _ => 0,
+                };
+                let bits = u8::get(r)?;
+                if bits & !able != 0 {
+                    return r.wrong(start, "something this part can't hear");
+                }
+                node.hears = bits;
             }
             change::SAYS => {
-                let node = self.node(r, &[])?;
+                let node = self.child(r)?;
                 node.says = Wire::get(r)?;
             }
             change::COLORS => self.colors = get_short(r)?,
@@ -212,16 +254,35 @@ impl Screen {
                 self.focus = Wire::get(r)?;
             }
             change::PHONE => {
-                let node = self.node(r, &[7])?;
-                node.content = Some(Content::Phone {
-                    name: Wire::get(r)?,
-                    data: Wire::get(r)?,
-                });
+                self.node(r, &[7])?;
+                r.at -= 4;
+                let (id, name) = (Id::get(r)?, String::get(r)?);
+                if self
+                    .phones
+                    .as_ref()
+                    .is_some_and(|phones| !phones.contains(&name))
+                {
+                    return r.wrong(start, "a view that no plugin brings");
+                }
+                let data = Wire::get(r)?;
+                self.nodes.get_mut(&id).expect("it was looked up").content =
+                    Some(Content::Phone { name, data });
             }
             _ => return r.wrong(start, "an unknown change"),
         }
         Ok(())
     }
+}
+
+fn far(r: &mut Reader) -> Result<[i32; 2], Mistake> {
+    Ok([
+        i32::get_within(r, -FAR, FAR)?,
+        i32::get_within(r, -FAR, FAR)?,
+    ])
+}
+
+fn size(r: &mut Reader) -> Result<[i32; 2], Mistake> {
+    Ok([i32::get_within(r, 0, FAR)?, i32::get_within(r, 0, FAR)?])
 }
 
 fn new_node(part: u8) -> Shown {
@@ -244,7 +305,7 @@ pub fn read_questions(bytes: &[u8]) -> Result<Vec<(i32, Paragraph)>, Mistake> {
     let r = &mut Reader::new(bytes);
     let count = u32::get(r)?;
     let questions = (0..count)
-        .map(|_| Ok((Wire::get(r)?, Wire::get(r)?)))
+        .map(|_| Ok((i32::get_within(r, -1, FAR)?, Wire::get(r)?)))
         .collect::<Result<_, _>>()?;
     r.done()?;
     Ok(questions)

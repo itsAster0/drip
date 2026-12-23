@@ -1,7 +1,7 @@
 //! The rules of docs/layout.md. Widths first, then heights, both by the same two functions: `span` asks from the leaves up
 //! how much room a node wants, `arrange` gives it out from the window down. Both stop at what hasn't changed.
 
-use super::{Align, Columns, Content, Id, Justify, Kind, Size, Tree};
+use super::{Align, Columns, Content, Id, Justify, Kind, Size, Tree, slot};
 
 pub(super) const X: usize = 0;
 pub(super) const Y: usize = 1;
@@ -190,7 +190,7 @@ impl Tree {
         let (mut natural, mut least) = (0.0f64, 0.0f64);
         if axis_of(kind) != Some(axis) {
             for &kid in kids {
-                let span = self.span(kid as usize, axis);
+                let span = self.span(slot(kid), axis);
                 natural = natural.max(span.natural);
                 least = least.max(span.least);
             }
@@ -200,8 +200,8 @@ impl Tree {
         // Children that share what is left get enough for the one that needs the most.
         let (mut shares, mut one_share) = (0.0, 0.0f64);
         for &kid in kids {
-            let span = self.span(kid as usize, axis);
-            if let Some(share) = self.share(kid as usize, axis) {
+            let span = self.span(slot(kid), axis);
+            if let Some(share) = self.share(slot(kid), axis) {
                 shares += share;
                 one_share = one_share.max(span.natural / share);
             } else {
@@ -224,7 +224,7 @@ impl Tree {
         if axis == X {
             let (mut natural, mut least) = (0.0f64, 0.0f64);
             for &kid in kids {
-                let span = self.span(kid as usize, X);
+                let span = self.span(slot(kid), X);
                 natural = natural.max(span.natural);
                 least = least.max(span.least);
             }
@@ -247,7 +247,7 @@ impl Tree {
         let gaps = gap * (kids.len().div_ceil(count) - 1) as f64;
         let (mut natural, mut least) = (gaps, gaps);
         for row in kids.chunks(count) {
-            let spans = row.iter().map(|&kid| self.span(kid as usize, Y));
+            let spans = row.iter().map(|&kid| self.span(slot(kid), Y));
             let (tallest, smallest) = spans.fold((0.0f64, 0.0f64), |(a, b), span| {
                 (a.max(span.natural), b.max(span.least))
             });
@@ -318,7 +318,7 @@ impl Tree {
                     _ => (align.unwrap_or(Align::Centre), false),
                 };
                 kids.iter()
-                    .map(|&kid| self.across(kid as usize, axis, inner, align, stretch))
+                    .map(|&kid| self.across(slot(kid), axis, inner, align, stretch))
                     .collect()
             }
         };
@@ -333,8 +333,8 @@ impl Tree {
             } else {
                 from as i32
             };
-            self.nodes[kid as usize].at[axis] = at;
-            self.arrange(kid as usize, axis, length);
+            self.nodes[slot(kid)].at[axis] = at;
+            self.arrange(slot(kid), axis, length);
         }
         self.nodes[n].kids = kids;
     }
@@ -349,7 +349,7 @@ impl Tree {
         self.nodes[n].tall = own[Y];
         // Nobody sees a text without any width, and one letter on each line would only push the others away.
         if width > 0 && width < own[X] {
-            self.asks.push((n as Id, width));
+            self.asks.push((self.nodes[n].id, width));
         }
     }
 
@@ -441,7 +441,7 @@ impl Tree {
         // What fits without giving way, and the ones that take what is left.
         let (mut used, mut fillers) = (0.0, Vec::new());
         for (i, &kid) in kids.iter().enumerate() {
-            let kid = kid as usize;
+            let kid = slot(kid);
             let span = self.span(kid, axis);
             let length = if let Some(share) = self.share(kid, axis) {
                 fillers.push((i, share, span));
@@ -469,7 +469,7 @@ impl Tree {
         let takers: Vec<Taker> = fillers
             .iter()
             .map(|&(i, weight, span)| {
-                let most = self.limits(kids[i] as usize, axis).1;
+                let most = self.limits(slot(kids[i]), axis).1;
                 let least = if scrolls { span.natural } else { span.least };
                 Taker {
                     weight,
@@ -489,9 +489,9 @@ impl Tree {
     fn shrink(&mut self, kids: &[Id], axis: usize, room: f64, lengths: &mut [f64]) {
         let (mut fixed, mut takers, mut places) = (0.0, Vec::new(), Vec::new());
         for (i, &kid) in kids.iter().enumerate() {
-            let span = self.span(kid as usize, axis);
+            let span = self.span(slot(kid), axis);
             let gives_way =
-                self.nodes[kid as usize].values.size[axis] == Size::Fit && span.least < lengths[i];
+                self.nodes[slot(kid)].values.size[axis] == Size::Fit && span.least < lengths[i];
             if gives_way {
                 takers.push(Taker {
                     weight: 1.0,
@@ -526,7 +526,7 @@ impl Tree {
             let cell = ((inner - gap * (count - 1) as f64) / count as f64).max(0.0);
             for (i, &kid) in kids.iter().enumerate() {
                 let align_or = align.unwrap_or(Align::Start);
-                let (start, length) = self.across(kid as usize, X, cell, align_or, align.is_none());
+                let (start, length) = self.across(slot(kid), X, cell, align_or, align.is_none());
                 spots.push(((i % count) as f64 * (cell + gap) + start, length));
             }
             return spots;
@@ -535,7 +535,7 @@ impl Tree {
         for row in kids.chunks(count) {
             tall.push(
                 row.iter()
-                    .map(|&kid| self.span(kid as usize, Y).natural)
+                    .map(|&kid| self.span(slot(kid), Y).natural)
                     .fold(0.0, f64::max),
             );
         }
@@ -556,7 +556,7 @@ impl Tree {
         };
         for (row, tall) in kids.chunks(count).zip(tall) {
             for &kid in row {
-                let (start, length) = self.across(kid as usize, Y, tall, Align::Start, false);
+                let (start, length) = self.across(slot(kid), Y, tall, Align::Start, false);
                 spots.push((at + start, length));
             }
             at += tall + gap + more;

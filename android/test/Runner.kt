@@ -28,11 +28,11 @@ class Runner : Instrumentation() {
         super.onStart()
         var failed = 0
         val report = StringBuilder()
-        val chosen = tests.filter { only in it.first }
+        val chosen = (tests + libraryTests).filter { only in it.first }
         for ((name, test) in chosen) {
             var world: World? = null
             val result = try {
-                world = World(this)
+                world = World(this, library = name.startsWith("library"))
                 world.test()
                 "ok"
             } catch (error: Throwable) {
@@ -48,8 +48,8 @@ class Runner : Instrumentation() {
         finish(if (failed == 0) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply { putString("stream", report.toString()) })
     }
 
-    fun open(): Activity = startActivitySync(
-        Intent().setClassName("drip.demo", "drip.demo.DemoActivity").putExtra("empty", true)
+    fun open(library: Boolean): Activity = startActivitySync(
+        Intent().setClassName("drip.demo", "drip.demo.DemoActivity").apply { if (!library) putExtra("empty", true) }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     )
 }
