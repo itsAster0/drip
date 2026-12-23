@@ -4,6 +4,7 @@ use crate::emit;
 use crate::error::Error;
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
+use crate::lines::{self, Lines};
 use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, Tables, apply, lower};
 use crate::typed::{App, Id};
 use drip_code::{Checked, Op};
@@ -304,46 +305,29 @@ impl Built<'_> {
         self.places.get(func)?.get(at).copied()
     }
 
-    /// What a line's function or test is called.
-    pub fn name(&self, decl: Id) -> &str {
-        &self.app.decls[decl].name
-    }
-
     /// Why the code ended with [`drip_code::Bug::Stop`].
     pub fn stop(&self, number: i32) -> Option<&'static str> {
         let stop = self.made.stops.get(usize::try_from(number).ok()?)?;
         Some(stop.why)
     }
 
-    /// The lines that led to an instruction, from these places: the function and instruction itself, and then those of each caller.
-    /// A function that was built in has its line too. What only the language has is left out.
-    pub fn lines(&self, places: impl IntoIterator<Item = (usize, usize)>) -> Vec<Line> {
-        let language = self.app.files.len() - 1;
-        let mut lines = vec![];
-        for (func, at) in places {
-            let Some(mut place) = self.place(func, at) else {
-                continue;
-            };
-            loop {
-                let site = (place.site as usize)
-                    .checked_sub(1)
-                    .map(|at| self.sites[func][at]);
-                let owner = site.map_or(self.owners[func], |site| site.owner);
-                if let Some(decl) = owner.filter(|_| place.file != language) {
-                    lines.push(Line { place, decl });
-                }
-                let Some(site) = site else { break };
-                place = site.call;
-            }
+    /// The line of each instruction. `files` has the path and the text of each source, in the order of the check.
+    pub fn lines(&self, files: &[(&str, &str)]) -> Lines {
+        let stops = self.made.stops.iter().map(|stop| stop.why.to_string());
+        let funcs = self.owners.iter().zip(&self.places).zip(&self.sites);
+        Lines {
+            files: files.iter().map(|&(a, b)| (a.into(), b.into())).collect(),
+            names: self.app.decls.iter().map(|it| it.name.clone()).collect(),
+            stops: stops.collect(),
+            funcs: funcs
+                .map(|((&owner, places), sites)| lines::Func {
+                    owner,
+                    places: places.clone(),
+                    sites: sites.clone(),
+                })
+                .collect(),
         }
-        lines
     }
-}
-
-/// A line of the source, and the function or test that it's in.
-pub struct Line {
-    pub place: Place,
-    pub decl: Id,
 }
 
 impl Made<'_> {

@@ -131,6 +131,28 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
 - **The server keeps that release** for phones that don't know the new key yet, for as long as such builds are in use. They
   need it before any later one, so a phone has to say its turn when it asks.
 
+## The line of a bug
+
+A module has no lines, so the app never loads them. The developer keeps them in a file for each module: which place in the source
+each instruction comes from, the names of functions, and the sources as they were at that release. `Built::lines` makes it.
+
+A phone tells of a bug with a short text: what it is, and the number of the function and instruction, first where it was and then
+of up to 31 callers. `drip bug` shows the same as `drip run` would:
+
+```text
+$ drip bug lines "Range 3:7 0:2"
+stops.drip:12:9: There is no item at this place of a list
+  12 |   let a = stops[at]
+     |           ^^^^^^^^^
+  in `nearest`
+  called at stops.drip:4 in `main`
+```
+
+- **No value is in the text**, so nothing private can leave the phone this way. That also means that a bug has to be repeated to see why.
+- **The file never goes to the server or into the app**, because the sources are in it.
+- The numbers fit only their own module. So the file should have the module's SHA-256 as its name, and the phone tells the release too.
+- The interpreter keeps the last 32 bugs until the app takes them (`Vm::failures`), so that one event with several tells all.
+
 ## Who can do what
 
 | Attacker with | Can | Can't |
@@ -164,6 +186,7 @@ phone was measured. If it's too slow there, the phone's own SHA-256 can take its
 
 ## Still open
 
+- `drip release` has to write the file of lines next to the lists in `sent`. How the text of a bug reaches the developer is up to the app.
 - The command `drip release`, which needs the compiler to make the lists and to build once for each group.
 - The download itself. It has to stop reading at the size in the list, and to ask with the short name of the build's
   list and the turn of its first key.

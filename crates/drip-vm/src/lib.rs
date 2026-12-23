@@ -75,6 +75,15 @@ impl Failure {
     pub const MOST: usize = 32;
 }
 
+/// What the phone tells the developer, such as `Range 12:34 7:5`. No value of the app is in it. `drip bug` shows the lines.
+impl std::fmt::Display for Failure {
+    fn fmt(&self, to: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(to, "{:?}", self.bug)?;
+        let mut places = self.places.iter();
+        places.try_for_each(|it| write!(to, " {}:{}", it.func, it.at))
+    }
+}
+
 /// A value that stays between runs, and its type.
 #[derive(Clone, Copy)]
 struct Slot {

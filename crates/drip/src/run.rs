@@ -3,9 +3,8 @@
 use crate::app::{App, load};
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
-use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Spot, Why, build_to_run, place, show_place};
+use drip_compiler::{Built, Error, Lines, Spot, Why, build_to_run, show_place};
 use drip_vm::{Failure, Limits};
 use std::time::{Duration, SystemTime};
 
@@ -53,36 +52,30 @@ impl Time for Real {
     }
 }
 
-/// How many callers of a bug are shown.
-const CALLERS: usize = 8;
-
-/// What went wrong, with its line and those of the callers.
 fn show_bug(app: &App, built: &Built, failure: &Failure) {
-    let why = match failure.bug {
-        Bug::Overflow => "A whole number got too large",
-        Bug::DivZero => "Something was divided by zero",
-        Bug::Range => "There is no item at this place of a list",
-        Bug::NoRecord => "A record that isn't there was changed",
-        Bug::Time => "It ran for too long",
-        Bug::Memory => "It used too much memory",
-        Bug::Depth => "Too many functions called each other",
-        Bug::Stop(number) => built.stop(number).unwrap_or("The compiler lost its way"),
+    let places: Vec<_> = failure.places.iter().map(|it| (it.func, it.at)).collect();
+    print!("{}", built.lines(&app.shown()).show(failure.bug, &places));
+}
+
+/// `drip bug <file of lines> <report>`: the line of a bug on a phone.
+pub fn bug(file: &str, report: &str) -> bool {
+    let lines = match std::fs::read(file) {
+        Ok(bytes) => Lines::decode(&bytes),
+        Err(error) => {
+            eprintln!("{file}: {error}");
+            return false;
+        }
     };
-    let lines = built.lines(failure.places.iter().map(|it| (it.func, it.at)));
-    let Some(first) = lines.first() else {
-        return println!("{why}");
+    let Some(lines) = lines else {
+        eprintln!("{file} isn't a file with the lines of a release");
+        return false;
     };
-    show_at(app, first.place, why);
-    println!("  in `{}`", built.name(first.decl));
-    let shown = app.shown();
-    for line in lines.iter().skip(1).take(CALLERS) {
-        let (file, text) = shown[line.place.file];
-        let (row, _) = place(text, line.place.span.start);
-        println!("  called at {file}:{row} in `{}`", built.name(line.decl));
-    }
-    if lines.len() > CALLERS + 1 {
-        println!("  ..");
-    }
+    let Some(text) = lines.explain(report) else {
+        eprintln!("`{report}` isn't what a phone tells of a bug, such as `Range 12:34 7:5`");
+        return false;
+    };
+    print!("{text}");
+    true
 }
 
 /// Why a run ended without results and without a bug.

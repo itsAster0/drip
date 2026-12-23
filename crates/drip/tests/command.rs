@@ -330,6 +330,44 @@ deep.drip:8:26: Something was divided by zero
     assert!(text.ends_with("  ..\n"), "{text}");
 }
 
+/// A release keeps the lines in a file. What the phone tells of a bug then shows the same as here, without the sources.
+#[test]
+fn bug_shows_the_lines_of_a_release() {
+    let text =
+        "fn main() -> int { last([1]) }\nfn last(list: [int]) -> int {\n  list[list.len]\n}\n";
+    let source = [drip_compiler::Source {
+        name: "app",
+        text,
+        plugin: false,
+    }];
+    let app = drip_compiler::check(&source).app.unwrap();
+    let main = app.decls.iter().position(|it| it.name == "main").unwrap();
+    let built = drip_compiler::build(&app, &[main]).unwrap_or_else(|_| panic!("it builds"));
+    let limits = drip_vm::Limits {
+        steps: 100,
+        depth: 10,
+        copies: 100,
+        bytes: 1 << 16,
+        event: 1 << 13,
+    };
+    let func = *built.runs[0].func.as_ref().unwrap();
+    let mut vm = drip_vm::Vm::new(built.module.clone(), limits);
+    let report = vm.run(func, &[]).unwrap_err().to_string();
+    let lines = built.lines(&[("app.drip", text)]).encode();
+
+    let (folder, code, shown) = drip("bug", &[("app.drip", text)], &["run", "app.drip"]);
+    assert_eq!(code, 1);
+    std::fs::write(folder.join("lines"), lines).unwrap();
+    let (_, code, text) = drip("bug", &[], &["bug", "lines", &report]);
+    assert_eq!((code, text), (0, shown));
+    let (_, code, text) = drip("bug", &[], &["bug", "app.drip", &report]);
+    let want = "app.drip isn't a file with the lines of a release\n";
+    assert_eq!((code, &*text), (1, want));
+    let (_, code, text) = drip("bug", &[], &["bug", "lines", "it broke"]);
+    let want = "`it broke` isn't what a phone tells of a bug, such as `Range 12:34 7:5`\n";
+    assert_eq!((code, &*text), (1, want));
+}
+
 #[test]
 fn test_shows_the_line_and_both_sides() {
     let files = [("sums.drip", SUMS), ("other.drip", OTHER)];
