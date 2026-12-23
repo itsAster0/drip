@@ -228,6 +228,7 @@ button("Dark") { dark = !dark }          // nothing else to do
   at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
   events see that already. So what comes back after a crash is what was on the screen.
 - Only records that changed are written, not the whole list.
+- Each `saved` stands alone. A record that is in two of them comes back as two, so keep it in one, and only its id in the other.
 - **A value with something `private` in it is sealed** by the phone's secure store before it goes into the file, all of it. Nothing
   else is different. On another phone it can't be opened, and then it's as if it was never saved. A scope with a private `key` can't
   have a `saved`, because the file finds a value by its key.
@@ -241,6 +242,7 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
+- A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
   hold what an old one saved.
 

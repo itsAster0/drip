@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
 
-use super::format::size_of;
+use super::format::{Read, size_of};
 use super::vault::Vault;
 
 pub type Bytes = Arc<[u8]>;
@@ -32,6 +32,26 @@ pub struct Side {
 }
 
 impl Side {
+    /// What is there after these changes, which came in this order.
+    pub fn after(mut changes: Vec<Read>) -> Self {
+        // Changes of the same key stay in their order. Building the map at once is much faster than one key at a time.
+        changes.sort_by_key(|change| change.0);
+        let mut side = Side::default();
+        let mut all = Vec::new();
+        for same in changes.chunk_by(|a, b| a.0 == b.0) {
+            if let Some(&(key, Some((value, private)))) = same.last() {
+                side.size += size_of(key, value);
+                let key = Bytes::from(key);
+                if private {
+                    side.private.insert(key.clone());
+                }
+                all.push((key, value.into()));
+            }
+        }
+        side.map = all.into_iter().collect();
+        side
+    }
+
     pub fn set(&mut self, key: Bytes, value: Bytes, private: bool) {
         self.size += size_of(&key, &value);
         if private {
@@ -154,5 +174,34 @@ impl Batch {
 
     pub fn is_empty(&self) -> bool {
         self.changes.is_empty() && !self.forget && !self.clear_fetched
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_at_once_is_the_same_as_one_at_a_time() {
+        let kinds: [Read; 6] = [
+            (b"a", None),
+            (b"a", Some((b"1", false))),
+            (b"a", Some((b"long", true))),
+            (b"b", None),
+            (b"b", Some((b"2", false))),
+            (b"b", Some((b"", true))),
+        ];
+        for number in 0..6_usize.pow(5) {
+            let place = |digit| number / 6_usize.pow(digit) % 6;
+            let changes: Vec<Read> = (0..5).map(|digit| kinds[place(digit)]).collect();
+            let mut side = Side::default();
+            for &(key, value) in &changes {
+                match value {
+                    Some((value, private)) => side.set(key.into(), value.into(), private),
+                    None => side.remove(key),
+                }
+            }
+            assert_eq!(Side::after(changes.clone()), side, "{changes:?}");
+        }
     }
 }

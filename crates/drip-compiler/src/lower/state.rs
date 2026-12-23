@@ -445,9 +445,10 @@ impl<'t> Lower<'t> {
             name,
             means,
             scope,
-            saved,
+            saved: None,
             private,
             first,
+            defaults: vec![],
             after,
             source,
         });
@@ -471,7 +472,12 @@ impl<'t> Lower<'t> {
         self.gives(&ty);
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
-                DeclKind::State { value, .. } => self.default(&value.body, *decl, &[].into(), &ty),
+                DeclKind::State { value, saved, .. } => {
+                    if *saved {
+                        self.keep(self.state_at[state], &value.ty);
+                    }
+                    self.default(&value.body, *decl, &[].into(), &ty)
+                }
                 _ => unreachable!("only a `state` is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),
@@ -629,7 +635,9 @@ impl<'t> Lower<'t> {
         };
         match what {
             ScopeCall::Forget => {
-                self.cannot(span, "`forget` can't run yet", "");
+                let kind = self.types.scope(id);
+                let from = self.key_given(id, inputs, call);
+                self.step(What::Forget(kind), None, from);
                 (vec![], Type::Nil)
             }
             ScopeCall::Close => {
@@ -648,16 +656,7 @@ impl<'t> Lower<'t> {
             }
             ScopeCall::Open => {
                 let kind = self.types.scope(id);
-                let mut from = vec![];
-                if let Some(outer) = self.types.outer(id) {
-                    from.push(self.scope_slot(outer, None));
-                }
-                let types = self.input_types(id, inputs, &[].into());
-                let given = &call.inputs[..call.inputs.len().min(inputs.len())];
-                let given = self.given(id, inputs, given, &types, &[].into());
-                for (slots, input) in given.iter().zip(inputs.iter()) {
-                    from.push(self.scope_key(slots, input));
-                }
+                let from = self.key_given(id, inputs, call);
                 let ty = Type::named(id, &[]);
                 let out = self.new_slots(&ty);
                 self.step(What::Open(kind), out.clone(), from);
@@ -674,6 +673,21 @@ impl<'t> Lower<'t> {
                 (out, ty)
             }
         }
+    }
+
+    /// The scope around, when there is one, and the parts of the key that a call gives.
+    fn key_given(&mut self, id: Id, inputs: &'t [Input], call: &'t Call) -> Vec<Slot> {
+        let mut from = vec![];
+        if let Some(outer) = self.types.outer(id) {
+            from.push(self.scope_slot(outer, None));
+        }
+        let types = self.input_types(id, inputs, &[].into());
+        let given = &call.inputs[..call.inputs.len().min(inputs.len())];
+        let given = self.given(id, inputs, given, &types, &[].into());
+        for (slots, input) in given.iter().zip(inputs.iter()) {
+            from.push(self.scope_key(slots, input));
+        }
+        from
     }
 
     /// An input as a part of the key of a scope.

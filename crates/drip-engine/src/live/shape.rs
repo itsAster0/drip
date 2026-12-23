@@ -448,11 +448,13 @@ impl<'a> Reader<'a> {
         let mut from = self.values;
         self.value(&mut from, 0, self.root, &mut kept.values, &mut found, 0)?;
         from.is_empty().then_some(())?;
-        let mut order = vec![entries[0].clone()];
+        let mut order = Vec::with_capacity(entries.len());
+        order.push(entries[0].clone());
+        let mut one = Vec::new();
         while let Some(&(entry, old, new)) = found.all.get(kept.rows.len()) {
             order.push(entries[entry].clone());
             let mut from = &*entries[entry].1;
-            let fields = self.fields(&mut from, (old, new), defaults, &mut found)?;
+            let fields = self.fields(&mut from, (old, new), defaults, &mut found, &mut one)?;
             from.is_empty().then_some(())?;
             kept.rows.push(fields);
         }
@@ -465,19 +467,19 @@ impl<'a> Reader<'a> {
         shapes: (u16, u16),
         defaults: &Defaults,
         found: &mut Found<'_>,
+        one: &mut Vec<Value>,
     ) -> Option<Vec<Value>> {
         let Old::Record(_, fields) = &self.old[usize::from(shapes.0)] else {
             return None;
         };
         let (_, plan) = self.plans.iter().find(|(of, _)| *of == shapes)?;
         let mut out = vec![Value::Nil; plan.width];
-        let mut one = Vec::new();
         for (&(_, old), to) in fields.iter().zip(&plan.to) {
             let Some((to, new)) = *to else {
                 self.skip(from, old, 0)?;
                 continue;
             };
-            self.value(from, old, new, &mut one, found, 0)?;
+            self.value(from, old, new, one, found, 0)?;
             for (out, value) in out[to..].iter_mut().zip(one.drain(..)) {
                 *out = value;
             }
@@ -540,7 +542,12 @@ impl<'a> Reader<'a> {
                     return Some(());
                 }
                 let entries = found.entries;
-                let entry = entries.binary_search_by_key(&id, |entry| entry.0).ok()?;
+                // Mostly it's the one after the last.
+                let after = found.all.last().map_or(1, |last| last.0 + 1);
+                let entry = match entries.get(after) {
+                    Some(entry) if entry.0 == id => after,
+                    _ => entries.binary_search_by_key(&id, |entry| entry.0).ok()?,
+                };
                 let next = found.all.len() as u32;
                 let place = *found.places[entry].get_or_insert(next);
                 if place == next {

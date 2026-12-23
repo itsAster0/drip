@@ -16,8 +16,8 @@ use std::path::Path;
 
 use drip_code::{check, decode};
 use drip_engine::release::{
-    File, Lack, List, MAX_FILE, Name, Signer, Verify, accept, join, lacks, open, saved_changes,
-    sha256,
+    File, Lack, List, MAX_FILE, Name, Signer, Type, Verify, accept, join, lacks, open,
+    saved_changes, sha256,
 };
 
 pub use manifest::{Manifest, line_for};
@@ -261,6 +261,35 @@ impl Release {
         encoded.map_err(|why| vec![format!("the list of the release: {why}")])?;
         Ok(Release { list, modules })
     }
+}
+
+/// A message for each `saved` that an older release has and the source hasn't any more, unless it's in `may_go`. `now` has all that is in
+/// the source. What the phone kept under such a name is never read again.
+pub fn lost<'a>(
+    now: &List,
+    old: impl Iterator<Item = &'a List>,
+    may_go: &BTreeSet<String>,
+) -> Vec<String> {
+    // The newest that has it.
+    let mut before: BTreeMap<&String, (u64, &Type)> = BTreeMap::new();
+    for list in old {
+        for (name, ty) in &list.saved {
+            let last = before.entry(name).or_insert((list.number, ty));
+            if list.number >= last.0 {
+                *last = (list.number, ty);
+            }
+        }
+    }
+    let fresh = now.saved.iter().filter(|it| !before.contains_key(it.0));
+    let fresh: Vec<(&String, &Type)> = fresh.collect();
+    let gone = before
+        .iter()
+        .filter(|(name, _)| !now.saved.contains_key(**name) && !may_go.contains(**name));
+    gone.map(|(name, (number, ty))| {
+        let same = fresh.iter().filter(|it| it.1 == *ty).map(|it| it.0);
+        message::lost(name, *number, ty, same)
+    })
+    .collect()
 }
 
 /// The same scripts, signed with the same key. What a build can do isn't compared, because its list says more than its

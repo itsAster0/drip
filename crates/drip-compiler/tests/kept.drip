@@ -1,0 +1,68 @@
+// What `tests/kept.rs` fetches, and finds again after a restart.
+use net
+
+type Bus { key id: int, name: text, stops: [Stop] = [], day: date? = nil, starred: bool = false }
+type Stop { name: text, wait: Wait }
+enum Wait { None, Until(minutes: int, why: text) }
+
+saved source buses: [Bus] = fetch_buses() fresh for 5m
+saved source best: Bus = fetch_best() fresh for 5m
+saved source times(bus: int, day: text): [text] = fetch_times(bus, day) fresh for 5m
+saved source ticket: private text = load("ticket") fresh for 5m
+source plain: text = load("plain") fresh for 5m
+
+scope Account(key name: text) {
+  saved source trips: [text] = fetch_trips(name) fresh for 5m
+}
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+fn fetch_buses() -> [Bus]! {
+  let name = load("buses") else fail
+  let stops = [Stop { name: "first", wait: .None }, Stop { name: "last", wait: .Until(4, "rain") }]
+  return [Bus { id: 1, name: "{name} 1", stops: stops }, Bus { id: 2, name: "{name} 2", stops: [] }]
+}
+fn fetch_best() -> Bus! {
+  let name = load("best") else fail
+  return Bus { id: 9, name: name }
+}
+fn fetch_times(bus: int, day: text) -> [text]! {
+  let one = load("times {bus} {day}") else fail
+  return [one, "late"]
+}
+fn fetch_trips(name: text) -> [text]! {
+  let one = load("trips {name}") else fail
+  return [one]
+}
+
+fn see(value: text, old: bool, loading: bool) -> text {
+  var out = value
+  if old { out = "{out}, old" }
+  if loading { out = "{out}, loading" }
+  return out
+}
+fn see_stop(stop: Stop) -> text {
+  match stop.wait {
+    .None => stop.name,
+    .Until(minutes, why) => "{stop.name} {minutes} {why}",
+  }
+}
+fn see_bus(bus: Bus) -> text {
+  let star = if bus.starred { "*" } else { "" }
+  return "{bus.name}{star} ({bus.stops.map(it => see_stop(it)).join(", ")})"
+}
+fn see_buses() -> text { see(buses.value.map(it => see_bus(it)).join(" "), buses.is_old, buses.loading) }
+fn see_best() -> text { see(if let it = best.value { it.name } else { "nothing" }, best.is_old, best.loading) }
+fn see_monday() -> text { see(times(7, "mon").value.join(" "), times(7, "mon").is_old, times(7, "mon").loading) }
+fn see_sunday() -> text { see(times(7, "sun").value.join(" "), times(7, "sun").is_old, times(7, "sun").loading) }
+fn see_ticket() -> text { see(if ticket.value == "abc-secret" { "right" } else { "nothing" }, ticket.is_old, ticket.loading) }
+fn see_plain() -> text { see(plain.value ?? "nothing", plain.is_old, plain.loading) }
+fn see_trips() -> text {
+  let account = Account.open("ann")
+  return see(account.trips.value.join(" "), account.trips.is_old, account.trips.loading)
+}
+fn star() { buses.value[1].starred = true }
+fn forget() { Account.forget("ann") }

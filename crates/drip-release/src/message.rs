@@ -3,6 +3,7 @@
 use std::fmt;
 
 use crate::{Group, Plan, Way};
+use drip_engine::release::Type;
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -40,6 +41,49 @@ impl fmt::Display for Plan {
             writeln!(f, "New web addresses that the app may ask:")?;
             lines(f, &self.new_hosts)
         }
+    }
+}
+
+/// `same` are new ones of the same type, which may be the old one with another name.
+pub fn lost<'a>(
+    name: &str,
+    number: u64,
+    ty: &Type,
+    same: impl Iterator<Item = &'a String>,
+) -> String {
+    let mut text = format!(
+        "saved `{name}` is gone, so people lose what they have in it. In release {number} it was `{}`\n",
+        shown(ty)
+    );
+    for new in same {
+        text += &format!(
+            "  `{new}` is new and has the same type. If it is the old one, give it the name, file and scope that it had\n"
+        );
+    }
+    text + &format!(
+        "  Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}"
+    )
+}
+
+/// A type as the source has it.
+fn shown(ty: &Type) -> String {
+    let all = |of: &[Type]| of.iter().map(shown).collect::<Vec<_>>().join(", ");
+    match ty {
+        Type::Nil => "nil".into(),
+        Type::Int => "int".into(),
+        Type::Num => "num".into(),
+        Type::Bool => "bool".into(),
+        Type::Text => "text".into(),
+        Type::Duration => "duration".into(),
+        Type::Time => "time".into(),
+        Type::Date => "date".into(),
+        Type::List(of) => format!("[{}]", shown(of)),
+        Type::Opt(of) => format!("{}?", shown(of)),
+        Type::Private(of) => format!("private {}", shown(of)),
+        Type::Map(key, of) => format!("[{}: {}]", shown(key), shown(of)),
+        Type::Fail(of, _) => format!("{}!", shown(of)),
+        Type::Func(inputs, result) => format!("({}) -> {}", all(inputs), shown(result)),
+        Type::Named(name) => name.clone(),
     }
 }
 

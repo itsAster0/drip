@@ -109,10 +109,6 @@ fn the_same_source_gives_the_same_module() {
 fn what_can_not_run_yet_says_so() {
     let programs = [
         (
-            "scope A(key n: int) { }\nfn main() { A.forget(1) }",
-            "`forget` can't run yet",
-        ),
-        (
             "source of(n: int): [int] = load(n)\nfn load(n: int) -> [int]! {\n  wait(1s)\n  return [n]\n}\nfn main() {\n  let one = of(1)\n  one.refresh()\n}",
             "A source as a value can't run yet",
         ),

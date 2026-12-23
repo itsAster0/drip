@@ -480,7 +480,8 @@ pub enum Is {
     Map(u16, u16),
     /// `T?`: an `Opt`, or a `Bool` and then the slots of T.
     Maybe(u16),
-    /// Its slots are one `Record`, which no other shape has. That one has the slots of all fields in their order.
+    /// Its slots are one `Record`, which has the slots of all fields in their order. Two types can share it, such as `Box<date>` and
+    /// `Box<int>`. One record that is written only ever has one of them.
     Record {
         name: String,
         fields: Vec<Field>,

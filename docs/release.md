@@ -143,9 +143,10 @@ keys before the first time. The manifest is the finished one, which the build of
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
 | `app/` | What goes into the app for the store: `release.list`, `files`, `second.der` and `version` |
 | `builds/` | Each app build in use: what it can do, and the SHA-256 of its native halves. Take a build out when nobody uses it any more |
+| `gone` | The names of saved values that may be lost, one in a line. You write it, and it stays |
 | `sent/` | The list of every release. Never remove one, because phones can still hold what it saved. And which line each instruction comes from, with the sources, so it never goes to the server |
 
-`builds` and `sent` belong in git. Decided here:
+`builds`, `gone` and `sent` belong in git. Decided here:
 
 - **The version is `42.3`:** the newest app build, and how many releases came after it. Nobody writes it down, so nobody forgets it. A
   build for the store gets the next first number, also when it's never published.
@@ -169,7 +170,23 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 - A build that can't run its release gets none, and the message says what is missing. The others still get theirs.
 - The store is needed when a native half, the engine, a feature or a permission changed since the newest build. A repair
   inside a native half only shows in its SHA-256, which is kept next to the build's list.
-- Saved types are compared with every build and every release ever sent. A wrong change stops everything.
+- Saved types are compared with every build and every release ever sent. A wrong change stops everything. Making a value `private`, or
+  not any more, is no change of its type.
+- **A saved name that is gone stops everything too**, because the phone finds a value only by its name, file and scopes:
+
+```text
+saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
+  `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
+  Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
+```
+
+  - A `saved source` can go or change, because it's fetched again.
+  - A `saved` that is still in the source, but isn't used by this release or this build, isn't gone.
+  - One in a scope has the scopes and the types of their keys in its name: `app.pins in app.Account(text)`. So moving it to another
+    scope, or giving that another key, counts as well.
+  - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
+    word in the language either.
+  - `was weekly`, which would take the old value along, isn't there yet. Until then a value keeps its old name.
 - New web addresses go over the air, and the message always names them.
 - `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
 - `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.

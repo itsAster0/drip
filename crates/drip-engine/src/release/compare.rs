@@ -93,6 +93,9 @@ impl<'a> Compare<'a> {
 
     fn same(&mut self, old: &'a Type, new: &'a Type) -> bool {
         match (old, new) {
+            // How a value is sealed can change: see "What is private" in `docs/saved.md`.
+            (Type::Private(a), b) if self.saved => self.same(a, b),
+            (a, Type::Private(b)) if self.saved => self.same(a, b),
             (Type::Named(a), Type::Named(b)) => a == b && self.same_shape(a),
             (Type::List(a), Type::List(b))
             | (Type::Opt(a), Type::Opt(b))
@@ -269,6 +272,11 @@ mod tests {
         assert!(changed(&|l| fields(l, "Course").reverse()).is_empty());
         assert!(changed(&|l| fields(l, "Course").push(field("x", Type::Int, true))).is_empty());
         assert!(changed(&|l| _ = l.saved.insert("app.new".into(), Type::Int)).is_empty());
+        let hidden = |l: &mut List| {
+            let ty = &mut fields(l, "Course")[0].ty;
+            *ty = Type::Private(ty.clone().into());
+        };
+        assert!(changed(&hidden).is_empty());
 
         assert_eq!(
             changed(&|l| fields(l, "Course").push(field("x", Type::Int, false))),

@@ -1,0 +1,926 @@
+//! Saved values from the source to the files and back, also from one release to the next.
+
+use drip_code::border::{APP, Interpreter};
+use drip_compiler::typed::{self, DeclKind};
+use drip_compiler::{Built, GAVE, Source, build_to_run, check};
+use drip_engine::live::{Live, Out, Outside};
+use drip_engine::saved::{Saved, ToyVault};
+use drip_vm::{Limits, Vm};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 1000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+/// A folder of a phone, gone at the end.
+struct Disk(PathBuf);
+
+impl Disk {
+    fn new() -> Self {
+        static NEXT: AtomicUsize = AtomicUsize::new(0);
+        let name = format!(
+            "drip-kept-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let folder = std::env::temp_dir().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        Disk(folder)
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        std::fs::read(self.0.join("saved")).unwrap()
+    }
+
+    fn has(&self, text: &str) -> bool {
+        let bytes = self.bytes();
+        bytes.windows(text.len()).any(|it| it == text.as_bytes())
+    }
+}
+
+impl Drop for Disk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+/// An app on a phone. Each function without inputs is something that the user does.
+struct App {
+    built: Built<'static>,
+    app: &'static typed::App,
+    live: Live<Vm>,
+    /// The states that got their first value, because what the phone kept doesn't fit.
+    lost: Vec<String>,
+}
+
+impl App {
+    fn start(text: &str, disk: &Disk) -> Self {
+        Self::on(text, &disk.0, 1)
+    }
+
+    fn build(text: &str) -> (&'static typed::App, Built<'static>) {
+        let source = Source {
+            name: "main",
+            text,
+            plugin: false,
+        };
+        let checked = check(&[source]);
+        let shown = checked.errors.iter();
+        let shown: String = shown.map(|it| it.show_in(&[("main", text)])).collect();
+        let app = checked.app.unwrap_or_else(|| panic!("{shown}"));
+        // Each test starts a few.
+        let app: &'static typed::App = Box::leak(app.into());
+        let plain = |decl: &typed::Decl| {
+            let start = matches!(&decl.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
+            decl.file == 0 && start && decl.scope.is_none()
+        };
+        let wanted: Vec<usize> = (0..app.decls.len())
+            .filter(|&id| plain(&app.decls[id]))
+            .collect();
+        let built = build_to_run(app, &wanted).unwrap_or_else(|all| panic!("{text}\n{all:?}"));
+        for run in &built.runs {
+            assert!(run.func.is_ok(), "{text}\n{:?}", run.func);
+        }
+        (app, built)
+    }
+
+    fn on(text: &str, folder: &Path, phone: u64) -> Self {
+        let (app, built) = Self::build(text);
+        let mut said = Said::default();
+        let saved = Saved::open(folder, ToyVault::new(phone)).unwrap();
+        let live = Live::new(
+            Vm::empty(LIMITS),
+            built.module.clone(),
+            Some(saved),
+            &mut said,
+        );
+        assert!(!said.0.contains(&Out::BadFirst), "{text}");
+        let mut new = App {
+            built,
+            app,
+            live,
+            lost: vec![],
+        };
+        new.hear(&said);
+        new
+    }
+
+    /// A new release comes while the app runs.
+    fn update(&mut self, text: &str) {
+        let (app, built) = Self::build(text);
+        let mut said = Said::default();
+        self.live.load(&mut said, built.module.clone(), true);
+        assert!(said.0.iter().any(|out| matches!(out, Out::Loaded { .. })));
+        assert!(!said.0.contains(&Out::BadFirst), "{text}");
+        (self.app, self.built) = (app, built);
+        self.hear(&said);
+    }
+
+    fn hear(&mut self, said: &Said) {
+        for out in &said.0 {
+            match out {
+                Out::NoFit { state, .. } => self.lost.push(self.live.vm.text(*state).into()),
+                Out::NotSaved(why) => panic!("{why:?}"),
+                _ => {}
+            }
+        }
+    }
+
+    /// Runs a function, and shows what it gives.
+    fn does(&mut self, name: &str) -> String {
+        let mut runs = self.built.runs.iter();
+        let run = runs.find(|run| self.app.decls[run.decl].name == name);
+        let run = run.unwrap_or_else(|| panic!("there is no {name}"));
+        let (decl, start) = (run.decl, self.live.vm.name(&run.start));
+        let mut said = Said::default();
+        self.live.event(&mut said, APP, start, vec![]);
+        self.hear(&said);
+        let gave = said.0.into_iter().find_map(|out| match out {
+            Out::Start {
+                call,
+                effect,
+                inputs,
+            } if self.live.vm.text(effect) == GAVE => Some((call, inputs)),
+            _ => None,
+        });
+        let Some((call, results)) = gave else {
+            panic!("{name} ended with {:?}", self.live.vm.failure());
+        };
+        let mut said = Said::default();
+        self.live.answer(&mut said, call, vec![]);
+        self.hear(&said);
+        let shown = self.built.show(decl, &results);
+        shown.unwrap_or_else(|why| format!("error {why}"))
+    }
+
+    /// The user closes the app.
+    fn stop(mut self) {
+        self.live.saved().unwrap().flush().unwrap();
+    }
+}
+
+const ALL: &str = "\
+type CourseId = new text
+type Box<T> { it: T, more: [T] = [] }
+type Course { id: CourseId, name: text, seen: bool = false, next: Course? = nil, tags: [Tag] = [] }
+enum Day { Monday, Tuesday, Friday }
+enum Trouble { Late \"too late\", Lost \"it is lost\" }
+enum Tag { None, Some(it: int), Both(a: text, b: num?), Wide(a: int, b: int, c: int, d: int, e: int, f: int, g: Course), Tree(of: [Tag]) }
+enum Seven { No, Yes(a: int, b: int, c: int, d: int, e: int, f: int) }
+saved count = 0
+saved part = 0.5
+saved dark = false
+saved name = \"\"
+saved wait = 1s
+saved id = CourseId(\"none\")
+saved maybe: int? = nil
+saved word: text? = nil
+saved day = Day.Monday
+saved tag = Tag.None
+saved seven: Seven? = nil
+saved trouble: Trouble? = nil
+saved all: [Course] = []
+saved by_id: [CourseId: Course] = [:]
+saved by_day: [Day: int] = [:]
+saved by_trouble: [Trouble: text] = [:]
+saved tags: [Tag] = []
+saved longs: Box<duration> = Box { it: 1s }
+saved ints: Box<int> = Box { it: 1 }
+saved secret: private text? = nil
+fn set() {
+  let a = Course { id: CourseId(\"a\"), name: \"Maths\", tags: [.Some(3), .None, .Both(\"x\", 1.5)] }
+  let b = Course { id: CourseId(\"b\"), name: \"Physics\", seen: true, next: a }
+  a.next = b
+  count = 7
+  part = 1.25
+  dark = true
+  name = \"ä two\"
+  wait = 3m
+  id = a.id
+  maybe = 4
+  word = \"word\"
+  day = .Friday
+  tag = .Wide(1, 2, 3, 4, 5, 6, b)
+  seven = .Yes(1, 2, 3, 4, 5, 6)
+  trouble = .Lost
+  all = [a, b, a]
+  by_id = [a.id: a, b.id: b]
+  by_day = [.Tuesday: 2, .Friday: 5]
+  by_trouble = [.Lost: \"x\"]
+  tags = [.Tree([.Some(1), .Tree([])]), .Both(\"y\", nil)]
+  longs = Box { it: 2h, more: [1ms] }
+  ints = Box { it: 2, more: [5, 6] }
+  secret = \"abc-secret\"
+}
+fn numbers() -> text { \"{count} {part} {dark} {name} {maybe ?? 0} {word ?? \"-\"}\" }
+fn times() -> Box<[duration]> { Box { it: [wait, longs.it], more: [longs.more] } }
+fn the_id() -> CourseId { id }
+fn days() -> [Day: int] { by_day }
+fn a_day() -> Day { day }
+fn a_tag() -> int { match tag { .Wide(a, b, c, d, e, f, g) => if g.name == \"Physics\" { a + f } else { 0 }, _ => -1 } }
+fn a_seven() -> Seven? { seven }
+fn a_trouble() -> Trouble? { trouble }
+fn troubles() -> [Trouble: text] { by_trouble }
+fn by_ids() -> text { if let it = by_id[CourseId(\"b\")] { it.name } else { \"-\" } }
+fn names() -> [text] { all.map(it => it.name) }
+fn first_tags() -> [Tag] { if all.len > 0 { all[0].tags } else { [] } }
+fn around() -> bool {
+  if all.len < 3 { return false }
+  let a = all[0]
+  let b = all[1]
+  return a == all[2] && a.next == b && b.next == a && b.seen
+}
+fn more_tags() -> [Tag] { tags }
+fn some_ints() -> [[int]] { [[ints.it], ints.more] }
+fn is_secret() -> bool { if secret == \"abc-secret\" { true } else { false } }
+";
+
+const SHOWN: [&str; 16] = [
+    "by_ids",
+    "numbers",
+    "times",
+    "the_id",
+    "days",
+    "a_day",
+    "a_tag",
+    "a_seven",
+    "a_trouble",
+    "troubles",
+    "names",
+    "first_tags",
+    "around",
+    "more_tags",
+    "some_ints",
+    "is_secret",
+];
+
+#[test]
+fn every_type_comes_back() {
+    let disk = Disk::new();
+    let mut app = App::start(ALL, &disk);
+    let first = SHOWN.map(|name| app.does(name));
+    app.does("set");
+    let set = SHOWN.map(|name| app.does(name));
+    assert_eq!(set[1], "\"7 1.25 true ä two 4 word\"");
+    assert_eq!((&*set[6], &*set[12], &*set[15]), ("7", "true", "true"));
+    for (at, name) in SHOWN.iter().enumerate() {
+        assert_ne!(first[at], set[at], "{name}");
+    }
+    app.stop();
+    assert!(disk.has("Physics") && !disk.has("abc-secret"));
+    let mut app = App::start(ALL, &disk);
+    assert_eq!(SHOWN.map(|name| app.does(name)), set);
+    assert!(app.lost.is_empty());
+}
+
+const OLD: &str = "\
+type Note = new text
+type Item { id: int, name: text, gone: [Note] = [], next: Item? = nil }
+enum Mood { Good, Bad(why: text) }
+saved items: [Item] = []
+saved mood = Mood.Good
+saved size = 1
+saved note = Note(\"\")
+fn set() {
+  let first = Item { id: 1, name: \"one\", gone: [Note(\"x\")] }
+  items = [first, Item { id: 2, name: \"two\", next: first }]
+  mood = .Bad(\"rain\")
+  size = 5
+  note = Note(\"n\")
+}
+fn shown() -> [Item] { items }
+fn others() -> text { \"{size} {match mood { .Good => \"good\", .Bad(why) => why }}\" }
+fn the_note() -> Note { note }
+";
+
+/// A field more, whose default needs others, and one less.
+const NEW: &str = "\
+type Note = new text
+type Tag { name: text }
+type Item { name: text, stars: int = most(), tags: [Tag] = [Tag { name: START }], id: int, next: Item? = nil }
+enum Mood { Good, Bad(why: text) }
+let START = \"new\"
+fn most() -> int { [1, 3, 2].len }
+saved items: [Item] = []
+saved mood = Mood.Good
+saved size = 1
+saved note = Note(\"\")
+fn shown() -> [Item] { items }
+fn others() -> text { \"{size} {match mood { .Good => \"good\", .Bad(why) => why }}\" }
+fn add() { items.push(Item { id: 3, name: \"three\" }) }
+fn apart() -> bool { items[0].tags[0] != items[1].tags[0] }
+fn the_note() -> Note { note }
+";
+
+const OLD_ITEMS: &str = "[Item { id: 1, name: \"one\", gone: [Note(\"x\")], next: nil }, \
+    Item { id: 2, name: \"two\", gone: [], next: Item { id: 1, name: \"one\", gone: [Note(\"x\")], next: nil } }]";
+const NEW_ITEMS: &str = "[Item { name: \"one\", stars: 3, tags: [Tag { name: \"new\" }], id: 1, next: nil }, \
+    Item { name: \"two\", stars: 3, tags: [Tag { name: \"new\" }], id: 2, next: \
+    Item { name: \"one\", stars: 3, tags: [Tag { name: \"new\" }], id: 1, next: nil } }]";
+
+#[test]
+fn an_update_adds_and_removes_fields() {
+    for running in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(OLD, &disk);
+        app.does("set");
+        assert_eq!(app.does("shown"), OLD_ITEMS);
+        if running {
+            app.update(NEW);
+        } else {
+            app.stop();
+            app = App::start(NEW, &disk);
+        }
+        assert_eq!(app.does("shown"), NEW_ITEMS);
+        assert_eq!(app.does("others"), "\"5 rain\"");
+        assert_eq!(app.does("apart"), "true");
+        app.stop();
+        // Nothing was set, so the older release still finds all of it.
+        let mut app = App::start(OLD, &disk);
+        assert_eq!(app.does("shown"), OLD_ITEMS);
+        app.stop();
+        let mut app = App::start(NEW, &disk);
+        app.does("add");
+        app.stop();
+        let mut app = App::start(NEW, &disk);
+        let three =
+            "Item { name: \"three\", stars: 3, tags: [Tag { name: \"new\" }], id: 3, next: nil }";
+        let all = format!("{}, {three}]", NEW_ITEMS.trim_end_matches(']'));
+        // The end of `NEW_ITEMS` has a bracket inside a record.
+        assert_eq!(app.does("shown"), all);
+        assert!(app.lost.is_empty());
+        app.stop();
+        let mut app = App::start(OLD, &disk);
+        assert!(
+            app.does("shown")
+                .ends_with("Item { id: 3, name: \"three\", gone: [], next: nil }]")
+        );
+    }
+}
+
+/// Such a release doesn't build: see `docs/release.md`. If one comes anyway, the value starts anew, and nothing else does.
+#[test]
+fn another_type_is_never_read() {
+    let changes = [
+        ("Bad(why: text) }", "Bad(why: text), Odd }", "mood"),
+        ("Bad(why: text) }", "Bad(why: Note) }", "mood"),
+        ("size = 1", "size = 1.0", "size"),
+        ("Note = new text", "Note = new int", "items note"),
+        ("name: text, gone", "name: text, more: int, gone", "items"),
+        ("id: int, ", "id: duration, ", "items"),
+        ("type Item {", "type Thing {", "items"),
+    ];
+    let disk = Disk::new();
+    let mut app = App::start(OLD, &disk);
+    app.does("set");
+    app.stop();
+    for (from, to, lost) in changes {
+        assert!(OLD.contains(from), "{from}");
+        let mut new = OLD.replace(from, to);
+        // Only the types count here.
+        let set = new.find("fn set()").unwrap()..new.find("fn shown()").unwrap();
+        new.replace_range(set, "");
+        if to.contains("Thing") {
+            new = new.replace("Item", "Thing");
+        }
+        if to.contains("new int") {
+            new = new.replace("Note(\"\")", "Note(0)");
+        }
+        if to.contains("why: Note") {
+            new = new.replace("=> why }", "=> \"?\" }");
+        }
+        if to.contains("Odd") {
+            new = new.replace("=> why }", "=> why, .Odd => \"\" }");
+        }
+        let app = App::start(&new, &disk);
+        let lost: Vec<String> = lost.split(' ').map(|it| format!("main.{it}")).collect();
+        let mut found = app.lost.clone();
+        found.sort();
+        assert_eq!(found, lost, "{to}");
+        app.stop();
+    }
+    let mut app = App::start(OLD, &disk);
+    assert_eq!(app.does("shown"), OLD_ITEMS);
+    assert_eq!(app.does("others"), "\"5 rain\"");
+    assert_eq!(app.does("the_note"), "Note(\"n\")");
+}
+
+#[test]
+fn what_is_private_is_sealed() {
+    let text = "\
+type Login { name: text, password: private text }
+saved login: Login? = nil
+saved plain = \"\"
+fn set() {
+  login = Login { name: \"the-name\", password: \"the-password\" }
+  plain = \"in-sight\"
+}
+fn name() -> text { if let it = login { it.name } else { \"nobody\" } }
+fn plain_text() -> text { plain }
+";
+    let open = text.replace("private text", "text");
+    let disk = Disk::new();
+    let mut app = App::start(&open, &disk);
+    app.does("set");
+    app.stop();
+    assert!(disk.has("the-name") && disk.has("the-password"));
+    // From the first start of a release where it's private.
+    let mut app = App::start(text, &disk);
+    assert_eq!(app.does("name"), "\"the-name\"");
+    app.stop();
+    assert!(!disk.has("the-name") && !disk.has("the-password") && disk.has("in-sight"));
+    // The files on another phone.
+    let mut app = App::on(text, &disk.0, 2);
+    assert_eq!(app.does("name"), "\"nobody\"");
+    assert_eq!(app.does("plain_text"), "\"in-sight\"");
+}
+
+#[test]
+fn forgetting_an_account() {
+    let text = "\
+saved count = 0
+scope Account(key number: text) { saved pins: [text] = [] }
+scope Term(key id: int) in Account { saved mark = 0 }
+fn fill(number: text) {
+  let account = Account.open(number)
+  account.pins = [\"pin of {number}\"]
+  let term = Term.open(3)
+  term.mark = 9
+  count += 1
+}
+fn set() {
+  fill(\"a\")
+  fill(\"b\")
+}
+fn forget_a() { Account.forget(\"a\") }
+fn forget_b() { Account.forget(\"b\") }
+fn forget_term() {
+  Account.open(\"b\")
+  Term.forget(3)
+}
+fn is_open() -> bool { Account.current != nil }
+fn of(number: text) -> text {
+  let account = Account.open(number)
+  let term = Term.open(3)
+  return \"{account.pins.join(\",\")} {term.mark}\"
+}
+fn a() -> text { of(\"a\") }
+fn b() -> text { of(\"b\") }
+fn counted() -> int { count }
+";
+    let disk = Disk::new();
+    let mut app = App::start(text, &disk);
+    app.does("set");
+    assert_eq!(app.does("a"), "\"pin of a 9\"");
+    assert_eq!(app.does("b"), "\"pin of b 9\"");
+    // `b` is open now, and `a` isn't.
+    app.does("forget_a");
+    assert_eq!(app.does("is_open"), "true");
+    app.stop();
+    assert!(!disk.has("pin of a") && disk.has("pin of b"));
+    let mut app = App::start(text, &disk);
+    assert_eq!(app.does("a"), "\" 0\"");
+    app.does("forget_term");
+    assert_eq!(app.does("b"), "\"pin of b 0\"");
+    app.does("forget_b");
+    assert_eq!(app.does("is_open"), "false");
+    app.stop();
+    assert!(!disk.has("pin of b"));
+    let mut app = App::start(text, &disk);
+    assert_eq!(app.does("b"), "\" 0\"");
+    assert_eq!(app.does("counted"), "2");
+}
+
+/// Random types that change from one release to the next. What the new one shows has to be the same as the value written out for its
+/// types, with what is gone left out, and the defaults where nothing is written.
+mod random {
+    use super::{App, Disk};
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, count: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 % count as u64) as usize
+        }
+    }
+
+    #[derive(Clone, PartialEq, Debug)]
+    enum Ty {
+        /// By its place in `PLAIN`
+        Plain(usize),
+        List(Box<Ty>),
+        Map(Box<Ty>),
+        Maybe(Box<Ty>),
+        /// `Box<T>`, which has one record of the module for several of these
+        Boxed(Box<Ty>),
+        Record(usize),
+        Enum(usize),
+    }
+
+    /// Each with the values that it can have. Some differ only by name.
+    const PLAIN: [(&str, [&str; 3]); 7] = [
+        ("int", ["0", "-7", "9000000000"]),
+        ("num", ["0.0", "1.5", "-2.25"]),
+        ("bool", ["false", "true", "false"]),
+        ("text", ["\"\"", "\"a b\"", "\"ä\""]),
+        ("duration", ["0s", "3m", "1ms"]),
+        ("Id", ["Id(\"\")", "Id(\"x\")", "Id(\"yy\")"]),
+        ("Number", ["Number(1)", "Number(-1)", "Number(0)"]),
+    ];
+
+    enum Val {
+        Plain(usize),
+        List(Vec<Val>),
+        Maybe(Option<Box<Val>>),
+        Boxed(Box<Val>),
+        /// The name of each field
+        Record(Vec<(String, Val)>),
+        Enum(usize, Vec<Val>),
+    }
+
+    #[derive(Clone)]
+    struct Field {
+        name: String,
+        ty: Ty,
+        /// How it's written
+        default: Option<String>,
+    }
+
+    #[derive(Clone)]
+    struct Program {
+        records: Vec<Vec<Field>>,
+        enums: Vec<Vec<(String, Vec<Ty>)>>,
+        root: Ty,
+        /// Of `Box`
+        more: bool,
+        fields: usize,
+    }
+
+    /// `known` is how many records and enums there are so far. The last of them can be inside themselves, in a list.
+    fn any_type(rng: &mut Rng, known: (usize, usize), deep: usize, plain: bool) -> Ty {
+        let inner = |rng: &mut Rng, plain| any_type(rng, known, deep + 1, plain).into();
+        loop {
+            return match rng.below(if deep > 2 { 9 } else { 13 }) {
+                0..=6 => Ty::Plain(rng.below(PLAIN.len())),
+                7 if known.0 > 0 => Ty::Record(rng.below(known.0)),
+                8 if known.1 > 0 => Ty::Enum(rng.below(known.1)),
+                9 => Ty::List(inner(rng, false)),
+                10 => Ty::Map(inner(rng, false)),
+                // A list can't have a `T?`.
+                11 if plain => Ty::Maybe(inner(rng, false)),
+                12 => Ty::Boxed(inner(rng, false)),
+                _ => continue,
+            };
+        }
+    }
+
+    impl Program {
+        fn random(rng: &mut Rng) -> Self {
+            let mut new = Program {
+                records: vec![],
+                enums: vec![],
+                root: Ty::Plain(0),
+                more: false,
+                fields: 0,
+            };
+            for at in 0..3 {
+                let cases = (0..1 + rng.below(3)).map(|case| {
+                    let count = if case == 0 { 0 } else { rng.below(4) };
+                    let mut values: Vec<Ty> = (0..count)
+                        .map(|_| any_type(rng, (at, at), 1, true))
+                        .collect();
+                    if case == 2 && rng.below(3) == 0 {
+                        values.push(Ty::List(Ty::Enum(at).into()));
+                    }
+                    (format!("C{case}"), values)
+                });
+                let cases = cases.collect();
+                new.enums.push(cases);
+                new.records.push(vec![]);
+                for _ in 0..1 + rng.below(4) {
+                    new.add_field(at, rng);
+                }
+                if rng.below(3) == 0 {
+                    new.records[at].push(Field {
+                        name: "own".into(),
+                        ty: Ty::List(Ty::Record(at).into()),
+                        default: None,
+                    });
+                }
+            }
+            // Mostly one that the others are in.
+            let last = [Ty::Record(2), Ty::Enum(2)][rng.below(2)].clone();
+            new.root = match rng.below(5) {
+                0 => any_type(rng, (3, 3), 0, true),
+                1 => Ty::Maybe(last.into()),
+                2 => Ty::Map(last.into()),
+                3 => Ty::Boxed(last.into()),
+                _ => Ty::List(last.into()),
+            };
+            new
+        }
+
+        fn add_field(&mut self, record: usize, rng: &mut Rng) {
+            let ty = any_type(rng, (record, record + 1), 0, true);
+            let default = (rng.below(3) > 0).then(|| {
+                let value = self.value(&ty, rng, 1);
+                self.write(&value, &ty, self)
+            });
+            self.fields += 1;
+            let name = format!("f{}", self.fields);
+            let at = rng.below(self.records[record].len() + 1);
+            self.records[record].insert(at, Field { name, ty, default });
+        }
+
+        /// Another release.
+        fn changed(&self, rng: &mut Rng) -> Self {
+            let mut new = self.clone();
+            for _ in 0..rng.below(4) {
+                let at = rng.below(3);
+                let fields = new.records[at].len();
+                match rng.below(12) {
+                    0..=2 => new.add_field(at, rng),
+                    4 | 5 if fields > 1 => {
+                        new.records[at].remove(rng.below(fields));
+                    }
+                    6 | 7 => new.records[at].reverse(),
+                    8 => new.more = true,
+                    3 | 9 => {
+                        let field = &mut new.records[at][rng.below(fields)];
+                        *field = Field {
+                            ty: any_type(rng, (at, at), 1, true),
+                            default: None,
+                            ..field.clone()
+                        };
+                    }
+                    10 => {
+                        let name = format!("C{}", new.enums[at].len());
+                        new.enums[at].push((name, vec![]));
+                    }
+                    11 => new.enums[at][0].0 = "Other".into(),
+                    _ => {}
+                }
+            }
+            // What a default is made of may be another type now.
+            for at in 0..3 {
+                for field in 0..new.records[at].len() {
+                    let Field { ty, default, .. } = new.records[at][field].clone();
+                    if default.is_some() {
+                        let value = new.value(&ty, rng, 1);
+                        new.records[at][field].default = Some(new.write(&value, &ty, &new));
+                    }
+                }
+            }
+            new
+        }
+
+        fn value(&self, ty: &Ty, rng: &mut Rng, deep: usize) -> Val {
+            let count = if deep > 4 { 0 } else { rng.below(4) };
+            match ty {
+                Ty::Plain(_) => Val::Plain(rng.below(3)),
+                Ty::List(of) | Ty::Map(of) => {
+                    Val::List((0..count).map(|_| self.value(of, rng, deep + 1)).collect())
+                }
+                Ty::Maybe(of) => {
+                    let there = rng.below(3) > 0;
+                    Val::Maybe(there.then(|| self.value(of, rng, deep + 1).into()))
+                }
+                Ty::Boxed(of) => Val::Boxed(self.value(of, rng, deep + 1).into()),
+                Ty::Record(at) => {
+                    let fields = self.records[*at].iter();
+                    let all = fields.map(|it| (it.name.clone(), self.value(&it.ty, rng, deep + 1)));
+                    Val::Record(all.collect())
+                }
+                Ty::Enum(at) => {
+                    let case = rng.below(self.enums[*at].len());
+                    let values = self.enums[*at][case].1.iter();
+                    let values = values.map(|ty| self.value(ty, rng, deep + 1)).collect();
+                    Val::Enum(case, values)
+                }
+            }
+        }
+
+        /// A value of this program as `new` writes it.
+        fn write(&self, value: &Val, ty: &Ty, new: &Program) -> String {
+            match (value, ty) {
+                (Val::Plain(at), Ty::Plain(ty)) => PLAIN[*ty].1[*at].into(),
+                (Val::List(items), Ty::List(of)) => {
+                    let items = items.iter().map(|it| self.write(it, of, new));
+                    format!("[{}]", items.collect::<Vec<_>>().join(", "))
+                }
+                (Val::List(items), Ty::Map(_)) if items.is_empty() => "[:]".into(),
+                (Val::List(items), Ty::Map(of)) => {
+                    let items = items.iter().enumerate();
+                    let items =
+                        items.map(|(at, it)| format!("\"k{at}\": {}", self.write(it, of, new)));
+                    format!("[{}]", items.collect::<Vec<_>>().join(", "))
+                }
+                (Val::Maybe(None), _) => "nil".into(),
+                (Val::Maybe(Some(it)), Ty::Maybe(of)) => self.write(it, of, new),
+                (Val::Boxed(it), Ty::Boxed(of)) => {
+                    format!("Box {{ it: {} }}", self.write(it, of, new))
+                }
+                (Val::Record(values), Ty::Record(at)) => {
+                    let there = |name: &String| new.records[*at].iter().any(|it| it.name == *name);
+                    let fields = values.iter().zip(&self.records[*at]);
+                    let fields = fields.filter(|((name, _), _)| there(name));
+                    let fields = fields.map(|((name, it), old)| {
+                        format!("{name}: {}", self.write(it, &old.ty, new))
+                    });
+                    format!("R{at} {{ {} }}", fields.collect::<Vec<_>>().join(", "))
+                }
+                (Val::Enum(case, values), Ty::Enum(at)) => {
+                    let (name, types) = &self.enums[*at][*case];
+                    let values = values.iter().zip(types);
+                    let values: Vec<_> = values.map(|(it, ty)| self.write(it, ty, new)).collect();
+                    match values.is_empty() {
+                        true => format!("E{at}.{name}"),
+                        false => format!("E{at}.{name}({})", values.join(", ")),
+                    }
+                }
+                _ => unreachable!("a value of another type"),
+            }
+        }
+
+        fn show(&self, ty: &Ty) -> String {
+            match ty {
+                Ty::Plain(at) => PLAIN[*at].0.into(),
+                Ty::List(of) => format!("[{}]", self.show(of)),
+                Ty::Map(of) => format!("[text: {}]", self.show(of)),
+                Ty::Maybe(of) => format!("{}?", self.show(of)),
+                Ty::Boxed(of) => format!("Box<{}>", self.show(of)),
+                Ty::Record(at) => format!("R{at}"),
+                Ty::Enum(at) => format!("E{at}"),
+            }
+        }
+
+        /// `wants` is a value for `want` to give.
+        fn text(&self, first: &str, wants: &str) -> String {
+            let more = if self.more { ", more: [T] = []" } else { "" };
+            let mut text = format!(
+                "type Id = new text\ntype Number = new int\ntype Box<T> {{ it: T{more} }}\n"
+            );
+            for (at, cases) in self.enums.iter().enumerate() {
+                let cases = cases.iter().map(|(name, values)| {
+                    let values: Vec<_> = values
+                        .iter()
+                        .enumerate()
+                        .map(|(at, ty)| format!("v{at}: {}", self.show(ty)))
+                        .collect();
+                    match values.is_empty() {
+                        true => name.clone(),
+                        false => format!("{name}({})", values.join(", ")),
+                    }
+                });
+                text += &format!(
+                    "enum E{at} {{ {} }}\n",
+                    cases.collect::<Vec<_>>().join(", ")
+                );
+            }
+            for (at, fields) in self.records.iter().enumerate() {
+                let fields = fields.iter().map(|it| {
+                    let default = it.default.iter().map(|it| format!(" = {it}"));
+                    format!(
+                        "{}: {}{}",
+                        it.name,
+                        self.show(&it.ty),
+                        default.collect::<String>()
+                    )
+                });
+                text += &format!(
+                    "type R{at} {{ {} }}\n",
+                    fields.collect::<Vec<_>>().join(", ")
+                );
+            }
+            let ty = self.show(&self.root);
+            text + &format!(
+                "saved kept: {ty} = {first}\nfn want() -> {ty} {{\n  let it: {ty} = {wants}\n  return it\n}}\n\
+                 fn set() {{ kept = {wants} }}\nfn shown() -> {ty} {{ kept }}\n"
+            )
+        }
+
+        /// The rules of "When an update changes them" in `docs/spec.md`.
+        fn fits(&self, new: &Program, old_ty: &Ty, ty: &Ty, seen: &mut Vec<Ty>) -> bool {
+            match (old_ty, ty) {
+                (Ty::Plain(a), Ty::Plain(b)) => a == b,
+                (Ty::List(a), Ty::List(b))
+                | (Ty::Map(a), Ty::Map(b))
+                | (Ty::Maybe(a), Ty::Maybe(b))
+                | (Ty::Boxed(a), Ty::Boxed(b)) => self.fits(new, a, b, seen),
+                (Ty::Record(a), Ty::Record(b)) | (Ty::Enum(a), Ty::Enum(b)) if a != b => false,
+                (Ty::Record(_), Ty::Record(_)) | (Ty::Enum(_), Ty::Enum(_))
+                    if seen.contains(ty) =>
+                {
+                    true
+                }
+                (Ty::Record(at), Ty::Record(_)) => {
+                    seen.push(ty.clone());
+                    new.records[*at].iter().all(|field| {
+                        let old = self.records[*at].iter().find(|it| it.name == field.name);
+                        match old {
+                            Some(old) => self.fits(new, &old.ty, &field.ty, seen),
+                            None => field.default.is_some(),
+                        }
+                    })
+                }
+                (Ty::Enum(at), Ty::Enum(_)) => {
+                    seen.push(ty.clone());
+                    let (old, new_cases) = (&self.enums[*at], &new.enums[*at]);
+                    old.len() == new_cases.len()
+                        && old.iter().zip(new_cases).all(|(a, b)| {
+                            a.0 == b.0
+                                && a.1.len() == b.1.len()
+                                && a.1
+                                    .iter()
+                                    .zip(&b.1)
+                                    .all(|(a, b)| self.fits(new, a, b, seen))
+                        })
+                }
+                _ => false,
+            }
+        }
+    }
+
+    /// Whether the new types fit, and whether they differ.
+    fn update(seed: u64) -> (bool, bool) {
+        let mut rng = Rng((seed + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let old = Program::random(&mut rng);
+        let new = old.changed(&mut rng);
+        let value = old.value(&old.root, &mut rng, 0);
+        let first = old.value(&old.root, &mut rng, 3);
+        let written = old.write(&value, &old.root, &old);
+        let old_text = old.text(&old.write(&first, &old.root, &old), &written);
+        let fits = old.fits(&new, &old.root, &new.root, &mut vec![]);
+        let own = new.value(&new.root, &mut rng, 0);
+        let first = new.write(&new.value(&new.root, &mut rng, 3), &new.root, &new);
+        let wants = match fits {
+            true => old.write(&value, &old.root, &new),
+            false => first.clone(),
+        };
+        let new_text = new.text(&first, &wants);
+        let told = format!("seed {seed}\n{old_text}\n{new_text}");
+
+        let disk = Disk::new();
+        let mut app = App::start(&old_text, &disk);
+        app.does("set");
+        let shown = app.does("shown");
+        assert_eq!(shown, app.does("want"), "{told}");
+        app.stop();
+        let mut app = App::start(&old_text, &disk);
+        assert_eq!(app.does("shown"), shown, "{told}");
+        app.stop();
+        let mut app = App::start(&new_text, &disk);
+        assert_eq!(app.lost.is_empty(), fits, "{told}");
+        assert_eq!(app.does("shown"), app.does("want"), "{told}");
+        app.stop();
+        // Nobody set it, so the old release finds it as it was.
+        let mut app = App::start(&old_text, &disk);
+        assert_eq!(app.does("shown"), shown, "{told}");
+        app.stop();
+        let text = new.text(&first, &new.write(&own, &new.root, &new));
+        let mut app = App::start(&text, &disk);
+        app.does("set");
+        app.stop();
+        let mut app = App::start(&text, &disk);
+        assert_eq!(app.does("shown"), app.does("want"), "{told}");
+        assert!(app.lost.is_empty(), "{told}");
+        (fits, old_text != new_text)
+    }
+
+    #[test]
+    fn updates() {
+        let part = |from: u64| {
+            let mut counts = [0; 2];
+            for seed in (from..400).step_by(4) {
+                let (fits, differ) = update(seed);
+                counts[usize::from(fits)] += u32::from(differ);
+            }
+            counts
+        };
+        let counts = std::thread::scope(|scope| {
+            let parts = [0, 1, 2, 3].map(|from| scope.spawn(move || part(from)));
+            let parts = parts.map(|part| part.join().expect("its message is above"));
+            parts
+                .iter()
+                .fold([0; 2], |all, it| [all[0] + it[0], all[1] + it[1]])
+        });
+        assert!(counts[0] > 40 && counts[1] > 100, "{counts:?}");
+    }
+}
