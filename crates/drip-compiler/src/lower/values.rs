@@ -168,6 +168,9 @@ impl<'t> Lower<'t> {
             ExprKind::Num(value) => vec![self.num(*value)],
             ExprKind::Color(value) => vec![self.int(i64::from(*value))],
             ExprKind::Text(pieces) => vec![self.text(pieces)],
+            ExprKind::Local(local) if let Some(state) = self.local_state(*local) => {
+                self.read_state(&state, None)
+            }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
                 None => {
@@ -197,6 +200,10 @@ impl<'t> Lower<'t> {
                 vec![self.message(slots, kind)]
             }
             ExprKind::Index(of, at) => self.index(of, at, &ty),
+            ExprKind::Call(call) if value.ty == Type::View => {
+                self.draws(call, value.span);
+                vec![]
+            }
             ExprKind::Call(call) => {
                 let (slots, given) = self.call(call, value.span);
                 self.adapt(slots, &given, &ty)
@@ -290,7 +297,8 @@ impl<'t> Lower<'t> {
             ExprKind::Source { .. } => self.later("A source as a value", value.span, &ty),
             ExprKind::LocalSource { .. } => self.later("Sources in a view", value.span, &ty),
             ExprKind::Has(effect, part) => vec![self.bool(self.has(*effect, *part))],
-            ExprKind::Look(_) | ExprKind::ThemeValue(..) => self.later("Looks", value.span, &ty),
+            ExprKind::Look(name) => vec![self.look_name(name, &ty)],
+            ExprKind::ThemeValue(group, name) => self.theme_value(group, name, &ty),
             ExprKind::Current(id) => self.current(*id),
             ExprKind::ScopeInput(id, at, scope) => {
                 self.scope_input(*id, *at, scope.as_deref(), &ty)
@@ -310,12 +318,11 @@ impl<'t> Lower<'t> {
         if matches!(decl.kind, DeclKind::State { .. }) {
             return self.read_state(&Hidden::Own(id), scope);
         }
+        if matches!(decl.kind, DeclKind::Theme { .. }) {
+            return vec![self.theme_number(id)];
+        }
         let DeclKind::Let(value) = &decl.kind else {
-            let what = match decl.kind {
-                DeclKind::Theme { .. } => "Themes",
-                _ => "Words that make something",
-            };
-            return self.later(what, span, ty);
+            return self.later("Words that make something", span, ty);
         };
         if self.holds_record(ty, &mut vec![]) {
             self.cannot(

@@ -1,0 +1,770 @@
+//! Runs the views that have to be drawn, and compares what they tell with what they told before.
+
+use super::super::{APP, End, Here, Job, Live, Out, Outside};
+use super::*;
+use crate::layout::{Event, Measure, Mistake};
+use drip_code::border::{Engine, Kept, Rest, Row};
+use drip_code::views::{Draws, Hears, Told};
+
+/// How often what drawing changed may lead to more drawing in one frame. A view only sets its own state, so once is usual.
+const ROUNDS: usize = 8;
+
+/// The engine for a run that draws, which also hears what is read.
+struct Drawing<'a>(Here<'a>);
+
+impl Hears for Drawing<'_> {
+    const READS: bool = true;
+
+    fn reads(&mut self, cell: Cell) {
+        self.0.views.reads.push(cell);
+    }
+
+    fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
+        self.0.tells(effect, inputs);
+    }
+
+    fn differs(&mut self, cell: Cell) {
+        self.0.differs(cell);
+    }
+
+    fn held(&self, each: &mut dyn FnMut(Held)) {
+        self.0.held(each);
+    }
+}
+
+impl Engine for Drawing<'_> {
+    fn changes(&mut self, cell: Cell, old: u64) {
+        self.0.changes(cell, old);
+    }
+
+    fn current(&self, parent: u64, kind: u32) -> Option<u64> {
+        self.0.current(parent, kind)
+    }
+
+    fn saved(&self, scope: u64, first: u32) -> Option<&Kept> {
+        self.0.saved(scope, first)
+    }
+
+    fn rows(&self, each: &mut dyn FnMut(Row)) {
+        self.0.rows(each);
+    }
+
+    fn notes(&self, each: &mut dyn FnMut(Cell, u64)) {
+        self.0.notes(each);
+    }
+}
+
+/// What a task told counts when it comes to rest.
+impl<I: Interpreter> Live<I> {
+    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, version: u64) {
+        let told = std::mem::take(&mut self.views.told);
+        for line in 0..told.len() {
+            let means = self.views.means(&self.vm, told.effect(line));
+            match means {
+                Means::Go | Means::Open => {
+                    let screens = self.views.screens.len();
+                    if means == Means::Open {
+                        self.close_screens(out, screens);
+                    }
+                    let start = self.vm.name(CALL);
+                    let input = told.held(line, 0).into_iter().collect();
+                    let view = self.views.add(start, input, NONE, NONE);
+                    let is = Is::Asked(version);
+                    self.views
+                        .screens
+                        .extend(view.map(|view| Screen { view, is }));
+                }
+                Means::Theme => {
+                    self.views.looks.theme = told.int(line, 0);
+                    self.views.dress = true;
+                }
+                Means::Back if self.views.screens.len() > 1 => self.close_screens(out, 1),
+                Means::Back => out.say(Out::Leave),
+                _ => {}
+            }
+        }
+        // It keeps its room.
+        self.views.told = told;
+        self.views.told.clear();
+    }
+
+    /// Closes this many screens, the last one first.
+    fn close_screens(&mut self, out: &mut impl Outside, count: usize) {
+        for _ in 0..count {
+            if let Some(screen) = self.views.screens.pop() {
+                self.drop_view(out, screen.view);
+            }
+        }
+        self.views.bury();
+    }
+
+    /// A view is gone, with those inside it. Whoever calls it lets go of the nodes too, before there are new ones.
+    fn drop_view(&mut self, out: &mut impl Outside, v: u32) {
+        let view = self.views.all[v as usize].take();
+        let view = view.expect("a view goes once");
+        self.views.free.push(v);
+        self.views.taps.retain(|it| it.1 != v);
+        let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
+        self.views.dead.extend(nodes);
+        for part in view.parts {
+            self.drop_inside(out, part);
+        }
+        if let Some(scope) = view.scope {
+            self.leave_scope(out, scope);
+            self.views.left = true;
+        }
+    }
+
+    fn drop_inside(&mut self, out: &mut impl Outside, part: Part) {
+        if part.of == NONE {
+            return;
+        }
+        if part.means == Means::View {
+            self.drop_view(out, part.of);
+        } else if part.means == Means::List {
+            let rows = self.views.lists[part.of as usize].take();
+            let rows = rows.expect("a list goes once");
+            for row in 0..rows.len() {
+                if rows.view(row) != NONE {
+                    self.drop_view(out, rows.view(row));
+                }
+            }
+        }
+    }
+}
+
+/// What the renderer hears, and what it says.
+impl<I: Interpreter + Draws> Live<I> {
+    /// Draws what changed since the last time, and gives the changes for the renderer as docs/screen.md says. When `measure` fails, the
+    /// next call tries again.
+    pub fn present(
+        &mut self,
+        out: &mut impl Outside,
+        measure: &mut dyn Measure,
+    ) -> Result<Vec<u8>, Mistake> {
+        let mut good = Ok(());
+        for _ in 0..ROUNDS {
+            // Before drawing takes the tree, because screens that close leave it.
+            self.find_screens(out);
+            let mut tree = self.views.tree.take().expect("no frame is inside another");
+            good = self.draw(out, &mut tree, measure);
+            self.views.tree = Some(tree);
+            // A fetch that begins now is on the screen in the same frame.
+            if good.is_err() || !self.show_sources(out) {
+                break;
+            }
+        }
+        let tree = self.views.tree.as_mut().expect("drawing gave it back");
+        tree.set_colors(self.views.looks.colors());
+        let bytes = good.and_then(|()| tree.present(measure));
+        if std::mem::take(&mut self.views.left) {
+            self.tidy(out);
+        }
+        bytes
+    }
+
+    /// Something from the renderer, as the bytes of `deliver`.
+    pub fn deliver(&mut self, out: &mut impl Outside, bytes: &[u8]) -> Result<(), Mistake> {
+        let tree = self.views.tree.as_mut().expect("it's there between frames");
+        match tree.deliver(bytes)? {
+            Some(Event::Tap(node)) => self.tap(out, node),
+            Some(Event::Back) => {
+                if self.views.screens.len() > 1 {
+                    self.close_screens(out, 1);
+                    self.settle(out);
+                } else {
+                    out.say(Out::Leave);
+                }
+            }
+            Some(Event::Scrolled { node, to }) => {
+                let tree = self.views.tree.as_ref().expect("it's there between frames");
+                let mut lists = self.views.lists.iter_mut().flatten();
+                if let Some(rows) = lists.find(|it| it.node == node)
+                    && let Some(list) = &mut rows.list
+                {
+                    list.scrolled(tree, to);
+                }
+            }
+            Some(Event::Window(window)) => {
+                self.views.set_now(window.dark, window.less_motion);
+                self.views.font_scale = window.font_scale;
+                self.views.dress = true;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Calls what a button or a `tap` has. It takes no second tap while that runs.
+    fn tap(&mut self, out: &mut impl Outside, node: Id) {
+        let waits = |task: u64| self.tasks.iter().any(|it| it.number == task);
+        self.views.busy.retain(|it| waits(it.1));
+        let mut taps = self.views.taps.iter();
+        let Some(&(_, v, line)) = taps.find(|it| it.0 == node) else {
+            return;
+        };
+        if self.views.busy.iter().any(|it| it.0 == node) {
+            return;
+        }
+        // The only function that it was told.
+        let tale = &self.views.view(v).tale;
+        let Some(function) = tale.passed(line as usize).next() else {
+            return;
+        };
+        let (task, version) = (self.next, self.versions[0].number);
+        let start = self.vm.name(CALL);
+        if !(self.vm).begin_held(task, version, start, APP, &[function], Vec::new()) {
+            out.say(Out::Refused);
+            return;
+        }
+        let task = self.task(Job::Event, version, APP, start);
+        self.views.busy.push((node, task.number));
+        out.say(Out::Began {
+            task: task.number,
+            version,
+        });
+        self.go(out, task);
+        self.settle(out);
+    }
+
+    /// Tells the sources which of them the open screens show, and says whether that changed something to draw. A screen shows a source when
+    /// one of its views read it.
+    fn show_sources(&mut self, out: &mut impl Outside) -> bool {
+        if !self.sources.any() {
+            return false;
+        }
+        let mut shown = std::mem::take(&mut self.views.shown);
+        shown.clear();
+        for at in 0..self.views.screens.len() {
+            self.views
+                .each_read(self.views.screens[at].view, &mut |cell| {
+                    shown.extend(self.sources.of_cell(cell));
+                });
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        self.show_only(out, &shown);
+        self.views.shown = shown;
+        !self.views.changed.is_empty()
+    }
+
+    fn draw(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        self.learn_looks(out);
+        if std::mem::take(&mut self.views.dress) {
+            self.views.dress_all(tree);
+        }
+        let Some((top, others)) = self.views.screens.split_last() else {
+            return Ok(());
+        };
+        let (top, others) = (top.view, others.len());
+        for at in 0..others {
+            let screen = self.views.screens[at].view;
+            self.views.sleep(tree, screen);
+        }
+        if self.views.view(top).root == NONE {
+            let page = self.views.page(tree);
+            self.views.view_mut(top).root = page;
+        }
+        for _ in 0..ROUNDS {
+            self.views.mark();
+            self.redraw(out, tree, top, false);
+            // A row can have a list of its own, which comes after this one.
+            let mut at = 0;
+            while at < self.views.lists.len() {
+                self.draw_list(out, tree, at as u32, measure)?;
+                at += 1;
+            }
+            if self.views.changed.is_empty() {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
+    /// more or takes something else is closed.
+    fn find_screens(&mut self, out: &mut impl Outside) {
+        let newest = self.versions[0].number;
+        let other = self.views.dressed.is_some_and(|it| it != newest);
+        if other {
+            for view in self.views.all.iter_mut().flatten() {
+                view.stale = true;
+            }
+        }
+        let had = self.views.screens.len();
+        for at in (0..had).rev() {
+            let Screen { view, is } = self.views.screens[at];
+            let types = match is {
+                Is::Found(_) if !other => continue,
+                Is::Found(types) => Some(types),
+                Is::Asked(version) => self.find_screen(out, view, version),
+            };
+            let start = self.versions[0].start(self.views.view(view).start);
+            if let Some(types) = types
+                && start.is_some_and(|it| it.inputs == types)
+            {
+                self.views.screens[at].is = Is::Found(types);
+                // The version may have stayed only for this.
+                self.views.left = true;
+            } else {
+                self.views.screens.remove(at);
+                self.drop_view(out, view);
+                self.views.bury();
+            }
+        }
+        if had > 0 && self.views.screens.is_empty() {
+            out.say(Out::Leave);
+        }
+    }
+
+    /// Runs the function of a screen, and gives the types of what its view takes.
+    fn find_screen(&mut self, out: &mut impl Outside, v: u32, version: u64) -> Option<u32> {
+        let (call, inputs) = (self.views.view(v).start, self.views.view(v).inputs.clone());
+        if !self.run_told(out, version, call, APP, &inputs) || self.views.told.len() == 0 {
+            return None;
+        }
+        let start = self.views.told.effect(0);
+        let inputs = self.views.told.passed(0).collect();
+        let view = self.views.view_mut(v);
+        (view.start, view.inputs) = (start, inputs);
+        let version = self.versions.iter().find(|it| it.number == version)?;
+        Some(version.start(start)?.inputs)
+    }
+
+    /// Runs the looks and themes of a new version once.
+    fn learn_looks(&mut self, out: &mut impl Outside) {
+        let version = self.versions[0].number;
+        if self.views.dressed == Some(version) || self.views.screens.is_empty() {
+            return;
+        }
+        self.views.dressed = Some(version);
+        self.views.looks.clear();
+        for at in 0.. {
+            let start = self.vm.name(&format!("look {at}"));
+            if self.versions[0].start(start).is_none()
+                || !self.run_told(out, version, start, APP, &[])
+            {
+                break;
+            }
+            let told = std::mem::take(&mut self.views.told);
+            let mut looks = std::mem::take(&mut self.views.looks);
+            looks.learn(&told, |effect| match self.views.means(&self.vm, effect) {
+                Means::Look(kind) => Some(kind),
+                _ => None,
+            });
+            self.views.looks = looks;
+            self.views.told = told;
+        }
+        self.views.told.clear();
+        self.views.looks.choose();
+        self.views.dress = true;
+    }
+
+    /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
+    fn run_told(
+        &mut self,
+        out: &mut impl Outside,
+        version: u64,
+        start: u32,
+        scope: u64,
+        inputs: &[Held],
+    ) -> bool {
+        self.views.told.clear();
+        self.views.reads.clear();
+        let number = self.next;
+        if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
+            return false;
+        }
+        let mut task = self.task(Job::Event, version, scope, start);
+        let mut used = 0;
+        let rest = loop {
+            let here = Here {
+                scopes: &self.scopes,
+                notes: &mut self.notes,
+                store: &mut self.store,
+                views: &mut self.views,
+                sources: None,
+                task: Some(&mut task),
+            };
+            match self.vm.run(number, &mut used, &mut Drawing(here)) {
+                // The place of a source for its inputs. The check lets nothing else open here.
+                Rest::Open { parent, kind, key } => {
+                    if let Err(end) = self.open(out, number, parent, kind, key) {
+                        break end;
+                    }
+                }
+                rest => break rest,
+            }
+        };
+        if rest == Rest::Done {
+            self.notes.settle(task.notes);
+            self.vm.free(number);
+            return true;
+        }
+        self.views.told.clear();
+        // Nobody can wait for a view, so it doesn't build when it pauses.
+        let bug = rest == Rest::Bug;
+        self.end(out, task, if bug { End::Bug } else { End::Stopped });
+        false
+    }
+
+    /// The scope that a view runs in. The first time, that opens the one for its own state.
+    fn scope_of(&mut self, out: &mut impl Outside, v: u32) -> Option<u64> {
+        let view = self.views.view(v);
+        let had = view.scope;
+        let start = *self.versions[0].start(view.start)?;
+        if start.kind == 0 {
+            return Some(APP);
+        }
+        let kinds = &self.versions[0].kinds;
+        let kind = *kinds.iter().find(|it| it.kind == start.kind)?;
+        let own = self.vm.text(start.name).strip_prefix("view ") == Some(self.vm.text(kind.name));
+        if !own {
+            return self.scope_for(kind.kind);
+        }
+        // The one that it had is closed when a version between had no state here.
+        if let Some(scope) = had.filter(|&it| self.scopes.is_open(it)) {
+            return Some(scope);
+        }
+        let parent = self.scope_for(kind.parent)?;
+        let scope = self.add_scope(out, parent, kind.kind, 0)?;
+        self.views.view_mut(v).scope = Some(scope);
+        Some(scope)
+    }
+
+    /// The open scope of this kind, such as that of the account.
+    fn scope_for(&self, kind: u32) -> Option<u64> {
+        if kind == 0 {
+            return Some(APP);
+        }
+        let kinds = &self.versions[0].kinds;
+        let parent = kinds.iter().find(|it| it.kind == kind)?.parent;
+        let scope = self.scopes.current(self.scope_for(parent)?, kind)?;
+        Some(scope.number)
+    }
+
+    /// Draws a view again when it has to be, and those inside it. `placed` says that whoever called puts its nodes in their place.
+    fn redraw(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, placed: bool) {
+        let stale = self.views.view(v).stale;
+        if stale {
+            self.run_view(out, tree, v);
+            self.views.dress(tree, v);
+        }
+        for at in 0..self.views.view(v).parts.len() {
+            let part = self.views.view(v).parts[at];
+            if part.of == NONE {
+                continue;
+            }
+            if part.means == Means::View {
+                self.redraw(out, tree, part.of, stale);
+            } else {
+                for row in 0..self.views.rows(part.of).len() {
+                    if self.views.rows(part.of).is_made(row) {
+                        self.redraw(out, tree, self.views.rows(part.of).view(row), false);
+                    }
+                }
+            }
+        }
+        if stale {
+            self.views.put_parts(tree, v);
+            if !placed {
+                self.views.put_view(tree, v);
+            }
+            self.hear_taps(tree, v);
+        }
+    }
+
+    /// Which nodes react to a tap because of this view.
+    fn hear_taps(&mut self, tree: &mut Tree, v: u32) {
+        let views = &mut self.views;
+        // A button always does.
+        let was: Vec<Id> = views
+            .taps
+            .iter()
+            .filter(|it| it.1 == v)
+            .map(|it| it.0)
+            .collect();
+        views.taps.retain(|it| it.1 != v);
+        for at in 0..views.view(v).parts.len() {
+            let part = views.view(v).parts[at];
+            let node = match part.means {
+                Means::Button => part.node,
+                Means::Tap => views.tapped(v, at),
+                _ => continue,
+            };
+            // The window itself takes none.
+            if node != NONE && tree.set_hears(node, layout::hears::TAP).is_ok() {
+                views.taps.push((node, v, part.line));
+            }
+        }
+        for node in was {
+            if !views.taps.iter().any(|it| it.0 == node) {
+                let _ = tree.set_hears(node, 0);
+            }
+        }
+    }
+
+    /// Runs a view, and changes its parts. After a bug it's empty.
+    fn run_view(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32) {
+        self.views.drawn += 1;
+        self.views.view_mut(v).stale = false;
+        self.views.drawing = v;
+        let scope = self.scope_of(out, v);
+        // The view keeps its own, because the task forgets those that it doesn't need any more.
+        let mut inputs = std::mem::take(&mut self.views.passed);
+        inputs.clear();
+        inputs.extend(&self.views.view(v).inputs);
+        let start = self.views.view(v).start;
+        let version = self.versions[0].number;
+        let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
+        self.views.passed = inputs;
+        self.views.drawing = NONE;
+        if !good {
+            self.views.told.clear();
+        }
+        let mut reads = std::mem::take(&mut self.views.reads);
+        keep_reads(&mut reads, &mut self.views.view_mut(v).reads);
+        self.views.reads = reads;
+        self.compare(out, tree, v);
+    }
+
+    /// Goes through the new parts and the old ones side by side. The same site is the same part.
+    fn compare(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32) {
+        let mut fresh = std::mem::take(&mut self.views.fresh);
+        let old = std::mem::take(&mut self.views.view_mut(v).parts);
+        let mut open = std::mem::take(&mut self.views.open);
+        let mut gone = std::mem::take(&mut self.views.gone);
+        open.push((NONE, 0, old.len() as u32));
+        for line in 0..self.views.told.len() as u32 {
+            let effect = self.views.told.effect(line as usize);
+            let means = self.views.means(&self.vm, effect);
+            let at = fresh.len() as u32;
+            match means {
+                Means::End => {
+                    if open.len() > 1 {
+                        let (holder, from, to) = open.pop().expect("more than one");
+                        let holder: &mut Part = &mut fresh[holder as usize];
+                        holder.end = at;
+                        gone.push((from, to));
+                    }
+                    continue;
+                }
+                Means::Look(_)
+                | Means::Theme
+                | Means::Go
+                | Means::Open
+                | Means::Back
+                | Means::Nothing => continue,
+                _ => {}
+            }
+            let site = self.views.told.site(line as usize);
+            let tale = &self.views.view(v).tale;
+            let (_, from, to) = open.last_mut().expect("the first one stays");
+            let mut was = *from;
+            while was < *to {
+                let part = old[was as usize];
+                if part.site == site && tale.effect(part.line as usize) == effect {
+                    break;
+                }
+                was = part.end;
+            }
+            let before = (was < *to).then(|| old[was as usize]);
+            let mut inside = (0, 0);
+            if let Some(before) = before {
+                gone.push((*from, was));
+                *from = before.end;
+                inside = (was + 1, before.end);
+            }
+            let mut part = Part {
+                site,
+                line,
+                means,
+                end: at + 1,
+                node: before.map_or(NONE, |it| it.node),
+                of: before.map_or(NONE, |it| it.of),
+            };
+            if part.node == NONE {
+                part.node = self.views.node(tree, means);
+            }
+            if means == Means::View {
+                self.told_view(v, &mut part, effect);
+            }
+            fresh.push(part);
+            if means.holds() {
+                open.push((at, inside.0, inside.1));
+            }
+        }
+        for (holder, from, to) in open.drain(..) {
+            if holder != NONE {
+                fresh[holder as usize].end = fresh.len() as u32;
+            }
+            gone.push((from, to));
+        }
+        for (from, to) in gone.drain(..) {
+            for part in &old[from as usize..to as usize] {
+                self.drop_inside(out, *part);
+                self.views.bury_in(tree);
+                // What was inside another one that is gone went with it.
+                let _ = tree.remove(part.node);
+            }
+        }
+        (self.views.open, self.views.gone) = (open, gone);
+        let mut told = std::mem::take(&mut self.views.told);
+        let view = self.views.view_mut(v);
+        std::mem::swap(&mut told, &mut view.tale);
+        view.parts = fresh;
+        told.clear();
+        self.views.told = told;
+        self.views.fresh = old;
+        self.views.fresh.clear();
+        for at in 0..self.views.view(v).parts.len() {
+            if self.views.view(v).parts[at].means == Means::List {
+                self.told_list(out, tree, v, at);
+            }
+        }
+    }
+
+    /// The view that a part stands for gets its inputs. When they say the same as before, it isn't drawn.
+    fn told_view(&mut self, v: u32, part: &mut Part, start: u32) {
+        let line = part.line as usize;
+        if part.of == NONE {
+            let inputs = self.views.told.passed(line).collect();
+            part.of = self.views.add(start, inputs, v, NONE).unwrap_or(NONE);
+            return;
+        }
+        let views = &mut self.views;
+        let child = views.all[part.of as usize].as_mut();
+        let child = child.expect("its parent knows it");
+        let mut both = child.inputs.iter().zip(views.told.passed(line));
+        // In a new version it may take more or fewer.
+        let same = child.inputs.len() == views.told.passed(line).count()
+            && both.all(|(&old, new)| self.vm.alike(old, new));
+        if !same {
+            child.inputs.clear();
+            child.inputs.extend(views.told.passed(line));
+            child.stale = true;
+        }
+    }
+
+    /// A list was told, maybe with other items.
+    fn told_list(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let tale = &self.views.view(v).tale;
+        let line = part.line as usize;
+        let (Some(told), Some(function)) = (tale.held(line, 2), tale.held(line, 3)) else {
+            return;
+        };
+        let new = part.of == NONE;
+        if new {
+            let start = self.vm.name(tale.text(line, 4));
+            let worn = self.views.view(v).worn;
+            let rows = Rows::new(v, part.node, start, function, told, worn);
+            self.views.lists.push(Some(rows));
+            self.views.view_mut(v).parts[at].of = self.views.lists.len() as u32 - 1;
+        }
+        let of = self.views.view(v).parts[at].of;
+        let rows = self.views.lists[of as usize].as_mut().expect("its rows");
+        rows.put_in(part.node);
+        let other = !self.vm.alike(rows.function, function);
+        if other {
+            rows.function = function;
+        }
+        let (mut gone, mut moved) = (Vec::new(), Vec::new());
+        if new || rows.told != told {
+            rows.told = told;
+            let (mut items, mut keys) = (Vec::new(), Vec::new());
+            self.vm.items(told, &mut |item, key| {
+                items.push(item);
+                keys.push(key);
+            });
+            rows.change(tree, items, keys, &mut gone, &mut moved);
+        }
+        for view in gone {
+            self.drop_view(out, view);
+            self.views.bury_in(tree);
+        }
+        for view in moved {
+            self.views.sleep(tree, view);
+        }
+        for row in 0..self.views.rows(of).len() {
+            let rows = self.views.rows(of);
+            let (view, item) = (rows.view(row), rows.item(row));
+            if view == NONE {
+                continue;
+            }
+            let function = rows.function;
+            let had = self.views.view(view).inputs[1];
+            let same = !other && self.vm.alike(had, item);
+            let view = self.views.view_mut(view);
+            if !same {
+                view.inputs[0] = function;
+                view.stale = true;
+            }
+            // Also when it says the same, because the list doesn't have the old one any more.
+            view.inputs[1] = item;
+        }
+    }
+
+    /// Makes the rows that can be seen, and lets the others go.
+    fn draw_list(
+        &mut self,
+        out: &mut impl Outside,
+        tree: &mut Tree,
+        at: u32,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let Some(rows) = &mut self.views.lists[at as usize] else {
+            return Ok(());
+        };
+        if rows.node == NONE || rows.begin(tree).is_err() {
+            return Ok(());
+        }
+        let Some(mut list) = rows.list.take() else {
+            return Ok(());
+        };
+        let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
+        let good = list.update(tree, &mut make, measure);
+        let rows = self.views.lists[at as usize].as_mut().expect("its rows");
+        if std::mem::take(&mut rows.moved) {
+            let to = [0, list.place()];
+            tree.scroll_to(rows.node, to, false).expect("it's a scroll");
+        }
+        rows.list = Some(list);
+        for row in 0..rows.len() {
+            let rows = self.views.rows(at);
+            let view = rows.view(row);
+            if view != NONE && !rows.is_made(row) && !self.views.sleep(tree, view) {
+                self.drop_view(out, view);
+                self.views.bury_in(tree);
+                let rows = self.views.lists[at as usize].as_mut();
+                rows.expect("its rows").set_view(row, NONE);
+            }
+        }
+        good
+    }
+
+    fn make_row(&mut self, out: &mut impl Outside, tree: &mut Tree, at: u32, row: usize, node: Id) {
+        let rows = self.views.rows(at);
+        let mut view = rows.view(row);
+        let (worn, owner) = (rows.worn, rows.owner);
+        if view == NONE {
+            let inputs = vec![rows.function, rows.item(row)];
+            let Some(new) = self.views.add(rows.start, inputs, owner, node) else {
+                return;
+            };
+            view = new;
+            let rows = self.views.lists[at as usize].as_mut();
+            rows.expect("its rows").set_view(row, view);
+        } else {
+            self.views.sleep(tree, view);
+        }
+        let one = self.views.view_mut(view);
+        (one.root, one.worn) = (node, worn);
+        self.redraw(out, tree, view, false);
+    }
+}

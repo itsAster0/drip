@@ -1,0 +1,242 @@
+# Views while running
+
+What a `screen`, a `view`, a `list` and a look become in the module, and how the engine finds what to run again. How to write
+them is in the [guide](guide/screens.md). What the interpreter and the engine say to each other is in [events.md](events.md),
+and what goes to the renderer in [screen.md](screen.md).
+
+**In short:** drawing is running a function that *tells* the engine its parts, one after the other. The engine compares them with
+the parts from the last time and changes the tree. It keeps which states and fields each view read, and after an event it draws
+only the views that read something that changed.
+
+## Five goals
+
+| Goal | How | What it costs |
+|---|---|---|
+| One changed course changes only its row | Each view and each row of a `list` is drawn by itself, and keeps the cells that it read | 4 ns for a row with 5 cells, and 16 bytes for each |
+| A new theme or palette runs no script | Parts name their look. Looks and themes are tables in the engine, which works out the values again | The tables stay in memory, some kilobytes |
+| A tap is answered in the same frame | Everything between the tap and the next pause runs at once, then what it changed is drawn, all in one call | What the handler does. Its steps are limited |
+| Scrolling and motion never run a script | Rows are made ahead, half a view on each side. Motion is data for the renderer | Twice the rows that can be seen. A jump further than that draws new rows |
+| A warm redraw of one row asks for no memory | Told parts go into buffers that stay, and nodes, cells and rows of the tables are used again | The buffers are as large as the largest view so far |
+
+## A part is told, not returned
+
+A part is an effect with the new mark `tells`. An `Ask` of such an effect gives nothing, is no pause and doesn't stop the run. So a
+view that only draws needs neither `pauses` nor `sets`, and the check refuses a part with results. **No new instruction**, and the
+format grows by one byte for each effect.
+
+| Source | Asks |
+|---|---|
+| `text(course.name, .title)` | `draw.text`: the site, the look, the text |
+| `column(gap: 8) { .. }` | `draw.column`: the site, the look, the gap. Then what is inside, then `draw.end` |
+| `CourseRow(course)` | `view home.CourseRow`: the site, the course |
+
+- **The site** says which call in the source it was: a number made from the view, what it calls and the how-manieth of these it is. So
+  it stays the same when something else in the file changes, and after an update a view finds its state again.
+- **`draw.end`** closes the last holder. What a bad module tells can't break the engine: an end too many does nothing.
+- One step for each part. So the limit for steps is one for parts too.
+- Parts have names, as other effects have. So the release list finds an app that wants a part which the installed engine doesn't have.
+- `go`, `back` and `toast` tell too. They count when the task comes to rest. After a bug or `else undo` they never happened.
+
+Against returning a list of parts: that is a record for each part, which is then thrown away. Against an instruction for each part: every
+new one would change the interpreter, the model and the format.
+
+## A view is a kind of scope and a start
+
+`view CourseRow(course: Course) { state open = false .. }` becomes:
+
+| In the module | What |
+|---|---|
+| A kind of scope `home.CourseRow` | Only when it has `state`. Its states belong to it, so events, undo and updates treat them as any other |
+| A start `view home.CourseRow` | The body. It takes the scope, then the inputs. The engine keeps the inputs, so it can run this by itself |
+| An effect of the same name | What a view that uses it tells |
+
+- **Children are drawn after their parent, not inside it.** When the new inputs are the same as before, the child isn't drawn at all. A
+  function counts as the same when it's the same code and took the same along.
+- **`state` begins in the body**, where it stands. The first time, the body works out its value and sets it. So it can use any `let` above
+  it. `state draft = "" for course` keeps the last `course` and begins again when it's another one. Setting its own state is the one change
+  that drawing makes, and only the compiler can write it.
+- **Which state belongs to which view:** the engine goes through the new parts and the old ones side by side. The same site is the same part. A part
+  of the old ones that was passed over is gone, with its state. In a `for`, that goes by place. In a `list`, by item.
+- A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
+- `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
+- A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
+- **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
+  doesn't hang.
+
+**A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
+the open screens in a row and draws only the last one, and the one below while a finger drags back. `ask(Sure())` tells `open` and then
+waits for an effect without inputs. `back(true)` tells the answer.
+
+`back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
+
+**Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
+drawn, and reads `state` new each time. A button takes no second tap while its task runs.
+
+## Lists and pages
+
+`list(items) { item => .. }` tells the list and one function. The engine draws only the rows near what can be seen, each by itself
+with the function and its item.
+
+- **An item is found again** by its record, by its number, or by its text. The same one twice counts by order.
+- After a change of the list, the engine compares both from the front and from the back. What is between is looked up. So one row that
+  comes or goes in 1,000 costs a comparison of 1,000 numbers, about 1 µs, and draws one row.
+- The rows stay as they are when their item and what the function took along are the same.
+- **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
+  still open when it comes back, and `back` finds the list where it was.
+
+**`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
+
+| There is | It shows |
+|---|---|
+| A value | The body |
+| A value, and the last fetch failed | Why, in small letters, and the body below it. An old answer is worth more than none |
+| An empty list or map, and `empty:` was written | That text |
+| Nothing yet | "Loading" |
+| Nothing, and the fetch failed | Why, and a button "Try again" |
+
+It reads only what it needs for that. So a refresh in the background draws nothing until something is different.
+
+## Which sources a screen shows
+
+**A screen shows a source when one of its views read it.** The engine knows the cells of each view already, so nobody has to say it. After
+each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
+frame.
+
+- **A screen under another one still counts**, because it's open. Its fetch goes on, and `back` finds the answer.
+- A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
+  and 1,000 rows then fetch only for those near what can be seen.
+- **A field that gets what it had is no change.** Merging writes all fields again, so 1,000 courses with one other number draw one row.
+
+## What a view reads
+
+Every `GetS`, `GetF` and the other instructions that read a state or a field tell the engine the cell. **Two ways to keep it** were measured, with the
+real interpreter, 1,000 courses, 20 rows on the screen, and 5 cells for a row:
+
+| In nanoseconds, best of 9 | Nothing kept | Cells for each view | Marks on columns | An index by cell |
+|---|---|---|---|---|
+| Draw a row | 287 | 291 | 282 | 384 |
+| Draw a header that adds up all courses | 3,969 | 9,347 | 4,051 | |
+| Find the views of one change | | 60 | 10 | 5 |
+| Views drawn again after a pin | | **1** | 20 | 1 |
+| A pin, with all that follows | | **401** | 5,769 | |
+
+**Decided: cells for each view.** Marks on columns are quicker to keep, but a pin draws all rows, and that is 14 times the work. An index finds
+views faster, but makes every drawing a third slower, and with 20 or 40 views on the screen there is little to find.
+
+- **A view that reads more than 64 cells of one column keeps the column.** Then the header above costs little memory, and any change of
+  the column draws it again, which it has to anyway.
+- **Only drawing pays.** The loop of the interpreter is built twice: once that tells what it reads, and once that doesn't, for events. So
+  events are as fast as before. The price is the size of that loop in the library.
+- An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
+- `Current` counts as a read too: whether an account is open is a cell of its scope.
+
+## Looks and themes
+
+A `theme` and a `look` hold no code, but they are values in the source. So the build makes a start for each, which tells its values. **The
+engine runs these once when the version is loaded** and keeps tables. After that no script is needed: not for another theme, a new
+palette, `dark` or `pressed`.
+
+- **In a view**, a part tells the number of its look and only the values that are written there, such as `gap: 8`.
+- **A name such as `.accent` stays a name**: a negative number for a colour, a space or a corner. No written value is negative there.
+- What counts is looked up by the engine: written in the view, then the look with a name, then the plain look. In each of them the theme's
+  own come first. `ink` and `font` go down to the parts inside.
+- **New colours** send only the table of colours, because parts have places in that table. New spaces and fonts work out looks again,
+  and then the layout, for the nodes that exist.
+- `themed(Paper) { .. }` is a holder that says which theme counts inside. It begins with the plain `ink` and `font` of that theme: the ink
+  from outside may not be readable on it.
+- **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
+  has only to write one. `Paper.use()` changes it.
+- **A plain `button` has a pad**, so that it's large enough for a finger without a look.
+- `Base.with(..)` gives a value with the changes, so it can be saved. The engine makes a table from it.
+
+## Motion
+
+[What was decided](later.md#motion) is that motion is data, written with normal functions. They give a `Moving`, and `opacity`, `scale`, `move`,
+`move_down` and `rotate` in a look take one. A number still stands for itself, as `width: 8` does.
+
+```
+view Badge(count: int) {
+  box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1])) { text("{count}") }
+}
+
+fn lean(t: num) -> num { 40 * t * (1 - t) }
+
+view Bell() {
+  box(rotate: over(600ms, lean)) { icon("bell") }
+}
+
+screen Stops(names: [text]) {
+  let scroll = scrolled()
+
+  box(opacity: scroll.follow([0: 1, 120: 0])) { text("Stops", .title) }
+  list(names, scroll: scroll) { name => text(name) }
+}
+
+pub behavior Sheet(closed: () -> nil) {
+  let drag = drag(.Upright, rest: [0, 320, 640])
+  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  on drag.end { place => if place == 640 { closed() } }
+}
+```
+
+| | What it becomes |
+|---|---|
+| `steps(time, points)` | A track over time. The points are in percent of it |
+| `over(time, f)` | The same. `f` is worked out at 64 places while drawing, and only the points go out |
+| `drag.follow(points)`, `scroll.follow(points)` | A track over how far the finger went or the list is scrolled |
+| `rest: [0, 320, 640]` | Goes along with the drag. The renderer takes the nearest one in the way of the finger, moves there with a spring and tells which |
+| `enter`, `exit`, `transition` | As now, in looks. A row that moves uses the `transition` of its look |
+
+- **A track is a list of points** for an input. Tracks are a table for the renderer, as motions are, so the same one is there once.
+- **A part that goes stays in the tree** until the renderer says that `exit` has ended. It hears nothing, and its view is closed at once. When a part
+  with the same site comes back before that, it's a new one.
+- The points are drawn with straight lines between them, so nothing runs in a frame. `less_motion` leaves out all but what follows a finger.
+- `move` is across and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle.
+
+These need new bytes in [screen.md](screen.md): a table of tracks, for a node which value follows which track, for a drag its places
+to rest, and an event for the end of `exit`. Shaders and parts that two screens share come [later](later.md#motion).
+
+## Tests
+
+`open(Stops())` opens the screen in a window of 400 by 800 with letters of a fixed size. The engine lays it out and sends it to the renderer for
+tests, so a test sees what a phone would.
+
+```
+state stops = 0
+
+screen Count() {
+  text("{stops} stops")
+  button("Add") { stops += 1 }
+}
+
+test "a tap adds one" {
+  open(Count())
+  press("Add")
+  check(shows("1 stops"))
+}
+```
+
+- **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
+  by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
+- **`open`, `press` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
+  screen in the next line.
+- **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
+
+## Updates
+
+A new version draws every open screen again, with its start of the same name. Sites and names stay, so state does too. A part that is gone is
+gone with its state, and a state with another type begins again. When a screen itself is gone or takes something else, it closes. If it was
+the last one, the app is left.
+
+- **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be
+  called in a new one. When old code still opens a screen, that function runs in its own version, and the new version draws the view.
+- A button does nothing between a new version and the next frame, because its function is an old one.
+
+## What is still missing
+
+- **Parts:** `input`, `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
+- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
+- **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.
+- **Looks:** for views of one's own, `gradient`, `glass`, `selected`, `focused`, `disabled` and `wide`. A `view` in a theme, and `Base.with`.
+- **[Motion](#motion):** all of it, and `list(scroll:)`.
+- **Not checked yet:** that a warm redraw asks for no memory.

@@ -42,6 +42,8 @@ impl Answers {
     }
 }
 
+impl drip_code::views::Hears for Answers {}
+
 impl Engine for Answers {
     fn changes(&mut self, cell: Cell, old: u64) {
         self.changes += 1;

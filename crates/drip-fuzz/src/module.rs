@@ -130,6 +130,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         };
         m.effects.push(Effect {
             name: format!("effect {at}"),
+            tells: false,
             inputs: some(4),
             results: some(4),
         });
@@ -179,6 +180,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             updated: first,
             old: first + 1,
             loading: first + 2,
+            error: 0,
             fresh: rng.percent(50).then_some(first + 3),
             keep: rng.percent(50).then_some(first + 3),
             changed: changed.clone(),

@@ -1,0 +1,702 @@
+//! Screens from the source to the renderer for tests. `docs/views.md` says what happens on the way.
+
+use drip_code::Bug;
+use drip_code::border::{APP, Interpreter};
+use drip_compiler::typed::{App, DeclKind};
+use drip_compiler::{Source, build_to_run, check};
+use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::window::{Letters, Window};
+use drip_vm::{Limits, Vm};
+use live::{MadeUp, Outcome};
+
+#[path = "../../drip/src/live.rs"]
+mod live;
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 1000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+const TEXT: &str = include_str!("screens.drip");
+
+fn app(text: &str) -> App {
+    let checked = check(&[Source {
+        name: "main",
+        text,
+        plugin: false,
+    }]);
+    let shown: String = checked
+        .errors
+        .iter()
+        .map(|it| it.show_in(&[("main", text)]))
+        .collect();
+    checked.app.unwrap_or_else(|| panic!("{shown}"))
+}
+
+#[test]
+fn every_test_ends_as_it_says() {
+    let app = app(TEXT);
+    let tests: Vec<usize> = (0..app.decls.len())
+        .filter(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)))
+        .collect();
+    let mut built = build_to_run(&app, &tests).unwrap_or_else(|errors| panic!("{errors:?}"));
+    let mut wrong = String::new();
+    for (at, &id) in tests.iter().enumerate() {
+        let name = &app.decls[id].name;
+        if let Err(errors) = &built.runs[at].func {
+            wrong += &format!("{name}: {errors:?}\n");
+            continue;
+        }
+        let start = &built.runs[at].start;
+        let time = &mut MadeUp { left: 1000 };
+        let end = match live::run(built.module.clone(), start, LIMITS, time) {
+            Outcome::Gave(results) => match built.failed(id, &results) {
+                None => "passed".into(),
+                Some((place, _)) => {
+                    let line = TEXT[..place.span.start].lines().count();
+                    format!("line {line} is false")
+                }
+            },
+            Outcome::Bug(failure) => match failure.bug {
+                Bug::Stop(number) => built.stop(number).unwrap_or("").into(),
+                bug => format!("{bug:?}"),
+            },
+            Outcome::Stopped => "stopped".into(),
+            Outcome::TooLong => "too long".into(),
+            Outcome::Needs(effect) => format!("needs {effect}"),
+        };
+        let want = match name.as_str() {
+            "what is not there can not be pressed" => {
+                "Nothing on the screen that can be pressed shows this text"
+            }
+            "a bug while drawing fails the test" => "Range",
+            _ => "passed",
+        };
+        if end != want {
+            wrong += &format!("{name}: {end}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+/// An app that runs, with what a person sees of it.
+struct Phone {
+    live: Live<Vm>,
+    window: Window,
+    said: Said,
+}
+
+impl Phone {
+    /// Calls `main` of this app.
+    fn new(text: &str) -> Phone {
+        let app = app(text);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]);
+        let built = built.unwrap_or_else(|errors| panic!("{errors:?}"));
+        if let Err(errors) = &built.runs[0].func {
+            panic!("{errors:?}");
+        }
+        let mut said = Said::default();
+        let vm = Vm::empty(LIMITS);
+        let mut live = Live::new(vm, built.module.clone(), None, &mut said);
+        live.tick(&mut said, 1_000);
+        live.deliver(&mut said, &Window::begins()).unwrap();
+        let start = live.vm.name(&built.runs[0].start);
+        live.event(&mut said, APP, start, vec![]);
+        // It waits for whoever runs it to take its result.
+        let call = said.0.iter().find_map(|out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        });
+        live.answer(&mut said, call.unwrap(), vec![]);
+        let window = Window::default();
+        let mut phone = Phone { live, window, said };
+        phone.draw();
+        phone
+    }
+
+    /// Loads another version of the app, as an update does while it runs.
+    fn update(&mut self, text: &str) {
+        let app = app(text);
+        let main = app.decls.iter().position(|decl| decl.name == "main");
+        let built = build_to_run(&app, &[main.unwrap()]);
+        let module = built.unwrap_or_else(|errors| panic!("{errors:?}")).module;
+        self.live.load(&mut self.said, module, false);
+        let later = self.said.0.iter().any(|out| matches!(out, Out::Later));
+        assert!(!later, "it waits for the next start");
+        self.draw();
+    }
+
+    /// Gives how many views were drawn.
+    fn draw(&mut self) -> usize {
+        let before = self.live.views.drawn;
+        let bytes = self.live.present(&mut self.said, &mut Letters).unwrap();
+        self.window.apply(&bytes).unwrap();
+        let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+        assert!(
+            !self.said.0.iter().any(bug),
+            "{:?}",
+            self.live.vm.failures()
+        );
+        self.live.views.drawn - before
+    }
+
+    /// Whether a text is there that is exactly this.
+    fn has(&self, what: &str) -> bool {
+        let screen = self.window.screen.to_string();
+        screen.contains(&format!(" {what:?} size"))
+    }
+
+    fn press(&mut self, what: &str, by: &str) -> usize {
+        let tap = self
+            .window
+            .press(what, by, |node| self.live.views.parent(node));
+        let tap = tap.expect(what);
+        self.live.deliver(&mut self.said, &tap).unwrap();
+        self.draw()
+    }
+
+    fn scroll(&mut self, to: i32) -> usize {
+        let mut nodes = self.window.screen.nodes.iter_mut();
+        let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
+        // The renderer has moved already when the engine hears of it.
+        node.scrolled[1] = to;
+        let mut bytes = vec![4];
+        bytes.extend(id.to_le_bytes());
+        bytes.extend(0i32.to_le_bytes());
+        bytes.extend(to.to_le_bytes());
+        self.live.deliver(&mut self.said, &bytes).unwrap();
+        self.draw()
+    }
+}
+
+/// 1,000 courses, of which about 30 are near what can be seen.
+const MANY: &str = r#"
+type Course { name: text, seats: int }
+fn made() -> [Course] {
+  var all: [Course] = []
+  for n in 0..1000 { all.push(Course { name: "Course {n}", seats: n }) }
+  return all
+}
+state courses = made()
+view CourseRow(course: Course) {
+  state open = false
+  row {
+    text(course.name)
+    text("{course.seats} seats")
+    button("Take") { course.seats -= 1 }
+    button("More") { open = !open }
+  }
+  if open { text("About {course.name}") }
+}
+screen Courses() {
+  text("{courses.len} courses")
+  button("Drop") { courses.remove(3) }
+  list(courses) { course => CourseRow(course) }
+}
+fn main() { go(Courses()) }
+"#;
+
+#[test]
+fn only_the_changed_row_is_drawn_again() {
+    let mut phone = Phone::new(MANY);
+    let all = phone.live.views.drawn;
+    // The screen and its view, and for each row that is near the row and its view.
+    assert!((40..200).contains(&all), "{all}");
+    assert_eq!(phone.draw(), 0);
+    assert!(phone.has("7 seats"));
+    assert_eq!(phone.press("Take", "Course 7"), 1);
+    assert!(phone.has("6 seats"));
+    assert!(!phone.has("7 seats"));
+    assert_eq!(phone.press("More", "Course 5"), 1);
+    assert!(phone.has("About Course 5"));
+}
+
+#[test]
+fn a_row_that_goes_draws_no_other_one() {
+    let mut phone = Phone::new(MANY);
+    // The screen, because it shows how many there are, and the row that comes in at the end with its view.
+    assert!(phone.press("Drop", "") <= 3);
+    assert!(phone.has("999 courses"));
+    assert!(!phone.has("Course 3"));
+    assert!(phone.has("Course 4"));
+}
+
+#[test]
+fn a_row_far_away_keeps_its_state() {
+    let mut phone = Phone::new(MANY);
+    phone.press("More", "Course 5");
+    phone.scroll(10_000);
+    assert!(!phone.has("Course 5"));
+    // Scrolling draws each row once, when it comes near: the row and its view. One is at least as tall as its text.
+    let drawn: usize = (1..=20).map(|step| phone.scroll(10_000 + step * 10)).sum();
+    assert!(drawn <= 2 * (200 / 20), "{drawn}");
+    phone.scroll(0);
+    assert!(phone.has("About Course 5"));
+}
+
+const LOOKS: &str = r#"
+theme Base {
+  colors { page: #F0F0F0  card: #FFFFFF  ink: #101010  accent: #2B6CFF }
+  dark { page: #000001  ink: #F2F3F5 }
+  space { small: 8  large: 16 }
+  corners { card: 16 }
+  fonts { body: font("Sans", 16)  title: font("Sans", 20, bold: true) }
+}
+theme Night from Base {
+  colors { page: #000010  ink: #EEEEEE }
+}
+theme Paper from Base {
+  colors { card: #FBF6E9 }
+  corners { card: 0 }
+  fonts { title: font("Serif", 30) }
+  look card { border: 1 }
+}
+look card { fill: .card  corners: .card  pad: .large }
+look card.loud { fill: .accent  ink: #FF0000 }
+look text.title { font: .title }
+look button.main { fill: .accent  pressed { scale: 0.5 } }
+view Inside() { text("deep") }
+screen Home() {
+  card {
+    text("Plain")
+    text("Title", .title)
+    Inside()
+  }
+  card(.loud, pad: 2) { text("Loud")  Inside() }
+  themed(Paper) { card { text("Paper", .title) } }
+  button("Night", .main) { Theme.use(Night) }
+  button("Paper") { Theme.use(Paper) }
+}
+fn main() { go(Home()) }
+"#;
+
+/// The one scroll that is there.
+fn scrolled(phone: &Phone) -> i32 {
+    let mut nodes = phone.window.screen.nodes.values();
+    nodes.find(|it| it.scroll.is_some()).unwrap().scrolled[1]
+}
+
+#[test]
+fn back_comes_to_the_same_place() {
+    let text = MANY.replace(
+        "text(\"{course.seats} seats\")",
+        "button(\"Show {course.seats}\") { go(Other()) }",
+    ) + "screen Other() { button(\"Close\") { back() } }";
+    let mut phone = Phone::new(&text);
+    phone.scroll(10_000);
+    let before = phone.window.screen.to_string();
+    let row = before.split("says=\"Show ").nth(20).unwrap();
+    let row = format!("Show {}", row.split('"').next().unwrap());
+    phone.press(&row, "");
+    assert!(!phone.has("Take"));
+    phone.press("Close", "");
+    assert_eq!(phone.window.screen.to_string(), before);
+    assert_eq!(scrolled(&phone), 10_000);
+}
+
+#[test]
+fn a_view_with_a_bug_is_empty() {
+    let mut phone = Phone::new(
+        r#"
+state n = 0
+view Broken() { text("One {[1, 2][n]}") }
+screen Home() {
+  text("Above")
+  Broken()
+  button("More") { n += 1 }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("One 1"));
+    phone.press("More", "");
+    assert!(phone.has("One 2"));
+    let tap = phone.window.press("More", "", |_| None).unwrap();
+    phone.live.deliver(&mut phone.said, &tap).unwrap();
+    let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+    phone.window.apply(&bytes).unwrap();
+    let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+    assert!(phone.said.0.iter().any(bug));
+    assert!(phone.has("Above") && !phone.window.shows("One"));
+}
+
+#[test]
+fn a_view_in_itself_ends() {
+    let phone = Phone::new(
+        r#"
+view Deep(n: int) {
+  text("Level {n}")
+  Deep(n + 1)
+  Deep(n + 2)
+}
+screen Home() { Deep(0) }
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("Level 90"));
+}
+
+#[test]
+fn a_button_takes_no_second_tap() {
+    let mut phone = Phone::new(
+        r#"
+state n = 0
+screen Home() {
+  text("At {n}")
+  button("Wait") {
+    n += 1
+    wait(1s)
+  }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    phone.press("Wait", "");
+    phone.press("Wait", "");
+    assert!(phone.has("At 1"));
+    let call = phone.said.0.iter().find_map(|out| match out {
+        Out::Start { call, effect, .. } if phone.live.vm.text(*effect) == "wait" => Some(*call),
+        _ => None,
+    });
+    phone.live.answer(&mut phone.said, call.unwrap(), vec![]);
+    phone.press("Wait", "");
+    assert!(phone.has("At 2"));
+}
+
+/// The line that shows this text, and the one of the box around it.
+fn lines(phone: &Phone, text: &str) -> (String, String) {
+    let screen = &phone.window.screen;
+    let shown = screen.to_string();
+    let lines: Vec<&str> = shown.lines().collect();
+    let at = lines
+        .iter()
+        .position(|line| line.contains(&format!(" {text:?} size")));
+    let at = at.unwrap_or_else(|| panic!("no {text}\n{shown}"));
+    let depth = |line: &str| line.len() - line.trim_start().len();
+    let mut around = lines[..at].iter().rev();
+    let around = around.find(|line| depth(line) < depth(lines[at])).unwrap();
+    // Without the place, and with colours instead of their places in the table.
+    let clean = |line: &str| {
+        let words = line.split_whitespace().skip(3).map(|word| {
+            let place = word.split_once('=').and_then(|(name, place)| {
+                let is_color = ["fill", "color"].contains(&name);
+                let place = place.parse::<usize>().ok().filter(|_| is_color)?;
+                Some(format!("{name}=#{:06x}", screen.colors[place]))
+            });
+            place.unwrap_or_else(|| word.to_owned())
+        });
+        words.collect::<Vec<_>>().join(" ")
+    };
+    (clean(lines[at]), clean(around))
+}
+
+#[test]
+fn a_look_counts_in_its_order() {
+    let phone = Phone::new(LOOKS);
+    let of = |text, line: &str, around: &str| {
+        assert_eq!(lines(&phone, text), (line.to_owned(), around.to_owned()));
+    };
+    let card = "fill=#ffffff corners=16";
+    of("Plain", "\"Plain\" size=16 color=#101010", card);
+    of("Title", "\"Title\" size=20 weight=700 color=#101010", card);
+    // The name comes before the plain look, and `ink` goes down.
+    let red = "\"Loud\" size=16 color=#00ff0000";
+    of("Loud", red, "fill=#2b6cff corners=16");
+    of(
+        "Paper",
+        "\"Paper\" size=30 color=#101010",
+        "fill=#fbf6e9 border=1",
+    );
+    let shown = phone.window.screen.to_string();
+    // Also into another view.
+    let deep: Vec<&str> = shown.lines().filter(|it| it.contains("\"deep\"")).collect();
+    assert!(
+        !deep[0].contains("#00ff0000") && deep[1].contains("#00ff0000"),
+        "{shown}"
+    );
+    let button = shown
+        .lines()
+        .find(|it| it.contains("says=\"Night\""))
+        .unwrap();
+    assert!(button.contains("pressed"), "{shown}");
+}
+
+#[test]
+fn another_theme_runs_no_script() {
+    let mut phone = Phone::new(LOOKS);
+    let nodes = phone.window.screen.to_string();
+    let changes = phone.window.screen.changes;
+    assert_eq!(phone.press("Night", ""), 0);
+    // Only the table of colours, because these are all that this theme changes.
+    assert_eq!(phone.window.screen.changes, changes + 1);
+    assert_eq!(phone.window.screen.to_string(), nodes);
+    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#eeeeee");
+
+    // This one also has other corners, fonts and looks.
+    assert_eq!(phone.press("Paper", "Loud"), 0);
+    let (title, card) = lines(&phone, "Title");
+    assert_eq!(title, "\"Title\" size=30 color=#101010");
+    assert_eq!(card, "fill=#fbf6e9 border=1");
+}
+
+#[test]
+fn dark_only_sends_colors() {
+    let mut phone = Phone::new(LOOKS);
+    let changes = phone.window.screen.changes;
+    (phone.live)
+        .deliver(&mut phone.said, &Window::event(true))
+        .unwrap();
+    assert_eq!(phone.draw(), 0);
+    assert_eq!(phone.window.screen.changes, changes + 1);
+    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#f2f3f5");
+}
+
+const BEFORE: &str = r#"
+state names = ["Ada", "Bob"]
+view Person(name: text) {
+  state seen = 0
+  row { text("{name} {seen}")  button("See") { seen += 1 } }
+}
+screen People() {
+  text("People")
+  list(names) { name => Person(name) }
+}
+screen Home() {
+  state count = 0
+  text("count {count}")
+  button("Add") { count += 1 }
+  button("People") { go(People()) }
+}
+fn main() { go(Home()) }
+"#;
+
+/// Other functions for buttons, another input for a view, another look, and state that is new.
+fn after() -> String {
+    BEFORE
+        .replace("Person(name: text)", "Person(name: text, how: text)")
+        .replace("Person(name) }", "Person(name, \"new\") }")
+        .replace("{name} {seen}", "{how} {name} {seen}")
+        .replace("  text(\"count {count}\")", "  state more = 7\n  button(\"Zero\") { count = 0  more += 1 }\n  text(\"now {count} {more}\")")
+        + "look text { pad: 3 }\n"
+}
+
+#[test]
+fn open_screens_stay_after_an_update() {
+    let mut phone = Phone::new(BEFORE);
+    phone.press("Add", "");
+    phone.press("Add", "");
+    phone.press("People", "");
+    phone.press("See", "Bob 0");
+    assert!(phone.has("Bob 1"));
+    phone.update(&after());
+    // The state of a view and of a row, with the new source.
+    assert!(phone.has("new Bob 1"), "{}", phone.window.screen);
+    phone.press("See", "new Bob 1");
+    assert!(phone.has("new Bob 2"));
+    // The screen below got the new one too, without being there.
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("now 2 7"), "{}", phone.window.screen);
+    phone.press("Add", "");
+    assert!(phone.has("now 3 7"));
+    phone.press("Zero", "");
+    assert!(phone.has("now 0 8"));
+    assert_eq!(phone.live.versions().count(), 1);
+}
+
+#[test]
+fn a_screen_that_an_update_took_away_closes() {
+    let mut phone = Phone::new(BEFORE);
+    phone.press("Add", "");
+    phone.press("People", "");
+    let gone = BEFORE
+        .replace("  button(\"People\") { go(People()) }\n", "")
+        .replace(
+            "screen People() {\n  text(\"People\")\n  list(names) { name => Person(name) }\n}\n",
+            "",
+        );
+    phone.update(&gone);
+    assert!(phone.has("count 1"), "{}", phone.window.screen);
+    assert!(!phone.has("People"));
+}
+
+#[test]
+fn a_screen_opened_by_old_code_shows_the_new_one() {
+    let slow = BEFORE.replace("{ go(People()) }", "{ wait(1s)  go(People()) }");
+    let mut phone = Phone::new(&slow);
+    phone.press("People", "");
+    let other = after().replace("{ go(People()) }", "{ wait(1s)  go(People()) }");
+    phone.update(&other);
+    assert_eq!(phone.live.versions().count(), 2);
+    let call = phone.said.0.iter().rev().find_map(|out| match out {
+        Out::Start { call, effect, .. } if phone.live.vm.text(*effect) == "wait" => Some(*call),
+        _ => None,
+    });
+    phone.live.answer(&mut phone.said, call.unwrap(), vec![]);
+    phone.draw();
+    assert!(phone.has("new Bob 0"), "{}", phone.window.screen);
+    assert_eq!(phone.live.versions().count(), 1);
+}
+
+/// The second answer has another number of seats for one course.
+const SOURCE: &str = r#"
+type Course { key id: int, name: text, seats: int }
+state answers = 0
+state broken = false
+fn load() -> [Course]! {
+  wait(1s)
+  if broken { fail("No network") }
+  answers += 1
+  var all: [Course] = []
+  for n in 0..1000 {
+    let seats = if n == 7 { 100 * answers } else { n }
+    all.push(Course { id: n, name: "Course {n}", seats })
+  }
+  return all
+}
+source courses: [Course] = load()
+view CourseRow(course: Course) {
+  state open = false
+  row { text(course.name)  text("{course.seats} seats")  button("More") { open = !open } }
+  if open { text("About {course.name}") }
+}
+screen Courses() {
+  button("Refresh") { courses.refresh() }
+  button("Other") { go(Other()) }
+  button("Break") { broken = !broken }
+  page(courses) { all => list(all) { course => CourseRow(course) } }
+}
+screen Other() { text("Other") }
+fn main() { go(Courses()) }
+"#;
+
+impl Phone {
+    /// The calls of `wait` that nobody answered or cancelled, which are the fetches.
+    fn waits(&self) -> Vec<u64> {
+        let mut all = vec![];
+        for out in &self.said.0 {
+            match out {
+                Out::Start { call, effect, .. } if self.live.vm.text(*effect) == "wait" => {
+                    all.push(*call);
+                }
+                Out::Cancel { call } => all.retain(|it| it != call),
+                _ => {}
+            }
+        }
+        all
+    }
+
+    /// The fetch that runs gets its answer. Gives how many views were drawn.
+    fn answer(&mut self) -> usize {
+        let [call] = self.waits()[..] else {
+            panic!("not one fetch: {:?}", self.waits());
+        };
+        let is = |out: &Out| matches!(out, Out::Start { call: it, .. } if *it == call);
+        self.said.0.retain(|out| !is(out));
+        self.live.answer(&mut self.said, call, vec![]);
+        self.draw()
+    }
+}
+
+#[test]
+fn a_page_shows_its_source() {
+    let mut phone = Phone::new(SOURCE);
+    // Showing it began the fetch, in the same frame.
+    assert!(phone.has("Loading"), "{}", phone.window.screen);
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(!phone.has("Loading"));
+    assert!(phone.has("Course 7") && phone.has("100 seats"));
+    phone.press("More", "Course 7");
+    // It's fresh, so nothing is fetched again.
+    assert_eq!(phone.draw(), 0);
+    assert!(phone.waits().is_empty());
+
+    // The old value stays while it's fetched again, and nothing is drawn for that.
+    assert_eq!(phone.press("Refresh", ""), 0);
+    assert!(phone.has("100 seats"));
+    // Only the row with other seats, although all 1,000 records were written.
+    assert_eq!(phone.answer(), 1);
+    assert!(phone.has("200 seats") && !phone.has("100 seats"));
+    assert!(phone.has("About Course 7"));
+}
+
+#[test]
+fn a_page_says_what_went_wrong() {
+    let text = SOURCE.replace("broken = false", "broken = true");
+    let mut phone = Phone::new(&text);
+    phone.answer();
+    assert!(phone.has("No network") && phone.has("Try again"));
+    assert!(!phone.has("Loading"));
+    phone.press("Try again", "");
+    assert!(phone.has("No network") && phone.has("Loading"));
+    phone.press("Break", "");
+    phone.answer();
+    assert!(phone.has("Course 7") && !phone.has("No network"));
+
+    // With an old value, both are there.
+    phone.press("Break", "");
+    phone.press("Refresh", "");
+    phone.answer();
+    assert!(phone.has("No network") && phone.has("Course 7"));
+}
+
+#[test]
+fn a_source_that_no_open_screen_shows_is_not_fetched() {
+    let mut phone = Phone::new(SOURCE);
+    phone.press("Other", "");
+    // The screen below is still open.
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("100 seats"));
+
+    let instead = SOURCE.replace("go(Other())", "open(Other())");
+    let mut phone = Phone::new(&instead);
+    assert_eq!(phone.waits().len(), 1);
+    phone.press("Other", "");
+    assert!(phone.waits().is_empty());
+}
+
+/// Each row shows a source of its own, and there are more of them than are kept without a screen.
+const SEATS: &str = r#"
+source seats(of: int): int = load(of)
+fn load(of: int) -> int! { wait(1s)  return of * 10 }
+screen Rows() {
+  list([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]) { n =>
+    page(seats(n)) { free => text("{n} has {free}") }
+  }
+}
+fn main() { go(Rows()) }
+"#;
+
+#[test]
+fn each_row_shows_the_source_for_its_inputs() {
+    let mut phone = Phone::new(SEATS);
+    let waits = phone.waits();
+    assert!((33..=50).contains(&waits.len()), "{}", waits.len());
+    phone.said.0.clear();
+    for call in waits {
+        phone.live.answer(&mut phone.said, call, vec![]);
+    }
+    phone.draw();
+    assert!(
+        phone.has("0 has 0") && phone.has("7 has 70"),
+        "{}",
+        phone.window.screen
+    );
+}

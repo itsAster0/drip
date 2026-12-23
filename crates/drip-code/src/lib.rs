@@ -108,7 +108,7 @@
 //!
 //! | Needs | Instructions |
 //! |---|---|
-//! | `pauses` | `Ask`, `Single`, `Together` |
+//! | `pauses` | `Ask` of an effect that doesn't [tell](Effect::tells), `Single`, `Together` |
 //! | `sets` | `SetF`, `SetS`, `Open` of a kind without [`Scope::many`], `Close`, `Forget`, `Undo`, `Quit` |
 //!
 //! # Asking the engine
@@ -120,6 +120,9 @@
 //!
 //! What an `Ask` gives to the outside is copied, also what is shared here. Each item and each record counts as a copy, and so do 8 bytes
 //! of a text. More lists, maps and records inside each other than [`border::Value::DEEPEST`] are [`Bug::Depth`].
+//!
+//! An `Ask` of an effect that [tells](Effect::tells) goes on right away, and its inputs stay in the interpreter.
+//! See [`views::Hears::tells`].
 
 pub mod border;
 mod bytes;
@@ -128,6 +131,7 @@ mod check;
 mod ghost;
 pub mod needs;
 mod states;
+pub mod views;
 
 pub use bytes::{OPS, VERSION, decode, encode};
 pub use check::{Checked, Refused, check};
@@ -522,6 +526,8 @@ pub struct Part {
 pub struct Effect {
     /// With the web addresses that it may reach, when it has to do with those: see [`needs`].
     pub name: String,
+    /// The engine only hears of it, in the middle of a run: a part of a screen, or `go`. It has no results, and asking for it is no pause.
+    pub tells: bool,
     pub inputs: Vec<u16>,
     /// At most 8. A `T!` is whether it failed, then the error, then the value.
     pub results: Vec<u16>,
@@ -556,6 +562,8 @@ pub struct Source {
     pub old: u32,
     /// `Bool`
     pub loading: u32,
+    /// Why the last fetch failed, of any type. The engine only wants to know when a screen shows it.
+    pub error: u32,
     /// `Int`: how many milliseconds an answer counts as fresh.
     pub fresh: Option<u32>,
     /// `Int`: after how many milliseconds an answer goes.

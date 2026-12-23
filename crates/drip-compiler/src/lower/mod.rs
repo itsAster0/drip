@@ -11,6 +11,7 @@ mod sources;
 mod state;
 pub(crate) mod types;
 mod values;
+mod views;
 
 pub(crate) use made::apply;
 use sources::{Given, Own, Source};
@@ -94,6 +95,16 @@ enum Key {
     Run(Id),
     /// A function of this type that always gives the same, which it takes along.
     Always(Type),
+    /// Draws a screen or a view.
+    View(Id, Rc<[Type]>),
+    /// Tells the view of a screen, which is what a screen as a value does.
+    Shows(Id, Rc<[Type]>),
+    /// Calls a function of this type that the engine kept.
+    Calls(Type),
+    /// Tells a look or a theme.
+    Dress(Id),
+    /// `refresh()` of a source, for the button of a `page`.
+    Again(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -114,6 +125,8 @@ pub(crate) enum Hidden {
     Late(Asked),
     /// In a test, the function that `event { }` was given.
     Event,
+    /// Of a `state` in a view.
+    View(Id, LocalId, views::Keeps),
 }
 
 /// Something that a test can answer.
@@ -141,8 +154,11 @@ pub(crate) struct State {
 
 pub(crate) struct Effect {
     pub name: String,
+    pub tells: bool,
     pub inputs: Vec<u16>,
     pub results: Vec<u16>,
+    /// What the engine runs because of it.
+    pub starts: Vec<FuncId>,
 }
 
 pub(crate) struct Start {
@@ -183,6 +199,7 @@ impl Tables {
                 all
             }
             Op::Single => vec![self.starts[at].func],
+            Op::Ask => self.effects[at].starts.clone(),
             Op::Together => self.groups[at].clone(),
             _ => vec![],
         }
@@ -235,6 +252,8 @@ struct Frame<'t> {
     test: Option<Id>,
     /// It is a `single fn` itself, so its callers get the error of an `else undo`.
     single: bool,
+    /// It is the body of a screen or a view.
+    view: bool,
     /// It gives a state its first value.
     first: bool,
     /// Slots that have a name or are used by others, so nothing else may set them.
@@ -317,6 +336,10 @@ pub(crate) struct Lower<'t> {
     smalls: HashMap<Id, usize>,
     /// Functions that a test answers or counts.
     answered: HashSet<Id>,
+    /// The numbers of what each view draws.
+    sites: HashMap<Id, HashMap<Span, i64>>,
+    /// What the engine starts by itself.
+    others: Vec<FuncId>,
     f: Frame<'t>,
 }
 
@@ -336,17 +359,17 @@ pub(crate) fn lower<'t>(
         lower.find_answered();
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
-    let mut others = vec![];
     if tells == Tells::All {
         for (at, &id) in roots.iter().enumerate() {
             if let Some((func, name)) = lower.run_start(id) {
-                others.push(func);
+                lower.others.push(func);
                 ids[at].1 = name;
             }
         }
     }
     if tells != Tells::Nothing {
-        others.extend(lower.by_itself());
+        let more = lower.by_itself();
+        lower.others.extend(more);
     }
     // Nobody in the app asked for these.
     lower.asked.iter_mut().for_each(|asked| *asked = None);
@@ -355,7 +378,7 @@ pub(crate) fn lower<'t>(
         lower.make(id, job);
     }
     // Only the engine calls it.
-    others.extend(lower.known.get(&Key::Event));
+    lower.others.extend(lower.known.get(&Key::Event));
     lower.types.finish();
     for report in lower.reports.values() {
         if let Some(fields) = lower.types.records.get_mut(usize::from(report.record)) {
@@ -379,7 +402,7 @@ pub(crate) fn lower<'t>(
         reports: lower.reports,
         stops: lower.stops,
         tables: lower.tables,
-        others,
+        others: lower.others,
     };
     (made, ids)
 }
@@ -451,6 +474,8 @@ impl<'t> Lower<'t> {
             has,
             smalls: HashMap::new(),
             answered: HashSet::new(),
+            sites: HashMap::new(),
+            others: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -599,6 +624,31 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Run(decl)) => self.run_body(id, decl),
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
+            Job::Key(Key::View(decl, of)) => {
+                let body = match &app.decls[decl].kind {
+                    DeclKind::View(function) | DeclKind::Screen(function) => &function.body,
+                    _ => &None,
+                };
+                let locals = body.as_ref().map_or(&[][..], |body| &body.locals);
+                self.start(id, code(decl, of, locals), app.decls[decl].span);
+                self.view_body(decl);
+            }
+            Job::Key(Key::Shows(decl, of)) => {
+                self.start(id, code(decl, of.clone(), &[]), app.decls[decl].span);
+                self.shows_body(decl, &of);
+            }
+            Job::Key(Key::Dress(decl)) => {
+                self.start(id, code(decl, [].into(), &[]), app.decls[decl].span);
+                self.dress_body(decl);
+            }
+            Job::Key(Key::Again(source)) => {
+                self.start_own(id);
+                self.again_body(source);
+            }
+            Job::Key(Key::Calls(ty)) => {
+                self.start_own(id);
+                self.calls_body(&ty);
+            }
             Job::Key(key) => self.make_own(id, key),
         }
         let func = std::mem::replace(&mut self.f.func, empty(Place::default()));
@@ -970,6 +1020,7 @@ impl<'t> Frame<'t> {
             loops: vec![],
             test: None,
             single: false,
+            view: false,
             first: false,
             taken: HashSet::new(),
             changing: HashSet::new(),

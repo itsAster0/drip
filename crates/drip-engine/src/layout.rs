@@ -650,6 +650,20 @@ impl Tree {
         Ok(())
     }
 
+    pub fn parent(&self, id: Id) -> Option<Id> {
+        let parent = self.nodes[self.known(id).ok()?].parent;
+        (parent != NOBODY).then_some(parent)
+    }
+
+    pub fn content_of(&self, id: Id) -> Option<&Content> {
+        self.paint[self.known(id).ok()?].content.now.as_ref()
+    }
+
+    /// How many pixels one unit of a script has.
+    pub fn unit(&self) -> f32 {
+        self.unit
+    }
+
     /// The renderer has this value already, so it isn't sent back.
     fn typed(&mut self, id: Id, run: u32, value: &str) -> Result<(), Refused> {
         let n = self.known(id)?;
@@ -714,6 +728,10 @@ impl Tree {
         Ok(())
     }
 
+    pub fn says(&self, id: Id) -> Option<&Says> {
+        self.paint[self.known(id).ok()?].says.now.as_deref()
+    }
+
     /// Not for the window. Screen readers go straight to what is in it.
     pub fn set_says(&mut self, id: Id, says: Option<Says>) -> Result<(), Refused> {
         let n = self.known(id)?;
@@ -752,6 +770,18 @@ impl Tree {
 
     pub fn set_motions(&mut self, motions: Vec<Motion>) {
         self.motions.set(motions);
+    }
+
+    /// Its place in the table of motions, for [`set_motion`](Self::set_motion).
+    pub fn motion_for(&mut self, motion: Motion) -> u16 {
+        let place = self.motions.now.iter().position(|it| *it == motion);
+        let place = place.unwrap_or_else(|| {
+            let mut all = self.motions.now.clone();
+            all.push(motion);
+            self.motions.set(all);
+            self.motions.now.len() - 1
+        });
+        u16::try_from(place + 1).unwrap_or(0)
     }
 
     /// `WINDOW` takes the focus away.

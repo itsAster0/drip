@@ -291,7 +291,9 @@ fn asked(m: &Module, effect: &Effect) -> Rule {
     let all = effect.inputs.iter().chain(&effect.results);
     let known = all.copied().all(|t| usize::from(t) < m.types.len());
     need(known, "an effect has an unknown type")?;
-    need(effect.results.len() <= 8, "more than 8 results")
+    need(effect.results.len() <= 8, "more than 8 results")?;
+    let quiet = !effect.tells || effect.results.is_empty();
+    need(quiet, "an effect that only tells has results")
 }
 
 fn start(m: &Module, start: &Start) -> Rule {
@@ -314,6 +316,7 @@ fn source(m: &Module, source: &Source) -> Rule {
         state.ok_or("a source names an unknown state")
     };
     let kind = state(source.value)?.scope;
+    need(state(source.error)?.scope == kind, APART)?;
     let holds = |at: u32, want: &[Type]| {
         let state = state(at)?;
         need(state.scope == kind, APART)?;
@@ -637,10 +640,14 @@ impl Place<'_> {
                 self.all_of(a, &row.results)?;
                 self.all_of(a + row.before_inputs(), &row.inputs)?;
                 let k = k as usize;
+                let pauses = match op {
+                    Op::Call | Op::Open | Op::Forget => false,
+                    Op::Ask => !m.effects[k].tells,
+                    _ => true,
+                };
                 // Opening one of many closes nothing and changes no state, so what draws may do it.
                 let opens = op == Op::Open && !m.scopes[k - 1].many;
-                let scopes = matches!(op, Op::Open | Op::Forget);
-                self.may(op != Op::Call && !scopes, opens || op == Op::Forget)?;
+                self.may(pauses, opens || op == Op::Forget)?;
                 match op {
                     Op::Call => self.may_all(&m.funcs[k]),
                     Op::Single => self.may_all(&m.funcs[m.starts[k].func as usize]),
@@ -928,6 +935,7 @@ mod tests {
             shapes: vec![],
             effects: vec![Effect {
                 name: "http.get".into(),
+                tells: false,
                 inputs: vec![3],
                 results: vec![2, 3],
             }],
@@ -1689,6 +1697,7 @@ mod tests {
             updated: states + 1,
             old: states + 2,
             loading: states + 3,
+            error: states,
             fresh: Some(states + 4),
             keep: Some(states + 4),
             changed: vec![2],
@@ -1714,6 +1723,8 @@ mod tests {
         assert_eq!(wrong(|m| m.sources[0].fresh = Some(m.sources[0].old)), ty);
         // `count`, of the app
         assert_eq!(wrong(|m| m.sources[0].old = 1), APART);
+        assert_eq!(wrong(|m| m.sources[0].error = 1), APART);
+        assert_eq!(wrong(|m| m.sources[0].error = 99), unknown);
         assert_eq!(
             wrong(|m| m.sources[0].fetch = 99),
             "a source names an unknown start"
@@ -1738,6 +1749,18 @@ mod tests {
         for k in [1, 2, 4] {
             assert_eq!(wrong(|m| m.groups[0] = vec![3, k]), failed);
         }
+    }
+
+    #[test]
+    fn an_effect_that_tells_is_no_pause() {
+        let ask = Op::Ask;
+        let mut m = with(good().into_iter().find(|(one, _)| one.op == ask).unwrap().0);
+        m.funcs[0].pauses = false;
+        m.effects[0].tells = true;
+        let why = check(m.clone()).err().map(|refused| refused.why);
+        assert_eq!(why, Some("an effect that only tells has results"));
+        m.effects[0].results.clear();
+        assert!(check(m).is_ok());
     }
 
     #[test]

@@ -535,6 +535,7 @@ impl Select<'_> {
             | What::Place(_)
             | What::Forget(_)
             | What::Ask(_)
+            | What::Tell(_)
             | What::Single(_)
             | What::Together(_) => {
                 let (op, k) = match (step.what.table(), &step.what) {

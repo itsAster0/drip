@@ -6,6 +6,7 @@
 //! get theirs from the interpreter, and equal ones have the same number in every version.
 
 use crate::Checked;
+use crate::views::Hears;
 
 /// The scope of the whole app. Its kind is 0.
 pub const APP: u64 = 1;
@@ -74,6 +75,7 @@ pub struct Source {
     pub updated: u32,
     pub old: u32,
     pub loading: u32,
+    pub error: u32,
     pub fresh: Option<u32>,
     pub keep: Option<u32>,
     /// The names of what runs after an answer that was different.
@@ -150,7 +152,7 @@ pub enum Rest {
 }
 
 /// What a run asks of the engine in the middle of it. `Live` does this too between runs, for cleanup.
-pub trait Engine {
+pub trait Engine: Hears {
     /// Comes before a change of a cell, with what it holds, which has the mark. Not for a record that this task made since its last pause.
     fn changes(&mut self, cell: Cell, old: u64);
     /// The open scope of this kind right inside `parent`.
@@ -178,6 +180,7 @@ pub trait Interpreter {
     // Scopes and states
     /// A new scope. Its states get their first values, those of the newest version first. One that isn't there yet reads as zero.
     /// A bug gives `false`, and so does a first value that uses a closed scope or opens one. For the app itself, `parent`, `kind` and `key` are 0.
+    /// So is the `key` of a view, whose kind has none.
     fn open(
         &mut self,
         scope: u64,

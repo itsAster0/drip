@@ -12,6 +12,7 @@ mod task;
 #[cfg(test)]
 mod tests;
 mod value;
+mod views;
 mod world;
 
 pub use arena::Arena;
@@ -94,6 +95,8 @@ struct Slot {
 
 /// For what asks no engine.
 struct Nobody;
+
+impl drip_code::views::Hears for Nobody {}
 
 impl Engine for Nobody {
     fn changes(&mut self, _: Cell, _: u64) {}

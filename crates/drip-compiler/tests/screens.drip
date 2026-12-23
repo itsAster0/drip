@@ -1,0 +1,202 @@
+state stops = 0
+
+screen Count() {
+  text("{stops} stops")
+  button("Add") { stops += 1 }
+}
+
+test "a tap adds one" {
+  open(Count())
+  check(shows("0 stops"))
+  press("Add")
+  check(shows("1 stops"))
+  check(!shows("0 stops"))
+}
+
+type Course { name: text, pinned: bool = false }
+
+state courses: [Course] = [Course { name: "Compilers" }, Course { name: "Networks" }, Course { name: "Physics" }]
+
+view CourseRow(course: Course) {
+  state open = false
+  row(gap: 8) {
+    text(course.name)
+    if course.pinned { text("{course.name} is pinned") }
+    button("Pin") { course.pinned = !course.pinned }
+    button("More") { open = !open }
+  }
+  if open { text("About {course.name}") }
+}
+
+screen Courses() {
+  column(gap: 4) {
+    text("{courses.len} courses")
+    button("Turn") { courses = [courses[2], courses[0], courses[1]] }
+    button("Drop") { courses = [courses[0], courses[1]] }
+    list(courses) { course => CourseRow(course) }
+  }
+}
+
+test "the button in the same row" {
+  open(Courses())
+  press("Pin", by: "Networks")
+  check(shows("Networks is pinned"))
+  check(!shows("Compilers is pinned"))
+  press("Pin", by: "Networks")
+  check(!shows("Networks is pinned"))
+}
+
+test "state goes along with its item" {
+  open(Courses())
+  press("More", by: "Physics")
+  check(shows("About Physics"))
+  press("Turn")
+  check(shows("About Physics"))
+  check(!shows("About Compilers"))
+  press("Drop")
+  check(shows("2 courses"))
+  check(!shows("Networks"))
+  check(shows("About Physics"))
+}
+
+screen Detail(name: text) {
+  text("All about {name}")
+  button("Close") { back() }
+}
+
+screen Home() {
+  state visits = 0
+  text("{visits} visits")
+  button("Open") {
+    visits += 1
+    go(Detail("Maths"))
+  }
+}
+
+test "back shows the screen below with its state" {
+  open(Home())
+  press("Open")
+  check(shows("All about Maths"))
+  check(!shows("visits"))
+  press("Close")
+  check(shows("1 visits"))
+}
+
+view Draft(course: Course) {
+  state note = "for {course.name}" for course
+  text("Note {note}")
+  button("Write") { note = "written" }
+}
+
+state chosen = 0
+
+screen Notes() {
+  Draft(courses[chosen])
+  button("Next") { chosen += 1 }
+}
+
+test "state begins again for another one" {
+  open(Notes())
+  check(shows("Note for Compilers"))
+  press("Write")
+  check(shows("Note written"))
+  press("Next")
+  check(shows("Note for Networks"))
+}
+
+view Card(title: text, body: view) {
+  column {
+    text(title)
+    body()
+  }
+}
+
+screen Slots() {
+  Card("Stops") { text("{stops} in it") }
+  button("Add") { stops += 1 }
+}
+
+test "what a view got inside is drawn again" {
+  open(Slots())
+  press("Add")
+  check(shows("1 in it"))
+}
+
+screen Steps() {
+  for n in 0..stops { text("step {n}") }
+  if stops > 1 { text("many") } else { text("few") }
+  button("Add") { stops += 1 }
+  row {
+    tap { stops = 0 }
+    text("Again")
+  }
+}
+
+test "parts come and go" {
+  open(Steps())
+  check(shows("few"))
+  press("Add")
+  press("Add")
+  check(shows("step 0"))
+  check(shows("step 1"))
+  check(!shows("few"))
+  press("Again")
+  check(!shows("step"))
+  check(shows("few"))
+}
+
+fn failing(n: int) -> int { [1][n] }
+
+screen Wrong() {
+  text("Before")
+  if stops > 0 { text("{failing(3)}") }
+  button("Break") { stops += 1 }
+}
+
+test "what is not there can not be pressed" {
+  open(Count())
+  press("Nothing")
+}
+
+test "a bug while drawing fails the test" {
+  open(Wrong())
+  press("Break")
+  check(shows("Before"))
+}
+
+fn tried() -> nil! {
+  wait(1s)
+  stops += 1
+  go(Detail("Nothing"))
+  return fail("It is full")
+}
+
+screen Tries() {
+  text("{stops} stops")
+  button("Try") { tried() else undo }
+}
+
+test "a screen is not opened after an undo" {
+  open(Tries())
+  press("Try")
+  Clock.move(2s)
+  check(shows("0 stops"))
+}
+
+state shown = true
+view Note(words: text) { text(words)  box { text("inside {words}") } }
+screen Hiding() {
+  if shown { Note("first") }
+  Note("second")
+  button("Hide") { shown = !shown }
+}
+
+test "a view that goes takes its parts along" {
+  open(Hiding())
+  check(shows("inside first"))
+  press("Hide")
+  check(!shows("first"))
+  check(shows("inside second"))
+  press("Hide")
+  check(shows("inside first"))
+}

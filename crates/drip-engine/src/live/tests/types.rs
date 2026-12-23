@@ -820,6 +820,7 @@ pub fn make(
     });
     module.effects = vec![Effect {
         name: "wait".into(),
+        tells: false,
         inputs: Vec::new(),
         results: Vec::new(),
     }];

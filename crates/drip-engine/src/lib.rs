@@ -12,3 +12,5 @@ pub mod release;
 pub mod saved;
 /// What scripts wait for: `wait`, `every`, and the time of a test.
 pub mod timers;
+/// The window of a test.
+pub mod window;

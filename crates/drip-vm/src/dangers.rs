@@ -24,6 +24,8 @@ struct Notes {
     open: Vec<(u64, u32, u64)>,
 }
 
+impl drip_code::views::Hears for Notes {}
+
 impl Engine for Notes {
     fn changes(&mut self, cell: Cell, old: u64) {
         self.notes.push((cell, old));
@@ -134,6 +136,7 @@ fn module(funcs: Vec<Func>) -> Module {
     all.extend(funcs);
     let effect = |name: &str, inputs: &[u16], results: &[u16]| Effect {
         name: name.into(),
+        tells: false,
         inputs: inputs.to_vec(),
         results: results.to_vec(),
     };

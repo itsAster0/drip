@@ -1,0 +1,373 @@
+//! Looks and themes as tables. A look is told once, when its version is loaded, and what counts for a part is looked up here. So no
+//! script runs for another theme. `docs/views.md` says what comes before what.
+
+use super::told::Tale;
+use crate::layout::{Align, Color, Justify, Size};
+use drip_code::views::{LOOK, Told, WHENS, named};
+
+const FIELDS: usize = LOOK.len();
+
+/// The bits of `WHENS`.
+pub const PRESSED: i64 = 1;
+pub const DARK: i64 = 1 << 4;
+pub const LESS_MOTION: i64 = 1 << 6;
+const _: () = assert!(WHENS.len() == 7);
+
+/// The value of one field. A name of the theme is still a negative number in it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Got {
+    Int(i64),
+    Num(f64),
+    Bool(bool),
+    /// Which case of an `enum`, and the number in it.
+    Case(i64, f64),
+    /// The place of the name in `Looks::families`, the size, and whether it's bold. Of a name in the theme, only the size counts.
+    Font(u32, f64, bool),
+}
+
+/// What is set, by the place in [`LOOK`].
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Set(pub [Option<Got>; FIELDS]);
+
+impl Set {
+    pub const NOTHING: Set = Set([None; FIELDS]);
+
+    pub fn got(&self, name: &str) -> Option<Got> {
+        let at = LOOK.iter().position(|it| *it == name);
+        self.0[at.expect("a field of `Look`")]
+    }
+
+    fn num(&self, name: &str) -> Option<f64> {
+        match self.got(name)? {
+            Got::Num(value) => Some(value),
+            // Also a `Moving` that stands still.
+            Got::Case(0, value) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn int(&self, name: &str) -> Option<i64> {
+        match self.got(name)? {
+            Got::Int(value) | Got::Case(value, _) => Some(value),
+            _ => None,
+        }
+    }
+
+    pub fn plain(&self, name: &str) -> Option<f32> {
+        self.num(name).map(|it| it as f32)
+    }
+
+    pub fn size(&self, name: &str) -> Option<Size> {
+        match self.got(name)? {
+            Got::Case(0, points) => Some(Size::Fixed(points as f32)),
+            Got::Case(1, _) => Some(Size::Fill(1.0)),
+            _ => Some(Size::Fit),
+        }
+    }
+
+    pub fn align(&self, name: &str) -> Option<Align> {
+        match self.int(name)? {
+            0 => Some(Align::Start),
+            1 => Some(Align::Centre),
+            2 => Some(Align::End),
+            _ => None,
+        }
+    }
+
+    pub fn justify(&self) -> Justify {
+        match self.int("justify") {
+            Some(1) => Justify::Centre,
+            Some(2) => Justify::End,
+            Some(3 | 4) => Justify::Between,
+            _ => Justify::Start,
+        }
+    }
+}
+
+struct Look {
+    /// 0 for one outside of a theme.
+    theme: i64,
+    /// The number of its part, or of its part and name.
+    number: i64,
+    sets: Vec<(i64, usize, Got)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Group {
+    Color,
+    Dark,
+    Space,
+    Corner,
+}
+
+#[derive(Default)]
+struct Theme {
+    number: i64,
+    from: i64,
+    values: Vec<(Group, i64, f64)>,
+    fonts: Vec<(i64, Got)>,
+}
+
+/// A colour of a theme, by its place in the table of the renderer.
+#[derive(Clone, Copy, PartialEq)]
+struct Place {
+    /// 0 is the one that the app has now.
+    theme: i64,
+    name: i64,
+}
+
+#[derive(Default)]
+pub struct Looks {
+    looks: Vec<Look>,
+    themes: Vec<Theme>,
+    families: Vec<String>,
+    places: Vec<Place>,
+    /// The theme of the app.
+    pub theme: i64,
+    /// Which of `WHENS` hold for the whole window.
+    pub now: i64,
+}
+
+/// What a line tells.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Theme,
+    Color,
+    Space,
+    Corner,
+    Font,
+    Look,
+    Set,
+}
+
+impl Looks {
+    /// Before those of another version.
+    pub fn clear(&mut self) {
+        self.looks.clear();
+        self.themes.clear();
+        self.places.clear();
+    }
+
+    /// Reads all that one start told, which `kind` knows the lines of.
+    pub fn learn(&mut self, tale: &Tale, mut kind: impl FnMut(u32) -> Option<Kind>) {
+        for line in 0..tale.len() {
+            let Some(kind) = kind(tale.effect(line)) else {
+                continue;
+            };
+            let number = tale.int(line, 0);
+            if kind == Kind::Look {
+                self.looks.push(Look {
+                    theme: number,
+                    number: tale.int(line, 1),
+                    sets: Vec::new(),
+                });
+            } else if kind == Kind::Theme {
+                self.themes.push(Theme {
+                    number,
+                    from: tale.int(line, 1),
+                    ..Theme::default()
+                });
+            } else if kind == Kind::Set {
+                let mut set = Set::NOTHING;
+                self.read(&mut tale.inputs(line).skip(1), &mut set);
+                if let Some(look) = self.looks.last_mut() {
+                    let all = set.0.iter().enumerate();
+                    look.sets
+                        .extend(all.filter_map(|(at, got)| Some((number, at, (*got)?))));
+                }
+            } else if kind == Kind::Font {
+                let font = self.font(&mut tale.inputs(line).skip(1));
+                if let (Some(theme), Some(font)) = (self.themes.last_mut(), font) {
+                    theme.fonts.push((number, font));
+                }
+            } else if let Some(theme) = self.themes.last_mut() {
+                let value = match tale.input(line, 1) {
+                    Told::Int(value) => value as f64,
+                    Told::Num(value) => value,
+                    _ => continue,
+                };
+                let dark = tale.input(line, 2) == Told::Bool(true);
+                let group = match kind {
+                    Kind::Color if dark => Group::Dark,
+                    Kind::Color => Group::Color,
+                    Kind::Corner => Group::Corner,
+                    _ => Group::Space,
+                };
+                theme.values.push((group, number, value));
+            }
+        }
+    }
+
+    /// Without a word from the app, the last theme counts that doesn't come from another one. The app's own are the last.
+    pub fn choose(&mut self) {
+        if !self.themes.iter().any(|it| it.number == self.theme) {
+            let first = self.themes.iter().rev().find(|it| it.from == 0);
+            self.theme = first.map_or(0, |it| it.number);
+        }
+    }
+
+    fn font<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
+        let (family, size, bold) = (inputs.next()?, inputs.next()?, inputs.next()?);
+        let (Told::Text(family), Told::Num(size), Told::Bool(bold)) = (family, size, bold) else {
+            return None;
+        };
+        let place = self.families.iter().position(|it| it == family);
+        let place = place.unwrap_or_else(|| {
+            self.families.push(family.to_owned());
+            self.families.len() - 1
+        });
+        Some(Got::Font(place as u32, size, bold))
+    }
+
+    /// Reads fields with their values, until something doesn't fit.
+    pub fn read<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>, set: &mut Set) {
+        while let Some(Told::Int(field)) = inputs.next() {
+            let Some(&name) = usize::try_from(field).ok().and_then(|it| LOOK.get(it)) else {
+                return;
+            };
+            let got = match name {
+                "font" => self.font(inputs),
+                "width" | "height" | "shadow" => case(inputs),
+                "opacity" | "scale" | "move" | "move_down" | "rotate" => {
+                    let got = case(inputs);
+                    // The track, which no renderer follows yet.
+                    inputs.next();
+                    got
+                }
+                _ => match inputs.next() {
+                    Some(Told::Int(value)) => Some(Got::Int(value)),
+                    Some(Told::Num(value)) => Some(Got::Num(value)),
+                    Some(Told::Bool(value)) => Some(Got::Bool(value)),
+                    _ => None,
+                },
+            };
+            if got.is_none() {
+                return;
+            }
+            set.0[field as usize] = got;
+        }
+    }
+
+    /// The themes that count for this one: itself, and those that it comes from. The first one of all is that of the language, for names that
+    /// no other has.
+    fn chain(&self, theme: i64) -> impl Iterator<Item = &Theme> {
+        let find = |number: i64| self.themes.iter().find(move |it| it.number == number);
+        let first = find(if theme == 0 { self.theme } else { theme });
+        // One that comes from itself doesn't build, but a module can say so.
+        let own = std::iter::successors(first, move |it| find(it.from)).take(self.themes.len());
+        own.chain(self.themes.first())
+    }
+
+    /// Adds what the looks of this part say about anything that is still open.
+    pub fn fill(&self, set: &mut Set, theme: i64, part: i64, name: i64, when: i64) {
+        for number in [name, part] {
+            if number < 0 {
+                continue;
+            }
+            for theme in self.chain(theme).map(|it| it.number) {
+                self.fill_from(set, theme, number, when);
+            }
+            self.fill_from(set, 0, number, when);
+        }
+    }
+
+    fn fill_from(&self, set: &mut Set, theme: i64, number: i64, when: i64) {
+        for only_sometimes in [true, false] {
+            let looks = self.looks.iter().rev();
+            for look in looks.filter(|it| it.theme == theme && it.number == number) {
+                for &(needs, field, got) in look.sets.iter().rev() {
+                    if (needs != 0) == only_sometimes && needs & when == needs {
+                        set.0[field].get_or_insert(got);
+                    }
+                }
+            }
+        }
+    }
+
+    fn value(&self, theme: i64, name: i64, group: Group) -> Option<f64> {
+        let mut themes = self.chain(theme);
+        themes.find_map(|theme| {
+            let mut values = theme.values.iter();
+            let found = values.find(|it| it.0 == group && it.1 == name);
+            found.map(|it| it.2)
+        })
+    }
+
+    pub fn space(&self, theme: i64, set: &Set, field: &str) -> f32 {
+        self.length(theme, set, field, Group::Space)
+    }
+
+    pub fn corner(&self, theme: i64, set: &Set) -> f32 {
+        self.length(theme, set, "corners", Group::Corner)
+    }
+
+    fn length(&self, theme: i64, set: &Set, field: &str, group: Group) -> f32 {
+        let value = set.num(field).unwrap_or(0.0);
+        let value = if value < 0.0 {
+            self.value(theme, value as i64, group).unwrap_or(0.0)
+        } else {
+            value
+        };
+        value as f32
+    }
+
+    /// The colour that was set, as itself or as its place in the table.
+    pub fn color(&mut self, theme: i64, set: &Set, field: &str) -> Color {
+        set.int(field)
+            .map_or(Color::None, |value| self.color_of(theme, value))
+    }
+
+    pub fn color_of(&mut self, theme: i64, value: i64) -> Color {
+        if value >= 0 {
+            return Color::Is(value as u32);
+        }
+        // The app's own theme can change, and then only the table does.
+        let theme = if theme == self.theme { 0 } else { theme };
+        let place = Place { theme, name: value };
+        let at = self.places.iter().position(|it| *it == place);
+        let at = at.unwrap_or_else(|| {
+            self.places.push(place);
+            self.places.len() - 1
+        });
+        Color::Named(at as u32)
+    }
+
+    /// The table for the renderer.
+    pub fn colors(&self) -> Vec<u32> {
+        let dark = self.now & DARK != 0;
+        let color = |place: &Place| {
+            let of = |group| self.value(place.theme, place.name, group);
+            // A dark one is only there when it's another one.
+            let value = dark.then(|| of(Group::Dark)).flatten();
+            value.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32
+        };
+        self.places.iter().map(color).collect()
+    }
+
+    /// The name, the size and whether it's bold.
+    pub fn font_of(&self, theme: i64, font: Option<Got>) -> (&str, f32, bool) {
+        let mut font = font.unwrap_or(Got::Font(0, named("body") as f64, false));
+        if let Got::Font(_, size, _) = font
+            && size < 0.0
+        {
+            let mut themes = self.chain(theme);
+            let found = themes.find_map(|theme| {
+                let found = theme.fonts.iter().find(|it| it.0 as f64 == size);
+                found.map(|it| it.1)
+            });
+            font = found.unwrap_or(Got::Font(u32::MAX, 16.0, false));
+        }
+        let Got::Font(family, size, bold) = font else {
+            unreachable!("only a font is set there");
+        };
+        let family = self.families.get(family as usize);
+        (family.map_or("", String::as_str), size as f32, bold)
+    }
+}
+
+fn case<'t>(inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
+    match (inputs.next()?, inputs.next()?) {
+        (Told::Int(case), Told::Num(value)) => Some(Got::Case(case, value)),
+        _ => None,
+    }
+}
