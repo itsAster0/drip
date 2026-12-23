@@ -99,16 +99,16 @@ impl<'t> Lower<'t> {
             (Type::Never, _) | (Type::Nil, Type::Maybe(_)) => self.zeros(to),
             (Type::Int, Type::Num) => vec![self.act(Op::ToNum, Raw::Num, &slots)],
             (Type::OrError(of, kind), Type::OrError(want, other)) if kind == other => {
-                let (failed, mut all, value) = self.parts(slots[0], of, *kind);
+                let (failed, mut all, value) = self.parts(slots, *kind);
                 all.insert(0, failed);
                 all.extend(self.adapt(value, of, want));
-                vec![self.pack(all)]
+                all
             }
             (_, Type::OrError(of, kind)) => {
                 let mut all = vec![self.bool(false)];
                 all.extend(self.zeros(&Type::named(*kind, &[])));
                 all.extend(self.adapt(slots, from, of));
-                vec![self.pack(all)]
+                all
             }
             (Type::Maybe(of), Type::Maybe(want)) if **of == Type::Int && **want == Type::Num => {
                 vec![slots[0], self.act(Op::ToNum, Raw::Num, &slots[1..])]

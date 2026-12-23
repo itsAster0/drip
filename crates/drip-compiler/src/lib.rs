@@ -19,7 +19,7 @@ pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
-pub use build::{Built, Run, build};
+pub use build::{Built, Line, Run, build};
 pub use check::{Checked, Source, check};
 pub use error::{Edit, Error, Note, Span, place, show_place};
 pub use fix::fix;

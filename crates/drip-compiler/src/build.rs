@@ -3,7 +3,7 @@
 use crate::emit;
 use crate::error::Error;
 use crate::inline::inline;
-use crate::ir::{Func, FuncId, Place};
+use crate::ir::{Func, FuncId, Place, Site};
 use crate::lower::{Made, OWN_MISTAKE, TOO_LARGE, apply, lower};
 use crate::typed::{App, Id};
 use drip_code::Checked;
@@ -17,6 +17,10 @@ pub struct Built<'t> {
     pub built_in: usize,
     /// Where each instruction of each function comes from.
     places: Vec<Vec<Place>>,
+    /// The calls of each function that were replaced by what they do.
+    sites: Vec<Vec<Site>>,
+    /// The declaration that each function comes from.
+    owners: Vec<Option<Id>>,
     pub(crate) made: Made<'t>,
     pub(crate) app: &'t App,
 }
@@ -51,49 +55,54 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
     let mut inlined = inline(&mut funcs, &all, &made.types);
 
     let mut consts = emit::Consts::default();
-    let mut codes: HashMap<FuncId, emit::Code> = HashMap::new();
-    let mut left = good(&made, &ids);
-    while let Some(id) = left.pop() {
-        let Some(func) = funcs.remove(&id) else {
-            continue;
-        };
-        let place = func.place;
-        let code = emit::function(func, &made.types, &mut consts).or_else(|| {
-            // It may have too many values at once only because of what was built in.
-            let before = inlined.before.remove(&id)?;
-            emit::function(before, &made.types, &mut consts)
-        });
-        match code {
-            Some(code) => {
-                left.extend(code.calls());
-                codes.insert(id, code);
+    let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();
+    let mut codes = loop {
+        let mut left = good(&made, &ids);
+        while let Some(id) = left.pop() {
+            if let Some(func) = funcs.remove(&id) {
+                chosen.insert(id, emit::choose(func, &made.types, &mut consts));
+                left.extend(chosen[&id].calls());
             }
-            None => made.errors.entry(id).or_default().push(Error {
-                code: TOO_LARGE,
-                file: place.file,
-                span: place.span,
-                message: "This has more values at once than a function can hold".into(),
-                fix: Some("split it into smaller functions".into()),
-                ..Error::default()
-            }),
         }
-    }
+        let lent = emit::lent(&chosen, &made.types);
+        // One that nobody can call any more isn't needed.
+        let called = called(&good(&made, &ids), &chosen);
+        let mut codes: Vec<(FuncId, emit::Code)> = vec![];
+        let mut again = false;
+        for id in called {
+            if let Some(code) = emit::finish(&chosen[&id], &made.types, &lent, id) {
+                codes.push((id, code));
+            } else if let Some(before) = inlined.before.remove(&id) {
+                // It may have too many values at once only because of what was built in.
+                funcs.insert(id, before);
+                again = true;
+            } else {
+                let place = chosen[&id].place();
+                made.errors.entry(id).or_default().push(Error {
+                    code: TOO_LARGE,
+                    file: place.file,
+                    span: place.span,
+                    message: "This has more values at once than a function can hold".into(),
+                    fix: Some("split it into smaller functions".into()),
+                    ..Error::default()
+                });
+                again = true;
+            }
+        }
+        if !again {
+            break codes;
+        }
+    };
 
-    // A function that is built in everywhere isn't called any more.
-    let mut called: BTreeSet<FuncId> = BTreeSet::new();
-    let mut left = good(&made, &ids);
-    while let Some(id) = left.pop() {
-        if called.insert(id) {
-            left.extend(codes[&id].calls());
-        }
-    }
     let mut numbers = HashMap::new();
-    let (mut funcs, mut places) = (vec![], vec![]);
-    for id in called {
-        let code = codes.remove(&id).expect("only a good function is reached");
+    let (mut funcs, mut places, mut sites) = (vec![], vec![], vec![]);
+    let mut owners = vec![];
+    for (id, code) in codes.drain(..) {
         numbers.insert(id, funcs.len());
         funcs.push(code.func);
         places.push(code.places);
+        sites.push(code.sites);
+        owners.push(chosen[&id].owner());
     }
     let module = emit::module(funcs, &numbers, &made.types, consts);
     let module = drip_code::check(module).map_err(|refused| {
@@ -131,9 +140,23 @@ pub fn build<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Error>> {
         runs,
         built_in: inlined.calls,
         places,
+        sites,
+        owners,
         made,
         app,
     })
+}
+
+/// These functions and all that they still call, in order.
+fn called(ids: &[FuncId], chosen: &HashMap<FuncId, emit::Chosen>) -> BTreeSet<FuncId> {
+    let mut called = BTreeSet::new();
+    let mut left = ids.to_vec();
+    while let Some(id) = left.pop() {
+        if called.insert(id) {
+            left.extend(chosen[&id].calls());
+        }
+    }
+    called
 }
 
 /// The ones that use nothing with an error.
@@ -150,11 +173,41 @@ impl Built<'_> {
         self.places.get(func)?.get(at).copied()
     }
 
-    /// Where the code ended with [`drip_code::Bug::Stop`], and why.
-    pub fn stop(&self, number: i32) -> Option<(Place, &'static str)> {
+    /// Why the code ended with [`drip_code::Bug::Stop`].
+    pub fn stop(&self, number: i32) -> Option<&'static str> {
         let stop = self.made.stops.get(usize::try_from(number).ok()?)?;
-        Some((stop.place, stop.why))
+        Some(stop.why)
     }
+
+    /// The lines that led to an instruction, from these places: the function and instruction itself, and then those of each caller.
+    /// A function that was built in has its line too. What only the language has is left out.
+    pub fn lines(&self, places: impl IntoIterator<Item = (usize, usize)>) -> Vec<Line> {
+        let language = self.app.files.len() - 1;
+        let mut lines = vec![];
+        for (func, at) in places {
+            let Some(mut place) = self.place(func, at) else {
+                continue;
+            };
+            loop {
+                let site = (place.site as usize)
+                    .checked_sub(1)
+                    .map(|at| self.sites[func][at]);
+                let owner = site.map_or(self.owners[func], |site| site.owner);
+                if let Some(decl) = owner.filter(|_| place.file != language) {
+                    lines.push(Line { place, decl });
+                }
+                let Some(site) = site else { break };
+                place = site.call;
+            }
+        }
+        lines
+    }
+}
+
+/// A line of the source, and the function or test that it's in.
+pub struct Line {
+    pub place: Place,
+    pub decl: Id,
 }
 
 impl Made<'_> {

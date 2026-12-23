@@ -77,6 +77,7 @@ fn build_all(app: &App, files: &[(&str, &str)]) {
                 let limits = Limits {
                     steps: 1000,
                     depth: 50,
+                    copies: 1000,
                     bytes: 1 << 16,
                     event: 1 << 13,
                 };

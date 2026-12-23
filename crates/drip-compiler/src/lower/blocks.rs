@@ -27,10 +27,10 @@ impl<'t> Lower<'t> {
         };
         if self.f.test.is_some() {
             let slots = self.zeros_of_test();
-            self.end(End::Give(Some(slots)));
+            self.end(End::Give(vec![slots]));
         } else if nothing {
             let slots = self.adapt(vec![], &Type::Nil, &result);
-            self.give(slots, &result);
+            self.give(slots);
         } else {
             self.stop("The end of a function that gives a value was reached");
         }
@@ -42,8 +42,8 @@ impl<'t> Lower<'t> {
             // What a test calls last can fail like any other call.
             let ty = self.ty(&value.ty);
             let slots = self.expr(value);
-            if let Type::OrError(of, kind) = &ty {
-                self.unfailed(slots[0], of, *kind, value.span);
+            if let Type::OrError(_, kind) = &ty {
+                self.unfailed(slots, *kind, value.span);
             }
             return self.give_nothing();
         }
@@ -64,14 +64,14 @@ impl<'t> Lower<'t> {
             }
             _ => {
                 let slots = self.expr_as(value, result);
-                self.give(slots, result);
+                self.give(slots);
             }
         }
     }
 
     /// Goes on with what a call gave, or ends the function with its error.
-    fn unfailed(&mut self, given: Slot, of: &Type, kind: Id, span: Span) -> Vec<Slot> {
-        let (failed, error, value) = self.parts(given, of, kind);
+    fn unfailed(&mut self, given: Vec<Slot>, kind: Id, span: Span) -> Vec<Slot> {
+        let (failed, error, value) = self.parts(given, kind);
         let (yes, no) = (self.block(), self.block());
         self.end(End::If {
             test: failed,
@@ -85,16 +85,7 @@ impl<'t> Lower<'t> {
     }
 
     /// Whether it failed, the error and the value of a `T!`.
-    pub(super) fn parts(
-        &mut self,
-        given: Slot,
-        of: &Type,
-        kind: Id,
-    ) -> (Slot, Vec<Slot>, Vec<Slot>) {
-        let types = self.types.failing(of, kind);
-        self.report_type();
-        let all: Vec<u16> = (0..types.len() as u16).collect();
-        let mut slots = self.fields(given, &all, &types);
+    pub(super) fn parts(&mut self, mut slots: Vec<Slot>, kind: Id) -> (Slot, Vec<Slot>, Vec<Slot>) {
         let errors = self.slots(&Type::named(kind, &[])).len();
         let value = slots.split_off(1 + errors);
         let error = slots.split_off(1);
@@ -584,7 +575,7 @@ impl<'t> Lower<'t> {
         let slots = self.expr(value);
         match &ty {
             Type::OrError(of, kind) => {
-                let (failed, error, value) = self.parts(slots[0], of, *kind);
+                let (failed, error, value) = self.parts(slots, *kind);
                 self.unless(failed, error, *kind, handler);
                 (value, (**of).clone())
             }
@@ -651,7 +642,7 @@ impl<'t> Lower<'t> {
         let mut values = vec![];
         for call in calls {
             let slots = self.expr(call);
-            let Type::OrError(of, kind) = self.ty(&call.ty) else {
+            let Type::OrError(_, kind) = self.ty(&call.ty) else {
                 return self.own_mistake(call.span, "a part of `together` that can't fail");
             };
             let to = if same { kind } else { self.types.error };
@@ -660,7 +651,7 @@ impl<'t> Lower<'t> {
                 None => self.new_slots(&Type::named(to, &[])),
             };
             error = Some(into.clone());
-            let (failed, why, value) = self.parts(slots[0], &of, kind);
+            let (failed, why, value) = self.parts(slots, kind);
             let (yes, no) = (self.block(), self.block());
             self.end(End::If {
                 test: failed,
@@ -716,8 +707,7 @@ impl<'t> Lower<'t> {
             let mut all = vec![self.bool(true)];
             all.extend(slots);
             all.extend(self.zeros(&of));
-            let one = self.pack(all);
-            self.end(End::Give(Some(one)));
+            self.give(all);
         }
         self.f.place = place;
     }
@@ -737,12 +727,12 @@ impl<'t> Lower<'t> {
         self.reports.insert(decl, report);
         self.f.test = Some(decl);
         let ty = self.raw(Raw::Record(record));
-        self.f.func.result = Some(self.raw(Raw::Opt(ty)));
+        self.f.func.results = vec![self.raw(Raw::Opt(ty))];
         self.body(&body.block);
     }
 
     fn zeros_of_test(&mut self) -> Slot {
-        let ty = self.f.func.result.expect("a test always gives a report");
+        let ty = self.f.func.results[0];
         self.fresh(What::Do(Op::Nil), ty, vec![])
     }
 
@@ -778,9 +768,9 @@ impl<'t> Lower<'t> {
         from.extend(values);
         let ty = self.raw(Raw::Record(record));
         let one = self.fresh(What::New(fields), ty, from);
-        let ty = self.f.func.result.expect("a test always gives a report");
+        let ty = self.f.func.results[0];
         let some = self.fresh(What::Do(Op::Some), ty, vec![one]);
-        self.end(End::Give(Some(some)));
+        self.end(End::Give(vec![some]));
     }
 
     /// How many slots of a value a report has: none of a private one.

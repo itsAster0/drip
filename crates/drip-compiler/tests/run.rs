@@ -6,6 +6,7 @@ use drip_vm::{Limits, Vm};
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
     depth: 10_000,
+    copies: 10_000_000,
     bytes: 1 << 26,
     event: 1 << 20,
 };
@@ -42,13 +43,11 @@ fn run(text: &str) -> String {
     };
     let mut vm = Vm::new(built.module.clone(), LIMITS);
     match vm.run(func, &[]) {
-        Err(bug) => format!("bug {bug:?}"),
-        Ok(value) => {
-            let text = match (value, built.module.funcs[func].result) {
-                (Some(value), Some(ty)) => vm.show(value, ty),
-                _ => String::new(),
-            };
-            match built.show(main, &text) {
+        Err(failure) => format!("bug {:?}", failure.bug),
+        Ok(values) => {
+            let both = values.iter().zip(&built.module.funcs[func].results);
+            let results: Vec<String> = both.map(|(&value, &ty)| vm.show(value, ty)).collect();
+            match built.show(main, &results) {
                 Ok(text) => text,
                 Err(message) => format!("error {message}"),
             }
