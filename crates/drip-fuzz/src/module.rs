@@ -156,6 +156,8 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
         })
         .collect();
     let mut changed = vec![];
+    let alone =
+        |sig: &Sig| sig.inputs.len() == usize::from(sig.inside.is_some()) && sig.results.is_empty();
     // This engine doesn't fetch, but the bytes and the check know sources.
     let fetch = &sigs[tasks - 1];
     if fetch.inputs.len() == usize::from(fetch.inside.is_some()) {
@@ -180,10 +182,9 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 first: true,
             });
         }
-        let alone =
-            |sig: &Sig| sig.inside == inside && sig.inputs == inputs && sig.results.is_empty();
+        // In any kind of scope
         changed = (0..tasks as u32)
-            .filter(|&at| alone(&sigs[at as usize]))
+            .filter(|&at| alone(&sigs[at as usize]) && rng.percent(50))
             .collect();
         m.sources.push(Source {
             fetch: tasks as u32 - 1,
@@ -202,8 +203,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
     // This engine starts them like all others.
     for (at, start) in m.starts.iter_mut().enumerate() {
         let sig = &sigs[at];
-        let alone = sig.inputs.len() == usize::from(sig.inside.is_some()) && sig.results.is_empty();
-        if alone && !changed.contains(&(at as u32)) {
+        if alone(sig) && !changed.contains(&(at as u32)) {
             let when = rng.below(3);
             (start.after, start.every) = (when == 0, when == 1);
         }

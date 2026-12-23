@@ -607,9 +607,11 @@ def fetching (change : Source → Source := id) : ByteArray :=
   let bools (n : Nat) : Func := { results := .replicate n 1, regs := .replicate n 1, code := #[i .Stop] }
   let time : Func := { results := #[1, 0], regs := #[1, 0], code := #[i .Stop] }
   { app with
-    funcs := app.funcs ++ #[time, bools 1]
+    funcs := app.funcs ++ #[time, bools 1, { inputs := 1, lent := #[false], regs := #[2], inside := true, code := #[ret] },
+      { inputs := 1, lent := #[false], regs := #[2], code := #[ret] }]
     states := app.states.append #[{ name := "updated", first := 5 }, { name := "old", first := 6 }, { name := "loading", first := 6 }]
-    starts := app.starts.append #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 }]
+    starts := app.starts.append #[{ name := "fetch", func := 4 }, { name := "changed", func := 0 },
+      { name := "inside", func := 7 }, { name := "takes", func := 8 }]
     sources := #[change { fetch := 1, value := 0, updated := 2, old := 3, loading := 4, fresh := 1, changed := #[2] }] }.bytes
 
 /-- `Card { id: int, note: text?, stars: int?, mood: Mood }` with `enum Mood { calm, loud(why: text, at: int) }`, a list of
@@ -682,6 +684,9 @@ def asking : List (String × ByteArray) := [
   ("refused", fetching ({ · with error := 9 })),
   ("refused", fetching ({ · with fetch := 0 })),
   ("refused", fetching ({ · with changed := #[1] })),
+  ("asks", fetching ({ · with changed := #[2, 3] })),
+  ("refused", fetching ({ · with changed := #[4] })),
+  ("refused", fetching ({ · with fetch := 3 })),
   -- Opening one of many changes nothing.
   ("asks", { app with
     scopes := #[{ name := "Account", parent := 0, key := #[0], many := true }]

@@ -446,13 +446,13 @@ def Module.checkSource (m : Module) (s : Source) : Bool :=
       state.scope == value.scope && (m.funcs[state.first.toNat]?).any fun f => f.results.map m.ty == types.map some
     let time (k : UInt32) : Bool := k == 0 || holds (k.toNat - 1) #[.int]
     let start (k : UInt32) (ok : Func → Bool) : Bool := (m.starts[k.toNat]?).any fun s =>
-      !s.after && (m.funcs[s.func.toNat]?).any fun f => ok f &&
-        (if value.scope == 0 then f.inputs == 0
-         else f.inside && f.inputs == 1 && m.reg f 0 == some (.scope value.scope))
+      !s.after && (m.funcs[s.func.toNat]?).any ok
     holds s.updated.toNat #[.bool, .int] && holds s.old.toNat #[.bool] && holds s.loading.toNat #[.bool] &&
     (m.states[s.error.toNat]?).any (·.scope == value.scope) &&
-    time s.fresh && time s.keep && start s.fetch (fun f => (f.results[0]?.bind m.ty) == some .bool) &&
-    s.changed.all fun k => start k (·.results.size == 0)
+    time s.fresh && time s.keep && start s.fetch (fun f => (f.results[0]?.bind m.ty) == some .bool &&
+      (if value.scope == 0 then f.inputs == 0
+       else f.inside && f.inputs == 1 && m.reg f 0 == some (.scope value.scope))) &&
+    s.changed.all fun k => start k fun f => f.inputs.toNat == f.inside.toNat && f.results.size == 0
 
 def Module.checkTables (m : Module) : Bool :=
   Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
