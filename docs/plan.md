@@ -162,7 +162,8 @@ saving leaves either all of an event's changes or none.
 
 - [ ] `screen`, `view`, `list`, `page`, `ask`
 - [x] Layout, and rows made only near what can be seen
-- [ ] Looks, themes and behaviours. Motion when a part comes and goes
+- [ ] Looks, themes and behaviours. Motion when a part comes and goes. First decide what of [the proposal for motion](later.md#motion)
+      is in version 1, and how it's written
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
@@ -195,7 +196,7 @@ real script is taken out again.
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [ ] Bytes for a part that follows the finger, for where a tap was, for the end of a motion, and for a screen that follows
-      the back gesture
+      the back gesture. The same for scrolling, and places where a drag comes to rest, see [motion](later.md#motion)
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept

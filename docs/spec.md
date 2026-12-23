@@ -910,7 +910,8 @@ conversions, global names, and hooks that change state when a value changes.
 - Two scopes of the same kind open at once.
 - Widgets and the lock screen: what to show at which time, worked out before.
 - How a plugin's own view, such as a web page, scrolls and clips inside our parts.
-- Animation, drags and sheets. All of them as built-in functions and inputs, without new words.
+- Animation, drags and sheets. All of them as built-in functions and inputs, without new words. The owner's proposal is in
+  [later.md](later.md#motion).
 - Work that a screen repeats on every draw, such as sorting a long list. The compiler could keep the last
   answer of a function that only reads.
 - How a fetched record says that a field was left out, for merging.

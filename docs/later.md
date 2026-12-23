@@ -89,6 +89,68 @@ What each has to get right:
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
 
+## Motion
+
+The owner's proposal of 23 December 2026 for an open question of the [spec](spec.md#still-open), with changes. It's decided when the
+looks of [step 7](plan.md#7-screens-without-a-phone) are designed, and the bytes for fingers in step 9. No code here is final.
+
+**The goal: as flexible as Jetpack Compose, and always smooth.** Motion is described as data and the renderer runs every frame. It
+always has a target, so no frame waits for the engine. Given up on purpose: any code of an app in every frame.
+
+| Nr | Layer | Example | Proposed for |
+|---|---|---|---|
+| 1 | Coming, going and changing, with a time and curve or a spring. A row that moves does it by itself | `enter` `exit` `transition` | Version 1. The bytes are [there](screen.md#present-what-changed) |
+| 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
+| 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
+| 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
+| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. It needs `go` and the back gesture first |
+| 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
+| 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
+
+**Rules**
+
+- No script runs in a frame. Motion changes `opacity`, `move`, `scale`, rotation and colour, so nothing is laid out again.
+- When it's interrupted, it goes on from where the part is now.
+- "Remove animations" and `less_motion` count without being asked for. What follows a finger still does.
+- Tests count late frames.
+
+### One track for layers 2, 3, 4 and 6
+
+**A track is a list of points: for this input, this value.** The input is the time, a finger or a place in a scroll. Between two
+points the renderer draws a straight line, and outside of them it stays at the last one or starts again.
+
+- Steps are a few points. A mapping from scrolling is two.
+- **A function is worked out before it's needed**, at 64 places of its input, and only the points are sent. For `wobble` they are at most
+  0.04 degrees off. So the renderer never runs code, the check on the phone needs no new rule, and the function may use anything that a
+  pure one may, also a list.
+- Points are data, so a theme can hold them, also one from a user.
+- The cost of a frame is known: find two points and mix them.
+
+What a track can't do is a value that depends on two moving things at once, or on how fast the finger was. For the second there are
+springs, which start with the speed of the finger. If a real screen needs the first, the way is a small checked program in the
+renderer, as the first proposal had it for layer 4.
+
+### Places to rest
+
+The proposal has nothing for the moment when the finger lets go. A sheet stops at half or at the top, and a pager at a page. If the
+engine picks the place, that frame waits for it. So a drag gets its **places to rest** in advance, as data. The renderer takes the
+nearest one in the direction of the finger, moves there with a spring, and says where it came to rest. The pager in number 11
+[above](#plugins-after-the-language) needs just this.
+
+### Where the proposal doesn't fit
+
+| The proposal | Against | Way out |
+|---|---|---|
+| `0%:` in a list of steps, `0..120 -> 1..0`, `go(..) with .shared(..)` | The spec wants no new words here. `0..120` leaves out 120, and `->` stands before a result | Functions with named inputs |
+| `look header` reads `scroll.offset` | A theme can't know which list is meant | Only in a view or a [behaviour](spec.md#behaviours), as `move: drag.x` now |
+| `look icon` calls `wobble` | A theme [holds no code](spec.md#themes-and-looks), and can come from a user | The points of a track, worked out when the app is built |
+| Only `opacity`, `move`, `scale`, rotation and colour change | `place` has a motion for width and height too, and a card that opens needs it | The engine works out the last layout once. Only the edge of the part moves, and what is inside doesn't break its lines anew |
+| `rotate` | No look and no byte has it | Both get it together with tracks |
+| Late frames are measured on a real graphics chip | Only the emulator may be used, and that one draws with the processor | Tests count script runs and layouts during a motion, which must be 0. Real frames need a phone that the owner chooses |
+
+**New bytes** in [screen.md](screen.md): a table of tracks, as for motions. For a node: which value follows which track, and what its
+input is. For a drag: its places to rest. And an event that says a motion has ended, so that a part that goes stays until then.
+
 ## A release manager
 
 An idea for when every step of the [plan](plan.md) is done, also the comparison with Mate. It changes nothing in step 10.
