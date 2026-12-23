@@ -29,12 +29,12 @@ impl Body {
         (self.regs.len() - 1) as u8
     }
 
-    /// Adds `op a b c`. What an instruction doesn't use is 0.
-    fn put(&mut self, op: Op, a: u8, b: u8, c: u8) {
-        self.put_k(op, a, b, c, 0);
+    /// Adds `op a b c`. What an instruction doesn't use is 0. Gives its own place, for `land`.
+    fn put(&mut self, op: Op, a: u8, b: u8, c: u8) -> usize {
+        self.put_k(op, a, b, c, 0)
     }
 
-    /// The same with a constant or a place to jump to. Gives its own place, for `land`.
+    /// The same with a constant or a place to jump to.
     fn put_k(&mut self, op: Op, a: u8, b: u8, c: u8, k: i32) -> usize {
         self.code.push(Ins { op, a, b, c, k });
         self.code.len() - 1
@@ -57,7 +57,8 @@ impl Body {
             nums: nums.to_vec(),
             funcs: vec![Func {
                 inputs: 1,
-                result: Some(result),
+                lent: vec![false],
+                results: vec![result],
                 regs: self.regs,
                 code: self.code,
             }],
@@ -69,12 +70,13 @@ impl Body {
 /// `fib(n)`, which calls itself twice.
 pub fn calls() -> Module {
     let mut f = Body::default();
-    let [n, x, y] = [INT; 3].map(|t| f.reg(t));
+    // The input of a call is right after its result.
+    let [n, x, y, input] = [INT; 4].map(|t| f.reg(t));
     let small = f.put_k(Op::JumpLtIK, n, 0, 2, 0);
-    f.put_k(Op::AddIK, x, n, 0, -1);
-    f.put_k(Op::Call, x, x, 0, 0);
-    f.put_k(Op::AddIK, y, n, 0, -2);
-    f.put_k(Op::Call, y, y, 0, 0);
+    f.put_k(Op::AddIK, y, n, 0, -1);
+    f.put_k(Op::Call, x, 0, 0, 0);
+    f.put_k(Op::AddIK, input, n, 0, -2);
+    f.put_k(Op::Call, y, 0, 0, 0);
     f.put(Op::AddI, n, x, y);
     f.land(small);
     f.put(Op::Ret, n, 0, 0);
@@ -85,6 +87,8 @@ pub fn calls() -> Module {
 pub fn whole() -> Module {
     let mut f = Body::default();
     let [n, i, x, t] = [INT; 4].map(|t| f.reg(t));
+    f.put(Op::Int, i, 0, 0);
+    f.put(Op::Int, t, 0, 0);
     let none = f.put_k(Op::JumpLeI, n, i, 0, 0);
     let top = f.here();
     f.put_k(Op::RemIK, x, i, 0, 7);
@@ -102,6 +106,8 @@ pub fn decimals() -> Module {
     let [x, t, shrink, half] = [NUM; 4].map(|t| f.reg(t));
     f.put_k(Op::Num, shrink, 0, 0, 0);
     f.put_k(Op::Num, half, 0, 0, 1);
+    f.put(Op::Int, i, 0, 0);
+    f.put_k(Op::Num, t, 0, 0, 2);
     let none = f.put_k(Op::JumpLeI, n, i, 0, 0);
     let top = f.here();
     f.put(Op::ScaleN, x, i, half);
@@ -109,7 +115,7 @@ pub fn decimals() -> Module {
     f.put_k(Op::Loop, i, n, 0, top);
     f.land(none);
     f.put(Op::Ret, t, 0, 0);
-    f.module(NUM, &[0.999, 0.5])
+    f.module(NUM, &[0.999, 0.5, 0.0])
 }
 
 /// Makes a list of n numbers, which has to be more than 1, and sorts it by swapping neighbours n times over.
@@ -120,6 +126,7 @@ pub fn sort() -> Module {
     let list = f.reg(INTS);
 
     f.put(Op::NewL, list, 0, 0);
+    f.put(Op::Int, i, 0, 0);
     let fill = f.here();
     f.put_k(Op::MulIK, x, i, 0, 7919);
     f.put_k(Op::RemIK, x, x, 0, 1009);
@@ -127,6 +134,7 @@ pub fn sort() -> Module {
     f.put_k(Op::Loop, i, n, 0, fill);
 
     f.put_k(Op::AddIK, last, n, 0, -1);
+    f.put(Op::Int, round, 0, 0);
     let again = f.here();
     f.put_k(Op::Int, i, 0, 0, 0);
     let step = f.here();
@@ -140,22 +148,37 @@ pub fn sort() -> Module {
     f.put_k(Op::Loop, i, last, 0, step);
     f.put_k(Op::Loop, round, n, 0, again);
 
-    f.put_k(Op::Int, i, 0, 0, 0);
+    f.put(Op::Int, t, 0, 0);
+    f.put_k(Op::Int, i, 0, 0, -1);
+    let start = f.put(Op::Jump, 0, 0, 0);
     let sum = f.here();
-    f.put(Op::GetL, x, list, i);
     f.put(Op::MulI, x, x, i);
     f.put(Op::AddI, t, t, x);
-    f.put_k(Op::Loop, i, n, 0, sum);
+    f.land(start);
+    f.put_k(Op::Each, x, list, i, sum);
     f.put(Op::Ret, t, 0, 0);
     f.module(INT, &[])
 }
 
+/// How a sum over the records goes.
+#[derive(Clone, Copy)]
+pub enum Sum {
+    /// `list.sum(x => x.likes)`, which is one instruction.
+    Whole,
+    /// `for x in list` with `t += x.likes`.
+    Each,
+    /// The same with `list[i].likes`.
+    Place,
+}
+
 /// Makes 10,000 records and adds up one field of all of them, n times over. Gives the last sum.
 /// The records are made in the same run, so the time of one sum is what a larger n adds.
-pub fn fields() -> Module {
+pub fn fields(how: Sum) -> Module {
     let mut f = Body::default();
     // `New` takes its fields from neighbours: title, body, likes.
     let [n, round, i, count, x, t, title, body, likes] = [INT; 9].map(|t| f.reg(t));
+    f.put(Op::Int, round, 0, 0);
+    f.put(Op::Int, likes, 0, 0);
     let card = f.reg(CARD);
     let cards = f.reg(CARDS);
 
@@ -169,13 +192,29 @@ pub fn fields() -> Module {
     f.put_k(Op::Loop, likes, count, 0, fill);
 
     let again = f.here();
-    f.put_k(Op::Int, t, 0, 0, 0);
-    f.put_k(Op::Int, i, 0, 0, 0);
-    let step = f.here();
-    f.put(Op::GetL, card, cards, i);
-    f.put_k(Op::GetF, x, card, 0, 2);
-    f.put(Op::AddI, t, t, x);
-    f.put_k(Op::Loop, i, count, 0, step);
+    match how {
+        Sum::Whole => {
+            f.put_k(Op::SumF, t, cards, 0, 2);
+        }
+        Sum::Each => {
+            f.put(Op::Int, t, 0, 0);
+            f.put_k(Op::Int, i, 0, 0, -1);
+            let start = f.put(Op::Jump, 0, 0, 0);
+            let step = f.here();
+            f.put_k(Op::GetF, x, card, 0, 2);
+            f.put(Op::AddI, t, t, x);
+            f.land(start);
+            f.put_k(Op::Each, card, cards, i, step);
+        }
+        Sum::Place => {
+            f.put(Op::Int, t, 0, 0);
+            f.put(Op::Int, i, 0, 0);
+            let step = f.here();
+            f.put_k(Op::GetLF, x, cards, i, 2);
+            f.put(Op::AddI, t, t, x);
+            f.put_k(Op::Loop, i, count, 0, step);
+        }
+    }
     f.put_k(Op::Loop, round, n, 0, again);
     f.put(Op::Ret, t, 0, 0);
     f.module(INT, &[])
@@ -187,14 +226,16 @@ mod tests {
 
     #[test]
     fn jumps_and_ends_are_in_place() {
-        for module in [calls(), whole(), decimals(), sort(), fields()] {
+        let sums = [Sum::Whole, Sum::Each, Sum::Place].map(fields);
+        let others = [calls(), whole(), decimals(), sort()];
+        for module in others.into_iter().chain(sums) {
             for func in &module.funcs {
                 let end = func.code.last().unwrap();
-                assert!(matches!(end.op, Op::Ret | Op::RetNone | Op::Stop));
+                assert!(matches!(end.op, Op::Ret | Op::Stop));
                 for (at, ins) in func.code.iter().enumerate() {
                     let to = ins.k as usize;
                     match ins.op {
-                        Op::Loop | Op::Back => assert!(to <= at),
+                        Op::Loop | Op::Back | Op::Each => assert!(to <= at),
                         Op::Jump | Op::JumpLtIK | Op::JumpLtI | Op::JumpLeI => {
                             assert!(to > at && to < func.code.len());
                         }

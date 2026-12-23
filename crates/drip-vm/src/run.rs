@@ -8,11 +8,14 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// Where the registers of the first function are in `Vm::stack`. Before them is room for 8 results, which is the most.
 pub const FIRST: usize = 8;
 
-/// The low half of `left`. Its first bit stays 0, and so does the first of the upper half, so that one test after
-/// taking a step and a call from them finds out if either was used up.
-const STEPS: u64 = i32::MAX as u64;
-const ONE_CALL: u64 = 1 << 32;
-const USED_UP: u64 = 1 << 63 | 1 << 31;
+/// `left` counts calls in its low 30 bits and steps in those above. The first bit of each part stays 0, so that one test
+/// after taking a step and a call finds out if either was used up. A call is 1 and a step is small too, because the
+/// processor takes small numbers right from the instruction.
+const ONE_STEP: u64 = 1 << 30;
+const CALLS: u64 = ONE_STEP - 1;
+const MOST_CALLS: u64 = CALLS >> 1;
+const MOST_STEPS: u64 = i64::MAX as u64 >> 30;
+const USED_UP: u64 = 1 << 63 | 1 << 29;
 
 /// The first two steps of `Vm::code`. The first function goes back to these, as if the first was its `Call`. So going
 /// back needs no test for the end.
@@ -53,10 +56,10 @@ impl Vm {
         let code = self.code.as_ptr();
         let funcs = self.funcs.as_ptr();
         self.stack[FIRST - 1] = way_back(0, 0);
-        // Calls that may still go inside this one, and in the low half steps. Together they take one register, and the
-        // loop has few. The other steps are in `later`. When cleanup is due, all of them go there, so that `Call`,
-        // `Back` and `Loop` find out about it without a second test.
-        let mut left = u64::from(self.limits.depth - 1).min(STEPS) << 32;
+        // Calls that may still go inside this one, and steps. Together they take one register, and the loop has few. The other
+        // steps are in `later`. When cleanup is due, all of them go there, so that `Call`, `Back`, `Loop` and `Each` find out
+        // about it without a second test.
+        let mut left = u64::from(self.limits.depth - 1).min(MOST_CALLS);
         let mut used = Used {
             module: &self.module,
             slots: &self.slots,
@@ -68,7 +71,8 @@ impl Vm {
         *later = self.limits.steps;
 
         // SAFETY: only `check` makes a `Checked`, and its rules promise that
-        // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on;
+        // - `i` stays in the code: jumps lead into the same function, and its last instruction never goes on. The second of two
+        //   that `load` joined is the next one or the one that the first jumps to;
         // - registers are below the number that the function has, and constants, functions and fields exist;
         // - a register is only read where its state isn't `Unset`, and then it holds a value of its type. So what it points
         //   to is in its table. Cleanup keeps that, because it starts from all registers that are set (see "Cleanup").
@@ -137,8 +141,8 @@ impl Vm {
             macro_rules! made {
                 () => {
                     if heap.is_due() {
-                        *later += left & STEPS;
-                        left &= !STEPS;
+                        *later += left / ONE_STEP;
+                        left &= CALLS;
                     }
                 };
             }
@@ -160,7 +164,7 @@ impl Vm {
             // states before this instruction.
             macro_rules! step {
                 () => {
-                    if left & STEPS == 0 {
+                    if left < ONE_STEP {
                         if *later == 0 {
                             break Bug::Time;
                         }
@@ -169,13 +173,12 @@ impl Vm {
                         {
                             break bug;
                         }
-                        let some = STEPS.min(*later);
+                        let some = MOST_STEPS.min(*later);
                         *later -= some;
-                        left |= some;
-                        left -= 1;
+                        left += (some - 1) * ONE_STEP;
                         made!();
                     } else {
-                        left -= 1;
+                        left -= ONE_STEP;
                     }
                 };
             }
@@ -183,13 +186,63 @@ impl Vm {
             macro_rules! with_steps {
                 ($steps:expr, $what:expr) => {{
                     let steps = $steps as u64;
-                    if steps > 0 && steps > *later + (left & STEPS) {
+                    if steps > 0 && steps > *later + left / ONE_STEP {
                         break Bug::Time;
                     }
                     $what;
                     if steps > 0 {
-                        *later = *later + (left & STEPS) - steps;
-                        left &= !STEPS;
+                        *later = *later + left / ONE_STEP - steps;
+                        left &= CALLS;
+                    }
+                }};
+            }
+            macro_rules! call {
+                () => {{
+                    let after = left.wrapping_sub(ONE_STEP + 1);
+                    if after & USED_UP == 0 {
+                        left = after;
+                    } else {
+                        step!();
+                        if left & CALLS == 0 {
+                            break Bug::Depth;
+                        }
+                        left -= 1;
+                    }
+                    let size = (usize::from((*i).c) + 1) * size_of::<u64>();
+                    r = r.byte_add(size);
+                    *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
+                    jump!()
+                }};
+            }
+            macro_rules! back {
+                ($way_back:expr) => {{
+                    let (at, size) = caller($way_back);
+                    left += 1;
+                    i = code.byte_add(at);
+                    r = r.byte_sub(size);
+                    continue;
+                }};
+            }
+            // With one result, which takes the place of the way back.
+            macro_rules! ret {
+                ($value:expr) => {{
+                    let value = $value;
+                    let way_back = *r.sub(1);
+                    *r.sub(1) = value;
+                    back!(way_back)
+                }};
+            }
+            macro_rules! each {
+                (|$item:ident| $then:expr) => {{
+                    step!();
+                    let Some(at) = int!(c!()).checked_add(1) else {
+                        break Bug::Overflow;
+                    };
+                    c!() = at.cast_unsigned();
+                    let list = heap.lists.get_unchecked(b!() as usize);
+                    if let Some(&$item) = list.items.get(at as usize) {
+                        a!() = $item;
+                        $then
                     }
                 }};
             }
@@ -209,8 +262,12 @@ impl Vm {
                 let cleaned = clean(heap, &mut used, i, r, true);
                 cleaned.map_err(|bug| failure(&used, bug, i, r))?;
             }
+            i = i.sub(1);
             loop {
                 let bug = loop {
+                    // Here, all instructions end in the same way, also those that jump. So the compiler can put a copy of it at the
+                    // end of each. There is something before every function, at least `END`.
+                    i = i.add(1);
                     match (*i).op {
                         Do::Int => a!() = i64::from((*i).k).cast_unsigned(),
                         Do::IntK => a!() = (*ints.add((*i).k as usize)).cast_unsigned(),
@@ -333,6 +390,13 @@ impl Vm {
                                 jump!()
                             }
                         }
+                        // `JumpLtIK` to a `Ret1`.
+                        Do::LtRet => {
+                            if int!(a!()) < i64::from((*i).c) {
+                                i = i.offset((*i).k as isize + 1);
+                                ret!(a!())
+                            }
+                        }
                         Do::Loop => {
                             step!();
                             set_int!(int!(a!()).checked_add(1));
@@ -356,31 +420,32 @@ impl Vm {
                             a!() = if value == SOME_ZERO { 0 } else { value };
                         }
 
-                        Do::Call => {
-                            let after = left.wrapping_sub(ONE_CALL + 1);
-                            if after & USED_UP == 0 {
-                                left = after;
-                            } else {
-                                step!();
-                                if left < ONE_CALL {
-                                    break Bug::Depth;
-                                }
-                                left -= ONE_CALL;
-                            }
-                            let size = (usize::from((*i).c) + 1) * size_of::<u64>();
-                            r = r.byte_add(size);
-                            *r.sub(1) = way_back(i.byte_offset_from_unsigned(code), size);
-                            jump!()
-                        }
+                        Do::Call => call!(),
                         Do::Ret => {
-                            let (at, size) = caller(*r.sub(1));
-                            let results = usize::from((*i).b);
-                            // The ones of the caller end where this frame starts, so the two don't overlap.
-                            let from = r.add(usize::from((*i).a));
-                            r.sub(results).copy_from_nonoverlapping(from, results);
-                            left += ONE_CALL;
-                            i = code.byte_add(at);
-                            r = r.byte_sub(size);
+                            // The results of the caller end where this frame starts, so the two don't overlap. Each is read
+                            // before the way back is lost, which is in the place of the last one.
+                            let (from, results) = (r.add(usize::from((*i).a)), usize::from((*i).b));
+                            let way_back = *r.sub(1);
+                            for at in 0..results {
+                                *r.sub(results - at) = *from.add(at);
+                            }
+                            back!(way_back)
+                        }
+                        Do::Ret1 => {
+                            ret!(a!())
+                        }
+                        // `AddI` and then `Ret` of its sum.
+                        Do::AddRet => {
+                            let Some(sum) = int!(b!()).checked_add(int!(c!())) else {
+                                break Bug::Overflow;
+                            };
+                            ret!(sum.cast_unsigned())
+                        }
+                        // `AddIK` and then `Call`.
+                        Do::AddCall => {
+                            set_int!(int!(b!()).checked_add(i64::from((*i).k)));
+                            i = i.add(1);
+                            call!()
                         }
                         Do::End => return Ok(()),
                         Do::Stop => break Bug::Stop((*i).k),
@@ -435,18 +500,13 @@ impl Vm {
                             let column = heap.columns.get_unchecked((*i).k as usize);
                             a!() = *column.get_unchecked(row as usize);
                         }
-                        Do::Each => {
-                            step!();
-                            let Some(at) = int!(c!()).checked_add(1) else {
-                                break Bug::Overflow;
-                            };
-                            c!() = at.cast_unsigned();
-                            let list = heap.lists.get_unchecked(b!() as usize);
-                            if let Some(&item) = list.items.get(at as usize) {
-                                a!() = item;
-                                jump!()
-                            }
-                        }
+                        Do::Each => each!(|_item| jump!()),
+                        // `Each`, and then the `GetF` that it jumps to.
+                        Do::EachF => each!(|item| {
+                            i = i.offset((*i).k as isize + 1);
+                            let column = heap.columns.get_unchecked((*i).k as usize);
+                            a!() = *column.get_unchecked(item as usize);
+                        }),
                         Do::SumI => with_steps!(
                             list_len!(b!()) / 64,
                             set_int!(heap.sum_ints(b!(), (*i).k as usize))
@@ -539,13 +599,13 @@ impl Vm {
                             made!();
                         }),
                     }
-                    i = i.add(1);
                 };
                 // Without memory it cleans up and does the instruction again. Until that is done it changes no register, and in
                 // memory only what doesn't matter.
                 if bug != Bug::Memory || make_room(heap, &mut used, i, r).is_err() {
                     return Err(failure(&used, bug, i, r));
                 }
+                i = i.sub(1);
             }
         }
     }

@@ -9,12 +9,10 @@ pub fn load(module: Module) -> impl FnMut(i64) -> u64 {
     let limits = Limits {
         steps: 100_000_000,
         depth: 200,
+        copies: 100_000_000,
         bytes: 64 << 20,
         event: 1 << 20,
     };
     let mut vm = Vm::new(module, limits);
-    move |n| {
-        let answer = vm.run(0, &[n as u64]).expect("a trial had a bug");
-        answer.expect("a trial has a result")
-    }
+    move |n| vm.run(0, &[n as u64]).expect("a trial had a bug")[0]
 }

@@ -5,6 +5,7 @@ mod engine;
 mod plain;
 mod programs;
 
+use programs::Sum;
 use std::collections::HashMap;
 use std::hint::black_box;
 use std::process::Command;
@@ -51,21 +52,23 @@ fn drip() -> Round {
     };
     let mut decimals = engine::load(programs::decimals());
     // The records are made in the same run, so their time is taken off.
-    let once = whole(programs::fields(), 1);
-    let more = whole(programs::fields(), 1 + SUMS);
-    assert_eq!(once.answer, more.answer);
+    let fields = |how| {
+        let once = whole(programs::fields(how), 1);
+        let more = whole(programs::fields(how), 1 + SUMS);
+        assert_eq!(once.answer, more.answer);
+        Timed {
+            time: (more.time - once.time) / SUMS as f64,
+            answer: more.answer,
+        }
+    };
     named([
         ("calls", whole(programs::calls(), 27)),
         ("loop", whole(programs::whole(), 1_000_000)),
         ("sort", whole(programs::sort(), 400)),
         ("decimals", median(|| f64::from_bits(decimals(1_000_000)))),
-        (
-            "fields",
-            Timed {
-                time: (more.time - once.time) / SUMS as f64,
-                answer: more.answer,
-            },
-        ),
+        ("fields", fields(Sum::Each)),
+        ("fields by place", fields(Sum::Place)),
+        ("fields in one instruction", fields(Sum::Whole)),
     ])
 }
 
@@ -128,12 +131,23 @@ fn main() {
         "| Trial | Drip | Luau interpreter | Luau native | Plain Rust | Drip / Luau interpreter | Drip / Rust |"
     );
     println!("|---|---|---|---|---|---|---|");
-    for name in ["calls", "loop", "sort", "decimals", "fields"] {
-        let right = rounds[3][0][name].answer;
+    let trials = ["calls", "loop", "sort", "decimals", "fields"];
+    // Drip has more ways to do the last one, and the others have only the loop.
+    for name in trials
+        .into_iter()
+        .chain(["fields by place", "fields in one instruction"])
+    {
+        let theirs = if name.starts_with("fields") {
+            "fields"
+        } else {
+            name
+        };
+        let right = rounds[3][0][theirs].answer;
         let best = rounds.each_ref().map(|side| {
             let times = side.iter().map(|round| {
-                assert_eq!(round[name].answer, right, "{name} gave another answer");
-                round[name].time
+                let timed = round.get(name).unwrap_or_else(|| &round[theirs]);
+                assert_eq!(timed.answer, right, "{name} gave another answer");
+                timed.time
             });
             times.fold(f64::INFINITY, f64::min)
         });
