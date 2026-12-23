@@ -1536,7 +1536,7 @@ fn a_slot_without_memory() {
     let funcs = vec![func(0, Some(LISTS), &[INTS, INT, LISTS], &code)];
     let module = check(module(funcs)).unwrap();
     // Each limit ends the copying at another place.
-    for bytes in (0..1000).step_by(8) {
+    for bytes in (0..1000).step_by(if cfg!(miri) { 100 } else { 8 }) {
         let limits = Limits { bytes, ..LIMITS };
         let mut vm = Vm::new(module.clone(), limits);
         let slot = vm.add_slot(LISTS);
