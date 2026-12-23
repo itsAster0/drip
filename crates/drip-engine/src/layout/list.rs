@@ -88,7 +88,7 @@ impl List {
         self.lengths
             .splice(row..row, std::iter::repeat_n(self.guess, count));
         self.total += added;
-        if row <= self.first {
+        if row < self.first || row == self.first && self.at > 0 {
             self.first += count;
             self.before += added;
         } else if row < self.made().end {
@@ -289,12 +289,14 @@ impl List {
         tree.set_rest(self.scroll, rest);
     }
 
-    /// The first row that the user sees now. A row that can be seen but isn't in the tree yet is only a hole.
+    /// The first row that the user sees now. One that can be seen but isn't in the tree yet is only a hole.
     fn anchor(&self, tree: &Tree) -> usize {
         let (visible, _) = self.visible(tree);
-        self.made()
-            .find(|&row| row >= visible && self.row(row).is_some())
-            .unwrap_or(visible)
+        if visible < self.made().end {
+            visible.max(self.first)
+        } else {
+            visible
+        }
     }
 
     /// Takes over the lengths from a layout, and keeps `anchor` where it is.

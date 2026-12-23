@@ -327,7 +327,6 @@ impl Tree {
             paint.furthest = 0;
             if self.nodes[id as usize].alive {
                 // It can come back, and then the renderer has to hear everything again.
-                self.nodes[id as usize].place = None;
                 self.mark_stale(id);
             } else {
                 self.free.push(id);

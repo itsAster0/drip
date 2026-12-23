@@ -437,6 +437,16 @@ fn a_scroll_is_as_large_inside_as_its_children() {
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(place(&tree, more)[0], 5);
     assert_eq!(screen.nodes[&across].scrolled, [836 - 300, 0]);
+
+    // One that left the screen and comes back is a new one for the renderer.
+    let away = tree.add(Kind::Column);
+    tree.insert(away, 0, across).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(!screen.nodes.contains_key(&across));
+    tree.insert(WINDOW, 0, across).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&across].scrolled, [836 - 300, 0]);
+    check_screen(&tree, &screen);
 }
 
 #[test]
@@ -470,8 +480,8 @@ fn texts_are_asked_for_together_and_remembered() {
     assert_eq!(tree.size(rows[3]).unwrap(), [30, 20]);
 }
 
-/// 1,000 rows of 8 nodes, all of them in the tree.
-fn thousand_rows() -> (Tree, Vec<Id>, Id) {
+/// Rows of 8 nodes, all of them in the tree. Gives their titles and the scroll.
+fn many_rows(count: usize) -> (Tree, Vec<Id>, Id) {
     let mut tree = window(1080, 2400);
     let scroll = put(
         &mut tree,
@@ -483,7 +493,7 @@ fn thousand_rows() -> (Tree, Vec<Id>, Id) {
         },
     );
     let mut titles = Vec::new();
-    for i in 0..1000 {
+    for i in 0..count {
         titles.push(row_of_eight(&mut tree, scroll, i));
     }
     (tree, titles, scroll)
@@ -540,7 +550,7 @@ fn row_of_eight(tree: &mut Tree, parent: Id, i: usize) -> Id {
 
 #[test]
 fn one_new_text_works_out_only_its_own_row() {
-    let (mut tree, titles, _) = thousand_rows();
+    let (mut tree, titles, _) = many_rows(1000);
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
     let mut screen = Screen::new();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
@@ -576,7 +586,7 @@ fn one_new_text_works_out_only_its_own_row() {
 
 #[test]
 fn few_changes_for_moves_and_removals() {
-    let (mut tree, _, scroll) = thousand_rows();
+    let (mut tree, _, scroll) = many_rows(1000);
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
     let mut screen = Screen::new();
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
@@ -657,6 +667,16 @@ fn typing_is_not_sent_back() {
 
 #[test]
 fn deep_trees_and_wrong_places_are_refused() {
+    // A quarter of what a thread gets when nobody says how much, and here without the compiler's improvements.
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(deep_and_wrong)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn deep_and_wrong() {
     let mut tree = window(300, 300);
     let mut at = WINDOW;
     for _ in 1..MAX_DEPTH {
@@ -1245,6 +1265,16 @@ fn a_list_with_few_or_no_rows() {
         rows.update();
         assert!(rows.seen().is_empty());
     }
+    // At the very start new rows come into sight, also when they are longer than the guess.
+    let mut rows = Rows::new((0..500).map(|i| (i, 80)).collect(), false, false);
+    rows.update();
+    rows.list.insert(&mut rows.tree, 0, 2);
+    rows.real.splice(0..0, [(900, 150), (901, 30)]);
+    rows.update();
+    assert_eq!(
+        rows.seen()[..2],
+        [(900, 9, 159), (901, 159 + GAP, 189 + GAP)]
+    );
     // Rows without a height don't make all of them.
     let mut rows = Rows::new((0..100_000).map(|i| (i, 0)).collect(), false, false);
     rows.tree
@@ -1514,18 +1544,18 @@ fn speed() {
     }
     let build = best(30, || {
         let start = Instant::now();
-        black_box(thousand_rows());
+        black_box(many_rows(1000));
         start.elapsed()
     });
     let layout = best(30, || {
-        let (mut tree, ..) = thousand_rows();
+        let (mut tree, ..) = many_rows(1000);
         let start = Instant::now();
         tree.layout(&mut quick).unwrap();
         start.elapsed()
     });
     let again = best(30, || {
         // Every text is known, so this is only the working out.
-        let (mut tree, ..) = thousand_rows();
+        let (mut tree, ..) = many_rows(1000);
         tree.layout(&mut quick).unwrap();
         tree.forget();
         let start = Instant::now();
@@ -1534,7 +1564,7 @@ fn speed() {
     });
     let mut bytes = 0;
     let write = best(30, || {
-        let (mut tree, ..) = thousand_rows();
+        let (mut tree, ..) = many_rows(1000);
         tree.layout(&mut quick).unwrap();
         let start = Instant::now();
         bytes = black_box(tree.present(&mut quick).unwrap()).len();
@@ -1544,20 +1574,21 @@ fn speed() {
         "first, 1,000 rows of 8 nodes: build {build:.0} µs, layout {layout:.0} µs, layout with known texts {again:.0} µs, write {write:.0} µs, {bytes} bytes"
     );
 
-    let (mut tree, titles, _) = thousand_rows();
-    tree.present(&mut quick).unwrap();
-    let mut i = 0;
-    let mut visits = 0;
-    let text = best(2000, || {
-        i += 1;
-        tree.set_content(titles[500], words(&format!("Text {i}")))
-            .unwrap();
-        let (start, before) = (Instant::now(), tree.visited());
-        black_box(tree.present(&mut quick).unwrap());
-        visits = tree.visited() - before;
-        start.elapsed()
-    });
-    println!("one new text in 1,000 rows: {text:.1} µs, {visits} visits");
+    for count in [100, 1000] {
+        let (mut tree, titles, _) = many_rows(count);
+        tree.present(&mut quick).unwrap();
+        let (mut i, mut visits) = (0, 0);
+        let text = best(2000, || {
+            i += 1;
+            tree.set_content(titles[50], words(&format!("Text {i}")))
+                .unwrap();
+            let (start, before) = (Instant::now(), tree.visited());
+            black_box(tree.present(&mut quick).unwrap());
+            visits = tree.visited() - before;
+            start.elapsed()
+        });
+        println!("one new text in {count} rows: {text:.1} µs, {visits} visits");
+    }
 
     for count in [1000, 100_000] {
         let mut tree = window(1080, 2400);
@@ -1571,25 +1602,31 @@ fn speed() {
             },
         );
         let mut list = List::new(&tree, scroll, count, 100).unwrap();
+        let mut making = Duration::MAX;
         let make = &mut |tree: &mut Tree, row: usize, id: Id| {
+            let start = Instant::now();
             row_of_eight(tree, id, row);
+            making = making.min(start.elapsed());
         };
         list.update(&mut tree, make, &mut quick).unwrap();
         tree.present(&mut quick).unwrap();
-        let (mut y, mut visits) = (0, 0);
+        let (mut y, mut visits, mut writing) = (0, 0, Duration::MAX);
         let row = tree.size(list.row(0).unwrap()).unwrap()[Y] + 12;
         let scroll = best(500, || {
             y += row;
             let (start, before) = (Instant::now(), tree.visited());
             list.scrolled(&tree, [0, y]);
             list.update(&mut tree, make, &mut quick).unwrap();
+            let written = Instant::now();
             black_box(tree.present(&mut quick).unwrap());
+            writing = writing.min(written.elapsed());
             visits = tree.visited() - before;
             start.elapsed()
         });
+        let writing = writing.as_secs_f64() * 1e6;
+        let (rows, making) = (list.made().len(), making.as_secs_f64() * 1e6);
         println!(
-            "scrolling by one row of {count}: {scroll:.1} µs, {visits} visits, {} rows in the tree",
-            list.made().len()
+            "scrolling by one row of {count}: {scroll:.1} µs, {making:.1} of them for making it and {writing:.1} for writing, {visits} visits, {rows} rows in the tree"
         );
     }
 }
