@@ -15,7 +15,7 @@ use std::fmt;
 use std::io::{self, ErrorKind};
 
 pub use compare::{Lack, lacks, saved_changes};
-pub use list::{Feature, Field, File, Kind, List, Look, Shape, Type};
+pub use list::{Feature, Field, File, Key, Kind, List, Look, Shape, Type};
 pub use sha256::{Name, sha256};
 pub use store::{Release, Releases};
 
@@ -30,8 +30,18 @@ pub const MAX_RELEASE: u64 = 16 << 20;
 /// The most bytes of a signature. ECDSA with P-256 never needs more, written as DER.
 pub const MAX_SIGNATURE: usize = 72;
 
-/// Whether the second bytes are a signature of the first ones. The phone answers this with its own ECDSA.
-pub type Verify = dyn Fn(&[u8], &[u8]) -> bool + Send;
+/// Whether the owner of a public key signed a list. Gets the key, the list and the signature, and the phone answers with its
+/// own ECDSA.
+pub type Verify = dyn Fn(&[u8], &[u8], &[u8]) -> bool + Send;
+
+/// Which of the app's two keys made a signature.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Signer {
+    /// Signs every release.
+    First,
+    /// Only puts a new first key in the place of one that was lost or stolen.
+    Second,
+}
 
 /// Why the phone doesn't take something.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -46,7 +56,11 @@ pub enum Error {
         offered: u64,
         has: u64,
     },
-    /// It was started once and its first screen never came.
+    /// The first key isn't the one that counts on this phone, or the second one signed something that replaces no key.
+    Key,
+    /// It's for builds with this short name.
+    OtherBuild(String),
+    /// It was undone here: its first screen never came, or it kept crashing.
     Failed,
     /// The phone has it already.
     Here,
@@ -77,10 +91,9 @@ impl fmt::Display for Error {
             Error::Older { offered, has } => {
                 write!(f, "release {offered} is too old, because {has} is here")
             }
-            Error::Failed => write!(
-                f,
-                "this release was tried and never showed its first screen"
-            ),
+            Error::Key => write!(f, "the key of this release doesn't count here"),
+            Error::OtherBuild(name) => write!(f, "this release is for the builds {name}"),
+            Error::Failed => write!(f, "this release was tried here and didn't work"),
             Error::Here => write!(f, "this release is here already"),
             Error::Lacks(lacks) => {
                 write!(f, "this app build can't run it: ")?;
@@ -107,7 +120,12 @@ pub fn join(signature: &[u8], list: &[u8]) -> Vec<u8> {
 
 /// Reads a signed list. Nothing of the list is looked at before its signature is right. The name is that of the list
 /// alone, because anyone can make a second valid signature from the first one.
-pub fn open(signed: &[u8], verify: &Verify) -> Result<(Name, List), Error> {
+pub fn open(
+    signed: &[u8],
+    first: &[u8],
+    second: &[u8],
+    verify: &Verify,
+) -> Result<(Signer, Name, List), Error> {
     let (length, rest) = signed.split_first_chunk().ok_or(Error::Signature)?;
     let length = u32::from_le_bytes(*length) as usize;
     if length > MAX_SIGNATURE || length > rest.len() {
@@ -117,15 +135,45 @@ pub fn open(signed: &[u8], verify: &Verify) -> Result<(Name, List), Error> {
     if bytes.len() > MAX_LIST {
         return Err(Error::List("it's too large"));
     }
-    if !verify(bytes, signature) {
+    let signer = if verify(first, bytes, signature) {
+        Signer::First
+    } else if verify(second, bytes, signature) {
+        Signer::Second
+    } else {
         return Err(Error::Signature);
-    }
+    };
     let list = List::decode(bytes).map_err(Error::List)?;
-    Ok((sha256(bytes), list))
+    Ok((signer, sha256(bytes), list))
 }
 
-/// Whether the build that `inside` describes can take `release`, when `running` is what it runs now.
-pub fn accept(inside: &List, running: &List, release: &List) -> Result<(), Error> {
+/// Whether the build that `inside` describes takes a release from the network, when `running` is what it runs now and
+/// `key` is the first key that counts there.
+pub fn accept(
+    inside: &List,
+    running: &List,
+    key: &Key,
+    signer: Signer,
+    release: &List,
+) -> Result<(), Error> {
+    let before = match signer {
+        Signer::First if release.key == *key => running,
+        // What runs now may be from a thief, who could say anything about saved values to keep this one away.
+        Signer::Second if release.key.turn > key.turn => inside,
+        _ => return Err(Error::Key),
+    };
+    can_run(inside, release)?;
+    if release.made_for != inside.short_name() {
+        return Err(Error::OtherBuild(release.made_for.clone()));
+    }
+    let changes = saved_changes(before, release);
+    if !changes.is_empty() {
+        return Err(Error::Saved(changes));
+    }
+    Ok(())
+}
+
+/// Whether the release is for this app, newer than what is inside it, and uses nothing that the build lacks.
+fn can_run(inside: &List, release: &List) -> Result<(), Error> {
     if release.app != inside.app {
         return Err(Error::OtherApp(release.app.clone()));
     }
@@ -138,10 +186,6 @@ pub fn accept(inside: &List, running: &List, release: &List) -> Result<(), Error
     let lacks = lacks(inside, release);
     if !lacks.is_empty() {
         return Err(Error::Lacks(lacks));
-    }
-    let changes = saved_changes(running, release);
-    if !changes.is_empty() {
-        return Err(Error::Saved(changes));
     }
     Ok(())
 }

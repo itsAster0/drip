@@ -6,6 +6,7 @@ use super::store::Releases;
 use super::*;
 use crate::saved::tests::many;
 use crate::saved::tests::pretend::{Pretend, Rng};
+use crate::saved::{Saved, Value};
 
 pub fn feature(kind: Kind, name: &str) -> Feature {
     Feature {
@@ -105,7 +106,7 @@ pub fn sample() -> List {
             look(&[("body", Type::Text)], Type::Nil),
         ),
     ];
-    List {
+    let mut list = List {
         app: "in.vitap.mate".into(),
         number: 3,
         types: types.map(|(n, shape)| (n.into(), shape)).into(),
@@ -122,21 +123,41 @@ pub fn sample() -> List {
             name: sha256(b"inside"),
             size: 6,
         }],
+        made_at: 1_000,
+        key: key(0),
+        ..List::default()
+    };
+    list.made_for = list.short_name();
+    list
+}
+
+/// The first key after so many changes. In these tests a public key is also the private one.
+fn key(turn: u32) -> Key {
+    Key {
+        turn,
+        public: format!("first {turn}").into(),
     }
 }
 
-/// Stands for ECDSA: only this file knows the key.
-fn sign(list: &[u8]) -> Vec<u8> {
-    sha256(&[b"the key", list].concat()).0.into()
+const SECOND: &[u8] = b"second";
+
+/// Stands for ECDSA.
+fn sign(key: &[u8], list: &[u8]) -> Vec<u8> {
+    sha256(&[key, list].concat()).0.into()
 }
 
 fn verify() -> Box<Verify> {
-    Box::new(|list, signature| sign(list) == signature)
+    Box::new(|key, list, signature| sign(key, list) == signature)
 }
 
+/// As the owner of the first key in the list sends it.
 fn signed(list: &List) -> Vec<u8> {
+    signed_by(&list.key.public, list)
+}
+
+fn signed_by(key: &[u8], list: &List) -> Vec<u8> {
     let bytes = list.encode().unwrap();
-    join(&sign(&bytes), &bytes)
+    join(&sign(key, &bytes), &bytes)
 }
 
 /// A release for the sample build with these files.
@@ -164,18 +185,34 @@ fn start(disk: &Pretend, inside: List) -> Start {
 }
 
 fn try_start(disk: &Pretend, inside: List) -> Result<Start, Error> {
-    Releases::start_on(Box::new(disk.clone()), inside, verify())
+    Releases::start_on(Box::new(disk.clone()), inside, SECOND.into(), verify())
 }
 
 /// Offers it, gives every file that is missing and finishes. Says how many files were missing.
 fn download(releases: &mut Releases, release: &Release) -> Result<usize, Error> {
-    let missing = releases.offer(&signed(&release.list))?;
+    download_signed(releases, release, &signed(&release.list))
+}
+
+fn download_signed(
+    releases: &mut Releases,
+    release: &Release,
+    signed: &[u8],
+) -> Result<usize, Error> {
+    let missing = releases.offer(signed)?;
     for file in &missing {
         let at = release.list.files.iter().position(|f| f == file).unwrap();
         releases.file(&release.files[at])?;
     }
     releases.finish()?;
     Ok(missing.len())
+}
+
+/// A start that shows its first screen and ends well.
+fn run(disk: &Pretend) -> (Releases, Option<Release>) {
+    let (mut releases, running) = start(disk, sample());
+    releases.shown().unwrap();
+    releases.went_well().unwrap();
+    (releases, running)
 }
 
 /// The names of everything on the disk that this release needs, and `state`.
@@ -213,9 +250,8 @@ fn a_release_runs_from_the_next_start_on() {
     releases.finish().unwrap();
     assert_eq!(releases.offer(&signed(&first.list)), Err(Error::Here));
 
-    let (mut releases, running) = start(&disk, sample());
+    let (mut releases, running) = run(&disk);
     assert_eq!(running.as_ref(), Some(&first));
-    releases.shown().unwrap();
     // The second one shares three of its files, and only the fourth comes.
     let second = release(5, &["a", "b", "d", "c"]);
     assert_eq!(download(&mut releases, &second), Ok(1));
@@ -226,14 +262,22 @@ fn a_release_runs_from_the_next_start_on() {
     assert_eq!(running.as_ref(), Some(&second));
     assert_eq!(on_disk(&disk), both);
     releases.shown().unwrap();
-    assert_eq!(on_disk(&disk), files_of(&second));
+    releases.went_well().unwrap();
+    // The first one stays, in case the second one starts to crash. With a third one it can go.
+    assert_eq!(on_disk(&disk), both);
+    let third = release(6, &["e"]);
+    download(&mut releases, &third).unwrap();
+    assert_eq!(run(&disk).1.as_ref(), Some(&third));
+    assert_eq!(on_disk(&disk), &files_of(&second) | &files_of(&third));
 
-    // A normal start writes nothing. It only makes sure that an earlier write is safe.
+    // A normal start doesn't wait for the disk: it makes a file with one byte. Later that goes, with one sync.
     let steps = disk.world().steps;
     let (mut releases, running) = start(&disk, sample());
+    assert_eq!(running, Some(third));
+    assert_eq!(disk.world().steps, steps + 2);
     releases.shown().unwrap();
-    assert_eq!(running, Some(second));
-    assert_eq!(disk.world().steps, steps + 1);
+    releases.went_well().unwrap();
+    assert_eq!(disk.world().steps, steps + 5);
 }
 
 #[test]
@@ -250,39 +294,134 @@ fn a_download_goes_on_after_a_restart() {
 }
 
 #[test]
-fn a_release_without_a_first_screen_is_undone() {
+fn a_release_without_a_first_screen_is_undone_after_two_starts() {
     let disk = Pretend::new(1);
     let good = release(4, &["a", "b"]);
     let bad = release(5, &["a", "c"]);
-    let (mut releases, _) = start(&disk, sample());
-    download(&mut releases, &good).unwrap();
-    let (mut releases, _) = start(&disk, sample());
-    releases.shown().unwrap();
-    download(&mut releases, &bad).unwrap();
-    assert_eq!(start(&disk, sample()).1, Some(bad.clone()));
-
-    // It never called `shown`.
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    download(&mut run(&disk).0, &bad).unwrap();
     let (mut releases, running) = start(&disk, sample());
-    assert_eq!(running.as_ref(), Some(&good));
-    assert_eq!(on_disk(&disk), files_of(&good));
+    assert_eq!(running.as_ref(), Some(&bad));
+    assert!(releases.is_new());
+    // Leaving the app doesn't help a release that shows nothing.
+    releases.went_well().unwrap();
+
+    // It never called `shown`, and gets a second try. The repaired one has to wait until that is over.
+    let repaired = release(5, &["a", "e"]);
+    download(&mut releases, &repaired).unwrap();
+    let (mut releases, running) = start(&disk, sample());
+    assert_eq!(running.as_ref(), Some(&bad));
+    assert!(releases.is_new());
+    assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Here));
+
+    let (mut releases, running) = start(&disk, sample());
+    assert_eq!(running.as_ref(), Some(&repaired));
     let list = bad.list.encode().unwrap();
     assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Failed));
     // Another valid signature doesn't make it another release.
-    let any = open(&join(b"another", &list), &|_, _| true).unwrap();
-    assert_eq!(any.0, sha256(&list));
+    let any = open(&join(b"another", &list), b"", b"", &|_, _, _| true).unwrap();
+    assert_eq!(any.1, sha256(&list));
 
-    // The repaired one may come while a bad one runs, and even with the same number.
-    let worse = release(6, &["a", "d"]);
-    let repaired = release(6, &["a", "e"]);
-    download(&mut releases, &worse).unwrap();
-    let (mut releases, running) = start(&disk, sample());
-    assert_eq!(running, Some(worse.clone()));
-    download(&mut releases, &repaired).unwrap();
-    let (mut releases, running) = start(&disk, sample());
+    // Without anything newer, the good one is back.
+    let (_, running) = start(&disk, sample());
     assert_eq!(running.as_ref(), Some(&repaired));
-    assert_eq!(releases.offer(&signed(&worse.list)), Err(Error::Failed));
+    let (releases, running) = start(&disk, sample());
+    assert_eq!(running.as_ref(), Some(&good));
+    assert!(!releases.is_new());
+}
+
+#[test]
+fn a_release_can_be_good_at_its_second_try() {
+    let disk = Pretend::new(1);
+    let one = release(4, &["a"]);
+    download(&mut start(&disk, sample()).0, &one).unwrap();
+    assert!(start(&disk, sample()).0.is_new());
+    let (mut releases, _) = start(&disk, sample());
     releases.shown().unwrap();
-    assert_eq!(on_disk(&disk), files_of(&repaired));
+    assert!(!releases.is_new());
+    releases.went_well().unwrap();
+    for _ in 0..5 {
+        let (releases, running) = run(&disk);
+        assert_eq!(running.as_ref(), Some(&one));
+        assert!(!releases.is_new());
+    }
+}
+
+/// Without the note that it was started, a bad release would be started for ever.
+#[test]
+fn no_try_without_a_note_on_the_disk() {
+    let disk = Pretend::new(1);
+    let (good, new) = (release(4, &["a"]), release(5, &["b"]));
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    download(&mut run(&disk).0, &new).unwrap();
+    for _ in 0..2 {
+        for _ in 0..4 {
+            disk.world().space = 0;
+            let (mut releases, running) = start(&disk, sample());
+            assert_eq!(running.as_ref(), Some(&good));
+            assert!(!releases.is_new());
+            assert!(releases.trouble().is_some());
+            // This is the first screen of the good one.
+            let _ = releases.shown();
+            let _ = releases.went_well();
+            disk.world().restart();
+        }
+        assert_eq!(start(&disk, sample()).1.as_ref(), Some(&new));
+    }
+    assert_eq!(start(&disk, sample()).1, Some(good));
+}
+
+#[test]
+fn a_release_that_keeps_crashing_is_undone_after_three_starts() {
+    let disk = Pretend::new(1);
+    let (older, good, bad) = (release(4, &["a"]), release(5, &["b"]), release(6, &["c"]));
+    download(&mut start(&disk, sample()).0, &older).unwrap();
+    download(&mut run(&disk).0, &good).unwrap();
+    download(&mut run(&disk).0, &bad).unwrap();
+    let crash = |expected: &Release| {
+        let (mut releases, running) = start(&disk, sample());
+        assert_eq!(running.as_ref(), Some(expected));
+        releases.shown().unwrap();
+        releases
+    };
+    // Two crashes, and a start that ended well: the count begins anew.
+    crash(&bad);
+    crash(&bad);
+    crash(&bad).went_well().unwrap();
+    crash(&bad);
+    crash(&bad);
+    crash(&bad);
+    let mut releases = crash(&good);
+    assert!(!releases.is_new());
+    assert_eq!(releases.offer(&signed(&bad.list)), Err(Error::Failed));
+    let older_again = releases.offer(&signed(&older.list));
+    assert_eq!(older_again, Err(Error::Older { offered: 4, has: 6 }));
+    // A good one that never comes to its first screen again counts too. Only one older release is kept.
+    start(&disk, sample());
+    start(&disk, sample());
+    assert_eq!(start(&disk, sample()).1, None);
+    assert_eq!(on_disk(&disk), BTreeSet::from(["state".into()]));
+    // What is inside the app has nothing to go back to.
+    for _ in 0..5 {
+        assert_eq!(start(&disk, sample()).1, None);
+    }
+    let repaired = release(6, &["d"]);
+    download(&mut start(&disk, sample()).0, &repaired).unwrap();
+    assert_eq!(run(&disk).1, Some(repaired));
+}
+
+#[test]
+fn leaving_the_app_before_a_late_first_screen_ends_well() {
+    let disk = Pretend::new(1);
+    let one = release(4, &["a"]);
+    download(&mut start(&disk, sample()).0, &one).unwrap();
+    let (mut releases, _) = start(&disk, sample());
+    releases.went_well().unwrap();
+    releases.shown().unwrap();
+    for _ in 0..2 {
+        start(&disk, sample()).0.shown().unwrap();
+    }
+    assert_eq!(start(&disk, sample()).1, Some(one));
 }
 
 #[test]
@@ -292,7 +431,9 @@ fn many_failed_releases_are_never_tried_again() {
     let (mut releases, _) = start(&disk, sample());
     for one in &bad {
         download(&mut releases, one).unwrap();
-        assert_eq!(start(&disk, sample()).1.as_ref(), Some(one));
+        for _ in 0..2 {
+            assert_eq!(start(&disk, sample()).1.as_ref(), Some(one));
+        }
         releases = start(&disk, sample()).0;
         for old in bad
             .iter()
@@ -352,8 +493,16 @@ fn wrong_releases_are_refused() {
         Ok(1)
     );
 
+    let other = "0123456789abcdef";
+    assert_eq!(
+        offer(&|l| l.made_for = other.into()),
+        Err(Error::OtherBuild(other.into()))
+    );
+    assert_eq!(offer(&|l| l.key.turn = 1), Err(Error::Key));
+
     // Right by its signature, and still too large.
     let large = vec![0; MAX_LIST + 1];
+    let sign = |list: &[u8]| sign(&key(0).public, list);
     assert_eq!(
         releases.offer(&join(&sign(&large), &large)),
         Err(Error::List("it's too large"))
@@ -362,7 +511,149 @@ fn wrong_releases_are_refused() {
         releases.offer(&join(&sign(b"DREL"), b"DREL")),
         Err(Error::List("it ends too early"))
     );
-    assert_eq!(on_disk(&disk), BTreeSet::new());
+    assert!(on_disk(&disk).is_subset(&BTreeSet::from(["state".into()])));
+}
+
+#[test]
+fn the_newest_list_has_an_age_and_an_old_one_is_fine() {
+    let disk = Pretend::new(1);
+    let dated = |number, made_at| {
+        let mut one = release(number, &["a"]);
+        one.list.made_at = made_at;
+        one
+    };
+    let (mut releases, _) = start(&disk, sample());
+    // The build itself was made at 1,000.
+    assert_eq!(releases.age(1_500), 500);
+    assert_eq!(releases.age(10), 0);
+    releases.offer(&signed(&dated(4, 5_000).list)).unwrap();
+    assert_eq!(releases.age(5_100), 100);
+    let mut other = dated(5, 9_000).list;
+    other.made_for = "0123456789abcdef".into();
+    assert!(releases.offer(&signed(&other)).is_err());
+
+    // It's known after a restart too. An older date is no reason to refuse a release, and changes nothing.
+    let (mut releases, _) = start(&disk, sample());
+    assert_eq!(releases.age(5_100), 100);
+    let old = dated(5, 3);
+    download(&mut releases, &old).unwrap();
+    let (releases, running) = run(&disk);
+    assert_eq!(running, Some(old));
+    assert_eq!(releases.age(5_100), 100);
+}
+
+/// Somebody has the first key: they made release 7 the good one and used up all the numbers.
+fn stolen(disk: &Pretend) -> (Releases, Release) {
+    download(&mut start(disk, sample()).0, &release(4, &["a"])).unwrap();
+    let mut thief = release(u64::MAX, &["thief"]);
+    // So that no other release fits to what is saved.
+    thief.list.saved.insert("app.dark".into(), Type::Int);
+    thief.list.saved.remove("app.courses");
+    thief.list.made_at = u64::MAX;
+    // It was good for `app.dark` to be gone for a while. The phone only compares with what runs.
+    let mut between = release(5, &["between"]);
+    between.list.saved.clear();
+    download(&mut run(disk).0, &between).unwrap();
+    download(&mut run(disk).0, &thief).unwrap();
+    let (releases, running) = run(disk);
+    assert_eq!(running.as_ref(), Some(&thief));
+    (releases, thief)
+}
+
+fn with_key(mut release: Release, turn: u32) -> Release {
+    release.list.key = key(turn);
+    release
+}
+
+#[test]
+fn the_second_key_replaces_a_stolen_first_key() {
+    let disk = Pretend::new(1);
+    let (mut releases, thief) = stolen(&disk);
+    let normal = release(8, &["a", "b"]);
+    let normal = releases.offer(&signed(&normal.list));
+    assert!(normal.is_err());
+    // The thief can't sign for a new key.
+    let theirs = with_key(release(8, &["theirs"]), 1);
+    let by_first = signed_by(&key(0).public, &theirs.list);
+    assert_eq!(releases.offer(&by_first), Err(Error::Key));
+    let by_new = signed_by(&key(1).public, &theirs.list);
+    assert_eq!(releases.offer(&by_new), Err(Error::Signature));
+    // The second key only replaces the first one. It doesn't sign usual releases.
+    let same = signed_by(SECOND, &release(8, &["a"]).list);
+    assert_eq!(releases.offer(&same), Err(Error::Key));
+
+    let rescue = with_key(release(8, &["a", "b"]), 1);
+    let by_second = signed_by(SECOND, &rescue.list);
+    releases.offer(&by_second).unwrap();
+    // Until all of it is here, everything stays as it was.
+    let (mut releases, running) = run(&disk);
+    assert_eq!(running.as_ref(), Some(&thief));
+    download_signed(&mut releases, &rescue, &by_second).unwrap();
+    // From now on, nothing from the thief counts.
+    let mut last = thief.clone();
+    last.list.files.clear();
+    assert_eq!(releases.offer(&signed(&last.list)), Err(Error::Signature));
+    let (mut releases, running) = run(&disk);
+    assert_eq!(running.as_ref(), Some(&rescue));
+    assert_eq!(on_disk(&disk), files_of(&rescue));
+    assert_eq!(releases.age(1_234), 234);
+    for one in [&thief, &last, &release(9, &["a"])] {
+        assert_eq!(releases.offer(&signed(&one.list)), Err(Error::Signature));
+    }
+    // The same one again changes nothing, and the new key signs usual releases.
+    assert_eq!(releases.offer(&by_second), Err(Error::Key));
+    let next = with_key(release(9, &["c"]), 1);
+    download(&mut releases, &next).unwrap();
+    let (mut releases, running) = run(&disk);
+    assert_eq!(running.as_ref(), Some(&next));
+
+    // A later turn may skip one, and an earlier one never comes back.
+    let third = with_key(release(4, &["d"]), 3);
+    download_signed(&mut releases, &third, &signed_by(SECOND, &third.list)).unwrap();
+    let (mut releases, running) = run(&disk);
+    assert_eq!(running, Some(third));
+    let again = with_key(release(10, &["e"]), 2);
+    let again = releases.offer(&signed_by(SECOND, &again.list));
+    assert_eq!(again, Err(Error::Key));
+}
+
+/// Going back would mean running what the thief made.
+#[test]
+fn a_bad_release_with_a_new_key_goes_back_to_what_is_inside() {
+    let disk = Pretend::new(1);
+    let (mut releases, _) = stolen(&disk);
+    let rescue = with_key(release(8, &["b"]), 1);
+    download_signed(&mut releases, &rescue, &signed_by(SECOND, &rescue.list)).unwrap();
+    for _ in 0..2 {
+        assert_eq!(start(&disk, sample()).1.as_ref(), Some(&rescue));
+    }
+    let (mut releases, running) = start(&disk, sample());
+    assert_eq!(running, None);
+    // The new key stays.
+    let old = releases.offer(&signed(&release(9, &["a"]).list));
+    assert_eq!(old, Err(Error::Signature));
+    let repaired = with_key(release(9, &["c"]), 1);
+    download(&mut releases, &repaired).unwrap();
+    assert_eq!(run(&disk).1, Some(repaired));
+}
+
+#[test]
+fn a_new_app_build_brings_the_new_key_too() {
+    let disk = Pretend::new(1);
+    stolen(&disk);
+    let mut build = sample();
+    build.number = 8;
+    build.key = key(2);
+    let (mut releases, running) = start(&disk, build.clone());
+    assert_eq!(running, None);
+    assert_eq!(on_disk(&disk), BTreeSet::from(["state".into()]));
+    let next = with_key(release(9, &["c"]), 2);
+    download(&mut releases, &next).unwrap();
+    assert_eq!(start(&disk, build.clone()).1.as_ref(), Some(&next));
+    // An app build with an older key doesn't bring that back.
+    let mut older = build.clone();
+    older.key = key(1);
+    assert_eq!(start(&disk, older).1, Some(next));
 }
 
 #[test]
@@ -373,17 +664,22 @@ fn an_old_release_can_not_come_back() {
     let (mut releases, _) = start(&disk, sample());
     for one in [&old, &new] {
         download(&mut releases, one).unwrap();
-        releases = start(&disk, sample()).0;
-        releases.shown().unwrap();
+        releases = run(&disk).0;
     }
-    let older = Err(Error::Older { offered: 4, has: 7 });
-    assert_eq!(releases.offer(&signed(&old.list)), older);
+    let between = signed(&release(5, &["between"]).list);
+    let older = Err(Error::Older { offered: 5, has: 7 });
+    assert_eq!(releases.offer(&between), older);
+    assert!(releases.offer(&signed(&old.list)).is_err());
 
-    // Also not when the new one was lost, and the app is back at what is inside it.
-    let name = sha256(b"new").to_string();
-    disk.world().bytes(&name).clear();
+    // Also not when both were lost, and the app is back at what is inside it.
+    let clear = |file: &[u8]| disk.world().bytes(&sha256(file).to_string()).clear();
+    clear(b"new");
+    assert_eq!(start(&disk, sample()).1.as_ref(), Some(&old));
+    clear(b"old");
     let (mut releases, running) = start(&disk, sample());
     assert_eq!(running, None);
+    assert_eq!(releases.offer(&between), older);
+    let older = Err(Error::Older { offered: 4, has: 7 });
     assert_eq!(releases.offer(&signed(&old.list)), older);
     assert_eq!(download(&mut releases, &new), Ok(1));
     assert_eq!(start(&disk, sample()).1, Some(new));
@@ -407,10 +703,18 @@ fn a_new_app_build_takes_over() {
             result: Type::Text,
         },
     );
-    assert_eq!(start(&disk, build.clone()).1, Some(old.clone()));
+    build.made_for = build.short_name();
+    // It wasn't made for this build, but it was checked when it came, and what is inside the app is older.
+    let (mut releases, running) = start(&disk, build.clone());
+    assert_eq!(running.as_ref(), Some(&old));
+    let another = release(6, &["a"]).list;
+    assert_eq!(
+        releases.offer(&signed(&another)),
+        Err(Error::OtherBuild(sample().short_name()))
+    );
     // The same release again, made for the new build.
-    let fitting = release(5, &["a", "with the camera"]);
-    let (mut releases, _) = start(&disk, build.clone());
+    let mut fitting = release(5, &["a", "with the camera"]);
+    fitting.list.made_for = build.short_name();
     assert_eq!(download(&mut releases, &fitting), Ok(1));
     let (mut releases, running) = start(&disk, build.clone());
     assert_eq!(running, Some(fitting));
@@ -436,13 +740,23 @@ struct App {
     releases: Releases,
     /// The number of what runs. 0 is what is inside the app.
     running: u64,
-    /// It said that it's good, and that was saved.
+    /// The last one that said that it's good, when that was saved and it wasn't undone.
     good: u64,
+    /// Everything that was ever good.
+    was_good: BTreeSet<u64>,
     /// The same, but the saving went wrong, so nobody knows.
     maybe_good: BTreeSet<u64>,
-    /// Started, and never good.
-    burnt: BTreeSet<u64>,
-    /// Finished, so the next start has to run it.
+    /// Starts of one that has never shown a screen.
+    tries: BTreeMap<u64, usize>,
+    /// At most so many starts in a row didn't end well.
+    bad_starts: BTreeMap<u64, usize>,
+    /// Undone for certain.
+    gone: BTreeSet<u64>,
+    /// Was started without a first screen.
+    trying: Option<u64>,
+    /// The note of a try may be on the disk, although it didn't run.
+    maybe_tried: BTreeSet<u64>,
+    /// Finished, so it has to run as soon as nothing is being tried.
     next: Option<u64>,
 }
 
@@ -457,8 +771,13 @@ impl App {
             all,
             running: 0,
             good: 0,
+            was_good: BTreeSet::from([0]),
             maybe_good: BTreeSet::new(),
-            burnt: BTreeSet::new(),
+            tries: BTreeMap::new(),
+            bad_starts: BTreeMap::new(),
+            gone: BTreeSet::new(),
+            trying: None,
+            maybe_tried: BTreeSet::new(),
             next: None,
         }
     }
@@ -470,41 +789,96 @@ impl App {
         if let Some(running) = &running {
             assert!(self.all.contains(running), "{number} isn't whole");
         }
-        assert!(!self.burnt.contains(&number), "{number} runs again");
-        assert!(number >= self.good, "{number} is older than {}", self.good);
-        let next = self.next.take();
+        assert!(!self.gone.contains(&number), "{number} runs again");
+        let certain = self.releases.trouble().is_none();
+        let undone = self.trying.filter(|trying| self.tries[trying] == 2);
+        if let Some(undone) = undone {
+            assert_ne!(number, undone);
+            self.trying = None;
+            if certain {
+                self.gone.insert(undone);
+            }
+        }
+
+        let known = self.was_good.contains(&number) || self.maybe_good.contains(&number);
+        if !known {
+            assert!(self.releases.is_new());
+            let tries = self.tries.entry(number).or_default();
+            *tries += 1;
+            assert!(*tries <= 2, "{number} is tried a third time");
+        }
+        if number < self.good {
+            assert!(known, "{number} was never good");
+            assert!(self.bad_starts[&self.good] >= 3, "{} is gone", self.good);
+            if certain {
+                self.gone.insert(self.good);
+            }
+            self.good = number;
+        }
+        *self.bad_starts.entry(number).or_default() += 1;
+        self.running = number;
+
         let world = self.disk.world();
+        let expected = self.trying.or(self.next);
         if world.stopped {
+            // The note that it was started may be there, and that counts as a try.
+            self.maybe_tried.extend(expected);
+            (self.trying, self.next) = (None, None);
             return Err(Error::Disk(ErrorKind::Other));
         }
-        if let Some(next) = next
-            && number != next
-        {
+        if expected == Some(number) {
+            if self.trying.is_none() {
+                self.next = None;
+            }
+        } else if let Some(expected) = expected {
             // Without a note on the disk that it was started, it waits for another start.
             assert!(
-                world.bad_sync > 0 || world.space < usize::MAX,
-                "{next} didn't run"
+                world.bad_sync > 0
+                    || world.space < usize::MAX
+                    || self.maybe_tried.contains(&expected),
+                "{expected} didn't run"
             );
-            // The note may be there all the same when only its last sync failed. Then the release counts as failed.
-            self.next = self.releases.trouble().is_none().then_some(next);
+            // The note may be there all the same when only its last sync failed. Then it counts as a try.
+            if !certain || self.maybe_tried.contains(&expected) {
+                self.maybe_tried.insert(expected);
+                (self.trying, self.next) = (None, None);
+            }
         }
-        drop(world);
-        self.running = number;
-        if number > self.good && !self.maybe_good.contains(&number) {
-            self.burnt.insert(number);
+        if !known {
+            self.trying = Some(number);
         }
         Ok(())
     }
 
     fn shown(&mut self) -> Step {
-        self.burnt.remove(&self.running);
         let result = self.releases.shown();
+        let new = self.trying == Some(self.running);
+        if new {
+            self.trying = None;
+        }
         if result.is_ok() {
             self.good = self.running;
+            self.was_good.insert(self.running);
+            if new {
+                self.bad_starts.insert(self.running, 1);
+            }
         } else {
             self.maybe_good.insert(self.running);
+            if new {
+                // It may still have its second try before that one.
+                self.next = None;
+            }
         }
         result
+    }
+
+    fn went_well(&mut self) -> Step {
+        self.releases.went_well()?;
+        // Before the first screen of a new one this only counts once that is there too.
+        if self.trying != Some(self.running) {
+            self.bad_starts.insert(self.running, 0);
+        }
+        Ok(())
     }
 
     fn release(&self, number: u64) -> Release {
@@ -514,18 +888,36 @@ impl App {
 
     fn finish(&mut self, number: u64) -> Step {
         self.next = None;
-        self.releases.finish()?;
+        let result = self.releases.finish();
+        if result.is_err() {
+            // It can get to the disk later, and the start that notes its try can be cut off.
+            self.maybe_tried.insert(number);
+        }
+        result?;
         self.next = Some(number);
         Ok(())
     }
 
-    fn download(&mut self, number: u64) -> Step {
+    /// Says whether it brought a new first key, which only the second key can do.
+    fn download(&mut self, number: u64) -> Result<bool, Error> {
         let release = self.release(number);
-        for file in self.releases.offer(&signed(&release.list))? {
+        let mut missing = self.releases.offer(&signed(&release.list));
+        let new_key = missing == Err(Error::Signature);
+        if new_key {
+            missing = self.releases.offer(&signed_by(SECOND, &release.list));
+        }
+        for file in missing? {
             let at = release.list.files.iter().position(|f| *f == file).unwrap();
             self.releases.file(&release.files[at])?;
         }
-        self.finish(number)
+        self.finish(number)?;
+        if new_key {
+            // Everything older is gone with its key.
+            (self.good, self.trying) = (0, None);
+            self.was_good = BTreeSet::from([0]);
+            self.maybe_good.clear();
+        }
+        Ok(new_key)
     }
 
     fn crash(&mut self, power: bool) {
@@ -536,47 +928,77 @@ impl App {
         world.restart();
     }
 
-    /// Whatever happened, the last release still gets there, and nothing else stays on the disk.
+    /// Whatever happened, the last release still gets there, and nothing else stays on the disk but the one before it.
     fn recover(&mut self) {
         let last = self.all.last().unwrap().list.number;
         self.start().unwrap();
         self.shown().unwrap();
-        self.download(last).unwrap();
+        self.went_well().unwrap();
+        let before = self.running;
+        let new_key = self.download(last).unwrap();
         self.start().unwrap();
         assert_eq!(self.running, last);
         self.shown().unwrap();
-        assert_eq!(on_disk(&self.disk), files_of(&self.release(last)));
+        self.went_well().unwrap();
+        let mut files = files_of(&self.release(last));
+        if before > 0 && !new_key {
+            files.extend(files_of(&self.release(before)));
+        }
+        assert_eq!(on_disk(&self.disk), files);
     }
 }
 
-/// A good release, a bad one that is undone, and a good one again.
+/// A good release, one that never shows a screen, one that crashes later, and a new first key.
 fn story(app: &mut App) -> Step {
     app.shown()?;
+    app.went_well()?;
     app.download(4)?;
     app.start()?;
     app.shown()?;
+    app.went_well()?;
     app.download(5)?;
     app.start()?;
     app.start()?;
+    assert_eq!(app.running, 5);
+    app.start()?;
     assert_eq!(app.running, 4);
     app.download(6)?;
+    for _ in 0..3 {
+        app.start()?;
+        assert_eq!(app.running, 6);
+        app.shown()?;
+    }
     app.start()?;
-    app.shown()
+    assert_eq!(app.running, 4);
+    app.shown()?;
+    app.went_well()?;
+    app.download(7)?;
+    app.start()?;
+    assert_eq!(app.running, 7);
+    app.shown()?;
+    app.went_well()
 }
 
 #[test]
 fn stopping_at_every_step() {
     let new = |seed| {
-        let files: [&[&str]; 4] = [&["a", "b", "c"], &["a", "b", "d"], &["a", "e"], &["a", "c"]];
-        let all = (4..)
-            .zip(files)
-            .map(|(number, files)| release(number, files));
+        let files: [&[&str]; 5] = [
+            &["a", "b", "c"],
+            &["a", "b", "d"],
+            &["a", "e"],
+            &["a", "c"],
+            &["b", "e"],
+        ];
+        let all = (4..).zip(files).map(|(number, files)| {
+            let release = release(number, files);
+            with_key(release, u32::from(number >= 7))
+        });
         App::new(seed, all.collect())
     };
     let mut app = new(0);
     story(&mut app).unwrap();
     let steps = app.disk.world().steps;
-    assert!(steps > 50);
+    assert!(steps > 100);
     app.recover();
     thread::scope(|scope| {
         for part in [0, 50, 100] {
@@ -599,6 +1021,95 @@ fn stopping_at_every_step() {
     });
 }
 
+/// One start of an app that saves the number of its release, on the same disk. Gives what ran and what it found.
+fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64) {
+    let (mut releases, running) = start(&disk.folder("releases/"), sample());
+    let number = running.map_or(0, |release| release.list.number);
+    let mut saved = Saved::open_on(disk.folder("saved/")).unwrap();
+    let read = |saved: &Saved| {
+        let bytes = saved.get(b"by");
+        bytes.map_or(0, |bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    let found = read(&saved);
+    if releases.is_new() {
+        saved.hold();
+    }
+    let value = Value {
+        bytes: number.to_le_bytes()[..].into(),
+        fetched: false,
+    };
+    let change = [(b"by"[..].into(), Some(value))];
+    saved.write(change.into()).unwrap();
+    assert_eq!(read(&saved), number);
+    if shows && releases.shown().is_ok() {
+        saved.let_go();
+        if saved.flush().is_ok() {
+            *promised = number;
+        }
+        let _ = releases.went_well();
+    }
+    for next in 4..=5 {
+        if shows && number == [0, 4][next as usize - 4] {
+            let _ = download(&mut releases, &release(next, &["a"]));
+        }
+    }
+    (number, found)
+}
+
+/// Wherever it stops, a release never finds what a later one saved that was undone.
+#[test]
+fn going_back_finds_only_values_from_before() {
+    let story = |disk: &Pretend| {
+        let mut promised = 0;
+        let shows = [true, false, true, false, false, true];
+        let all = shows.map(|shows| start_and_save(disk, shows, &mut promised));
+        (all, promised)
+    };
+    let disk = Pretend::new(0);
+    let (all, _) = story(&disk);
+    assert_eq!(all, [(0, 0), (4, 0), (4, 0), (5, 4), (5, 4), (4, 4)]);
+    let steps = disk.world().steps;
+    assert!(steps > 50);
+    thread::scope(|scope| {
+        for part in [0, 50, 100] {
+            scope.spawn(move || {
+                for left in 0..steps {
+                    for seed in 0..12 {
+                        let disk = Pretend::new(seed);
+                        disk.world().left = left;
+                        disk.world().part = part;
+                        let (_, mut promised) = story(&disk);
+                        if seed > 0 {
+                            disk.world().lose_power();
+                        }
+                        disk.world().restart();
+                        let last = promised;
+                        let (number, found) = start_and_save(&disk, true, &mut promised);
+                        assert!(found <= number, "{number} found what {found} saved");
+                        assert!(found >= last, "{last} was saved, and it found {found}");
+                    }
+                }
+            });
+        }
+    });
+}
+
+/// A release that was good has saved values already. They stay, and the older one sees all of them.
+#[test]
+fn values_stay_when_a_release_keeps_crashing() {
+    let disk = Pretend::new(1);
+    let mut promised = 0;
+    for _ in 0..3 {
+        start_and_save(&disk, true, &mut promised);
+    }
+    assert_eq!(promised, 5);
+    for _ in 0..3 {
+        let (mut releases, _) = start(&disk.folder("releases/"), sample());
+        releases.shown().unwrap();
+    }
+    assert_eq!(start_and_save(&disk, false, &mut promised), (4, 5));
+}
+
 fn random_case(seed: u64) {
     let mut rng = Rng(seed);
     let contents = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff"];
@@ -619,12 +1130,13 @@ fn random_case(seed: u64) {
             world.space = [usize::MAX, usize::MAX, 500, 2_000][rng.below(4)];
         }
         // What goes wrong only shows in what the app does next.
-        let _ = match rng.below(7) {
+        let _ = match rng.below(8) {
             0 | 1 => {
                 offered = None;
                 app.start()
             }
             2 => app.shown(),
+            7 => app.went_well(),
             3 | 4 => {
                 // The last one is kept for the end.
                 let number = 4 + rng.below(11) as u64;
@@ -697,7 +1209,9 @@ fn damage_on_the_disk_is_never_run() {
         }
         let (mut releases, running) = start(&disk, sample());
         let name = &files[damaged].0;
-        let expected = if name == "state" || files_of(&good).is_superset(&[name.clone()].into()) {
+        let expected = if name.ends_with(".starts") {
+            Some(&next)
+        } else if name == "state" || files_of(&good).is_superset(&[name.clone()].into()) {
             // A shared file takes both with it, and one of only the good one doesn't matter yet.
             let shared = name == "state" || files_of(&next).contains(name);
             if shared { None } else { Some(&next) }
@@ -770,7 +1284,7 @@ fn measure() {
 
     let folder = env::temp_dir().join(format!("drip-release-{}", process::id()));
     let _ = fs::remove_dir_all(&folder);
-    let start = || Releases::start(&folder, sample(), verify()).unwrap();
+    let start = || Releases::start(&folder, sample(), SECOND.into(), verify()).unwrap();
     let (mut releases, _) = start();
     let begun = Instant::now();
     download(&mut releases, &big).unwrap();

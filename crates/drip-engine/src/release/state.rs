@@ -1,6 +1,6 @@
 //! The file `state`: which releases the phone keeps, and what became of them. `docs/release.md` has the bytes.
 
-use super::{Name, sha256};
+use super::{Key, Name, sha256};
 
 const START: &[u8; 4] = b"DRST";
 const VERSION: u32 = 1;
@@ -14,27 +14,47 @@ pub struct Id {
     pub name: Name,
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub struct State {
+    /// The first key that counts on this phone. The rest of the state is only about releases that name it.
+    pub key: Key,
     /// It showed its first screen.
     pub good: Option<Id>,
+    /// The good one before that, in case the good one starts to crash.
+    pub before: Option<Id>,
     /// It was started, and hasn't shown its first screen yet.
     pub tried: Option<Id>,
+    /// How often `tried` was started.
+    pub tries: u8,
     /// All of it is here, for the next start.
     pub next: Option<Id>,
     /// The highest number that was ever good. Nothing below it is taken from the network.
     pub least: u64,
-    /// Those that never showed their first screen, in order.
+    /// The date of the newest list that this phone could take.
+    pub seen: u64,
+    /// Those that were undone, in order.
     pub failed: Vec<Id>,
 }
 
 impl State {
-    /// The one that was started last time showed nothing.
-    pub fn undo(&mut self) {
-        let Some(tried) = self.tried.take() else {
-            return;
-        };
-        self.failed.push(tried);
+    /// Nothing that another key signed is left, and neither are the numbers that it used up.
+    pub fn new(key: Key) -> Self {
+        State {
+            key,
+            good: None,
+            before: None,
+            tried: None,
+            tries: 0,
+            next: None,
+            least: 0,
+            seen: 0,
+            failed: Vec::new(),
+        }
+    }
+
+    /// Never tries this one again.
+    pub fn fail(&mut self, id: Id) {
+        self.failed.push(id);
         self.failed.sort_unstable();
         if self.failed.len() > FAILED {
             // Nobody may try the forgotten one again either.
@@ -48,21 +68,28 @@ impl State {
         let Some(tried) = self.tried.take() else {
             return;
         };
-        self.good = Some(tried);
+        self.before = self.good.replace(tried);
         self.least = self.least.max(tried.number);
         self.failed.retain(|id| id.number >= self.least);
     }
 
     pub fn kept(&self) -> impl Iterator<Item = Id> {
-        [self.good, self.tried, self.next].into_iter().flatten()
+        [self.good, self.before, self.tried, self.next]
+            .into_iter()
+            .flatten()
     }
 
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend(START);
         out.extend(VERSION.to_le_bytes());
+        out.extend(self.key.turn.to_le_bytes());
+        out.push(self.key.public.len() as u8);
+        out.extend(&self.key.public);
         out.extend(self.least.to_le_bytes());
-        for id in [self.good, self.tried, self.next] {
+        out.extend(self.seen.to_le_bytes());
+        out.push(self.tries);
+        for id in [self.good, self.before, self.tried, self.next] {
             out.push(id.is_some().into());
             put(&mut out, id.unwrap_or(NOBODY));
         }
@@ -83,8 +110,13 @@ impl State {
         if start != START || u32::from_le_bytes(*version) != VERSION {
             return None;
         }
-        let (least, mut rest) = rest.split_first_chunk::<8>()?;
-        let mut kept = [None; 3];
+        let (turn, rest) = rest.split_first_chunk::<4>()?;
+        let (length, rest) = rest.split_first()?;
+        let (public, rest) = rest.split_at_checked((*length).into())?;
+        let (least, rest) = rest.split_first_chunk::<8>()?;
+        let (seen, rest) = rest.split_first_chunk::<8>()?;
+        let (tries, mut rest) = rest.split_first()?;
+        let mut kept = [None; 4];
         for id in &mut kept {
             let (is_some, after) = rest.split_first()?;
             let (bytes, after) = after.split_first_chunk::<40>()?;
@@ -95,12 +127,19 @@ impl State {
         if !rest.is_empty() {
             return None;
         }
-        let [good, tried, next] = kept;
+        let [good, before, tried, next] = kept;
         Some(State {
+            key: Key {
+                turn: u32::from_le_bytes(*turn),
+                public: public.into(),
+            },
             good,
+            before,
             tried,
+            tries: *tries,
             next,
             least: u64::from_le_bytes(*least),
+            seen: u64::from_le_bytes(*seen),
             failed: failed.iter().map(get).collect(),
         })
     }
