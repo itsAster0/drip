@@ -54,8 +54,7 @@ test "old stops are fetched again" {
 | `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` of the app |
 
 - A test ends at its first false `check`. The message shows both sides, which half of an `&&` was false, and the texts on the screen with their lines.
-- An effect without an answer fails the test. An answered one pauses, as in the app, and others run meanwhile.
-- Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` and `Clock.move(1h)` take none.
+- An effect without an answer fails the test. An answered one pauses, as in the app, and others run meanwhile. Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` and `Clock.move(1h)` take none.
 - `else undo` ends the whole event. Without `event { }` that is the test:
 
 ```
