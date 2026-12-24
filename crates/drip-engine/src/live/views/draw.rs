@@ -1051,21 +1051,18 @@ impl<I: Interpreter + Draws> Live<I> {
         let views = &mut self.views;
         let child = views.all[part.of as usize].as_mut();
         let child = child.expect("its parent knows it");
-        let mut both = child.inputs.iter().zip(views.told.passed(line));
         // In a new version it may take more or fewer.
         let same = child.inputs.len() == views.told.passed(line).count()
-            && both.all(|(&old, new)| self.vm.alike(old, new));
+            && (child.inputs.iter().zip(views.told.passed(line)))
+                .all(|(&old, new)| self.vm.alike(old, new));
         if !same {
             child.inputs.clear();
             child.inputs.extend(views.told.passed(line));
             child.stale = true;
-            for kept in child.kept.iter_mut().filter(|it| it.inputs && it.good) {
-                kept.good = false;
-                self.vm.set(kept.cell, 0);
-            }
             if let Some(watch) = &mut views.watch {
                 watch.marked.push((part.of, Why::Inputs));
             }
+            self.let_go_of_inputs(part.of);
         }
     }
 

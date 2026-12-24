@@ -596,8 +596,8 @@ impl Views {
         Some(put(&mut self.all, &mut self.free, view))
     }
 
-    /// Marks the views that read something that changed. `lost` gets the answers that they can't keep.
-    fn mark(&mut self, lost: &mut Vec<Cell>) {
+    /// Marks the views that read something that changed. `lost` gets the answers that they can't keep: the view and the place among its own.
+    fn mark(&mut self, lost: &mut Vec<(u32, usize)>) {
         let mut changed = std::mem::take(&mut self.changed);
         changed.sort_unstable_by_key(|it| (order(it.0), it.1));
         changed.dedup();
@@ -618,21 +618,18 @@ impl Views {
         };
         for (v, view) in self.all.iter_mut().enumerate() {
             let Some(view) = view else { continue };
-            // What an answer read is among what its view read.
-            let read = match view.stale && view.kept.is_empty() {
-                true => None,
-                false => news(v, &view.reads),
-            };
-            let Some(cell) = read else { continue };
-            for kept in &mut view.kept {
+            // Each by what it read itself. The last drawing may not have come to it, and then the view doesn't know these cells.
+            for (at, kept) in view.kept.iter().enumerate() {
                 if kept.good && news(v, &kept.reads).is_some() {
-                    kept.good = false;
-                    lost.push(kept.cell);
+                    lost.push((v as u32, at));
                 }
             }
             if view.stale {
                 continue;
             }
+            let Some(cell) = news(v, &view.reads) else {
+                continue;
+            };
             view.stale = true;
             if let Some(watch) = &mut self.watch {
                 watch.marked.push((v as u32, Why::Read(cell)));

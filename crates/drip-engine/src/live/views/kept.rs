@@ -1,6 +1,7 @@
 //! The answers that views keep, such as a list that they filtered. The script has each answer in states of the view and looks whether
-//! what it came from is still the same. Here is what it read, and when one of those cells changes, the state that says that the
-//! answer is good is set back.
+//! what it came from is still the same. Here is what it read, and when one of those cells changes, the answer goes: the state that says
+//! that it's good is set back, and the one that holds it is emptied. That doesn't ask whether the last drawing came to that place: an
+//! `if` can have gone the other way, or a bug came before it.
 //!
 //! A view tells `kept.begin` before it works out an answer and `kept.end` after it, or `kept.used` when it had one.
 
@@ -15,9 +16,12 @@ pub(super) struct Kept {
     number: i64,
     /// It comes from an input of the view that the script can't compare.
     pub inputs: bool,
-    /// The state that says whether it's good, and what that says.
-    pub cell: Cell,
+    scope: u64,
+    /// The first value of the state that says whether it's good, and what that says.
+    says: u32,
     pub good: bool,
+    /// The first value of the state that holds it.
+    holds: u32,
     pub reads: Vec<Cell>,
 }
 
@@ -91,19 +95,37 @@ impl<I: Interpreter + Draws> Live<I> {
     pub(super) fn mark(&mut self) {
         let mut lost = Vec::new();
         self.views.mark(&mut lost);
-        for cell in lost {
-            self.set_back(cell);
+        for (v, at) in lost {
+            self.let_go(v, at);
         }
     }
 
-    pub(super) fn set_back(&mut self, good: Cell) {
-        let Cell::State { value, .. } = good else {
-            return;
+    /// The view has to work it out again. Until then nothing of it stays in memory.
+    fn let_go(&mut self, v: u32, at: usize) {
+        let kept = &mut self.views.view_mut(v).kept[at];
+        kept.good = false;
+        let (scope, says, holds) = (kept.scope, kept.says, kept.holds);
+        // The interpreter only knows a state while a version has it.
+        let is_there = |first| {
+            let mut states = self.versions.iter().flat_map(|it| &it.states);
+            states.any(|state| state.first == first)
         };
-        // The interpreter only knows it while a version has it.
-        let mut states = self.versions.iter().flat_map(|it| &it.states);
-        if states.any(|state| state.first == value) {
-            self.vm.set(good, 0);
+        let (says_there, holds_there) = (is_there(says), is_there(holds));
+        if says_there {
+            self.vm.set(Cell::State { scope, value: says }, 0);
+        }
+        if holds_there {
+            self.vm.forget(scope, holds);
+        }
+    }
+
+    /// Those that come from an input that is another one now.
+    pub(super) fn let_go_of_inputs(&mut self, v: u32) {
+        for at in 0..self.views.view(v).kept.len() {
+            let kept = &self.views.view(v).kept[at];
+            if kept.inputs && kept.good {
+                self.let_go(v, at);
+            }
         }
     }
 
@@ -118,16 +140,24 @@ impl<I: Interpreter + Draws> Live<I> {
             let (start, scope) = (view.start, view.scope);
             let name = self.vm.text(start).trim_start_matches("view ");
             let name = format!("{name} kept {number}");
-            let name = self.vm.name(&name);
-            let kind = self.versions[0].start(start).map_or(0, |it| it.kind);
-            let state = self.versions[0].state(kind, name);
-            if let (Some(scope), Some(state)) = (scope, state) {
-                let value = state.first;
+            // Its type is a part of the name of the other one.
+            let holds = format!("{name} answer ");
+            let says = self.vm.name(&name);
+            let version = &self.versions[0];
+            let kind = version.start(start).map_or(0, |it| it.kind);
+            let mut states = version.states.iter().filter(|it| it.kind == kind);
+            let holds = states.find(|it| self.vm.text(it.name).starts_with(&holds));
+            if let (Some(scope), Some(says), Some(holds)) =
+                (scope, version.state(kind, says), holds)
+            {
+                let (says, holds) = (says.first, holds.first);
                 self.views.view_mut(v).kept.push(Kept {
                     number,
                     inputs,
-                    cell: Cell::State { scope, value },
+                    scope,
+                    says,
                     good: true,
+                    holds,
                     reads,
                 });
             }
@@ -136,8 +166,9 @@ impl<I: Interpreter + Draws> Live<I> {
 
     /// In another version the same place can be another answer, or be worked out in another way.
     pub(super) fn lose_kept(&mut self, v: u32) {
-        for kept in std::mem::take(&mut self.views.view_mut(v).kept) {
-            self.set_back(kept.cell);
+        for at in 0..self.views.view(v).kept.len() {
+            self.let_go(v, at);
         }
+        self.views.view_mut(v).kept.clear();
     }
 }

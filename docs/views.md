@@ -260,8 +260,13 @@ the answers of such work, and works one out again only when something in it chan
   can't be followed like that, so work with one isn't kept.
 - **There is a new version.** The same place can be other work now.
 
-A bug in the middle leaves no answer. What an answer takes in memory stays until the view goes, so a screen with a sorted and filtered list of 10,000 rows
-keeps two more lists of 80 KB each. How much time it saves is in [speed.md](speed.md#answers-that-a-view-keeps).
+**A drawing doesn't have to come to an answer:** an `if` goes the other way, a bug comes before it, or the one around it is still good. So the engine
+looks at each answer by what that read itself, and not by what the view read last. It doesn't let go of one only because a drawing didn't
+come to it: then two tabs in one view would work out everything again at each change between them.
+
+A bug in the middle leaves no answer. In memory there is at most one answer for each place in an open view. Its list goes when something that it read
+changes, also when nobody comes back to it. A screen with a sorted and filtered list of 10,000 rows keeps two more lists of 80 KB each.
+How much time all this saves is in [speed.md](speed.md#answers-that-a-view-keeps).
 
 ## Looks and themes
 
