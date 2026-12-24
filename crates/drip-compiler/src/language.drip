@@ -241,6 +241,129 @@ fn language_use(to: text) {
     }
   }
 }
+/// Takes other texts for one language of the app, without a release. They are written as in the files: the original and what it becomes.
+/// An `about` stands on a line of its own after the original, and each form on one, as in `"one = {n} नोट\nother = {n} नोट"`. The new ones
+/// take the place of all that came before for this language. The `log` says which of them don't fit.
+fn language_fill(to: text, words: [text: text]) {
+  for name, at in language_all() {
+    if name == to {
+      let forms = language_forms()[at].split(" ")
+      var all: [text: [Filled]] = [:]
+      for original, said in words {
+        let about = original.split("\nabout ")
+        let own = language_parts(about[0]) ?? []
+        if let read = language_read(own, said, forms) {
+          let key = own.join("\t")
+          all[if about.len > 1 { "{key}\t{about[1]}" } else { key }] = read
+        } else {
+          log("Language.fill leaves out `{about[0]}` in {to}: its values, its braces or its forms aren't right")
+        }
+      }
+      filled[at] = all
+    }
+  }
+}
+// What a text says before, between and after its values, and which value of the original each one is.
+type Filled { texts: [text], values: [int] }
+// By the place of the language and by the original, as the build writes it. Only an app with `Language.fill` has this.
+state filled: [int: [text: [Filled]]] = [:]
+// A `tr` asks this before it takes what the build knows. `n` picks the form, and is -1 without one.
+fn language_said(key: text, n: int, values: [text]) -> text? {
+  let words = filled[spoken] else { return nil }
+  let forms = words[key] else { return nil }
+  let which = if n < 0 || forms.len == 1 { forms.len - 1 } else { language_form(n) }
+  let form = forms[which]
+  var said = form.texts[0]
+  for value, at in form.values { said = "{said}{values[value]}{form.texts[at + 1]}" }
+  return said
+}
+// The names of the forms of each language, as in `one! other`. One with `!` is for a single number, so its text can do without it.
+fn language_forms() -> [text] { }
+// Which of them is for this number, in the language that the app is in.
+fn language_form(n: int) -> int { }
+// Each form of a translation, when all is right.
+fn language_read(own: [text], said: text, forms: [text]) -> [Filled]? {
+  if own.len == 0 { return nil }
+  var names: [text] = []
+  for part, at in own {
+    if at % 2 == 1 && !names.has(part) { names.push(part) }
+  }
+  let named = ["zero", "one", "two", "few", "many", "other"].count(name => place_in(said, "{name} =") == 0) > 0
+  if !named {
+    let one = language_one(said, names, 0) else { return nil }
+    return [one]
+  }
+  var all: [Filled] = []
+  for form in forms {
+    let name = form.split("!")[0]
+    let line = said.split("\n").find(line => place_in(line, "{name} =") == 0) else { return nil }
+    let from = if place_in(line, "{name} = ") == 0 { name.len + 3 } else { name.len + 2 }
+    let may_miss = if form == name { 0 } else { 1 }
+    let one = language_one(line.slice(from, line.len), names, may_miss) else { return nil }
+    all.push(one)
+  }
+  return all
+}
+fn language_one(said: text, names: [text], may_miss: int) -> Filled? {
+  let parts = language_parts(said) else { return nil }
+  if said == "" { return nil }
+  var texts: [text] = []
+  var values: [int] = []
+  for part, at in parts {
+    if at % 2 == 0 { texts.push(part) }
+    for name, place in names {
+      if at % 2 == 1 && name == part { values.push(place) }
+    }
+  }
+  // One that the original doesn't have leaves a text without its value.
+  if texts.len != values.len + 1 { return nil }
+  var missing = 0
+  for _, place in names {
+    if !values.has(place) { missing += 1 }
+  }
+  return if missing > may_miss { nil } else { Filled { texts, values } }
+}
+// The text up to the first value, the first value, the text after it, and so on. `nil` when a brace or a `\` is left alone.
+fn language_parts(written: text) -> [text]? {
+  var parts: [text] = []
+  var part = ""
+  // How many braces are open, and whether a text in them is.
+  var depth = 0
+  var quoted = false
+  var at = 0
+  while at < written.len {
+    let c = written.slice(at, at + 1)
+    at += 1
+    if c == "\\" {
+      if at == written.len { return nil }
+      let next = written.slice(at, at + 1)
+      at += 1
+      let plain = if next == "n" { "\n" } else if next == "t" { "\t" } else { next }
+      part = if depth > 0 { "{part}\\{next}" } else { "{part}{plain}" }
+      continue
+    }
+    if depth > 0 && c == "\"" { quoted = !quoted }
+    let opens = c == "\{" && !quoted
+    let closes = c == "}" && !quoted && depth > 0
+    if opens { depth += 1 }
+    if closes { depth -= 1 }
+    if opens && depth == 1 {
+      parts.push(part)
+      part = ""
+    } else if closes && depth == 0 {
+      // As the build writes it, with one space for several.
+      part = part.split(" ").filter(word => word != "").join(" ")
+      if part == "" { return nil }
+      parts.push(part)
+      part = ""
+    } else {
+      part = "{part}{c}"
+    }
+  }
+  if depth > 0 { return nil }
+  parts.push(part)
+  return parts
+}
 // The phone says which of these fits best. With a `pick` it keeps that one from now on. A test has no phone, so it gets an empty list.
 // What it says after that is how it writes numbers and dates in this language, as in `phone` below.
 effect Phone { language(pick: text, of: [text]) -> [text]  zone() -> [int] }
@@ -671,6 +794,35 @@ pub effect Random {
 // Events and screens.
 
 pub fn wait(time: duration) { Engine.wait() }
+/// Does this, and fails with `.TimedOut` when it takes longer. Then what it still waits for is cancelled.
+pub fn timeout<T>(time: duration, run: () -> T!) -> T! {
+  let kept: Kept<T> = Kept { how: .Late }
+  // The first part of a `together` that fails stops the others. So both of these always fail, and the first one counts.
+  let ended, late = together(ends(run, kept), is_late(time)) else {
+    return match kept.how {
+      .Gave(value) => value
+      .Failed(why) => fail(why)
+      .Late => fail(.TimedOut)
+    }
+  }
+  fail(.TimedOut)
+}
+enum Ended<T> { Gave(value: T), Failed(why: Error), Late }
+type Kept<T> { how: Ended<T> }
+fn ends<T>(run: () -> T!, kept: Kept<T>) -> nil! {
+  let value = run() else why {
+    put_in(kept, .Failed(why))
+    fail(why)
+  }
+  put_in(kept, .Gave(value))
+  fail("")
+}
+fn is_late(time: duration) -> nil! {
+  wait(time)
+  fail(.TimedOut)
+}
+/// Sets the field. It counts as no change, because only `timeout` has this record.
+fn put_in<T>(kept: Kept<T>, how: Ended<T>) { }
 pub fn every(time: duration) -> Event<nil> { }
 pub fn change<T: Equal>(value: T, after: duration = 0ms) -> Event<nil> { }
 pub fn go<T>(to: Screen<T>) { touched += 1 }
@@ -681,8 +833,17 @@ pub fn ask<T>(screen: Screen<T>) -> T? {
 }
 /// Shows a few words above the screen for 4 seconds. The next one takes the place of the last.
 pub fn toast(message: text) { touched += 1 }
-/// Gives the work inside a name when tracing.
-pub fn span<T>(name: text, run: () -> T) -> T { run() }
+/// Says something to whoever builds the app. It works everywhere, also while drawing, and stays when the event ends with a bug.
+pub fn log(message: text) { }
+/// Gives the work inside a name, and says how long it took.
+pub fn span<T>(name: text, run: () -> T) -> T {
+  span_begins(name)
+  let given = run()
+  span_ends()
+  return given
+}
+fn span_begins(name: text) { }
+fn span_ends() { }
 
 // Tests.
 

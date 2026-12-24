@@ -432,6 +432,84 @@ sums.drip:11:17: E100: `canvas` can't run yet
     assert_eq!((code, &*text), (1, want));
 }
 
+/// The same words as from `drip test`, also for what no test needs, and it's no mistake.
+#[test]
+fn log_and_span_go_to_the_console() {
+    let text = "\
+fn slow() -> int { wait(3s)  return 7 }
+fn main() -> int {
+  log(\"begins\")
+  return span(\"adding\") { 3 + 4 }
+}
+test \"it is slow\" {
+  let got = span(\"slow\") { slow() }
+  log(\"got {got}\")
+  check(got == 8)
+}
+";
+    let files = [("log.drip", text)];
+    let (_, code, shown) = drip("log", &files, &["run", "log.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // The value alone goes to the output, which stands first here.
+    assert!(
+        shown.starts_with("7\nlog: begins\nspan: adding took ") && shown.ends_with(" ms\n"),
+        "{shown}"
+    );
+    // The time of a test is made up, and counts as well.
+    let (_, code, shown) = drip("log", &files, &["test", "log.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(
+        shown.ends_with("span: slow took 3.0 s\nlog: got 7\n"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn check_says_what_cannot_run_yet() {
+    let files = [
+        (
+            "a.drip",
+            "use b\nview V() { canvas() }\nfn twice(n: int) -> int { b.double(n) }\n\
+             test \"it shows\" { open(b.Home()) }\n",
+        ),
+        (
+            "b.drip",
+            "pub fn double(n: int) -> int { n * 2 }\npub screen Home() { canvas() }\nview Unused() { canvas() }\n",
+        ),
+    ];
+    let (_, code, text) = drip("check-later", &files, &["check", "a.drip"]);
+    let want = "\
+a.drip:2:12: E100: `canvas` can't run yet
+  2 | view V() { canvas() }
+    |            ^^^^^^^^
+
+b.drip:2:21: E100: `canvas` can't run yet
+  2 | pub screen Home() { canvas() }
+    |                     ^^^^^^^^
+
+2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
+";
+    let shown: String = text.replace("2 files checked, no mistakes\n", "");
+    assert_eq!(code, 0, "{text}");
+    assert!(shown != text && shown.contains("2 places"), "{text}");
+    for part in want.split("\n\n") {
+        assert!(shown.contains(part), "{text}");
+    }
+    let (_, code, text) = drip("check-later", &files, &["check", "a.drip", "--json"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.starts_with("{\"good\":true,") && text.contains("\"code\":\"E100\",\"warning\":true"),
+        "{text}"
+    );
+    // One that never ends is a mistake.
+    let deep = [(
+        "deep.drip",
+        "fn deep<T>(x: T, n: int) -> int { if n == 0 { 0 } else { deep([x], n - 1) } }\nfn f() -> int { deep(1, 3) }\n",
+    )];
+    let (_, code, text) = drip("check-deep", &deep, &["check", "deep.drip"]);
+    assert!(code == 1 && text.contains("E101"), "{text}");
+}
+
 /// The time of a test is made up: an hour takes none, and one that waits without an end stops.
 #[test]
 fn waiting_in_a_test_takes_no_time() {

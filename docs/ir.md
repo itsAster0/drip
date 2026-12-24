@@ -93,7 +93,8 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 - In `if n < 2 { return n }` the `return` goes behind what follows. Then the number is a part of the comparison, and the
   interpreter does both in one step.
 - One `SumF` replaces a loop only when the sum starts at zero. Otherwise it could be too large at another item.
-- What can't run yet is an error with the code E100 at the place that needs it. It is only shown when something runs that uses it.
+- What can't run yet is an error with the code E100 at the place that needs it. `drip run` and
+  `drip test` show it when something runs that uses it, and `drip check` for everything in the files that it got.
 
 ## Built-in functions
 

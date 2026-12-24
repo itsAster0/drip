@@ -246,6 +246,10 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
+- **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
+  `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
+- For another type, the new one starts with the old one: `saved view = if weekly { View.Week } else { View.Day }`. It's worked out at the first
+  start, and the old line can go later.
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
@@ -300,7 +304,8 @@ if let note = item.note { text(note) }        // in a view
   with `return`, `break`, `continue` or `fail`.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
-  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message.
+  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in
+  `fail("Couldn't load your marks")`, builds with a warning there, because it loses the kind.
 - **An error is expected**, such as no network, and has to be handled.
 - **A bug is a mistake in the code**, such as `xs[99]`. It stops that event, undoes the state it changed
   since its last pause and reports the line.
@@ -483,6 +488,13 @@ let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 
 Each part has to give a `T!`, and its inputs are worked out before any part starts. They all start at once, and the first
 failure cancels the others. This is the only place where `let` takes several names.
+
+```
+let marks = timeout(5s) { fetch_marks(id) } else err { return }
+```
+
+`timeout` does the same with the clock. When the block takes longer, it fails with `.TimedOut` and whatever it still waits for is
+cancelled. What it changed before that stays, as after any other failure. A `single fn` in it goes on, because others may wait for it too.
 
 ## Functions
 
@@ -815,8 +827,14 @@ test "shows an error without network" {
   check(shows("offline"))
 }
 
+log("reads the page")
 span("read page") { parse(page) }
 ```
+
+- `log("text")` says something to whoever builds the app, and `span("name") { }` how long its block took, with the time it waited.
+- Both work everywhere, also while drawing and in the first value of a state. They are no pause and change nothing.
+- **What was said stays**, also when the event ends with a bug or `else undo`. A `span` ends with its task.
+- Neither takes a private value. For now both go to the console of `drip`.
 
 ```
 test "old courses are fetched again" {
@@ -925,14 +943,14 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-29 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+30 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
-| State and events | `state` `saved` `source` `fresh` `keep` `scope` `on` `undo` |
+| State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |
 | Plugins | `word` |
@@ -940,7 +958,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `span` `ago`.
+`together` `ask` `page` `check` `log` `span` `ago`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

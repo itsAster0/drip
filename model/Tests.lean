@@ -50,6 +50,10 @@ def Drip.Is.bytes : Is → ByteArray
   | .enum name error cases => number 1 5 ++ text name ++ flag error ++ many cases fun c =>
     text c.name ++ many c.values fun part => number 2 part.shape.toNat ++ many part.slots (number 1 ·.toNat)
 
+def Drip.Of.bytes : Of → ByteArray
+  | .scope kind => number 1 0 ++ number 4 kind.toNat
+  | .state k => number 1 1 ++ number 4 k.toNat
+
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
   "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
@@ -65,6 +69,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
       ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
       ++ many s.changed (number 4 ·.toNat))
     ++ many m.groups (many · (number 4 ·.toNat))
+    ++ many m.was (fun w => w.of.bytes ++ text w.name)
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
     ++ many m.texts text ++ many m.funcs Func.bytes
 
@@ -206,7 +211,7 @@ def shaped (types : Array Ty) (records : Array (Array UInt16) := #[]) : ByteArra
 /-- A module whose one text has these bytes. -/
 def encoded (text : Array UInt8) : ByteArray :=
   let bytes := { funcs := good.funcs, texts := #["".pushn 'x' text.size] : Module }.bytes
-  text.size.fold (fun j _ bytes => bytes.set! (60 + j) text[j]!) bytes
+  text.size.fold (fun j _ bytes => bytes.set! (64 + j) text[j]!) bytes
 
 def tests : Array (String × ByteArray) := #[
   -- Whole numbers
@@ -646,6 +651,7 @@ def asking : List (String × ByteArray) := [
   ("asks", saving),
   ("asks", saving fun m => { m with states := m.states.modify 0 ({ · with place := 2 }) }),
   ("refused", saving fun m => { m with states := m.states.modify 0 ({ · with place := 3 }) }),
+  ("asks", saving fun m => { m with was := #[{ of := .state 0, name := "ticket" }] }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 6, first := 0 }] }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 8, first := 0 }] }),
   ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with sets := true }) }),

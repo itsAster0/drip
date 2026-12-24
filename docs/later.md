@@ -1,7 +1,7 @@
 # After version 1
 
 These were in the first draft of the language. Each is useful, but none is needed to show that the idea works. The
-words they need (`rule` `was` `worker`) aren't in version 1. They mean something only in their place, so adding them
+words they need (`rule` `worker`) aren't in version 1. They mean something only in their place, so adding them
 later breaks no code.
 
 | Feature | Example | Waits for |
@@ -33,7 +33,7 @@ later breaks no code.
 The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
-1. **Saved values that change their type**, because `was` for a new name is being built already.
+1. **Saved values that change their type**, because `was` for a new name is there already.
 2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
 3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
 4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
@@ -125,8 +125,8 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 
 | Nr | Idea | Decision | What the public interface still needs |
 |---|---|---|---|
-| 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | Both effects, in version 1. While developing, the default writes to the console |
-| 2 | Translations over the air | A plugin, all in Drip | `Language.fill`, in version 1. See below |
+| 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | `log` and `span` work, and go to the console of `drip`. Both effects follow in version 1 |
+| 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
 | 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | The engine runs a function of the app without a screen, in version 1. In a test, `Clock.move(2h)` runs what is due |
@@ -134,7 +134,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Effects that nobody waits for, in version 1 |
 | 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with the web. What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
-| 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` in the library, in version 1. A plugin can't write it yet |
+| 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` is in the library. A plugin with an own one needs an error that carries a value |
 
 **A policy is a function** that takes the fetch. This runs today:
 
@@ -155,7 +155,7 @@ saved source courses: [Course] = patient(() => fetch_courses()) fresh for 6h
 
 "Offline first" needs none, because every `saved source` is that. After the policy gives up, the engine tries again later, as always.
 
-**Translations over the air.** They come with every release already, and a release with one changed text is a small download. `Language.fill("hi", words)` is for changing one without a release:
+**Translations over the air.** They come with every release already, and a release with one changed text is a small download. `Language.fill("hi", words)` is for changing one without a release. It works, and [languages.md](languages.md#without-a-release) says how:
 
 - `words` is a map from the original to the translation, the same as in the files. So one answer of the server fits several releases.
 - The engine drops an entry whose values in braces differ from the original, and says so in the `log`. The original or the translation of the release shows instead.

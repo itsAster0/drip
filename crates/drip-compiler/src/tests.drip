@@ -73,3 +73,6 @@ background.job Sync(every: 2h) { sync() }
 
 saved(in: .cache) searches: [text] = []
 saved(in: .device) last_sync: time? = nil
+saved per_week = false was weekly , app.week
+saved source news: [Row] = fetch_news() fresh for 6h was posts
+scope Account(key id: text) was User,app.Login { saved a=1 was b }

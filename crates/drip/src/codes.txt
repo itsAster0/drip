@@ -147,7 +147,6 @@ view Note(note: text?) { if let it = note { text(it) } }
 === E016 The block has to leave
 After `let x = .. else { }` the value is there, so the block can't just end. It ends with `return`, `fail`, `break` or `continue`.
 --- wrong
-fn log(why: text) { }
 fn f(note: text?) -> int {
   let found = note else { log("none") }
   return found.len
@@ -615,6 +614,13 @@ What is private in a `saved` is sealed by the phone's secure store. The key of i
 scope Account(key token: private text) { saved dark = false }
 --- right
 scope Account(key number: text) { saved token: private text? = nil }
+=== E078 This old name can't be
+`was weekly` takes along what people chose under a name from before. So one value has it, and nothing is called so any more.
+--- wrong
+saved weekly = false
+saved per_week = false was weekly
+--- right
+saved per_week = false was weekly
 === E080 The file doesn't say what it uses
 `needs` at the top shows what a file does with the phone and the network, before anyone reads the rest.
 --- wrong
@@ -677,7 +683,6 @@ fn f() { Http.get("/") else { return } }
 === E090 A private value would get out
 What is `private` goes only to places that say so. That holds for everything made from it as well.
 --- wrong
-fn log(what: text) { }
 fn f(password: private text) { log(password) }
 --- right
 fn send(password: private text) { }
@@ -716,8 +721,8 @@ fn pick() { Language.use("hi") }
 Save
   = सेव करें
 === E100 This can't run yet
-The code is right, but a part of the language that it uses isn't built yet, such as motion. `drip check`
-doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
+The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
+that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
 screen Home() { canvas() }
 fn main() { go(Home()) }
@@ -755,7 +760,8 @@ fn pay(account: Account) -> nil! {
   account.balance -= 100
 }
 === W02 The kind of the error gets lost
-With only the text, nobody can tell any more whether the phone is offline or the server said no.
+With only a text, nobody can tell any more whether the phone is offline or the server said no. With another text than that of the
+error, write `fail(err, "Couldn't load the stops")`. When losing the kind is meant, name the new one: `fail(.Failed("why"))`.
 --- wrong
 use bus
 fn load() -> int! {

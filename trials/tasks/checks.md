@@ -47,8 +47,5 @@ way to be wrong, add it there.
 
 Not repaired yet, because each is more than a word in a message:
 
-- **Task 3:** after `else err { }`, `fail("Couldn't load your marks")` loses the kind without a warning. Only `fail(err.message)` has one.
-- `drip check` says "no mistakes" for code that can't run yet. Only `drip test` and `drip run` name it (E100).
 - **Task 7:** `drip release` refuses an app with a screen, so that app has none. And a `saved` that is gone shows only there, not in
   `drip check`.
-- **Task 7:** a value that was never set under its new name is read from the old one at each start. So the old line can't ever go.

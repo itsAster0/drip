@@ -140,7 +140,13 @@ pub fn plan(
         let changes = changes.into_iter();
         Err(changes
             .map(|(why, number)| {
-                format!("saved {why}, unlike in release {number}. Give the new value a new name")
+                let is = |name: &String| why.strip_prefix(&**name).is_some_and(|it| it.starts_with(':'));
+                let fix = if release.list.gone.iter().any(is) {
+                    "`was` takes a value along as it is. For another type, leave the old line there and start the new one with it"
+                } else {
+                    "Give the new value a new name"
+                };
+                format!("saved {why}, unlike in release {number}. {fix}")
             })
             .collect::<Vec<_>>())
     };
@@ -264,17 +270,50 @@ impl Release {
     }
 }
 
+/// The values that a release has under a name of its own, and not only under one from before.
+fn own(list: &List) -> impl Iterator<Item = (&String, &Type)> {
+    let all = list.saved.iter();
+    all.filter(|(name, _)| !list.gone.contains(*name))
+}
+
+/// A message for each `was` with an older name before a newer one: a phone that has both would take the older value. `names` has all names
+/// of one `saved`, the present one first.
+pub fn swapped<'a>(
+    names: impl Iterator<Item = &'a Vec<String>>,
+    old: impl Iterator<Item = &'a List>,
+) -> Vec<String> {
+    let mut last: BTreeMap<&String, u64> = BTreeMap::new();
+    for list in old {
+        for (name, _) in own(list) {
+            let number = last.entry(name).or_default();
+            *number = list.number.max(*number);
+        }
+    }
+    let mut out = vec![];
+    for names in names {
+        let known = names[1..]
+            .iter()
+            .filter_map(|name| last.get_key_value(name));
+        let known: Vec<_> = known.collect();
+        let wrong = known.windows(2).find(|two| two[0].1 < two[1].1);
+        out.extend(wrong.map(|two| message::swapped(&names[0], two[0].0, two[1].0)));
+    }
+    out
+}
+
 /// A message for each `saved` that an older release has and the source hasn't any more, unless it's in `may_go`. `now` has all that is in
-/// the source. What the phone kept under such a name is never read again.
+/// the source. What the phone kept under such a name is never read again. `moved` has other names that started with an old one, each with
+/// its first release.
 pub fn lost<'a>(
     now: &List,
     old: impl Iterator<Item = &'a List>,
     may_go: &BTreeSet<String>,
+    moved: &BTreeMap<String, BTreeMap<String, u64>>,
 ) -> Vec<String> {
     // The newest that has it.
     let mut before: BTreeMap<&String, (u64, &Type)> = BTreeMap::new();
     for list in old {
-        for (name, ty) in &list.saved {
+        for (name, ty) in own(list) {
             let last = before.entry(name).or_insert((list.number, ty));
             if list.number >= last.0 {
                 *last = (list.number, ty);
@@ -287,6 +326,11 @@ pub fn lost<'a>(
         .iter()
         .filter(|(name, _)| !now.saved.contains_key(**name) && !may_go.contains(**name));
     gone.map(|(name, (number, ty))| {
+        let new = moved.get(*name).into_iter().flatten();
+        let new = new.filter(|(new, _)| now.saved.contains_key(*new));
+        if let Some((new, since)) = new.min_by_key(|it| it.1) {
+            return message::moved(name, new, *since);
+        }
         let same = fresh.iter().filter(|it| it.1 == *ty).map(|it| it.0);
         message::lost(name, *number, ty, same)
     })
@@ -299,7 +343,7 @@ pub fn gone<'a>(
     old: impl Iterator<Item = &'a List>,
     may_go: &BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let names = old.flat_map(|list| list.saved.keys());
+    let names = old.flat_map(own).map(|it| it.0);
     let gone = names.filter(|name| may_go.contains(*name) && !there.contains(*name));
     gone.cloned().collect()
 }

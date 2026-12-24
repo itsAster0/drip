@@ -397,3 +397,90 @@ test "a clock with an answer" {
   check(Clock.now() == start)
   check(calls(Clock.now) == 3)
 }
+
+state got = 0
+fn take(time: duration) -> int! {
+  got += 1
+  wait(time)
+  got += 10
+  return got
+}
+fn refused() -> int! { fail("no") }
+fn nothing(time: duration) -> nil! { wait(time) }
+test "timeout gives what comes in time" {
+  let from = Clock.now()
+  let first = timeout(5s) { take(2s) } else fail
+  check(first == 11)
+  // Nothing goes on after it, and no time goes by that isn't needed.
+  check(Clock.now() - from == 2s)
+  timeout(5s) { nothing(1s) } else fail
+  let at_once = timeout(5s) { 7 } else fail
+  check(at_once == 7)
+  Clock.move(1m)
+  check(got == 11)
+}
+test "timeout stops what takes too long" {
+  let from = Clock.now()
+  timeout(5s) { take(1h) } else err {
+    check(err == .TimedOut)
+    check(Clock.now() - from == 5s)
+    Clock.move(2h)
+    // What it did before stays, and it never went on.
+    check(got == 1)
+    return
+  }
+  check(false)
+}
+test "timeout hands an error on" {
+  timeout(5s) { refused() } else err {
+    check(err == .Failed("no"))
+    return
+  }
+  check(false)
+}
+test "a timeout inside another one" {
+  timeout(1s) { timeout(5s) { take(3s) } } else err {
+    check(err == .TimedOut)
+    let second = timeout(9s) { timeout(1s) { take(3s) } } else other {
+      check(other == .TimedOut)
+      Clock.move(1m)
+      check(got == 2)
+      return
+    }
+    return check(false)
+  }
+  check(false)
+}
+single fn shared() -> int! { take(3s) }
+test "a single fn goes on without the one that waited too long" {
+  timeout(1s) { shared() } else {
+    Clock.move(5s)
+    check(got == 11)
+    return
+  }
+  check(false)
+}
+state watched = 0
+// It isn't a change of the app, so it works here too.
+on change(watched) { timeout(1s) { far_off() } else { return } }
+fn far_off() -> int! {
+  wait(1h)
+  return 1
+}
+state undone = 0
+test "else undo in a timeout takes the whole event back" {
+  let whole = event {
+    undone += 10
+    timeout(5s) {
+      slow_no() else undo
+    } else { return }
+  }
+  Clock.move(1m)
+  check(!whole)
+  check(undone == 0)
+}
+fn slow_no() -> int! {
+  undone += 1
+  wait(1s)
+  fail("no")
+}
