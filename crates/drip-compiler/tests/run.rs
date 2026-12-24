@@ -508,3 +508,25 @@ fn pick(good: bool) -> [int] {
     assert_eq!((module.funcs.len(), gone), (1, 2));
     assert_eq!(run(program), "40003");
 }
+
+/// A loop over a list that ends in its first round isn't one, also when a loop around it comes to it again.
+#[test]
+fn a_loop_that_ends_in_its_first_round_can_be_in_another_one() {
+    let program = "\
+fn main() -> int {
+  var n = 0
+  for i in 0..3 {
+    for x in [5, 6] {
+      n += x
+      break
+    }
+    for x in [n, 1] {
+      if x > 5 { n += 1 }
+      for y in [x] { break }
+    }
+  }
+  return n
+}";
+    assert_eq!(run(program), "17");
+    assert_eq!(without(&ALL, || run(program)), "17");
+}

@@ -32,7 +32,7 @@ pub fn thread(func: &mut Func) {
 }
 
 /// A loop over a list that never gets to its end a second time, as in `for x in xs { return x }`, isn't one. An `Each` could only go
-/// back there.
+/// back there. A loop around it comes to it again too, but only through its start.
 pub fn straighten(func: &mut Func) {
     for block in 0..func.blocks.len() {
         let End::Enter { next, again } = func.blocks[block].end else {
@@ -48,7 +48,7 @@ pub fn straighten(func: &mut Func) {
         else {
             continue;
         };
-        if reaches(func, again, next) {
+        if reaches(func, again, next, block) {
             continue;
         }
         func.slots.push(func.slots[at]);
@@ -75,8 +75,10 @@ pub fn straighten(func: &mut Func) {
     }
 }
 
-fn reaches(func: &mut Func, from: BlockId, to: BlockId) -> bool {
+/// Whether there is a way to a block that doesn't go through `not`.
+fn reaches(func: &mut Func, from: BlockId, to: BlockId, not: BlockId) -> bool {
     let mut seen = vec![false; func.blocks.len()];
+    seen[not] = true;
     let mut left = vec![from];
     while let Some(block) = left.pop() {
         if block == to {
