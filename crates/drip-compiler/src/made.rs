@@ -7,11 +7,12 @@
 
 use crate::build::{Built, build_to_run};
 use crate::check::walk::{Part, each_expr};
-use crate::check::{Checked, LANGUAGE, Source, Written, check_with};
+use crate::check::{Checked, LANGUAGE, Seen, Source, Written, check_with};
 use crate::error::{Error, Note, Span};
 use crate::ir::Place;
 use crate::texts::escaped;
 use crate::typed::*;
+use crate::words::reserved;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 /// A type with more parts than this, such as `[[[..]]]`, comes only from what asks for a new type each time.
@@ -328,8 +329,30 @@ fn path(app: &App, id: Id, home: usize) -> String {
     if decl.file == home {
         decl.name.clone()
     } else {
-        app.path(id)
+        format!("{}.{}", module(app, decl.file), decl.name)
     }
+}
+
+/// The file's name as it can stand before a dot. One that no file uses, such as `my-app.drip` or `match.drip`, can be anything.
+fn module(app: &App, file: usize) -> String {
+    let all = &app.files[file].name;
+    let known = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let good = all.starts_with(|c: char| c.is_ascii_lowercase()) && all.chars().all(known);
+    if good && reserved(all).is_none() {
+        return all.clone();
+    }
+    let mut name: String = all
+        .chars()
+        .map(|c| if known(c) { c } else { '_' })
+        .collect();
+    name.make_ascii_lowercase();
+    if !name.starts_with(|c: char| c.is_ascii_lowercase()) {
+        name = format!("file_{name}");
+    }
+    while reserved(&name).is_some() || app.files.iter().any(|it| it.name == name) {
+        name.push('_');
+    }
+    name
 }
 
 // What they are made of.
@@ -453,7 +476,7 @@ impl Shapes<'_> {
     }
 
     /// The names of all types inside these that are in other files.
-    fn sees(&mut self, types: &[Type]) -> Vec<(String, String)> {
+    fn sees(&mut self, types: &[Type]) -> Vec<Seen> {
         let mut sees = vec![];
         let mut left: Vec<Type> = types.to_vec();
         for ty in types {
@@ -463,7 +486,11 @@ impl Shapes<'_> {
             ty.any(&mut |ty| {
                 if let Type::Named(id, _) | Type::OrError(_, id) = ty {
                     let decl = &self.app.decls[*id];
-                    let one = (self.app.files[decl.file].name.clone(), decl.name.clone());
+                    let one = Seen {
+                        module: module(self.app, decl.file),
+                        name: decl.name.clone(),
+                        file: decl.file,
+                    };
                     if decl.file != self.home
                         && decl.file < self.sources.len()
                         && !sees.contains(&one)
@@ -558,9 +585,17 @@ fn make(
                 maker.name,
                 inputs.join(", ")
             );
-            sees.push((sources[home].name.to_string(), maker.name.clone()));
         }
         let files = used_by(sources, home);
+        let alone = files.iter().position(|&at| at == home);
+        let alone = alone.expect("it's the first of them");
+        for &(_, want) in &here {
+            sees.push(Seen {
+                module: sources[home].name.to_string(),
+                name: app.decls[want.maker].name.clone(),
+                file: alone,
+            });
+        }
         let some: Vec<Source> = files.iter().map(|&at| sources[at]).collect();
         let caller = Written {
             name: "make".into(),

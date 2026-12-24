@@ -23,9 +23,14 @@ const LIMITS: Limits = Limits {
 /// The plugin `shown` is there for each that uses it.
 fn sources(text: &str) -> Vec<Source<'_>> {
     let mut parts = text.split("\n>>> ");
+    let first = parts.next().unwrap();
+    // `// my-app.drip` in the first line is another name for it.
+    let name = first.lines().next().unwrap().strip_prefix("// ");
     let mut all = vec![Source {
-        name: "app",
-        text: parts.next().unwrap(),
+        name: name
+            .and_then(|it| it.strip_suffix(".drip"))
+            .unwrap_or("app"),
+        text: first,
         plugin: false,
     }];
     for part in parts {

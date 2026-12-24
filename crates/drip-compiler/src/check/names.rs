@@ -421,11 +421,10 @@ impl<'a> Checker<'a> {
     /// is called `trial`.
     pub fn seen_type(&self, file: &str, name: &str) -> Option<Id> {
         let sees = &self.written_at(self.ctx.file)?.sees;
-        if !sees.iter().any(|it| (&*it.0, &*it.1) == (file, name)) {
-            return None;
-        }
-        let at = (0..self.language).find(|&at| self.files[at].name == file)?;
-        self.own[at].get(name).copied()
+        let seen = sees
+            .iter()
+            .find(|it| it.module == file && it.name == name)?;
+        self.own[seen.file].get(name).copied()
     }
 
     /// The name of a language's or plugin's declaration, when this file sees it without the plugin's name before it.

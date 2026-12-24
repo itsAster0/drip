@@ -34,6 +34,14 @@ pub struct Source<'a> {
     pub plugin: bool,
 }
 
+/// `trial.Mark`, and the number of its file. The name before the dot is made up when the file's own can't stand in code.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Seen {
+    pub module: String,
+    pub name: String,
+    pub file: usize,
+}
+
 /// A file that the compiler wrote itself, for a function that is made.
 pub(crate) struct Written {
     /// Such as `json.decode<trial.Mark>`
@@ -41,8 +49,8 @@ pub(crate) struct Written {
     pub text: String,
     /// The file whose names it sees.
     pub home: Option<usize>,
-    /// What it sees besides, by file and name.
-    pub sees: Vec<(String, String)>,
+    /// The types that it sees besides.
+    pub sees: Vec<Seen>,
     /// The function in `home` that this is, for one of the types that it was asked for.
     pub of: String,
 }

@@ -478,3 +478,19 @@ app:3:28: E100: `show` can't be used as a value here yet
   3 | fn main() -> text { use_it(shown.show) }
     |                            ^^^^^^^^^^
   Fix: write a small function that calls it
+
+=== The file has a name that can't stand in code
+// my-app.drip
+use shown
+type Mark { grade: int, next: Mark? }
+fn main() -> text { shown.show([Mark { grade: 1, next: Mark { grade: 2, next: nil } }]) }
+--- gives
+"my_app.Mark(grade=1 next=my_app.Mark(grade=2 next=nothing))"
+
+=== The file is called like a word of the language
+// match.drip
+use shown
+type Mark { grade: int }
+fn main() -> text { shown.show([Mark { grade: 1 }]) }
+--- gives
+"match_.Mark(grade=1)"
