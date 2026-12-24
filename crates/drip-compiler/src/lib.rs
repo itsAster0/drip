@@ -8,6 +8,7 @@ mod emit;
 mod error;
 mod fix;
 mod format;
+pub mod improve;
 mod inline;
 mod ir;
 mod lines;

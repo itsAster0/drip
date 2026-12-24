@@ -13,16 +13,41 @@ pub struct Reads {
     run: u64,
     /// Folds when so many are there.
     next: usize,
-    /// Only keeps its room.
+    /// Where each part that is still open begins.
+    parts: Vec<usize>,
+    // These only keep their room.
     spare: Vec<Cell>,
+    folded: Vec<Cell>,
 }
 
 impl Reads {
     /// Another run begins, which read nothing yet.
     pub fn begin(&mut self) {
         self.cells.clear();
+        self.parts.clear();
         self.run += 1;
         self.next = ROOM;
+    }
+
+    /// What comes from here on is noted by itself, until `end_part`.
+    pub fn begin_part(&mut self) {
+        self.parts.push(self.cells.len());
+        self.run += 1;
+        self.next = self.cells.len() + ROOM;
+    }
+
+    /// Gives what was read since the last `begin_part`, which counts for the part around it too.
+    pub fn end_part(&mut self) -> Vec<Cell> {
+        self.fold();
+        let from = self.parts.pop().unwrap_or(0);
+        // The part around it keeps other columns whole.
+        self.run += 1;
+        self.cells[from..].to_vec()
+    }
+
+    /// All of these again.
+    pub fn again(&mut self, cells: &[Cell]) {
+        cells.iter().for_each(|&cell| self.note(cell));
     }
 
     pub fn note(&mut self, cell: Cell) {
@@ -39,8 +64,11 @@ impl Reads {
 
     #[cold]
     fn fold(&mut self) {
-        let mut folded = std::mem::take(&mut self.spare);
-        keep_reads(&mut self.cells, &mut folded);
+        let from = self.parts.last().copied().unwrap_or(0);
+        let mut read = std::mem::take(&mut self.spare);
+        read.extend(self.cells.drain(from..));
+        let mut folded = std::mem::take(&mut self.folded);
+        keep_reads(&mut read, &mut folded);
         for &cell in &folded {
             if let Cell::Field { column, row: 0 } = cell {
                 let at = column as usize;
@@ -50,9 +78,10 @@ impl Reads {
                 self.whole[at] = self.run;
             }
         }
-        self.spare = std::mem::replace(&mut self.cells, folded);
+        self.cells.extend(&folded);
         // As many again, so that this takes no more time than the notes themselves.
-        self.next = ROOM.max(2 * self.cells.len());
+        self.next = self.cells.len() + ROOM.max(folded.len());
+        (self.spare, self.folded) = (read, folded);
     }
 
     /// What the view keeps of it.

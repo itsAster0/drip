@@ -2,6 +2,7 @@
 
 use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
+use drip_compiler::improve::{Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{
@@ -185,6 +186,14 @@ impl Phone {
         let tap = tap.expect(what);
         self.live.deliver(&mut self.said, &tap).unwrap();
         self.draw()
+    }
+
+    /// The same for a view that a bug can leave empty.
+    fn press_with_bugs(&mut self, what: &str) {
+        let tap = self.window.press(what, "", |_| None).expect(what);
+        self.live.deliver(&mut self.said, &tap).unwrap();
+        let bytes = self.live.present(&mut self.said, &mut Letters).unwrap();
+        self.window.apply(&bytes).unwrap();
     }
 
     /// Answers each `wait`.
@@ -1953,4 +1962,347 @@ fn only_the_inner_tap_runs_and_not_twice_at_once() {
     assert!(phone.has("1 and 2"));
     phone.press("Alarms", "");
     assert!(phone.has("11 and 2"));
+}
+
+/// Each way in which an answer that a view keeps can depend on something.
+const KEPT: &str = r#"
+type Item { key id: int, name: text, size: int, done: bool }
+enum By { Size, Name, Near(int) }
+
+state items: [Item] = []
+state words = ""
+state by: By = .Size
+state least = 0
+state taps = 0
+state chosen: Item? = nil
+
+fn load() -> [Item]! { wait(1s)  return items }
+source fetched: [Item] = load()
+
+fn found(all: [Item], words: text) -> [Item] {
+  if words == "" { return all }
+  return all.filter(it => it.name.has(words))
+}
+fn ordered(all: [Item], by: By) -> [Item] {
+  match by {
+    .Size => all.sort(.size)
+    .Name => all.sort(.name)
+    .Near(n) => all.sort(it => max(it.size - n, n - it.size))
+  }
+}
+fn names(all: [Item]) -> text {
+  var out = ""
+  for it in all { out = "{out}{it.name}{it.size} " }
+  return out
+}
+
+view Sum(all: [Item], least: int, size: (Item) -> int) {
+  state more = 0
+  button("Raise") { more += 1 }
+  text("Sum {all.filter(it => it.size >= least + more).sum(it => size(it))}")
+}
+view About(item: Item?) {
+  let same = items.filter(it => item != nil && it.size == item.size)
+  text("Like it {names(same)}")
+}
+screen Home() {
+  let all = items
+  let shown = ordered(found(all, words), by)
+  let few: [Item] = if taps % 3 == 0 { [] } else { shown.filter(it => it.done) }
+  text("Taps {taps}")
+  text("Shown {names(shown)}")
+  text("Few {few.len} {names(few)}")
+  if taps % 2 == 0 {
+    let open = shown.filter(it => !it.done)
+    text("Open {names(open)} {open.count(it => it.size > least)}")
+  }
+  Sum(all, least) { it => it.size + least }
+  Sum(shown.filter(it => it.done), 0) { it => it.size }
+  About(chosen)
+  page(fetched) { got => text("Got {names(got.filter(it => it.size > least))}") }
+  text("Fetched {fetched.value.count(it => it.done)}")
+  button("Tap") { taps += 1 }
+  button("Least") { least = (least + 3) % 10 }
+  button("Words") { words = if words == "" { "b" } else if words == "b" { "zz" } else { "" } }
+  button("By") {
+    by = match by { .Size => By.Name, .Name => By.Near(least), .Near(n) => if n == 0 { By.Size } else { By.Near(n - 1) } }
+  }
+  button("Grow") { if items.len > 0 { items[taps % items.len].size += 4 } }
+  button("Done") { if items.len > 0 { items[least % items.len].done = !items[least % items.len].done } }
+  button("Name") { if items.len > 0 { items[0].name = "{items[0].name}b" } }
+  button("Add") { items.push(Item { id: items.len + taps * 100, name: "a{taps}", size: taps % 7, done: false }) }
+  button("Drop") { if items.len > 0 { items.remove(taps % items.len) } }
+  button("Choose") { chosen = if items.len > 0 { items[taps % items.len] } else { nil } }
+  button("Fetch") { fetched.refresh() }
+}
+fn main() {
+  for i in 0..9 { items.push(Item { id: 0 - i, name: "{["ab", "b", "c"][i % 3]}{i}", size: i * 5 % 8, done: i % 2 == 0 }) }
+  go(Home())
+}
+"#;
+
+/// Nobody can see on a screen whether a view kept an answer.
+#[test]
+fn a_kept_answer_shows_what_a_new_one_would() {
+    let mut phones = [
+        Phone::new(KEPT),
+        without(&[Improvement::Kept], || Phone::new(KEPT)),
+    ];
+    let mut n = 11_u32;
+    let mut done = vec![];
+    let buttons = [
+        "Tap", "Least", "Words", "By", "Grow", "Done", "Name", "Add", "Drop", "Choose", "Fetch",
+        "Raise",
+    ];
+    for _ in 0..1500 {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let button = buttons[(n >> 16) as usize % buttons.len()];
+        done.push(button);
+        for phone in &mut phones {
+            phone.press(button, "");
+            // Every third time the fetch gets its answer.
+            if n >> 28 < 5 && phone.waits().len() == 1 {
+                phone.answer();
+            }
+        }
+        let [one, other] = phones.each_ref().map(|phone| {
+            let texts = phone.window.texts().into_iter();
+            texts.map(|it| it.1).collect::<Vec<_>>()
+        });
+        assert_eq!(one, other, "after {done:?}");
+        let [one, other] = phones.each_ref().map(|phone| phone.waits().len());
+        assert_eq!(one, other, "after {done:?}");
+    }
+}
+
+/// A drawing doesn't have to come to an answer: an `if` goes the other way, or a bug comes before it. When what it read changes then, it has
+/// to be worked out again all the same.
+const AWAY: &str = r#"
+type Item { key id: int, size: int }
+enum Way { Here, There, Nowhere }
+state items: [Item] = []
+state most = 9
+state way: Way = .Here
+state at = 0
+
+fn sum_of(all: [Item], most: int) -> int {
+  var sum = 0
+  for it in all { if it.size < most { sum += it.size } }
+  return sum
+}
+fn small(all: [Item], most: int) -> [Item] { all.filter(it => it.size < most) }
+
+// Each of these reads nothing of the items on one of its ways.
+view Turns() {
+  if way == .Here { text("If {sum_of(items, 100)}") }
+  match way {
+    .Here => text("Match {sum_of(items, most)}")
+    .There => text("There {small(items, most).len} {small(items, most).sort(.size).sum(it => it.size)}")
+    .Nowhere => text("Nowhere")
+  }
+}
+view Inside() {
+  // The one inside is only reached when the one around it is worked out.
+  if way == .Nowhere { text("Nothing") } else {
+    text("Around {sum_of(if way == .There { items } else { small(items, 5) }, most)}")
+  }
+  let shown: [Item] = if way == .Here { small(items, most) } else { [] }
+  text("Shown {shown.len} {sum_of(shown, 100)}")
+}
+view Before() {
+  text("Bug {[1, 2, 3][at]}")
+  text("After {sum_of(items, 8)}")
+}
+view Between() {
+  if way == .Here { text("First {sum_of(items, 7)}") }
+  text("Bug {[4, 5, 6][at]}")
+  if way != .There { text("Last {small(items, most).sort(it => 0 - it.size).len}") }
+}
+screen Home() {
+  Turns()
+  Inside()
+  Before()
+  Between()
+  button("Here") { way = .Here }
+  button("There") { way = .There }
+  button("Nowhere") { way = .Nowhere }
+  button("At") { at = (at + 1) % 4 }
+  button("Most") { most = most % 9 + 2 }
+  button("Add") { items.push(Item { id: items.len, size: items.len * 3 % 10 }) }
+  button("Grow") { if items.len > 0 { items[0].size += 1 } }
+  button("Clear") { items = [] }
+}
+fn main() {
+  for i in 0..3 { items.push(Item { id: i, size: i + 1 }) }
+  go(Home())
+}
+"#;
+
+#[test]
+fn an_answer_that_no_drawing_came_to_is_not_an_old_one() {
+    let mut phone = Phone::new(
+        r#"
+state show = true
+state all = [3, 1, 2]
+fn sum_of(all: [int]) -> int {
+  var sum = 0
+  for n in all { sum += n }
+  return sum
+}
+screen Home() {
+  button("Toggle") { show = !show }
+  button("More") { all.push(5) }
+  if show { text("Sum {sum_of(all)}") }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    assert!(phone.has("Sum 6"));
+    for it in ["Toggle", "More", "Toggle"] {
+        phone.press(it, "");
+    }
+    assert!(phone.has("Sum 11"), "{}", phone.window.screen);
+
+    // A bug before it, and what it read changes while nothing is shown.
+    let mut phone = Phone::new(AWAY);
+    assert!(phone.has("First 6") && phone.has("After 6"));
+    for it in ["At", "At", "At", "Add", "Add", "At"] {
+        phone.press_with_bugs(it);
+    }
+    let all = ["Bug 1", "After 8", "First 8"];
+    assert!(
+        all.iter().all(|it| phone.has(it)),
+        "{}",
+        phone.window.screen
+    );
+}
+
+#[test]
+fn what_comes_and_goes_shows_what_a_new_answer_would() {
+    let mut phones = [
+        Phone::new(AWAY),
+        without(&[Improvement::Kept], || Phone::new(AWAY)),
+    ];
+    let mut n = 5_u32;
+    let mut done = vec![];
+    let buttons = [
+        "Here", "There", "Nowhere", "At", "At", "Most", "Add", "Add", "Grow", "Clear",
+    ];
+    for _ in 0..3000 {
+        n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let button = buttons[(n >> 16) as usize % buttons.len()];
+        done.push(button);
+        let [one, other] = phones.each_mut().map(|phone| {
+            phone.press_with_bugs(button);
+            let texts = phone.window.texts().into_iter();
+            texts.map(|it| it.1).collect::<Vec<_>>()
+        });
+        assert_eq!(one, other, "after {done:?}");
+    }
+}
+
+/// The list of an answer that was let go doesn't stay in memory until somebody comes back to it.
+#[test]
+fn an_answer_that_is_let_go_leaves_the_memory() {
+    let text = AWAY.replace("0..3", "0..1000");
+    let mut phone = Phone::new(&text);
+    let built = app(&text);
+    let main = built.decls.iter().position(|decl| decl.name == "main");
+    let built = build_to_run(&built, &[main.unwrap()]).unwrap();
+    // All states of the first version, in the order of the module.
+    let mut firsts = vec![];
+    let mut next = 0;
+    for state in &built.module.states {
+        firsts.push(next);
+        next += built.module.funcs[state.first as usize].results.len() as u32;
+    }
+    let lists = |phone: &mut Phone| {
+        let scopes: Vec<u64> = phone.live.scopes().map(|it| it.0).collect();
+        let scopes = scopes.into_iter().chain([APP]);
+        let all = scopes.flat_map(|scope| firsts.iter().map(move |&first| (scope, first)));
+        let values = all.filter_map(|(scope, first)| phone.live.vm.state_values(scope, first));
+        let long = values.flatten().filter(|it| match it {
+            Value::List(items) => items.len() > 1,
+            _ => false,
+        });
+        long.count()
+    };
+    let begins = lists(&mut phone);
+    phone.press("There", "");
+    let there = lists(&mut phone);
+    if cfg!(debug_assertions) && std::env::var_os("DRIP_OFF").is_none() {
+        assert!(begins > 2 && there > begins, "{begins} {there}");
+    }
+    // Nothing on the screen comes from the lists of `There` now.
+    phone.press("Nowhere", "");
+    phone.press("Clear", "");
+    assert_eq!(lists(&mut phone), 0);
+}
+
+/// The same place in the next version can work something else out, also when the answer has the same type.
+#[test]
+fn a_kept_answer_goes_with_its_version() {
+    let text = r#"
+state all = [3, 1, 2]
+state n = 0
+screen Home() {
+  text("Tap {n}")
+  text("Answer {all.sum(it => it * 10)}")
+  button("More") { n += 1 }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert!(phone.has("Answer 60"));
+    phone.press("More", "");
+    assert!(phone.has("Tap 1") && phone.has("Answer 60"));
+    phone.update(&text.replace("it * 10", "it * 100"));
+    assert!(phone.has("Tap 1") && phone.has("Answer 600"));
+    // One that keeps none, and then the first one again.
+    phone.update(&text.replace("all.sum(it => it * 10)", "all[0]"));
+    assert!(phone.has("Answer 3"), "{}", phone.window.screen);
+    phone.update(text);
+    assert!(phone.has("Answer 60"));
+    // Another type.
+    phone.update(&text.replace("sum(it => it * 10)", "count(it => it > 1) == 2"));
+    assert!(phone.has("Answer true"));
+}
+
+/// Work that ends in a bug leaves no answer, and the one from before counts only for what it came from.
+#[test]
+fn a_bug_leaves_no_answer() {
+    let mut phone = Phone::new(
+        r#"
+state all = [3, 1, 2]
+state n = 0
+view Sum(n: int) {
+  let by = n
+  text("Read {all.sum(it => [1, 2, 3][n] * it)}")
+  text("Given {all.sum(it => [1, 2, 3][by] * it)}")
+}
+screen Home() {
+  Sum(n)
+  button("Next") { n = (n + 1) % 4 }
+  button("Last") { n = 2 }
+  button("Add") { all.push(1) }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    let mut press = |what: &str| {
+        phone.press_with_bugs(what);
+        let texts = phone.window.texts().into_iter().map(|it| it.1);
+        texts
+            .filter(|it| it.starts_with("Read") || it.starts_with("Given"))
+            .collect::<Vec<String>>()
+    };
+    assert_eq!(press("Next"), ["Read 12", "Given 12"]);
+    assert_eq!(press("Next"), ["Read 18", "Given 18"]);
+    assert!(press("Next").is_empty());
+    assert_eq!(press("Last"), ["Read 18", "Given 18"]);
+    assert!(press("Next").is_empty());
+    // What it read changes while nothing is shown.
+    assert!(press("Add").is_empty());
+    assert_eq!(press("Last"), ["Read 21", "Given 21"]);
+    assert_eq!(press("Add"), ["Read 24", "Given 24"]);
 }

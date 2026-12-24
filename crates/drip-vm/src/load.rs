@@ -290,7 +290,8 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         starts: (module.starts.iter().zip(&starts))
             .map(|(start, &name)| {
                 let func = &module.funcs[start.func as usize];
-                let inputs = func.regs[..usize::from(func.inputs)].iter();
+                // Not its scope, or a screen would be another one as soon as it has a state.
+                let inputs = func.regs[usize::from(func.inside)..usize::from(func.inputs)].iter();
                 let inputs = inputs.map(|&ty| types[usize::from(ty)]).collect();
                 let kind = match module.types.get(func.regs.first().map_or(0, |&t| t.into())) {
                     Some(&Type::Scope(kind)) if func.inside => scopes[usize::from(kind)],

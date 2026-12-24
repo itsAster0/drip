@@ -272,7 +272,7 @@ pub struct Start {
     pub name: u32,
     /// The kind of scope that it runs in. 0 is the app.
     pub kind: u32,
-    /// Equal for equal types of all inputs.
+    /// Equal for equal types of all inputs, without the scope that it runs in.
     pub inputs: u32,
     pub after: bool,
     pub every: bool,
