@@ -373,6 +373,36 @@ impl<'t> Types<'t> {
         self.app.path(id)
     }
 
+    /// Whether a value of this type can be told to someone outside: no function, no scope, and `records` or none. What is private stays here.
+    pub fn is_plain(&self, ty: &Type, records: bool) -> bool {
+        let (mut left, mut seen) = (vec![ty.clone()], vec![]);
+        while let Some(ty) = left.pop() {
+            match ty {
+                Type::Nil | Type::Int | Type::Num | Type::Bool | Type::Text => {}
+                Type::Duration | Type::Time | Type::Date => {}
+                Type::List(of) | Type::Maybe(of) => left.push((*of).clone()),
+                Type::Map(key, of) => left.extend([(*key).clone(), (*of).clone()]),
+                Type::Named(id, _) if seen.contains(&id) => {}
+                Type::Named(id, of) => {
+                    seen.push(id);
+                    match &self.app.decls[id].kind {
+                        DeclKind::New(inside) => left.push(inside.fill(id, &of)),
+                        DeclKind::Record { fields, .. } if records => {
+                            left.extend(fields.iter().map(|it| it.ty.fill(id, &of)));
+                        }
+                        DeclKind::Enum { cases, .. } => {
+                            let values = cases.iter().flat_map(|case| &case.values);
+                            left.extend(values.map(|(_, ty)| ty.fill(id, &of)));
+                        }
+                        _ => return false,
+                    }
+                }
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// Whether something in a value of this type is private.
     pub fn holds_private(&self, ty: &Type) -> bool {
         let mut left = vec![ty.clone()];

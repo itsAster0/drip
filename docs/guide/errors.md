@@ -28,12 +28,20 @@ fn load_stops() -> text! {
 }
 ```
 
-- **Keep the kind:** `else fail`, `fail(err)` and `fail(err, "why")` all do. The last one changes the message.
-  `fail(err.message)` and `fail("why")` make a new error of the kind `.Failed`, and after `else err` the check warns about it.
-- A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`.
-- `timeout(5s) { load("/stops") } else err { }` fails with `.TimedOut` when it takes longer, and cancels what it waits for.
-- `else` goes after the value of a `let` or an `=`, or after a call on its own line. Its block leaves with `return`, `break`,
-  `continue` or `fail`.
+- **Keep the kind:** `else fail`, `fail(err)` and `fail(err, "why")` all do. The last one changes the message. `fail(err.message)` and `fail("why")` make a `.Failed`, and after `else err` the check warns about it.
+- `else` goes after the value of a `let` or an `=`, or after a call on its own line. Its block leaves with `return`, `break`, `continue` or `fail`. The value can be a field too: `let grade = found.grade else { return }`.
+
+## Did the call do anything?
+
+| Kind | When | Its effect |
+|---|---|---|
+| `.Offline` | No connection could be made, so nothing was sent | Surely none |
+| `.Denied` | The phone or the user said no before it began | Surely none |
+| `.Full` | The phone has no space, and nothing of it was kept | Surely none |
+| `.TimedOut` | No answer came in time. `timeout(5s) { load("/stops") } else err { }` gives it too, and cancels what it waits for | Maybe |
+| `.Failed(message)` | All else: the connection broke off, the answer can't be read, `fail("why")` | Maybe |
+
+After a maybe, don't just send an order again. Ask the server first, or send a number of your own with it that the server knows again. A kind that comes later, the `_` of a `match`, is a maybe too. This is about the call that failed, not about those before it in the same function.
 
 ## Kinds of your own
 
@@ -64,12 +72,9 @@ view Buy(stop: text) {
 }
 ```
 
-- `err.message` always works. A case without a text uses the message of the error inside it.
-- `else fail` works when the kinds are the same, when the function gives a plain `T!`, or when its `enum` has a case that holds
-  an `Error`. Otherwise it doesn't build.
-- A `match` on an `enum` from the engine or a plugin needs a `_`.
+- `err.message` always works. A case without a text uses the message of the error inside it. A `match` on an `enum` from the engine or a plugin needs a `_`.
+- `else fail` works when the kinds are the same, when the function gives a plain `T!`, or when its `enum` has a case that holds an `Error`. Otherwise it doesn't build.
 
 ## Taking a change back
 
-`Http.post(url) else undo` reverses what this event changed in state since it started, and ends the event. A value that
-something else has changed since stays. What was sent to the phone or the network can't be taken back.
+`Http.post(url) else undo` reverses what this event changed in state since it started, and ends the event. A value that something else has changed since stays. What was sent to the phone or the network can't be taken back.

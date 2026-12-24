@@ -388,7 +388,8 @@ match its version and work without a network.
 | `drip bug lines "Range 3:7"` | The line of a bug that a phone told of |
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
-| `drip show Attendance` | The screen as text: its parts, places and what a screen reader says. No phone needed |
+| `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
+| `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, and which views were drawn and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
 
 - **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.
@@ -399,6 +400,16 @@ match its version and work without a network.
 search or a form that saves. Eight have to pass their tests without help. Each failure is a fault in the language, the guide or
 a message, and is repaired there. [Ten tasks](../trials/tasks/tasks.md) are written down, with [what to check](../trials/tasks/checks.md)
 kept apart.
+
+### The profiler
+
+- **It runs a test, because a test always does the same.** So it can run it again, and nobody has to repeat taps on a phone. Without a test it runs `main`.
+- **Half of the runs ask for the time at each instruction**, and take off what the asking costs. That is much slower than usual, so these times only compare lines.
+- **The other half measures whole steps.** There are up to ten of both, for about a second. The fastest run of each step and line counts, because in the others the computer did
+  something else too.
+- **The loop that asks is a copy of the usual one**, made by the compiler from the same source. Only the `drip` command has it. So the interpreter is as fast as before, and the phone's
+  library stays as small. `./check` looks for it there.
+- The times are those of this computer. They say what is slow, not how long a phone takes.
 
 **What a message should know:** the names, inputs and plugins of this very app. The checker is the same one for the editor and for
 `--json`. `drip fix` changes something only when there is one right answer.

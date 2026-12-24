@@ -14,12 +14,17 @@ state touched = 0
 
 // Errors.
 
-/// Why something failed.
+/// Why something failed. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 pub enum Error {
+  /// No connection could be made, so nothing was sent.
   Offline "There is no connection"
+  /// No answer came in time.
   TimedOut "It took too long"
+  /// The phone or the user said no before it began.
   Denied "It isn't allowed"
+  /// There is no space, and nothing of it was kept.
   Full "There is no space left"
+  /// Anything else, such as a connection that broke off, and `fail("why")`.
   Failed(message: text)
 }
 

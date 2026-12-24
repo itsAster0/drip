@@ -385,3 +385,74 @@ let start = Clock.now()
 wait(1h)
 Clock.move(1h)
 check(Clock.now() - start == 2h)
+=== types.md: rounded down: `div(-7, 2)` is `-4`. Rounded up it's `ceil(a / b)`
+check(div(-7, 2) == -4 && div(7, -2) == -4 && ceil(7 / 2) == 4)
+for a in -9..10 { for b in [-4, -3, 2, 5] { check(div(a, b) * b + a % b == a) } }
+=== types.md: also after `..stop`
+type Stop { name: text, minutes: int }
+fn later(stop: Stop, minutes: int) -> Stop { Stop { ..stop, minutes } }
+---
+check(later(Stop { name: "a", minutes: 1 }, 5).minutes == 5)
+=== types.md: `get` `find` `min` `max` give a `T?`, `count` an `int`, `sum` a number, `has` a `bool`
+let xs = [3, 1]
+let none: [int] = []
+check(none.get(0) == nil && none.min() == nil && none.max() == nil && none.sum() == 0)
+check(xs.count(n => n > 1) == 1 && xs.sum() == 4 && xs.has(3) && xs.sort() == [1, 3] && xs.reverse() == [1, 3])
+=== errors.md: The value can be a field too: `let grade = found.grade else { return }`
+type Found { grade: text? }
+fn grade_of(found: Found) -> text {
+  let grade = found.grade else { return "none" }
+  return grade
+}
+---
+check(grade_of(Found { grade: nil }) == "none" && grade_of(Found { grade: "A" }) == "A")
+=== sources.md: `.expire()` doesn't, so "Try again" is a `.refresh()`
+fn load() -> text! { wait(1ms)  return "" }
+source news: text = load()
+screen Home() { text(news.value ?? "none") }
+---
+answer(load, fail("No signal"))
+open(Home())
+check(calls(load) == 1)
+news.expire()
+Clock.move(1s)
+check(calls(load) == 1)
+Clock.move(1s)
+check(calls(load) == 2)
+Clock.move(3s)
+check(calls(load) == 2)
+Clock.move(1s)
+check(calls(load) == 3)
+Clock.move(1ms)
+news.refresh()
+Clock.move(1ms)
+check(calls(load) == 4)
+Clock.move(1h)
+let slow = calls(load)
+Clock.move(5m)
+check(calls(load) == slow + 1)
+=== sources.md: What it fetches with may change state
+state tries = 0
+fn load() -> int! { wait(1ms)  return 7 }
+fn fetch() -> int! { tries += 1  return load() }
+source best: int = fetch()
+screen Home() { text("{best.value ?? 0} after {tries}") }
+---
+open(Home())
+Clock.move(1ms)
+check(shows("7 after 1"))
+=== tests.md: What it saves then stays, also when it opens another screen
+saved seen = 0
+screen One() { button("See") { seen += 1 } }
+screen Two() { text("Seen {seen}") }
+---
+open(One())
+press("See")
+open(Two())
+check(shows("Seen 1"))
+=== tests.md: A function with the same inputs works it out each time
+fn load(n: int) -> int { wait(1ms)  return n }
+fn server(n: int) -> int { n * 2 }
+---
+answer(load, server)
+check(load(2) == 4 && load(5) == 10)

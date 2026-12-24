@@ -1,8 +1,9 @@
 //! What a failed test says about its screen.
 
 use crate::app::App;
-use drip_compiler::{Built, Half, Looked, place, quoted};
-use drip_engine::window::{Seen, Text};
+use drip_compiler::{Built, Half, Looked, duration, place, quoted};
+use drip_engine::window::{Came, Seen, Text};
+use std::time::Duration;
 
 /// More texts than this at once help nobody.
 const SHOWN: usize = 12;
@@ -31,27 +32,104 @@ impl Line<'_> {
     }
 }
 
+/// The line of the app that drew this, and whether it got something private.
+fn drawn(app: &App, built: &Built, sites: &[i64]) -> (String, bool) {
+    let mut calls = sites.iter().map(|&site| built.drawn(site));
+    // The call of the part itself says whether it's private. One that isn't known may be.
+    let private = calls.clone().next().flatten().is_none_or(|it| it.1);
+    let from = calls.find_map(|call| {
+        let (spot, _) = call?;
+        let file = app.files.get(spot.file)?;
+        let line = place(&file.text, spot.span.start).0;
+        Some(format!("{}:{line}", file.path))
+    });
+    (from.unwrap_or("a toast".into()), private)
+}
+
 fn lines<'a>(app: &App, built: &Built, texts: &'a [Text]) -> Vec<Line<'a>> {
     let line = |of: &'a Text| {
-        let mut calls = of.sites.iter().map(|&site| built.drawn(site));
-        // The call of the part itself says whether it's private. One that isn't known may be.
-        let private = calls.clone().next().flatten().is_none_or(|it| it.1);
-        let from = calls.find_map(|call| {
-            let (spot, _) = call?;
-            let file = app.files.get(spot.file)?;
-            Some(format!(
-                "{}:{}",
-                file.path,
-                place(&file.text, spot.span.start).0
-            ))
-        });
+        let (from, private) = drawn(app, built, &of.sites);
         Line {
-            from: from.unwrap_or("a toast".into()),
+            from,
             text: &of.text,
             private,
         }
     };
     texts.iter().map(line).collect()
+}
+
+/// The whole screen, for `drip show`: a line for each part, with where it comes from, its place and what it is.
+pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
+    let mut out = String::new();
+    if seen.texts.is_none() {
+        out += "No screen is open\n";
+    } else if seen.parts.is_empty() {
+        out += "The screen is empty\n";
+    }
+    let mut lines = vec![];
+    for (part, own, of_text) in &seen.parts {
+        let (from, mut private) = drawn(app, built, own);
+        let mut what = vec![part.kind.clone()];
+        let mut shown = "";
+        if let Some((_, text)) = &part.text {
+            private |= drawn(app, built, of_text).1;
+            shown = text;
+            what.push(if private {
+                "a private text".into()
+            } else {
+                quoted(text)
+            });
+        }
+        what.retain(|it| !it.is_empty());
+        let mut what = vec![what.join(" ")];
+        // A state can be a value, such as how far a slider is.
+        what.extend(part.states.iter().filter(|_| !private).cloned());
+        if !private && !part.says.is_empty() && part.says != shown {
+            what.push(format!("says {}", quoted(&part.says)));
+        }
+        let [x, y, width, height] = part.place;
+        if width == 0 || height == 0 {
+            what.push("has no room".into());
+        } else if part.away {
+            what.push("out of sight".into());
+        }
+        let place = format!("{x},{y} {width}x{height}");
+        lines.push((from, place, part.depth, what.join(", ")));
+    }
+    let widest = |of: fn(&(String, String, usize, String)) -> &str| {
+        let all = lines.iter().map(|it| of(it).chars().count());
+        all.max().unwrap_or(0)
+    };
+    let (from, place) = (widest(|it| &it.0), widest(|it| &it.1));
+    for line in &lines {
+        let deep = line.2 * 2;
+        out += &format!(
+            "{:from$}  {:place$}  {:deep$}{}\n",
+            line.0, line.1, "", line.3
+        );
+    }
+    let mut waits: Vec<(&str, usize)> = vec![];
+    for effect in &seen.waits {
+        // A test writes it without its file.
+        let effect = match effect.split_once('.') {
+            Some((_, name)) if name.contains('.') => name,
+            _ => effect,
+        };
+        match waits.iter_mut().find(|it| it.0 == effect) {
+            Some(it) => it.1 += 1,
+            None => waits.push((effect, 1)),
+        }
+    }
+    if !waits.is_empty() {
+        out += "Still waits for an answer, which a test can give with `answer(..)`:\n";
+    }
+    for (effect, times) in waits {
+        match times {
+            1 => out += &format!("  {effect}\n"),
+            _ => out += &format!("  {effect}, {times} times\n"),
+        }
+    }
+    out
 }
 
 fn list(title: &str, lines: &[Line]) -> String {
@@ -99,6 +177,66 @@ fn closest(what: &str, lines: &[Line]) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// The time in a test.
+fn time(at: Duration) -> String {
+    match at.as_millis() as i64 {
+        0 => "0s".into(),
+        time => duration(time),
+    }
+}
+
+/// What a failed test asked for, in this order, and what became of each. Only the last ones when there are many: the others went well.
+pub fn asked(built: &mut Built, seen: &Seen) -> String {
+    let all = &seen.asked;
+    if all.is_empty() {
+        return String::new();
+    }
+    let mut out = "  What was asked for, by the time in the test:\n".to_string();
+    let first = all.len().saturating_sub(SHOWN);
+    if first > 0 {
+        out += &format!("    {first} more before these\n");
+    }
+    let times: Vec<String> = all[first..].iter().map(|it| time(it.at)).collect();
+    let width = times.iter().map(String::len).max().unwrap_or(0);
+    for (at, from) in (first..).zip(&times) {
+        let it = &all[at];
+        let call = built.asked(&it.name, &it.inputs);
+        let mut call = call.unwrap_or_else(|| it.name.clone());
+        if let Some((end, _)) = call.char_indices().nth(LONG) {
+            call.truncate(end);
+            call += "..)";
+        }
+        let when = |then: Duration| match then == it.at {
+            true => "at once".to_string(),
+            false => format!("at {}", time(then)),
+        };
+        let came = match &it.came {
+            Came::Not => "no answer yet".into(),
+            Came::Told => "told, needs no answer".into(),
+            Came::Answered(then, turn) => {
+                let newer = |other: &drip_engine::window::Asked| {
+                    let first = matches!(other.came, Came::Answered(_, its) if its < *turn);
+                    first && other.name == it.name
+                };
+                let late = if all[at + 1..].iter().any(newer) {
+                    ", after a newer one, and used because nothing had stopped its event"
+                } else {
+                    ""
+                };
+                format!("answered {}{late}", when(*then))
+            }
+            Came::Dropped(then, why) => {
+                let why = why.as_deref();
+                let why =
+                    why.unwrap_or("nothing on the screen or in its event waits for it any more");
+                format!("dropped {}: {why}", when(*then))
+            }
+        };
+        out += &format!("    {from:width$}  {call}  {came}\n");
+    }
+    out
 }
 
 /// What the screen showed, for a failed `check` that looked at it. One that only got a `bool` may have looked as well.

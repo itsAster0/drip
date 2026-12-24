@@ -78,6 +78,12 @@ impl Timers {
         }
     }
 
+    /// A call that is over after so many milliseconds, as a `wait`.
+    pub fn after(&mut self, call: u64, time: i64, now: Duration) {
+        let time = Duration::from_millis(time.try_into().unwrap_or(0));
+        self.add(call, now + time, false, None);
+    }
+
     /// Something that ends when nothing else is due now.
     pub fn quiet(&mut self, call: u64, now: Duration) {
         self.add(call, now, true, None);

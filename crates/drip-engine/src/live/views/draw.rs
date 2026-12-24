@@ -882,7 +882,19 @@ impl<I: Interpreter + Draws> Live<I> {
         self.views.drawn += 1;
         let version = self.versions[0].number;
         let view = self.views.view_mut(v);
+        let (start, new) = (view.start, view.version == u64::MAX);
         (view.stale, view.version) = (false, version);
+        if let Some(watch) = &mut self.views.watch {
+            // The first reason is enough, and none of them is one for the next time.
+            let marked = watch.marked.iter().find(|it| it.0 == v).map(|it| it.1);
+            watch.marked.retain(|it| it.0 != v);
+            let why = if new {
+                Why::New
+            } else {
+                marked.unwrap_or(Why::Again)
+            };
+            watch.drawn.push((start, why));
+        }
         self.views.drawing = v;
         let scope = self.scope_of(out, v);
         // The view keeps its own, because the task forgets those that it doesn't need any more.
@@ -1035,6 +1047,9 @@ impl<I: Interpreter + Draws> Live<I> {
             child.inputs.clear();
             child.inputs.extend(views.told.passed(line));
             child.stale = true;
+            if let Some(watch) = &mut views.watch {
+                watch.marked.push((part.of, Why::Inputs));
+            }
         }
     }
 
@@ -1090,13 +1105,17 @@ impl<I: Interpreter + Draws> Live<I> {
             let function = rows.function;
             let had = self.views.view(view).inputs[1];
             let same = !other && self.vm.alike(had, item);
-            let view = self.views.view_mut(view);
+            let v = view;
+            let view = self.views.view_mut(v);
             if !same {
                 view.inputs[0] = function;
                 view.stale = true;
             }
             // Also when it says the same, because the list doesn't have the old one any more.
             view.inputs[1] = item;
+            if let Some(watch) = self.views.watch.as_mut().filter(|_| !same) {
+                watch.marked.push((v, Why::Inputs));
+            }
         }
     }
 

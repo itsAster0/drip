@@ -131,6 +131,8 @@ what to write.
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [x] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   Tried on 24 December 2026, each by an agent of its own, on a machine without this repository: all ten passed, each at its first run after the change
+- [x] What these ten missed: a trial of a release without a key, a test that begins with what an older release saved, what the screen showed when
+      a `check` fails, and in the guide [what a failed call did](guide/errors.md#did-the-call-do-anything)
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
@@ -176,10 +178,11 @@ saving leaves either all of an event's changes or none.
       and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
-- [ ] `drip show`, a screen as text. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
+- [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no
+      second way to say that. Without a test it's what `main` opens, and there an effect waits for ever, as it's the only answer that
+      nobody has to make up. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
 - [x] A failed test of a screen shows its texts, each with the line behind it, and the one that is most like what was looked for
-- [ ] It also shows the order of the effects, and why a late answer was used or dropped. An answered effect is a plain function in a test, so
-      nothing outside sees it yet
+- [x] It also shows the order of the effects, and why a late answer was [used or dropped](ir.md)
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
 - [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
@@ -195,8 +198,9 @@ only, and a new theme runs no script.
 - [ ] The improvements from the [design](design.md#from-source-to-instructions), one at a time
 - [ ] Work on columns and 256 numbers at a time
 - [ ] Keeping the answers of pure work in a view: a new name for a course doesn't add up all classes again
-- [ ] The profiler: time for each line of a script, and for a tap which views were drawn again, layout time, memory made,
-      and why a source was fetched
+- [x] [The profiler](design.md#the-profiler): time for each line of a script, and for a tap which views were drawn again, layout time and
+      memory made
+- [ ] It also says why a source was fetched
 
 **Done when** work on columns takes at most 1.5 times as long as compiled Rust, and every test passes with the improvements
 off and on. A joined instruction is proved equal to the steps it replaces. An improvement that gains less than 10% in a

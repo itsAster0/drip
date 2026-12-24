@@ -1,9 +1,12 @@
 //! The window of a test: it shows what a phone would, with letters of a fixed size, and taps what a person would find there.
 
 use crate::layout::{
-    Content, Id, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears, read_questions,
-    write_answers,
+    Content, Id, InputKind, Measure, Mistake, Paragraph, Role, Screen, Shown, WINDOW, hears,
+    read_questions, write_answers,
 };
+
+use drip_code::border::Value;
+use std::time::Duration;
 
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 800;
@@ -22,12 +25,91 @@ pub struct Text {
     pub sites: Vec<i64>,
 }
 
-/// What a test saw of its screen last, for the message when it fails.
+/// What a person can see or tap, for `drip show`. A box that only arranges others is none.
+pub struct Part {
+    /// How many others are around it.
+    pub depth: usize,
+    /// Such as `button`. Empty for a plain text.
+    pub kind: String,
+    pub node: Id,
+    /// What it shows, and the node that does.
+    pub text: Option<(Id, String)>,
+    /// What a screen reader says in place of the text.
+    pub says: String,
+    /// Such as `on`, or `disabled`.
+    pub states: Vec<String>,
+    /// x, y, width and height in the window.
+    pub place: [i32; 4],
+    /// Outside of the window, or scrolled away.
+    pub away: bool,
+}
+
+/// What someone wants to know of a run besides how it ended.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum Want {
+    /// The texts, for the message of a test that failed.
+    #[default]
+    Texts,
+    /// The whole screen at the end of a test.
+    Screen,
+    /// The screen of an app after its start. What it asks for gets no answer.
+    Start,
+}
+
+/// Something that a test was asked for and answers.
+pub struct Asked {
+    pub name: String,
+    pub inputs: Vec<Value>,
+    /// The time in the test.
+    pub at: Duration,
+    pub came: Came,
+}
+
+/// What became of it.
+#[derive(Clone, PartialEq)]
+pub enum Came {
+    /// It still waits.
+    Not,
+    /// Nobody waits for one like this.
+    Told,
+    /// Then, and as which of all answers.
+    Answered(Duration, usize),
+    /// Then, and why when that is known.
+    Dropped(Duration, Option<String>),
+}
+
+/// What a step of a test took, such as a tap with all that came of it before time went on.
+pub struct Cost {
+    /// As the test writes it.
+    pub what: String,
+    pub time: Duration,
+    /// The part of it in the script, also of the script that draws.
+    pub script: Duration,
+    /// Where everything goes, and what the renderer is told.
+    pub layout: Duration,
+    /// Bytes for the values of the script.
+    pub made: usize,
+    /// The views that were drawn, and why.
+    pub drawn: Vec<(String, String)>,
+}
+
+/// What a test saw of its screen last.
 #[derive(Default)]
 pub struct Seen {
+    pub want: Want,
     /// `None` while no screen is open.
     pub texts: Option<Vec<Text>>,
     pub missed: Option<Missed>,
+    /// Each with its sites and those of its text.
+    pub parts: Vec<(Part, Vec<i64>, Vec<i64>)>,
+    /// What the test was asked for and has an answer to, in this order.
+    pub asked: Vec<Asked>,
+    /// Only when someone wants to know.
+    pub costs: Option<Vec<Cost>>,
+    /// What the instruction of a function at a place took in all, and how often it ran.
+    pub spent: Vec<(usize, usize, Duration, u64)>,
+    /// The effects without an answer, for [`Want::Start`].
+    pub waits: Vec<String>,
 }
 
 /// A `press` or a `write` that found nothing.
@@ -276,16 +358,189 @@ impl Window {
 
     /// The middle of a node in the window.
     fn middle(&self, id: Id) -> Option<[i32; 2]> {
-        let node = self.screen.nodes.get(&id)?;
-        let mut middle = [0, 1].map(|axis| node.place[axis] + node.place[2 + axis] / 2);
+        let [x, y, width, height] = self.place(id)?;
+        Some([x + width / 2, y + height / 2])
+    }
+
+    /// Where a node is in the window: x, y, width and height.
+    fn place(&self, id: Id) -> Option<[i32; 4]> {
+        let mut place = self.screen.nodes.get(&id)?.place;
         for id in self.around(id).skip(1).filter(|&id| id != WINDOW) {
             let node = &self.screen.nodes[&id];
-            for (axis, at) in middle.iter_mut().enumerate() {
-                *at += node.place[axis] - node.scrolled[axis];
+            for axis in 0..2 {
+                place[axis] += node.place[axis] - node.scrolled[axis];
             }
         }
-        Some(middle)
+        Some(place)
     }
+
+    /// All that can be seen or tapped, in the order of reading.
+    pub fn parts(&self) -> Vec<Part> {
+        let nodes = &self.screen.nodes;
+        let kids = &nodes[&WINDOW].kids;
+        // The screen itself is as wide as the window.
+        let width = kids.iter().map(|id| nodes[id].place[2]).max();
+        let width = width.unwrap_or(WIDTH);
+        let mut parts = vec![];
+        for &id in kids {
+            self.add_parts(id, 0, [0, 0, width, HEIGHT], &mut parts);
+        }
+        parts
+    }
+
+    /// `sight` is the part of the window that what is around it leaves to see.
+    fn add_parts(&self, id: Id, depth: usize, sight: [i32; 4], parts: &mut Vec<Part>) {
+        let node = &self.screen.nodes[&id];
+        let place = self.place(id).expect("it's there");
+        let part = part(node).map(|(kind, states)| Part {
+            depth,
+            kind,
+            node: id,
+            text: text(node)
+                .filter(|it| !it.is_empty())
+                .map(|text| (id, text)),
+            says: node.says.label.clone(),
+            states,
+            place,
+            away: common(place, sight).is_none(),
+        });
+        let sight = if node.scroll.is_some() {
+            common(place, sight).unwrap_or([0; 4])
+        } else {
+            sight
+        };
+        let Some(mut part) = part else {
+            for &kid in &node.kids {
+                self.add_parts(kid, depth, sight, parts);
+            }
+            return;
+        };
+        let mut inside = vec![];
+        for &kid in &node.kids {
+            self.add_parts(kid, depth + 1, sight, &mut inside);
+        }
+        if id == self.screen.focus {
+            part.states.push("focus".into());
+        }
+        if node.scroll.is_none() && node.content.is_none() {
+            let taps = |id: Id| self.screen.nodes[&id].hears & hears::TAP != 0;
+            part.take_in(&mut inside, taps);
+        }
+        parts.push(part);
+        parts.append(&mut inside);
+    }
+}
+
+impl Part {
+    /// A person sees a button with its text as one thing, and a switch with its label too.
+    fn take_in(&mut self, inside: &mut Vec<Part>, taps: impl Fn(Id) -> bool) {
+        let is_text = |it: &Part| it.kind.is_empty() && it.states.is_empty();
+        let texts = inside.iter().filter(|it| is_text(it)).count();
+        let others = inside.len() - texts;
+        // One with a tap of its own does something else.
+        let fits = |it: &Part| {
+            is_text(it)
+                || self.kind == "tap"
+                    && !taps(it.node)
+                    && !["scroll", "box", "over the screen"].contains(&&*it.kind)
+        };
+        if texts > 1 || others > 1 || !inside.iter().all(fits) {
+            return;
+        }
+        for part in inside.drain(..) {
+            if !part.kind.is_empty() {
+                self.kind = part.kind;
+            }
+            self.text = self.text.take().or(part.text);
+            if self.says.is_empty() {
+                self.says = part.says;
+            }
+            self.states.extend(part.states);
+        }
+    }
+}
+
+/// What two parts of the window have in common.
+fn common(a: [i32; 4], b: [i32; 4]) -> Option<[i32; 4]> {
+    let from = [0, 1].map(|axis| a[axis].max(b[axis]));
+    let to = [0, 1].map(|axis| (a[axis] + a[2 + axis]).min(b[axis] + b[2 + axis]));
+    let size = [to[0] - from[0], to[1] - from[1]];
+    (size[0] > 0 && size[1] > 0).then_some([from[0], from[1], size[0], size[1]])
+}
+
+/// What a node is to a person, and its states. Nothing for one that only arranges others.
+fn part(node: &Shown) -> Option<(String, Vec<String>)> {
+    let says = &node.says;
+    let is = |bit: u8| says.state & bit != 0;
+    let mut states = vec![];
+    let mut kind = match says.role {
+        Role::None => String::new(),
+        role => format!("{role:?}").to_lowercase(),
+    };
+    match &node.content {
+        Some(Content::Text(_)) => {}
+        Some(Content::Input(input)) => {
+            kind = "field".into();
+            match input.kind {
+                InputKind::Text => {}
+                kind => states.push(format!("{kind:?}").to_lowercase()),
+            }
+            if input.is_hidden() {
+                states.push("password".into());
+            }
+            if input.value.is_empty() {
+                states.push("empty".into());
+            } else if input.is_hidden() {
+                states.push("filled".into());
+            }
+            if !input.on {
+                states.push("disabled".into());
+            }
+        }
+        Some(Content::Image { source, .. }) => {
+            kind = "image".into();
+            states.push(source.clone());
+        }
+        Some(Content::Canvas(_)) if kind.is_empty() => kind = "canvas".into(),
+        Some(Content::Canvas(_)) => {}
+        Some(Content::Phone { name, .. }) => kind = name.clone(),
+        None => {
+            if let Some((across, inside)) = node.scroll {
+                kind = "scroll".into();
+                states.extend(across.then(|| "across".into()));
+                let axis = usize::from(!across);
+                let (shows, all) = (node.place[2 + axis], inside[axis]);
+                states.extend((all > shows).then(|| format!("shows {shows} of {all}")));
+            } else if is(32) {
+                kind = "over the screen".into();
+            } else if kind.is_empty() && node.hears & hears::TAP != 0 {
+                kind = "tap".into();
+            } else if kind.is_empty() && !says.label.is_empty() {
+                kind = "box".into();
+            }
+            if kind.is_empty() && node.hears & !hears::SCROLLING == 0 {
+                return None;
+            }
+        }
+    }
+    if is(1) {
+        states.push(if is(2) { "on" } else { "off" }.into());
+    }
+    for (bit, name) in [(4, "selected"), (8, "disabled")] {
+        states.extend(is(bit).then(|| name.into()));
+    }
+    states.extend(Some(says.value.clone()).filter(|it| !it.is_empty()));
+    for (bit, name) in [
+        (hears::LONG, "long press"),
+        (hears::DRAG_ACROSS, "drag across"),
+        (hears::DRAG_DOWN, "drag down"),
+    ] {
+        states.extend((node.hears & bit != 0).then(|| name.into()));
+    }
+    if kind.is_empty() && node.content.is_none() {
+        kind = "box".into();
+    }
+    Some((kind, states))
 }
 
 /// What someone can read there. A password can't be read, but its hint can.

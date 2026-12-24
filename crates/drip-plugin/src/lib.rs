@@ -12,7 +12,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// So many results of an effect come on their own. More go into one record, and so does a value of a `T!` then.
 const MOST_RESULTS: usize = 8;
 
-/// Why something failed, as in the language.
+/// Why something failed, as in the language. `Offline`, `Denied` and `Full` promise that nothing happened, so a script may do it again.
+/// When that isn't sure, it's one of the others.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Error {
     Offline,

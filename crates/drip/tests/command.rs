@@ -489,7 +489,7 @@ b.drip:2:21: E100: `canvas` can't run yet
 
 2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
 ";
-    let shown: String = text.replace("2 files checked, no mistakes\n", "");
+    let shown: String = text.replace("2 files checked (also b.drip), no mistakes\n", "");
     assert_eq!(code, 0, "{text}");
     assert!(shown != text && shown.contains("2 places"), "{text}");
     for part in want.split("\n\n") {
@@ -564,6 +564,8 @@ a.drip:7:31: There is no item at this place of a list
   called at a.drip:19 in `a bug`
 failed: an undo of its own
 An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
+  What was asked for, by the time in the test:
+    0s  send()  answered at once
 3 tests: 1 passed, 2 failed
 "#;
     assert_eq!((code, &*text), (1, want));
@@ -1209,12 +1211,17 @@ fn docs_shows_what_the_language_has() {
     let docs = |name| drip("docs-built-in", &[], &["docs", name]);
     let want = r#"`Error` is part of the language. No file needs a `use` for it.
 
-/// Why something failed.
+/// Why something failed. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 enum Error {
+  /// No connection could be made, so nothing was sent.
   Offline "There is no connection"
+  /// No answer came in time.
   TimedOut "It took too long"
+  /// The phone or the user said no before it began.
   Denied "It isn't allowed"
+  /// There is no space, and nothing of it was kept.
   Full "There is no space left"
+  /// Anything else, such as a connection that broke off, and `fail("why")`.
   Failed(message: text)
 }
 
@@ -1266,4 +1273,357 @@ enum Error {
     // A file with this name comes first.
     let (_, _, text) = drip("docs-own", &[("Error.drip", GOOD)], &["docs", "Error"]);
     assert!(!text.contains("part of the language"), "{text}");
+}
+
+#[test]
+fn check_says_all_in_one_place() {
+    let files = [("a.drip", "look card.big { pad: 4 }\n")];
+    let (folder, ..) = drip("check-stream", &files, &["check", "a.drip"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(["check", "a.drip"])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert!(
+        text.contains("warning W03") && text.contains("1 warning"),
+        "{text}"
+    );
+}
+
+/// Whoever gave one file sees where the others come from. A long list would hide the rest.
+#[test]
+fn check_names_the_few_files_that_nobody_gave() {
+    let app = "use one\nuse two\nuse three\nfn f() -> int { one.n() }\n";
+    let n = "pub fn n() -> int { 1 }\n";
+    let mut files = vec![
+        ("a.drip", app),
+        ("plugins/one.drip", n),
+        ("plugins/two.drip", n),
+        ("plugins/three.drip", n),
+    ];
+    let (_, code, text) = drip("check-also", &files, &["check", "a.drip"]);
+    let names = "plugins/one.drip, plugins/two.drip, plugins/three.drip";
+    let want = format!("4 files checked (also {names}), no mistakes\n");
+    assert_eq!((code, text), (0, want));
+    files[1].1 = "use four\npub fn n() -> int { four.n() }\n";
+    files.push(("plugins/four.drip", n));
+    let (_, code, text) = drip("check-many", &files, &["check", "a.drip"]);
+    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+}
+
+const ROOMS: &str = r#"
+use http
+needs Http("shop.example.com")
+
+type Login { key id: int, name: text, code: private text }
+
+state on = false
+state sure = false
+state logins = [Login { id: 1, name: "Ada", code: "1234" }]
+source notes: [text] = fetch_notes()
+
+fn fetch_notes() -> [text]! {
+  let page = Http.get("/notes") else fail
+  return [page.body]
+}
+
+fn main() { open(Home()) }
+
+view Row(login: Login) {
+  card {
+    tap { sure = true }
+    text(login.name)
+    text(login.code)
+  }
+}
+
+screen Home() {
+  column(gap: 8) {
+    toggle(on, "Alarms") { new => on = new }
+    list(logins) { login => Row(login) }
+    button("Buy", disabled: true) { }
+    input(value: "", hint: "Your name") { new => }
+    input(value: "secret", secret: true) { new => }
+    slider(4, from: 0, to: 8, about: "Volume") { new => }
+    if notes.loading { text("Loading") }
+    list(notes.value) { note => text(note) }
+    if on { box(height: 900) { }  text("Far down") }
+  }
+  if sure { dialog(sure, () => { sure = false }) { text("Sure?") } }
+}
+
+test "alarms on" {
+  answer(Http.get, http.Page { status: 200, body: "Bread" })
+  open(Home())
+  press("Alarms")
+}
+
+test "alarms off" {
+  open(Home())
+}
+
+test "nothing" { check(1 == 2) }
+"#;
+
+#[test]
+fn show_gives_the_screen_as_text() {
+    let show = |more: &[&str]| {
+        let args = [&["show", "a.drip"], more].concat();
+        let (_, code, shown) = drip(
+            "show",
+            &[("a.drip", ROOMS), ("plugins/http.drip", HTTP_PLUGIN)],
+            &args,
+        );
+        (code, shown)
+    };
+    // Nobody answers, so it's still loading.
+    let want = r#"a.drip:29  0,0 400x48     switch "Alarms", off
+a.drip:30  0,56 400x80    scroll
+a.drip:20  0,56 400x80      tap
+a.drip:22  16,72 368x20       "Ada"
+a.drip:23  16,100 368x20      a private text
+a.drip:31  0,144 400x44   button "Buy", disabled
+a.drip:32  0,196 400x44   field "Your name", empty
+a.drip:33  0,248 400x44   field, password, filled
+a.drip:34  0,300 400x48   slider, 50%, drag across, says "Volume"
+a.drip:35  0,356 400x20   "Loading"
+a.drip:36  0,384 400x80   scroll
+Still waits for an answer, which a test can give with `answer(..)`:
+  Http.get
+"#;
+    let (code, shown) = show(&[]);
+    assert_eq!((code, &*shown), (0, want), "{shown}");
+
+    // The end of a test, after its last tap. What is wrong with a part is told too.
+    let (code, shown) = show(&["alarms on"]);
+    assert_eq!(code, 0, "{shown}");
+    for line in [
+        "a.drip:29  0,0 400x48     switch \"Alarms\", on\n",
+        "a.drip:30  0,56 400x0     scroll, shows 0 of 80, has no room\n",
+        "a.drip:37  0,1192 400x20  \"Far down\", out of sight\n",
+    ] {
+        assert!(shown.contains(line), "{shown}");
+    }
+    assert!(!shown.contains("1234") && !shown.contains("secret"));
+
+    // One that fails says why, and what was there.
+    let (code, shown) = show(&["alarms off"]);
+    assert_eq!(code, 1);
+    assert!(shown.starts_with("failed: alarms off\n"), "{shown}");
+    assert!(shown.contains("switch \"Alarms\", off\n"), "{shown}");
+    let (code, shown) = show(&["nothing"]);
+    assert_eq!(code, 1);
+    assert!(shown.ends_with("No screen is open\n"), "{shown}");
+
+    for (name, want) in [
+        (
+            "alarms",
+            "More than one test has \"alarms\" in its name:\n  alarms on\n  alarms off\n",
+        ),
+        (
+            "bread",
+            "No test has \"bread\" in its name. There are:\n  alarms on\n  alarms off\n  nothing\n",
+        ),
+    ] {
+        assert_eq!(show(&[name]), (1, want.into()));
+    }
+}
+
+const ASKS: &str = r#"
+use http
+needs Http("shop.example.com")
+needs Log
+effect Log { sent(text: text) }
+
+type Login { key id: int, name: text }
+
+state likes = 0
+state found = ""
+state query = "app"
+source hits(q: text): text = search(q)
+scope Account(key id: text) { }
+
+fn search(q: text) -> text! {
+  let page = Http.get("/search/{q}") else fail
+  return page.body
+}
+
+fn page() in Account { search("mail") else { return } }
+
+fn slow(login: Login, code: private text) { wait(1s) }
+
+fn like() -> int! {
+  likes += 1
+  Http.post("/like", form: ["a": "b"]) else undo
+  return likes
+}
+
+fn both() { let a, b = together(like(), search("both")) else { return } }
+
+fn look(q: text) { found = search(q) else { return } }
+
+screen Home() {
+  text(hits(query).value ?? "None")
+  button("More") { query = "apple" }
+}
+
+test "each one" {
+  answer(Http.get, http.Page { status: 200, body: "x" }, after: 2s)
+  answer(Http.post, fail("No"), after: 1s)
+  answer(slow, nil)
+  slow(Login { id: 1, name: "Ada" }, "abc")
+  open(Home())
+  press("More")
+  let account = Account.open("a")
+  event { account.page() }
+  Clock.move(1s)
+  Account.close()
+  event { both() }
+  Clock.move(1500ms)
+  event { look("late") }
+  Log.sent("Done")
+  check(likes == 1)
+}
+
+test "a newer one" {
+  answer(Http.get, http.Page { status: 200, body: "x" }, after: 3s)
+  event { look("app") }
+  Clock.move(1s)
+  answer(Http.get, http.Page { status: 200, body: "y" }, after: 1s)
+  event { look("apple") }
+  Clock.move(3s)
+  check(found == "y")
+}
+
+test "many" {
+  answer(Http.get, http.Page { status: 200, body: "x" })
+  for i in 0..20 { look("app {i}") }
+  check(found == "y")
+}
+"#;
+
+#[test]
+fn a_failed_test_says_what_was_asked_for() {
+    let files = [("a.drip", ASKS), ("plugins/http.drip", HTTP_PLUGIN)];
+    let (_, code, shown) = drip("asks", &files, &["test", "a.drip"]);
+    assert_eq!(code, 1);
+    // With what each was asked for, but nothing private, and no records that a function of the app gets.
+    let one = r#"  What was asked for, by the time in the test:
+    0s      slow(.., private)  answered at once
+    0s      Http.get("/search/app")  dropped at once: nothing on the screen or in its event waits for it any more
+    0s      Http.get("/search/apple")  answered at 2s
+    0s      Http.get("/search/mail")  dropped at 1s: `Account` closed
+    1s      Http.post("/like", private)  answered at 2s
+    1s      Http.get("/search/both")  dropped at 2s: an `else undo` ended its event
+    2500ms  Http.get("/search/late")  no answer yet
+    2500ms  Log.sent("Done")  told, needs no answer
+failed: a newer one
+"#;
+    assert!(shown.contains(one), "{shown}");
+    let newer = r#"
+    0s  Http.get("/search/app")  answered at 3s, after a newer one, and used because nothing had stopped its event
+    1s  Http.get("/search/apple")  answered at 2s
+failed: many
+"#;
+    assert!(shown.contains(newer), "{shown}");
+    let many = r#"
+    8 more before these
+    0s  Http.get("/search/app 8")  answered at once
+"#;
+    assert!(shown.contains(many), "{shown}");
+}
+
+const LONG_LIST: &str = r#"
+type Stop { key id: int, name: text, starred: bool = false }
+
+state stops: [Stop] = []
+state query = ""
+
+fn fill() { for i in 0..300 { stops.push(Stop { id: i, name: "Stop {i}" }) } }
+
+fn slow(n: int) -> int {
+  var sum = 0
+  for i in 0..n {
+    sum += i % 7
+  }
+  return sum
+}
+
+view Row(stop: Stop) {
+  row {
+    text(stop.name)
+    button(if stop.starred { "Unstar" } else { "Star" }) { stop.starred = !stop.starred }
+  }
+}
+
+screen Home() {
+  text("{slow(20000)}")
+  input(value: query, hint: "Search") { new => query = new }
+  list(stops.filter(s => s.name.has(query))) { stop => Row(stop) }
+}
+
+fn main() {
+  fill()
+  open(Home())
+}
+
+test "a search" {
+  fill()
+  open(Home())
+  press("Star")
+  write("Stop 29", by: "Search")
+  Clock.move(1s)
+  check(shows("Stop 29"))
+}
+
+test "wrong" { check(1 == 2) }
+"#;
+
+#[test]
+fn profile_says_what_takes_the_time() {
+    let run = |more: &[&str]| {
+        let args = [&["profile", "a.drip"], more].concat();
+        let (_, code, shown) = drip("profile", &[("a.drip", LONG_LIST)], &args);
+        (code, shown)
+    };
+    let (code, shown) = run(&["a search"]);
+    assert_eq!(code, 0, "{shown}");
+    // The times differ, so only the first words of a step count.
+    let steps: Vec<&str> = shown
+        .lines()
+        .take_while(|line| !line.starts_with("The script by line"))
+        .map(|line| match line.starts_with(' ') {
+            true => line,
+            false => line.split("  ").next().unwrap(),
+        })
+        .collect();
+    let want = [
+        "open",
+        "  drew Home: it's new",
+        "  drew a row of a list 26 times: it's new",
+        "  drew Row 26 times: it's new",
+        "press(\"Star\")",
+        "  drew Row: a `Stop` that it reads changed",
+        "write(\"Stop 29\", by: \"Search\")",
+        "  drew Home: `query` changed",
+        "  drew a row of a list 11 times: it's new",
+        "  drew Row 11 times: it's new",
+        "Clock.move(1s)",
+    ];
+    assert_eq!(steps, want, "{shown}");
+    // Two drawings with 20000 turns each. The search only changes the query, so the list is filled once.
+    let line = shown.lines().find(|it| it.ends_with("sum += i % 7"));
+    assert!(
+        line.unwrap().contains("  40000 times  a.drip:12  "),
+        "{shown}"
+    );
+
+    let (code, shown) = run(&[]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.starts_with("main()  "), "{shown}");
+    let (code, shown) = run(&["wrong"]);
+    assert_eq!(code, 1);
+    assert!(shown.starts_with("failed: wrong\n"), "{shown}");
 }

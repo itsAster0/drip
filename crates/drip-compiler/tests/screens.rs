@@ -1817,3 +1817,70 @@ fn a_wide_window_has_other_looks_and_no_less_state() {
     // Another height, such as that of a keyboard, tells the app nothing.
     assert_eq!(resize(&mut phone, 500), 0);
 }
+
+#[test]
+fn a_view_that_draws_nothing_takes_no_gap() {
+    let phone = Phone::new(
+        r#"
+view Note(text_of: text) { if text_of != "" { text(text_of) } }
+screen Home() {
+  column(gap: 10) {
+    text("one")
+    text("two")
+    Note("")
+    if false { text("never") }
+    text("three")
+    box { Note("") }
+    text("four")
+  }
+  list(["a", "", "b", "c"], gap: 10) { it => Note(it) }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    let top = |text| phone.window.screen.nodes[&node_of(&phone, text)].place[1];
+    let step = top("two") - top("one");
+    assert_eq!(top("three") - top("two"), step, "{}", phone.window.screen);
+    // An empty box is a part, and so is each row of a list.
+    assert_eq!(top("four") - top("three"), step + 10);
+    assert_eq!(top("b") - top("a"), top("c") - top("b") + 10);
+}
+
+const TAPS: &str = r#"
+state outer = 0
+state inner = 0
+screen Home() {
+  card {
+    tap { outer += 1 }
+    text("Card")
+    text("Off")
+    box {
+      tap {
+        inner += 1
+        wait(1s)
+      }
+      text("Name")
+    }
+    toggle(true, "Alarms") { on => outer += 10 }
+  }
+  text("{outer} and {inner}")
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn only_the_inner_tap_runs_and_not_twice_at_once() {
+    let mut phone = Phone::new(TAPS);
+    phone.press("Card", "");
+    assert!(phone.has("1 and 0"));
+    phone.press("Name", "");
+    assert!(phone.has("1 and 1"));
+    // Its event still waits.
+    phone.press("Name", "");
+    assert!(phone.has("1 and 1"));
+    phone.goes_on();
+    phone.press("Name", "");
+    assert!(phone.has("1 and 2"));
+    phone.press("Alarms", "");
+    assert!(phone.has("11 and 2"));
+}
