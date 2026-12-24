@@ -83,3 +83,9 @@ saved(in: .device) last_sync: time? = nil
 saved per_week = false was weekly , app.week
 saved source news: [Row] = fetch_news() fresh for 6h was posts
 scope Account(key id: text) was User,app.Login { saved a=1 was b }
+
+saved look = Look { theme: .Light, size: 1 }
+  was theme: Theme => Look { theme: theme, size: 2 },
+  other.dark: bool => { let size = 3  return Look { theme: from(dark), size: size } }
+saved source best: Bus = fetch_best() fresh for 5m was one: OldBus => Bus { id: one.id, name: one.name, more: "nothing" }, first
+scope Person(key id: text) was User, Account { saved a = 1 was b }

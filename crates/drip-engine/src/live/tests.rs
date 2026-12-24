@@ -14,7 +14,7 @@ use drip_code::{
 };
 use drip_vm::{Limits, Vm};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use types::{Program, Tree, convert, make, read, records, show};
+use types::{Program, Renamed, Tree, convert, make, read, records, show};
 
 fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
     Ins { op, a, b, c, k }
@@ -90,18 +90,26 @@ impl App {
     }
 
     fn no_fit(&self) -> bool {
-        assert!(!self.phone.0.contains(&Out::BadFirst));
+        let bad = |out: &Out| matches!(out, Out::BadFirst | Out::BadTurn { .. });
+        assert!(!self.phone.0.iter().any(bad));
         let mut said = self.phone.0.iter();
         said.any(|out| matches!(out, Out::NoFit { .. }))
     }
 
-    fn entries(&mut self) -> usize {
-        self.live.saved().expect("it saves").under(b"").count()
+    /// Those of the state with this name
+    fn entries(&mut self, name: &str) -> usize {
+        let all = self.live.saved().expect("it saves").under(b"");
+        all.filter(|(key, _)| is_of(key, name)).count()
     }
 
     fn flush(&mut self) -> bool {
         self.live.saved().expect("it saves").flush().is_ok()
     }
+}
+
+/// Whether this is a key of the state with this name.
+fn is_of(key: &[u8], name: &str) -> bool {
+    key.windows(name.len()).any(|part| part == name.as_bytes())
 }
 
 /// One release: what its state is after `set` before the pause, and after it.
@@ -151,7 +159,8 @@ impl Release {
                 app.answer();
             }
             assert_eq!(app.shown(&self.program), show(&self.program, tree));
-            assert_eq!(app.entries(), 1 + records(tree), "nothing is left over");
+            let entries = app.entries(self.program.name());
+            assert_eq!(entries, 1 + records(tree), "nothing is left over");
         }
     }
 
@@ -162,15 +171,6 @@ impl Release {
         assert_eq!(app.no_fit(), !fits);
         assert_eq!(app.shown(&self.program), shown);
         app
-    }
-
-    /// The phone may clear its cache between two starts, and then nothing is left of what was there.
-    fn cleared(&self, disk: &Pretend, rng: &mut Rng) -> bool {
-        let clears = rng.percent(25);
-        if clears {
-            disk.world().clear_cache();
-        }
-        clears && self.program.place == Place::Cache
     }
 
     /// Starts the app after that.
@@ -187,8 +187,10 @@ impl Release {
     fn hides(&self, app: &mut App, disk: &Pretend) {
         if app.flush() {
             let saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
-            let is_there =
-                |(key, _): (&crate::saved::Bytes, _)| saved.is_in(self.program.place, key);
+            // What an older release has under another name stays where it was.
+            let is_there = |(key, _): (&crate::saved::Bytes, _)| {
+                !is_of(key, self.program.name()) || saved.is_in(self.program.place, key)
+            };
             assert!(saved.under(b"").all(is_there));
         }
         if self.program.private && app.flush() {
@@ -198,12 +200,23 @@ impl Release {
     }
 }
 
+/// The phone may clear its cache between two starts, and then nothing is left of a state that was in this place.
+fn cleared(place: Place, disk: &Pretend, rng: &mut Rng) -> bool {
+    let clears = rng.percent(25);
+    if clears {
+        disk.world().clear_cache();
+    }
+    clears && place == Place::Cache
+}
+
 /// What the random updates reach.
 static SAME: AtomicUsize = AtomicUsize::new(0);
 static FITS: AtomicUsize = AtomicUsize::new(0);
 static NO_FIT: AtomicUsize = AtomicUsize::new(0);
 static CLEARED: AtomicUsize = AtomicUsize::new(0);
 static MOVED: AtomicUsize = AtomicUsize::new(0);
+static RENAMED: AtomicUsize = AtomicUsize::new(0);
+static TURNED: AtomicUsize = AtomicUsize::new(0);
 
 fn update(seed: u64) {
     let rng = &mut Rng(seed);
@@ -227,6 +240,12 @@ fn update(seed: u64) {
     if old.program.place != new.program.place {
         MOVED.fetch_add(1, Ordering::Relaxed);
     }
+    let renamed = new.program.renamed != Renamed::No;
+    match new.program.renamed {
+        Renamed::No => 0,
+        Renamed::Yes => RENAMED.fetch_add(1, Ordering::Relaxed),
+        Renamed::Turned => TURNED.fetch_add(1, Ordering::Relaxed),
+    };
     let mut app = if rng.percent(30) {
         // While the app runs. A state of the same type goes on.
         app.live.load(&mut app.phone, new.module.clone(), true);
@@ -235,7 +254,7 @@ fn update(seed: u64) {
         app
     } else {
         drop(app);
-        if old.cleared(&disk, rng) {
+        if cleared(old.program.place, &disk, rng) {
             CLEARED.fetch_add(1, Ordering::Relaxed);
             new.finds_first(&disk);
             return;
@@ -244,9 +263,10 @@ fn update(seed: u64) {
     };
     new.hides(&mut app, &disk);
     if rng.percent(40) {
-        // The new one has only moved it, so the older release finds what it left.
+        // The new one has only moved it, or copied it to another name. So the older release finds what it left.
         drop(app);
-        if new.cleared(&disk, rng) {
+        let place = if renamed { &old } else { &new }.program.place;
+        if cleared(place, &disk, rng) {
             old.finds_first(&disk);
             return;
         }
@@ -256,15 +276,19 @@ fn update(seed: u64) {
     new.sets(&mut app);
     drop(app);
     drop(new.finds(&disk, &new, &new.after));
-    old.finds(&disk, &new, &new.after);
+    // Under another name each has a value of its own.
+    let last = if renamed { &old } else { &new };
+    old.finds(&disk, last, &last.after);
 }
 
 #[test]
 fn random_updates_and_going_back() {
-    many(20_000, update);
-    let reached = [&SAME, &FITS, &NO_FIT, &CLEARED, &MOVED];
+    many(25_000, update);
+    let reached = [&SAME, &FITS, &NO_FIT, &CLEARED, &MOVED, &RENAMED, &TURNED];
     let reached = reached.map(|n| n.load(Ordering::Relaxed));
-    println!("the same type, another that fits, one that doesn't, cleared, moved: {reached:?}");
+    println!(
+        "the same type, another that fits, one that doesn't, cleared, moved, renamed, turned: {reached:?}"
+    );
     assert!(reached.iter().all(|&n| n > 1_000), "{reached:?}");
 }
 

@@ -735,6 +735,10 @@ impl Interpreter for Toy {
         unreachable!("no field has one here")
     }
 
+    fn turn(&mut self, _: u64, _: u32, _: &Kept, _: &mut impl Engine) -> Option<Kept> {
+        unreachable!("no type changes here")
+    }
+
     fn begin(
         &mut self,
         task: u64,
@@ -1296,6 +1300,7 @@ impl App {
             Out::BadFirst => "bad first".into(),
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
+            Out::BadTurn { scope, state } => format!("bad turn {scope} {state}"),
             Out::Leave => "leave".into(),
             Out::Tell { effect, .. } => format!("tell {effect}"),
             Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {

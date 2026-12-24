@@ -4,7 +4,7 @@ use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
 use drip_code::border::{Kept, Row, Value};
 use drip_code::{Bug, Type};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 impl Vm {
     /// Makes values of these types, or gives nothing and has changed nothing when one doesn't fit. They may go over the limit, and
@@ -174,6 +174,47 @@ impl Vm {
                 .map(|()| self.heap.value(value, ty, Records::Stay))
         };
         values.map(look).collect()
+    }
+
+    /// The same as the phone keeps them, with each record once. Nothing when too much is inside each other.
+    pub(crate) fn keep(&self, values: impl Iterator<Item = (u64, u16)>) -> Option<Kept> {
+        let mut found = Rows::default();
+        let mut values = self.look(values)?;
+        values.iter_mut().for_each(|value| found.number(value));
+        let mut rows = Vec::new();
+        while let Some(&row) = found.all.get(rows.len()) {
+            let mut fields = self.look(self.heap.fields(row.record as u16, row.row as usize))?;
+            fields.iter_mut().for_each(|value| found.number(value));
+            rows.push(fields);
+        }
+        Some(Kept { values, rows })
+    }
+}
+
+/// Records in the order in which something first led to them.
+#[derive(Default)]
+struct Rows {
+    all: Vec<Row>,
+    at: HashMap<Row, u32>,
+}
+
+impl Rows {
+    /// Puts the place of each record where the record is.
+    fn number(&mut self, value: &mut Value) {
+        match value {
+            Value::Row(row) => {
+                let next = self.all.len() as u32;
+                let at = *self.at.entry(*row).or_insert(next);
+                if at == next {
+                    self.all.push(*row);
+                }
+                *value = Value::Kept(at);
+            }
+            Value::List(items) => items.iter_mut().for_each(|item| self.number(item)),
+            // A key is no record.
+            Value::Map(items) => items.iter_mut().for_each(|(_, item)| self.number(item)),
+            _ => {}
+        }
     }
 }
 

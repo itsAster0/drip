@@ -72,8 +72,69 @@ pub(crate) fn defaults(is: &mut Is) -> Vec<&mut u32> {
 type Left = Vec<(u16, Type, bool)>;
 
 impl<'t> Lower<'t> {
-    /// Gives a `saved` its shape.
+    /// Gives a `saved` its shape, and those that it had in older releases.
     pub(super) fn keep(&mut self, state: usize, ty: &Type) {
+        let (root, defaults) = self.shape_of(ty);
+        let state = &mut self.tables.states[state];
+        (state.saved, state.defaults) = (Some(root), defaults);
+    }
+
+    /// The types that this `saved` had under older names. The state of a source holds more than what was fetched.
+    pub(super) fn keep_older(&mut self, state: usize, saved: Id, source: bool) {
+        let app = self.app;
+        for (at, old) in app.decls[saved].was.iter().enumerate() {
+            let Some(turn) = old.turn else { continue };
+            let DeclKind::Fn(function) = &app.decls[turn].kind else {
+                unreachable!("a turn is a function");
+            };
+            let (from, to) = (&function.inputs[0].ty, &function.result);
+            let in_state = |c: &Self, ty: &Type| if source { c.in_source(ty) } else { ty.clone() };
+            let (was, now) = (in_state(self, from), in_state(self, to));
+            let key = if was == *from && now == *to {
+                Key::Decl(turn, [].into())
+            } else {
+                Key::Turn(turn)
+            };
+            let func = self.function(key);
+            let (shape, defaults) = self.shape_of(&was);
+            let state = &mut self.tables.states[state];
+            state.was[at].turn = Some((shape, func));
+            state.defaults.extend(defaults);
+            state.defaults.sort_unstable();
+            state.defaults.dedup();
+        }
+    }
+
+    /// The function of a turn takes and gives what was fetched. The state of a source also says that nothing was.
+    pub(super) fn turn_there(&mut self, id: FuncId, turn: Id) {
+        let DeclKind::Fn(function) = &self.app.decls[turn].kind else {
+            unreachable!("a turn is a function");
+        };
+        self.start_own(id);
+        let (from, to) = (self.ty(&function.inputs[0].ty), self.ty(&function.result));
+        let (was, now) = (self.in_source(&from), self.in_source(&to));
+        self.gives(&now);
+        let given = self.input(&was);
+        let call = self.function(Key::Decl(turn, [].into()));
+        let (there, missing) = (self.block(), self.block());
+        let old = if was == from {
+            self.jump(there);
+            given
+        } else {
+            let value = self.is_there(&given, &was, there, missing);
+            self.inside(given, &was, &from, value)
+        };
+        self.begin(there);
+        let new = self.call_function(call, old, &to);
+        let new = self.adapt(new, &to, &now);
+        self.give(new);
+        self.begin(missing);
+        let nothing = self.zeros(&now);
+        self.give(nothing);
+    }
+
+    /// The shape of a type, and the functions for its fields.
+    fn shape_of(&mut self, ty: &Type) -> (u16, Vec<FuncId>) {
         // Types can lead to each other in a long chain, so this isn't done by calling itself.
         let mut left = vec![];
         let root = self.shape(ty, false, &mut left);
@@ -94,8 +155,7 @@ impl<'t> Lower<'t> {
         }
         // Also those that another `saved` asked for first.
         self.uses[self.f.id].extend(&all);
-        let state = &mut self.tables.states[state];
-        (state.saved, state.defaults) = (Some(root), all);
+        (root, all)
     }
 
     /// The number of a shape. A new one goes into `left` with its type, to say what it is.

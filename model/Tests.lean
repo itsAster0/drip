@@ -56,7 +56,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 7 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 8 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
       ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
@@ -69,7 +69,7 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
       ++ number 4 s.fresh.toNat ++ number 4 s.keep.toNat
       ++ many s.changed (number 4 ·.toNat))
     ++ many m.groups (many · (number 4 ·.toNat))
-    ++ many m.was (fun w => w.of.bytes ++ text w.name)
+    ++ many m.was (fun w => w.of.bytes ++ text w.name ++ given w.turn fun t => number 2 t.shape.toNat ++ number 4 t.func.toNat)
     ++ many m.ints (number 8 ·.toUInt64.toNat) ++ many m.nums (number 8 ·.toBits.toNat)
     ++ many m.texts text ++ many m.funcs Func.bytes
 
@@ -713,6 +713,13 @@ def named (was : Array (Of × String)) : ByteArray :=
     scopes := #[{ name := "Account" }], states := m.states.push { name := "count", first := 0 }
     was := was.map fun (of, name) => { of, name } }
 
+/-- The same with a card that was an `int?`, and what makes one from it -/
+def turned (change : Module → Module := id) (of : Of := .state 0) (turn : Turn := { shape := 3, func := 2 }) : ByteArray :=
+  saving fun m => change { m with
+    scopes := #[{ name := "Account" }]
+    was := #[{ of, name := "a", turn := some turn }]
+    funcs := m.funcs.push { inputs := 2, lent := #[false, false], results := #[4], regs := #[2, 0, 4], code := #[i .NoRow 2, i .Ret 2] } }
+
 def asking : List (String × ByteArray) := [
   -- What is saved
   ("asks", saving),
@@ -729,6 +736,16 @@ def asking : List (String × ByteArray) := [
   ("refused", named #[(.state 2, "a")]),
   ("refused", named #[(.scope 0, "a")]),
   ("refused", named #[(.scope 2, "a")]),
+  -- A value of another type under the old name
+  ("asks", turned),
+  ("refused", turned (of := .scope 1)),
+  ("refused", turned (turn := { shape := 9, func := 2 })),
+  ("refused", turned (turn := { shape := 3, func := 3 })),
+  ("refused", turned (turn := { shape := 1, func := 2 })),
+  ("refused", turned (turn := { shape := 3, func := 1 })),
+  ("refused", turned fun m => { m with funcs := m.funcs.modify 2 ({ · with sets := true }) }),
+  ("refused", turned fun m => { m with funcs := m.funcs.modify 2 ({ · with pauses := true }) }),
+  ("refused", turned fun m => { m with funcs := m.funcs.modify 2 ({ · with inputs := 1, lent := #[false] }) }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 6, first := 0 }] }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 8, first := 0 }] }),
   ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with sets := true }) }),

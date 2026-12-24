@@ -1,9 +1,10 @@
 //! What `drip release` says.
 
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::{Group, Plan, Way};
-use drip_engine::release::Type;
+use drip_engine::release::{List, Shape, Type};
 
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
@@ -44,17 +45,27 @@ impl fmt::Display for Plan {
     }
 }
 
-/// `same` are new ones of the same type, which may be the old one with another name.
+/// `same` are new ones of the same type, which may be the old one with another name. `others` says whether there is any new one.
 pub fn lost<'a>(
     name: &str,
-    number: u64,
     ty: &Type,
+    old: &List,
+    now: &List,
     same: impl Iterator<Item = &'a String>,
+    others: bool,
 ) -> String {
     let mut text = format!(
-        "saved `{name}` is gone, so people lose what they have in it. In release {number} it was `{}`\n",
+        "saved `{name}` is gone, so people lose what they have in it. In release {} it was `{}`\n",
+        old.number,
         shown(ty)
     );
+    let mut same = same.peekable();
+    if others && same.peek().is_none() {
+        let (was, next) = was_with(name, ty, old, now);
+        text += &format!(
+            "  If a new one with another type takes its place, write `{was}` at the end of its line{next}\n"
+        );
+    }
     for new in same {
         let fix = match was(name, new) {
             Some(fix) => format!("If it is the old one, {fix}"),
@@ -65,8 +76,77 @@ pub fn lost<'a>(
         text += &format!("  `{new}` is new and has the same type. {fix}\n");
     }
     text + &format!(
-        "  Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}"
+        "  Fix: {}{}{name}\n",
+        "write it again. Or if all of it may go, ", "add this line to `release/gone`: "
     )
+}
+
+/// How this value gets the type that it has in `new`. In `old` it has another one.
+pub fn other_type(name: &str, old: &List, new: &List) -> String {
+    let ty = old.saved.get(name).unwrap_or(&Type::Nil);
+    let (was, next) = was_with(name, ty, old, new);
+    if new.gone.contains(name) {
+        format!(
+            "Say after its old name what it was, and what makes the new value from it: `{was}`{next}"
+        )
+    } else {
+        format!("Give the new value a new name, and make it from the old one: `{was}`{next}")
+    }
+}
+
+/// `was me: OldProfile? => ..`, and what to say after it about the types that need a name of their own.
+fn was_with(name: &str, ty: &Type, old: &List, new: &List) -> (String, String) {
+    let own = name.split(" in ").next().unwrap_or(name);
+    let mut gone: Vec<String> = vec![];
+    let ty = shown_as(ty, &mut |ty| {
+        let base = base(ty);
+        if is_same(ty, old, new, &mut BTreeSet::new()) {
+            return base;
+        }
+        let shown = format!("Old{base}");
+        if !gone.contains(&base) {
+            gone.push(base);
+        }
+        shown
+    });
+    let next = gone.iter().map(|base| {
+        format!(". `Old{base}` is the type `{base}` as it was, which you write next to the new one")
+    });
+    (format!("was {}: {ty} => ..", base(own)), next.collect())
+}
+
+/// Whether two values with the same type also have the same in all types of the app that it names.
+pub fn is_same_type(ty: &Type, old: &List, new: &List) -> bool {
+    let mut same = true;
+    shown_as(ty, &mut |name| {
+        same &= is_same(name, old, new, &mut BTreeSet::new());
+        String::new()
+    });
+    same
+}
+
+/// Whether a type of the app is the same in both, with all that is in it.
+fn is_same(name: &str, old: &List, new: &List, seen: &mut BTreeSet<String>) -> bool {
+    if !seen.insert(name.to_string()) {
+        return true;
+    }
+    let (Some(shape), Some(now)) = (old.types.get(name), new.types.get(name)) else {
+        return false;
+    };
+    let types: Vec<&Type> = match shape {
+        Shape::Handle => vec![],
+        Shape::New(of) => vec![of],
+        Shape::Record(fields) => fields.iter().map(|field| &field.ty).collect(),
+        Shape::Enum(cases) => cases.iter().flat_map(|case| &case.1).collect(),
+    };
+    let mut inside = vec![];
+    for ty in types {
+        shown_as(ty, &mut |name| {
+            inside.push(name.to_string());
+            String::new()
+        });
+    }
+    shape == now && inside.iter().all(|name| is_same(name, old, new, seen))
 }
 
 /// How the source says that a value has another name now. Nothing when that isn't enough, as for one that was in another kind of scope.
@@ -133,9 +213,19 @@ pub fn stays(name: &str, new: &str, since: u64) -> String {
     )
 }
 
+/// The name of a type in its own file.
+fn base(name: &str) -> String {
+    name.split_once('.').map_or(name, |it| it.1).into()
+}
+
 /// A type as the source has it.
 fn shown(ty: &Type) -> String {
-    let all = |of: &[Type]| of.iter().map(shown).collect::<Vec<_>>().join(", ");
+    shown_as(ty, &mut str::to_string)
+}
+
+/// The same, with what `name` makes of the name of each type of the app.
+fn shown_as(ty: &Type, name: &mut dyn FnMut(&str) -> String) -> String {
+    let mut shown = |ty: &Type| shown_as(ty, name);
     match ty {
         Type::Nil => "nil".into(),
         Type::Int => "int".into(),
@@ -150,8 +240,12 @@ fn shown(ty: &Type) -> String {
         Type::Private(of) => format!("private {}", shown(of)),
         Type::Map(key, of) => format!("[{}: {}]", shown(key), shown(of)),
         Type::Fail(of, _) => format!("{}!", shown(of)),
-        Type::Func(inputs, result) => format!("({}) -> {}", all(inputs), shown(result)),
-        Type::Named(name) => name.clone(),
+        Type::Func(inputs, result) => {
+            let inputs: Vec<String> = inputs.iter().map(&mut shown).collect();
+            format!("({}) -> {}", inputs.join(", "), shown(result))
+        }
+        Type::Named(of) if of.contains('.') => name(of),
+        Type::Named(of) => of.clone(),
     }
 }
 
