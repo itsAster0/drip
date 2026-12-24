@@ -195,6 +195,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         vtop.code = "111111"
         press("Sign in")
         shows("Signed in as 23BCE0001")
+        // The page has no field any more.
+        if (android.os.Build.VERSION.SDK_INT >= 30) until("the end of the keyboard") {
+            !renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
+        }
         shot("signin-home")
         same("http.Http.get /vtop/open/page", vtop.asked.first())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")

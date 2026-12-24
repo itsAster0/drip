@@ -538,6 +538,47 @@ fn another_renderer_goes_on_where_the_last_one_was() {
     }
 }
 
+/// The keyboard closes with the last field, and stays when another one takes over.
+#[test]
+fn a_field_that_leaves_takes_the_keyboard_along() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let field = |tree: &mut Tree| {
+        let page = put(tree, WINDOW, Kind::Column, Values::default());
+        let input = Content::Input(Input::default());
+        (page, put_leaf(tree, page, input, Values::default()))
+    };
+    let typing = |tree: &mut Tree, id: Id| {
+        let event = [&[7][..], &id.to_le_bytes(), &[1]].concat();
+        tree.deliver(&event).unwrap();
+    };
+    let mut screen = Screen::new();
+    let (first, one) = field(&mut tree);
+    tree.set_focus(one).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    typing(&mut tree, one);
+
+    let (second, two) = field(&mut tree);
+    tree.remove(first).unwrap();
+    tree.set_focus(two).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, two);
+    typing(&mut tree, two);
+
+    // Something else goes, and the field stays.
+    let (third, _) = field(&mut tree);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    tree.remove(third).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, two);
+
+    let away = tree.add(Kind::Column);
+    tree.insert(away, 0, second).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, WINDOW);
+    assert!(tree.present(ruler).unwrap().is_empty());
+}
+
 #[test]
 fn texts_are_asked_for_together_and_remembered() {
     let mut tree = window(200, 2000);

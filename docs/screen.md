@@ -131,6 +131,9 @@ The user types faster than a script answers, so the field always shows what was 
 An `input` from the engine carries the last run it knew. If the user has typed since, the renderer drops its value and takes the
 rest. The engine then hears the newer value anyway.
 
+When the field with the keyboard leaves the screen and no other one gets the focus in the same block, the engine sends `focus` 0, so the keyboard
+closes.
+
 Kinds: 0 text, 1 number, 2 email, 3 password, 4 web address, 5 phone number, 6 search. A password is never kept by the
 renderer, never read out and never in a log.
 

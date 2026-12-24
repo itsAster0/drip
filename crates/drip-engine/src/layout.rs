@@ -360,6 +360,8 @@ pub struct Tree {
     focus: Option<Id>,
     /// The field that has the keyboard, as the renderer said.
     typing: Option<Id>,
+    /// That one has left the screen in this block.
+    lost: bool,
     now: i64,
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
@@ -482,6 +484,7 @@ impl Tree {
             bare: false,
             focus: None,
             typing: None,
+            lost: false,
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
@@ -642,6 +645,8 @@ impl Tree {
     pub fn begin_again(&mut self) {
         self.gone.clear();
         self.leaving.clear();
+        self.lost = false;
+        self.typing = self.typing.filter(|&id| self.known(id).is_ok());
         self.bare = true;
         self.colors_sent = 0;
         let mut places = Vec::new();
