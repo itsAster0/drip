@@ -151,7 +151,9 @@ in less than 100 ms after a change, and the proof has no gaps left open.
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
-- [ ] Which fetched answers go first when the limit is near
+- [x] Which fetched answers go first when the limit is near
+- [ ] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
+      [not sure](saved.md#not-sure-after-a-crash) after a crash, and nothing written for a change that was taken back
 - [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [x] A saved name that is gone, or has moved to another file, stops `drip release` and shows what would be lost
 

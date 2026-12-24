@@ -16,6 +16,7 @@ later breaks no code.
 | Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
+| Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | The rules on records above. It's the same idea |
 | Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
@@ -89,6 +90,18 @@ What each has to get right:
     follow from one belong to the plugins for these.
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
+
+## Another store behind `saved`
+
+The owner's idea of 24 December 2026: the files of [saved.md](saved.md) as one store of several, as `Vault` is for secrets. After version 1, because:
+
+- **SQLite gains nothing here.** All values are in memory, so nobody ever asks the store a question. Tables that are too large for that are a plugin with effects.
+- **A store that syncs is more than a store.** Two phones change the same value, and someone has to decide which wins. That belongs above `saved`: `on notes.changed` sends,
+  and a `source` brings what others changed. It works today, and shows an error where there is one.
+- **Tests have one already**, in memory.
+
+It stays easy to add: the files know only keys and bytes, and nothing of the language. Any store must then keep three promises: the value is there before the first screen, an event is whole or not there,
+and no tap waits. A test for all stores comes with it, the one that stops the program at every point.
 
 ## Motion
 
