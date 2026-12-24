@@ -76,7 +76,7 @@ private class Notes : Phone by Nothing {
     val ends = java.util.concurrent.LinkedBlockingQueue<String>()
     override fun ended() = ends.put("ended")
     override fun failed(why: Throwable) = ends.put("${why.message}")
-    fun next() = ends.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+    fun next(ms: Long = 5000) = ends.poll(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 /** The last things that went to the engine and came from it, for the message of a test. */
@@ -177,6 +177,33 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(false, context.getSharedPreferences("drip", 0).contains("language"))
         }
         same(null, old.asked("Clock.now", emptyList()))
+    },
+
+    "demo: an edit shows at once and keeps what is there" to {
+        fun edit(name: String) = activity.engine.edit(runner.context.assets.open(name).use { it.readBytes() })
+        write("Ada", "Your name")
+        press("Row 2")
+        shows("1 tap")
+        val began = SystemClock.uptimeMillis()
+        edit("edited")
+        shows("Many rows")
+        android.util.Log.i("drip", "the edit was there after ${SystemClock.uptimeMillis() - began} ms")
+        shows("Hello, Ada")
+        press("Row 2")
+        shows("11 taps")
+        // The keyboard goes on with the field.
+        type("m")
+        shows("Hello, Adam")
+        edit("again")
+        shows("Rows and more")
+        press("Row 2")
+        shows("12 taps")
+        same(emptyList<String>(), DemoActivity.troubles.toList())
+        // Damage changes nothing.
+        activity.engine.edit(byteArrayOf(1, 2, 3))
+        until("the trouble") { DemoActivity.troubles.any { "refused" in it } }
+        press("Row 2")
+        shows("13 taps")
     },
 
     "demo: a tap changes one row" to {
@@ -368,6 +395,29 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "library: Kotlin and Rust from two builds don't run together" to {
+        val app = drip.plugin.App(runner.targetContext)
+        val real = drip.app.Plugins(app).made
+        same(true, Regex("drip native [0-9a-f]{64}").matches(real), real)
+        fun ends(name: String): String? {
+            val plugins = object : drip.plugin.Plugins(app) {
+                override val made = name
+                override val views = emptyMap<String, (drip.plugin.App) -> drip.plugin.PhoneView>()
+                override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = false
+            }
+            val notes = Notes()
+            val folder = scratch()
+            val engine = Engine(folder, folder, folder, plugins)
+            engine.start(module("demo"), notes)
+            // One that is refused ends by itself. After `close` nobody would look at it.
+            val refused = notes.next(500)
+            engine.close()
+            return refused ?: notes.next()
+        }
+        same("ended", ends(real))
+        same(true, "two runs of `drip native`" in ends(real.dropLast(1) + "x")!!, "what the developer reads")
     },
 
     "library: whoever has the engine last hears how it ends" to {

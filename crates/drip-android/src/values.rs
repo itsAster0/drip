@@ -23,6 +23,8 @@ pub enum News {
     Renderer,
     /// The user sees what was there at [`Say::First`].
     Drawn,
+    /// While developing: the app after an edit, which goes on with its state.
+    Edit(Vec<u8>),
 }
 
 /// What the engine tells the app.
@@ -216,6 +218,10 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
         6 => News::Trouble(left.text()?),
         7 => News::Renderer,
         8 => News::Drawn,
+        9 => {
+            left.at = bytes.len();
+            News::Edit(bytes[1..].to_vec())
+        }
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -329,8 +335,9 @@ pub mod tests {
         assert_eq!(read(&bytes), Ok(News::Trouble("why".into())));
         assert_eq!(read(&[7]), Ok(News::Renderer));
         assert_eq!(read(&[8]), Ok(News::Drawn));
+        assert_eq!(read(&[9, 1, 2]), Ok(News::Edit(vec![1, 2])));
         assert_eq!(read(&[2, 0]), Err(1));
-        assert_eq!(read(&[9]), Err(0));
+        assert_eq!(read(&[10]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

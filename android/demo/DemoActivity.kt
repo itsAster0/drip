@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch
 /**
  * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
  * made is a folder there, and gets updates, from the address in the extra `server`.
+ * With the extra `edits`, the app comes from `tools/android-edit` instead, and again after each edit.
  */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
@@ -31,6 +32,8 @@ class DemoActivity : Activity(), Phone {
     @Volatile
     private var left = true
     private var bench: Bench? = null
+    @Volatile
+    private var edits: Edits? = null
 
     /** Reaches 0 when the engine has written everything and is over. */
     @Volatile
@@ -72,6 +75,7 @@ class DemoActivity : Activity(), Phone {
         val app = intent.getStringExtra("app") ?: "demo"
         when {
             old != null -> engine.attach(this)
+            intent.hasExtra("edits") -> Edits(engine, this, intent.getIntExtra("edits", 0)).also { edits = it }.start()
             assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server ?: intent.getStringExtra("server"), app) { Log.i("drip", it); looks += it }, this)
             else -> engine.start(assets.open(app).use { it.readBytes() }, this)
         }
@@ -90,6 +94,7 @@ class DemoActivity : Activity(), Phone {
     override fun present(changes: ByteBuffer) {
         watch?.invoke("block", changes)
         bench?.present(renderer, changes) ?: renderer.present(changes)
+        edits?.given()
     }
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
