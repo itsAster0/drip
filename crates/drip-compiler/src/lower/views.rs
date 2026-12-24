@@ -183,9 +183,6 @@ impl<'t> Lower<'t> {
                     };
                     let count = counts.entry(name.clone()).or_default();
                     *count += 1;
-                    // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
-                    let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
-                    sites.insert(value.span, site);
                     let is_private = |it: &Expr| {
                         let plain = self.app.plain.contains(&(file, it.span));
                         matches!(it.ty, Type::Private(_)) && !plain
@@ -199,6 +196,12 @@ impl<'t> Lower<'t> {
                             }
                         });
                     }
+                    // Only the parts next to it matter, so it can be a short number, which the module has room for in the code. The last bit
+                    // is for a recording of what a user did, which hides what someone types into a part with something private. What comes last in the
+                    // name hardly changes the lower bits, so the count comes first.
+                    let site = number_of(&format!("{count} {path} {name}")) & 0x3fff_ffff;
+                    let site = site << 1 | i64::from(private);
+                    sites.insert(value.span, site);
                     let drawn = Drawn {
                         place: Place {
                             file,

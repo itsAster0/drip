@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 pub use disk::{Disk, Folder};
 pub use drip_code::Place;
+use drip_code::border::Kept;
 use files::Files;
 use format::size_of;
 pub use pretend::{Pretend, World};
@@ -144,7 +145,18 @@ impl<'a> Folders<'a> {
     }
 }
 
+/// What the app read, for a recording of what a user did, and what it reads in a replay. See `docs/replay.md`.
+#[derive(Default)]
+pub struct Reads {
+    /// Since somebody last looked: the `first` of the state, and what was there.
+    pub read: Vec<(u32, Option<Kept>)>,
+    /// By the name of the state, in this order. For a state that isn't here the files count.
+    pub given: Vec<(String, Option<Kept>)>,
+}
+
 pub struct Saved {
+    /// Nothing when nobody writes down what the user does.
+    pub reads: Option<Reads>,
     values: Values,
     most: usize,
     unread: usize,
@@ -209,6 +221,7 @@ impl Saved {
         let writer = thread::Builder::new().name("saved".into());
         let writer = writer.spawn(move || run(&theirs, store, seal))?;
         Ok(Saved {
+            reads: None,
             values,
             most: MAX_STORE,
             unread,

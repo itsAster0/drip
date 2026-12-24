@@ -34,11 +34,42 @@ pub fn is_for_a_plugin(name: &str) -> bool {
     name.starts_with(TELL) || name.starts_with(ANSWER)
 }
 
+/// Before the places in [`marks`]. No host begins with it.
+const HIDDEN: &str = " ~";
+
+/// Comes last in the name of an effect or a record and in what a state means, when something in its values is private: ` ~2,5` says that the
+/// third and the sixth are, and ` ~` alone that something is in the records inside. Only a recording of what a user did looks at it, which is
+/// in docs/replay.md.
+pub fn marks(hides: &[bool]) -> String {
+    let all = hides.iter().enumerate().filter(|it| *it.1);
+    let all: Vec<String> = all.map(|it| it.0.to_string()).collect();
+    format!("{HIDDEN}{}", all.join(","))
+}
+
+/// The places after a name that has [`marks`], and nothing for one where nothing is private. Marks that nobody can read hide everything.
+pub fn hidden(name: &str) -> Option<Vec<bool>> {
+    let marks = name.rsplit_once(HIDDEN)?.1;
+    let mut all = Vec::new();
+    for at in marks.split(',').filter(|it| !it.is_empty()) {
+        let at = at.parse().unwrap_or(usize::MAX);
+        if at >= MOST_VALUES {
+            return Some(vec![true; MOST_VALUES]);
+        }
+        all.resize(all.len().max(at + 1), false);
+        all[at] = true;
+    }
+    Some(all)
+}
+
+/// No record has more fields.
+const MOST_VALUES: usize = 256;
+
 /// The effect alone, and the hosts that it may reach. Nothing after it means that it has nothing to do with the web.
 pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
     let mut parts = name.strip_prefix(TELL).unwrap_or(name).split(' ');
     let effect = parts.next().unwrap_or("");
-    (effect, parts.filter(|it| *it != BLOCK).collect())
+    let hosts = parts.filter(|it| *it != BLOCK && !it.starts_with('~'));
+    (effect, hosts.collect())
 }
 
 /// Has to come before a plugin hears of a call. Gives the name of the effect that the plugin knows, and makes the address in
@@ -174,6 +205,21 @@ mod tests {
         ];
         for url in bad {
             assert!(whole(url, &all).is_err(), "{url:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_says_what_is_private() {
+        let name = with_hosts("http.Http.get", &["a.com"]) + &marks(&[false, true, false, true]);
+        assert_eq!(name, "http.Http.get a.com ~1,3");
+        assert_eq!(without_hosts(&name), ("http.Http.get", vec!["a.com"]));
+        assert_eq!(hidden(&name), Some(vec![false, true, false, true]));
+        // Only in a record inside.
+        assert_eq!(marks(&[false]), " ~");
+        assert_eq!(hidden("main.now ~"), Some(vec![]));
+        assert_eq!(hidden("http.Http.get a.com"), None);
+        for damaged in ["x ~1,a", "x ~-1", "x ~99999999999", "x ~256"] {
+            assert_eq!(hidden(damaged), Some(vec![true; 256]), "{damaged}");
         }
     }
 

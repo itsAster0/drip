@@ -318,14 +318,8 @@ impl Window {
         Some(bytes)
     }
 
-    /// Types this into the field that shows `by`, or into the one that is closest to that text as for [`press`](Self::press). Without `by`,
-    /// it's the first one. The field shows it at once, as on a phone, and has the focus from then on.
-    pub fn write(
-        &mut self,
-        what: &str,
-        by: &str,
-        parent: impl Fn(Id) -> Option<Id>,
-    ) -> Option<Vec<Vec<u8>>> {
+    /// The field that shows `by`, or the one that is closest to that text as for [`press`](Self::press). Without `by`, it's the first one.
+    pub fn field(&self, by: &str, parent: impl Fn(Id) -> Option<Id>) -> Option<Id> {
         let input = |id: Id| match &self.screen.nodes[&id].content {
             Some(Content::Input(input)) => Some(input),
             _ => None,
@@ -336,13 +330,15 @@ impl Window {
             let fields = self.in_order(|&id| input(id).is_some_and(|it| it.on));
             self.closest(&fields, by, parent)
         })?;
+        input(node)?.on.then_some(node)
+    }
+
+    /// Types this into a field, which shows it at once, as on a phone.
+    pub fn types(&mut self, node: Id, what: &str) -> Option<Vec<u8>> {
         let content = &mut self.screen.nodes.get_mut(&node)?.content;
         let Some(Content::Input(input)) = content else {
             return None;
         };
-        if !input.on {
-            return None;
-        }
         input.run += 1;
         input.value = what.to_owned();
         let mut bytes = vec![5];
@@ -350,6 +346,18 @@ impl Window {
         bytes.extend(input.run.to_le_bytes());
         bytes.extend((what.len() as u32).to_le_bytes());
         bytes.extend(what.as_bytes());
+        Some(bytes)
+    }
+
+    /// Types this into the [`field`](Self::field) for `by`, which has the focus from then on.
+    pub fn write(
+        &mut self,
+        what: &str,
+        by: &str,
+        parent: impl Fn(Id) -> Option<Id>,
+    ) -> Option<Vec<Vec<u8>>> {
+        let node = self.field(by, parent)?;
+        let bytes = self.types(node, what)?;
         let mut events = vec![];
         let before = std::mem::replace(&mut self.screen.focus, node);
         if before != node {
