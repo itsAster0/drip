@@ -1078,7 +1078,7 @@ impl<'a> Body<'a> {
 
     fn text(&mut self) {
         let (b, c) = (self.src(TEXT), self.src(TEXT));
-        match self.rng.below(14) {
+        match self.rng.below(15) {
             0 => {
                 let a = self.dst(INT);
                 self.emit(Op::LenT, a, b, 0, 0);
@@ -1139,6 +1139,24 @@ impl<'a> Body<'a> {
                 let t = self.a_type(|t| t == Type::List(INT));
                 let a = self.dst(t);
                 self.emit(Op::CodesT, a, b, 0, 0);
+            }
+            11 => {
+                let mut from = b;
+                // Most texts that come up are no number.
+                if self.rng.percent(80) {
+                    let (text, num) = (self.dst(TEXT), self.src(NUM));
+                    self.emit(Op::NumT, text, num, 0, 0);
+                    from = text;
+                    if self.rng.percent(60) {
+                        // More digits, also behind a point.
+                        let (last, int) = (self.dst(TEXT), self.src(INT));
+                        self.emit(Op::IntT, last, int, 0, 0);
+                        self.emit(Op::Join, last, from, last, 0);
+                        from = last;
+                    }
+                }
+                let a = self.dst(NUM);
+                self.emit(Op::ReadN, a, from, 0, 0);
             }
             _ => {
                 // Joining a text with itself in a loop would fill the memory.
@@ -1548,11 +1566,11 @@ impl<'a> Body<'a> {
                 self.emit(Op::Close, scope, 0, 0, 0);
                 skips.into_iter().for_each(|skip| self.land(skip));
             }
-            77..88 => {
+            77..86 => {
                 let k = self.rng.below(self.m.effects.len());
                 self.ask(Op::Ask, k);
             }
-            88..92 if self.me + 1 < tasks => {
+            86..92 if self.me + 1 < tasks => {
                 let k = self.me + 1 + self.rng.below(tasks - self.me - 1);
                 self.ask(Op::Single, k);
             }

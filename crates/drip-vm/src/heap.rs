@@ -1199,6 +1199,15 @@ impl Heap {
         Ok(to as u64)
     }
 
+    /// Rust reads the same texts as `Op::ReadN` and rounds in the same way. Only it also knows `inf`, `infinity` and `nan`.
+    #[inline(never)]
+    pub fn read_num(&self, text: u64) -> f64 {
+        let text = self.str(text);
+        let named = text.contains(['n', 'N']);
+        let number = if named { None } else { text.parse().ok() };
+        number.unwrap_or(f64::NAN)
+    }
+
     /// Whether `a` comes before `b`. The order of the bytes in UTF-8 is that of the characters.
     #[inline(never)]
     pub fn text_before(&self, a: u64, b: u64) -> bool {

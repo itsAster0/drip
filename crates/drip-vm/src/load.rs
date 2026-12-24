@@ -52,7 +52,7 @@ steps! {
     RemN ToNum Floor ScaleN MulAddN EqI LtI LeI EqN LtN LeN EqT LtT EqR Not Jump Back JumpIf JumpNot
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
-    FindT CutT SplitT CharT CodesT GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
+    FindT CutT SplitT CharT CodesT ReadN GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
     Forget
 }
 

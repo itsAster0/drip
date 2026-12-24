@@ -70,4 +70,54 @@ def numText (x : Float) : String :=
         let all := .replicate (after + 1 - all.length) '0' ++ all
         sign ++ String.ofList (all.take (all.length - after) ++ '.' :: all.drop (all.length - after))
 
+/-- The digits that this begins with, as one number after `all`, how many they are, and what follows. -/
+def readDigits : List Char → (all count : Nat) → Nat × Nat × List Char
+  | [], all, count => (all, count, [])
+  | c :: rest, all, count =>
+    if c.isDigit then readDigits rest (10 * all + (c.toNat - 48)) (count + 1) else (all, count, c :: rest)
+
+/-- Whether this begins with a `-`, and what is after the sign, if there is one. -/
+def readSign : List Char → Bool × List Char
+  | '-' :: rest => (true, rest)
+  | '+' :: rest => (false, rest)
+  | rest => (false, rest)
+
+/-- The number that is closest to `t * 10^p`, and of two the one with an even last bit. -/
+def closest (t : Nat) (p : Int) : Float :=
+  -- How many digits it has before the point, so that no power of 10 here is much larger than any number.
+  let size := (toString t).length + p
+  if t = 0 || size < -330 then 0.0
+  else if size > 310 then 1.0 / 0.0
+  else
+    let top := t * 10 ^ p.toNat
+    let low := 10 ^ (-p).toNat
+    -- `m * 2^e` with all 53 bits of `m`, or fewer next to zero, where `e` can't be less.
+    let near : Int := (Nat.log2 top : Int) - Nat.log2 low - 52
+    let e := max (-1074) (if top * 2 ^ (-near).toNat < 2 ^ 52 * low * 2 ^ near.toNat then near - 1 else near)
+    let top := top * 2 ^ (-e).toNat
+    let low := low * 2 ^ e.toNat
+    let m := top / low
+    let rest := 2 * (top % low)
+    let m := if rest > low || rest = low && m % 2 = 1 then m + 1 else m
+    -- The first bit of `m` counts one more for the exponent, and so does rounding up to `2^53`.
+    let bits := (e + 1074).toNat * 2 ^ 52 + m
+    Float.ofBits (min bits (2047 * 2 ^ 52)).toUInt64
+
+/-- `ReadN` -/
+def readNum (text : String) : Float :=
+  let none := 0.0 / 0.0
+  let (minus, rest) := readSign text.toList
+  let (whole, before, rest) := readDigits rest 0 0
+  let (all, after, rest) := match rest with
+    | '.' :: rest => readDigits rest whole 0
+    | rest => (whole, 0, rest)
+  let number (p : Int) := let x := closest all (p - after); if minus then -x else x
+  if before + after = 0 then none
+  else match rest with
+    | [] => number 0
+    | c :: rest =>
+      let (less, rest) := readSign rest
+      let (p, count, rest) := readDigits rest 0 0
+      if (c = 'e' || c = 'E') && count > 0 && rest.isEmpty then number (if less then -p else p) else none
+
 end Drip

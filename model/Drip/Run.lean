@@ -552,6 +552,10 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       let text ← s.text i.b
       let s ← s.useSteps (text.utf8ByteSize / 512)
       s.put i.a (.list ((codesOf text).map .int))
+    | .ReadN => do
+      let text ← s.text i.b
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      s.put i.a (.num (readNum text))
 
     | .GetS => do
       let (state, types) ← need (m.stateAt i.at)

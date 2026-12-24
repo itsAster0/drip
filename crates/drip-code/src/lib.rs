@@ -71,7 +71,7 @@
 //! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
-//! | `SplitT`, `FindT`, `CutT`, `CodesT` | The bytes of `b` / 512, rounded down |
+//! | `SplitT`, `FindT`, `CutT`, `CodesT`, `ReadN` | The bytes of `b` / 512, rounded down |
 //! | `LtT` | The bytes of the shorter one of `b` and `c` / 512, rounded down |
 //!
 //! All others use none. An instruction uses its steps before it does anything else. When fewer are left than it needs, it is
@@ -361,6 +361,10 @@ pub enum Op {
     CharT,
     /// a: List(Int) = the numbers of the characters in b: Text
     CodesT,
+    /// a: Num = the number that b: Text is, and not-a-number when it's none. It has digits, maybe a point before, between or after
+    /// them, maybe a `-` or `+` in front, and maybe `e` or `E` with a whole number at the end. Of all numbers it's the closest, and
+    /// of two that are equally close the one with an even last bit. So a large one can be infinite
+    ReadN,
 
     // Scopes and states. See "Scopes and states" above
     /// a, a + 1, .. = the values of state k of the scope in b. Shares lists and maps

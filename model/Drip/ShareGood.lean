@@ -1312,7 +1312,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
     try simp only [Bool.and_eq_true, bne_iff_ne, leads_if, leads_nil, leads_one, leads_two] at hl
   case Int | IntK | Num | Bool | Text | Nil | AddI | SubI | MulI | DivI | RemI | AddIK | MulIK | RemIK | AddN | SubN | MulN
       | DivN | RemN | ToNum | Floor | ScaleN | MulAddN | EqI | LtI | LeI | EqN | LtN | LeN | EqT | LtT | EqR | Not | Jump
-      | Back | JumpIf | JumpNot | JumpLtI | JumpLeI | JumpLtIK | Join | LenT | IntT | NumT | FindT => numbers
+      | Back | JumpIf | JumpNot | JumpLtI | JumpLeI | JumpLtIK | Join | LenT | IntT | NumT | FindT | ReadN => numbers
   case Move =>
     refine (same_get hs hl.1).bind fun v x ⟨_, _, hx⟩ => ?_
     exact same_put hf hl.2 hw (hr.keep keeps_share) hsize fun hlt =>

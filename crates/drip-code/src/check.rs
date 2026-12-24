@@ -836,6 +836,10 @@ impl Place<'_> {
                 need(self.m.types[usize::from(self.list(a)?)] == Int, WRONG)?;
                 self.is(b, Text)
             }
+            Op::ReadN => {
+                self.is(a, Num)?;
+                self.is(b, Text)
+            }
         }
     }
 }
@@ -1138,6 +1142,7 @@ mod tests {
             (ins(Op::SplitT, LIST, TEXT, TEXT, 0), "abc"),
             (ins(Op::CharT, TEXT, INT, 0, 0), "ab"),
             (ins(Op::CodesT, INTS, TEXT, 0, 0), "ab"),
+            (ins(Op::ReadN, NUM, TEXT, 0, 0), "ab"),
             (ins(Op::GetS, TEXT, ACCOUNT, 0, 0), "ab"),
             (ins(Op::SetS, TEXT, ACCOUNT, 0, 0), "ab"),
             (ins(Op::KeyS, INT, ACCOUNT, 0, 1), "ab"),

@@ -657,6 +657,9 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         a!() = make!(heap.codes(b!(), (*i).k as u16));
                         made!();
                     }),
+                    Do::ReadN => with_steps!(text_len!(b!()) / 512, {
+                        set_num!(heap.read_num(b!()));
+                    }),
 
                     Do::GetS => {
                         let scope = if (*i).c == 1 { APP } else { b!() };

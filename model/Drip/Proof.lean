@@ -1161,6 +1161,8 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       (g.steps n).put hw.2 ha (.list fun type hty' x hx => ?_)
     obtain ⟨_, _, e⟩ := Array.mem_map.mp hx
     rw [hty] at hty'; cases hty'; exact e ▸ .int
+  case ReadN =>
+    exact (g.text hw.1 hc.2).bind fun _ _ => Ok.useSteps fun n => (g.steps n).put hw.2 hc.1 .num
   case GetS =>
     obtain ⟨_, hc⟩ := hc
     split at hc
