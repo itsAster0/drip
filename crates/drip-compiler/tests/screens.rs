@@ -1,7 +1,7 @@
 //! Screens from the source to the renderer for tests. `docs/views.md` says what happens on the way.
 
 use drip_code::Bug;
-use drip_code::border::{APP, Interpreter};
+use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{Content, Shown, WINDOW, hears};
@@ -694,6 +694,29 @@ impl Phone {
         self.draw()
     }
 
+    /// A finger on a node: 0 begins, 1 moves, 2 ends, 3 something else took it. `by` is how far it went since it began.
+    fn drag(&mut self, node: u32, state: u8, by: [f32; 2]) {
+        let mut bytes = vec![3];
+        bytes.extend(node.to_le_bytes());
+        bytes.push(state);
+        for number in [by[0], by[1], 0.0, 0.0] {
+            bytes.extend(number.to_le_bytes());
+        }
+        self.live.deliver(&mut self.said, &bytes).unwrap();
+        self.draw();
+    }
+
+    /// The only node that hears one of these.
+    fn hearing(&self, bits: u8) -> u32 {
+        let nodes = self.window.screen.nodes.iter();
+        let found: Vec<u32> = nodes
+            .filter(|it| it.1.hears & bits != 0)
+            .map(|it| *it.0)
+            .collect();
+        assert_eq!(found.len(), 1, "{}", self.window.screen);
+        found[0]
+    }
+
     /// The phone's own way back.
     fn back(&mut self) -> usize {
         self.live.deliver(&mut self.said, &[8]).unwrap();
@@ -887,16 +910,7 @@ fn a_finger_moves_a_slider() {
         .find(|it| it.1.hears & hears::DRAG_ACROSS != 0)
         .expect("a slider");
     let width = node.place[2] as f32;
-    let drag = |phone: &mut Phone, state: u8, by: f32| {
-        let mut bytes = vec![3];
-        bytes.extend(id.to_le_bytes());
-        bytes.push(state);
-        for number in [by, 0.0, 0.0, 0.0] {
-            bytes.extend(number.to_le_bytes());
-        }
-        phone.live.deliver(&mut phone.said, &bytes).unwrap();
-        phone.draw();
-    };
+    let drag = |phone: &mut Phone, state: u8, by: f32| phone.drag(id, state, [by, 0.0]);
     assert!(phone.has("amount 0.5"));
     drag(&mut phone, 0, 0.0);
     drag(&mut phone, 1, width * 0.25);
@@ -1042,4 +1056,199 @@ fn a_row_moves_out_when_its_item_is_gone() {
     assert!(!phone.window.shows("Bob") && phone.window.shows("Cid"));
     phone.press("More", "");
     assert!(phone.window.shows("Dan"));
+}
+
+/// Behaviours, and what else a view does besides drawing.
+const BEHAVIORS: &str = r#"
+effect Push {
+  name(is: text)
+  on opened: text
+}
+type Saw { opened: int = 0, ticks: int = 0, told: text = "", taps: text = "", ended: num = 0, gone: bool = false, off: bool = false, bare: bool = false, name: text = "a" }
+state saw = Saw { }
+
+behavior Swipe(away: () -> nil) {
+  let drag = drag(.Sideways)
+  state far = false
+  look { fill: if far { #00AA00 } else { #112233 }  corners: 7 }
+  on drag.moved { far = abs(drag.x) > 120 }
+  on drag.end { by =>
+    saw.ended = by
+    if abs(drag.x) > 120 { away() }
+  }
+}
+behavior Lift(called: text) {
+  let drag = drag(.Upright)
+  tap { saw.taps = "{saw.taps}{called}" }
+  on drag.end { by => saw.ended = by }
+  look { border: 3 }
+}
+behavior Hits(called: text) { tap { saw.taps = "{saw.taps}{called}" } }
+behavior Counts() {
+  on open { saw.opened += 1 }
+  on every(10s) { saw.ticks += 1 }
+  on Push.opened { what => saw.told = "{saw.told}{what}" }
+  on change(saw.name) { Push.name("now {saw.name}") }
+  on change(saw.name, after: 300ms) { Push.name("late {saw.name}") }
+}
+screen Other() { button("Close") { back() } }
+screen Home() {
+  if !saw.gone {
+    card(corners: 2) {
+      if !saw.bare { Swipe { saw.gone = true } }
+      Lift("x")
+      Hits("y")
+      Counts()
+      tap { saw.taps = "{saw.taps}z" }
+      text("Card")
+    }
+  }
+  row {
+    says(.Button, "Dim", disabled: saw.off)
+    Lift("d")
+  }
+  text("opened {saw.opened} ticks {saw.ticks} told {saw.told}")
+  text("taps {saw.taps} ended {saw.ended}")
+  button("Off") { saw.off = true }
+  button("Bare") { saw.bare = true }
+  button("Gone") { saw.gone = true }
+  button("Rename") { saw.name = "{saw.name}b" }
+  button("Other") { go(Other()) }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn a_behavior_changes_the_part_around_it() {
+    let mut phone = Phone::new(BEHAVIORS);
+    let card = phone.hearing(hears::DRAG_ACROSS);
+    let shown = |phone: &Phone| {
+        let shown = phone.window.screen.to_string();
+        let mut lines = shown.lines().map(str::to_owned);
+        lines.find(|it| it.contains("border=3")).expect("the card")
+    };
+    // What is written in the view counts before what a behaviour says.
+    let line = shown(&phone);
+    assert!(
+        line.contains("fill=#ff112233") && line.contains("corners=2"),
+        "{line}"
+    );
+    phone.drag(card, 0, [0.0; 2]);
+    phone.drag(card, 1, [130.0, 0.0]);
+    assert!(shown(&phone).contains("fill=#ff00aa00"));
+    phone.drag(card, 1, [20.0, 0.0]);
+    assert!(shown(&phone).contains("fill=#ff112233"));
+    phone.drag(card, 2, [20.0, 0.0]);
+    assert!(phone.has("Card") && phone.has("taps  ended 20"));
+    // Something else took the finger, so it's back where it began.
+    phone.drag(card, 0, [0.0; 2]);
+    phone.drag(card, 1, [130.0, 0.0]);
+    phone.drag(card, 3, [130.0, 0.0]);
+    assert!(phone.has("Card") && phone.has("taps  ended 0"));
+    // The look goes with the behaviour, and the others stay.
+    phone.press("Bare", "");
+    let line = shown(&phone);
+    assert!(!line.contains("fill=#ff112233"), "{line}");
+    let node = &phone.window.screen.nodes[&card];
+    assert_eq!(node.hears, hears::TAP | hears::DRAG_DOWN);
+}
+
+#[test]
+fn a_swipe_takes_a_card_away() {
+    let mut phone = Phone::new(BEHAVIORS);
+    let card = phone.hearing(hears::DRAG_ACROSS);
+    phone.drag(card, 0, [0.0; 2]);
+    phone.drag(card, 2, [-200.0, 0.0]);
+    assert!(!phone.has("Card") && phone.has("taps  ended -200"));
+}
+
+#[test]
+fn all_behaviors_of_a_part_hear_a_tap() {
+    let mut phone = Phone::new(BEHAVIORS);
+    phone.press("Card", "");
+    // In the order in which they are written.
+    assert!(phone.has("taps xyz ended 0"), "{}", phone.window.screen);
+    // A part that is off takes nothing, also not for a behaviour.
+    phone.press("Off", "");
+    let mut nodes = phone.window.screen.nodes.values();
+    let dim = nodes.find(|it| it.says.label == "Dim");
+    assert_eq!(dim.expect("the row").hears, 0);
+}
+
+#[test]
+fn an_on_in_a_view_runs_as_long_as_the_view_is_there() {
+    let mut phone = Phone::new(BEHAVIORS);
+    let sends = |phone: &mut Phone, what: &str| {
+        let value = Some(Value::Text(what.into()));
+        phone.live.sent(&mut phone.said, "main.Push.opened", value);
+        phone.draw();
+    };
+    // `on open` runs once and not for each drawing.
+    assert!(phone.has("opened 1 ticks 0 told "));
+    sends(&mut phone, "p");
+    assert!(phone.has("opened 1 ticks 0 told p"));
+    assert_eq!(phone.live.next_tick(), Some(11_000));
+    phone.tick(11_000);
+    assert!(phone.has("opened 1 ticks 1 told p"));
+    // It keeps its rhythm, and what it missed is over.
+    phone.tick(21_500);
+    assert_eq!(phone.live.next_tick(), Some(31_000));
+    phone.tick(65_000);
+    assert!(phone.has("opened 1 ticks 3 told p"));
+    // Under another screen no time runs, but nothing that was sent gets lost.
+    phone.press("Other", "");
+    assert_eq!(phone.live.next_tick(), None);
+    sends(&mut phone, "q");
+    phone.press("Close", "");
+    assert!(phone.has("opened 1 ticks 3 told pq"));
+    phone.press("Gone", "");
+    sends(&mut phone, "r");
+    phone.tick(900_000);
+    assert!(phone.has("opened 1 ticks 3 told pq"));
+    assert_eq!(phone.live.next_tick(), None);
+}
+
+#[test]
+fn an_on_change_in_a_view_hears_the_next_value() {
+    let mut phone = Phone::new(BEHAVIORS);
+    // Each call of the effect since the last time, which is over at once.
+    let named = |phone: &mut Phone| {
+        let mut names = vec![];
+        for out in std::mem::take(&mut phone.said.0) {
+            if let Out::Start { call, inputs, .. } = out {
+                if let [Value::Text(name)] = &*inputs {
+                    names.push(name.clone());
+                }
+                phone.live.answer(&mut phone.said, call, vec![]);
+            }
+        }
+        names
+    };
+    // Not for the first one, because nothing changed.
+    assert!(named(&mut phone).is_empty());
+    phone.press("Rename", "");
+    assert_eq!(named(&mut phone), ["now ab"]);
+    // The one with `after` waits until the value stayed the same for that long.
+    phone.tick(1_200);
+    phone.press("Rename", "");
+    assert_eq!(named(&mut phone), ["now abb"]);
+    phone.tick(1_400);
+    assert!(named(&mut phone).is_empty());
+    phone.tick(1_500);
+    assert_eq!(named(&mut phone), ["late abb"]);
+}
+
+#[test]
+fn a_view_with_an_on_goes_on_after_an_update() {
+    let mut phone = Phone::new(BEHAVIORS);
+    phone.update(&BEHAVIORS.replace("{saw.told}{what}", "{saw.told}+{what}"));
+    let value = Some(Value::Text("n".into()));
+    phone.live.sent(&mut phone.said, "main.Push.opened", value);
+    phone.draw();
+    // It's the same view, so it doesn't open again.
+    assert!(
+        phone.has("opened 1 ticks 0 told +n"),
+        "{}",
+        phone.window.screen
+    );
 }

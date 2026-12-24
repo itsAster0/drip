@@ -773,7 +773,9 @@ card {
 }
 ```
 
-- It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part.
+- It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part. Something that draws doesn't build.
+- `on drag.began`, `on drag.moved` and `on drag.end` say what the finger does, and `drag.width` and `drag.height` how large
+  the part is.
 - **A value that follows a finger, such as `move: drag.x`, is moved by the renderer.** The script hears of the end.
 - Several on one part work in the order they are written. Two that want the same drag don't build.
 

@@ -814,6 +814,7 @@ impl Checker<'_> {
         self.answered_can_pause();
         self.saved_in_rows();
         self.same_drag();
+        self.drawn_by_behaviors();
         for id in 0..self.decls.len() {
             let own = Does {
                 pauses: self.does(id, Act::Pause),
@@ -1267,6 +1268,36 @@ impl Checker<'_> {
                 "write `key` before the field that tells the items apart",
             )
             .notes = notes;
+        }
+    }
+
+    /// A behaviour adds to the part around it. A part of its own would lie next to what is in there, or anywhere.
+    fn drawn_by_behaviors(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let DeclKind::Behavior(function) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            each_expr(Part::Block(&body.block), &mut |value| {
+                if let ExprKind::Call(call) = &value.kind
+                    && let Target::Decl(to) = call.to
+                    && matches!(self.decls[to].kind, DeclKind::View(_))
+                    && !(self.decls[to].file == self.language
+                        && ["tap", "says"].contains(&&*self.decls[to].name))
+                {
+                    found.push((decl.file, value.span, self.decls[to].name.clone()));
+                }
+            });
+        }
+        for (file, span, name) in found {
+            self.error_in(
+                file,
+                "E071",
+                span,
+                format!("`{name}` draws something, and a behaviour draws nothing"),
+                "make it a `view`, or draw this in the part that the behaviour is in",
+            );
         }
     }
 

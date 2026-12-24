@@ -2,6 +2,7 @@
 
 mod draw;
 mod list;
+mod ons;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks};
@@ -11,13 +12,12 @@ use crate::layout::{self, Id, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter};
 use drip_code::views::Held;
 use list::Rows;
+use ons::{On, When};
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
 /// The one for the block of a field.
 const TYPED: &str = "call (text) -> nil";
-/// The one for what a finger changes.
-const SLID: &str = "call (num) -> nil";
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
@@ -53,8 +53,11 @@ enum Means {
     Tap,
     /// What the part around it is.
     Says,
-    /// A finger on the part around it changes a number.
-    Slide,
+    /// A look for the part around it.
+    Wears,
+    On(When),
+    /// A finger moves the part around it.
+    Drag,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -95,7 +98,13 @@ fn means(name: &str) -> Means {
         "draw.icon" => Means::Icon,
         "draw.tap" => Means::Tap,
         "draw.says" => Means::Says,
-        "draw.slide" => Means::Slide,
+        "draw.wears" => Means::Wears,
+        "draw.drag" => Means::Drag,
+        "on.open" => Means::On(When::Open),
+        "on.every" => Means::On(When::Every),
+        "on.change" => Means::On(When::Change),
+        "on.sent" => Means::On(When::Sent),
+        "on.drag" => Means::On(When::Drag),
         "draw.list" => Means::List,
         "theme" => Means::Look(LookKind::Theme),
         "theme.color" => Means::Look(LookKind::Color),
@@ -127,7 +136,7 @@ struct Part {
     end: u32,
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
-    /// The view or the list that it stands for.
+    /// The view, the list or the `on` that it stands for.
     of: u32,
 }
 
@@ -153,6 +162,16 @@ impl Worn {
     }
 }
 
+/// A finger on a part that follows it.
+#[derive(Clone, Copy)]
+struct Slid {
+    node: Id,
+    /// How far it is, across and down.
+    by: [f64; 2],
+    /// Whether it goes up and down. Not known before it moved, when the part can go both ways.
+    upright: Option<bool>,
+}
+
 struct View {
     /// The name of its start, and what that gets. For a row, the function comes first and then the item.
     start: u32,
@@ -169,6 +188,8 @@ struct View {
     /// Sorted, each once. Row 0 stands for the whole column.
     reads: Vec<Cell>,
     worn: Worn,
+    /// The version that drew it last.
+    version: u64,
     /// Has to be drawn again.
     stale: bool,
 }
@@ -196,6 +217,12 @@ pub struct Views {
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
+    ons: Vec<Option<On>>,
+    free_ons: Vec<u32>,
+    /// How many lines of `look { }` in behaviours there are.
+    wearing: usize,
+    /// The views that get their looks again, because a behaviour in them says something else now.
+    dress_again: Vec<u32>,
     /// The open screens. Only the last one is drawn.
     screens: Vec<Screen>,
     /// The number of the last screen.
@@ -226,8 +253,8 @@ pub struct Views {
     hears: Vec<(Id, u32, u32)>,
     /// Nodes that a view said something about.
     says: Vec<(Id, u32)>,
-    /// What a finger moves, and the value when it began.
-    slid: Option<(Id, f64)>,
+    /// What a finger moves now.
+    slid: Option<Slid>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -260,6 +287,10 @@ impl Views {
             all: Vec::new(),
             free: Vec::new(),
             lists: Vec::new(),
+            ons: Vec::new(),
+            free_ons: Vec::new(),
+            wearing: 0,
+            dress_again: Vec::new(),
             screens: Vec::new(),
             last: 0,
             asked: None,
@@ -419,6 +450,7 @@ impl Views {
             parts: Vec::new(),
             reads: Vec::new(),
             worn: Worn::of(0),
+            version: u64::MAX,
             stale: true,
         };
         Some(put(&mut self.all, &mut self.free, view))

@@ -96,16 +96,16 @@ it sets anything loses nothing that was typed meanwhile. A tap on its edge puts 
 ## Parts made from others
 
 `toggle`, `tabs`, `dialog` and the like are views in the [language's own file](../crates/drip-compiler/src/language.drip), made from `box`, `row` and
-`text`. The engine knows none of them, so another version of one needs no new engine. Four small parts do what a box alone can't:
+`text`. The engine knows none of them, so another version of one needs no new engine. Three small parts do what a box alone can't:
 
 | Part | What it does |
 |---|---|
 | `says(.Switch, on: value)` | What the part around it is to a screen reader. With `on` or `disabled`, the looks for `selected` and `disabled` count for that part and all inside. A disabled one takes no taps |
 | `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
-| `slide(value, from, to)` | A finger that moves across the part around it changes the number. How far it went counts and not where it began, so a touch alone changes nothing |
 | `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
 
-- **`says` is for everyone**, because an app has switches of its own too. `above` and `slide` stay in the language until behaviours do that.
+- **`says` is for everyone**, because an app has switches of its own too. `above` stays inside the language: it holds a body and has a place of its own,
+  so it's no behaviour. The slider follows the finger with a plain [behaviour](#behaviours).
 - **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
   one's own views as for `badge`. The box is outside of the view, so a `says` at the top of the view
   tells the screen reader but changes no look.
@@ -113,6 +113,49 @@ it sets anything loses nothing that was typed meanwhile. A tap on its edge puts 
 - **A label belongs to its switch.** `toggle(on, "Alarms") { .. }` shows it and takes taps on it, which is easier to hit than the switch alone.
 - `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
 - `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
+
+## Behaviours
+
+```
+pub behavior Swipe(away: () -> nil) {
+  let drag = drag(.Sideways)
+  state far = false
+  look { fill: if far { .accent } else { .card } }
+  on drag.moved { far = abs(drag.x) > 120 }
+  on drag.end { if abs(drag.x) > 120 { away() } }
+}
+```
+
+**A behaviour is a view that draws nothing.** It has the same start, the same kind of scope for its `state`, and is told where it stands. So
+state, updates and closing work as for any view, and there is little that is new. What it does to the part around it is told in lines too:
+
+| Line | What the engine does |
+|---|---|
+| `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
+| `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
+| `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `on ..` | Its block as a function, and when to call it. Any view can have one |
+
+- **All behaviours of a part hear a tap**, in the order in which they are written. When the part is disabled, none does.
+- A part that goes both ways listens to the way in which the finger went first.
+- **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
+- `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. `on drag.moved`
+  runs in the frame of the finger. When its block still waits, only the newest place is kept for it.
+- **What follows a finger needs a script for each frame until [tracks](#tracks) are there.** `move: drag.x` says so when it's built.
+- At the top of a row or a screen, a behaviour hears the finger, but its look has no part to go to. Put a `box` there.
+
+### `on` in a view
+
+| | When its block runs |
+|---|---|
+| `on open` | Once, after the view was drawn for the first time. Not again when it's scrolled back or shown again |
+| `on every(10s)` | While the view can be seen. Under another screen no time runs, and what is due when it comes back runs at once |
+| `on change(value)` | When the value was another one while drawing. With `after:`, once it stayed the same for that long |
+| `on Push.opened { note => }` | As long as the view is there, also under another screen, so nothing gets lost |
+
+- A block never runs twice at the same time. What comes meanwhile waits.
+- **When the view goes, its `on`s stop**, also in the middle. A button's block goes on, because somebody wanted what it does.
+- `on courses.changed` belongs at the top of a file. In a view it says so when it's built.
 
 ## Lists and pages
 

@@ -381,7 +381,7 @@ impl<'t> Lower<'t> {
 
     pub(super) fn small(
         &mut self,
-        inputs: &'t [Option<LocalId>],
+        inputs: Vec<Option<LocalId>>,
         body: &'t Block,
         ty: &Type,
     ) -> Slot {

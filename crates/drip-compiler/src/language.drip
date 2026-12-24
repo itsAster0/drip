@@ -619,8 +619,14 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false) { }
 // Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
 view above(close: () -> nil, body: view) { }
-// A finger on the part around it changes the value.
-view slide(value: num, from: num, to: num, set: (num) -> nil) { }
+// A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone
+// changes nothing.
+behavior Slide(value: num, from: num, to: num, set: (num) -> nil) {
+  state began = 0.0
+  let drag = drag(.Sideways)
+  on drag.began { began = value }
+  on drag.moved { set(max(from, min(to, began + drag.x / drag.width * (to - from)))) }
+}
 
 /// A thin line between parts.
 pub view divider() { says(.None) }
@@ -658,7 +664,7 @@ fn share(value: num, from: num, to: num) -> num {
 pub view slider(value: num, from: num = 0, to: num = 1, set: (num) -> nil) {
   row(.track) {
     says(.Slider, value: "{round(share(value, from, to) * 100)}%")
-    slide(value, from, to, set)
+    Slide(value, from, to, set)
     box(.done, width: .Part(share(value, from, to))) { }
     box(.knob) { }
     box(.rest) { }
@@ -802,9 +808,13 @@ view toast_shown(message: text) { row(.toast) { text(message) } }
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }
 pub enum Way { Sideways, Upright }
-pub type Drag { x: num, y: num }
+/// How far the finger went since it began, and how large the part is that it moves.
+pub type Drag { x: num, y: num, width: num, height: num }
 /// A finger that moves the part around it. When it lets go, the part comes to rest at one of the places in `rest`.
 pub fn drag(way: Way, rest: [num] = []) -> Drag { }
+pub fn began(self: Drag) -> Event<nil> { }
+/// Each time the finger moved. Something else can take it away, and then it's back where it began.
+pub fn moved(self: Drag) -> Event<nil> { }
 /// Where it came to rest, or how far it was when there are no such places.
 pub fn end(self: Drag) -> Event<num> { }
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }

@@ -177,17 +177,17 @@ impl<'t> Lower<'t> {
     }
 
     /// What `on change(value)` looks at.
-    fn changing(&self, event: &'t Expr) -> Option<&'t Expr> {
+    pub(super) fn changing(&self, event: &'t Expr) -> Option<&'t Expr> {
         self.event_input(event, "change", 0)
     }
 
     /// The time of `on every(time)`.
-    fn repeating(&self, event: &'t Expr) -> Option<&'t Expr> {
+    pub(super) fn repeating(&self, event: &'t Expr) -> Option<&'t Expr> {
         self.event_input(event, "every", 0)
     }
 
     /// An input of an event that the language brings.
-    fn event_input(&self, event: &'t Expr, name: &str, at: usize) -> Option<&'t Expr> {
+    pub(super) fn event_input(&self, event: &'t Expr, name: &str, at: usize) -> Option<&'t Expr> {
         let ExprKind::Call(call) = &event.kind else {
             return None;
         };
@@ -262,7 +262,7 @@ impl<'t> Lower<'t> {
     }
 
     /// What an effect sends with one of its events.
-    fn sent(&self, effect: Id, at: usize) -> &'t Type {
+    pub(super) fn sent(&self, effect: Id, at: usize) -> &'t Type {
         match &self.app.decls[effect].kind {
             DeclKind::Effect { calls, .. } => match &calls[at].kind {
                 EffectKind::Event(ty) => ty,
@@ -389,6 +389,7 @@ impl<'t> Lower<'t> {
             Hidden::Count(_) | Hidden::Late(_) => Type::Int,
             Hidden::Event => Type::Fn([].into(), Type::Nil.into()),
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
+            Hidden::Watched(id, at, last) => self.watched(*id, *at, last.as_ref()).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
         }
     }
@@ -418,6 +419,7 @@ impl<'t> Lower<'t> {
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
+            Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
         };
         let mut saved = false;
         let (mut after, mut source) = (None, None);
@@ -472,7 +474,7 @@ impl<'t> Lower<'t> {
             Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
                 self.start_decl(id, *decl, &[]);
             }
-            Hidden::View(view, ..) => {
+            Hidden::View(view, ..) | Hidden::Watched(view, ..) => {
                 self.start_own(id);
                 self.runs_in(Some(*view));
             }
@@ -550,7 +552,7 @@ impl<'t> Lower<'t> {
         let scope = match state {
             Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
             // Only what is in the view itself can name it.
-            Hidden::View(..) => self.f.code.scope.map(|(_, slot)| slot),
+            Hidden::View(..) | Hidden::Watched(..) => self.f.code.scope.map(|(_, slot)| slot),
             _ => None,
         };
         self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
@@ -723,7 +725,7 @@ impl<'t> Lower<'t> {
 
     // Effects.
 
-    fn effect_name(&self, id: Id, at: usize) -> String {
+    pub(super) fn effect_name(&self, id: Id, at: usize) -> String {
         self.app.effect_name(id, at)
     }
 

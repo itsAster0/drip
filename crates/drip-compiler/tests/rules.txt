@@ -2112,6 +2112,22 @@ app:5:5: E072: `Swipe` and `Swipe` want the same drag on one part
   4 |     Swipe { remove() }
     |     ^^^^^^^^^^^^^^^^^^
   Fix: leave out one of them, or put it on a part inside this one
+=== Behaviours: one draws nothing itself
+--- good
+behavior Marks(label: text) {
+  says(.Button, label)
+  look { border: 1 }
+}
+--- bad
+behavior Marks(label: text) {
+  look { border: 1 }
+  text(label)
+}
+--- says
+app:3:3: E071: `text` draws something, and a behaviour draws nothing
+  3 |   text(label)
+    |   ^^^^^^^^^^^
+  Fix: make it a `view`, or draw this in the part that the behaviour is in
 === Private: it fits only where a private value is asked for
 --- good
 fn send(password: private text) { }

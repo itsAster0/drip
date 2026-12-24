@@ -2,6 +2,7 @@
 //!
 //! What comes first in the source runs first, and each input once.
 
+mod behaviors;
 mod blocks;
 mod calls;
 mod changes;
@@ -130,6 +131,8 @@ pub(crate) enum Hidden {
     Event,
     /// Of a `state` in a view.
     View(Id, LocalId, views::Keeps),
+    /// Of an `on change` in a view: the last value, which has this type, or else how often it was another one.
+    Watched(Id, usize, Option<Type>),
 }
 
 /// Something that a test can answer.
@@ -213,7 +216,7 @@ impl Tables {
 enum Job<'t> {
     Key(Key),
     Small {
-        inputs: &'t [Option<LocalId>],
+        inputs: Vec<Option<LocalId>>,
         body: &'t Block,
         ty: Type,
         code: Code<'t>,
@@ -257,6 +260,8 @@ struct Frame<'t> {
     single: bool,
     /// It is the body of a screen or a view.
     view: bool,
+    /// How many lines of `look`, `on` and `drag` it has told so far.
+    told: usize,
     /// It gives a state its first value.
     first: bool,
     /// Slots that have a name or are used by others, so nothing else may set them.
@@ -629,11 +634,9 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
             Job::Key(Key::View(decl, of)) => {
-                let body = match &app.decls[decl].kind {
-                    DeclKind::View(function) | DeclKind::Screen(function) => &function.body,
-                    _ => &None,
-                };
-                let locals = body.as_ref().map_or(&[][..], |body| &body.locals);
+                let function = views::drawn(app, decl);
+                let body = function.and_then(|it| it.body.as_ref());
+                let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.view_body(decl);
             }
@@ -1025,6 +1028,7 @@ impl<'t> Frame<'t> {
             test: None,
             single: false,
             view: false,
+            told: 0,
             first: false,
             taken: HashSet::new(),
             changing: HashSet::new(),

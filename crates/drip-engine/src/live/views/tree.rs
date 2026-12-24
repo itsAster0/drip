@@ -166,7 +166,7 @@ impl Views {
             if part.node == NONE {
                 continue;
             }
-            let inside = self.dress_part(tree, v, part, worn);
+            let inside = self.dress_part(tree, v, at, worn);
             if part.means == Means::List {
                 self.lists[part.of as usize]
                     .as_mut()
@@ -181,6 +181,26 @@ impl Views {
                 around[depth] = (part.end, inside);
             }
         }
+    }
+
+    /// The view whose looks count for the part that this one stands in.
+    pub(super) fn around(&self, v: u32) -> u32 {
+        self.holder(v).1
+    }
+
+    /// Those that a behaviour inside said something new about.
+    pub(super) fn dress_those_again(&mut self, tree: &mut Tree) {
+        let mut all = std::mem::take(&mut self.dress_again);
+        all.sort_unstable();
+        all.dedup();
+        for &v in &all {
+            let there = self.all[v as usize].as_ref();
+            if there.is_some_and(|it| !it.stale) {
+                self.dress(tree, v);
+            }
+        }
+        all.clear();
+        self.dress_again = all;
     }
 
     /// Dresses a view inside another one, when something for it changed. One that will be drawn is dressed then.
@@ -220,7 +240,9 @@ impl Views {
         node
     }
 
-    fn dress_part(&mut self, tree: &mut Tree, v: u32, part: Part, worn: Worn) -> Worn {
+    fn dress_part(&mut self, tree: &mut Tree, v: u32, at: usize, worn: Worn) -> Worn {
+        let more = self.worn_by(v, at);
+        let part = self.view(v).parts[at];
         let line = part.line as usize;
         let looks = &mut self.looks;
         let view = self.all[v as usize].as_ref().expect("it's dressed");
@@ -232,7 +254,6 @@ impl Views {
             means => number_of(part_name(means)),
         };
         let name = tale.int(line, 1);
-        let (mut set, mut pressed) = (own, own);
         let mut now = looks.now | worn.when;
         let on = |is: bool, bit| if is { bit } else { 0 };
         if part.means == Means::Input {
@@ -246,8 +267,14 @@ impl Views {
             now |= on(tale.is_true(says, ON), SELECTED);
             now |= on(tale.is_true(says, OFF), DISABLED);
         }
-        looks.fill(&mut set, worn.theme, kind, name, now);
-        looks.fill(&mut pressed, worn.theme, kind, name, now | PRESSED);
+        let of = |looks: &Looks, now| {
+            // What is written here counts first, then what the behaviours say, and then the look of the part.
+            let mut set = own;
+            set.fill(&more, now);
+            looks.fill(&mut set, worn.theme, kind, name, now);
+            set
+        };
+        let (set, pressed) = (of(looks, now), of(looks, now | PRESSED));
         let mut inside = Worn {
             theme: worn.theme,
             ink: set.int("ink").unwrap_or(worn.ink),
@@ -523,7 +550,16 @@ impl Views {
             Some(holder) => says(view, view.parts[holder]),
             None => says_among(view, 0, view.parts.len()),
         };
-        says.is_some_and(|line| view.tale.is_true(line, OFF))
+        if says.is_some_and(|line| view.tale.is_true(line, OFF)) {
+            return true;
+        }
+        // A behaviour is in the part around it, which another view told.
+        if around(&view.parts, at).is_some() || view.parent == NONE {
+            return false;
+        }
+        let parts = &mut self.view(view.parent).parts.iter();
+        let own = parts.position(|it| it.means == Means::View && it.of == v);
+        own.is_some_and(|own| self.is_off(view.parent, own))
     }
 
     /// The part on top that lies over the screen.
@@ -557,6 +593,9 @@ impl Views {
                 any |= self.sleep(tree, of);
                 continue;
             }
+            if means != Means::List {
+                continue;
+            }
             let rows = self.lists[of as usize].as_mut().expect("its rows");
             rows.leave();
             for row in 0..rows.len() {
@@ -571,9 +610,67 @@ impl Views {
 
     /// The view that hears of this node, the line that says so, and what that is.
     pub(super) fn heard_by(&self, node: Id) -> Option<(u32, u32, Means)> {
-        let &(_, v, line) = self.hears.iter().find(|it| it.0 == node)?;
-        let part = self.view(v).parts.iter().find(|it| it.line == line)?;
-        Some((v, line, part.means))
+        let (v, line) = self.all_heard_by(node).next()?;
+        Some((v, line, self.means_of(v, line)))
+    }
+
+    /// Each line that hears the taps of this node, in the order in which they were drawn.
+    pub(super) fn all_heard_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let taps = of_node.filter(|it| self.means_of(it.1, it.2) != Means::Drag);
+        taps.map(|it| (it.1, it.2))
+    }
+
+    /// Those that listen to the same node come in the order in which they are written.
+    pub(super) fn sort_hears(&mut self, v: u32) {
+        for at in 0..self.hears.len() {
+            let (node, of, _) = self.hears[at];
+            let same = |it: &&(Id, u32, u32)| it.0 == node;
+            if of != v || self.hears.iter().filter(same).count() < 2 {
+                continue;
+            }
+            let mut all: Vec<_> = self.hears.iter().filter(same).copied().collect();
+            all.sort_by_cached_key(|it| self.written(it.1, it.2));
+            let places = self.hears.iter_mut().filter(|it| it.0 == node);
+            for (place, one) in places.zip(all) {
+                *place = one;
+            }
+        }
+    }
+
+    /// Where a line is: that of its view in the one around it, and so on, with the outermost first.
+    fn written(&self, mut v: u32, line: u32) -> Vec<u32> {
+        let mut lines = vec![line];
+        while self.view(v).parent != NONE {
+            let parent = self.view(v).parent;
+            let mut parts = self.view(parent).parts.iter();
+            // A row has a node of its own, so nothing outside of it listens to the same one.
+            let Some(own) = parts.find(|it| it.means == Means::View && it.of == v) else {
+                break;
+            };
+            lines.push(own.line);
+            v = parent;
+        }
+        lines.reverse();
+        lines
+    }
+
+    pub(super) fn means_of(&self, v: u32, line: u32) -> Means {
+        let mut parts = self.view(v).parts.iter();
+        let part = parts.find(|it| it.line == line);
+        part.map_or(Means::Nothing, |it| it.means)
+    }
+
+    /// What the renderer has to listen for on this node.
+    pub(super) fn bits(&self, node: Id) -> u8 {
+        let of_node = self.hears.iter().filter(|it| it.0 == node);
+        of_node.fold(0, |bits, &(_, v, line)| {
+            bits | match self.means_of(v, line) {
+                Means::Drag if self.way(v, line) == 1 => hears::DRAG_DOWN,
+                Means::Drag => hears::DRAG_ACROSS,
+                _ => hears::TAP,
+            }
+        })
     }
 
     /// The number of the screen that a view is on, or 0.

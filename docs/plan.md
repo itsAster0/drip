@@ -168,7 +168,9 @@ saving leaves either all of an event's changes or none.
 - [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
-- [ ] Behaviours. Motion when a part comes and goes. What of [the proposal for motion](later.md#motion) is in version 1,
+- [x] [Behaviours](views.md#behaviours), and `on` in a view
+- [x] Motion when a part comes and goes
+- [ ] What of [the proposal for motion](later.md#motion) is in version 1,
       and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests

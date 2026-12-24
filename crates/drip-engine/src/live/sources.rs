@@ -222,10 +222,15 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// When something gets old or is tried again, a toast goes, or a part that is gone has moved out.
+    /// When something gets old or is tried again, a toast goes, a part that is gone has moved out, or an `on` of a view runs again, which
+    /// happens in the next `present`.
     pub fn next_tick(&self) -> Option<i64> {
         let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
-        let ends = [self.views.toast_ends(), self.views.next_end()];
+        let ends = [
+            self.views.toast_ends(),
+            self.views.next_end(),
+            self.views.next_on(),
+        ];
         due.into_iter().chain(ends.into_iter().flatten()).min()
     }
 

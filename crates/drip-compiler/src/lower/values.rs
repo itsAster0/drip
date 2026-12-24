@@ -173,6 +173,14 @@ impl<'t> Lower<'t> {
             }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
+                None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {
+                    self.cannot(
+                        value.span,
+                        "What a finger does can't be drawn yet",
+                        "set a `state` in `on drag.moved`, and draw that",
+                    );
+                    self.zeros(&ty)
+                }
                 None => {
                     // Something that can't run yet should have set it, and that has its own error.
                     if !self.errors.contains_key(&self.f.id) {
@@ -265,7 +273,7 @@ impl<'t> Lower<'t> {
                 }
             }
             ExprKind::Binary(with, left, right) => self.binary(value, *with, left, right, &ty),
-            ExprKind::Small { inputs, body } => vec![self.small(inputs, body, &ty)],
+            ExprKind::Small { inputs, body } => vec![self.small(inputs.to_vec(), body, &ty)],
             ExprKind::If {
                 branches,
                 otherwise,

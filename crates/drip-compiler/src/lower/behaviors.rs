@@ -1,0 +1,220 @@
+//! What a view or a behaviour does besides drawing: `look { }`, `on` and `drag`. Each is told like a part, so it's there as long as the
+//! place where it's written is. `docs/views.md` says what the engine does with them.
+
+use super::*;
+use crate::check::walk::{Part, each_expr};
+use drip_code::views::{WHENS, number_of};
+
+/// What an `on drag.end` and the like hear, in the order in which the engine counts them.
+const DRAGS: [&str; 3] = ["began", "moved", "end"];
+
+impl<'t> Lower<'t> {
+    /// A number that this line has in every version, as the site of a part.
+    fn own_site(&mut self, what: &str) -> Slot {
+        self.f.told += 1;
+        let path = self.types.path(self.f.code.owner);
+        let name = format!("{path} {what} {}", self.f.told);
+        self.int(number_of(&name) & 0x7fff_ffff)
+    }
+
+    /// The `look { }` of a behaviour, for the part around it.
+    pub(super) fn wears(&mut self, entries: &'t [Entry], when: i64) {
+        for entry in entries {
+            match entry {
+                Entry::Value(field, value) => {
+                    let mut from = vec![self.own_site("look"), self.int(when)];
+                    from.extend(self.look_value(*field, value));
+                    self.tell("draw.wears", from, vec![]);
+                }
+                Entry::When(name, entries) => {
+                    let bit = WHENS.iter().position(|it| it == name);
+                    let bit = bit.expect("the checker knows the same names");
+                    self.wears(entries, when | 1 << bit);
+                }
+            }
+        }
+    }
+
+    /// Whether something in a view is an `on change`, which has to know the value from the last time.
+    pub(super) fn has_change(&self, body: &'t Block) -> bool {
+        let mut found = false;
+        each_expr(Part::Block(body), &mut |value| {
+            found |= self.changing(value).is_some();
+        });
+        found
+    }
+
+    /// The call of `drag` that this value is.
+    pub(super) fn drag_call(&self, value: &'t Expr) -> Option<&'t Call> {
+        let ExprKind::Call(call) = &value.kind else {
+            return None;
+        };
+        let is = matches!(call.to, Target::Decl(id) if self.is_language(id, "drag"));
+        is.then_some(call)
+    }
+
+    /// `let drag = drag(.Sideways)`. Only the renderer knows where the finger is, so there is no value while drawing.
+    pub(super) fn drag(&mut self, local: LocalId, call: &'t Call, span: Span) {
+        if !self.f.view {
+            return self.cannot(
+                span,
+                "A `drag` in a row can't run yet",
+                "put it into a view or a behaviour of its own",
+            );
+        }
+        if let Some(Some(rest)) = call.inputs.get(1) {
+            self.cannot(rest.span, "`rest:` can't run yet", "");
+        }
+        let site = self.own_site("drag");
+        let mut from = vec![site, self.int(local as i64)];
+        if let Some(Some(way)) = call.inputs.first() {
+            from.extend(self.expr(way));
+        }
+        self.tell("draw.drag", from, vec![]);
+    }
+
+    /// An `on` in a view or a behaviour. The engine gets its block as a function, and says when to call it.
+    pub(super) fn view_on(
+        &mut self,
+        event: &'t Event,
+        names: &'t [LocalId],
+        body: &'t Block,
+        span: Span,
+    ) {
+        let name = names.first().copied();
+        let value = match event {
+            Event::Open => {
+                let from = vec![self.own_site("open")];
+                return self.tell_on("on.open", from, vec![], &[], body);
+            }
+            Event::Effect(effect, at) => {
+                if !self.has(*effect, Some(*at)) {
+                    return;
+                }
+                let ty = self.sent(*effect, *at).clone();
+                let ty = self.ty(&ty);
+                let site = self.own_site("sent");
+                let called = self.effect_name(*effect, *at);
+                let from = vec![site, self.text_of(&called)];
+                let (names, types): (&[_], Vec<_>) = if ty == Type::Nil {
+                    (&[], vec![])
+                } else {
+                    (&[name], vec![ty])
+                };
+                return self.tell_on("on.sent", from, types, names, body);
+            }
+            Event::Value(value) => value,
+        };
+        if let Some(time) = self.repeating(value) {
+            let mut from = vec![self.own_site("every")];
+            from.extend(self.expr(time));
+            return self.tell_on("on.every", from, vec![], &[], body);
+        }
+        if let Some(of) = self.changing(value) {
+            return self.on_change(value, of, body, span);
+        }
+        for (which, called) in DRAGS.iter().enumerate() {
+            let Some(drag) = self.event_input(value, called, 0) else {
+                continue;
+            };
+            let ExprKind::Local(local) = drag.kind else {
+                return self.cannot(drag.span, "This drag can't run yet", "name it with `let`");
+            };
+            let ty = self.ty(&drag.ty);
+            let site = self.own_site("drag");
+            let from = vec![site, self.int(local as i64), self.int(which as i64)];
+            let names = [Some(local), name];
+            return self.tell_on("on.drag", from, vec![ty, Type::Num], &names, body);
+        }
+        self.cannot(
+            value.span,
+            "This event in a view can't run yet",
+            "write the `on` at the top of the file",
+        );
+    }
+
+    /// Tells an `on` with its block, which takes values of these types.
+    fn tell_on(
+        &mut self,
+        name: &str,
+        mut from: Vec<Slot>,
+        types: Vec<Type>,
+        names: &[Option<LocalId>],
+        body: &'t Block,
+    ) {
+        let ty = Type::Fn(types.into(), Type::Nil.into());
+        let start = self.call_start(&ty);
+        let called = self.types.means(&ty, &mut vec![]);
+        from.push(self.text_of(&format!("call {called}")));
+        from.push(self.small(names.to_vec(), body, &ty));
+        self.tell(name, from, vec![start]);
+    }
+
+    /// Counts how often the value was another one while drawing. The engine runs the block when that number changes.
+    fn on_change(&mut self, event: &'t Expr, of: &'t Expr, body: &'t Block, span: Span) {
+        if !self.f.view || !self.f.loops.is_empty() {
+            return self.cannot(
+                span,
+                "An `on change` in a row or a loop can't run yet",
+                "put it into a view of its own",
+            );
+        }
+        if !self.f.code.of.is_empty() {
+            return self.cannot(
+                span,
+                "An `on change` in a view for any type can't run yet",
+                "put it into the view that draws this one",
+            );
+        }
+        let site = self.own_site("change");
+        let owner = self.f.code.owner;
+        let at = self.f.told;
+        let scope = self.f.code.scope.map(|(_, slot)| slot);
+        let ty = self.ty(&of.ty);
+        let new = self.expr(of);
+        let last = Hidden::Watched(owner, at, Some(ty.clone()));
+        let times = Hidden::Watched(owner, at, None);
+        let (first, look, other, done) = (self.block(), self.block(), self.block(), self.block());
+        let had = self.state_in(&times, scope);
+        let zero = self.int(0);
+        let test = self.act(Op::EqI, Raw::Bool, &[had[0], zero]);
+        self.end(End::If {
+            test,
+            yes: first,
+            no: look,
+        });
+        self.begin(look);
+        let old = self.state_in(&last, scope);
+        let test = self.same(&new, &ty, &old, &ty);
+        self.end(End::If {
+            test,
+            yes: done,
+            no: other,
+        });
+        self.begin(first);
+        self.jump(other);
+        self.begin(other);
+        self.write_state(&last, scope, new);
+        let one = self.int(1);
+        let more = self.act(Op::AddI, Raw::Int, &[had[0], one]);
+        self.write_state(&times, scope, vec![more]);
+        self.jump(done);
+        self.begin(done);
+        let mut from = vec![site];
+        from.extend(self.state_in(&times, scope));
+        from.extend(match self.event_input(event, "change", 1) {
+            Some(after) => self.expr(after),
+            None => vec![self.int(0)],
+        });
+        self.tell_on("on.change", from, vec![], &[], body);
+    }
+
+    /// The type of what an `on change` in a view keeps, and what it's called.
+    pub(super) fn watched(&self, id: Id, at: usize, last: Option<&Type>) -> (Type, String) {
+        let name = format!("{} on change {at}", self.types.path(id));
+        match last {
+            Some(ty) => (ty.clone(), name + " last"),
+            None => (Type::Int, name + " times"),
+        }
+    }
+}
