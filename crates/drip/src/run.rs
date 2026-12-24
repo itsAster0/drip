@@ -4,8 +4,9 @@ use crate::app::{App, load};
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Lines, Spot, Why, build_to_run, show_place};
+use drip_compiler::{Built, Error, Lines, Spot, Why, build_for, build_to_run, show_place};
 use drip_vm::{Failure, Limits};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
@@ -93,6 +94,66 @@ fn show_at(app: &App, place: Spot, message: &str) {
     println!("{}", shown.trim_end());
 }
 
+/// Where the app starts: the `fn main()` without inputs of its first file.
+pub fn main_of(app: &typed::App) -> Option<Id> {
+    app.decls.iter().position(|decl| {
+        let plain = |it: &typed::Function| it.inputs.is_empty() && it.generics.is_empty();
+        decl.file == 0
+            && decl.name == "main"
+            && matches!(&decl.kind, DeclKind::Fn(function) if plain(function))
+    })
+}
+
+/// `drip build app.drip out/app`: the module that a phone runs, for trying the app. Next to it is a file for `drip bug`, which stays on
+/// this computer because the sources are in it.
+pub fn build(file: &String, to: &str) -> bool {
+    let (apps, problems) = load(&[file]);
+    for problem in &problems {
+        eprintln!("{problem}");
+    }
+    let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
+        return false;
+    };
+    let Some(typed) = checked(app) else {
+        return false;
+    };
+    let Some(main) = main_of(&typed) else {
+        eprintln!(
+            "{file} has no `fn main()` without inputs, where the app starts\n  Fix: write one that opens the first screen, such as `fn main() {{ open(Home()) }}`"
+        );
+        return false;
+    };
+    let built = match build_for(&typed, &[main], &|_, _| true) {
+        Ok(built) => built,
+        Err(errors) => {
+            show_errors(app, &errors);
+            return false;
+        }
+    };
+    let mut good = true;
+    for run in &built.runs {
+        if let Err(errors) = &run.func {
+            show_errors(app, errors);
+            good = false;
+        }
+    }
+    if !good {
+        return false;
+    }
+    let module = drip_code::encode(&built.module);
+    let lines = built.lines(&app.shown()).encode();
+    let to = Path::new(to);
+    let folder = to.parent().unwrap_or(Path::new(""));
+    let written = std::fs::create_dir_all(folder)
+        .and_then(|()| std::fs::write(to, &module))
+        .and_then(|()| std::fs::write(to.with_added_extension("lines"), lines));
+    match &written {
+        Ok(()) => println!("{}: {}", to.display(), count(module.len(), "byte")),
+        Err(error) => eprintln!("{}: {error}", to.display()),
+    }
+    written.is_ok()
+}
+
 /// `drip run app.drip`: calls its `main` and prints what that gives.
 pub fn run(file: &String) -> bool {
     let (apps, problems) = load(&[file]);
@@ -105,13 +166,7 @@ pub fn run(file: &String) -> bool {
     let Some(typed) = checked(app) else {
         return false;
     };
-    let main = typed.decls.iter().position(|decl| {
-        let plain = |it: &typed::Function| it.inputs.is_empty() && it.generics.is_empty();
-        decl.file == 0
-            && decl.name == "main"
-            && matches!(&decl.kind, DeclKind::Fn(function) if plain(function))
-    });
-    let Some(main) = main else {
+    let Some(main) = main_of(&typed) else {
         eprintln!("{file} has no `fn main()` without inputs, which is what `drip run` calls");
         return false;
     };

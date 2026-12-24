@@ -6,9 +6,9 @@ own library, and needs Android 8 (API 26) or newer.
 | Folder | Holds |
 |---|---|
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
-| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust |
-| `demo` | An app that joins the two. Its screen, a field and 10,000 rows, is [in Rust](../crates/drip-android/src/demo.rs) |
-| `test` | Tests for the emulator, with Android's own `Instrumentation`. Those with "library" in their name use the demo as it is, the others write blocks by hand |
+| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, and two more are the [examples](../docs/examples) |
+| `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
   place, and what reaches the views can't fail.
@@ -16,8 +16,18 @@ own library, and needs Android 8 (API 26) or newer.
 
 ## The library
 
-[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has four functions, `open`, `run`, `send` and
-`close`, and calls two of `Engine.kt`: `present` and `measure`.
+[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has five functions, `open`, `run`, `send`, `tell`
+and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`.
+
+- **`run` takes a module and a folder.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
+  of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folder holds what is `saved`.
+- The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.
+- **`Phone` is what an app fills in.** `asked` hears each effect that isn't the engine's own, with its number, name and inputs. Its answer goes
+  back with `Engine.answer`, from any thread and at any time. An effect that the app may not use is refused before `asked` hears of it, and
+  told as `trouble`. Plugins come on top of this.
+- `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
+  the app without a word.
+- A bug of a script stops only its task. `trouble` tells it as `bug Range 1:2 ..`, and names no value of the user.
 
 - The engine has a thread of its own, which Kotlin starts. `run` stays there until the engine ends.
 - An event goes into a queue. The engine takes all that wait and answers with one block, so it catches up when it's behind.
@@ -25,7 +35,7 @@ own library, and needs Android 8 (API 26) or newer.
 - A panic, damaged bytes and an exception in the renderer all end the thread with an exception that says why. **That still
   closes the app.** What the user sees then comes with the first real screen.
 - JNI is written by hand, in [one file](../crates/drip-android/src/jni.rs). The build compares it with the NDK's `jni.h`, and
-  a build for testing runs with Android's own check of JNI.
+  the tests run with Android's own check of JNI.
 
 The tests also give 1,500 screens, about half of them with damage, to the renderer in Kotlin and to
 [the one for tests in Rust](../crates/drip-engine/src/layout/screen.rs). Both have to refuse the same ones.

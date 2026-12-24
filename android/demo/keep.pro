@@ -4,6 +4,9 @@
   native <methods>;
   private void present(java.nio.ByteBuffer);
   private java.nio.ByteBuffer measure(java.nio.ByteBuffer);
+  private void said(java.nio.ByteBuffer);
+  private java.nio.ByteBuffer seal(java.nio.ByteBuffer);
+  private java.nio.ByteBuffer unseal(java.nio.ByteBuffer);
 }
 -repackageclasses
 -allowaccessmodification

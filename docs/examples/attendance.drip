@@ -68,10 +68,12 @@ view CourseCard(course: vtop.Course) {
   }
 }
 
+fn main() { open(Attendance()) }
+
 screen Attendance() {
   column(pad: .large, gap: .medium, height: .fill) {
     page(vtop.courses, empty: "No attendance yet") { courses =>
-      list(courses) { course => CourseCard(course) }
+      list(courses, gap: .medium) { course => CourseCard(course) }
     }
     button("Refresh", .main) { vtop.courses.refresh() }
   }

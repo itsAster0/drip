@@ -1,0 +1,666 @@
+//! An app that runs: the engine with a script in it, the clock, and the effects that need no plugin.
+
+use crate::engine::Phone;
+use crate::values::{News, Say};
+use drip_code::border::{APP, Interpreter, Value};
+use drip_code::needs::{allow, without_hosts};
+use drip_code::{Checked, Refused};
+use drip_engine::layout::Mistake;
+use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::saved::Saved;
+use drip_engine::timers::Timers;
+use drip_vm::{Limits, Vm};
+use std::hash::{BuildHasher, RandomState};
+use std::time::Duration;
+
+/// A script that never ends stops here, after about a second on a phone.
+const LIMITS: Limits = Limits {
+    steps: 100_000_000,
+    depth: 1_000,
+    copies: 100_000_000,
+    bytes: 128 << 20,
+    event: 1 << 20,
+};
+
+/// How much cleanup is done before the next look at the queue. It takes at most about a millisecond.
+const CLEAN: usize = 1_000;
+
+/// The event with the size of the window. Before it, nothing can be drawn.
+const WINDOW: u8 = 9;
+
+/// What time it is.
+#[derive(Clone, Copy)]
+pub struct Now {
+    /// Milliseconds since 1970, for the script and for how old something is. The user can change it.
+    pub clock: i64,
+    /// Since some moment before, for `wait` and `every`. It never goes back.
+    pub run: Duration,
+}
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+pub struct App {
+    live: Live<Vm>,
+    said: Said,
+    timers: Timers,
+    now: Now,
+    /// The starts of each `on App.active` and `on App.background`.
+    active: Vec<u32>,
+    background: Vec<u32>,
+    /// The calls that Kotlin has to answer.
+    calls: Vec<u64>,
+    random: u64,
+    has_window: bool,
+    /// There may be something to clean up.
+    untidy: bool,
+    /// The user left the last screen.
+    pub done: bool,
+}
+
+pub fn load(module: &[u8]) -> Result<Checked, String> {
+    let refused = |it: Refused| format!("the module is refused: {}", it.why);
+    drip_code::check(drip_code::decode(module).map_err(refused)?).map_err(refused)
+}
+
+impl App {
+    /// Starts it at `main`, which is the first start of a module.
+    pub fn new(module: Checked, saved: Option<Saved>, now: Now, phone: &mut dyn Phone) -> Self {
+        let named = |part: &str| -> Vec<String> {
+            let starts = module.starts.iter().map(|it| &it.name);
+            starts.filter(|it| it.contains(part)).cloned().collect()
+        };
+        let (active, background) = (named(" App.active("), named(" App.background("));
+        let main = module.starts.first().map(|it| it.name.clone());
+        let mut said = Said::default();
+        let mut live = Live::new(Vm::empty(LIMITS), module, saved, &mut said);
+        live.tick(&mut said, now.clock);
+        let mut numbers = |names: Vec<String>| {
+            names
+                .iter()
+                .map(|it| live.vm.name(it))
+                .collect::<Vec<u32>>()
+        };
+        let (active, background) = (numbers(active), numbers(background));
+        let main = main.map(|main| live.vm.name(&main));
+        let mut app = App {
+            live,
+            said,
+            timers: Timers::default(),
+            now,
+            active,
+            background,
+            calls: Vec::new(),
+            random: RandomState::new().hash_one(now.clock),
+            has_window: false,
+            untidy: true,
+            done: false,
+        };
+        app.settle(phone);
+        if let Some(main) = main {
+            app.live.event(&mut app.said, APP, main, Vec::new());
+            app.settle(phone);
+        }
+        app
+    }
+
+    /// Comes before everything else that happens then. What is due by now happens here.
+    pub fn at(&mut self, now: Now, phone: &mut dyn Phone) {
+        self.now = now;
+        self.live.tick(&mut self.said, now.clock);
+        self.settle(phone);
+        while let Some(call) = self.timers.over(now.run) {
+            self.untidy = true;
+            self.live.answer(&mut self.said, call, Vec::new());
+            self.settle(phone);
+        }
+    }
+
+    /// How long nothing is due by itself. `None` is for ever.
+    pub fn rests(&self, now: Now) -> Option<Duration> {
+        let tick = self.live.next_tick().map(|at| {
+            let left = at.saturating_sub(now.clock).max(0);
+            Duration::from_millis(left as u64)
+        });
+        let timer = self.timers.next().map(|at| at.saturating_sub(now.run));
+        tick.into_iter().chain(timer).min()
+    }
+
+    /// An event from the renderer.
+    pub fn deliver(&mut self, bytes: &[u8], phone: &mut dyn Phone) -> Result<(), Mistake> {
+        self.untidy = true;
+        self.live.deliver(&mut self.said, bytes)?;
+        self.has_window |= bytes.first() == Some(&WINDOW);
+        self.settle(phone);
+        Ok(())
+    }
+
+    pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
+        self.untidy = true;
+        match news {
+            News::Answer { call, results } => {
+                // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.
+                let Some(at) = self.calls.iter().position(|it| *it == call) else {
+                    return;
+                };
+                self.calls.swap_remove(at);
+                self.live.answer(&mut self.said, call, results);
+            }
+            News::Active => self.begin(&self.active.clone()),
+            News::Background => self.begin(&self.background.clone()),
+            News::Online => self.live.online(&mut self.said),
+        }
+        self.settle(phone);
+    }
+
+    fn begin(&mut self, starts: &[u32]) {
+        for &start in starts {
+            self.live.on(&mut self.said, APP, start, Vec::new());
+        }
+    }
+
+    /// Everything that was said goes to whoever does it. An answer can lead to more.
+    fn settle(&mut self, phone: &mut dyn Phone) {
+        while !self.said.0.is_empty() {
+            for out in std::mem::take(&mut self.said.0) {
+                if self.timers.hear(&self.live.vm, &out, self.now.run) {
+                    continue;
+                }
+                match out {
+                    Out::Start {
+                        call,
+                        effect,
+                        inputs,
+                    } => self.start(call, effect, inputs, phone),
+                    Out::Cancel { call } => {
+                        self.calls.retain(|it| *it != call);
+                        phone.say(&Say::Cancel { call });
+                    }
+                    Out::Leave => self.done = true,
+                    Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
+                        for (_, failure) in self.live.vm.failures() {
+                            phone.say(&Say::Trouble(&format!("bug {failure}")));
+                        }
+                    }
+                    Out::NotSaved(why) => phone.say(&Say::Trouble(&format!("not saved: {why}"))),
+                    Out::NoFit { state, .. } => {
+                        let name = self.live.vm.text(state);
+                        let why = format!("the saved `{name}` has another type now");
+                        phone.say(&Say::Trouble(&why));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn start(&mut self, call: u64, effect: u32, mut inputs: Vec<Value>, phone: &mut dyn Phone) {
+        let name = self.live.vm.text(effect).to_string();
+        let own = match (&*name, &*inputs) {
+            ("Clock.now", _) => Value::Int(self.now.clock),
+            ("Clock.zone", _) => Value::Record(Vec::new()),
+            ("Random.int", &[Value::Int(from), Value::Int(to)]) => Value::Int(self.int(from, to)),
+            // As many bits as a `num` has.
+            ("Random.num", _) => Value::Num((self.bits() >> 11) as f64 / (1u64 << 53) as f64),
+            _ => {
+                match allow(&name, &mut inputs) {
+                    Ok(effect) => {
+                        self.calls.push(call);
+                        let inputs = &inputs;
+                        phone.say(&Say::Call {
+                            call,
+                            effect,
+                            inputs,
+                        });
+                    }
+                    // The task waits for ever, which is safer than an answer of the wrong type.
+                    Err(why) => {
+                        let effect = without_hosts(&name).0;
+                        phone.say(&Say::Trouble(&format!("`{effect}` isn't allowed: {why}")));
+                    }
+                }
+                return;
+            }
+        };
+        self.live.answer(&mut self.said, call, vec![own]);
+    }
+
+    /// SplitMix64. Games and lists need nothing better, and what has to be secret comes from a plugin.
+    fn bits(&mut self) -> u64 {
+        self.random = self.random.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut bits = self.random;
+        bits = (bits ^ bits >> 30).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        bits = (bits ^ bits >> 27).wrapping_mul(0x94d0_49bb_1331_11eb);
+        bits ^ bits >> 31
+    }
+
+    /// From `from` to before `to`, as in `for i in from..to`.
+    fn int(&mut self, from: i64, to: i64) -> i64 {
+        if to <= from {
+            return from;
+        }
+        let count = to.abs_diff(from);
+        // The high half of the product. It favours no number by more than 1 in 2^64 / `count`.
+        let part = ((u128::from(self.bits()) * u128::from(count)) >> 64) as u64;
+        from.wrapping_add_unsigned(part)
+    }
+
+    /// Shows what changed.
+    pub fn present(&mut self, phone: &mut dyn Phone) -> Result<(), String> {
+        while self.has_window {
+            let block = self.live.present(&mut self.said, phone);
+            let block =
+                block.map_err(|wrong| format!("an answer of measure with a mistake: {wrong:?}"))?;
+            if !block.is_empty() {
+                phone.present(&block)?;
+            }
+            self.live.reuse(block);
+            // Drawing may have begun a fetch, and what answers that at once is drawn too.
+            if self.said.0.is_empty() {
+                break;
+            }
+            self.settle(phone);
+        }
+        Ok(())
+    }
+
+    /// Does some cleanup when there is time, and says whether there is more to do.
+    pub fn clean(&mut self) -> bool {
+        self.untidy = self.untidy && self.live.clean(CLEAN);
+        self.untidy
+    }
+
+    /// Waits until everything `saved` is safe. The phone may close the app after this without telling it.
+    pub fn flush(&mut self, phone: &mut dyn Phone) {
+        if let Some(Err(why)) = self.live.saved().map(Saved::flush) {
+            phone.say(&Say::Trouble(&format!("not saved: {why}")));
+        }
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::values::{read, tests::answer};
+    use drip_compiler::typed::DeclKind;
+    use drip_compiler::{Source, build_for, check};
+    use drip_engine::layout::Measure;
+    use drip_engine::window::{Letters, Window};
+
+    const DEMO: &str = include_str!("../../../android/demo/demo.drip");
+    const SIGNIN: &str = include_str!("../../../docs/examples/signin.drip");
+    const ATTENDANCE: &str = include_str!("../../../docs/examples/attendance.drip");
+
+    /// What `drip build` makes of an app.
+    pub fn module(text: &str) -> Vec<u8> {
+        let app = |name, text| Source {
+            name,
+            text,
+            plugin: false,
+        };
+        let plugin = |name, text| Source {
+            name,
+            text,
+            plugin: true,
+        };
+        let checked = check(&[
+            app("main", text),
+            plugin(
+                "http",
+                include_str!("../../drip-compiler/tests/plugins/http.drip"),
+            ),
+            plugin(
+                "captcha",
+                include_str!("../../drip-compiler/tests/plugins/captcha.drip"),
+            ),
+            app(
+                "vtop",
+                include_str!("../../drip-compiler/tests/plugins/vtop.drip"),
+            ),
+            app(
+                "vtop_pages",
+                include_str!("../../drip-compiler/tests/plugins/vtop_pages.drip"),
+            ),
+        ]);
+        let typed = checked
+            .app
+            .unwrap_or_else(|| panic!("{:?}", checked.errors));
+        let is_main = |kind: &DeclKind| matches!(kind, DeclKind::Fn(_));
+        let main = typed
+            .decls
+            .iter()
+            .position(|it| it.name == "main" && is_main(&it.kind));
+        let built = build_for(&typed, &[main.unwrap()], &|_, _| true);
+        let built = built.unwrap_or_else(|errors| panic!("{errors:?}"));
+        assert_eq!(built.module.starts[0].name, "main.main()");
+        // Only whoever runs a test does these.
+        let mut effects = built.module.effects.iter();
+        assert!(!effects.any(|it| it.name == "screen.drawn" || it.name == drip_compiler::GAVE));
+        drip_code::encode(&built.module)
+    }
+
+    pub fn demo() -> Vec<u8> {
+        module(DEMO)
+    }
+
+    #[derive(Default)]
+    pub struct Test {
+        pub window: Window,
+        pub blocks: usize,
+        pub calls: Vec<(u64, String, Vec<Value>)>,
+        pub cancelled: Vec<u64>,
+        pub troubles: Vec<String>,
+    }
+
+    impl Measure for Test {
+        fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+            Letters.measure(questions)
+        }
+    }
+
+    impl Phone for Test {
+        fn present(&mut self, block: &[u8]) -> Result<(), String> {
+            self.blocks += 1;
+            self.window
+                .apply(block)
+                .map_err(|wrong| format!("{wrong:?}"))
+        }
+
+        fn say(&mut self, say: &Say) {
+            match *say {
+                Say::Call {
+                    call,
+                    effect,
+                    inputs,
+                } => self.calls.push((call, effect.into(), inputs.to_vec())),
+                Say::Cancel { call } => self.cancelled.push(call),
+                Say::Trouble(why) => self.troubles.push(why.into()),
+            }
+        }
+    }
+
+    struct Runs {
+        app: App,
+        phone: Test,
+        now: Now,
+    }
+
+    impl Runs {
+        fn new(text: &str) -> Runs {
+            let mut phone = Test::default();
+            let now = Now {
+                clock: 1_780_000_000_000,
+                run: Duration::from_secs(5),
+            };
+            let app = App::new(load(&module(text)).unwrap(), None, now, &mut phone);
+            let mut runs = Runs { app, phone, now };
+            // Nothing is drawn before the size of the window is known.
+            runs.app.present(&mut runs.phone).unwrap();
+            assert_eq!(runs.phone.blocks, 0);
+            runs.deliver(&Window::begins());
+            runs
+        }
+
+        fn deliver(&mut self, event: &[u8]) {
+            self.app.deliver(event, &mut self.phone).unwrap();
+            self.app.present(&mut self.phone).unwrap();
+        }
+
+        fn hear(&mut self, news: News) {
+            self.app.hear(news, &mut self.phone);
+            self.app.present(&mut self.phone).unwrap();
+        }
+
+        fn wait(&mut self, ms: u64) {
+            self.now.clock += ms as i64;
+            self.now.run += Duration::from_millis(ms);
+            self.app.at(self.now, &mut self.phone);
+            self.app.present(&mut self.phone).unwrap();
+        }
+
+        fn press(&mut self, what: &str) {
+            let parent = |node| self.app.live.views.parent(node);
+            let tap = self.phone.window.press(what, "", parent).expect(what);
+            self.deliver(&tap);
+        }
+
+        fn write(&mut self, what: &str, by: &str) {
+            let parent = |node| self.app.live.views.parent(node);
+            let typed = self.phone.window.write(what, by, parent).expect(by);
+            self.deliver(&typed);
+        }
+
+        fn shows(&self, what: &str) -> bool {
+            self.phone.window.shows(what)
+        }
+
+        /// Answers the oldest call, which has to be this one, through the same bytes as Kotlin.
+        fn answers(&mut self, effect: &str, results: &[Value]) -> Vec<Value> {
+            let (call, name, inputs) = self.phone.calls.remove(0);
+            assert_eq!(name, effect);
+            self.hear(read(&answer(call, results)).unwrap());
+            inputs
+        }
+    }
+
+    /// How long the engine takes for each step of a fast scroll: `cargo test --release -p drip-android -- --ignored --nocapture fling`.
+    #[test]
+    #[ignore = "it only measures"]
+    fn a_fling() {
+        let mut runs = Runs::new(DEMO);
+        let nodes = &runs.phone.window.screen.nodes;
+        let mut nodes = nodes.iter();
+        let list = *nodes.find(|(_, node)| node.scroll.is_some()).unwrap().0;
+        for step in [100i32, 400, 1000, 3000] {
+            let mut times = vec![];
+            for at in 1..200 {
+                let mut event = vec![4];
+                event.extend(list.to_le_bytes());
+                event.extend(0i32.to_le_bytes());
+                event.extend((at * step).to_le_bytes());
+                let began = std::time::Instant::now();
+                runs.app.deliver(&event, &mut runs.phone).unwrap();
+                runs.app.present(&mut runs.phone).unwrap();
+                times.push(began.elapsed());
+            }
+            times.sort();
+            println!(
+                "{step} a step: median {:?}, 90% under {:?}, most {:?}",
+                times[99], times[179], times[198]
+            );
+        }
+    }
+
+    #[test]
+    fn the_enter_key_ends_typing_when_the_field_does_nothing_with_it() {
+        let mut runs = Runs::new(
+            r#"
+            state name = ""
+            state sent = 0
+            screen Fields() {
+              input(value: name, hint: "Plain") { new => name = new }
+              input(value: name, hint: "Sends", submit: () => { sent += 1 }) { new => name = new }
+              text("name {name}, sent {sent}")
+            }
+            fn main() { open(Fields()) }
+            "#,
+        );
+        let mut submit = |by: &str, shown: &str| {
+            let parent = |node| runs.app.live.views.parent(node);
+            let mut event = runs.phone.window.press(by, "", parent).expect(by);
+            runs.deliver(&event);
+            let focus = runs.phone.window.screen.focus;
+            assert_ne!(focus, 0, "{by}");
+            event = vec![6];
+            event.extend(focus.to_le_bytes());
+            runs.deliver(&event);
+            assert!(runs.shows(shown), "{by}");
+            runs.phone.window.screen.focus == focus
+        };
+        assert!(
+            submit("Sends", "name , sent 1"),
+            "it has a `submit`, which decides"
+        );
+        assert!(!submit("Plain", "name , sent 1"));
+        runs.write("Ada", "Plain");
+        assert!(runs.shows("name Ada, sent 1"));
+    }
+
+    fn text(text: &str) -> Value {
+        Value::Text(text.into())
+    }
+
+    /// What a `T!` gives when it went well.
+    fn good(value: Value) -> [Value; 5] {
+        [
+            Value::Bool(false),
+            Value::Int(0),
+            Value::Nil,
+            text(""),
+            value,
+        ]
+    }
+
+    fn page(body: &str, status: i64) -> [Value; 5] {
+        good(Value::Record(vec![text(body), Value::Int(status)]))
+    }
+
+    #[test]
+    fn the_sign_in_works_with_answers_from_outside() {
+        let mut runs = Runs::new(SIGNIN);
+        assert!(runs.shows("Sign in to VTOP") && runs.phone.calls.is_empty());
+        runs.write("23BCE0001", "Registration number");
+        runs.write("secret", "Password");
+        runs.press("Sign in");
+        // The plugin gets a whole address, after the engine looked at what the file needs.
+        let inputs = runs.answers("http.Http.get", &page("a picture", 401));
+        assert_eq!(inputs, [text("https://vtop.vitap.ac.in/vtop/open/page")]);
+        assert_eq!(
+            runs.answers("captcha.Captcha.read", &good(text("ABCDEF"))),
+            [text("a picture")]
+        );
+        runs.answers("http.Http.post", &page("code", 200));
+        assert!(runs.shows("Enter the code from your email"));
+        runs.write("123456", "");
+        runs.press("Sign in");
+        runs.answers("http.Http.post", &page("in", 200));
+        assert!(runs.shows("Signed in as 23BCE0001"));
+        assert_eq!(runs.phone.troubles, [""; 0]);
+        // `toast` stays for 4 seconds, and the app asks to be woken for that.
+        assert!(runs.shows("Signed in") && runs.app.rests(runs.now).is_some());
+    }
+
+    #[test]
+    fn a_failure_from_outside_is_shown_and_tried_again() {
+        let mut runs = Runs::new(ATTENDANCE);
+        let offline = [
+            Value::Bool(true),
+            Value::Int(0),
+            Value::Nil,
+            text(""),
+            Value::Nil,
+        ];
+        runs.answers("http.Http.get", &offline);
+        assert!(runs.shows("There is no connection"));
+        // Nothing is asked before the time for that has come.
+        let rests = runs.app.rests(runs.now).unwrap();
+        runs.wait(rests.as_millis() as u64 - 1);
+        assert!(runs.phone.calls.is_empty());
+        runs.wait(1);
+        let courses = "Compilers|Dr. Rao|9|10|90|theory\nPhysics|Dr. Sen|5|10|50|theory";
+        runs.answers("http.Http.get", &page(courses, 200));
+        assert!(runs.shows("Can skip 2") && runs.shows("Attend 10"));
+        runs.press("Compilers");
+        assert!(!runs.shows("Attend 10"));
+        runs.deliver(&[8]);
+        assert!(runs.shows("Attend 10") && !runs.app.done);
+        runs.deliver(&[8]);
+        assert!(runs.app.done);
+        assert_eq!(runs.phone.troubles, [""; 0]);
+    }
+
+    #[test]
+    fn the_app_hears_of_time_and_of_the_phone() {
+        let mut runs = Runs::new(
+            r#"
+            state seen = 0
+            state ticks = 0
+            state from = 0
+            state all: [int] = []
+            on App.active { seen += 1 }
+            on App.background { seen += 10 }
+            on every(1s) { ticks += 1 }
+            fn dice() { for i in 0..200 { all.push(Random.int(1, 7)) } }
+            screen Home() {
+              text("seen {seen}, ticks {ticks}")
+              text("{all.len} from {all.min() ?? 0} to {all.max() ?? 0}")
+              button("Dice") { dice() }
+              button("Later") { wait(500ms)  from += 1 }
+              text("from {from}")
+              button("Bug") { all.clear()  from = all[3] }
+            }
+            fn main() { open(Home()) }
+            "#,
+        );
+        assert!(
+            runs.shows("seen 0, ticks 0"),
+            "{}",
+            runs.phone.window.screen
+        );
+        runs.hear(News::Active);
+        runs.hear(News::Background);
+        assert!(runs.shows("seen 11"));
+        assert_eq!(runs.app.rests(runs.now), Some(Duration::from_secs(1)));
+        runs.wait(1_000);
+        assert!(runs.shows("ticks 1"));
+        runs.press("Later");
+        assert_eq!(runs.app.rests(runs.now), Some(Duration::from_millis(500)));
+        runs.wait(500);
+        assert!(runs.shows("from 1") && runs.shows("ticks 1"));
+        runs.press("Dice");
+        assert!(runs.shows("200 from 1 to 6"));
+        // Only the event with the bug is lost, and the developer hears where it was.
+        runs.press("Bug");
+        assert!(runs.shows("200 from 1 to 6") && runs.shows("from 1"));
+        assert!(
+            runs.phone.troubles[0].starts_with("bug Range "),
+            "{:?}",
+            runs.phone.troubles
+        );
+        // One that nobody asked for does nothing.
+        runs.hear(News::Answer {
+            call: 99,
+            results: vec![],
+        });
+        while runs.app.clean() {}
+    }
+
+    #[test]
+    fn a_late_answer_does_nothing_and_a_wrong_one_is_a_bug() {
+        let mut runs = Runs::new(ATTENDANCE);
+        let call = runs.phone.calls[0].0;
+        let results = vec![Value::Int(1)];
+        runs.hear(News::Answer { call, results });
+        assert!(runs.phone.troubles.iter().all(|it| it.starts_with("bug ")));
+        let results = page("", 200).to_vec();
+        runs.hear(News::Answer { call, results });
+        assert!(load(b"DRIP").unwrap_err().contains("refused"));
+    }
+
+    #[test]
+    fn a_tap_on_one_of_ten_thousand_rows_changes_only_that_one() {
+        let mut runs = Runs::new(DEMO);
+        let before = runs.app.live.views.drawn;
+        runs.press("Row 3");
+        assert_eq!(runs.app.live.views.drawn - before, 1);
+        assert!(runs.shows("1 tap") && runs.phone.window.screen.nodes.len() < 400);
+        runs.write("Ada", "Your name");
+        assert!(runs.shows("Hello, Ada"));
+    }
+}
