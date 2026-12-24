@@ -123,6 +123,8 @@ Changing a list that is marked as shared copies it, so the mark is only set wher
 They stand in `src/language.drip`. Most are written in Drip there. The ones with an empty body are in `built_in` in
 `src/lower/calls.rs`, or can't run yet.
 
+`sort` is a loop over `in_order(values)`, which is a `SortL`: the places of the values from the first to the last.
+
 ## Tests
 
 - `tests/programs.drip`: programs with what they give.

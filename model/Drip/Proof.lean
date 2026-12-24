@@ -1002,6 +1002,17 @@ theorem step_good (hm : m.check = true) (g : Good m last s) : Ok m last (m.step 
       cases hv; exact Ok.whole
     · refine (Ok.fold fun x hx _ => (each x hx).bind fun v hv => ?_).bind fun _ _ => g.put hw.2 ha' .num
       cases hv; trivial
+  case SortL =>
+    obtain ⟨t, ha, hty⟩ := item_some hc.1
+    have ⟨u, hb⟩ : ∃ u, m.reg s.func i.b.toNat = some (.list u) := by
+      have h := hc.2
+      cases e : m.itemOf (m.reg s.func i.b.toNat) with
+      | none => rw [e] at h; cases h
+      | some t => exact (item_some e).imp fun _ h => h.1
+    refine (g.list hw.1 hb).bind fun _ _ => Ok.useSteps fun n =>
+      (g.steps n).put hw.2 ha (.list fun type hty' x hx => ?_)
+    obtain ⟨_, _, e⟩ := Array.mem_map.mp hx
+    rw [hty] at hty'; cases hty'; exact e ▸ .int
   case SetL | Insert =>
     obtain ⟨type, hitem, hv⟩ := is_some hc.1
     obtain ⟨t, ha, hty⟩ := item_some hitem

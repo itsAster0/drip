@@ -19,6 +19,10 @@ macro_rules! steps {
             /// `SumF` of Int and of Num.
             SumI,
             SumN,
+            /// `SortL` of Int, of Num and of Text.
+            SortI,
+            SortN,
+            SortT,
             /// `Ret` with one result.
             Ret1,
             /// `AddI`, and then `Ret1` of its sum.
@@ -40,6 +44,7 @@ macro_rules! steps {
                 match op {
                     $(Op::$op => Do::$op,)*
                     Op::SumF => Do::SumI,
+                    Op::SortL => Do::SortI,
                 }
             }
         }
@@ -499,6 +504,17 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             if types[ty(ins.a)] == Type::Num {
                 op = Do::SumN;
             }
+        }
+        Op::SortL => {
+            let Type::List(item) = types[ty(ins.b)] else {
+                unreachable!("the check wants a list");
+            };
+            op = match types[usize::from(item)] {
+                Type::Int => Do::SortI,
+                Type::Num => Do::SortN,
+                _ => Do::SortT,
+            };
+            ins.k = version.types[ty(ins.a)].into();
         }
         Op::SetF => {
             ins.c = code(ins.b);

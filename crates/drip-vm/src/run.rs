@@ -1,4 +1,4 @@
-use crate::heap::{Heap, Phase, ROW, SOME_ZERO};
+use crate::heap::{Heap, Phase, ROW, SOME_ZERO, of_int, of_num};
 use crate::load::{Do, Step};
 use crate::task::Task;
 use crate::views::tell;
@@ -566,6 +566,18 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                             set_num!(heap.sum_nums(b!(), (*i).k as usize))
                         );
                     }
+                    Do::SortI => with_steps!(heap.steps_to_sort(b!(), false), {
+                        a!() = make!(heap.sort(b!(), of_int, (*i).k as u16));
+                        made!();
+                    }),
+                    Do::SortN => with_steps!(heap.steps_to_sort(b!(), false), {
+                        a!() = make!(heap.sort(b!(), of_num, (*i).k as u16));
+                        made!();
+                    }),
+                    Do::SortT => with_steps!(heap.steps_to_sort(b!(), true), {
+                        a!() = make!(heap.sort_texts(b!(), (*i).k as u16));
+                        made!();
+                    }),
                     Do::SetL => {
                         let (at, value) = (b!() as usize, c!());
                         let list = heap.lists.get_unchecked_mut(a!() as usize);

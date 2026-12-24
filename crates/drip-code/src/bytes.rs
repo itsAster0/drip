@@ -7,7 +7,7 @@ use crate::{
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -76,6 +76,7 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::Insert,
     Op::Append,
     Op::RemoveL,
+    Op::SortL,
     Op::NewM,
     Op::LenM,
     Op::TryM,
@@ -803,7 +804,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x06\0\0\0",
+            b"DRIP\x07\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
