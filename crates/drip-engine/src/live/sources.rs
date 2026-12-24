@@ -222,10 +222,11 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// When something gets old or is tried again, or a toast goes.
+    /// When something gets old or is tried again, a toast goes, or a part that is gone has moved out.
     pub fn next_tick(&self) -> Option<i64> {
         let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
-        due.into_iter().chain(self.views.toast_ends()).min()
+        let ends = [self.views.toast_ends(), self.views.next_end()];
+        due.into_iter().chain(ends.into_iter().flatten()).min()
     }
 
     /// The network is back, so nothing waits after a failure any more.

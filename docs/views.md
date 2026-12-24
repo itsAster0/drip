@@ -194,6 +194,41 @@ palette, `dark` or `pressed`.
 
 ## Motion
 
+### Coming, going and changing
+
+This works, in any look:
+
+```
+look card.note { enter: .fade  exit: .grow  transition: 300ms }
+
+view Notes(count: int) {
+  if count > 0 { card(.note) { text("{count} notes") } }
+}
+```
+
+| | What it does |
+|---|---|
+| `transition` | When the look or the place of the part changes, it takes this long. A row that moves up does so too |
+| `enter` | How a new part comes: `.fade`, `.grow` or `.slide`, which is from below by its own height |
+| `exit` | The same, for a part that is gone |
+
+- **Without `transition`, `enter` and `exit` take 200 ms.** Otherwise a look with only `enter: .fade` would do nothing, and nobody would see why.
+- **Only what is new on a screen that is already there comes in.** Not the parts of a screen that opens, or a hundred of them would move at once,
+  and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
+- **The outermost part that is gone decides how long all of it stays.** Those inside it go their own way meanwhile, so a sheet slides down while
+  the shade around it fades. A part inside of one that has no `exit` goes at once.
+- **A part that is gone stays with the renderer, not in the layout.** The others take its room right away. Its view is closed, it hears nothing, and
+  what is behind it can be tapped. When a part with the same site comes back before the end, it's a new one.
+- **The engine's own clock says when it has ended**, as for a toast. The plan was an event from the renderer. This needs no new bytes and no work on
+  each platform, and a late clock can't be seen, because the part has faded or moved by then.
+- `less_motion` leaves out both, and a test runs with it. So it sees at once what is there at the end.
+- **Only a box can fade or grow.** The renderer has no opacity for a `text`, `icon`, `list` or `scroll`. They can slide, or go into a `box`.
+- `dialog`, `menu`, `sheet` and a toast have their own, which a theme can change.
+
+### Tracks
+
+Not built yet.
+
 [What was decided](later.md#motion) is that motion is data, written with normal functions. They give a `Moving`, and `opacity`, `scale`, `move`,
 `move_down` and `rotate` in a look take one. A number still stands for itself, as `width: 8` does.
 
@@ -228,16 +263,13 @@ pub behavior Sheet(closed: () -> nil) {
 | `over(time, f)` | The same. `f` is worked out at 64 places while drawing, and only the points go out |
 | `drag.follow(points)`, `scroll.follow(points)` | A track over how far the finger went or the list is scrolled |
 | `rest: [0, 320, 640]` | Goes along with the drag. The renderer takes the nearest one in the way of the finger, moves there with a spring and tells which |
-| `enter`, `exit`, `transition` | As now, in looks. A row that moves uses the `transition` of its look |
 
 - **A track is a list of points** for an input. Tracks are a table for the renderer, as motions are, so the same one is there once.
-- **A part that goes stays in the tree** until the renderer says that `exit` has ended. It hears nothing, and its view is closed at once. When a part
-  with the same site comes back before that, it's a new one.
 - The points are drawn with straight lines between them, so nothing runs in a frame. `less_motion` leaves out all but what follows a finger.
 - `move` is across and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle.
 
 These need new bytes in [screen.md](screen.md): a table of tracks, for a node which value follows which track, for a drag its places
-to rest, and an event for the end of `exit`. Shaders and parts that two screens share come [later](later.md#motion).
+to rest. Shaders and parts that two screens share come [later](later.md#motion).
 
 ## Tests
 
@@ -288,4 +320,5 @@ the last one, the app is left.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
   a field is for and for the name of the enter key come in step 9.
 - **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
-- **[Motion](#motion):** all of it, and `list(scroll:)`.
+- **[Motion](#tracks):** `steps`, `over` and `follow`, `move`, `move_down` and `rotate`, and `list(scroll:)`. They need new bytes, and the renderer on
+  the phone has to follow them. A row that goes to another place in its list is made again there, so it doesn't move yet.

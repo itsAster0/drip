@@ -77,11 +77,11 @@ fn broken(text: &str, fits: usize) -> (i32, usize) {
 impl Window {
     /// The first event of every phone: how large the window is.
     pub fn begins() -> Vec<u8> {
-        Self::event(false)
+        Self::event(false, false)
     }
 
-    /// The same window in the dark or not.
-    pub fn event(dark: bool) -> Vec<u8> {
+    /// The same window in the dark or not, and with motion or not. Without, a test sees at once what comes at the end.
+    pub fn event(dark: bool, moves: bool) -> Vec<u8> {
         let mut bytes = vec![9];
         for number in [WIDTH, HEIGHT] {
             bytes.extend(number.to_le_bytes());
@@ -92,7 +92,7 @@ impl Window {
         }
         // The edges and the keyboard, and whether it's dark, has less motion or goes from right to left.
         bytes.extend([0; 5 * 4]);
-        bytes.extend([u8::from(dark), 0, 0]);
+        bytes.extend([u8::from(dark), u8::from(!moves), 0]);
         bytes
     }
 

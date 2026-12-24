@@ -2,7 +2,7 @@
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
-use drip_code::views::{Held, Hears, Told};
+use drip_code::views::{Hears, Held, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};

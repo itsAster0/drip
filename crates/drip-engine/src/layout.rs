@@ -8,11 +8,13 @@ mod show;
 mod solve;
 #[cfg(test)]
 mod tests;
+mod ways;
 mod wire;
 mod write;
 
 pub use list::List;
 pub use screen::{Screen, Shown, read_questions, write_answers};
+pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, DragState, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
     Pressed, Role, Says, Shape, Step, Style, TextAlign, Window,
@@ -308,6 +310,12 @@ struct Paint {
     hears: Field<u8>,
     says: Field<Option<Box<Says>>>,
     motion: u16,
+    ways: Ways,
+    /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
+    comes: bool,
+    goes: bool,
+    /// It was removed, and the renderer still shows how it goes.
+    leaving: bool,
     /// The renderer has it.
     made: bool,
     /// It was made just now and only has its default values.
@@ -344,6 +352,11 @@ pub struct Tree {
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
     focus: Option<Id>,
+    /// The field that has the keyboard, as the renderer said.
+    typing: Option<Id>,
+    now: i64,
+    /// What the renderer keeps until its way out has ended, and when that is.
+    leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], bool)>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
@@ -460,6 +473,9 @@ impl Tree {
             colors_sent: 0,
             motions: Field::new(Vec::new()),
             focus: None,
+            typing: None,
+            now: 0,
+            leaving: Vec::new(),
             scroll_to: Vec::new(),
             asks: Vec::new(),
             answers: HashMap::new(),
@@ -502,6 +518,10 @@ impl Tree {
             hears: Field::new(0),
             says: Field::new(None),
             motion: 0,
+            ways: Ways::default(),
+            comes: false,
+            goes: false,
+            leaving: false,
             made: false,
             fresh: false,
             host: NOBODY,
@@ -603,6 +623,11 @@ impl Tree {
         }
     }
 
+    /// Whether the renderer has this node.
+    pub fn is_made(&self, id: Id) -> bool {
+        self.known(id).is_ok_and(|n| self.paint[n].made)
+    }
+
     /// Removes a node and everything in it.
     pub fn remove(&mut self, id: Id) -> Result<(), Refused> {
         self.known(id)?;
@@ -678,6 +703,7 @@ impl Tree {
             || paint.look.now.is_some()
             || paint.hears.now != 0
             || paint.says.now.is_some()
+            || paint.ways.any()
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll.

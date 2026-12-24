@@ -27,6 +27,8 @@ pub(super) struct Rows {
     /// `NONE` for a row that was never drawn, or has no state and is far away.
     views: Vec<u32>,
     pub worn: Worn,
+    /// Which rows are for a new item, until they are made. Empty when none is.
+    pub came: Vec<bool>,
     /// The rows that were in the tree when the list left it, because another screen is over it.
     left: Range<usize>,
 }
@@ -51,6 +53,7 @@ impl Rows {
             keys: Vec::new(),
             views: Vec::new(),
             worn,
+            came: Vec::new(),
             left: 0..0,
         }
     }
@@ -115,8 +118,18 @@ impl Rows {
 
         let mut changes = Vec::new();
         let mut views = Vec::with_capacity(new.len());
+        // The nodes of rows whose item is gone. Those of the others only go somewhere else.
+        let mut goes = |was: usize| {
+            if let Some(node) = self.list.as_ref().and_then(|list| list.row(front + was)) {
+                tree.goes(node).expect("the list made it");
+            }
+        };
+        self.came.clear();
+        self.came.resize(keys.len(), false);
         if old.is_empty() || new.is_empty() {
             gone.extend(&self.views[front..][..old.len()]);
+            (0..old.len()).for_each(&mut goes);
+            self.came[front..][..new.len()].fill(true);
             views.resize(new.len(), NONE);
             changes.push(Change::Remove(front..front + old.len()));
             changes.push(Change::Insert(front, new.len()));
@@ -138,6 +151,7 @@ impl Rows {
                         next = was + 1;
                     }
                     was => {
+                        self.came[place] = was.is_none();
                         changes.push(Change::Insert(place, 1));
                         moved.extend(was.map(|was| self.views[front + was]));
                     }
@@ -147,7 +161,10 @@ impl Rows {
             let end = front + new.len();
             changes.push(Change::Remove(end..end + old.len() - next));
             let left = places.values().flatten();
-            gone.extend(left.map(|&was| self.views[front + was]));
+            for &was in left {
+                goes(was);
+                gone.push(self.views[front + was]);
+            }
         }
         gone.retain(|&view| view != NONE);
         moved.retain(|&view| view != NONE);

@@ -38,6 +38,8 @@ view Notice(title: text, late: bool) {
 - States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `wide` `less_motion`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
+- `enter` and `exit` are `.fade`, `.grow` or `.slide`, for a part that comes or goes. `transition: 200ms` is for one that changes. A `text`
+  can only slide, so put it into a `box` to fade it.
 - The theme without `from` decides which names exist. An unknown name doesn't build.
 
 | Group | What a look can set |

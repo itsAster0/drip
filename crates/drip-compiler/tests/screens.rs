@@ -470,7 +470,7 @@ fn dark_only_sends_colors() {
     let mut phone = Phone::new(LOOKS);
     let changes = phone.window.screen.changes;
     (phone.live)
-        .deliver(&mut phone.said, &Window::event(true))
+        .deliver(&mut phone.said, &Window::event(true, false))
         .unwrap();
     assert_eq!(phone.draw(), 0);
     assert_eq!(phone.window.screen.changes, changes + 1);
@@ -971,4 +971,75 @@ fn a_look_for_a_view_of_ones_own() {
     // Another number of columns, in the same grid.
     assert!(top(&phone, "left") < top(&phone, "right"));
     line(&phone, "icons/bell.png");
+}
+
+const MOVING: &str = r#"
+state names = ["Ada", "Bob", "Cid"]
+state open = false
+state notes = 0
+look card.note { enter: .Fade  exit: .Grow  transition: 300ms }
+look box.row { enter: .Slide  exit: .Slide }
+screen Home() {
+  button("Note") { notes += 1 }
+  button("Clear") { notes = 0 }
+  button("Less") { names = names.filter { it => it != "Bob" } }
+  button("More") { names.push("Dan") }
+  if notes > 0 { card(.note) { text("note {notes}") } }
+  list(names) { name => box(.row) { text(name) } }
+}
+fn main() { go(Home()) }
+"#;
+
+impl Phone {
+    /// The same app on a phone that has motion.
+    fn moving(text: &str) -> Phone {
+        let mut phone = Phone::new(text);
+        let window = Window::event(false, true);
+        phone.live.deliver(&mut phone.said, &window).unwrap();
+        phone.draw();
+        phone
+    }
+}
+
+#[test]
+fn a_part_that_is_gone_moves_out_first() {
+    let mut phone = Phone::moving(MOVING);
+    let nodes = phone.window.screen.nodes.len();
+    let changes = phone.window.screen.changes;
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 1"));
+    let first = phone.window.screen.changes - changes;
+    // Changing it isn't coming again.
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 2"));
+    assert!(phone.window.screen.changes - changes < first + 3);
+
+    phone.press("Clear", "");
+    assert!(phone.window.shows("note 2"));
+    assert_eq!(phone.live.next_tick(), Some(1_300));
+    // Another one can come meanwhile.
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 1") && phone.window.shows("note 2"));
+    phone.tick(1_300);
+    assert!(phone.window.shows("note 1") && !phone.window.shows("note 2"));
+    phone.press("Clear", "");
+    phone.tick(1_600);
+    assert_eq!(phone.window.screen.nodes.len(), nodes);
+
+    // Without motion it's gone at once.
+    let mut phone = Phone::new(MOVING);
+    phone.press("Note", "");
+    phone.press("Clear", "");
+    assert!(!phone.window.shows("note 1"));
+}
+
+#[test]
+fn a_row_moves_out_when_its_item_is_gone() {
+    let mut phone = Phone::moving(MOVING);
+    phone.press("Less", "");
+    assert!(phone.window.shows("Bob"));
+    phone.tick(1_200);
+    assert!(!phone.window.shows("Bob") && phone.window.shows("Cid"));
+    phone.press("More", "");
+    assert!(phone.window.shows("Dan"));
 }

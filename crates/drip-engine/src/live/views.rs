@@ -236,6 +236,8 @@ pub struct Views {
     busy: Vec<(Id, u64)>,
     /// Views that are gone have left their scopes.
     left: bool,
+    /// The screen can be seen already, so a new part in it comes in the way that its look says.
+    coming: bool,
     /// How often a view was drawn.
     pub drawn: usize,
     /// The nodes of views that are gone.
@@ -279,6 +281,7 @@ impl Views {
             focused: NONE,
             busy: Vec::new(),
             left: false,
+            coming: false,
             drawn: 0,
             dead: Vec::new(),
             fresh: Vec::new(),
@@ -314,6 +317,7 @@ impl Views {
     fn bury_in(&mut self, tree: &mut Tree) {
         for node in self.dead.drain(..) {
             // One that was inside another one went with it.
+            let _ = tree.goes(node);
             let _ = tree.remove(node);
         }
     }
@@ -363,6 +367,10 @@ impl Views {
 
     pub(super) fn toast_ends(&self) -> Option<i64> {
         self.toast.map(|it| it.1)
+    }
+
+    pub(super) fn next_end(&self) -> Option<i64> {
+        self.tree.as_ref()?.next_end()
     }
 
     pub(super) fn forget_told(&mut self) {

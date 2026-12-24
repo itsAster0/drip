@@ -528,7 +528,7 @@ pub look text.bad { ink: .bad }
 pub look button { pad: .medium  corners: .button  disabled { opacity: 0.5 } }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
 pub look input { pad: .medium  corners: .button  border: 1  width: .fill  disabled { opacity: 0.5 } }
-pub look row.toast { fill: .ink  ink: .page  pad: .medium  corners: .button }
+pub look row.toast { fill: .ink  ink: .page  pad: .medium  corners: .button  enter: .Slide  exit: .Fade }
 pub look icon { ink: .ink }
 
 // Those of the parts that are made from others, further below. A name after the dot is one of the smaller parts.
@@ -572,9 +572,10 @@ pub look top_bar { width: .fill  pad: .medium }
 pub look tab_bar { fill: .card  width: .fill }
 pub look tab_bar.tab { pad: .large  width: .fill  align: .center  ink: .hint  selected { ink: .accent } }
 pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .center  justify: .center }
-pub look dialog.panel { width: .fill }
-pub look sheet.panel { width: .fill }
-pub look menu.panel { width: .fill  gap: 0 }
+look above { enter: .Fade  exit: .Fade }
+pub look dialog.panel { width: .fill  enter: .Grow  exit: .Grow }
+pub look sheet.panel { width: .fill  enter: .Slide  exit: .Slide }
+pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 // Parts. The engine draws the ones without a body.
 

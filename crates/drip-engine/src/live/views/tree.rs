@@ -4,7 +4,7 @@ use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SE
 use super::*;
 use crate::layout::{
     Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
-    Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, hears,
+    Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -51,6 +51,9 @@ mod state {
 
 /// How much larger than its letters an icon next to a text is.
 const ICON: f32 = 1.25;
+
+/// How many milliseconds a part takes to come or go when its look has no `transition`.
+const USUAL: i64 = 200;
 
 /// Between an open dialog and the screen below it.
 const SHADE: Color = Color::Is(0x6600_0000);
@@ -300,13 +303,28 @@ impl Views {
             values.size = [Size::Fixed(size as f32); 2];
         }
         tree.set_values(part.node, values).expect("it's there");
-        let time = set.int("transition").unwrap_or(0).clamp(0, 60_000);
-        let motion = if time == 0 {
-            0
-        } else {
-            tree.motion_for(ease(time))
-        };
+        let time = set.int("transition").unwrap_or(0);
+        let motion = motion(tree, time);
         tree.set_motion(part.node, motion).expect("it's there");
+        let way = |name| match set.int(name) {
+            Some(1) if now & LESS_MOTION == 0 => Way::Fade,
+            Some(2) if now & LESS_MOTION == 0 => Way::Slide,
+            Some(3) if now & LESS_MOTION == 0 => Way::Grow,
+            _ => Way::None,
+        };
+        let mut ways = Ways {
+            enter: way("enter"),
+            exit: way("exit"),
+            motion: 0,
+        };
+        if ways != Ways::default() {
+            ways.motion = if motion == 0 {
+                self::motion(tree, USUAL)
+            } else {
+                motion
+            };
+        }
+        tree.set_ways(part.node, ways).expect("it's there");
 
         if matches!(part.means, Means::Text | Means::Button) {
             let words = Words {
@@ -636,11 +654,15 @@ fn says_among(view: &View, mut at: usize, end: usize) -> Option<usize> {
     None
 }
 
-fn ease(ms: i64) -> Motion {
-    Motion::Time {
-        ms: ms as f32,
-        curve: [0.25, 0.1, 0.25, 1.0],
+/// The place in the table of a motion that takes so many milliseconds.
+fn motion(tree: &mut Tree, ms: i64) -> u16 {
+    if ms <= 0 {
+        return 0;
     }
+    tree.motion_for(Motion::Time {
+        ms: ms.min(layout::LONGEST) as f32,
+        curve: [0.25, 0.1, 0.25, 1.0],
+    })
 }
 
 /// How a box is drawn, also while a finger is on it.

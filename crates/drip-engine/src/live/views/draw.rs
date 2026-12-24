@@ -231,6 +231,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let tree = self.views.tree.as_mut().expect("drawing gave it back");
         tree.set_colors(self.views.looks.colors());
+        tree.set_now(self.sources.now);
         let bytes = good.and_then(|()| tree.present(measure));
         if std::mem::take(&mut self.views.left) {
             self.tidy(out);
@@ -478,6 +479,7 @@ impl<I: Interpreter + Draws> Live<I> {
             let page = self.views.page(tree);
             self.views.view_mut(top).root = page;
         }
+        self.views.coming = tree.is_made(self.views.view(top).root);
         let toast = self.views.toast.map(|it| it.0.view);
         if let Some(toast) = toast {
             self.views.place_toast(tree, toast);
@@ -848,6 +850,9 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             if part.node == NONE {
                 part.node = self.views.node(tree, means);
+                if self.views.coming {
+                    let _ = tree.comes(part.node);
+                }
             }
             if means == Means::Input
                 && before.is_none()
@@ -875,6 +880,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.drop_inside(out, *part);
                 self.views.bury_in(tree);
                 // What was inside another one that is gone went with it.
+                let _ = tree.goes(part.node);
                 let _ = tree.remove(part.node);
             }
         }
@@ -948,6 +954,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 keys.push(key);
             });
             rows.change(tree, items, keys, &mut gone, &mut moved);
+            if !self.views.coming {
+                rows.came.clear();
+            }
         }
         for view in gone {
             self.drop_view(out, view);
@@ -995,6 +1004,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
         let good = list.update(tree, &mut make, measure);
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
+        rows.came.clear();
         if std::mem::take(&mut rows.moved) {
             let to = [0, list.place()];
             tree.scroll_to(rows.node, to, false).expect("it's a scroll");
@@ -1017,6 +1027,8 @@ impl<I: Interpreter + Draws> Live<I> {
         let rows = self.views.rows(at);
         let mut view = rows.view(row);
         let (worn, owner) = (rows.worn, rows.owner);
+        // One that only scrolls into view was there before.
+        let came = rows.came.get(row).is_some_and(|came| *came);
         if view == NONE {
             let inputs = vec![rows.function, rows.item(row)];
             let Some(new) = self.views.add(rows.start, inputs, owner, node) else {
@@ -1030,6 +1042,8 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         let one = self.views.view_mut(view);
         (one.root, one.worn) = (node, worn);
+        let coming = std::mem::replace(&mut self.views.coming, came);
         self.redraw(out, tree, view, false);
+        self.views.coming = coming;
     }
 }
