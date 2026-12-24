@@ -137,6 +137,8 @@ class Writer {
         names.forEach(::text)
     }
 
+    fun zoom(node: Int, most: Float, now: Float = 1f) = u8(23).i32(node).f32(most).f32(now)
+
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)
 
     fun question(width: Int, words: Words) = i32(width).words(words)

@@ -123,8 +123,68 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         scaleY = scale
         translationX = shiftX + value(Follow.ACROSS, Look.RIGHT)
         translationY = shiftY + value(Follow.DOWN, Look.BELOW)
+        if (inZoom != 1f || zoomX != 0f || zoomY != 0f) {
+            // Android scales around the middle, and this counts from the corner.
+            scaleX = scale * inZoom
+            scaleY = scale * inZoom
+            translationX += zoomX + width * (inZoom - 1) / 2
+            translationY += zoomY + height * (inZoom - 1) / 2
+        }
         rotation = value(Follow.TURN, Look.TURN)
     }
+
+    // Two fingers
+
+    private var zoom: Zoom? = null
+
+    /** How much larger the box around it shows it, and where its corner is there. */
+    private var inZoom = 1f
+    private var zoomX = 0f
+    private var zoomY = 0f
+
+    fun zooms(most: Float, now: Float) {
+        if (most <= 1f) {
+            zoom?.show(1f, 1f)
+            zoom = null
+        } else {
+            (zoom ?: Zoom(this, screen).also { zoom = it }).show(most, now)
+        }
+    }
+
+    fun zoomed(scale: Float, x: Float, y: Float) {
+        inZoom = scale
+        zoomX = x
+        zoomY = y
+        arrange()
+    }
+
+    /** The pictures in it are shown so much larger. */
+    fun sharpen(scale: Float) {
+        fun each(group: Group) {
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child is ImagePart) child.sharpen(scale) else if (child is Group) each(child)
+            }
+        }
+        each(this)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val zoom = zoom ?: return super.dispatchTouchEvent(event)
+        if (!zoom.watch(event)) {
+            super.dispatchTouchEvent(event)
+            return true
+        }
+        // What is inside may have seen how it began.
+        val end = MotionEvent.obtain(event)
+        end.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(end)
+        end.recycle()
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent) =
+        event.actionMasked == MotionEvent.ACTION_SCROLL && zoom?.wheel(event) == true || super.onGenericMotionEvent(event)
 
     private var follows = emptyList<Follow>()
     val moves get() = follows.isNotEmpty()
@@ -198,6 +258,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         stale = true
         gradient = null
+        zoom?.settle()
+        ((parent as? BoxPart)?.zoom)?.settle()
     }
 
     private fun refresh() {
@@ -461,6 +523,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         follow(emptyList())
         followers.clear()
         resting = null
+        zooms(1f, 1f)
+        zoomed(1f, 0f, 0f)
         offers = emptyList()
         hears(0)
         shift(0f, 0f)

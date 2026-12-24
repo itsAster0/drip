@@ -176,7 +176,7 @@ saving leaves either all of an event's changes or none.
 - [x] Motion when a part comes and goes
 - [ ] What of [the proposal for motion](later.md#motion) is in version 1,
       and how it's written, is in [views.md](views.md#motion)
-- [ ] Texts of different sizes in a row on one line of writing
+- [x] [Texts of different sizes](layout.md) in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no
       second way to say that. Without a test it's what `main` opens, and there an effect waits for ever, as it's the only answer that
@@ -220,7 +220,7 @@ real script is taken out again.
 - [x] [Links in a text](screen.md#links-in-a-text), a colour behind a piece, and [another way than a swipe](screen.md#another-way-than-a-swipe)
 - [x] Bytes for where a tap was, for the end of a motion, and for [a screen that follows the back gesture](screen.md#the-back-gesture)
 - [x] [What moves without the engine](screen.md#what-moves-without-the-engine): tracks, moving and turning, places to rest, `pager`, a sheet that a finger pulls, and a drag that a script names
-- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): zoom, and the rest
+- [x] [Zoom](screen.md#zoom), and the rest of what was missing in screen.md
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept

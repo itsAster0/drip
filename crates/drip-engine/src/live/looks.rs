@@ -140,6 +140,7 @@ impl Set {
             0 => Some(Align::Start),
             1 => Some(Align::Centre),
             2 => Some(Align::End),
+            4 => Some(Align::Baseline),
             _ => None,
         }
     }

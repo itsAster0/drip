@@ -971,7 +971,8 @@ pub fn font(family: text, size: num, bold: bool = false) -> Font { Font { family
 /// `Part(0.5)` is half of what is around it.
 pub enum Size { Points(points: num), Fill, Content, Part(part: num) }
 pub enum Shadow { Depth(depth: num), None }
-pub enum Align { Start, Center, End, Stretch }
+/// `.Baseline` is for a `row`: texts of different sizes stand on one line of writing.
+pub enum Align { Start, Center, End, Stretch, Baseline }
 pub enum Justify { Start, Center, End, Between, Around }
 pub enum Motion { None, Fade, Slide, Grow }
 /// A number, or one that moves along a track. The words of a track are for the engine: which list it follows or 0 for the time, what begins it
@@ -1341,6 +1342,14 @@ pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, body: (T
 }
 // Rests at each of its children.
 view pages(at: int, set: (int) -> nil, body: view) { }
+/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so
+/// put it into a `box` with a size when that is too much.
+pub view zoom(most: num = 4, body: view) {
+  zooms(most, width: .fill, height: .fill) {
+    box(width: .fill, height: .fill) { body() }
+  }
+}
+view zooms(most: num, body: view) { }
 /// Shows the chosen option. A tap opens a screen with all of them.
 pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
   button(label(value)) {

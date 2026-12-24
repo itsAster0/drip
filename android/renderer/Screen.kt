@@ -166,6 +166,7 @@ internal class Screen(
                 recolour(root)
             }
             LIGHT -> light(change.flag)
+            ZOOM -> (change.value as FloatArray).let { (view as BoxPart).zooms(it[0], it[1]) }
             OFFERS -> {
                 @Suppress("UNCHECKED_CAST")
                 (view as BoxPart).offers = change.value as List<String>

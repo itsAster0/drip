@@ -120,7 +120,9 @@ const ENTERS: [Enter; 6] = [
 fn inputs(means: Means) -> usize {
     match means {
         Means::Text | Means::Link | Means::Icon | Means::Image | Means::Phone => 4,
-        Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
+        Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => {
+            3
+        }
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
@@ -171,7 +173,7 @@ impl Views {
         let text = || Content::Text(Paragraph::default());
         match means {
             Means::Holder(kind) => tree.add(kind),
-            Means::Card => tree.add(Kind::Box),
+            Means::Card | Means::Zoom => tree.add(Kind::Box),
             Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
             Means::Pages => tree.add(Kind::Scroll { across: true }),
             Means::Text | Means::Paragraph | Means::Link => tree.add_leaf(text()),
@@ -679,6 +681,14 @@ impl Views {
             }
             let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
             look.shift[0] *= mirror;
+            if part.means == Means::Zoom {
+                look.cut_off = true;
+                let most = match tale.input(line, 2) {
+                    Told::Num(most) => most as f32,
+                    _ => 1.0,
+                };
+                tree.set_zoom(part.node, most).expect("it's a box");
+            }
             if part.means == Means::Above && look.fill == Color::None {
                 look.fill = SHADE;
             }

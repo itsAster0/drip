@@ -51,6 +51,7 @@ the end, each a `u8` and its values:
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
+| 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -127,6 +128,7 @@ One block for each event. It starts with a `u8`:
 | 13 | `offer` | node, which `u8`. One of the names of `offers`, where the first is 0 |
 | 14 | `backs` | on `bool`, from the right `bool`. The phone's back gesture begins, or was given up and the page is in its place again. `back` comes when the user goes through with it |
 | 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
+| 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
 
 ## Lists
 
@@ -189,6 +191,17 @@ From Android 14 on the page follows the finger that comes in from the edge, and 
 
 **`arrives` is the only end of a motion that is sent.** How long all others take is known to the [engine's own clock](views.md#coming-going-and-changing). Only a part that a
 finger let go of moves by a spring that begins with the speed of that finger.
+
+## Zoom
+
+The renderer does it alone. The engine only keeps the last scale, for a renderer that starts anew.
+
+- Two fingers scale what is between them, and so do two quick taps, to 2.5 times and back. The wheel does with the control key. Then one finger moves it, up to its
+  edges, and throws it.
+- **At an edge, a scroll or a pager around it goes on**, so a larger picture doesn't hold anyone.
+- Everything in it can be tapped at its new place, and a screen reader finds it there. Letters stay sharp, and pictures get more pixels when it rests.
+- **It's a box and not a property of `scroll`**, as planned first. A scroll goes one way, and a larger page goes both ways. A box works in a pager and in a page that
+  scrolls too.
 
 ## Links in a text
 
@@ -301,16 +314,9 @@ What the phone does, on Android in [Languages.kt](../android/engine/Languages.kt
 texts do. The next start knows it before the first frame. Only the very first start can show one frame in the direction of the phone, when that
 is another one. An app without translations never asks, and goes by the phone.
 
-## Still missing for version 1
+## What needs no bytes of its own
 
-Decided on 23 December 2026, from a list of the owner's and from [what Mate needed](plan.md#11-a-real-screen). Built in step 9 of the
-[plan](plan.md), unless it says 7. The bytes are drafts.
-
-| What | Bytes | Why this way |
-|---|---|---|
-| Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
-
-**Needs nothing new here**
+From a list of the owner's of 23 December 2026, and from [what Mate needed](plan.md#11-a-real-screen). All that needed bytes is built.
 
 - **Headers that stay at the top of a list** are a track: the header moves with the scroll from its own place to the next header's. The
   engine knows both places. So it's never a frame late. [How to write one](views.md#lists-and-pages).

@@ -1175,6 +1175,7 @@ fn random_values(rng: &mut Rng) -> Values {
         Some(Align::Start),
         Some(Align::Centre),
         Some(Align::End),
+        Some(Align::Baseline),
     ]);
     values.justify = rng.pick(&[
         Justify::Start,
@@ -1306,6 +1307,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 ..Says::default()
             };
             let _ = tree.set_says(id, rng.percent(50).then_some(says));
+            let _ = tree.set_zoom(id, rng.pick(&[1.0, 1.0, 4.0, f32::NAN]));
             let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
             let _ = tree.set_offers(id, offers.collect());
         }
@@ -1392,6 +1394,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
             if node.kind.is_some() {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
                 let _ = new.set_offers(id, paint.offers.now.clone());
+                let _ = new.set_zoom(id, paint.zoom.now[0]);
             }
             new.set_hears(id, paint.hears.now).unwrap();
             new.set_says(id, paint.says.now.as_deref().cloned())
@@ -1413,7 +1416,12 @@ fn noticed(screen: &Screen) -> String {
             node.place[1] += from[1];
             let at = [node.place[0], node.place[1]];
             let plain = Look::default() == node.look && Says::default() == node.says;
-            if node.part == 1 && plain && node.hears == 0 && node.offers.is_empty() {
+            if node.part == 1
+                && plain
+                && node.hears == 0
+                && node.offers.is_empty()
+                && node.zoom[0] == 1.0
+            {
                 add(screen, kid, at, depth, out);
                 continue;
             }
@@ -1682,6 +1690,61 @@ fn a_part_comes_and_goes_as_its_ways_say() {
     tree.set_now(-1_000_000);
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.nodes.len(), 1);
+}
+
+#[test]
+fn a_row_can_stand_on_one_line_of_writing() {
+    // Letters of this size are as tall, and three quarters of that are above the line.
+    let ruler = &mut |block: &[u8]| {
+        let size = |(_, text): &(i32, Paragraph)| {
+            let size = text.pieces[0].style.size as i32;
+            [size * 3, size, size * 3 / 4]
+        };
+        write_answers(
+            &read_questions(block)
+                .unwrap()
+                .iter()
+                .map(size)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let sized_text = |size: f32| {
+        let mut content = words("abc");
+        if let Content::Text(paragraph) = &mut content {
+            paragraph.pieces[0].style.size = size;
+        }
+        content
+    };
+    let mut tree = window(500, 500);
+    let row = Values {
+        align: Some(Align::Baseline),
+        ..Values::default()
+    };
+    let row = put(&mut tree, WINDOW, Kind::Row, row);
+    let large = put_leaf(&mut tree, row, sized_text(40.0), Values::default());
+    let small = put_leaf(&mut tree, row, sized_text(16.0), Values::default());
+    // As in a button, and in a card where it isn't the first line of a row but of a column.
+    let button = put(&mut tree, row, Kind::Box, padded(10.0, 0.0));
+    let label = put_leaf(&mut tree, button, sized_text(20.0), Values::default());
+    let tall = Values {
+        justify: Justify::Centre,
+        ..sized(Size::Fit, Size::Fixed(48.0))
+    };
+    let column = put(&mut tree, row, Kind::Column, tall);
+    let inside = put_leaf(&mut tree, column, sized_text(8.0), Values::default());
+    let shape = Content::Canvas(Vec::new());
+    let shape = put_leaf(&mut tree, row, shape, Values::default());
+    tree.set_own_size(shape, [10, 10]).unwrap();
+    tree.layout(ruler).unwrap();
+    let top = |tree: &Tree, id: Id| tree.nodes[slot(id)].at[Y];
+    // The line of the large one is the lowest.
+    assert_eq!(top(&tree, large), 0);
+    assert_eq!(top(&tree, small) + 12, 30);
+    assert_eq!(top(&tree, button) + top(&tree, label) + 15, 30);
+    assert_eq!(top(&tree, column) + top(&tree, inside) + 6, 30);
+    assert_eq!(top(&tree, shape) + 10, 30);
+    // As tall as what sticks out below the line: 48 - 20 - 6 of the column.
+    assert_eq!(tree.size(row).unwrap()[Y], 30 + 22);
 }
 
 /// A list in a window, and what the renderer shows of it.
@@ -2215,6 +2278,13 @@ fn events() -> Vec<(Vec<u8>, Event)> {
             },
         ),
         ([&[15][..], &five].concat(), Event::Arrives(5)),
+        (
+            [&[16][..], &five, &one].concat(),
+            Event::Zoomed {
+                node: 5,
+                scale: 1.0,
+            },
+        ),
         ([&[2][..], &five].concat(), Event::Long(5)),
         (
             [&[3][..], &five, &[1], &one, &half, &half, &one].concat(),

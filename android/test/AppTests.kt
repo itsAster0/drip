@@ -584,6 +584,66 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "map: two fingers make a map larger, and one moves it" to {
+        fun map(): BoxPart {
+            var step = showing("The middle")!!
+            // What the box with the zoom holds.
+            while ((step.parent as BoxPart).run { width == step.width && height == step.height }.not() || step !is BoxPart) step = step.parent as View
+            return step
+        }
+        shows("The middle")
+        val (x, y) = main { map().run { IntArray(2).also(::getLocationInWindow).let { it[0] + width / 2 to it[1] + height / 2 } } }
+        fun place(text: String) = main { Rect().also { showing(text)!!.getGlobalVisibleRect(it) } }
+        val before = place("The middle")
+        // On a button, which must not hear of it.
+        pinch(x, y, 200, 500)
+        val scale = main { map().scaleX }
+        same(true, scale in 2f..3f, "how much larger: $scale")
+        val after = place("The middle")
+        // What is between the fingers stays there, and all else goes away from it.
+        fun off(from: Int, to: Int, middle: Int) = abs(middle + (from - middle) * scale - to)
+        val (offX, offY) = off(before.centerX(), after.centerX(), x) to off(before.centerY(), after.centerY(), y)
+        same(true, offX < 4 && offY < 4, "in its place, but for $offX and $offY")
+        shot("map")
+        // Down and to the right as far as it goes, and what is there can be tapped at its new place.
+        repeat(3) { drag(300, y, 900, y + 700) }
+        val button = place("North west")
+        same(true, button.width() > 0, "the corner")
+        tap(button.centerX(), button.centerY())
+        shows("1 taps")
+        // Two quick taps make it as it was.
+        fun twice() {
+            repeat(2) {
+                down(x, y)
+                up(x, y)
+                Thread.sleep(60)
+            }
+        }
+        twice()
+        until("its own size") { map().scaleX == 1f && map().translationX == 0f && map().translationY == 0f }
+        twice()
+        until("larger again") { map().scaleX == 2.5f }
+        recreate()
+        until("as large in the new activity") { map().scaleX == 2.5f }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "map: a tap has its place, and texts stand on one line" to {
+        val box = main { renderer.view.parts().single { it.contentDescription == "Stars" } }
+        val at = main { IntArray(2).also(box::getLocationInWindow) }
+        tap(at[0] + box.width * 7 / 10, at[1] + box.height / 2)
+        shows("4 stars")
+        tap(at[0] + box.width / 10, at[1] + box.height / 2)
+        shows("1 stars")
+        // Without a finger it's the middle.
+        main { box.performClick() }
+        shows("3 stars")
+        fun line(text: String) = main { (showing(text) as TextPart).run { IntArray(2).also(::getLocationInWindow)[1] + lines!!.baseline } }
+        same(line("249"), line("rupees"), "a small text")
+        same(true, abs(line("249") - line("Buy")) <= 1, "a button")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "spoken: the language of the app changes, turns the page, and is there at the next start" to {
         fun World.x(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[0]
         shows("Good morning")

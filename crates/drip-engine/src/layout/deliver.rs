@@ -40,7 +40,8 @@ impl Tree {
             | Event::Pictured { node, .. }
             | Event::Rests { node, .. }
             | Event::Link { node, .. }
-            | Event::Offer { node, .. } => node,
+            | Event::Offer { node, .. }
+            | Event::Zoomed { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -63,7 +64,7 @@ impl Tree {
         let fits = match event {
             Event::Scrolled { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
-            Event::Offer { .. } => kind.is_some() && !scrolls,
+            Event::Offer { .. } | Event::Zoomed { .. } => kind.is_some() && !scrolls,
             Event::Link { .. } => matches!(paint.content.now, Some(Content::Text(_))),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
             _ if bits != 0 => kind.is_some() && !scrolls,
@@ -91,6 +92,11 @@ impl Tree {
                 Some(at) => *place = at as u16,
                 None => return Ok(None),
             },
+            Event::Zoomed { scale, .. } => {
+                // The renderer has it already. Only another one has to hear of it.
+                let zoom = &mut self.paint[n].zoom.now;
+                zoom[1] = scale.min(zoom[0]);
+            }
             Event::Typed { run, value, .. } => {
                 self.typed(id, *run, value).expect("it is an input");
             }

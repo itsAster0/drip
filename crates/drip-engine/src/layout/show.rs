@@ -41,6 +41,9 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     show_look(&node.look, f)?;
     show_hears(node, f)?;
     show_says(&node.says, f)?;
+    if node.zoom != [1.0; 2] {
+        write!(f, " zoom={} of {}", node.zoom[1], node.zoom[0])?;
+    }
     for name in &node.offers {
         write!(f, " offers={name:?}")?;
     }

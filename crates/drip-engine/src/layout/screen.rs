@@ -23,6 +23,8 @@ pub struct Shown {
     pub says: Says,
     /// What else can be done with it, by name.
     pub offers: Vec<String>,
+    /// The largest scale of what is in it, and the one that it has.
+    pub zoom: [f32; 2],
     /// Across or down, and the size of what is inside.
     pub scroll: Option<(bool, [i32; 2])>,
     pub scrolled: [i32; 2],
@@ -304,6 +306,14 @@ impl Screen {
                 let node = self.child(r)?;
                 node.says = Wire::get(r)?;
             }
+            change::ZOOM => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't be zoomed");
+                }
+                let node = self.node(r, &[1])?;
+                let most = f32::get_within(r, 1.0, 100.0)?;
+                node.zoom = [most, f32::get_within(r, 1.0, most)?];
+            }
             change::OFFERS => {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window offers nothing");
@@ -363,6 +373,7 @@ fn new_node(part: u8) -> Shown {
         hears: 0,
         says: Says::default(),
         offers: Vec::new(),
+        zoom: [1.0; 2],
         scroll: None,
         scrolled: [0; 2],
         follows: Vec::new(),

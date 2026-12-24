@@ -92,6 +92,8 @@ enum Means {
     Swipe,
     /// Rests at each of its children.
     Pages,
+    /// Two fingers make what is in it larger.
+    Zoom,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -114,13 +116,13 @@ impl Means {
         use Means::*;
         matches!(
             self,
-            Holder(_) | Card | Dressed | Themed | Above | Pages | Paragraph
+            Holder(_) | Card | Dressed | Themed | Above | Pages | Zoom | Paragraph
         )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 49] = {
+const MEANS: [(&str, Means); 50] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -150,6 +152,7 @@ const MEANS: [(&str, Means); 49] = {
         ("draw.drag", Means::Drag),
         ("draw.swipe", Means::Swipe),
         ("draw.pages", Means::Pages),
+        ("draw.zooms", Means::Zoom),
         ("on.open", Means::On(When::Open)),
         ("on.every", Means::On(When::Every)),
         ("on.change", Means::On(When::Change)),

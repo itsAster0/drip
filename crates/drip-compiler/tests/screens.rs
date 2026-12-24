@@ -2668,3 +2668,44 @@ fn the_back_gesture_shows_the_page_below() {
     assert_eq!(send(&mut phone, &[8]), 0);
     assert!(phone.has("n 1") && pages(&phone)[0] == below);
 }
+
+#[test]
+fn two_fingers_make_it_larger_and_it_stays_so() {
+    let mut phone = Phone::new(
+        r#"
+        state n = 0
+        screen Home() {
+          button("More") { n += 1 }
+          zoom(most: 5) { text("Map {n}") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let zoomed = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.zoom[0] > 1.0).expect("a zoom");
+        // The renderer scales its only child.
+        assert!(node.kids.len() == 1 && phone.window.screen.nodes[&node.kids[0]].part == 1);
+        assert!(node.look.cut_off);
+        (*id, node.zoom)
+    };
+    let (id, zoom) = zoomed(&phone);
+    assert_eq!(zoom, [5.0, 1.0]);
+    let mut bytes = vec![16];
+    bytes.extend(id.to_le_bytes());
+    bytes.extend(3f32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    // The renderer knows it, so nothing is sent back.
+    phone.press("More", "");
+    assert!(phone.has("Map 1"));
+    assert_eq!(zoomed(&phone).1, [5.0, 1.0]);
+    // Another renderer hears of it.
+    phone.live.begin_again();
+    phone.window = Window::default();
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::begins())
+        .unwrap();
+    phone.draw();
+    assert_eq!(zoomed(&phone).1, [5.0, 3.0]);
+}

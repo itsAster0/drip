@@ -324,7 +324,7 @@ it has ended.
 
 ## Shaders and parts
 
-Decided on 23 December 2026, from the same list as [what screens still need](screen.md#still-missing-for-version-1).
+Decided on 23 December 2026, from the same list as [what screens needed](screen.md#what-needs-no-bytes-of-its-own).
 
 | What | Decision | Why |
 |---|---|---|
@@ -370,7 +370,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 | `--target` | In the [backlog](#backlog), together with the second renderer | With one target there is nothing to choose |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
-| Mouse and keyboard | [The basics](screen.md#still-missing-for-version-1) in version 1 | People who can't use a finger need them too |
+| Mouse and keyboard | [The basics](screen.md#a-mouse-and-a-keyboard) in version 1 | People who can't use a finger need them too |
 | `hovered` in looks, and shortcuts such as `keys("ctrl+s")` | With the web | Nothing on a phone uses them. The renderer changes the look alone, as for `pressed` |
 | Desktop | No renderer of its own | The web version in a window does it. Look again when an app needs more |
 

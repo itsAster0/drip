@@ -691,6 +691,11 @@ pub enum Event {
     },
     /// A part that a finger let go of has come to its place.
     Arrives(u32),
+    /// Two fingers made what is in a box so much larger.
+    Zoomed {
+        node: u32,
+        scale: f32,
+    },
 }
 
 impl Event {
@@ -762,6 +767,10 @@ impl Event {
                 from_right: Wire::get(r)?,
             },
             15 => Event::Arrives(Wire::get(r)?),
+            16 => Event::Zoomed {
+                node: Wire::get(r)?,
+                scale: Limited::get_within(r, 1.0, 100.0)?,
+            },
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

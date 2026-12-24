@@ -36,6 +36,7 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     12 -> "link ${event.getInt()} ${event.getShort()}"
     13 -> "offer ${event.getInt()} ${event.get()}"
     14 -> "backs ${event.get()} ${event.get()}"
+    16 -> "zoomed ${event.getInt()} ${event.getFloat()}"
     15 -> "arrives ${event.getInt()}"
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
@@ -232,6 +233,40 @@ class World(val runner: Runner, private val app: String?) {
         down(x, y)
         SystemClock.sleep(30)
         up(x, y)
+        settle()
+    }
+
+    /** Two fingers that begin so far from each other, and end at another distance, with [x] and [y] between them. */
+    fun pinch(x: Int, y: Int, from: Int, to: Int) {
+        val began = SystemClock.uptimeMillis()
+        fun event(action: Int, apart: Float, count: Int, at: Long) {
+            val fingers = Array(count) { i ->
+                MotionEvent.PointerProperties().also {
+                    it.id = i
+                    it.toolType = MotionEvent.TOOL_TYPE_FINGER
+                }
+            }
+            val places = Array(count) { i ->
+                MotionEvent.PointerCoords().also {
+                    it.x = x + if (i == 0) -apart / 2 else apart / 2
+                    it.y = y.toFloat()
+                    it.pressure = 1f
+                    it.size = 1f
+                }
+            }
+            val event = MotionEvent.obtain(began, at, action, count, fingers, places, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+            check(runner.uiAutomation.injectInputEvent(event, action != MotionEvent.ACTION_MOVE)) { "Android refuses two fingers" }
+            event.recycle()
+        }
+        val second = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        event(MotionEvent.ACTION_DOWN, from.toFloat(), 1, began)
+        event(MotionEvent.ACTION_POINTER_DOWN or second, from.toFloat(), 2, began + 10)
+        for (i in 1..20) {
+            SystemClock.sleep(10)
+            event(MotionEvent.ACTION_MOVE, from + (to - from) * i / 20f, 2, began + 10 + i * 10)
+        }
+        event(MotionEvent.ACTION_POINTER_UP or second, to.toFloat(), 2, began + 220)
+        event(MotionEvent.ACTION_UP, to.toFloat(), 1, began + 230)
         settle()
     }
 

@@ -62,6 +62,7 @@ internal const val FOLLOW = 19
 internal const val REST = 20
 internal const val LIGHT = 21
 internal const val OFFERS = 22
+internal const val ZOOM = 23
 
 internal const val TAP = 1
 internal const val LONG = 2
@@ -214,6 +215,12 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 changes += Change(kind, node, PhoneData(name, raw()))
             }
             LIGHT -> changes += Change(kind, null, flag = bool())
+            ZOOM -> {
+                val node = child()
+                if (node.part != BOX) fail("a part ${node.part} can't be zoomed", start + 1)
+                val most = f32(1f, 100f, "a scale")
+                changes += Change(kind, node, floatArrayOf(most, f32(1f, most, "a scale")))
+            }
             OFFERS -> {
                 val node = child()
                 if (node.part != BOX) fail("a part ${node.part} offers nothing", start + 1)
