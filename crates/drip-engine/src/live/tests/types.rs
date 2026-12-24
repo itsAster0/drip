@@ -62,6 +62,8 @@ struct OneField {
 struct OneEnum {
     name: &'static str,
     cases: Vec<(&'static str, Vec<Ty>)>,
+    /// It has a slot for the text that the user sees.
+    error: bool,
     /// Its slots are in a record that nobody sees. The language doesn't show that.
     held: bool,
 }
@@ -110,7 +112,13 @@ impl Program {
                 cases.push((name, values.collect()));
             }
             let held = at == DEEP || rng.percent(50);
-            enums.push(OneEnum { name, cases, held });
+            let error = rng.percent(30);
+            enums.push(OneEnum {
+                name,
+                cases,
+                error,
+                held,
+            });
         }
         let mut new = Program {
             records: ["Item", "Page", "Note"]
@@ -160,7 +168,8 @@ impl Program {
             let fields = fields.iter().map(|field| (field.name, &field.ty));
             (name, fields.collect::<Vec<_>>())
         });
-        let enums = self.enums.iter().map(|one| (one.name, &one.cases));
+        let enums = self.enums.iter();
+        let enums = enums.map(|one| (one.name, one.error, &one.cases));
         let (records, enums): (Vec<_>, Vec<_>) = (records.collect(), enums.collect());
         format!("{:?} {records:?} {enums:?}", self.root)
     }
@@ -181,7 +190,8 @@ impl Program {
                 0..12 => new.add_field(record, rng),
                 12..22 if !fields.is_empty() => drop(fields.remove(a)),
                 22..30 if !fields.is_empty() => fields.swap(a, b),
-                30..34 => one.held |= rng.percent(50),
+                30..32 => one.held |= rng.percent(50),
+                32..34 => one.error = !one.error,
                 34 if !fields.is_empty() => {
                     fields[a].ty = any_type(rng, 3, 0);
                     fields[a].default = None;
@@ -676,9 +686,13 @@ impl<'a> Maker<'a> {
             self.enums[one] = Some((Vec::new(), Vec::new()));
         }
         let mut slots = vec![INT];
+        if self.program.enums[one].error {
+            slots.push(self.ty(Type::Opt(TEXT)));
+        }
+        let front = slots.len();
         let mut all = Vec::new();
         for (_, values) in &self.program.enums[one].cases {
-            let mut taken = vec![0];
+            let mut taken: Vec<usize> = (0..front).collect();
             let mut places = Vec::new();
             for ty in values {
                 let mut own = Vec::new();
@@ -747,7 +761,7 @@ impl<'a> Maker<'a> {
                 }
                 Is::Enum {
                     name: program.enums[*one].name.into(),
-                    error: false,
+                    error: program.enums[*one].error,
                     cases,
                 }
             }
@@ -999,6 +1013,13 @@ impl<'m, 'a> Writes<'m, 'a> {
                 let own = row.map_or(to.to_vec(), |row| span(row, slots.len()));
                 own.iter().for_each(|&to| self.zero(to));
                 self.op(Op::Int, own[0], 0, *case as i32);
+                // Only the model looks at it, because a release that has no text there loses it.
+                if self.maker.program.enums[*one].error && case % 2 == 1 {
+                    let said = self.row(&[TEXT]);
+                    self.text(said, CASES[*case]);
+                    self.op(Op::Some, own[1], said, 0);
+                    self.free.push((vec![TEXT], said));
+                }
                 let types = &self.maker.program.enums[*one].cases[*case].1;
                 for ((ty, value), places) in types.iter().zip(values).zip(&places[*case]) {
                     let to: Vec<usize> = places.iter().map(|&at| own[usize::from(at)]).collect();

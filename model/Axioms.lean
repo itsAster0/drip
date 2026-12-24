@@ -15,6 +15,10 @@ import Drip
 #print axioms Drip.answer_good
 #print axioms Drip.move_good
 #print axioms Drip.never_wrong_tasks
+#print axioms Drip.Saved.compare_closed
+#print axioms Drip.Saved.value_good
+#print axioms Drip.Saved.saved_good
+#print axioms Drip.Saved.state_good
 #print axioms Drip.Share.step_same
 #print axioms Drip.Share.unseen
 #print axioms Drip.Share.one_owner
