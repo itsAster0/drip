@@ -106,6 +106,8 @@ structure ScopeState where
   saved : Option UInt16 := none
   /-- Something in it is private, so the phone seals what it keeps of it. -/
   «private» : Bool := false
+  /-- Where the phone keeps it: 0 is with its files, 1 only on this device, 2 in the cache -/
+  place : UInt8 := 0
   /-- The function that gives its first values, and so says which types it holds -/
   first : UInt32 := 0
   deriving Inhabited
