@@ -199,6 +199,14 @@ impl<'a> Checker<'a> {
                 }
                 return;
             }
+            ItemKind::Ignore(it) => {
+                if matches!(self.files[file].from, From::Plugin) {
+                    let message = "Only the app turns warnings off, and not a plugin";
+                    let fix = "leave it out, and write it in the `app.drip` of an app";
+                    self.error_in(file, "E059", it.plugin.span, message, fix);
+                }
+                return;
+            }
             ItemKind::Use(_) | ItemKind::UseMade(_) | ItemKind::Statement(_) => return,
         };
         let was: &[tree::Path] = match node {
@@ -219,6 +227,7 @@ impl<'a> Checker<'a> {
         let id = self.add_decl(file, name, span, scope, node);
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
+        self.checked.extend(item.checker.iter().map(|it| (id, it)));
         self.decls[id].was = was;
         if let Node::Scope(it) = node {
             for inner in &it.items {
@@ -490,6 +499,44 @@ impl<'a> Checker<'a> {
         takes && plain && *result == Type::Text && self.maker_of(id).is_none()
     }
 
+    /// The function after each `checked by`, which gets a `Use` and gives what to warn about.
+    pub(super) fn who_checks(&mut self) {
+        const FIX: &str = "write one such as `fn pattern(of: Use) -> [UseWarning] { }`";
+        for (id, name) in std::mem::take(&mut self.checked) {
+            let file = self.decls[id].file;
+            let Some(by) = self.own[file].get(&*name.text).copied() else {
+                let message = format!("There is no function called `{}` in this file", name.text);
+                self.error_in(file, "E059", name.span, message, FIX);
+                continue;
+            };
+            if self.looks_at_uses(by) {
+                self.checked_by.insert(id, by);
+                continue;
+            }
+            let place = self.decls[by].span;
+            let message = format!(
+                "`{}` can't check a use. It takes a `Use` and gives a `[UseWarning]`",
+                name.text
+            );
+            self.error_in(file, "E059", name.span, message, FIX).note(
+                file,
+                place,
+                "it's declared here",
+            );
+        }
+    }
+
+    fn looks_at_uses(&self, id: Id) -> bool {
+        let is = |ty: &Type, known: Id| matches!(ty, Type::Named(of, _) if *of == known);
+        let DeclKind::Fn(it) = &self.decls[id].kind else {
+            return false;
+        };
+        let takes = it.inputs.len() == 1 && is(&it.inputs[0].ty, self.known.use_);
+        let gives = matches!(&it.result, Type::List(of) if is(of, self.known.use_warning));
+        let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
+        takes && gives && plain && self.maker_of(id).is_none()
+    }
+
     /// Reports each circle of files once, at the `use` that closes it.
     fn circles(&mut self) {
         let mut state = vec![0; self.files.len()];
@@ -573,6 +620,8 @@ impl<'a> Checker<'a> {
             tr: id("tr"),
             use_language: id("language_use"),
             shape: id("Shape"),
+            use_: id("Use"),
+            use_warning: id("UseWarning"),
             fill_language: id("language_fill"),
         }
     }

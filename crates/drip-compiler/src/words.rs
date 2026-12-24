@@ -230,7 +230,7 @@ impl Splitter<'_> {
             Some(fix.to_string())
         };
         self.out.errors.push(Error {
-            code: "E001",
+            code: "E001".into(),
             span: Span { start, end },
             message: message.into(),
             fix,

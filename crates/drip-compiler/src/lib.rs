@@ -22,11 +22,12 @@ mod tests;
 mod texts;
 pub mod tree;
 pub mod typed;
+mod uses;
 mod words;
 
 pub use at::{Fit, Place, at};
 pub use build::{Ask, Built, Run, build, build_for, build_to_run, cannot_run, saved};
-pub use check::{Checked, Source, check};
+pub use check::{Checked, Source, Written, check};
 pub use docs::{Docs, Offer, built_in, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
 pub use fix::fix;
@@ -34,9 +35,10 @@ pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use lower::NOT_YET;
-pub use made::{MadeCode, Runs, Stopped, check_and_make};
+pub use made::{Runs, Stopped, check_and_make};
 pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
+pub use uses::{ignored, warnings};
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";

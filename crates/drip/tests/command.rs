@@ -839,6 +839,57 @@ fn names_that_a_plugin_adds_work_on_a_screen() {
     );
 }
 
+/// The author of an app sees it at their own line, can have it changed, and can turn it off.
+#[test]
+fn plugins_warn_about_how_they_are_used() {
+    const DATES: &str = "/// The day as a text
+pub fn day(pattern: text) -> text checked by year { pattern }
+
+fn year(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Text(\"YYYY\") => [UseWarning { code: 1, input: \"pattern\", message: \"This is the year of the week\", write: \"\\\"yyyy\\\"\" }]
+    _ => []
+  }
+}
+";
+    let page = "use dates\n\nfn title() -> text { dates.day(\"YYYY\") }\n";
+    let files = [("page.drip", page), ("plugins/dates.drip", DATES)];
+    let (_, code, text) = drip("warns", &files, &["check", "page.drip"]);
+    let want = "page.drip:3:32: warning dates/1: This is the year of the week
+  3 | fn title() -> text { dates.day(\"YYYY\") }
+    |                                ^^^^^^
+  Fix: write `\"yyyy\"`
+";
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with(want), "{text}");
+    assert!(text.ends_with("1 warning\n"), "{text}");
+
+    let (_, code, text) = drip("warns-json", &files, &["check", "page.drip", "--json"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("{\"code\":\"dates/1\",\"warning\":true,"),
+        "{text}"
+    );
+
+    let (folder, code, _) = drip("warns-fix", &files, &["fix", "page.drip"]);
+    let fixed = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+    assert_eq!((code, fixed), (0, page.replace("YYYY", "yyyy")));
+
+    // `app.drip` decides for all files, also when it has a mistake that is no matter of this one.
+    let app = "ignore dates/1 // We want the week.\n\nfn main() -> int { \"\" }\n";
+    let files = [("app.drip", app), files[0], files[1]];
+    for command in ["check", "fix"] {
+        let (folder, code, text) = drip("warns-not", &files, &[command, "page.drip"]);
+        let same = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+        assert_eq!((code, &*same), (0, page), "{text}");
+        assert!(!text.contains("warning"), "{text}");
+    }
+
+    let (_, code, text) = drip("warns-explain", &[], &["explain", "dates/1"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("\n  ignore dates/1\n"), "{text}");
+}
+
 /// What was made can have texts for people too.
 #[test]
 fn texts_of_made_code_are_translated() {

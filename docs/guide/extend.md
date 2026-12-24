@@ -8,6 +8,7 @@
 | Words that make a name | `pub word fn` | `job Sync(every: 2h) { sync() }` |
 | Functions that look into a type | `made by` | `table.row(mark)` |
 | Names for a type or a screen of the app | A function that takes its `Shape` | `use form.of(Outing) as outing` |
+| Warnings about its own things | `checked by` | `warning background/1: ..` |
 | Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
@@ -38,5 +39,8 @@ pub behavior Swipe(away: () -> nil) {
 - `pub fn row<T>(of: T) -> [text] made by cells` has no body. The function `cells` takes a `Shape` and gives a text with the body, in the build and for each type. The result is private when a field is. `drip expand app.drip 'table.row<Mark>'` shows what was made. The plugin `json` is built so.
 - `use form.of(Outing) as outing` asks the plugin `form` for a file about `Outing`: its function `of` takes a `Shape` and gives the text of it, in the build. What is `pub` in it is there as
   `outing.Form`. A screen can stand there too, as in `use links.to(Course) as course_link`. `drip expand app.drip outing` shows the file. It can hold `fn`, `type`, `enum`, `view` and `let`.
+- With `checked by year` before the block of a `fn`, `view`, `behavior`, `screen` or `type`, the function `year` looks at each use in the app, in `drip check`. It takes a `Use` and gives
+  a `[UseWarning]`. `of.inputs[0].value` is what is written there, such as `.Text("YYYY")`, or `.Unknown`. `UseWarning { code: 1, input: "pattern", message: "No year", write: "\"yyyy\"" }`
+  marks that input, and `drip fix` puts `write` there. The app turns it off with `ignore dates/1` in `app.drip`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.

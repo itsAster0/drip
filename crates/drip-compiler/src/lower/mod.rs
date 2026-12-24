@@ -876,7 +876,7 @@ impl<'t> Lower<'t> {
         }
         let fix = fix.into();
         let error = Error {
-            code,
+            code: code.into(),
             file: place.file,
             span: place.span,
             message: message.into(),

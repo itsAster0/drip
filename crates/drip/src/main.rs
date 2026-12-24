@@ -194,6 +194,7 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
                 errors.extend(drip_compiler::untranslated(&typed));
             }
             errors.extend(drip_compiler::cannot_run(&typed, app.given));
+            errors.extend(app.warnings(&typed));
         }
         for error in &errors {
             let shown = app.shown_for(error);
@@ -249,7 +250,7 @@ fn fix(files: &[&String]) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut left = 0;
     for mut app in apps {
-        let texts = drip_compiler::fix(&app.sources());
+        let texts = drip_compiler::fix(&app.sources(), &app.ignored, &maker::run);
         for (file, text) in app.files.iter_mut().zip(texts) {
             if file.text == text {
                 continue;
@@ -352,7 +353,7 @@ fn expand(file: &String, name: &str) -> bool {
             .map(|word| word.rsplit_once('.').map_or(word, |it| it.1))
             .collect::<String>()
     };
-    let is_it = |it: &&drip_compiler::MadeCode| {
+    let is_it = |it: &&drip_compiler::Written| {
         let of = it.name.split('<').next().unwrap_or("");
         let given = name.split('<').next().unwrap_or("");
         name.is_empty()

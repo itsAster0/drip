@@ -959,6 +959,32 @@ let two = [marks.one(1), marks.one(2)]
 - The rest is as for [functions made from a type](#functions-made-from-a-type): it's checked like code by hand, has the same limits, and is the same each time.
 - `drip expand app.drip marks` shows it.
 
+### Warnings from plugins
+
+A plugin can look at how its own things are used, and warn about it:
+
+```
+// Also in the plugin `background`
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job checked by often { Job { name, every, run } }
+
+fn often(of: Use) -> [UseWarning] {
+  match of.inputs[1].value {
+    .Duration(every) if every < 15m => [UseWarning { code: 1, input: "every", message: "Android starts a job every 15 minutes at most", write: "15m" }]
+    _ => []
+  }
+}
+```
+
+- **`often` gets each use of `job` in the app and gives what to warn about.** The app's author sees `warning background/1` at that input, and `drip fix` writes `15m` there.
+- `checked by` stands before the block of a `fn`, a `word fn`, a `view`, a `behavior`, a `screen` or a `type`, after `made by`, and at the end of a `type Id = new text`.
+- A `Use` has the `name`, a `Shape` for each `<T>` in `types`, and the `inputs` or fields in their order. The `value` of each is what is written there: `.Text`, `.Int`, `.Num`,
+  `.Bool`, `.Duration`, `.Case` with its name, or `.Nil`. It's `.LeftOut` when the default counts, and `.Unknown` for everything that has to be worked out.
+- `message` says what is wrong. `input` names the input to mark, `fix` says in words what to do, and `write` is what `drip fix` puts there. Without an `input` that is another name for what
+  was called.
+- **It's never an error**, and runs only in `drip check` and `drip fix`. When it has a bug or doesn't come to its end, that is the warning `background/0`.
+- A check is an ordinary function, so a `test` calls it with a `Use` of its own.
+- `ignore background/1` in `app.drip` turns a warning off for the whole app. The warnings of the language can't be turned off.
+
 ### Behaviours
 
 A behaviour adds something to the part around it, as `tap { }` does. It draws nothing itself.
@@ -1137,7 +1163,7 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-31 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+35 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
@@ -1147,7 +1173,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |
-| Plugins | `word` |
+| Plugins | `word` `made` `by` `checked` `ignore` |
 | Tests | `test` |
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
