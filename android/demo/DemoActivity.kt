@@ -11,6 +11,7 @@ import android.view.WindowInsetsController
 import android.view.WindowManager
 import drip.engine.Engine
 import drip.engine.Phone
+import drip.renderer.FailedPage
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -21,11 +22,17 @@ typealias Answers = (engine: Engine, call: Long, effect: String, inputs: List<An
 /** Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
-    private var engine: Engine? = null
+    private lateinit var engine: Engine
+
+    /** The engine goes on with another activity, or not at all. */
+    @Volatile
+    private var left = true
     private var bench: Bench? = null
 
     /** Reaches 0 when the engine has written everything and is over. */
-    val over = CountDownLatch(1)
+    @Volatile
+    var over = CountDownLatch(1)
+        private set
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -39,7 +46,15 @@ class DemoActivity : Activity(), Phone {
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (intent.hasExtra("empty")) return
-        val engine = Engine(this).also { engine = it }
+        begin(lastNonConfigurationInstance as Engine?)
+    }
+
+    /** With a new engine, or with the one of the activity before. */
+    private fun begin(old: Engine?) {
+        val engine = old ?: Engine(this)
+        this.engine = engine
+        left = false
+        over = CountDownLatch(1)
         val bench = if (intent.hasExtra("bench")) Bench() else null
         this.bench = bench
         renderer = Renderer(this) { event ->
@@ -47,16 +62,24 @@ class DemoActivity : Activity(), Phone {
             engine.deliver(event)
         }
         val app = intent.getStringExtra("app") ?: "demo"
-        engine.start(assets.open(app).use { it.readBytes() }, this)
+        if (old == null) engine.start(assets.open(app).use { it.readBytes() }, this) else engine.attach(this)
         renderer.open()
         bars(resources.configuration)
+        if (started) engine.active()
+    }
+
+    /** Some changes of the phone's settings make Android begin again with a new activity. The app goes on in it. */
+    override fun onRetainNonConfigurationInstance(): Any? {
+        if (left) return null
+        renderer.close()
+        left = true
+        return engine
     }
 
     override fun present(changes: ByteBuffer) = bench?.present(renderer, changes) ?: renderer.present(changes)
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
 
     override fun asked(call: Long, effect: String, inputs: List<Any?>) {
-        val engine = engine ?: return
         answers?.invoke(engine, call, effect, inputs) ?: trouble("nobody does `$effect`")
     }
 
@@ -72,19 +95,37 @@ class DemoActivity : Activity(), Phone {
         runOnUiThread(::finish)
     }
 
+    override fun failed(why: Throwable) {
+        Log.e("drip", "the engine can't go on", why)
+        troubles += "$why"
+        over.countDown()
+        runOnUiThread {
+            // The activity that came after this one hears of it too.
+            if (!left) {
+                left = true
+                renderer.close()
+                setContentView(FailedPage(this, "$why") { begin(null) })
+            }
+        }
+    }
+
+    private var started = false
+
     override fun onStart() {
         super.onStart()
-        engine?.active()
+        started = true
+        if (!left) engine.active()
     }
 
     override fun onStop() {
-        engine?.background()
+        started = false
+        if (!left && !isChangingConfigurations) engine.background()
         super.onStop()
     }
 
     override fun onConfigurationChanged(configuration: Configuration) {
         super.onConfigurationChanged(configuration)
-        if (engine != null) bars(configuration)
+        if (!left) bars(configuration)
     }
 
     /** Dark letters in Android's bars on a light page. */
@@ -96,10 +137,10 @@ class DemoActivity : Activity(), Phone {
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = renderer.back()
+    override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
-        engine?.close()
+        if (!left) engine.close()
         super.onDestroy()
     }
 

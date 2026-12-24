@@ -34,7 +34,8 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
 
 /** A renderer in an activity, with a thread in place of the engine's. With [app] it is that app in Drip, with the engine in Rust. */
 class World(val runner: Runner, private val app: String?) {
-    val activity = runner.open(app) as drip.demo.DemoActivity
+    var activity = runner.open(app) as drip.demo.DemoActivity
+        private set
     private val thread = HandlerThread("engine").apply { start() }
     private val engine = Handler(thread.looper)
     val events = CopyOnWriteArrayList<String>()
@@ -44,7 +45,7 @@ class World(val runner: Runner, private val app: String?) {
     @Volatile
     var answer: (String) -> Unit = {}
 
-    val renderer: Renderer = if (app != null) activity.renderer else main {
+    var renderer: Renderer = if (app != null) activity.renderer else main {
         Renderer(activity, mapOf("words" to { context ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
@@ -63,14 +64,26 @@ class World(val runner: Runner, private val app: String?) {
             it.open()
         }
     }
+        private set
 
     init {
         until("the window") {
-            renderer.view.hasWindowFocus() &&
-                if (app != null) (renderer.view as ViewGroup).childCount > 0 else events.any { it.startsWith("window") }
+            activity.window.decorView.hasWindowFocus() &&
+                if (app != null) (renderer.view as ViewGroup).childCount > 0 || !renderer.view.isAttachedToWindow else events.any { it.startsWith("window") }
         }
         // Until it has come in, a finger would miss it.
         SystemClock.sleep(400)
+    }
+
+    /** Android begins again with a new activity, as after a change of the phone's settings. */
+    fun recreate() {
+        val monitor = runner.addMonitor(drip.demo.DemoActivity::class.java.name, null, false)
+        main { activity.recreate() }
+        activity = monitor.waitForActivityWithTimeout(5000) as? drip.demo.DemoActivity ?: throw Wrong("no new activity")
+        runner.removeMonitor(monitor)
+        renderer = main { activity.renderer }
+        until("the new window") { renderer.view.hasWindowFocus() && (renderer.view as ViewGroup).childCount > 0 }
+        settle()
     }
 
     fun <T> main(work: () -> T): T {

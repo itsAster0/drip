@@ -77,6 +77,19 @@ too: the renderer sends a drag of a twentieth of its width, and of more when the
 
 What has a role or a label speaks for all that is in it, so a screen reader stops there once.
 
+### A renderer that starts anew
+
+Android can make the activity again, and with it the renderer. The engine stays, with every state. A new renderer has only the window, so the
+engine sends it one block with all there is. That needs no change of its own.
+
+1. The old renderer sends `scrolled` for each scroll, also for one that doesn't hear it. The engine keeps those places. After that it sends nothing.
+2. The new one sends `window`. The engine sends nothing before that, because it knows no size.
+3. The first block has both tables, every node, a `scroll_to` for each place that was kept, and `focus` for the field that had the keyboard.
+   Nothing comes in with a motion, and what was on its way out is gone. All texts are measured again.
+
+**Why the old one tells the places:** otherwise each scroll would have to tell the engine of every frame, only for this. What only the renderer
+has is lost: the marked part of a text, a fling, and what the view of a plugin holds itself.
+
 ## `measure`: how large a text is
 
 The engine sends a count `u32` of questions: the greatest width `i32` (-1 is no limit) and a paragraph. For each, the answer is

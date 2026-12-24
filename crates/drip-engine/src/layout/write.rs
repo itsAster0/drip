@@ -45,10 +45,11 @@ impl Tree {
         let mut out = std::mem::take(&mut self.room.out);
         out.clear();
         out.push(VERSION);
-        if self.colors.take_changed() {
+        let bare = std::mem::take(&mut self.bare);
+        if self.colors.take_changed() || bare && !self.colors.now.is_empty() {
             self.write_colors(&mut out);
         }
-        if self.motions.take_changed() {
+        if self.motions.take_changed() || bare && !self.motions.now.is_empty() {
             change::MOTIONS.put(&mut out);
             put_short(&self.motions.now, &mut out);
         }
@@ -388,6 +389,7 @@ impl Tree {
             paint.host = NOBODY;
             paint.place = None;
             paint.scroll = None;
+            paint.scrolled = None;
             paint.furthest = 0;
             if self.nodes[slot(id)].alive {
                 // It can come back, and then the renderer has to hear everything again.

@@ -205,7 +205,8 @@ real script is taken out again.
 - [x] The thin library that joins it to the engine: 1,149 kB for ARM phones with the interpreter, saved values and all else that runs an app.
       `drip build` makes its module, and both examples of the docs are used by tests on the emulator. There, half of the taps are shown
       within 0.8 ms
-- [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
+- [x] [The whole screen again](screen.md#a-renderer-that-starts-anew) for a renderer that starts anew, and
+      [a page for errors](../android/README.md#when-the-engine-cant-go-on) in place of closing the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture

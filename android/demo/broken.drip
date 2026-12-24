@@ -1,0 +1,18 @@
+// An app whose first start ends with a bug before it has a screen. The next one works.
+
+saved starts = 0
+state none: [int] = []
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text("Start {starts}", .title)
+  }
+}
+
+fn main() {
+  starts += 1
+  // What came before a wait stays, whatever happens after it.
+  wait(1ms)
+  if starts == 1 { starts = none[3] }
+  open(Home())
+}

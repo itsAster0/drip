@@ -77,7 +77,21 @@ internal class Screen(
         quiet = false
     }
 
+    private var closed = false
+
+    /** Also a scroll that the engine never hears of has to be told now, or the next renderer would begin at its start. */
+    fun close() {
+        fun each(view: View) {
+            if (view is ScrollPart) view.tell()
+            if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
+        }
+        each(root)
+        events.close()
+        closed = true
+    }
+
     fun show(changes: List<Change>) {
+        if (closed) return
         for (i in changes.indices) show(changes[i])
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()

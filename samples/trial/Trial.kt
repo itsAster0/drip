@@ -17,6 +17,7 @@ import android.widget.Toast
 import drip.engine.Engine
 import drip.engine.Phone
 import drip.engine.Record
+import drip.renderer.FailedPage
 import drip.renderer.Renderer
 import java.io.File
 import java.nio.ByteBuffer
@@ -81,6 +82,9 @@ class AppActivity : Activity(), Phone {
     private lateinit var renderer: Renderer
     private lateinit var engine: Engine
 
+    /** The page for errors is shown, so nobody hears of Android's back. */
+    private var stopped = false
+
     override fun onCreate(state: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(state)
@@ -128,6 +132,16 @@ class AppActivity : Activity(), Phone {
 
     override fun ended() = runOnUiThread(::finish)
 
+    override fun failed(why: Throwable) {
+        Log.e("drip", "the engine can't go on", why)
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            stopped = true
+            renderer.close()
+            setContentView(FailedPage(this, "$why") { recreate() })
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         engine.active()
@@ -151,7 +165,7 @@ class AppActivity : Activity(), Phone {
     }
 
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = renderer.back()
+    override fun onBackPressed() = if (stopped) super.onBackPressed() else renderer.back()
 
     override fun onDestroy() {
         engine.close()

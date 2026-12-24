@@ -65,7 +65,11 @@ impl Tree {
                 what: "a node that can't send this event",
             });
         }
-        if bits != 0 && paint.hears.now & bits == 0 {
+        let hears = bits == 0 || paint.hears.now & bits != 0;
+        if let Event::Scrolled { to, .. } = event {
+            self.paint[n].scrolled = Some(to);
+        }
+        if !hears {
             return Ok(None);
         }
         match &event {

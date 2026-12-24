@@ -23,8 +23,15 @@ interface Phone {
     /** Something for the developer, such as `bug Range 12:34 7:5`, which `drip bug` explains. It holds no value of the app. */
     fun trouble(what: String)
 
-    /** The engine is over, because the user left the last screen or after [Engine.close]. */
+    /** The engine is over, because the user left the last screen or after [Engine.close]. On any thread, as [failed]. */
     fun ended()
+
+    /**
+     * The engine can't go on: a mistake in it or in [Phone], a module it refuses, saved values of a newer version, or an app that a
+     * bug has left without a screen. It is closed, and what was saved is safe. The user needs another screen now, as
+     * `FailedPage`, and the developer needs [why].
+     */
+    fun failed(why: Throwable)
 }
 
 /**
@@ -43,15 +50,47 @@ class Engine(files: File, device: File, cache: File) {
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val vault = Vault(File(files, "vault"))
+
+    /** The one that the engine's thread calls. */
     private lateinit var phone: Phone
 
-    /**
-     * Starts the thread, which runs a [module] that `drip build` made. A mistake in the engine or in [phone] is an exception
-     * that ends the thread, and so the app.
-     */
+    /** The newest one, and how the engine ended. Both only inside `synchronized`. */
+    private var newest: Phone? = null
+    private var end: ((Phone) -> Unit)? = null
+
+    /** Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. */
     fun start(module: ByteArray, phone: Phone) {
+        synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
-        Thread(null, { work(module, phone); phone.ended() }, "engine", 1 shl 21).start()
+        Thread(null, { run(module, phone) }, "engine", 1 shl 21).start()
+    }
+
+    private fun run(module: ByteArray, phone: Phone) {
+        val why = try {
+            work(module, phone)
+            null
+        } catch (error: Throwable) {
+            error
+        }
+        close()
+        val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
+        synchronized(this) {
+            this.end = end
+            newest!!
+        }.let(end)
+    }
+
+    /**
+     * Goes on with another [phone], as when Android makes the activity anew. Its renderer gets the whole screen after it has told
+     * the size of its window, so this comes before `Renderer.open`, and after `Renderer.close` of the one before. Calls that wait for an
+     * answer still do.
+     */
+    fun attach(phone: Phone) {
+        val end = synchronized(this) {
+            newest = phone
+            end
+        }
+        if (end == null) tell(Bytes().byte(5)) else end(phone)
     }
 
     /** What the thread does, until the engine ends. */
@@ -69,11 +108,22 @@ class Engine(files: File, device: File, cache: File) {
     /** The results of an effect, which have to be of its types. A second answer does nothing, and a wrong one is a bug there. */
     fun answer(call: Long, results: List<Any?>) = tell(Bytes().byte(1).long(call).values(results))
 
-    /** The app can be seen, for `on App.active`. */
-    fun active() = tell(Bytes().byte(2))
+    private var seen = false
 
-    /** It can't be seen any more. Everything `saved` is written now, because Android may end the app without a word. */
-    fun background() = tell(Bytes().byte(3))
+    /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
+    fun active() {
+        if (!seen) tell(Bytes().byte(2))
+        seen = true
+    }
+
+    /**
+     * It can't be seen any more. Everything `saved` is written now, because Android may end the app without a word. Not for an activity
+     * that only is made anew.
+     */
+    fun background() {
+        seen = false
+        tell(Bytes().byte(3))
+    }
 
     /** The network is back, so what failed is fetched again. */
     fun online() = tell(Bytes().byte(4))
@@ -98,6 +148,7 @@ class Engine(files: File, device: File, cache: File) {
             1 -> phone.asked(bytes.getLong(), bytes.text(), bytes.values())
             2 -> phone.cancelled(bytes.getLong())
             3 -> phone.trouble(bytes.text())
+            4 -> phone = synchronized(this) { newest!! }
             else -> throw IllegalStateException("the engine said $kind")
         }
     }

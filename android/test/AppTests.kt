@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.engine.Engine
 import drip.engine.Record
@@ -236,6 +237,33 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("kept")
             close()
         }
+    },
+
+    "signin: an answer comes to the new activity" to {
+        write("23BCE0001", "Registration number")
+        write("secret", "Password")
+        press("Sign in")
+        recreate()
+        shows("Enter the code from your email")
+        type("123456")
+        press("Sign in")
+        shows("Signed in as 23BCE0001")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "broken: an app that can't go on says so, and begins again" to {
+        fun page() = activity.window.decorView.parts()
+        fun part(words: String) = page().firstOrNull { it is TextView && it.text.toString() == words }
+        until("the page") { part("Something went wrong") != null }
+        shot("failed")
+        check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
+        check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
+        // In an app of a developer it says more.
+        same(null, main { page().firstOrNull { it is TextView && "Range" in it.text } })
+        main { part("Try again")!!.performClick() }
+        until("the app") { activity.renderer.view.isAttachedToWindow && activity.renderer.view.words() == listOf("Start 2") }
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end") { finishing }
     },
 
     "attendance: courses come, a card opens, and back returns" to {

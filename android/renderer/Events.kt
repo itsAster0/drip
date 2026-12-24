@@ -7,6 +7,8 @@ import java.nio.ByteOrder
 internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     private var bytes = ByteBuffer.allocateDirect(256).order(ByteOrder.LITTLE_ENDIAN)
 
+    private var closed = false
+
     private fun start(kind: Int): ByteBuffer {
         bytes.clear()
         return bytes.put(kind.toByte())
@@ -16,7 +18,11 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
 
     private fun ByteBuffer.send() {
         flip()
-        deliver(this)
+        if (!closed) deliver(this)
+    }
+
+    fun close() {
+        closed = true
     }
 
     fun tap(node: Node) = start(1).putInt(node.id).send()

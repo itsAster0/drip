@@ -14,6 +14,8 @@ pub enum News {
     Background,
     /// The network is back.
     Online,
+    /// Another renderer takes over. It has nothing yet, and tells the size of its window next.
+    Renderer,
 }
 
 /// What the engine tells the app.
@@ -29,6 +31,8 @@ pub enum Say<'a> {
     Cancel { call: u64 },
     /// For the developer. No value of the app is in it.
     Trouble(&'a str),
+    /// From here on all is for the renderer of the last `News::Renderer`.
+    Renderer,
 }
 
 pub fn write(say: &Say) -> Vec<u8> {
@@ -52,6 +56,7 @@ pub fn write(say: &Say) -> Vec<u8> {
             out.push(3);
             put_text(&mut out, why);
         }
+        Say::Renderer => out.push(4),
     }
     out
 }
@@ -119,6 +124,7 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
         2 => News::Active,
         3 => News::Background,
         4 => News::Online,
+        5 => News::Renderer,
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -219,6 +225,7 @@ pub mod tests {
         let bytes = answer(7, &results);
         assert_eq!(read(&bytes), Ok(News::Answer { call: 7, results }));
         assert_eq!(read(&[2]), Ok(News::Active));
+        assert_eq!(read(&[5]), Ok(News::Renderer));
         assert_eq!(read(&[2, 0]), Err(1));
         assert_eq!(read(&[9]), Err(0));
         assert_eq!(read(&[]), Err(0));

@@ -249,6 +249,17 @@ impl<I: Interpreter + Draws> Live<I> {
         tree.reuse(block);
     }
 
+    /// The renderer begins again, and gets everything in the next `present`. Its first event has to be the size of the window.
+    pub fn begin_again(&mut self) {
+        let tree = self.views.tree.as_mut().expect("it's there between frames");
+        tree.begin_again();
+    }
+
+    /// Whether nothing is there for the user, and nothing runs that could bring it.
+    pub fn is_blank(&self) -> bool {
+        self.views.screens.is_empty() && self.tasks.is_empty()
+    }
+
     /// Something from the renderer, as the bytes of `deliver`.
     pub fn deliver(&mut self, out: &mut impl Outside, bytes: &[u8]) -> Result<(), Mistake> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
