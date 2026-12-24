@@ -21,6 +21,8 @@ pub struct View {
     pub file: usize,
     pub name: String,
     pub inputs: Vec<(String, Input)>,
+    /// Other views are in it.
+    pub holds: bool,
 }
 
 pub enum Input {
@@ -135,6 +137,8 @@ pub struct Phone {
     pub name: String,
     /// What it gets.
     pub inputs: Vec<(String, Type)>,
+    /// Other views are in it.
+    pub holds: bool,
 }
 
 /// All native views of the app, and those that can't be found.
@@ -153,9 +157,14 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
         };
         for body in views.into_iter().filter_map(|it| it.body.as_ref()) {
             each_expr(Part::Block(&body.block), &mut |value| {
-                let (to, name, inputs) = match &value.kind {
-                    ExprKind::Call(call) => (&call.to, call.inputs.first(), named_inputs(call)),
-                    ExprKind::Fn(to) => (to, None, vec![]),
+                let (to, name, inputs, holds) = match &value.kind {
+                    ExprKind::Call(call) => (
+                        &call.to,
+                        call.inputs.first(),
+                        named_inputs(call),
+                        content(call).is_some(),
+                    ),
+                    ExprKind::Fn(to) => (to, None, vec![], false),
                     _ => return,
                 };
                 if !matches!(to, Target::Decl(id) if is_phone(app, *id)) {
@@ -184,12 +193,18 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
                             .into_iter()
                             .map(|(name, value)| (name.into(), value.ty.clone()))
                             .collect(),
+                        holds,
                     }),
                 }
             });
         }
     }
     (all, wrong)
+}
+
+/// The block of a `phone` that holds other views.
+pub(crate) fn content(call: &typed::Call) -> Option<&Expr> {
+    call.inputs.get(1)?.as_ref()
 }
 
 /// What a call gives besides the inputs that are declared.
@@ -241,6 +256,17 @@ pub(crate) fn mistakes(app: &App, views_asked: &[(usize, Span, Id)]) -> Vec<Erro
     for (at, view) in views.iter().enumerate() {
         let is_it = |it: &&Phone| it.file == view.file && it.name == view.name;
         let first = views[..at].iter().find(is_it);
+        if first.is_some_and(|it| it.holds != view.holds) {
+            all.push(mistake(
+                view.file,
+                view.span,
+                &format!(
+                    "`{}` holds other views only in one of two places",
+                    view.name
+                ),
+                "give it a block everywhere or nowhere, or make a second class",
+            ));
+        }
         if first.is_some_and(|it| it.inputs != view.inputs) {
             all.push(mistake(
                 view.file,
@@ -378,6 +404,7 @@ impl Reads<'_> {
             file: view.file,
             name: view.name.clone(),
             inputs,
+            holds: view.holds,
         });
     }
 

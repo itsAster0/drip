@@ -169,7 +169,7 @@ internal class Screen(
                 focus = node
                 focusAsked = true
             }
-            SHOW_PHONE -> (view as PhonePart).show(change.value as PhoneData)
+            SHOW_PHONE -> if (view is HolderPart) view.show(change.value as PhoneData) else (view as PhonePart).show(change.value as PhoneData)
         }
     }
 
@@ -180,10 +180,11 @@ internal class Screen(
         CANVAS -> CanvasPart(this)
         INPUT -> InputPart(this)
         SCROLL -> ScrollPart(this)
-        else -> PhonePart(this)
+        PHONE -> PhonePart(this)
+        else -> HolderPart(this)
     }
 
-    private fun drop(view: View) {
+    fun drop(view: View) {
         val part = view as Part
         part.node?.let {
             it.place?.moving?.cancel()
@@ -203,7 +204,7 @@ internal class Screen(
         }
         if (view is InputPart && view.signsIn) signedIn = true
         // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
-        if (view is BoxPart && boxes.size < SPARE) boxes += view
+        if (view is BoxPart && view !is HolderPart && boxes.size < SPARE) boxes += view
         if (view is TextPart && words.size < SPARE) words += view
     }
 
@@ -243,7 +244,7 @@ internal class Screen(
         translationY = y
     }
 
-    private fun recolour(view: View) {
+    fun recolour(view: View) {
         (view as? Part)?.recolour()
         if (view is Group) for (i in 0 until view.childCount) recolour(view.getChildAt(i))
     }
@@ -260,6 +261,11 @@ internal class Screen(
         focus = null
         // Before Android 11 or so, the keyboard doesn't know of the new focus until the next message.
         if (view is InputPart && !keyboard.showSoftInput(view, 0)) view.post { keyboard.showSoftInput(view, 0) }
+    }
+
+    /** A plugin took out what it holds. With the field that was typed in, the keyboard goes too. */
+    fun contentLeft() {
+        if (root.findFocus()?.onCheckIsTextEditor() != true) keyboard.hideSoftInputFromWindow(root.windowToken, 0)
     }
 
     /** A keyboard can only open in a window that has the focus, which a new one gets after its first frame. */
@@ -334,6 +340,7 @@ internal class Screen(
         direction = now
         // Screen readers go through the parts in this direction, and fields lean to its start.
         fun turn(view: View) {
+            if (view is PhonePart) view.content?.let(::turn)
             if (view !is Group) return
             view.layoutDirection = direction
             for (i in 0 until view.childCount) turn(view.getChildAt(i))

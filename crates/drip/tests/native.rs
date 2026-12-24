@@ -119,7 +119,9 @@ fn a_native_view_needs_a_class() {
     let map = "pub type Spot { name: text, at: [num] }\n\
                pub view Map(place: text, moved: (Spot, int?) -> nil) {\n  \
                  phone(\"Map\", place: place, moved: moved, in: 2, close: () => { log(\"closed\") })\n}\n\
-               pub view Compass() { phone(\"Compass\") }\n";
+               pub view Compass() { phone(\"Compass\") }\n\
+               pub view Sheet(open: bool, content: view) { phone(\"Sheet\", open: open) { content() } }\n\
+               pub view Frame(content: view) { phone(\"Frame\") { content() } }\n";
     let main = "use maps\n\nscreen Home() { maps.Map(\"Vellore\") { spot, zoom => log(\"moved\") } }\n\nfn main() { open(Home()) }\n";
     let app = App::new(
         "views",
@@ -151,11 +153,19 @@ fn a_native_view_needs_a_class() {
         shown.contains("interface CompassView : PhoneView\n"),
         "{shown}"
     );
+    // Those that hold other views have one function more.
+    assert!(
+        shown.contains("interface SheetView : PhoneBox {\n")
+            && shown.contains("    fun show(open: Boolean)\n")
+            && shown.contains("interface FrameView : PhoneBox\n"),
+        "{shown}"
+    );
     app.write(
         "plugins/maps/native/Map.kt",
-        "package plugin.maps\nclass Map(app: App) : MapView\nclass Compass(app: App) : CompassView\n",
+        "package plugin.maps\nclass Map(app: App) : MapView\nclass Compass(app: App) : CompassView\n\
+         class Sheet(app: App) : SheetView\nclass Frame(app: App) : FrameView\n",
     );
-    assert_eq!(app.good(), "out: 0 effects, 2 native views\n");
+    assert_eq!(app.good(), "out: 0 effects, 4 native views\n");
     let plugins = app.read("out/kotlin/Plugins.kt");
     let kinds = "drip.plugin.Kinds";
     let moved = format!(
@@ -168,6 +178,12 @@ fn a_native_view_needs_a_class() {
          it.function().let {{ f -> {{  -> call(f, Slots()) }} }}) }} }} }},\n"
     );
     assert!(plugins.contains(&show), "{plugins}");
+    let sheet = "Shown(made.view, made::content) { made.show(it.get(drip.plugin.Kinds.bool)) }";
+    let frame = "Shown(made.view, made::content) { }";
+    assert!(
+        plugins.contains(sheet) && plugins.contains(frame),
+        "{plugins}"
+    );
 }
 
 /// `drip build` makes no app that waits for an answer that nobody gives.

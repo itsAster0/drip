@@ -201,7 +201,7 @@ impl<I: Interpreter> Live<I> {
             // Nobody sees any more what it would still do.
             let task = self.views.drop_on(part.of);
             self.stop(out, |_, t| t.number == task);
-        } else if part.means == Means::Phone {
+        } else if matches!(part.means, Means::Phone | Means::PhoneHolder) {
             self.views.natives[part.of as usize] = None;
             self.views.free_natives.push(part.of);
         } else if part.means == Means::View {
@@ -1079,7 +1079,7 @@ impl<I: Interpreter + Draws> Live<I> {
             match self.views.view(v).parts[at].means {
                 Means::List => self.told_list(out, tree, v, at),
                 Means::On(when) => self.views.told_on(v, at, when, self.sources.now),
-                Means::Phone => self.told_phone(out, tree, v, at),
+                Means::Phone | Means::PhoneHolder => self.told_phone(out, tree, v, at),
                 _ => {}
             }
         }

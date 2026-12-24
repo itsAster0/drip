@@ -3367,6 +3367,22 @@ maps:2:20: E094: `Map` gets other inputs here than before
   2 | pub view world() { phone("Map", far: true, place: "") }
     |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: give it the same names with the same types, in the same order
+=== Native code: one class holds other views everywhere or nowhere
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint(content: view) { phone("Sheet", content: content, open: true) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint() { phone("Sheet", open: true) }
+--- says
+maps:2:19: E094: `Sheet` holds other views only in one of two places
+  2 | pub view hint() { phone("Sheet", open: true) }
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it a block everywhere or nowhere, or make a second class
 === Native code: `has` asks for the view that shows a native one
 --- good
 use maps

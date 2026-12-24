@@ -1123,6 +1123,9 @@ impl<'a> Checker<'a> {
             given[0] = Some(self.fit(me, &types[0], role));
         }
         let (mut looks, mut look) = (vec![], None);
+        // Only a `phone` can also do without its block.
+        let of_phone = sig.owner == Some(self.known.phone);
+        let content = types.iter().position(|ty| of_phone && *ty == Type::View);
         // What a `phone` gets besides its name.
         let mut more: Vec<(String, Expr)> = vec![];
         let mut good = true;
@@ -1158,7 +1161,7 @@ impl<'a> Checker<'a> {
                             looks.push((at, value));
                         }
                     }
-                    None if sig.owner == Some(self.known.phone) => {
+                    None if of_phone => {
                         if more.iter().any(|it| it.0 == name.text) {
                             good = false;
                             self.given_twice(name);
@@ -1174,6 +1177,7 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let next = (skip..slots.len()).find(|&at| slots[at].is_none());
+            let next = next.filter(|&at| Some(at) != content);
             // `text("Hello", .title)`: after the inputs of a view comes the name of a look.
             if let Some(view) = sig.view
                 && look.is_none()
@@ -1199,10 +1203,10 @@ impl<'a> Checker<'a> {
                             arg.value.span,
                             format!(
                                 "`{shown}` takes {}, so `{}` is left over",
-                                count(slots.len() - skip, "input"),
+                                count(slots.len() - skip - usize::from(content.is_some()), "input"),
                                 source.lines().next().unwrap_or("")
                             ),
-                            if sig.owner == Some(self.known.phone) {
+                            if of_phone {
                                 "write a name before it, as in `phone(\"Map\", place: place)`"
                                     .into()
                             } else if takes.is_empty() {
@@ -1273,7 +1277,7 @@ impl<'a> Checker<'a> {
         }
         self.all_in_one(before, sig, skip, args);
         let missing: Vec<String> = (skip..slots.len())
-            .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default)
+            .filter(|&at| slots[at].is_none() && !sig.inputs[at].has_default && Some(at) != content)
             .map(|at| sig.inputs[at].name.clone())
             .collect();
         if good && !missing.is_empty() {

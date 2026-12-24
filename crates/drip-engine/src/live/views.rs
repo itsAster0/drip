@@ -86,6 +86,8 @@ enum Means {
     Image,
     /// A native view of a plugin.
     Phone,
+    /// One that has other parts inside.
+    PhoneHolder,
     Tap,
     /// What the part around it is.
     Says,
@@ -116,12 +118,15 @@ enum Means {
 impl Means {
     fn holds(self) -> bool {
         use Means::*;
-        matches!(self, Holder(_) | Card | Dressed | Themed | Above | Pages)
+        matches!(
+            self,
+            Holder(_) | Card | Dressed | Themed | Above | Pages | PhoneHolder
+        )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 44] = {
+const MEANS: [(&str, Means); 45] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -141,6 +146,7 @@ const MEANS: [(&str, Means); 44] = {
         ("draw.icon", Means::Icon),
         ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
+        ("draw.holder", Means::PhoneHolder),
         ("draw.tap", Means::Tap),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),

@@ -3,7 +3,7 @@
 use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
-use crate::native::named_inputs;
+use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
@@ -323,8 +323,12 @@ impl<'t> Lower<'t> {
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }
+        let holds = name == "phone" && content(call).is_some();
+        let name = if holds { "holder" } else { name };
         self.tell(format!("draw.{name}"), from, starts);
-        let Some(body) = body else { return };
+        let Some(body) = body.filter(|_| name != "phone") else {
+            return;
+        };
         match call.inputs.get(body) {
             Some(Some(Expr {
                 kind: ExprKind::Small { body, .. },

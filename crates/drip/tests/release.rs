@@ -576,6 +576,13 @@ fn a_native_view_needs_the_store() {
         refused.contains("The native view `maps.Map` in build 2 of the app gets other inputs"),
         "{refused}"
     );
+    // So does one that holds other views now.
+    shows("");
+    let holds = "pub view Map(place: text) {\n  \
+                   phone(\"Map\", place: place, pick: () => { return }) { text(place) }\n}\n";
+    project.write("plugins/maps/maps.drip", holds);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 4:"), "{text}");
 }
 
 /// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,

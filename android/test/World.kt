@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import drip.renderer.BadBytes
 import drip.renderer.Part
+import drip.renderer.PhoneBox
 import drip.renderer.PhoneView
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
@@ -33,6 +34,30 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 
+/** Holds other parts. Its bytes are words: `at 100 50` moves them, `pad 30` leaves room around them, and `out` and `in` take them out and back. */
+class Frame(context: android.content.Context) : PhoneBox {
+    override val view = android.widget.FrameLayout(context)
+    lateinit var held: View
+
+    override fun content(view: View) {
+        held = view
+        this.view.addView(view)
+    }
+
+    override fun data(bytes: ByteBuffer) {
+        val words = ByteArray(bytes.remaining()).also { bytes.get(it) }.decodeToString().split(" ")
+        when (words[0]) {
+            "at" -> {
+                held.translationX = words[1].toFloat()
+                held.translationY = words[2].toFloat()
+            }
+            "pad" -> words[1].toInt().let { view.setPadding(it, it, it, it) }
+            "out" -> view.removeView(held)
+            "in" -> view.addView(held)
+        }
+    }
+}
+
 /** A renderer in an activity, with a thread in place of the engine's. With [app] it is that app in Drip, with the engine in Rust. */
 class World(val runner: Runner, private val app: String?) {
     var activity = runner.open(app) as drip.demo.DemoActivity
@@ -47,7 +72,7 @@ class World(val runner: Runner, private val app: String?) {
     var answer: (String) -> Unit = {}
 
     var renderer: Renderer = if (app != null) activity.renderer else main {
-        Renderer(activity, mapOf("words" to { context, call ->
+        Renderer(activity, mapOf("frame" to { context, _ -> Frame(context) }, "words" to { context, call ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
                 override fun data(bytes: ByteBuffer) {

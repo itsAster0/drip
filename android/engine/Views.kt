@@ -1,10 +1,11 @@
 package drip.engine
 
 import android.os.Looper
+import android.view.View
 import drip.plugin.Plugins
 import drip.plugin.Slots
+import drip.renderer.PhoneBox
 import drip.renderer.PhoneMaker
-import drip.renderer.PhoneView
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
@@ -16,8 +17,9 @@ fun Plugins.phones(): Map<String, PhoneMaker> = views.mapValues { (_, make) ->
             val bytes = Bytes().values(inputs.toList()).take()
             if (Looper.myLooper() == Looper.getMainLooper()) call(function, bytes) else app.main { call(function, bytes) }
         }
-        object : PhoneView {
+        object : PhoneBox {
             override val view = made.view
+            override fun content(view: View) = made.content!!(view)
             override fun data(bytes: ByteBuffer) = made.show(Slots(bytes.order(ByteOrder.LITTLE_ENDIAN).values().toMutableList()))
         }
     }

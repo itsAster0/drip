@@ -64,6 +64,8 @@ class Runner : Instrumentation() {
             var world: World? = null
             val began = SystemClock.uptimeMillis()
             Vtop.reset()
+            // After a test with the Tab key, Android would mark what has the focus.
+            setInTouchMode(true)
             val result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()

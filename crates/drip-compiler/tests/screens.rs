@@ -561,6 +561,56 @@ pub view show(words: text, moved: (Town, int?) -> nil, close: () -> nil) {
     assert_eq!(phone.said.0.len(), count);
 }
 
+/// What is inside a native view is like anything else on the screen, and the native view hears nothing of it.
+#[test]
+fn a_native_view_holds_others() {
+    let main = r#"
+use maps
+state open = true
+state n = 0
+state tapped = 0
+screen Home() {
+  if open {
+    maps.sheet("{n / 10}", () => { open = false }) {
+      text("At {n}")
+      button("More") { n += 1 }
+      tap { tapped += 1 }
+    }
+  }
+  text("tapped {tapped}")
+}
+fn main() { go(Home()) }
+"#;
+    let maps = r#"
+pub view sheet(title: text, close: () -> nil, content: view) {
+  phone("Sheet", title: title, close: close, pad: 10) { content() }
+}
+"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let (node, name, first) = natives(&phone).remove(0);
+    assert_eq!(name, "maps.Sheet");
+    let shown = |phone: &Phone| phone.window.screen.nodes[&node].clone();
+    let holder = shown(&phone);
+    assert_eq!((holder.part, holder.kids.len()), (8, 2));
+    // As large as what is in it, with its pad.
+    let last = &phone.window.screen.nodes[&holder.kids[1]].place;
+    assert_eq!(holder.place[3], last[1] + last[3] + 10);
+    phone.press("More", "");
+    assert!(phone.has("At 1"));
+    let bytes = phone.live.present(&mut phone.said, &mut Letters).unwrap();
+    assert!(!bytes.windows(10).any(|it| it == b"maps.Sheet"));
+    // A tap beside all that hears one is for the whole.
+    let mut tap = vec![1];
+    tap.extend(node.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &tap).unwrap();
+    phone.draw();
+    assert!(phone.has("tapped 1"));
+    call(&mut phone, node, &first[1], &[]);
+    phone.draw();
+    assert_eq!(natives(&phone), []);
+    assert!(!phone.has("At 1"));
+}
+
 /// A bug in native code is no bug of the script: a function that gets something else than it takes doesn't run.
 #[test]
 fn a_function_gets_what_it_takes() {

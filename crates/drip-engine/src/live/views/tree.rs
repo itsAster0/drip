@@ -112,7 +112,9 @@ pub(super) const STARTS: usize = 3;
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
     match means {
-        Means::Phone => STARTS + 1 + tale.text(line, STARTS).matches('\n').count(),
+        Means::Phone | Means::PhoneHolder => {
+            STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
+        }
         Means::Text | Means::Icon | Means::Image => 4,
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
         Means::Holder(Kind::Grid(_)) => 3,
@@ -141,7 +143,7 @@ fn part_name(means: Means) -> &'static str {
         Means::List => "list",
         Means::Icon => "icon",
         Means::Image => "image",
-        Means::Phone => "phone",
+        Means::Phone | Means::PhoneHolder => "phone",
         Means::Above => "above",
         _ => "",
     }
@@ -175,6 +177,7 @@ impl Views {
                 name: String::new(),
                 data: vec![],
             }),
+            Means::PhoneHolder => tree.add_holder(),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());

@@ -76,7 +76,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
         return Follow(what, along, number, null, again, ways, values)
     }
     val source = find(number)
-    if (source.part != if (along == Follow.SCROLLED) SCROLL else BOX) fail("a part ${source.part} can't be followed this way")
+    if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
     return Follow(what, along, 0, source, again, ways, values)
 }
 

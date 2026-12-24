@@ -324,7 +324,8 @@ fn shows(out: &mut String, names: &Names, view: &View) {
     let inputs: Vec<String> = inputs
         .map(|(name, input)| format!("{}: {}", free(name, &TAKEN), ty(input)))
         .collect();
-    let around = names.own("PhoneView", "drip.plugin");
+    let around = if view.holds { "PhoneBox" } else { "PhoneView" };
+    let around = names.own(around, "drip.plugin");
     *out += &format!(
         "\n/** The class of the view is called `{name}`. */\ninterface {name}View : {around}"
     );
@@ -397,14 +398,16 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
         let name = format!("{}.{}", typed.files[view.file].name, view.name);
         let made = format!("{}.{}(app)", package(view.file), view.name);
         let inputs: Vec<String> = view.inputs.iter().map(|it| given(&names, &it.1)).collect();
-        out += &if inputs.is_empty() {
-            format!("        \"{name}\" to {{ app, _ -> Shown({made}.view) {{ }} }},\n")
+        let content = if view.holds { ", made::content" } else { "" };
+        let show = if inputs.is_empty() {
+            String::new()
         } else {
-            format!(
-                "        \"{name}\" to {{ app, call -> {made}.let {{ made -> Shown(made.view) {{ made.show({}) }} }} }},\n",
-                inputs.join(", ")
-            )
+            format!("made.show({}) ", inputs.join(", "))
         };
+        out += &format!(
+            "        \"{name}\" to {{ app, {} -> {made}.let {{ made -> Shown(made.view{content}) {{ {show}}} }} }},\n",
+            if show.contains("call(") { "call" } else { "_" }
+        );
     }
     out + "    )\n}\n"
 }

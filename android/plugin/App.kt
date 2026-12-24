@@ -176,8 +176,22 @@ interface PhoneView {
     val view: View
 }
 
-/** A native view that was made, and what gives it the values of a script. */
-class Shown(val view: View, val show: (Slots) -> Unit)
+/**
+ * One that a script gives other views, as in `phone("Sheet") { .. }`. Its `SheetView` stands on top of this.
+ *
+ * Drip owns the size and what is inside. The plugin owns where that is and what happens around it.
+ */
+interface PhoneBox : PhoneView {
+    /**
+     * Gets all of them as one view, once, before the first `show`. The plugin puts it somewhere into [view], and may move it, clip it and take it
+     * out for a while. It's as large as the part, and nobody else changes its place, its scale or how clear it is. The engine takes it away
+     * at the end.
+     */
+    fun content(view: View)
+}
+
+/** A native view that was made, what puts other views into it, and what gives it the values of a script. */
+class Shown(val view: View, val content: ((View) -> Unit)? = null, val show: (Slots) -> Unit)
 
 /** Calls a function of a script by its number. On any thread. */
 typealias Caller = (function: Long, inputs: Slots) -> Unit

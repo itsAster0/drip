@@ -10,11 +10,14 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 
-/** What all seven parts share. */
+/** What all parts share. */
 internal interface Part {
     /** Null once the node is dropped. A finger or a timer may still reach the view after that. */
     var node: Node?
     val access: Access
+
+    /** It lies over the screen, as a dialog does. */
+    val covers get() = access.over
 
     /** Draws again what uses the table of colours. */
     fun recolour()
@@ -65,7 +68,7 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
     /** Puts [view] before the child at [index], counted without the view itself. */
-    fun put(view: View, index: Int) {
+    open fun put(view: View, index: Int) {
         val old = view.parent as Group?
         if (old === this) {
             // This keeps the focus and what the view has drawn.

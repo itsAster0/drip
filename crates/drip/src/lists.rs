@@ -48,8 +48,10 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
 pub fn add_phone(list: &mut List, app: &App, phone: &Phone) {
     let inputs = phone.inputs.iter();
     let inputs = inputs.map(|(name, of)| (name.clone(), ty(list, app, of)));
+    // No input can be called like that.
+    let holds = phone.holds.then(|| ("{}".into(), Type::Nil));
     let look = Look {
-        inputs: inputs.collect(),
+        inputs: inputs.chain(holds).collect(),
         result: Type::Nil,
     };
     let (kind, name) = (Kind::Part, phone_name(app, phone));

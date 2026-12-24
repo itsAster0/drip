@@ -167,6 +167,40 @@ class Map(app: App) : MapView {
   with the view, `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
   The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
 
+### Views inside a native view
+
+```
+// plugins/sheets/sheets.drip
+pub view sheet(open: bool, close: () -> nil, content: view) {
+  phone("Sheet", open: open, close: close) { content() }
+}
+
+// plugins/sheets/native/Sheet.kt
+class Sheet(app: App) : SheetView {
+    override val view = FrameLayout(app.context)
+    override fun content(view: View) { this.view.addView(view) }
+    override fun show(open: Boolean, close: () -> Unit) { .. }
+}
+```
+
+- **Drip owns the size and what is inside. The plugin owns where that goes and what happens around it.** So a layout never waits for a
+  plugin, and a plugin never has to know a script.
+- With a block, `SheetView` has one function more. **`content` gets everything in the block as one view**, once, before the first `show`. The plugin puts
+  it into its own `view`, and may move it, turn it, clip it, make it fainter, and take it out and put it back. Nothing else changes these values.
+- The content is always as large as the part, also when the plugin's view leaves it less room. Then a part of it can't be seen.
+- **The engine takes the content out at the end**, and also what was in it. A plugin keeps no list of what to clean up. After another activity
+  there is a new object of the class, with a new `content`.
+- For everything else the part is a `box`: it has a look, a `pad`, taps, drags and motions, and it's as large as its content when nothing else is
+  said. Inside, a tap, a state, a `saved`, a track and an update over the air work as anywhere. The plugin hears nothing of them.
+- **The finger belongs to the innermost view that can move its way. What that doesn't need goes to the one around it.** Parts of Drip keep to
+  that by themselves. A plugin that wants drags keeps to it with Android's nested scrolling: say yes in `onStartNestedScroll` for its direction, take
+  a drag in `onInterceptTouchEvent` only while `nestedScrollAxes` hasn't that direction, and use what comes in `onNestedPreScroll` and
+  `onNestedScroll`.
+- Focus, the Tab key, screen readers and dialogs go through the plugin's view as if it weren't there. For that it has to be in the same window: a view that
+  opens a window of its own, such as Android's `Dialog`, can't have the content in it.
+- A shadow that reaches out of the content is cut off by Android, unless the plugin's view has `clipChildren = false`.
+- `if has` and `drip release` tell a class with a block from one without. A class has a block everywhere or nowhere.
+
 ## What comes later fits in here
 
 - **`log`, and reports of bugs:** both are only told. Their plugins in Kotlin are made before the first event, so a report can be sent
@@ -192,4 +226,7 @@ class Map(app: App) : MapView {
 | A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
 | The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |
 | A function of a native view ends when another one takes its place, and not each time the view is drawn | Whoever holds it now would have to be told each time, also when nothing changed |
+| A plugin gets one view for its whole block | With each child on its own, a plugin would have to keep up with every row that comes and goes. |
+| A native view with a block is a part of its own, known when it's made | A part that holds nothing, and any other part, does no work for it |
+| The inner view goes first when both want a drag | So does Drip inside itself. A list in a sheet has to scroll before the sheet closes |
 | The inputs of a native view are in the list of a release | A script over the air would otherwise give a class what its `show` doesn't take |

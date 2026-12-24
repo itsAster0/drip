@@ -123,12 +123,17 @@ internal class Access(private val view: View, private val screen: Screen) {
         if (over) return asAndroid
         if (!means && (eats(view) || holdsField(view))) return false
         if (!asAndroid || works(view)) return asAndroid
-        var step = view.parent
-        while (step is Group) {
-            if (speaks(step)) return false
-            step = step.parent
+        var from = view
+        while (true) {
+            var step = from.parent
+            while (step is Group) {
+                if (speaks(step)) return false
+                from = step
+                step = step.parent
+            }
+            // The way goes on around the view of a plugin that holds this.
+            from = (from as? Content)?.phone ?: return true
         }
-        return true
     }
 
     fun changed(what: Int) {
@@ -152,7 +157,7 @@ internal class Access(private val view: View, private val screen: Screen) {
                 }
                 val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
                 if (!own.isNullOrEmpty()) {
-                    if ((child as Part).access.says?.role == 6) pictures += texts.size
+                    if ((child as? Part)?.access?.says?.role == 6) pictures += texts.size
                     texts += own
                 } else if (child is ViewGroup) {
                     add(child)
@@ -178,13 +183,13 @@ internal class Access(private val view: View, private val screen: Screen) {
         const val STEP = 0.05f
 
         /** Its tap does nothing for the user of a screen reader: it's a dialog, or the box in it that keeps taps away from it. */
-        fun eats(view: View) = view is BoxPart && (view.access.over || (view.parent as? Part)?.access?.over == true)
+        fun eats(view: View) = view is BoxPart && (view.covers || (view.parent as? Part)?.covers == true)
 
         /** The box around a field only makes it easier to hit. */
         fun holdsField(view: View) = view is BoxPart && view.childCount == 1 && view.getChildAt(0) is InputPart
 
         /** The user can do something with it, so it has a stop of its own. */
-        fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart ||
+        fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart && view.content == null ||
             view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view))
 
         /** It has one stop for all that is in it. */

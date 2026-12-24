@@ -141,13 +141,13 @@ impl Screen {
                 if self.nodes.contains_key(&id) {
                     return r.wrong(start, "a node that exists already");
                 }
-                if !(1..=7).contains(&part) {
+                if !(1..=8).contains(&part) {
                     return r.wrong(start, "an unknown part");
                 }
                 self.nodes.insert(id, new_node(part));
             }
             change::PUT => {
-                self.node(r, &[1, 6])?;
+                self.node(r, &[1, 6, 8])?;
                 r.at -= 4;
                 let (parent, id, index) = (Id::get(r)?, Id::get(r)?, u32::get(r)? as usize);
                 let (mut above, mut up) = (0, Some(parent));
@@ -209,7 +209,7 @@ impl Screen {
                 self.motion(r)?;
             }
             change::LOOK => {
-                let node = self.node(r, &[1])?;
+                let node = self.node(r, &[1, 8])?;
                 node.look = Wire::get(r)?;
                 self.motion(r)?;
             }
@@ -250,12 +250,12 @@ impl Screen {
             change::HEARS => {
                 let node = self.node(r, &[])?;
                 let able = match node.part {
-                    1 => !hears::SCROLLING & 63,
+                    1 | 8 => !hears::SCROLLING & 63,
                     6 => hears::SCROLLING,
                     _ => 0,
                 };
                 let bits = u8::get(r)?;
-                if bits & !able != 0 {
+                if able == 0 || bits & !able != 0 {
                     return r.wrong(start, "something this part can't hear");
                 }
                 node.hears = bits;
@@ -264,19 +264,20 @@ impl Screen {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window can't follow anything");
                 }
-                self.node(r, &[1])?;
+                self.node(r, &[1, 8])?;
                 r.at -= 4;
                 let (id, count) = (Id::get(r)?, u8::get(r)?);
                 let mut follows = Vec::new();
                 for _ in 0..count {
                     let at = r.at;
                     let follow = Follow::get(r)?;
-                    let (source, part) = match follow.along {
-                        Along::Time(_) => (id, 1),
-                        Along::FingerAcross(id) | Along::FingerDown(id) => (id, 1),
-                        Along::Scroll(id) => (id, 6),
+                    let (source, parts): (_, &[u8]) = match follow.along {
+                        Along::Time(_) => (id, &[1, 8]),
+                        Along::FingerAcross(id) | Along::FingerDown(id) => (id, &[1, 8]),
+                        Along::Scroll(id) => (id, &[6]),
                     };
-                    if self.nodes.get(&source).is_none_or(|it| it.part != part) {
+                    let source = self.nodes.get(&source);
+                    if source.is_none_or(|it| !parts.contains(&it.part)) {
                         return r.wrong(at, "nothing there that it can follow");
                     }
                     follows.push(follow);
@@ -287,7 +288,7 @@ impl Screen {
                 if self.window_is_next(r) {
                     return r.wrong(r.at, "the window rests nowhere");
                 }
-                let node = self.node(r, &[1, 6])?;
+                let node = self.node(r, &[1, 6, 8])?;
                 let at = r.at;
                 let (places, now): (Vec<f32>, u16) = (get_short(r)?, u16::get(r)?);
                 if places.windows(2).any(|it| it[0] > it[1]) {
@@ -311,7 +312,7 @@ impl Screen {
                 self.focus = Wire::get(r)?;
             }
             change::PHONE => {
-                self.node(r, &[7])?;
+                self.node(r, &[7, 8])?;
                 r.at -= 4;
                 let (id, name) = (Id::get(r)?, String::get(r)?);
                 if self

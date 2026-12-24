@@ -27,6 +27,11 @@ private fun Writer.field(node: Int, y: Int, value: String = "", kind: Int = 0, l
     make(node, Writer.INPUT).put(0, node, 0).place(node, 100, y, 800, 120)
         .input(node, 0, value, "hint", black, Ink.of(0xFF888888), kind, lines, true, purpose, bits, most, enter)
 
+private fun Writer.frame(parent: Int, node: Int, index: Int, x: Int, y: Int, width: Int, height: Int, words: String = "at 0 0") =
+    make(node, Writer.HOLDER).put(parent, node, index).place(node, x, y, width, height).phone(node, "frame", words.toByteArray())
+
+private fun Writer.frame(node: Int, words: String) = phone(node, "frame", words.toByteArray())
+
 /** A scroll box with ten boxes of 400 in it, numbered from 100 and all hearing taps. */
 private fun Writer.list(node: Int = 1, across: Boolean = false, y: Int = 400) {
     make(node, Writer.SCROLL).put(0, node, 0).place(node, 0, y, 1000, 1000).hears(node, 16)
@@ -675,6 +680,108 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(6, bad.position)
     },
 
+    "a view from a plugin holds parts, wherever it moves them" to {
+        show {
+            frame(0, 1, 0, 100, 400, 600, 600)
+            box(1, 2, 0, 0, 0, 200, 200, filled(RED)).hears(2, 1)
+            box(1, 3, 1, 300, 300, 200, 200, filled(GREEN)).hears(1, 1)
+        }
+        same(listOf(100, 400, 200, 200), seen(2))
+        same(RED.toInt(), pixel(150, 450))
+        show { frame(1, "at 50 100") }
+        same(listOf(150, 500, 200, 200), seen(2))
+        tap(160, 690)
+        heard("tap 2")
+        tap(600, 550)
+        heard("tap 1")
+        // The plugin leaves less room, and the parts stay as large as the engine said.
+        show { frame(1, "at 0 0") }
+        show { frame(1, "pad 40") }
+        until("its layout") { find(2)!!.let { view -> IntArray(2).also(view::getLocationInWindow).toList() == listOf(140, 440) } }
+        same(listOf(140, 440, 200, 200), seen(2))
+        val held = main { find(2)!!.parent as android.view.View }
+        same(600 to 600, held.width to held.height)
+        show { place(1, 100, 400, 700, 800) }
+        same(700 to 800, held.width to held.height)
+        // What is new goes to its place among the others, and what is gone goes.
+        show { box(1, 4, 1, 0, 0, 100, 100, filled(BLUE)).drop(2) }
+        same(listOf(4, 3), main { List((held as android.view.ViewGroup).childCount) { ((held as android.view.ViewGroup).getChildAt(it) as drip.renderer.Part).node!!.id } })
+        show { colours(intArrayOf(BLUE.toInt())).look(3, Skin(fill = Ink.at(0))) }
+        show { colours(intArrayOf(RED.toInt())) }
+        same(RED.toInt(), pixel(500, 800), "another colour inside")
+        val around = main { held.parent as android.view.ViewGroup }
+        show { drop(1) }
+        same(listOf(null, 0), listOf(held.parent, around.childCount), "what is left")
+        show { box(0, 5, 0, 0, 400, 300, 300, filled(GREEN)) }
+        same(GREEN.toInt(), pixel(150, 550), "what was used again")
+    },
+
+    "a field in a view from a plugin keeps the focus on its way in and out" to {
+        show {
+            frame(0, 1, 0, 0, 300, 1000, 300)
+            field(2, 700)
+            focus(2)
+        }
+        heard("focus 2 1")
+        show { put(1, 2, 0) }
+        type("a")
+        heard("typed 2 1 a")
+        show { put(0, 2, 1) }
+        same(true, main { find(2)!!.isFocused })
+        same(listOf("focus 2 1"), events.filter { it.startsWith("focus") })
+    },
+
+    "a list in a view from a plugin scrolls, also after it was out" to {
+        show {
+            frame(0, 50, 0, 0, 0, 1000, 1600)
+            list()
+            put(50, 1, 0)
+        }
+        drag(200, 1200, 200, 900)
+        val far = main { find(1)!!.scrollY }
+        check(far in 270..300) { "it moved $far" }
+        // It leaves under the finger, which then does nothing any more.
+        down(200, 1200)
+        move(200, 1200, 200, 1100)
+        val held = main { find(1)!!.parent as android.view.View }
+        show { frame(50, "out") }
+        val then = main { ((held as android.view.ViewGroup).getChildAt(0)).scrollY }
+        move(200, 1100, 200, 800)
+        up(200, 800)
+        same(then, main { ((held as android.view.ViewGroup).getChildAt(0)).scrollY }, "while it's out")
+        show { drop(100) }
+        show { frame(50, "in") }
+        settle()
+        same(then, main { find(1)!!.scrollY }, "back again")
+        drag(200, 900, 200, 1000)
+        check(main { find(1)!!.scrollY } < then - 70) { "it stays at $then" }
+    },
+
+    "a screen reader and glass go through a view from a plugin" to {
+        show {
+            // In a button it's a part of its name, and in a dialog the box that keeps taps away from it stays one.
+            box(0, 1, 0, 0, 200, 1000, 200).hears(1, 1)
+            frame(1, 2, 0, 0, 0, 1000, 200)
+            text(2, 3, 0, Words("Linear algebra", black), 0, 0, 600, 60)
+            text(2, 4, 1, Words("82%", black), 700, 0, 200, 60)
+            frame(0, 5, 1, 0, 600, 1000, 200)
+            box(5, 6, 0, 0, 0, 500, 200, Skin(behind = 20f)).hears(6, 1)
+            text(6, 7, 0, Words("Inside", black), 0, 0, 500, 60)
+        }
+        fun names() = spoken().mapNotNull { (it.contentDescription ?: it.text)?.toString() }
+        same(listOf("Linear algebra, 82%", "Inside"), names())
+        show {
+            box(0, 20, 2, 0, 0, 1080, 2000).hears(20, 1).says(20, 0, 32)
+            frame(20, 21, 0, 100, 800, 800, 400)
+            box(21, 22, 0, 0, 0, 800, 400).hears(22, 1)
+            text(22, 23, 0, Words("Delete it?", black), 0, 0, 500, 60)
+            box(22, 24, 1, 0, 200, 300, 100).hears(24, 1).says(24, 1, 0, "Keep")
+        }
+        same(listOf("Delete it?", "Keep"), names())
+        same(listOf("Keep"), spoken().filter { it.isClickable }.map { it.contentDescription.toString() })
+        if (Build.VERSION.SDK_INT >= 28) same("Delete it?", main { find(20)!!.accessibilityPaneTitle })
+    },
+
     "as many nodes inside each other as the engine allows" to {
         show {
             for (i in 1..200) box(i - 1, i, 0, 1, 1, 1000 - i, 1500, Skin(fill = Ink.of(RED), opacity = 0.99f)).hears(i, 1)
@@ -709,6 +816,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         at(14, "a place or size can't be -1") { place(1, 0, 0, -1, 5) }
         at(22, "the table of motions has no 4") { place(1, 0, 0, 1, 5, 4) }
         at(2, "the window can't") { place(0, 0, 0, 1, 1) }
+        at(12, "a part 2 can't hear 0") { make(70, 2).hears(70, 0) }
         at(12, "UTF-8") { u8(13).i32(1).u8(0).u8(0).raw(byteArrayOf(97, 98, 99, -1)) }
         at(13, "y in a curve can't be 1.0E30") { motions(1).timed(9f, 0f, 1e30f, 0f, 0f).let { } }
         at(1, "no change 0") { u8(0).make(50, 1) }
@@ -739,7 +847,9 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             u8(4).i32(3).u8(0).f32(1f).f32(1f).u8(2).f32(1f).f32(1f).f32(1f).f32(1f).f32(9f).f32(9f).u8(3).ends(Ink.at(0), Ink.NONE, 0f, false)
             make(6, Writer.IMAGE).put(4, 6, 0).place(6, 0, 0, 100, 100).image(6, "hills.png", 1)
             make(7, Writer.PHONE).put(4, 7, 0).place(7, 0, 0, 100, 100).phone(7, "words", "x".toByteArray())
-            focus(3).put(4, 1, 0).drop(4).drop(3)
+            frame(4, 8, 0, 0, 0, 100, 100)
+            box(8, 9, 0, 0, 0, 50, 50, filled(RED)).hears(8, 1)
+            focus(3).put(4, 1, 0).put(8, 1, 0).drop(4).drop(3)
         }.take()
         val good = ByteArray(whole.remaining()).also { whole.get(it) }
         same(null, mistake(ByteBuffer.wrap(good)), "the block without damage")

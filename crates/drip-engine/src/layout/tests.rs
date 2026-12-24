@@ -1048,6 +1048,14 @@ fn a_part_hears_only_what_it_can() {
     assert_eq!(tree.set_hears(list, 1), Err(Refused::OtherPart));
     assert_eq!(tree.set_hears(text, 1), Err(Refused::OtherPart));
     assert_eq!(tree.set_hears(text, 0), Ok(()));
+    // A native view that holds others is a box to all but the renderer.
+    let holder = tree.add_holder();
+    tree.insert(WINDOW, 0, holder).unwrap();
+    assert_eq!(tree.insert(holder, 0, text), Ok(()));
+    assert_eq!(tree.set_hears(holder, 15), Ok(()));
+    assert_eq!(tree.set_look(holder, None), Ok(()));
+    assert_eq!(tree.set_kind(holder, Kind::Row), Err(Refused::OtherPart));
+    assert_eq!(tree.part(slot(holder)), 8);
 }
 
 #[test]
@@ -1209,11 +1217,15 @@ fn random_content(rng: &mut Rng) -> Content {
             enter: rng.pick(&[Enter::Auto, Enter::Send]),
             ..Input::default()
         }),
-        2 => Content::Phone {
-            name: "map".into(),
-            data: vec![1; rng.below(3)],
-        },
+        2 => random_phone(rng),
         _ => random_text(rng),
+    }
+}
+
+fn random_phone(rng: &mut Rng) -> Content {
+    Content::Phone {
+        name: "map".into(),
+        data: vec![1; rng.below(3)],
     }
 }
 
@@ -1250,6 +1262,11 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let new = match rng.below(9) {
                 0..4 => tree.add(random_kind(rng)),
                 4 => tree.add(Kind::Space),
+                5 => {
+                    let new = tree.add_holder();
+                    tree.set_content(new, random_phone(rng)).unwrap();
+                    new
+                }
                 _ => tree.add_leaf(random_content(rng)),
             };
             tree.set_values(new, random_values(rng)).unwrap();
@@ -1365,7 +1382,13 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
         for &kid in tree.kids(old_parent) {
             let (node, paint) = (&tree.nodes[slot(kid)], &tree.paint[slot(kid)]);
             let id = match (node.kind, &paint.content.now) {
-                (Some(kind), _) => new.add(kind),
+                (Some(kind), None) => new.add(kind),
+                (Some(kind), Some(content)) => {
+                    let id = new.add_holder();
+                    assert_eq!(kind, Kind::Box);
+                    new.set_content(id, content.clone()).unwrap();
+                    id
+                }
                 (None, content) => new.add_leaf(content.clone().unwrap()),
             };
             new.set_values(id, node.values).unwrap();
