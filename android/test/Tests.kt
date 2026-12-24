@@ -318,6 +318,17 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         check(main { find(1)!!.scrollY } > 100) { "it didn't scroll" }
     },
 
+    "a drag down works inside a scroll that has nothing to scroll" to {
+        show {
+            make(1, Writer.SCROLL).put(0, 1, 0).place(1, 0, 400, 1000, 1000).scroll(1, false, 1000, 600)
+            box(1, 2, 0, 0, 0, 1000, 300, filled(RED)).hears(2, 8)
+        }
+        drag(100, 500, 105, 800)
+        val drags = events.filter { it.startsWith("drag 2") }.map { it.split(" ") }
+        same("0" to "2", drags.first()[2] to drags.last()[2])
+        check(drags.last()[4].toFloat() in 270f..285f) { "it moved ${drags.last()}" }
+    },
+
     "typing goes on while an old value arrives" to {
         show { field(1, 500).focus(1) }
         heard("focus 1 1")
