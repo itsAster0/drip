@@ -334,6 +334,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         val at = main { IntArray(2).also(card::getLocationInWindow).let { it[0] + card.width / 2 to it[1] + card.height / 2 } }
         val blocks = AtomicInteger()
         DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        same(false, main { card.isFocusable }, "a stop of the Tab key")
         val far = (80 * unit()).roundToInt()
         down(at.first, at.second)
         move(at.first, at.second, at.first + far, at.second)

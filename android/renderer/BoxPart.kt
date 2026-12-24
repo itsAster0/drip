@@ -317,8 +317,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             resting?.let { drag?.rest(it) }
         }
         drag?.afterScrolls = bits and AFTER_SCROLLS != 0
-        // The Tab key stops here.
-        isFocusable = isClickable || slides
+        stopTab()
+    }
+
+    /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
+    fun stopTab() {
+        isFocusable = isClickable || access.slides
     }
 
     override fun performContextClick() = performLongClick()

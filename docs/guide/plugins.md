@@ -76,5 +76,5 @@ pub behavior Swipe(away: () -> nil) {
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made:
   `CheckForChanges.name`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With
-  `look { move: drag.x }` the part [follows the finger](../views.md#tracks), and no script runs for that.
+  `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.
