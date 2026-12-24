@@ -1754,7 +1754,7 @@ fn a_row_can_stand_on_one_line_of_writing() {
     let mut row = WINDOW;
     let mut all = Vec::new();
     for _ in 0..60 {
-        row = put(&mut tree, row, Kind::Row, values.clone());
+        row = put(&mut tree, row, Kind::Row, values);
         all.push(put_leaf(
             &mut tree,
             row,
