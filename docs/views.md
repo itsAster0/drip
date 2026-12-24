@@ -435,6 +435,16 @@ palette, `dark` or `pressed`.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
   has only to write one. `Paper.use()` changes it.
 - **A plain `button` has a pad**, so that it's large enough for a finger without a look.
+- **`gradient` is a second colour that `fill` runs into**, down or by `gradient_angle` in degrees as in CSS. Not a list of colours: two of the
+  theme are what apps use, a new palette changes them like any colour, and the build can warn about text on both. For more there is an `image`.
+- **`focused` counts for the part that has the focus and what is around it**, up to the next part that takes taps itself. So the row around a
+  field and its label gets the border, as people expect, but not a card with a button in it, where nobody would know which of them a key
+  presses. The part is a field with the keyboard, or anything that takes taps and that the Tab key of a keyboard reached. A finger gives a button no focus.
+- **A `view` in a theme is a view of its own for the build**, with the path `home.Paper.TabBar`. The theme tells its name, and a view for any type
+  has one for each. When a view is reached and the theme there builds another one than before, the engine drops it with its state and begins the
+  other. All else keeps its nodes and its state, also when another theme comes from the same one. Without such a view in the app, nothing is looked up.
+  In a theme's view, its own name means the same as everywhere: what the theme builds. So a comment can hold comments. To put a frame around the
+  usual one, its parts have to be in a view with a name of their own. What the engine draws, such as `button`, a theme can only give a look.
 - `Base.with(..)` gives a value with the changes, so it can be saved. The engine makes a table from it.
 
 ## Motion
@@ -575,4 +585,4 @@ the last one, the app is left.
 - **Parts:** `canvas`, which has no shapes to write yet.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
-- **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
+- **Looks:** `Base.with`.

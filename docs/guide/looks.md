@@ -36,8 +36,9 @@ view Notice(title: text, late: bool) {
   look is in a file doesn't matter, and no look reaches into another view.
 - Only `ink` and `font` go down to the parts inside.
 - A view that draws nothing takes no `gap`. An empty `box` does.
-- States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
+- States: `pressed` `focused` `selected` `disabled`. `focused` also counts for a `row` around the field. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
+- `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right.
 - `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`, for a part that comes or goes. `transition: 200ms` is for one that changes. A `text`
   can only slide, so put it into a `box` to fade it.
@@ -51,7 +52,7 @@ view Notice(title: text, late: bool) {
 | Group | What a look can set |
 |---|---|
 | Space | `pad` `gap` `width` `height` `align` `justify` |
-| Fill | `fill` `gradient` `opacity` `glass` `blur` |
+| Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `border` `shadow` |
 | Text | `ink` `font` `text_align` `lines` |
 | Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |

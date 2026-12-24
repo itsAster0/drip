@@ -426,6 +426,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         return true
     }
 
+    /** Only a keyboard brings it here. A look can depend on it. */
+    override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(on, direction, from)
+        if (!screen.quiet) node?.let { screen.events.focus(it, on) }
+    }
+
     override fun performContextClick() = performLongClick()
     override fun performContextClick(x: Float, y: Float) = performLongClick()
 

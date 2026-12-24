@@ -196,6 +196,10 @@ pub struct Looks {
     /// How many of those belong to looks, and so stay.
     learnt: usize,
     places: Vec<Place>,
+    /// Views that a theme builds in another way: the theme, the path of the view and that of its own
+    pub told: Vec<(i64, String, String)>,
+    /// The same by their starts, one for each set of types
+    pub built: Vec<(i64, u32, u32)>,
     /// The theme of the app.
     pub theme: i64,
     /// Which of `WHENS` hold for the whole window.
@@ -210,6 +214,7 @@ pub enum Kind {
     Space,
     Corner,
     Font,
+    View,
     Look,
     Set,
 }
@@ -221,6 +226,7 @@ impl Looks {
         self.themes.clear();
         self.places.clear();
         self.tracks.clear();
+        self.built.clear();
         self.learnt = 0;
     }
 
@@ -230,6 +236,12 @@ impl Looks {
             let Some(kind) = kind(tale.effect(line)) else {
                 continue;
             };
+            if kind == Kind::View {
+                let theme = self.themes.last().map_or(0, |it| it.number);
+                let [view, own] = [0, 1].map(|at| tale.text(line, at).to_owned());
+                self.told.push((theme, view, own));
+                continue;
+            }
             let number = tale.int(line, 0);
             if kind == Kind::Look {
                 self.looks.push(Look {
@@ -348,6 +360,16 @@ impl Looks {
         // One that comes from itself doesn't build, but a module can say so.
         let own = std::iter::successors(first, move |it| find(it.from)).take(self.themes.len());
         own.chain(self.themes.first())
+    }
+
+    /// The start of a view as this theme builds it, when it does that in its own way.
+    pub fn builds(&self, theme: i64, start: u32) -> Option<u32> {
+        let mut themes = self.chain(theme);
+        themes.find_map(|theme| {
+            let mut built = self.built.iter();
+            let found = built.find(|it| (it.0, it.1) == (theme.number, start));
+            found.map(|it| it.2)
+        })
     }
 
     /// Adds what the looks of this part say about anything that is still open.

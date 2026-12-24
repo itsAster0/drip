@@ -375,9 +375,9 @@ impl Views {
         let mut now = looks.now | worn.when;
         let on = |is: bool, bit| if is { bit } else { 0 };
         if part.means == Means::Input {
-            now |= on(tree.kids(part.node)[0] == self.focused, FOCUSED);
             now |= on(tale.is_true(line, IS_DISABLED), DISABLED);
         }
+        now |= on(self.lit.contains(&part.node), FOCUSED);
         if part.means == Means::Button {
             now |= on(tale.is_true(line, IS_OFF), DISABLED);
         }
@@ -696,9 +696,7 @@ impl Views {
                 tree.set_zoom(part.node, most).expect("it's a box");
             }
             // The page stays bright below what belongs to one part of it.
-            if part.means == Means::Above
-                && look.fill == Color::None
-                && !tale.is_true(line, BESIDE)
+            if part.means == Means::Above && look.fill == Color::None && !tale.is_true(line, BESIDE)
             {
                 look.fill = SHADE;
             }
@@ -1096,15 +1094,26 @@ impl Views {
             };
             let ends = |axis: usize, sides: [i32; 2]| {
                 let first = sides[0] + edge;
-                (first, (window[axis] - sides[1] - edge - own[axis]).max(first))
+                (
+                    first,
+                    (window[axis] - sides[1] - edge - own[axis]).max(first),
+                )
             };
             let (first, last) = ends(0, sides);
-            let x = if start > last { start + size[0] - own[0] } else { start };
+            let x = if start > last {
+                start + size[0] - own[0]
+            } else {
+                start
+            };
             let x = x.clamp(first, last);
             let (first, last) = ends(1, [covered[1], covered[3]]);
             let (below, above) = (part[1] + size[1] + next, part[1] - next - own[1]);
             // With room on neither side it covers the part, because all of it can be seen then.
-            let y = if below > last && above >= first { above } else { below };
+            let y = if below > last && above >= first {
+                above
+            } else {
+                below
+            };
             let y = y.clamp(first, last);
             let far = |at: i32, side: i32| (at - side) as f32 / unit;
             let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
@@ -1118,7 +1127,12 @@ impl Views {
         let view = self.view(v);
         let holder = around(&view.parts, at);
         let mut found = vec![];
-        self.nodes(v, holder.map_or(0, |it| it as u32 + 1), at as u32, &mut found);
+        self.nodes(
+            v,
+            holder.map_or(0, |it| it as u32 + 1),
+            at as u32,
+            &mut found,
+        );
         if let Some(last) = found.pop() {
             return Some(last);
         }
@@ -1149,6 +1163,26 @@ impl Views {
         }
         for node in old {
             let _ = tree.set_tip(node, "");
+        }
+    }
+
+    /// What `focused` counts for: the part with the focus, and what is around it up to the next part that takes taps itself.
+    pub(super) fn light(&mut self, tree: &Tree) {
+        self.lit.clear();
+        if self.focused == NONE || tree.in_window(self.focused).is_none() {
+            self.focused = NONE;
+            return;
+        }
+        self.lit.push(self.focused);
+        let mut up = tree.parent(self.focused);
+        if tree.kind(self.focused).is_none() {
+            // The box around a field takes taps for it.
+            self.lit.extend(up);
+            up = up.and_then(|it| tree.parent(it));
+        }
+        while let Some(node) = up.filter(|&it| it != WINDOW && tree.hears(it) & hears::TAP == 0) {
+            self.lit.push(node);
+            up = tree.parent(node);
         }
     }
 
@@ -1295,6 +1329,7 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
     };
     let mut look = Look {
         fill: looks.color(theme, set, "fill"),
+        gradient: looks.color(theme, set, "gradient"),
         corners: [looks.corner(theme, set) * unit; 4],
         border,
         shadow,
@@ -1306,6 +1341,10 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
         blur: set.plain("blur").unwrap_or(0.0) * unit,
         ..Look::default()
     };
+    if look.gradient != Color::None {
+        // Down, as a gradient does in CSS when nobody says more.
+        look.angle = set.plain("gradient_angle").unwrap_or(180.0);
+    }
     if border > 0.0 {
         look.border_color = looks.color_of(theme, set.int("ink").unwrap_or(named("ink")));
     }

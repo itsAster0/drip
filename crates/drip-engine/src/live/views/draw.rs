@@ -472,14 +472,19 @@ impl<I: Interpreter + Draws> Live<I> {
         } else if self.views.focused == node {
             self.views.focused = NONE;
         }
-        // Its look can depend on that.
-        if let Some((v, ..)) = self.views.heard_by(node)
-            && !self.views.view(v).stale
-        {
-            let mut tree = self.views.tree.take().expect("it's there between frames");
-            self.views.dress(&mut tree, v);
-            self.views.tree = Some(tree);
+        // Looks can depend on that.
+        let mut tree = self.views.tree.take().expect("it's there between frames");
+        let mut others = self.views.lit.clone();
+        self.views.light(&tree);
+        others.extend(&self.views.lit);
+        for v in 0..self.views.all.len() {
+            let lit = |view: &View| view.parts.iter().any(|it| others.contains(&it.node));
+            let view = self.views.all[v].as_ref();
+            if view.is_some_and(|view| !view.stale && lit(view)) {
+                self.views.dress(&mut tree, v as u32);
+            }
         }
+        self.views.tree = Some(tree);
     }
 
     /// Starts an event with a function that this line of a view told, and gives its task. With `quiet`, what it changes starts no
@@ -625,6 +630,10 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
+        if self.views.focused != NONE {
+            // It can be gone, or around something else.
+            self.views.light(tree);
+        }
         self.views.send_trails(tree);
         self.views.send_tips(tree);
         self.views.place_beside(tree, measure)?;
@@ -723,8 +732,52 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.told = told;
         }
         self.views.told.clear();
+        self.find_built();
         self.views.looks.choose();
         self.views.dress = true;
+    }
+
+    /// Finds the starts of the views that a theme builds. A view for any type has one for each.
+    fn find_built(&mut self) {
+        for (theme, view, own) in std::mem::take(&mut self.views.looks.told) {
+            self.views.built = true;
+            let (view, own) = (format!("view {view}"), format!("view {own}"));
+            for start in &self.versions[0].starts {
+                let types = self.vm.text(start.name).strip_prefix(&*view);
+                let types = types.filter(|it| it.is_empty() || it.starts_with('<'));
+                let own = types.map(|types| format!("{own}{types}"));
+                if let Some(own) = own {
+                    let built = (theme, start.name, self.vm.name(&own));
+                    self.views.looks.built.push(built);
+                }
+            }
+        }
+    }
+
+    /// Whether the theme that counts for the view in this part builds it in another way than the last one. Then it begins again.
+    fn begins_again(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, at: usize) -> bool {
+        let view = self.views.view(v);
+        let part = view.parts[at];
+        let told = view.tale.effect(part.line as usize);
+        let child = self.views.view(part.of);
+        let start = self.views.looks.builds(child.worn.theme, told);
+        let start = start.unwrap_or(told);
+        if child.start == start {
+            return false;
+        }
+        if child.version == u64::MAX {
+            self.views.view_mut(part.of).start = start;
+            return false;
+        }
+        let (inputs, worn) = (child.inputs.clone(), child.worn);
+        self.drop_view(out, part.of);
+        self.views.bury_in(tree);
+        let new = self.views.add(start, inputs, v, NONE).unwrap_or(NONE);
+        if new != NONE {
+            self.views.view_mut(new).worn = worn;
+        }
+        self.views.view_mut(v).parts[at].of = new;
+        new != NONE
     }
 
     /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
@@ -830,7 +883,15 @@ impl<I: Interpreter + Draws> Live<I> {
                 continue;
             }
             if part.means == Means::View {
-                self.redraw(out, tree, part.of, stale);
+                let again = self.views.built && self.begins_again(out, tree, v, at);
+                let of = self.views.view(v).parts[at].of;
+                if of != NONE {
+                    // It was there before, so it doesn't come in.
+                    let coming = self.views.coming;
+                    self.views.coming &= !again;
+                    self.redraw(out, tree, of, stale);
+                    self.views.coming = coming;
+                }
             } else if part.means == Means::List {
                 for row in 0..self.views.rows(part.of).len() {
                     if self.views.rows(part.of).is_made(row) {

@@ -794,14 +794,18 @@ fn german() -> String {
     let short = "Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez.";
     let long = "Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember";
     let days = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
-    format!("0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}|MMMM y|M|D|M|D|F|S|S")
+    format!(
+        "0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}|MMMM y|M|D|M|D|F|S|S"
+    )
 }
 
 fn hindi() -> String {
     let short = "जन॰|फ़र॰|मार्च|अप्रैल|मई|जून|जुल॰|अग॰|सित॰|अक्टू॰|नव॰|दिस॰";
     let long = "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर";
     let days = "सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार";
-    format!("०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}|MMMM y|सो|मं|बु|गु|शु|श|र")
+    format!(
+        "०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}|MMMM y|सो|मं|बु|गु|शु|श|र"
+    )
 }
 
 /// What each of these gives in a test, where the table is always the same.
@@ -1360,11 +1364,7 @@ fn days_and_times_are_picked_as_the_phone_writes_them() {
     phone.press("21:51");
     phone.press("07");
     phone.press("Done");
-    assert!(
-        phone.has("2026-06-03T05:51:00Z"),
-        "{}",
-        phone.window.screen
-    );
+    assert!(phone.has("2026-06-03T05:51:00Z"), "{}", phone.window.screen);
     phone.press("03.06.2026");
     let place = |phone: &Phone, what: &str| {
         let mut nodes = phone.window.screen.nodes.values();
@@ -1372,10 +1372,17 @@ fn days_and_times_are_picked_as_the_phone_writes_them() {
     };
     // Monday is first, and the 1st of June 2026 is one.
     assert!(phone.has("Juni 2026"), "{}", phone.window.screen);
-    assert_eq!(place(&phone, "8. Juni 2026")[0], place(&phone, "1. Juni 2026")[0]);
+    assert_eq!(
+        place(&phone, "8. Juni 2026")[0],
+        place(&phone, "1. Juni 2026")[0]
+    );
     assert!(place(&phone, "1. Juni 2026")[0] < place(&phone, "2. Juni 2026")[0]);
     phone.press("5. Juni 2026");
-    assert!(phone.logged.iter().any(|it| it.contains("2026-06-05")), "{:?}", phone.logged);
+    assert!(
+        phone.logged.iter().any(|it| it.contains("2026-06-05")),
+        "{:?}",
+        phone.logged
+    );
     // The week begins on Sunday, and there are two halves of a day.
     phone.press("HI");
     phone.press("७:५१ am");
@@ -1414,15 +1421,45 @@ fn main() { go(Pick()) }
     phone.draw();
     let picks = [
         // There is no 2:30 on that day, so it's an hour later.
-        ("2026-03-29T00:30:00Z", "01:30", "02", "2026-03-29T01:30:00Z"),
-        ("2026-03-29T00:30:00Z", "01:30", "05", "2026-03-29T03:30:00Z"),
-        ("2026-03-29T10:15:00Z", "12:15", "01", "2026-03-29T00:15:00Z"),
+        (
+            "2026-03-29T00:30:00Z",
+            "01:30",
+            "02",
+            "2026-03-29T01:30:00Z",
+        ),
+        (
+            "2026-03-29T00:30:00Z",
+            "01:30",
+            "05",
+            "2026-03-29T03:30:00Z",
+        ),
+        (
+            "2026-03-29T10:15:00Z",
+            "12:15",
+            "01",
+            "2026-03-29T00:15:00Z",
+        ),
         // 2:30 is there twice.
-        ("2026-10-25T00:30:00Z", "02:30", "03", "2026-10-25T02:30:00Z"),
+        (
+            "2026-10-25T00:30:00Z",
+            "02:30",
+            "03",
+            "2026-10-25T02:30:00Z",
+        ),
         ("2026-10-25T00:30:00Z", "02:30", "02", ""),
         ("2026-10-25T01:30:00Z", "02:30", "02", ""),
-        ("2026-10-25T10:15:00Z", "11:15", "02", "2026-10-25T00:15:00Z"),
-        ("2026-10-25T10:15:00Z", "11:15", "00", "2026-10-24T22:15:00Z"),
+        (
+            "2026-10-25T10:15:00Z",
+            "11:15",
+            "02",
+            "2026-10-25T00:15:00Z",
+        ),
+        (
+            "2026-10-25T10:15:00Z",
+            "11:15",
+            "00",
+            "2026-10-24T22:15:00Z",
+        ),
     ];
     for (from, shown, hour, to) in picks {
         phone.logged.clear();
@@ -1430,7 +1467,11 @@ fn main() { go(Pick()) }
         phone.press(hour);
         phone.press("Done");
         let logged = phone.logged.join(" ");
-        let good = if to.is_empty() { logged.is_empty() } else { logged.contains(to) };
+        let good = if to.is_empty() {
+            logged.is_empty()
+        } else {
+            logged.contains(to)
+        };
         assert!(good, "{from} at {hour} gave {logged}");
     }
 }
@@ -1457,7 +1498,12 @@ fn a_day_that_is_not_possible_takes_no_tap() {
         ("Earlier", false),
         ("Later", true),
     ] {
-        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+        assert_eq!(
+            can(&phone, what),
+            possible,
+            "{what} {}",
+            phone.window.screen
+        );
     }
     phone.press("Later");
     for (what, possible) in [
@@ -1466,11 +1512,21 @@ fn a_day_that_is_not_possible_takes_no_tap() {
         ("Earlier", true),
         ("Later", false),
     ] {
-        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+        assert_eq!(
+            can(&phone, what),
+            possible,
+            "{what} {}",
+            phone.window.screen
+        );
     }
     phone.press("January 2027");
     for (what, possible) in [("2025", false), ("2026", true), ("2027", true)] {
-        assert_eq!(can(&phone, what), possible, "{what} {}", phone.window.screen);
+        assert_eq!(
+            can(&phone, what),
+            possible,
+            "{what} {}",
+            phone.window.screen
+        );
     }
 }
 

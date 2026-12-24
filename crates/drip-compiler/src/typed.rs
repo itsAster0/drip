@@ -271,8 +271,8 @@ pub enum DeclKind {
         from: Option<Id>,
         values: Vec<ThemeValue>,
         looks: Vec<Look>,
-        /// A view, and how this theme builds it.
-        views: Vec<(Id, Function)>,
+        /// A view, and the one that this theme builds instead of it
+        views: Vec<(Id, Id)>,
     },
     Look(Look),
     On(On),

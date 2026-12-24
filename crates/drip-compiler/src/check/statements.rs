@@ -239,7 +239,9 @@ impl<'a> Checker<'a> {
                 }
                 self.function_decl(id, &it.inputs, &it.body, &name);
             }
-            Node::View(it) => self.function_decl(id, &it.inputs, &it.body, &name),
+            Node::View(it) | Node::Built(it, _) => {
+                self.function_decl(id, &it.inputs, &it.body, &name)
+            }
             Node::Behavior(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Record(it) => {
                 if let tree::TypeKind::Record(trees) = &it.kind {

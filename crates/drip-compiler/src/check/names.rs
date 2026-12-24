@@ -2,7 +2,7 @@
 
 use super::{Checker, Ctx, Known, Node, all_of, closest, needed_first};
 use crate::error::Span;
-use crate::tree::{self, Item, ItemKind, TyKind};
+use crate::tree::{self, Item, ItemKind, ThemePart, TyKind};
 use crate::typed::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -122,6 +122,19 @@ impl<'a> Checker<'a> {
         }
         self.circles();
         self.known = self.find_known();
+        for theme in 0..self.nodes.len() {
+            let Node::Theme(it) = self.nodes[theme] else {
+                continue;
+            };
+            for part in &it.parts {
+                if let ThemePart::View(view) = part {
+                    // Nobody finds it by its name.
+                    let name = format!("{}.{}", it.name.text, view.name.text);
+                    let file = self.decls[theme].file;
+                    self.add_decl(file, &name, view.name.span, None, Node::Built(view, theme));
+                }
+            }
+        }
     }
 
     fn add_decl(
@@ -1023,7 +1036,7 @@ impl<'a> Checker<'a> {
             Node::Enum(_) => "an `enum`",
             Node::Effect(_) => "an effect",
             Node::Screen(_) => "a screen",
-            Node::View(_) => "a view",
+            Node::View(_) | Node::Built(..) => "a view",
             Node::Behavior(_) => "a behaviour",
             Node::Theme(_) => "a theme",
             Node::Word(_) => "made by a word",
@@ -1123,6 +1136,11 @@ impl<'a> Checker<'a> {
         for id in 0..self.nodes.len() {
             if let Some(kind) = self.within(id, |c| c.signature(id)) {
                 self.decls[id].kind = kind;
+            }
+        }
+        for id in 0..self.nodes.len() {
+            if let Node::Built(it, theme) = self.nodes[id] {
+                self.built_view(id, it, theme);
             }
         }
     }

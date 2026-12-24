@@ -84,6 +84,8 @@ pub(crate) enum Node<'a> {
     Effect(&'a tree::Effect),
     Screen(&'a tree::Screen),
     View(&'a tree::View),
+    /// How the theme builds a view
+    Built(&'a tree::View, Id),
     Behavior(&'a tree::Behavior),
     Look(&'a tree::Look),
     Theme(&'a tree::Theme),
@@ -187,6 +189,8 @@ pub(crate) struct Checker<'a> {
     pub errors: Vec<Error>,
     /// Where a `has` asks for a view: the file, the place and the view.
     pub views_asked: Vec<(usize, Span, Id)>,
+    /// A theme, a view, and the one that the theme builds instead of it
+    pub built: Vec<(Id, Id, Id)>,
     /// Names that were already reported, for each file.
     pub missing: HashSet<(usize, String)>,
     pub looks: Vec<looks::NamedLook>,
@@ -369,6 +373,7 @@ impl<'a> Checker<'a> {
             ctx: Ctx::default(),
             errors: vec![],
             views_asked: vec![],
+            built: vec![],
             missing: HashSet::new(),
             looks: vec![],
             used_looks: HashSet::new(),

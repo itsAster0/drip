@@ -394,6 +394,8 @@ pub(crate) struct Lower<'t> {
     language: usize,
     /// The declarations of the language that are looked for here.
     names: HashMap<&'t str, Vec<Id>>,
+    /// For a view, those that themes build instead of it
+    built: HashMap<Id, Vec<Id>>,
     types: Types<'t>,
     known: HashMap<Key, FuncId>,
     versions: HashMap<Id, usize>,
@@ -544,6 +546,14 @@ impl<'t> Lower<'t> {
                 names.entry(&decl.name).or_default().push(id);
             }
         }
+        let mut built: HashMap<Id, Vec<Id>> = HashMap::new();
+        for decl in &app.decls {
+            if let DeclKind::Theme { views, .. } = &decl.kind {
+                for &(view, own) in views {
+                    built.entry(view).or_default().push(own);
+                }
+            }
+        }
         let error = names["Error"][0];
         let code = Code {
             file: 0,
@@ -557,6 +567,7 @@ impl<'t> Lower<'t> {
             app,
             language,
             names,
+            built,
             types: Types::new(app, error),
             known: HashMap::new(),
             versions: HashMap::new(),

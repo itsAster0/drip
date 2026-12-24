@@ -1203,9 +1203,9 @@ type Look {
   align: Align
   justify: Justify
   fill: Color
-  gradient: [Color]
+  gradient: Color
+  gradient_angle: num
   opacity: Moving
-  glass: bool
   blur: num
   corners: Corner
   border: num

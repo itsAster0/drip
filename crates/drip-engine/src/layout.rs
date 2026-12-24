@@ -14,7 +14,6 @@ mod wire;
 mod write;
 
 pub use list::List;
-pub(crate) use write::longest_rising;
 pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
@@ -22,6 +21,7 @@ pub use wire::{
     Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph,
     Piece, Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
 };
+pub(crate) use write::longest_rising;
 
 use solve::{Span, X, Y};
 use std::collections::HashMap;
@@ -912,6 +912,11 @@ impl Tree {
             }
         }
         Ok(())
+    }
+
+    /// What holds others has one, and a text, a picture or a field has none.
+    pub(crate) fn kind(&self, id: Id) -> Option<Kind> {
+        self.nodes[self.known(id).ok()?].kind
     }
 
     pub fn parent(&self, id: Id) -> Option<Id> {

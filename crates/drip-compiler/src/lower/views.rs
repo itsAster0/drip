@@ -108,8 +108,18 @@ impl<'t> Lower<'t> {
         self.step(What::Tell(at), None, from);
     }
 
-    /// The start that draws a screen or a view, and its name.
-    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> (FuncId, String) {
+    /// The start that draws a screen or a view, with those that a theme has for it, and the name of the first.
+    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> (Vec<FuncId>, String) {
+        let (func, name) = self.one_view(id, of);
+        let mut all = vec![func];
+        for at in 0..self.built.get(&id).map_or(0, Vec::len) {
+            let built = self.built[&id][at];
+            all.push(self.one_view(built, of).0);
+        }
+        (all, name)
+    }
+
+    fn one_view(&mut self, id: Id, of: &Rc<[Type]>) -> (FuncId, String) {
         let func = self.function(Key::View(id, of.clone()));
         // The engine finds the kind of scope for its state by this name.
         let kind = self.types.view(id, of);
@@ -259,9 +269,9 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
-        let (func, name) = self.view_start(id, &of);
+        let (starts, name) = self.view_start(id, &of);
         let from = std::iter::once(site).chain(given.concat()).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
     }
 
     /// A part that the engine draws.
@@ -488,9 +498,9 @@ impl<'t> Lower<'t> {
 
     fn page_view(&mut self, name: &str, site: Slot, with: Vec<Slot>) {
         let id = self.names[name][0];
-        let (func, name) = self.view_start(id, &[].into());
+        let (starts, name) = self.view_start(id, &[].into());
         let from = std::iter::once(site).chain(with).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
     }
 
     // Looks.
@@ -508,10 +518,6 @@ impl<'t> Lower<'t> {
             None => self.expr_as(value, &ty),
         };
         match LOOK[field] {
-            // Without this they would build and do nothing.
-            name @ ("gradient" | "glass") => {
-                self.cannot(value.span, format!("`{name}` can't run yet"), "");
-            }
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");
@@ -607,10 +613,10 @@ impl<'t> Lower<'t> {
                 for look in looks {
                     self.look(look, theme);
                 }
-                if let Some((_, function)) = views.first() {
-                    let span = function.body.as_ref().map(|body| body.block.span);
-                    let span = span.unwrap_or(self.app.decls[id].span);
-                    self.cannot(span, "A `view` in a theme can't run yet", "");
+                for &(view, built) in views {
+                    let names = [view, built].map(|it| self.types.path(it));
+                    let from = names.iter().map(|name| self.text_of(name)).collect();
+                    self.tell("theme.view", from, vec![]);
                 }
             }
             _ => unreachable!("only a look or a theme"),
@@ -712,10 +718,10 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         let types = self.input_types(id, &function.inputs, of);
         let given: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
-        let (func, name) = self.view_start(id, of);
+        let (starts, name) = self.view_start(id, of);
         let site = self.int(0);
         let from = std::iter::once(site).chain(given).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
         self.give(vec![]);
     }
 

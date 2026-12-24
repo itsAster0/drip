@@ -707,7 +707,7 @@ What a `look` can set:
 | Group | Values |
 |---|---|
 | Space | `pad` `gap` `width` `height` `align` `justify` |
-| Fill | `fill` `gradient` `opacity` `glass` `blur` |
+| Fill | `fill` `gradient` `gradient_angle` `opacity` `blur` |
 | Edge | `corners` `border` `shadow` |
 | Text | `ink` `font` `text_align` `lines` |
 | Motion | `enter` `exit` `transition` `scale` `move` `move_down` `rotate` |
@@ -786,7 +786,8 @@ A theme can change three things, from small to large: **values**, **looks** and 
   (`button.main`), the plain look (`button`). A theme's own looks come before those outside it. Nothing
   depends on where in a file a look is, and no look reaches into the parts of another view.
 - **Only text passes down:** `ink` and `font` go to the parts inside, as in CSS.
-- States are `pressed` `focused` `selected` `disabled`. Conditions are `dark` `wide` and `less_motion`.
+- States are `pressed` `focused` `selected` `disabled`. `focused` also counts for what is around the part with the focus, up to the next part
+  that takes taps itself. Conditions are `dark` `wide` and `less_motion`.
 - `wide` goes by the window and not by the phone: 600 units or more. So it changes when a phone is unfolded or two apps share the screen, and every
   `state` stays. A view can ask too: `if App.wide { row { .. } }` shows a list and its detail next to each other.
   In a test the window has 400 units, and `resize(600)` makes it wide.

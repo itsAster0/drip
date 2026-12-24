@@ -37,7 +37,7 @@ impl<'t> Lower<'t> {
             DeclKind::Let(_) => self.function(Key::Let(id)),
             DeclKind::Screen(_) | DeclKind::View(_) => {
                 self.dress();
-                self.view_start(id, &[].into()).0
+                self.view_start(id, &[].into()).0[0]
             }
             _ => {
                 let func = self.function(Key::Decl(id, [].into()));

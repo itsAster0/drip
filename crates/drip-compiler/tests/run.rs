@@ -131,14 +131,6 @@ fn what_can_not_run_yet_says_so() {
             "`canvas` can't run yet",
         ),
         (
-            "screen Home() { box(.near) { } }\nlook box.near { gradient: [.card, .page] }\nfn main() { go(Home()) }",
-            "`gradient` can't run yet",
-        ),
-        (
-            "screen Home() { box(.near) { } }\nlook box.near { glass: true }\nfn main() { go(Home()) }",
-            "`glass` can't run yet",
-        ),
-        (
             "fn all(n: int) -> int { if n == 0 { 0 } else { more([n], n) } }\nfn more<T>(x: T, n: int) -> int { if n == 0 { 0 } else { more([x], n - 1) } }\nfn main() -> int { all(3) }",
             "E101",
         ),

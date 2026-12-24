@@ -2264,7 +2264,7 @@ look card { padding: 12 }
 app:1:13: E070: A look has nothing to set called `padding`
   1 | look card { padding: 12 }
     |             ^^^^^^^
-  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `opacity`, `glass`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down` and `rotate`
+  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `gradient_angle`, `opacity`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down` and `rotate`
 === Looks: a name in a view needs a look
 --- good
 look text.soon { ink: .bad }
@@ -2338,6 +2338,32 @@ app:2:19: E076: `Bar` in a theme needs the same inputs as the view
   1 | view Bar(title: text) { text(title) }
     |      ^^^
   Fix: write `view Bar(title: text) { }`
+=== Themes: a view is built once in each theme
+--- good
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } } }
+theme Paper from Base { view Bar(title: text) { row { text(title) } } }
+--- bad
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+--- says
+app:2:67: E005: This theme builds `Bar` twice
+  2 | theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+    |                                                                   ^^^
+  app:2:19: the first one is here
+  2 | theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+    |                   ^^^
+  Fix: leave out one of them
+=== Themes: the engine draws a button
+--- good
+theme Base { look button { opacity: 0.9 } }
+--- bad
+theme Base { view button(title: text) { text(title) } }
+--- says
+app:1:19: E070: The engine draws `button`, so a theme can't build it
+  1 | theme Base { view button(title: text) { text(title) } }
+    |                   ^^^^^^
+  Fix: change how it looks: `look button { .. }`
 === Themes: text that is hard to read on its fill
 --- good
 theme Base { colors { note: #FFFFFF  on_note: #16181D } }

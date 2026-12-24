@@ -124,7 +124,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 51] = {
+const MEANS: [(&str, Means); 52] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -167,6 +167,7 @@ const MEANS: [(&str, Means); 51] = {
         ("theme.space", Means::Look(LookKind::Space)),
         ("theme.corner", Means::Look(LookKind::Corner)),
         ("theme.font", Means::Look(LookKind::Font)),
+        ("theme.view", Means::Look(LookKind::View)),
         ("look", Means::Look(LookKind::Look)),
         ("look.set", Means::Look(LookKind::Set)),
         ("theme.use", Means::Theme),
@@ -358,6 +359,8 @@ pub struct Views {
     dressed: Option<u64>,
     /// Everything gets its look again before the next frame.
     dress: bool,
+    /// Some theme builds a view in its own way, or did in an older version
+    built: bool,
     font_scale: f32,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
@@ -384,6 +387,8 @@ pub struct Views {
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
     focused: Id,
+    /// The nodes that `focused` in a look counts for now
+    lit: Vec<Id>,
     /// A button and the task that it began.
     busy: Vec<(Id, u64)>,
     /// Views that are gone have left their scopes.
@@ -431,6 +436,7 @@ impl Views {
             looks: Looks::default(),
             dressed: None,
             dress: false,
+            built: false,
             font_scale: 1.0,
             meanings: Vec::new(),
             hears: Vec::new(),
@@ -445,6 +451,7 @@ impl Views {
             let_go: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
+            lit: Vec::new(),
             busy: Vec::new(),
             left: false,
             coming: false,

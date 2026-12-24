@@ -1631,7 +1631,11 @@ fn a_popover_lies_next_to_the_part_before_it() {
         phone.live.deliver(&mut phone.said, &event).unwrap();
         phone.draw();
         // The first button is at the start, and the second one at the end.
-        let (first, second) = if right_to_left { ("b", "a") } else { ("a", "b") };
+        let (first, second) = if right_to_left {
+            ("b", "a")
+        } else {
+            ("a", "b")
+        };
         phone.press(first, "");
         let (own, button) = (panel(&phone), place(&phone, first));
         assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
@@ -1658,7 +1662,11 @@ fn a_popover_lies_next_to_the_part_before_it() {
         phone.live.deliver(&mut phone.said, &event).unwrap();
         phone.draw();
         let own = panel(&phone);
-        assert!(own[1] >= 38 && own[3] <= 180 - 8, "{own:?} {}", phone.window.screen);
+        assert!(
+            own[1] >= 38 && own[3] <= 180 - 8,
+            "{own:?} {}",
+            phone.window.screen
+        );
         phone.press("Good d", "");
         let event = window(edges, right_to_left);
         phone.live.deliver(&mut phone.said, &event).unwrap();
@@ -1837,9 +1845,15 @@ fn a_row_that_moves_is_not_made_again() {
     };
     // The screen itself is drawn, because it reads the list. All rows that could be seen are the same nodes, and none is drawn.
     assert_eq!(drawn(&mut phone, "up"), (0, 1), "{}", phone.window.screen);
-    assert_eq!(names(&phone, 7), "1 has 0, 6 has 1, 2 has 0, 3 has 0, 4 has 0, 5 has 0, 7 has 0");
+    assert_eq!(
+        names(&phone, 7),
+        "1 has 0, 6 has 1, 2 has 0, 3 has 0, 4 has 0, 5 has 0, 7 has 0"
+    );
     assert_eq!(drawn(&mut phone, "down"), (0, 1));
-    assert_eq!(names(&phone, 6), "6 has 1, 2 has 0, 3 has 0, 4 has 0, 1 has 0, 5 has 0");
+    assert_eq!(
+        names(&phone, 6),
+        "6 has 1, 2 has 0, 3 has 0, 4 has 0, 1 has 0, 5 has 0"
+    );
     // One that goes where nobody can see it is taken out, and comes back with its state.
     phone.press("stop 3 has 0", "");
     drawn(&mut phone, "away");
@@ -1851,7 +1865,177 @@ fn a_row_that_moves_is_not_made_again() {
     assert_eq!(names(&phone, 4), "3 has 1, 6 has 1, 2 has 0, 4 has 0");
     // With one that comes and many that go.
     drawn(&mut phone, "other");
-    assert_eq!(names(&phone, 9), "6 has 1, new has 0, 3 has 1, 1 has 0, 4 has 0");
+    assert_eq!(
+        names(&phone, 9),
+        "6 has 1, new has 0, 3 has 1, 1 has 0, 4 has 0"
+    );
+}
+
+#[test]
+fn a_fill_can_run_into_another_colour() {
+    let phone = Phone::new(
+        r#"
+        look card.hero { fill: #112233  gradient: #445566  gradient_angle: 90 }
+        screen Home() {
+          card(.hero) { text("a") }
+          card(gradient: .accent) { text("b") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let screen = phone.window.screen.to_string();
+    assert!(
+        screen.contains("fill=#ff112233 gradient=#ff445566"),
+        "{screen}"
+    );
+}
+
+/// A field, a button that the Tab key reached, and what is around them.
+#[test]
+fn a_look_can_depend_on_the_focus() {
+    let mut phone = Phone::new(
+        r#"
+        look row.search { focused { border: 2 } }
+        look button { focused { border: 3 } }
+        look card.item { focused { border: 4 } }
+        look column.page { focused { border: 5 } }
+        look input { border: 1  focused { border: 6 } }
+        state name = ""
+        view Inside() { button("Far") { log("far") } }
+        screen Home() {
+          column(.page) {
+            row(.search) {
+              text("Find")
+              input(value: name) { new => name = new }
+            }
+            card(.item) {
+              tap { log("card") }
+              button("Near") { log("near") }
+              Inside()
+            }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let borders = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let mut borders: Vec<i32> = screen
+            .nodes
+            .values()
+            .map(|it| it.look.border as i32)
+            .collect();
+        borders.retain(|it| *it > 1);
+        borders.sort();
+        borders
+    };
+    let find = |phone: &Phone, what: &dyn Fn(&Shown) -> bool| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        *nodes.find(|it| what(it.1)).unwrap().0
+    };
+    let focus = |phone: &mut Phone, node: u32, on: bool| {
+        let mut event = vec![7];
+        event.extend(node.to_le_bytes());
+        event.push(on.into());
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw()
+    };
+    assert_eq!(borders(&phone), []);
+    let field = find(&phone, &|it| matches!(it.content, Some(Content::Input(_))));
+    focus(&mut phone, field, true);
+    assert_eq!(borders(&phone), [2, 5, 6]);
+    let button =
+        |phone: &Phone, what: &str| find(phone, &|it| it.hears != 0 && it.says.label == what);
+    // The next one has it before the last one lost it. A card with a tap of its own isn't meant, and a button in it is.
+    let far = button(&phone, "Far");
+    focus(&mut phone, far, true);
+    focus(&mut phone, field, false);
+    assert_eq!(borders(&phone), [3]);
+    focus(&mut phone, far, false);
+    assert_eq!(borders(&phone), []);
+}
+
+/// Each theme can build a view in its own way, with its own state. The rest of the screen stays.
+#[test]
+fn a_theme_can_build_a_view() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base { colors { page: #FFFFFF  ink: #000000 } }
+        theme Paper from Base {
+          view Bar(name: text) {
+            state taps = 10
+            button("paper {name} {taps}") { taps += 1 }
+          }
+          view Both<T>(item: T, shown: (T) -> text) { text("paper of {shown(item)}") }
+        }
+        theme Old from Paper { colors { page: #EEEEEE } }
+        theme Plainer from Base {
+          view Bar(name: text) { text("plainer {name}") }
+        }
+        view Bar(name: text) {
+          state taps = 0
+          button("bar {name} {taps}") { taps += 1 }
+        }
+        view Both<T>(item: T, shown: (T) -> text) { text("both {shown(item)}") }
+        view Beside() {
+          state taps = 0
+          button("beside {taps}") { taps += 1 }
+        }
+        state name = "one"
+        state inside = true
+        screen Home() {
+          text("first")
+          Bar(name)
+          Beside()
+          Both(7) { n => "{n + 1}" }
+          Both("a") { a => a }
+          themed(if inside { Plainer } else { Base }) { Bar("inside") }
+          row {
+            button("=paper") { Theme.use(Paper) }
+            button("=old") { Theme.use(Old) }
+            button("=base") { Theme.use(Base) }
+            button("=other") { inside = false }
+            button("=two") { name = "two" }
+          }
+          list([1]) { n => Bar("row {n}") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let texts = |phone: &Phone| {
+        let all = phone.window.parts().into_iter().filter(|it| !it.away);
+        let named = all.filter_map(|it| Some((it.place[1], it.text.clone()?.1)));
+        let mut named: Vec<_> = named.filter(|it| !it.1.starts_with('=')).collect();
+        named.sort_by_key(|it| it.0);
+        named.dedup();
+        let named: Vec<_> = named.into_iter().map(|it| it.1).collect();
+        named.join(", ")
+    };
+    phone.press("bar one 0", "");
+    phone.press("beside 0", "");
+    assert_eq!(
+        texts(&phone),
+        "first, bar one 1, beside 1, both 8, both a, plainer inside, bar row 1 0"
+    );
+    phone.press("=paper", "");
+    assert_eq!(
+        texts(&phone),
+        "first, paper one 10, beside 1, paper of 8, paper of a, plainer inside, paper row 1 10"
+    );
+    phone.press("paper one 10", "");
+    phone.press("=two", "");
+    // Made from the one that builds it, and so it's the same view with its state.
+    phone.press("=old", "");
+    phone.press("=other", "");
+    assert_eq!(
+        texts(&phone),
+        "first, paper two 11, beside 1, paper of 8, paper of a, bar inside 0, paper row 1 10"
+    );
+    phone.press("=base", "");
+    assert_eq!(
+        texts(&phone),
+        "first, bar two 0, beside 1, both 8, both a, bar inside 0, bar row 1 0"
+    );
 }
 
 #[test]

@@ -1843,9 +1843,17 @@ impl Rows {
         let made = self.list.made();
         let count = 1 + rng.below(4);
         let near = |rng: &mut Rng| made.start + rng.below(made.len());
-        let from = if rng.percent(70) { near(rng) } else { rng.below(self.real.len()) };
+        let from = if rng.percent(70) {
+            near(rng)
+        } else {
+            rng.below(self.real.len())
+        };
         let from = from.min(self.real.len() - count);
-        let to = if rng.percent(70) { near(rng) } else { rng.below(self.real.len()) };
+        let to = if rng.percent(70) {
+            near(rng)
+        } else {
+            rng.below(self.real.len())
+        };
         let to = to.min(self.real.len() - count);
         let lifted = (0..count).filter_map(|it| {
             let node = self.list.lift(&mut self.tree, from + it)?;

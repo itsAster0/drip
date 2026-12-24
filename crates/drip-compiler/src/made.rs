@@ -184,9 +184,8 @@ fn each_call<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Call, Span)) {
         DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) | DeclKind::Behavior(it) => {
             bodies.extend(defaults(&it.inputs).chain(&it.body));
         }
-        DeclKind::Theme { values, views, .. } => {
+        DeclKind::Theme { values, .. } => {
             bodies.extend(values.iter().map(|it| &it.value));
-            bodies.extend(views.iter().filter_map(|(_, it)| it.body.as_ref()));
         }
         DeclKind::On(on) => {
             if let Event::Value(value) = &on.event {
