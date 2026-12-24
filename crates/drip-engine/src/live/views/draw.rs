@@ -1,6 +1,7 @@
 //! Runs the views that have to be drawn, and compares what they tell with what they told before.
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
+use super::tree::SUBMITS;
 use super::*;
 use crate::layout::{DragState, Event, Measure, Mistake, hears};
 use drip_code::border::{Engine, Kept, Rest, Row};
@@ -264,7 +265,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 node, state, by, ..
             }) => self.slide(out, node, state, by[0]),
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
-            Some(Event::Submit(node)) => self.call_part(out, node, SUBMIT),
+            Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Focus { node, on }) => self.focus(node, on),
             Some(Event::Scrolled { node, to }) => {
                 let tree = self.views.tree.as_ref().expect("it's there between frames");
@@ -318,6 +319,17 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.busy.push((node, task));
         }
         self.settle(out);
+    }
+
+    /// The enter key. When a field does nothing with it, the user is done typing.
+    fn submit(&mut self, out: &mut impl Outside, field: Id) {
+        let line = self.views.heard_by(field);
+        if line.is_some_and(|(v, line, _)| self.views.view(v).tale.is_true(line as usize, SUBMITS))
+        {
+            return self.call_part(out, field, SUBMIT);
+        }
+        let tree = self.views.tree.as_mut().expect("it's there between frames");
+        tree.set_focus(WINDOW).expect("the window is always there");
     }
 
     /// The field shows it already. Its block hears of each change, also while the one before it still runs.

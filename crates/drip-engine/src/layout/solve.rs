@@ -1,7 +1,7 @@
 //! The rules of docs/layout.md. Widths first, then heights, both by the same two functions: `span` asks from the leaves up
 //! how much room a node wants, `arrange` gives it out from the window down. Both stop at what hasn't changed.
 
-use super::{Align, Columns, Content, Id, Justify, Kind, Size, Tree, slot};
+use super::{Align, Columns, Content, Id, Justify, Kind, Size, Tree, WINDOW, slot};
 
 pub(super) const X: usize = 0;
 pub(super) const Y: usize = 1;
@@ -102,7 +102,19 @@ impl Tree {
 
     /// Whole pixels, so that the same pad and gap look the same everywhere.
     pub(super) fn pads(&self, n: usize, axis: usize) -> [f64; 2] {
-        self.nodes[n].values.pad[axis].map(|side| whole(self.px(side)))
+        let mut pads = self.nodes[n].values.pad[axis].map(|side| whole(self.px(side)));
+        if self.nodes[n].parent == WINDOW {
+            let [left, top, right, bottom] = self.covered;
+            let covered = match axis {
+                Y => [top, bottom],
+                _ if self.right_to_left => [right, left],
+                _ => [left, right],
+            };
+            for (pad, covered) in pads.iter_mut().zip(covered) {
+                *pad += f64::from(covered);
+            }
+        }
+        pads
     }
 
     pub(super) fn gap(&self, n: usize) -> f64 {

@@ -3,7 +3,7 @@
 
 use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved, all_sources};
-use crate::run::checked;
+use crate::run::{checked, main_of};
 use drip_code::{Checked, ScopeState, Type, check, decode, encode};
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
@@ -222,11 +222,7 @@ impl<'a> Scripts<'a> {
             );
             return Err(one(shown));
         }
-        let main = decls().find(|(_, it)| {
-            let plain = matches!(&it.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
-            it.file == 0 && it.name == "main" && plain
-        });
-        let (main, _) = main.ok_or(one(format!(
+        let main = main_of(typed).ok_or(one(format!(
             "{} has no `fn main()` without inputs, where the app starts",
             app.files[0].path
         )))?;

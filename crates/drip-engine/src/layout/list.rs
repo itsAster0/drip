@@ -30,6 +30,8 @@ pub struct List {
     pub(super) at: i64,
     /// How much `at` changed without the user.
     shift: i64,
+    /// How far the last event moved it. Forward is more than 0.
+    pub(super) speed: i64,
 }
 
 impl List {
@@ -55,6 +57,7 @@ impl List {
             view: 0,
             at: 0,
             shift: 0,
+            speed: 0,
         })
     }
 
@@ -86,10 +89,12 @@ impl List {
 
     /// `Event::Scrolled`. Call `update` after it.
     pub fn scrolled(&mut self, tree: &Tree, to: [i32; 2]) {
+        let was = self.at;
         self.at = i64::from(to[self.axis]);
         if self.axis == X && tree.right_to_left {
             self.at = i64::from(tree.paint[slot(self.scroll)].furthest) - self.at;
         }
+        self.speed = self.at - was;
     }
 
     /// `count` new rows before the one that is at `row` now. Call `update` after it.
@@ -147,7 +152,8 @@ impl List {
         self.lengths.drain(rows);
     }
 
-    /// Makes the rows that can be seen, and half as many again on each side so that scrolling has something to show.
+    /// Makes the rows that can be seen, and half as many again on each side so that scrolling has something to show. In a fast fling there
+    /// are more on the side it goes to, because a slow phone shows them only two or three frames later.
     /// Removes the others. `make` fills the new column of a row. Call it after `scrolled`, `insert`, `remove`, and before
     /// each `present`, because the size of the scroll or of a row can have changed.
     pub fn update(
@@ -272,8 +278,9 @@ impl List {
         let all = self.total + gap * (count as i64 - 1) + (pads[0] + pads[1]) as i64;
         self.move_by(self.at.clamp(0, (all - view).max(0)) - self.at);
         let top = self.at - pads[0] as i64;
-        let (first, _) = self.row_at(top - view / 2, gap);
-        let (last, _) = self.row_at(top + view + view / 2, gap);
+        let ahead = |speed: i64| (speed * 3).clamp(view / 2, view * 2);
+        let (first, _) = self.row_at(top - ahead(-self.speed), gap);
+        let (last, _) = self.row_at(top + view + ahead(self.speed), gap);
         // The limit counts from the first one that can be seen, or else it could leave out exactly those.
         let first = first.max(self.row_at(top, gap).0.saturating_sub(MOST_ROWS / 4));
         first..(last + 1).min(first + MOST_ROWS)

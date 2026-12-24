@@ -742,6 +742,34 @@ fn two_plugins_for_one_effect_need_a_pick() {
     assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
 }
 
+/// The file for a phone, and the one that shows the lines of its bugs.
+#[test]
+fn build_writes_a_module_that_starts_with_main() {
+    let app = "screen Home() { text(\"Hello\") }\nfn main() { open(Home()) }\n";
+    let files = [("app.drip", app), ("none.drip", GOOD), ("bad.drip", BAD)];
+    let (folder, code, text) = drip("build", &files, &["build", "app.drip", "out/app"]);
+    let bytes = std::fs::read(folder.join("out/app")).unwrap();
+    assert_eq!(
+        (code, text),
+        (0, format!("out/app: {} bytes\n", bytes.len()))
+    );
+    let module = drip_code::decode(&bytes).unwrap();
+    assert_eq!(module.starts[0].name, "app.main()");
+    let (_, code, text) = drip("build", &[], &["bug", "out/app.lines", "Range 0:0"]);
+    assert_eq!(code, 0, "{text}");
+
+    let (folder, code, text) = drip("build", &[], &["build", "none.drip", "out/none"]);
+    assert_eq!(code, 1);
+    assert!(
+        text.starts_with("none.drip has no `fn main()` without inputs"),
+        "{text}"
+    );
+    assert!(!folder.join("out/none").exists());
+    let (_, code, text) = drip("build", &[], &["build", "bad.drip", "out/bad"]);
+    assert_eq!(code, 1);
+    assert!(text.starts_with("bad.drip:1:5: "), "{text}");
+}
+
 #[test]
 fn the_texts_of_the_translators_belong_to_the_app() {
     let app = "fn main() -> text {\n  Language.use(\"hi\")\n  return tr(\"Save\")\n}\n";

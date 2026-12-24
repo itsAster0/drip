@@ -30,8 +30,10 @@ fn copy(number: usize) -> String {
             word.push(c);
             continue;
         }
+        // `.main` is a look, also when the file has a `main`.
+        let own = !out.ends_with('.') && names.contains(&word.as_str());
         out += &word;
-        if names.contains(&word.as_str()) {
+        if own {
             out += &number.to_string();
         }
         word.clear();
