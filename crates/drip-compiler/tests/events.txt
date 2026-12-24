@@ -179,7 +179,7 @@ fn f(n: int) -> int {
 effect http.Http.get a.com 1 -> 5
 start main.f(int) = 0
 group [1, 2]
-0: pauses | IntT Join Together 0 JumpNot Jump JumpNot Ret 1 GetF AddI Ret 1
+0: pauses | IntT Join Together 0 JumpIf JumpNot Ret 1 GetF AddI Ret 1
 1: pauses | Ask http.Http.get a.com JumpNot Ret 5 GetF AddI Ret 5
 2: pauses | Ask http.Http.get a.com Ret 5
 === `together` where nothing can pause
@@ -230,7 +230,7 @@ state main.a: int? in the app = 1
 state main.on 0 last: int? in the app = 2
 effect http.Http.post a.com 2 -> 5
 after start main.on 0 change = 0
-0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0 Ret 0
+0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpIf Jump JumpNot SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0 Ret 0
 1: | Ret 2
 2: | GetS main.a Ret 2
 === What is private is marked for the phone's secure store

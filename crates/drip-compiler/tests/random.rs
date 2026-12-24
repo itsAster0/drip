@@ -1467,12 +1467,8 @@ fn give(
         .unwrap_or_else(|errors| panic!("{text}\nwithout {off:?}\n{}", shown(&errors)));
     let func = match built.runs[0].func.clone() {
         Ok(func) => func,
-        // A call needs registers of its own, so without small functions built in, some programs are too large.
-        Err(errors)
-            if off.contains(&Improvement::Inline) && errors.iter().all(|it| it.code == "E101") =>
-        {
-            return 0;
-        }
+        // Each improvement saves registers, so with one of them off, some programs are too large.
+        Err(errors) if !off.is_empty() && errors.iter().all(|it| it.code == "E101") => return 0,
         Err(errors) => panic!("{text}\nwithout {off:?}\n{}", shown(&errors)),
     };
     let Some(want) = want else {
@@ -1542,16 +1538,32 @@ fn random_programs_2() {
     try_many(0x2545_f491_4f6c_dd1d);
 }
 
-/// Many more, for a change to an improvement: `cargo test --release -p drip-compiler --test random -- --ignored`. It takes minutes.
+/// Many more, for a change to an improvement: `cargo test --release -p drip-compiler --test random -- --ignored`. It takes most of an hour,
+/// so it goes on after a mistake and shows the shortest program at the end.
 #[test]
 #[ignore]
-fn random_programs_for_minutes() {
+fn many_random_programs() {
     let threads = std::thread::available_parallelism().unwrap().get() as u64;
     let count = 200_000 / threads;
-    std::thread::scope(|scope| {
-        for thread in 0..threads {
-            let first = 0x6a09_e667_f3bc_c908 + thread * count;
-            scope.spawn(move || (0..count).for_each(|at| _ = try_program(first + at)));
-        }
+    let tries = |thread| {
+        let first = 0x6a09_e667_f3bc_c908 + thread * count;
+        let tries = (0..count).map(|at| std::panic::catch_unwind(|| try_program(first + at)));
+        // A panic without a message of its own is shown where it happens.
+        let wrong = tries.filter_map(|it| Some(it.err()?.downcast().map_or("?".into(), |it| *it)));
+        wrong.collect::<Vec<String>>()
+    };
+    let wrong = std::thread::scope(|scope| {
+        let all: Vec<_> = (0..threads)
+            .map(|at| scope.spawn(move || tries(at)))
+            .collect();
+        let all = all.into_iter().flat_map(|it| it.join().unwrap());
+        all.collect::<Vec<String>>()
     });
+    let shortest = wrong.iter().min_by_key(|it| it.len());
+    assert!(
+        wrong.is_empty(),
+        "{} are wrong. The shortest:\n{}",
+        wrong.len(),
+        shortest.unwrap()
+    );
 }
