@@ -2864,6 +2864,44 @@ fn putting_into_lists() {
     assert_eq!(run(&empty).unwrap(), "[3]");
 }
 
+/// Loops over so many rows that they run many at a time: one that fills a list, and one over it that leaves some rows out.
+#[test]
+fn loops_over_many_rows() {
+    let [list, item, place, sum, number, end, last] = [0, 1, 2, 3, 4, 5, 6];
+    for (count, gives) in [(5, 0), (30, 390 + 29), (300, 44_805 + 299)] {
+        let code = [
+            i(Op::NewL, list, 0, 0, 0),
+            i(Op::Int, number, 0, 0, 0),
+            i(Op::Int, end, 0, 0, count),
+            i(Op::Push, list, number, 0, 0),
+            i(Op::Loop, number, end, 0, 3),
+            i(Op::Int, place, 0, 0, -1),
+            i(Op::Int, sum, 0, 0, 0),
+            i(Op::Int, last, 0, 0, 0),
+            i(Op::Jump, 0, 0, 0, 12),
+            i(Op::JumpLtIK, item, 0, 10, 12),
+            i(Op::AddI, sum, sum, item, 0),
+            i(Op::Move, last, item, 0, 0),
+            i(Op::Each, item, list, place, 9),
+            i(Op::AddI, sum, sum, last, 0),
+            i(Op::Ret, sum, 0, 0, 0),
+        ];
+        let funcs = vec![func(
+            0,
+            Some(INT),
+            &[INTS, INT, INT, INT, INT, INT, INT],
+            &code,
+        )];
+        let vm = plain_vm(funcs.clone(), LIMITS);
+        let is = |op: Do| vm.world.versions[0].code.iter().any(|it| it.op == op);
+        assert!(is(Do::EachMany) && is(Do::LoopMany));
+        let module = checked(module(funcs));
+        for &way in ways() {
+            assert_eq!(run_way(&module, LIMITS, way), Ok(gives.to_string()));
+        }
+    }
+}
+
 /// Next to a sort that keeps equal ones, of whole numbers and of texts. Decimals are in the model's tests, and the kinds of keys in
 /// `heap/order.rs`.
 #[test]
