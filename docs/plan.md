@@ -227,7 +227,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
-- [ ] `json`, the first plugin that uses them
+- [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
 - [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
 - [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,

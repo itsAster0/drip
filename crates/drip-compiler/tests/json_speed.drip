@@ -1,0 +1,127 @@
+use json
+
+// 1,000 records of 8 fields, read by the plugin and in two ways by hand.
+
+type Course {
+  key id: text
+  name: text
+  teacher: text
+  grade: num
+  attended: int
+  total: int
+  pinned: bool
+  note: text?
+}
+
+fn made() -> [Course] {
+  var all: [Course] = []
+  for i in 0..1000 {
+    all.push(Course {
+      id: "CSE{1000 + i}"
+      name: "Operating Systems {i}"
+      teacher: "Dr. A. Kumar"
+      grade: div(i * 37, 4) / 100
+      attended: i % 43
+      total: 40 + i % 7
+      pinned: i % 3 == 0
+      note: if i % 2 == 0 { nil } else { "Room {i}" }
+    })
+  }
+  return all
+}
+
+// All that was read has to be right.
+fn told(all: [Course]) -> text {
+  var sum = 0.0
+  for it in all {
+    sum += it.id.len + it.name.len + it.teacher.len + it.grade + it.attended * it.total
+    if it.pinned { sum += 1 }
+    if let note = it.note { sum += note.len }
+  }
+  return "{all.len} {sum}"
+}
+
+fn read(from: text) -> [Course] {
+  let all: [Course] = json.decode(from) else { return [] }
+  return all
+}
+
+fn whole(from: text) -> int {
+  var all = 0
+  for sign in from.split("") { if let digit = "0123456789".find(sign) { all = all * 10 + digit } }
+  return all
+}
+fn number(from: text) -> num {
+  let parts = from.split(".")
+  if parts.len == 1 { return whole(parts[0]) }
+  var size = 1
+  for _ in 0..parts[1].len { size *= 10 }
+  return (whole(parts[0]) * size + whole(parts[1])) / size
+}
+
+// It knows this one text: the order of the fields, that nothing is escaped, and that nothing is wrong.
+fn by_hand(from: text) -> [Course] {
+  var all: [Course] = []
+  for line in from.split("\{") {
+    if line.len < 2 { continue }
+    let parts = line.split("\"")
+    let numbers = 13
+    all.push(Course {
+      id: parts[3]
+      name: parts[7]
+      teacher: parts[11]
+      grade: number(parts[numbers + 1].slice(1, parts[numbers + 1].len - 1))
+      attended: whole(parts[numbers + 3])
+      total: whole(parts[numbers + 5])
+      pinned: parts[numbers + 7].has("true")
+      note: parts.get(numbers + 10)
+    })
+  }
+  return all
+}
+
+// It goes through the text one character after the other, and still knows the order of the fields.
+type Walk { signs: [text], at: int }
+
+fn by_character(from: text) -> [Course] {
+  let walk = Walk { signs: from.split(""), at: 1 }
+  var all: [Course] = []
+  while walk.at < walk.signs.len && walk.signs[walk.at] != "]" {
+    if walk.signs[walk.at] == "," { walk.at += 1 }
+    let id = next_text(walk)
+    let name = next_text(walk)
+    let teacher = next_text(walk)
+    let grade = number(next_plain(walk))
+    let attended = whole(next_plain(walk))
+    let total = whole(next_plain(walk))
+    let pinned = next_plain(walk) == "true"
+    let note = if ahead(walk) == "n" { nil } else { next_text(walk) }
+    if note == nil { next_plain(walk) }
+    walk.at += 1
+    all.push(Course { id, name, teacher, grade, attended, total, pinned, note })
+  }
+  return all
+}
+fn after_name(walk: Walk) {
+  while walk.signs[walk.at] != ":" { walk.at += 1 }
+  walk.at += 1
+}
+fn ahead(walk: Walk) -> text {
+  var at = walk.at
+  while walk.signs[at] != ":" { at += 1 }
+  return walk.signs[at + 1]
+}
+fn next_text(walk: Walk) -> text {
+  after_name(walk)
+  let from = walk.at + 1
+  walk.at = from
+  while walk.signs[walk.at] != "\"" { walk.at += 1 }
+  walk.at += 1
+  return walk.signs.slice(from, walk.at - 1).join("")
+}
+fn next_plain(walk: Walk) -> text {
+  after_name(walk)
+  let from = walk.at
+  while walk.signs[walk.at] != "," && walk.signs[walk.at] != "}" { walk.at += 1 }
+  return walk.signs.slice(from, walk.at).join("")
+}
