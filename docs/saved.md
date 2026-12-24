@@ -90,7 +90,10 @@ for tests. In memory the values are as they are.
 | The thread that writes seals | The Keystore of Android takes milliseconds. No tap waits for that |
 | The whole value, not only its private fields | The user name next to a password says something too, and nothing has to be put together again |
 | When `seal` fails, the write failed: the change stays in memory and the next one tries again | Nothing gets into a file unsealed, and no half of an event either |
-| When `open` fails, the value counts as never saved | A copy of the files on another phone has no key. The user signs in again |
+| `open` has three answers: the value, gone, or not now | "Not now" as "gone" would sign the user out because of one bad moment of the Keystore |
+| Gone: the value counts as never saved | A copy of the files on another phone has no key. The user signs in again |
+| Not now: it's tried again after 20, 80 and 200 ms, for the whole start together | The first screen waits for it, and most bad moments are over by then |
+| Still not now: the app starts with the first value of everything private, and the sealed bytes stay in the files until the app sets that `saved` or forgets it | The next start has them again. Half of a list would look like all of it, so no private value is opened then |
 | When a release makes a value private, the next start seals what is there, as it is, and writes the files anew | The old text doesn't stay in the file, and an older release can still read it |
 
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
@@ -138,6 +141,7 @@ at once. If the app ends before that, none of it was ever on the disk, and the o
 | Bytes in `saved` are damaged | Every change from the damaged record on. What comes before it is kept |
 | Bytes in `cache-7` or `device-3` are damaged | The same, but only for the values in that file |
 | The phone's secure store lost its key | The private values. The user has to sign in again |
+| The secure store doesn't work while the app starts | Nothing, but that start has no private values. What the app sets then replaces the old one |
 | `cache-7` or `device-3` is gone | Only its values. This isn't an error: the phone may clear the first, and a backup has neither |
 | The files are from a newer version | Nothing. `open` refuses them and doesn't change them |
 

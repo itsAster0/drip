@@ -39,7 +39,7 @@ class DemoActivity : Activity(), Phone {
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (intent.hasExtra("empty")) return
-        val engine = Engine(filesDir).also { engine = it }
+        val engine = Engine(this).also { engine = it }
         val bench = if (intent.hasExtra("bench")) Bench() else null
         this.bench = bench
         renderer = Renderer(this) { event ->

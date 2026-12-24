@@ -6,7 +6,7 @@
 use crate::engine::Phone;
 use crate::values::{self, Say};
 use drip_engine::layout::Measure;
-use drip_engine::saved::Vault;
+use drip_engine::saved::{Opened, Vault};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::offset_of;
 use std::ptr;
@@ -391,8 +391,16 @@ impl Vault for JavaVault {
         self.change(self.seal, value)
     }
 
-    fn open(&mut self, sealed: &[u8]) -> Option<Vec<u8>> {
-        self.change(self.unseal, sealed)
+    fn open(&mut self, sealed: &[u8]) -> Opened {
+        let Some(mut value) = self.change(self.unseal, sealed) else {
+            return Opened::NotNow;
+        };
+        // The byte at the end says whether there is a value.
+        match value.pop() {
+            Some(1) => Opened::Value(value),
+            Some(0) if value.is_empty() => Opened::Gone,
+            _ => Opened::NotNow,
+        }
     }
 }
 

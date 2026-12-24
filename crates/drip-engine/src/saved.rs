@@ -25,7 +25,7 @@ use files::Files;
 use format::size_of;
 use values::{Batch, Seal, Values};
 pub use values::{Bytes, Changes, Value};
-pub use vault::{ToyVault, Vault};
+pub use vault::{Opened, ToyVault, Vault};
 
 /// The most that a value may take together with its key.
 pub const MAX_VALUE: usize = 1 << 20;
@@ -288,6 +288,11 @@ impl Saved {
     /// Every key that starts with `prefix`, with its value. End the prefix so that `1` doesn't also mean `12`.
     pub fn under(&self, prefix: &[u8]) -> impl Iterator<Item = (&Bytes, &Bytes)> {
         self.values.under(prefix)
+    }
+
+    /// Every key that starts with `prefix`, to remove it. Also those of private values that couldn't be opened in this start.
+    pub(crate) fn keys(&self, prefix: &[u8]) -> impl Iterator<Item = &Bytes> {
+        self.values.keys(prefix)
     }
 
     /// Takes everything that one event changed. After an error, which is always about a size, nothing has changed. This

@@ -1073,9 +1073,105 @@ impl Vault for Flaky {
         self.1.seal(value).filter(|_| !broken)
     }
 
-    fn open(&mut self, sealed: &[u8]) -> Option<Vec<u8>> {
+    fn open(&mut self, sealed: &[u8]) -> Opened {
         self.1.open(sealed)
     }
+}
+
+/// A secure store that says "not now" to the next so many questions.
+struct Shy(Arc<std::sync::atomic::AtomicUsize>, ToyVault);
+
+impl Vault for Shy {
+    fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        self.1.seal(value)
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Opened {
+        let less = |left: usize| left.checked_sub(1);
+        match self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, less) {
+            Ok(_) => Opened::NotNow,
+            Err(_) => self.1.open(sealed),
+        }
+    }
+}
+
+/// Starts with a store that doesn't work for this many questions.
+fn shy(disk: &Pretend, questions: usize) -> (Saved, Arc<std::sync::atomic::AtomicUsize>) {
+    let left = Arc::new(std::sync::atomic::AtomicUsize::new(questions));
+    let vault = Shy(left.clone(), ToyVault::default());
+    (Saved::open_on(disk.places(), vault).unwrap(), left)
+}
+
+const NEVER: usize = usize::MAX / 2;
+
+fn some_private(disk: &Pretend) {
+    let (mut saved, _) = shy(disk, 0);
+    for i in 0..100 {
+        saved.write(private(&format!("a/{i}"), "secret"), false).unwrap();
+    }
+    let mut answer = private("b/answer", "secret");
+    answer.values_mut().flatten().for_each(|it| it.place = Place::Cache);
+    saved.write(answer, false).unwrap();
+    saved.write(kept("dark", "yes"), false).unwrap();
+}
+
+#[test]
+fn a_store_that_works_again_after_a_moment_is_asked_again() {
+    let disk = Pretend::new(0);
+    some_private(&disk);
+    let (saved, _) = shy(&disk, 3);
+    assert_eq!(saved.under(b"").count(), 102);
+    assert_eq!(saved.get(b"a/7"), Some(&b"secret"[..]));
+}
+
+#[test]
+fn what_can_not_be_opened_now_is_there_at_the_next_start() {
+    let disk = Pretend::new(0);
+    some_private(&disk);
+    let start = Instant::now();
+    let (mut saved, left) = shy(&disk, NEVER);
+    // It doesn't wait again for each of the hundred.
+    assert_eq!(NEVER - left.load(Ordering::Relaxed), 4);
+    assert!(start.elapsed() >= Duration::from_millis(300));
+    assert_eq!(saved.under(b"").count(), 1);
+    assert_eq!(saved.find(b"a/7"), None);
+    assert_eq!(saved.keys(b"").count(), 102);
+    // The files are written anew several times.
+    let size = saved.size();
+    for i in 0..5_000 {
+        saved.write(kept("dark", format!("{i:040}")), false).unwrap();
+        if i % 100 == 0 {
+            saved.flush().unwrap();
+        }
+    }
+    saved.write(Changes::new(), true).unwrap();
+    // The app sets one, removes one, and another has the size of the new value from then on.
+    saved.write(private("a/1", "new"), false).unwrap();
+    saved.write([(b"a/2"[..].into(), None)].into(), false).unwrap();
+    assert_eq!(saved.get(b"a/1"), Some(&b"new"[..]));
+    assert!(saved.size() < size);
+    saved.flush().unwrap();
+    drop(saved);
+
+    let (saved, _) = shy(&disk, 0);
+    assert_eq!(saved.under(b"").count(), 101);
+    assert_eq!(saved.get(b"a/1"), Some(&b"new"[..]));
+    assert_eq!(saved.get(b"a/2"), None);
+    assert_eq!(saved.get(b"a/7"), Some(&b"secret"[..]));
+    assert_eq!(saved.find(b"b/answer"), Some((&b"secret"[..], Place::Cache)));
+}
+
+#[test]
+fn the_cache_is_cleared_without_being_opened() {
+    let disk = Pretend::new(0);
+    some_private(&disk);
+    let (mut saved, _) = shy(&disk, NEVER);
+    saved.clear_cache();
+    saved.flush().unwrap();
+    drop(saved);
+    assert!(!holds(&disk, "b/answer"));
+    let (saved, _) = shy(&disk, 0);
+    assert_eq!(saved.under(b"").count(), 101);
 }
 
 #[test]

@@ -203,22 +203,32 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         val file = File(scratch(), "vault")
         val vault = Vault(file)
         fun bytes(of: ByteBuffer?) = of?.let { ByteArray(it.remaining()).also { bytes -> it.duplicate().get(bytes) } }
+        fun value(of: ByteBuffer?) = bytes(of)?.let { check(it.last() == 1.toByte()) { "no value" }; it.decodeToString(0, it.size - 1) }
         fun sealed(text: String) = vault.seal(direct(*text.encodeToByteArray()))!!
         val (one, two) = sealed("secret") to sealed("secret")
         check(!bytes(one)!!.contentEquals(bytes(two)!!)) { "equal values look the same" }
         check("secret" !in bytes(one)!!.toString(Charsets.ISO_8859_1)) { "it can be read" }
-        same("secret", bytes(vault.open(one.duplicate()))?.decodeToString())
-        same("", bytes(vault.open(sealed("")))?.decodeToString())
+        same("secret", value(vault.open(one.duplicate())))
+        same("", value(vault.open(sealed(""))))
         // The next start of the app has only the file.
-        same("secret", bytes(Vault(file).open(two.duplicate()))?.decodeToString())
+        same("secret", value(Vault(file).open(two.duplicate())))
         val damaged = direct(*bytes(one)!!.also { it[15] = (it[15] + 1).toByte() })
-        same(null, vault.open(damaged))
-        same(null, vault.open(direct(1, 2)))
+        val gone = listOf<Byte>(0)
+        same(gone, bytes(vault.open(damaged))?.toList())
+        same(gone, bytes(vault.open(direct(1, 2)))?.toList())
+        // The key can't be read now, which says nothing about later.
+        val aside = File(file.path + ".aside")
+        check(file.renameTo(aside) && file.mkdir()) { "the key can't be moved" }
+        val shut = Vault(file)
+        same(null, shut.open(two.duplicate()))
+        same(null, shut.seal(direct(1)))
+        check(file.delete() && aside.renameTo(file)) { "the key can't come back" }
+        same("secret", value(shut.open(two.duplicate())))
         // The key is gone, as after a move to another phone.
         check(file.delete()) { "no file" }
         val other = Vault(file)
-        same(null, other.open(two.duplicate()))
-        same("new", bytes(other.open(other.seal(direct(*"new".encodeToByteArray()))!!))?.decodeToString())
+        same(gone, bytes(other.open(two.duplicate()))?.toList())
+        same("new", value(other.open(other.seal(direct(*"new".encodeToByteArray()))!!)))
     },
 
     "library: the renderer refuses what the one for tests in Rust refuses" to {

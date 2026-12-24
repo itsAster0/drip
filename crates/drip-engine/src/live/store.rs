@@ -820,6 +820,5 @@ fn under_mut<'a>(
 
 /// Removes every key that starts with this.
 fn remove(files: &Saved, prefix: &[u8], changes: &mut Changes) {
-    let keys = files.under(prefix).map(|(key, _)| key.clone());
-    changes.extend(keys.map(|key| (key, None)));
+    changes.extend(files.keys(prefix).map(|key| (key.clone(), None)));
 }

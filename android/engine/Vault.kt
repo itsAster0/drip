@@ -1,6 +1,7 @@
 package drip.engine
 
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import java.io.File
 import java.nio.ByteBuffer
@@ -17,7 +18,7 @@ import javax.crypto.spec.SecretKeySpec
  * Seals what is private in a `saved` before it goes into a file, with AES-GCM. The key for that is in [file], and only the
  * phone's Keystore can open it. One call of the Keystore takes milliseconds, so it opens the key once and not every value.
  *
- * Both functions give null when it doesn't work now. They are called on one thread at a time.
+ * Both functions give null when it doesn't work now, and it may work later. They are called on one thread at a time.
  */
 internal class Vault(private val file: File) {
     private var key: SecretKey? = null
@@ -33,15 +34,23 @@ internal class Vault(private val file: File) {
         sealed.apply { flip() }.slice()
     }
 
+    /** Gives the value and a byte 1 after it, or only a byte 0 when nothing can ever open this again. */
     fun open(sealed: ByteBuffer): ByteBuffer? = tried {
-        val known = key ?: read() ?: return@tried null
-        if (sealed.remaining() < START) return@tried null
+        val known = key ?: read()
+        if (known == null || sealed.remaining() < START + TAG / 8) return@tried gone()
         val start = ByteArray(START).also { sealed.get(it) }
         val cipher = Cipher.getInstance(AES).apply { init(Cipher.DECRYPT_MODE, known, GCMParameterSpec(TAG, start)) }
-        val value = ByteBuffer.allocateDirect(cipher.getOutputSize(sealed.remaining()))
-        cipher.doFinal(sealed, value)
+        val value = ByteBuffer.allocateDirect(cipher.getOutputSize(sealed.remaining()) + 1)
+        try {
+            cipher.doFinal(sealed, value)
+        } catch (_: AEADBadTagException) {
+            return@tried gone()
+        }
+        value.put(1)
         value.apply { flip() }.slice()
     }
+
+    private fun gone(): ByteBuffer = ByteBuffer.allocateDirect(1)
 
     /** The Keystore of a phone can fail in many ways, and some makers add their own. None of them may end the app. */
     private fun tried(work: () -> ByteBuffer?): ByteBuffer? = try {
@@ -56,11 +65,12 @@ internal class Vault(private val file: File) {
         val outer = KeyStore.getInstance(STORE).apply { load(null) }.getKey(NAME, null) as SecretKey? ?: return null
         val bytes = file.readBytes()
         if (bytes.size < START) return null
-        val cipher = Cipher.getInstance(AES)
-        cipher.init(Cipher.DECRYPT_MODE, outer, GCMParameterSpec(TAG, bytes, 0, START))
         return try {
+            val cipher = Cipher.getInstance(AES).apply { init(Cipher.DECRYPT_MODE, outer, GCMParameterSpec(TAG, bytes, 0, START)) }
             SecretKeySpec(cipher.doFinal(bytes, START, bytes.size - START), "AES").also { key = it }
         } catch (_: AEADBadTagException) {
+            null
+        } catch (_: KeyPermanentlyInvalidatedException) {
             null
         }
     }

@@ -225,7 +225,7 @@ impl Store {
             };
             let start = &key[..parts.end];
             if names.contains(&whole_name(&parts)) {
-                changes.extend(self.saved.under(start).map(|(key, _)| (key.clone(), None)));
+                changes.extend(self.saved.keys(start).map(|key| (key.clone(), None)));
             }
             after = end_of(start);
         }

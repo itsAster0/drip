@@ -54,7 +54,7 @@ class Runner : Instrumentation() {
             vtop = Vtop()
             val result = try {
                 // Each one begins as a phone that never had the app.
-                File(targetContext.filesDir, "saved").deleteRecursively()
+                for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 drip.demo.DemoActivity.answers = vtop::answer
                 drip.demo.DemoActivity.troubles.clear()
                 drip.demo.DemoActivity.settings = settingsOf(name)

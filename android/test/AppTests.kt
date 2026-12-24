@@ -215,6 +215,33 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "signin: a bad moment of the phone's secure store signs nobody out" to {
+        write("23BCE0001", "Registration number")
+        write("secret", "Password")
+        press("Sign in")
+        shows("Enter the code from your email")
+        type("123456")
+        press("Sign in")
+        shows("Signed in as 23BCE0001")
+        close()
+        // The key can't be read, but it isn't gone.
+        val key = File(runner.targetContext.filesDir, "vault")
+        val aside = File(key.path + ".aside")
+        check(key.renameTo(aside) && key.mkdir()) { "the key can't be moved" }
+        try {
+            World(runner, "signin").run {
+                shows("Sign in to VTOP")
+                close()
+            }
+        } finally {
+            check(key.delete() && aside.renameTo(key)) { "the key can't come back" }
+        }
+        World(runner, "signin").run {
+            shows("Signed in as 23BCE0001")
+            close()
+        }
+    },
+
     "attendance: courses come, a card opens, and back returns" to {
         shows("Can skip 2")
         shows("Attend 10")
