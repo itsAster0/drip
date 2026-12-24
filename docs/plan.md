@@ -131,6 +131,8 @@ what to write.
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [x] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
   Tried on 24 December 2026, each by an agent of its own, on a machine without this repository: all ten passed, each at its first run after the change
+- [x] What these ten missed: a trial of a release without a key, a test that begins with what an older release saved, what the screen showed when
+      a `check` fails, and in the guide [what a failed call did](guide/errors.md#did-the-call-do-anything)
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer

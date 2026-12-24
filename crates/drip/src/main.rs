@@ -203,9 +203,19 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
     }
     if good {
         let files = count(apps.iter().map(|app| app.files.len()).sum(), "file");
+        let mut checked = format!("{files} checked");
+        // Nobody gave these, so their names say where the number comes from.
+        let also: Vec<_> = apps
+            .iter()
+            .flat_map(|app| &app.files[app.given..])
+            .collect();
+        if (1..=3).contains(&also.len()) {
+            let names: Vec<_> = also.iter().map(|file| file.path.as_str()).collect();
+            checked += &format!(" (also {})", names.join(", "));
+        }
         match warnings {
-            0 => println!("{files} checked, no mistakes"),
-            _ => println!("{files} checked, {}", count(warnings, "warning")),
+            0 => println!("{checked}, no mistakes"),
+            _ => println!("{checked}, {}", count(warnings, "warning")),
         }
         if not_yet > 0 {
             println!(

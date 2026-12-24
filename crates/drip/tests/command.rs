@@ -489,7 +489,7 @@ b.drip:2:21: E100: `canvas` can't run yet
 
 2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
 ";
-    let shown: String = text.replace("2 files checked, no mistakes\n", "");
+    let shown: String = text.replace("2 files checked (also b.drip), no mistakes\n", "");
     assert_eq!(code, 0, "{text}");
     assert!(shown != text && shown.contains("2 places"), "{text}");
     for part in want.split("\n\n") {
@@ -1288,4 +1288,25 @@ fn check_says_all_in_one_place() {
         text.contains("warning W03") && text.contains("1 warning"),
         "{text}"
     );
+}
+
+/// Whoever gave one file sees where the others come from. A long list would hide the rest.
+#[test]
+fn check_names_the_few_files_that_nobody_gave() {
+    let app = "use one\nuse two\nuse three\nfn f() -> int { one.n() }\n";
+    let n = "pub fn n() -> int { 1 }\n";
+    let mut files = vec![
+        ("a.drip", app),
+        ("plugins/one.drip", n),
+        ("plugins/two.drip", n),
+        ("plugins/three.drip", n),
+    ];
+    let (_, code, text) = drip("check-also", &files, &["check", "a.drip"]);
+    let names = "plugins/one.drip, plugins/two.drip, plugins/three.drip";
+    let want = format!("4 files checked (also {names}), no mistakes\n");
+    assert_eq!((code, text), (0, want));
+    files[1].1 = "use four\npub fn n() -> int { four.n() }\n";
+    files.push(("plugins/four.drip", n));
+    let (_, code, text) = drip("check-many", &files, &["check", "a.drip"]);
+    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
 }
