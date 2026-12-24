@@ -2,7 +2,7 @@ import Drip.Live.Cases
 import Drip.Live.Screens
 
 /-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, of an event with two parts, of
-a source with inputs, and of a source with its times. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
+a source with inputs, of a source with its times, and of a source that only one version has. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
 each of the simpler rules for undo. `drip-live run` runs apps from standard input. The form of a trace is in `docs/live.md`. -/
 
 open Drip.Live
@@ -547,6 +547,66 @@ def orderLife (fails : Bool) (acts : List Life) : List String × List String := 
   if !b.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
   return (lines, wrong)
 
+/-! ## A source that only one version has
+
+An event asks for something, waits for source 10 with `get()`, and writes what it got into state 12. State 15 counts how often function 9
+runs, which is a start with `after`. In a version without the source, function 10 is a `single fn` that gives its answer and sets nothing. -/
+
+inductive Get where
+  | start | again | first | second | load
+  deriving DecidableEq
+
+def Get.name : Get → String
+  | .start => "start" | .again => "again" | .first => "first" | .second => "second" | .load => "load"
+
+/-- Which versions have the source -/
+inductive Has where
+  | both | old | new
+  deriving DecidableEq
+
+def Has.name : Has → String
+  | .both => "both" | .old => "old" | .new => "new"
+
+def gets (has : Bool) : Module :=
+  { slots := [⟨0, 12, 0⟩, ⟨0, 15, 0⟩] ++ if has then [⟨0, 10, 0⟩, ⟨0, 11, 0⟩, ⟨0, 13, 0⟩, ⟨0, 14, 0⟩] else []
+    funs := [(1, [.call 1 5 0 false, .single 1 10 0 0 false, if has then .read 1 0 10 else .add 1 1 0, .write 0 12 1, .done 0]),
+      (9, [.read 1 0 15, .add 1 1 1, .write 0 15 1, .done 0]), (10, [.call 1 7 0 false, .done 1])]
+    firsts := []
+    afters := [(0, 9)]
+    sources := if has then [⟨0, 10, 11, 13, 14, none, none⟩] else [] }
+
+def orderGet (has : Has) (acts : List Get) : List String × List String := Id.run do
+  let mut a := (Timed.begin (gets (has ≠ .new))).tick 1000000
+  let mut lines := [s!"{has.name}: {" ".intercalate (acts.map (·.name))}"]
+  let mut wrong := []
+  -- The calls of the event, and those of the source, each with its answer
+  let mut calls := []
+  let mut fetches := []
+  -- At the end the first answer can begin a fetch, and one can have to wait for that of the other version. So all are answered three times.
+  for (name, act) in acts.map (fun act => (act.name, some act)) ++ [("more", none), ("more", none), ("rest", none)] do
+    let first := calls.map fun call => Step.answer call (some 0)
+    let second := fetches.map fun (call, answer) => Step.answer call (some answer)
+    let steps : List (Timed → Timed × List Out) := match act with
+      | some .start | some .again => [(·.step (.event 1 1 0))]
+      | some .first => first.map fun s => (·.step s)
+      | some .second => second.map fun s => (·.step s)
+      | some .load => [(·.load (gets (has ≠ .old)) false)]
+      | none => (first ++ second).map fun s => (·.step s)
+    let mut said := []
+    for step in steps do
+      let (b, outs) := step a
+      let (b, outs) := b.settle outs
+      a := b
+      said := said ++ outs
+    for o in said do if let .start number effect _ := o then
+      if effect = 5 then calls := calls ++ [number] else fetches := fetches ++ [(number, 101 + (fetches.length : Int))]
+    lines := lines ++ [s!"{name}: {a.text said}"]
+  -- What the event read is what was fetched, whichever versions have the source.
+  let e := a.engine
+  if !(look (.slot 1 12) e.mem.cells).shown.any (100 < ·) then wrong := wrong ++ ["the event got nothing"]
+  if !e.control.tasks.isEmpty || e.control.code.length ≠ 1 || !e.mem.notes.isEmpty then wrong := wrong ++ ["something is left"]
+  return (lines, wrong)
+
 /-! ## A page that is a question
 
 The home page is always there. An event of the account asks page 2 and writes its answer, one more than it is, into state 12 of the app. The page has a
@@ -680,6 +740,14 @@ def printOrders : IO UInt32 := do
   for fails in [false, true] do
     for acts in orders 7 [Life.show, .hide, .answer, .expire, .later, .load, .beat] do
       let (lines, wrong) := orderLife fails acts
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{lines.headD ""}: {w}"
+        bad := bad + 1
+  for has in [Has.both, .old, .new] do
+    for acts in orders 5 [Get.start, .again, .first, .second, .load] do
+      let (lines, wrong) := orderGet has acts
       count := count + 1
       for line in lines do IO.println line
       for w in wrong do

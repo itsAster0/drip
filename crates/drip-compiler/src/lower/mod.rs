@@ -75,6 +75,8 @@ enum Key {
     Apply(usize),
     /// The first values of a state.
     First(Hidden),
+    /// Makes the value of a `saved source` from an older one that the function of this declaration takes, when there is one.
+    Turn(Id),
     /// The default of a field, for a `saved` from before it was there.
     Default(Id, Rc<[Type]>, usize),
     /// Runs after an event: what starts a state again, or an `on change`.
@@ -161,10 +163,10 @@ pub(crate) struct State {
     pub means: String,
     pub scope: Option<Id>,
     /// The names of a `saved` in older releases.
-    pub was: Vec<String>,
+    pub was: Vec<Old>,
     /// The shape of a `saved`. There once its first values are.
     pub saved: Option<u16>,
-    /// The functions for fields that an older release may not have saved.
+    /// The functions for fields that an older release may not have saved, also in the types of `was`.
     pub defaults: Vec<FuncId>,
     pub private: bool,
     pub place: drip_code::Place,
@@ -175,6 +177,25 @@ pub(crate) struct State {
     pub source: Option<usize>,
     /// The start that keeps it as the phone says.
     pub heard: Option<usize>,
+}
+
+pub(crate) struct Old {
+    pub name: String,
+    /// The shape that it had when that was another one, and what makes the value of now from it. There once the first values are.
+    pub turn: Option<(u16, FuncId)>,
+}
+
+impl State {
+    /// What the engine calls while no state is there yet.
+    pub fn early(&self) -> impl Iterator<Item = FuncId> {
+        let turns = self.was.iter().filter_map(|old| old.turn);
+        self.defaults.iter().copied().chain(turns.map(|it| it.1))
+    }
+
+    pub fn early_mut(&mut self) -> impl Iterator<Item = &mut FuncId> {
+        let turns = self.was.iter_mut().filter_map(|old| old.turn.as_mut());
+        self.defaults.iter_mut().chain(turns.map(|it| &mut it.1))
+    }
 }
 
 pub(crate) struct Effect {
@@ -212,10 +233,10 @@ impl Tables {
                 let own = |state: &State| {
                     let after = state.after.map(|at| self.starts[at].func);
                     let own = [Some(state.first), after].into_iter().flatten();
-                    own.chain(state.defaults.clone())
+                    own.chain(state.early()).collect::<Vec<_>>()
                 };
                 let state = &self.states[at];
-                let mut all: Vec<FuncId> = own(state).collect();
+                let mut all = own(state);
                 all.extend(state.heard.map(|at| self.starts[at].func));
                 if let Some(source) = state.source.map(|at| &self.sources[at]) {
                     all.extend(source.states().flat_map(|at| own(&self.states[at])));
@@ -740,6 +761,7 @@ impl<'t> Lower<'t> {
                 self.give_value(value, &ty);
             }
             Job::Key(Key::First(state)) => self.first(id, &state),
+            Job::Key(Key::Turn(decl)) => self.turn_there(id, decl),
             Job::Key(Key::Default(decl, of, at)) => self.field_default(id, decl, of, at),
             Job::Key(Key::After(decl)) => self.after(id, decl),
             Job::Key(Key::On(decl)) => self.on(id, decl),

@@ -321,6 +321,14 @@ fn what_phones_have_saved_stays() {
         new(inside, "note", &released).unwrap(),
         "scope Account(key id: text) { saved note = \"\" was memo }"
     );
+    let turned = "saved @many = 0 was weekly: bool => if weekly { 1 } else { 0 }";
+    let got = new(turned, "count", &["app.many"]).unwrap();
+    assert_eq!(
+        got,
+        "saved count = 0 was many, weekly: bool => if weekly { 1 } else { 0 }"
+    );
+    let old = "saved many = 0 was weekly: bool => if week@ly { 1 } else { 0 }";
+    assert!(new(old, "often", &[]).unwrap_err().contains("so it stays"));
     let field = "type Mark { @score: int }\nsaved marks: [Mark] = []";
     assert!(
         new(field, "points", &released)

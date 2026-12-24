@@ -294,7 +294,7 @@ impl Reader<'_> {
     pub(super) fn state_or_source(&mut self) -> Res<ItemKind> {
         let saved = self.is("saved");
         let source = self.is("source");
-        self.bump();
+        let first = self.bump();
         if source {
             return Ok(ItemKind::Source(self.source(false)?));
         }
@@ -345,7 +345,10 @@ impl Reader<'_> {
         } else {
             None
         };
-        let was = self.was(saved.is_some())?;
+        let (was, points) = self.was(saved.is_some())?;
+        if !points.is_empty() {
+            self.part(PartKind::Dots, first, points);
+        }
         Ok(ItemKind::State(State {
             saved,
             name,
@@ -404,7 +407,7 @@ impl Reader<'_> {
         let ty = self.optional_type()?;
         self.expect(Kind::Set, "`=` and the function that fetches it")?;
         self.join();
-        let point = self.at;
+        let mut points = vec![self.at];
         let value = self.value()?;
         let fresh_for = self.age("fresh")?;
         let keep_for = self.age("keep")?;
@@ -416,9 +419,10 @@ impl Reader<'_> {
             };
             return Err(self.error(message, ""));
         }
-        let was = self.was(saved)?;
+        let (was, more) = self.was(saved)?;
+        points.extend(more);
         // The longest declaration there is, often with nothing in it that can break.
-        self.part(PartKind::Dots, start, vec![point]);
+        self.part(PartKind::Dots, start, points);
         Ok(Source {
             saved,
             name,
@@ -431,11 +435,14 @@ impl Reader<'_> {
         })
     }
 
-    /// `was weekly, app.week`
-    fn was(&mut self, saved: bool) -> Res<Vec<Path>> {
-        let mut all = vec![];
+    /// `was weekly, app.dark: bool => if dark { .Dark } else { .Light }`, also on the next line, and where a line can begin in it.
+    fn was(&mut self, saved: bool) -> Res<(Vec<Was>, Vec<usize>)> {
+        let (mut all, mut points) = (vec![], vec![self.at]);
+        if self.kind() == Kind::Line && self.text(self.at) == "was" && self.ahead(1) == Kind::Name {
+            self.join();
+        }
         if !self.is("was") {
-            return Ok(all);
+            return Ok((all, vec![]));
         }
         if !saved {
             return Err(self.error(
@@ -453,11 +460,64 @@ impl Reader<'_> {
                     "write it with its file, as in `was app.weekly`",
                 );
             }
-            all.push(path);
+            let turn = self.turn(&path)?;
+            all.push(Was { path, turn });
             if !self.eat(Kind::Comma) {
-                return Ok(all);
+                return Ok((all, points));
             }
+            self.join();
+            points.push(self.at);
         }
+    }
+
+    /// `: bool => if dark { .Dark } else { .Light }`
+    fn turn(&mut self, path: &Path) -> Res<Option<Turn>> {
+        let last = &path.names[path.names.len() - 1];
+        let name = last.text.clone();
+        if self.kind() == Kind::FatArrow {
+            return Err(self.error(
+                format!("Nothing says which type `{name}` had"),
+                &format!("write it too, as in `was {name}: bool => ..`"),
+            ));
+        }
+        let start = self.at;
+        let Some(ty) = self.optional_type()? else {
+            return Ok(None);
+        };
+        if self.kind() != Kind::FatArrow {
+            return Err(self.error(
+                format!("Nothing makes the new value from the old `{name}`"),
+                &format!("write how after its type, as in `was {name}: bool => ..`. When the type is the same, only `was {name}`"),
+            ));
+        }
+        self.bump();
+        let body = match self.after_arrow()? {
+            SmallBody::Block(block) => block,
+            SmallBody::Expr(value) => Block {
+                names: vec![],
+                span: value.span,
+                statements: vec![Stmt {
+                    span: value.span,
+                    kind: StmtKind::Expr {
+                        value: *value,
+                        handler: None,
+                    },
+                }],
+            },
+        };
+        let input = Field {
+            doc: None,
+            key: false,
+            name: last.clone(),
+            ty,
+            outside: None,
+            default: None,
+            span: self.span(start),
+        };
+        Ok(Some(Turn {
+            inputs: vec![input],
+            body,
+        }))
     }
 
     /// `fresh for 6h`
@@ -487,14 +547,15 @@ impl Reader<'_> {
     }
 
     fn scope(&mut self) -> Res<ItemKind> {
-        self.bump();
+        let start = self.bump();
         let head = self.attempt(|r| {
-            Ok((
-                r.capital("a scope")?,
-                r.inputs(true)?,
-                r.within()?,
-                r.was(true)?,
-            ))
+            Ok((r.capital("a scope")?, r.inputs(true)?, r.within()?, {
+                let (was, points) = r.was(true)?;
+                if !points.is_empty() {
+                    r.part(PartKind::Dots, start, points);
+                }
+                was
+            }))
         })?;
         let items = self.braces(|r| {
             let at = r.at;
@@ -513,6 +574,10 @@ impl Reader<'_> {
             Ok(item)
         })?;
         let (name, inputs, within, was) = head.ok_or(Stop)?;
+        if let Some(turn) = was.iter().find_map(|was| was.turn.as_ref()) {
+            let fix = "write only its old name here, and the types at each `saved` in it";
+            self.error_at(turn.inputs[0].ty.span, "A scope has no type", fix);
+        }
         Ok(ItemKind::Scope(Scope {
             name,
             inputs,

@@ -1,5 +1,7 @@
 use crate::states::{Flow, State, give_away};
-use crate::{Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type};
+use crate::{
+    Effect, Func, Ins, Is, Module, Of, Op, Scope, ScopeState, Shape, Source, Start, Type, Was,
+};
 use std::collections::HashSet;
 
 /// A module that `check` accepted. Only `check` makes one, so the interpreter can rely on it. Nobody can change it:
@@ -94,6 +96,7 @@ pub fn check(module: Module) -> Result<Checked, Refused> {
         };
         let new = new.ok_or("a name from before is of nothing that is saved");
         new.and_then(|new| need(new, TWICE))
+            .and_then(|()| turn(&module, was))
             .map_err(refused(0, at))?;
     }
     for (at, shape) in module.shapes.iter().enumerate() {
@@ -202,6 +205,23 @@ fn first(m: &Module, state: &ScopeState) -> Rule {
         need(m.same(m.shape(shape)?, &f.results), OTHER_SLOTS)?;
     }
     Ok(())
+}
+
+/// The engine gives it what is in a file, and takes what comes out for the state.
+fn turn(m: &Module, was: &Was) -> Rule {
+    let Some(turn) = was.turn else {
+        return Ok(());
+    };
+    let Of::State(state) = was.of else {
+        return Err("a scope has no value that could become another one");
+    };
+    let f = func(m, turn.func)?;
+    need(!f.pauses && !f.sets, "a turn pauses or sets state")?;
+    need(!f.inside, "a turn is in a scope")?;
+    let takes = &f.regs[..usize::from(f.inputs)];
+    need(m.same(m.shape(turn.shape)?, takes), OTHER_SLOTS)?;
+    let holds = m.holds(&m.states[state as usize]);
+    need(m.same(holds, &f.results), OTHER_SLOTS)
 }
 
 const OTHER_SLOTS: &str = "a value has other types than its shape";
@@ -1663,6 +1683,7 @@ mod tests {
             let all = all.iter().map(|&(of, name)| Was {
                 of,
                 name: name.into(),
+                turn: None,
             });
             let mut m = shaped();
             m.scopes.push(one(0));
@@ -1683,8 +1704,58 @@ mod tests {
         m.was = vec![Was {
             of: state,
             name: "a".into(),
+            turn: None,
         }];
         assert_eq!(check(m).err().map(|it| it.why), nothing);
+    }
+
+    #[test]
+    fn a_turn_makes_the_value_of_now_from_the_old_one() {
+        use crate::Turn;
+        let wrong = |of, change: fn(&mut Module)| {
+            let mut m = shaped();
+            m.scopes.push(Scope {
+                name: "Account".into(),
+                parent: 0,
+                key: vec![],
+                many: false,
+            });
+            // From an `int?` to a card
+            m.was = vec![Was {
+                of,
+                name: "a".into(),
+                turn: Some(Turn { shape: 3, func: 2 }),
+            }];
+            m.funcs.push(only(&[2, 0], &[4]));
+            change(&mut m);
+            check(m).err().map(|refused| refused.why)
+        };
+        let state = Of::State(0);
+        assert_eq!(wrong(state, |_| ()), None);
+        let scope = Some("a scope has no value that could become another one");
+        assert_eq!(wrong(Of::Scope(1), |_| ()), scope);
+        let does = Some("a turn pauses or sets state");
+        assert_eq!(wrong(state, |m| m.funcs[2].pauses = true), does);
+        assert_eq!(wrong(state, |m| m.funcs[2].sets = true), does);
+        let inside = |m: &mut Module| {
+            m.types.push(Type::Scope(1));
+            m.funcs[2] = only(&[7, 2, 0], &[4]);
+            m.funcs[2].inside = true;
+        };
+        assert_eq!(wrong(state, inside), Some("a turn is in a scope"));
+        let other = Some(OTHER_SLOTS);
+        assert_eq!(wrong(state, |m| m.funcs[2] = only(&[2], &[4])), other);
+        assert_eq!(wrong(state, |m| m.funcs[2] = only(&[0, 2], &[4])), other);
+        assert_eq!(wrong(state, |m| m.funcs[2] = only(&[2, 0], &[0])), other);
+        assert_eq!(wrong(state, |m| m.funcs[2] = only(&[2, 0], &[4, 0])), other);
+        assert_eq!(
+            wrong(state, |m| m.was[0].turn = Some(Turn { shape: 7, func: 2 })),
+            Some("there is no such shape")
+        );
+        assert_eq!(
+            wrong(state, |m| m.was[0].turn = Some(Turn { shape: 3, func: 3 })),
+            Some("a table names an unknown function")
+        );
     }
 
     #[test]

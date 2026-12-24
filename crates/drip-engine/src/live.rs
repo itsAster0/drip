@@ -24,7 +24,7 @@ use drip_code::border::{
 };
 use drip_code::needs::{ANSWER, has_block};
 use drip_code::views::{Hears, Held, PLACE, Told, open_in};
-use drip_code::{Checked, Of};
+use drip_code::{Checked, Of, Was};
 use notes::{Last, Notes};
 pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
@@ -108,6 +108,12 @@ pub enum Out {
     /// What the phone kept for the `saved` with this name is of a type that can't become the one it has now. So it got its first value.
     /// The old one stays on the phone until the script sets it.
     NoFit {
+        scope: u64,
+        state: u32,
+    },
+    /// What makes the `saved` with this name from the one of another type that the phone kept has a bug. So it got its first value, and
+    /// the old one stays as it is. The next start tries it again.
+    BadTurn {
         scope: u64,
         state: u32,
     },
@@ -778,10 +784,29 @@ impl<I: Interpreter> Live<I> {
                 }
             }
             let store = self.store.as_mut().expect("it's still there");
-            if let Err(state) = store.fetch(scope, first, &defaults) {
-                self.sources.does_not_fit(scope, first);
-                out.say(Out::NoFit { scope, state });
-            }
+            let said = match store.fetch(scope, first, &defaults) {
+                Ok(None) => continue,
+                Ok(Some((version, func))) => {
+                    let old = store.fetched(scope, first).expect("it was read").clone();
+                    let engine = &mut here(
+                        &self.scopes,
+                        &mut self.notes,
+                        &mut self.store,
+                        &mut self.views,
+                        self.lines,
+                        Some(out),
+                    );
+                    let new = self.vm.turn(version, func, &old, engine);
+                    let store = self.store.as_mut().expect("it's still there");
+                    let Err(state) = store.turned(scope, first, new) else {
+                        continue;
+                    };
+                    Out::BadTurn { scope, state }
+                }
+                Err(state) => Out::NoFit { scope, state },
+            };
+            self.sources.does_not_fit(scope, first);
+            out.say(said);
         }
     }
 }
@@ -794,19 +819,23 @@ fn all_keeps(module: &Checked) -> AllKeeps {
             private: state.private,
             place: state.place,
             from: module.starts_with(at).into_iter().collect(),
-            was: was(module, Of::State(at as u32)),
+            was: was(module, Of::State(at as u32))
+                .map(|it| (it.name.clone(), it.turn))
+                .collect(),
         })
     });
     let kinds = (1..).take(module.scopes.len());
     AllKeeps {
         states: states.collect(),
-        scopes: kinds.map(|kind| was(module, Of::Scope(kind))).collect(),
+        scopes: kinds
+            .map(|kind| was(module, Of::Scope(kind)))
+            .map(|all| all.map(|it| it.name.clone()).collect())
+            .collect(),
     }
 }
 
-fn was(module: &Checked, of: Of) -> Vec<String> {
-    let all = module.was.iter().filter(|it| it.of == of);
-    all.map(|it| it.name.clone()).collect()
+fn was(module: &Checked, of: Of) -> impl Iterator<Item = &Was> {
+    module.was.iter().filter(move |it| it.of == of)
 }
 
 /// For what runs in no task.
@@ -1044,7 +1073,9 @@ impl<I: Interpreter> Live<I> {
             };
             let rest = self.vm.run(number, &mut used, &mut here);
             *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
-            let undone = undo && rest == Rest::Stopped && task.notes.is_none();
+            // What it changed or told after its `Undo` counts.
+            let nothing = task.notes.is_none() && !self.views.has_told();
+            let undone = undo && rest == Rest::Stopped && nothing;
             undo = rest == Rest::Undo;
             match rest {
                 Rest::Open { parent, kind, key } => {

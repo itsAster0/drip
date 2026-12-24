@@ -489,6 +489,18 @@ pub struct Was {
     pub of: Of,
     /// Nothing right inside the same scope has it now.
     pub name: String,
+    /// For a `saved` that had another type under this name. Without it, what is there has to fit as it is.
+    pub turn: Option<Turn>,
+}
+
+/// Makes a value of now from one that had another type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Turn {
+    /// What the old value was, as an index in [`Module::shapes`]. The names of its records and enums don't count, because a release can't
+    /// have two types with one name.
+    pub shape: u16,
+    /// Takes the old value and gives the new one. It's in no scope, pauses nowhere and sets nothing.
+    pub func: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

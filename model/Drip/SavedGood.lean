@@ -215,12 +215,12 @@ theorem row_has (hm : r.m.check = true) {t : UInt16} (ht : r.m.ty t = some (.rec
   exact .row h1 (by rw [h2, h3]; exact Same.rfl (tables_good hm) ht)
 
 /-- All pairs lead to pairs that are there too. -/
-def Closed (m : Module) (old : List Old) (seen : List (Nat × UInt16)) : Prop :=
-  ∀ p ∈ seen, ∃ more, inside m old p.1 p.2 = some more ∧ ∀ q ∈ more, q ∈ seen
+def Closed (m : Module) (names : Bool) (old : List Old) (seen : List (Nat × UInt16)) : Prop :=
+  ∀ p ∈ seen, ∃ more, inside m names old p.1 p.2 = some more ∧ ∀ q ∈ more, q ∈ seen
 
-theorem compare_closed {old : List Old} : ∀ fuel left seen, compare m old fuel left seen = some all →
-    (∀ p ∈ seen, ∃ more, inside m old p.1 p.2 = some more ∧ ∀ q ∈ more, q ∈ seen ∨ q ∈ left) →
-    Closed m old all ∧ ∀ q, q ∈ seen ∨ q ∈ left → q ∈ all := by
+theorem compare_closed {old : List Old} : ∀ fuel left seen, compare m names old fuel left seen = some all →
+    (∀ p ∈ seen, ∃ more, inside m names old p.1 p.2 = some more ∧ ∀ q ∈ more, q ∈ seen ∨ q ∈ left) →
+    Closed m names old all ∧ ∀ q, q ∈ seen ∨ q ∈ left → q ∈ all := by
   intro fuel
   induction fuel with
   | zero =>
@@ -509,7 +509,7 @@ theorem zip_mem {a : List α} {b : List β} {f : β → γ} : ∀ {p}, p ∈ a.z
   exact List.mem_map.mpr ⟨p, hp, rfl⟩
 
 /-- **What is read for a shape has the types of its slots.** -/
-theorem value_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) : ∀ fuel {w : World} {o n}, (o, n) ∈ seen →
+theorem value_good (hm : r.m.check = true) (hc : Closed r.m named r.old seen) : ∀ fuel {w : World} {o n}, (o, n) ∈ seen →
     Reads r seen w (r.value fuel o n) (Slots r n) := by
   intro fuel
   induction fuel with
@@ -706,7 +706,7 @@ theorem value_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) : ∀ fu
 def Defaults (m : Module) (w : World) (defaults : Nat → Option (Array Value)) : Prop :=
   ∀ (k : Nat) f values, m.funcs[k]? = some f → defaults k = some values → Results m w f.results values
 
-theorem each_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) {to : Nat → Option Field} : ∀ (fields : List (ByteArray × Nat)) (at_ : Nat) {w : World},
+theorem each_good (hm : r.m.check = true) (hc : Closed r.m named r.old seen) {to : Nat → Option Field} : ∀ (fields : List (ByteArray × Nat)) (at_ : Nat) {w : World},
     (∀ (i : Nat) one f, fields[i]? = some one → to (at_ + i) = some f → (one.2, f.shape) ∈ seen) →
     Reads r seen w (r.eachField fuel to fields at_) fun w got =>
       ∀ (i : Nat) values, got[i]? = some (some values) → ∃ f, to (at_ + i) = some f ∧ Slots r f.shape w values := by
@@ -773,7 +773,7 @@ theorem Fits.flat {types : Field → List (Option Ty)} {give : Field → Option 
     subst e
     exact (hg f (by simp) a h1).append (ih (fun f hf => hg f (by simp [hf])) h2)
 
-theorem fields_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) (hd : ∀ w', Grows w w' → Defaults r.m w' r.defaults) (hp : (o, n) ∈ seen)
+theorem fields_good (hm : r.m.check = true) (hc : Closed r.m named r.old seen) (hd : ∀ w', Grows w w' → Defaults r.m w' r.defaults) (hp : (o, n) ∈ seen)
     (hs : r.m.shapes[n.toNat]? = some shape) (ht : shape.slots[0]?.bind r.m.ty = some (.record record)) :
     Reads r seen w (r.fields fuel o n) fun w values => ∃ types, r.m.fieldsOf record = some types ∧ Fits r.m w (types.toList.map r.m.ty) values := by
   obtain ⟨more, hin, hmore⟩ := hc _ hp
@@ -852,7 +852,7 @@ theorem fill_good (h : WorldGood w) (hrow : w.rows[n]? = some row) (ht : row.mod
     exact .inr ⟨(h.rows _ _ hrow).1, types, ht, hf.fields.grow g⟩
   · exact .inl hj
 
-theorem records_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) : ∀ fuel at_ {w : World}, (∀ w', Grows w w' → Defaults r.m w' r.defaults) →
+theorem records_good (hm : r.m.check = true) (hc : Closed r.m named r.old seen) : ∀ fuel at_ {w : World}, (∀ w', Grows w w' → Defaults r.m w' r.defaults) →
     Reads r seen w (r.records fuel at_) fun _ _ => True := by
   intro fuel
   induction fuel with
@@ -881,7 +881,7 @@ theorem records_good (hm : r.m.check = true) (hc : Closed r.m r.old seen) : ∀ 
 
 /-- **Reading what an older release saved never gives a value of a wrong type.** It holds for any bytes, also those that no release ever wrote. -/
 theorem saved_good (hm : m.check = true) (hw : WorldGood w) (hd : Defaults m w defaults)
-    (h : read m root entries defaults w fuel = some (values, s)) :
+    (h : read m names root entries defaults w fuel = some (values, s)) :
     WorldGood s.world ∧ Grows w s.world ∧ ∃ shape, m.shapes[root.toNat]? = some shape ∧ Results m s.world shape.slots values := by
   have hd : ∀ w', Grows w w' → Defaults m w' defaults := fun _ g k f values h1 h2 => (hd k f values h1 h2).grow g
   unfold read at h
@@ -902,7 +902,7 @@ theorem saved_good (hm : m.check = true) (hw : WorldGood w) (hd : Defaults m w d
 /-- So the state that it was saved for can hold it, and every version that shares that state can read it (`state_read`). -/
 theorem state_good (hm : m.check = true) (hw : WorldGood w) (hd : Defaults m w defaults) (hp : PlacesGood m w places)
     (hk : m.stateAt k = some (state, types)) (hg : places[k]? = some g) (hs : state.saved = some root)
-    (h : read m root entries defaults w fuel = some (values, s)) : WorldGood s.world ∧ StateFits s.world g values := by
+    (h : read m names root entries defaults w fuel = some (values, s)) : WorldGood s.world ∧ StateFits s.world g values := by
   obtain ⟨h1, h2, shape, h3, h4⟩ := saved_good hm hw hd h
   refine ⟨h1, state_write (hp.grow h2) hk hg ?_⟩
   obtain ⟨x, hx, h⟩ := Option.bind_eq_some_iff.mp hk

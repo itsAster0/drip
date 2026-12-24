@@ -451,7 +451,7 @@ impl Vm {
                 {
                     continue;
                 }
-                let (task, good) = self.run_alone(version, state.func, scope, engine);
+                let (task, good) = self.run_alone(version, state.func, &[scope], engine);
                 if good {
                     let count = usize::from(state.count);
                     let open = self.world.open_mut(scope).expect("nothing closed it");
@@ -473,17 +473,17 @@ impl Vm {
         bugs
     }
 
-    /// Runs a function that takes this scope or nothing, and gives a value. Whether it ended well comes with it.
+    /// Runs a function that takes these or nothing, and gives a value. Whether it ended well comes with it.
     fn run_alone(
         &mut self,
         version: usize,
         func: u32,
-        scope: u64,
+        inputs: &[u64],
         engine: &mut impl Engine,
     ) -> (Task, bool) {
         let mut task = self.new_task(0, version, func as usize);
-        // Without inputs, nothing reads this register before it's set.
-        task.stack[FIRST] = scope;
+        // Without inputs, nothing reads these registers before they are set.
+        task.stack[FIRST..][..inputs.len()].copy_from_slice(inputs);
         // The task that opens this scope still has to know which records are its own.
         task.epoch = 0;
         let good = self.resume(&mut task, &mut 0, engine) == Rest::Done;
@@ -673,10 +673,9 @@ impl Interpreter for Vm {
         engine: &mut impl Engine,
     ) -> Option<Vec<Value>> {
         let version = self.world.version(version);
-        let (task, good) = self.run_alone(version, func, 0, engine);
+        let (task, good) = self.run_alone(version, func, &[0], engine);
         let of = &self.world.versions[version];
-        let results = of.module.funcs[func as usize].results.iter();
-        let results: Vec<u16> = results.map(|&ty| of.types[usize::from(ty)]).collect();
+        let results: Vec<u16> = of.results(func as usize).collect();
         let values = task.stack[FIRST - results.len()..].iter().zip(results);
         let values = values.map(|(&value, ty)| {
             self.heap
@@ -689,6 +688,30 @@ impl Interpreter for Vm {
         self.end_event();
         self.recycle(task);
         values
+    }
+
+    fn turn(
+        &mut self,
+        version: u64,
+        func: u32,
+        old: &Kept,
+        engine: &mut impl Engine,
+    ) -> Option<Kept> {
+        let version = self.world.version(version);
+        let of = &self.world.versions[version];
+        let code = &of.module.funcs[func as usize];
+        let inputs = code.regs[..usize::from(code.inputs)].iter();
+        let inputs: Vec<u16> = inputs.map(|&ty| of.types[usize::from(ty)]).collect();
+        let results: Vec<u16> = of.results(func as usize).collect();
+        let inputs = self.kept(old, &inputs)?;
+        let (task, good) = self.run_alone(version, func, &inputs, engine);
+        let values = task.stack[FIRST - results.len()..].iter();
+        let values = values.copied().zip(results);
+        // After a bug there are no results to look at.
+        let new = if good { self.keep(values) } else { None };
+        self.end_event();
+        self.recycle(task);
+        new
     }
 
     fn begin(

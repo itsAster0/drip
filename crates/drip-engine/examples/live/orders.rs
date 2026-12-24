@@ -1,5 +1,5 @@
 //! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, a source with
-//! inputs, and a source with its times. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
+//! inputs, a source with its times, and one that only one version has. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
 use crate::toy::{ANSWERS, App, Ins, Managed, Module, Tells, View, number};
 use drip_code::border::Value;
@@ -371,6 +371,75 @@ fn order_life(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()>
     writeln!(out, "rest: {}", app.after(&said))
 }
 
+/// An event waits for source 10 with `get()`. Without the source, function 10 is a `single fn`. As `gets` in the model
+fn gets(has: bool) -> Module {
+    use Ins::*;
+    let get = vec![
+        Call(1, 5, 0, false),
+        Single(1, 10, 0, 0, false),
+        if has { Read(1, 0, 10) } else { Add(1, 1, 0) },
+        Write(0, 12, 1),
+        Done(0),
+    ];
+    let count = vec![Read(1, 0, 15), Add(1, 1, 1), Write(0, 15, 1), Done(0)];
+    let own: &[u32] = if has { &[10, 11, 13, 14] } else { &[] };
+    let source = Managed {
+        kind: 0,
+        name: 10,
+        updated: 11,
+        old: 13,
+        loading: 14,
+        fresh: None,
+        keep: None,
+    };
+    Module {
+        states: [12, 15].iter().chain(own).map(|&it| (0, it, 0)).collect(),
+        funcs: vec![
+            (1, get),
+            (9, count),
+            (10, vec![Call(1, 7, 0, false), Done(1)]),
+        ],
+        after: vec![(0, 9)],
+        sources: Vec::from_iter(has.then_some(source)),
+        ..Module::default()
+    }
+}
+
+fn order_get(out: &mut impl Write, has: &str, steps: &[&str]) -> io::Result<()> {
+    writeln!(out, "{has}: {}", steps.join(" "))?;
+    let mut app = App::new(gets(has != "new"));
+    app.tick(1_000_000);
+    // The calls of the event, and those of the source
+    let (mut calls, mut fetches) = (vec![], vec![]);
+    let ends = ["more", "more", "rest"];
+    for &step in steps.iter().chain(&ends) {
+        match step {
+            "start" | "again" => app.event(1, 1, 0),
+            "load" => app.load(gets(has != "old"), false),
+            _ => {}
+        }
+        if step == "first" || ends.contains(&step) {
+            calls.iter().for_each(|&call| app.answer(call, Some(0)));
+        }
+        if step == "second" || ends.contains(&step) {
+            let answers = fetches.iter().zip(101..);
+            answers.for_each(|(&call, answer)| app.answer(call, Some(answer)));
+        }
+        let said = app.said();
+        for heard in &said {
+            match *heard {
+                Out::Start {
+                    call, effect: 5, ..
+                } => calls.push(call),
+                Out::Start { call, .. } => fetches.push(call),
+                _ => {}
+            }
+        }
+        writeln!(out, "{step}: {}", app.after(&said))?;
+    }
+    Ok(())
+}
+
 /// The home page is always there. An event of the account asks page 2, whose answer comes at once (5) or after a call (6).
 fn asking() -> Module {
     use Ins::*;
@@ -483,6 +552,12 @@ pub fn print(out: &mut impl Write) -> io::Result<()> {
     for how in ["good", "fails"] {
         orders(&mut Vec::new(), &steps, &mut |steps| {
             order_life(out, how, steps)
+        })?;
+    }
+    let steps = ["start", "again", "first", "second", "load"];
+    for has in ["both", "old", "new"] {
+        orders(&mut Vec::new(), &steps, &mut |steps| {
+            order_get(out, has, steps)
         })?;
     }
     let steps = ["five", "six", "answers", "leave5", "leave6", "ends", "back"];

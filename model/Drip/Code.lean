@@ -183,10 +183,18 @@ inductive Of where
   | state (k : UInt32)
   deriving Inhabited
 
+/-- What makes the value of a state from one that had another type under its old name -/
+structure Turn where
+  /-- The old type -/
+  shape : UInt16 := 0
+  func : UInt32 := 0
+  deriving Inhabited
+
 /-- A name that a `saved`, or a scope, had in an older release -/
 structure Was where
   of : Of := default
   name : String := ""
+  turn : Option Turn := none
   deriving Inhabited
 
 structure Module where

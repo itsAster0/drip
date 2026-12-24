@@ -186,7 +186,8 @@ impl<'a> Checker<'a> {
             }
             let mut add = |span: Span, means: Means| marks.push(Mark { file, span, means });
             let node = self.nodes[id];
-            let declared = !self.decls[id].name.is_empty() && !matches!(node, Node::Built(..));
+            let declared = !self.decls[id].name.is_empty()
+                && !matches!(node, Node::Built(..) | Node::Turn(..));
             if let Some(&(effect, at)) = answers.get(&id) {
                 add(self.decls[id].span, Means::Part(effect, at));
             } else if declared {
@@ -353,6 +354,7 @@ pub(crate) fn fields_of<'a>(node: Node<'a>) -> &'a [tree::Field] {
         Node::Screen(it) => &it.inputs,
         Node::View(it) | Node::Built(it, _) => &it.inputs,
         Node::Behavior(it) => &it.inputs,
+        Node::Turn(it, _) => &it.inputs,
         _ => &[],
     }
 }

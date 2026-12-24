@@ -2,13 +2,13 @@
 //! can't be, nothing changes, and the reason says what to do.
 
 use crate::check::marks::{At, Means};
-use crate::check::{Checked, Source};
+use crate::check::{Checked, Node, Source};
 use crate::error::{Edit, Error, Span};
 use crate::made::{Runs, check_and_make};
 use crate::meaning::{Named, Which, noted};
 use crate::memo::read_once;
 use crate::texts::{Texts, renamed};
-use crate::tree::{ItemKind, Path, Stmt, StmtKind};
+use crate::tree::{ItemKind, Stmt, StmtKind, Was};
 use crate::typed::*;
 use crate::words::{Kind, split};
 use std::collections::HashSet;
@@ -125,6 +125,14 @@ impl Renames<'_> {
             if (self.sources.len()..self.sources.len() + made.len()).contains(&place.0) {
                 let name = &made[place.0 - self.sources.len()].name;
                 return Err(format!("`{old}` was made by `{name}`. Give a new name to what it's made from"));
+            }
+            let olds = noted.c.nodes.iter().enumerate();
+            let mut olds = olds.filter_map(|(id, node)| match node {
+                Node::Turn(it, _) => Some((noted.c.decls[id].file, it.inputs[0].name.span)),
+                _ => None,
+            });
+            if olds.any(|it| it == place) {
+                return Err(format!("Phones have a value under the name `{old}`, so it stays"));
             }
             let home = noted.c.files.get(place.0);
             match home.map(|it| it.from) {
@@ -369,8 +377,8 @@ impl Renames<'_> {
     /// Where the old name goes, and whether others stand there already.
     fn place_for_was(&self, (file, span): At) -> Option<(usize, bool)> {
         let text = self.sources[file].text;
-        let after = |was: &[Path], end: usize| match was {
-            [first, ..] => (first.span.start, true),
+        let after = |was: &[Was], end: usize| match was {
+            [first, ..] => (first.path.span.start, true),
             [] => (end, false),
         };
         let statement = |it: &Stmt| match &it.kind {
@@ -437,12 +445,20 @@ fn saved_with(app: &App, names: &HashSet<&str>, means: &Means) -> Option<String>
         _ => return None,
     };
     let released = |id: Id| {
-        let was = app.decls[id].was.iter().map(|it| &**it);
+        let was = app.decls[id].was.iter().map(|it| &*it.name);
         names.contains(&*app.path(id)) || was.into_iter().any(|it| names.contains(it))
     };
+    // The old types count too: a phone can still have a value of one.
     let mut all = crate::build::saved(app).into_iter();
-    let found = all.find(|(id, ty)| released(*id) && holds(app, ty, wanted));
-    found.map(|it| app.path(it.0))
+    let found = all.find(|it| {
+        released(it.id)
+            && it
+                .was
+                .iter()
+                .chain([&it.now])
+                .any(|ty| holds(app, ty, wanted))
+    });
+    found.map(|it| app.path(it.id))
 }
 
 /// Whether a value of this type has one of that declaration somewhere in it.
