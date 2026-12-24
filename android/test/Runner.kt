@@ -62,8 +62,10 @@ class Runner : Instrumentation() {
             val result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
-                File(targetContext.noBackupFilesDir, "releases").deleteRecursively()
+                for (name in listOf("releases", "releases.looked")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
                 drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.looks.clear()
+                drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })

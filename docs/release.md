@@ -171,8 +171,25 @@ them. A script has no part in it, so a broken one can't stop its own repair. The
 3. A whole file counts only when its hash is right. Otherwise all of it is thrown away. Pieces aren't synced, because the hash also
    finds what a loss of power did to them.
 
-The native code stops reading at `most`, gives only the bytes of a good answer (200 or 206), and takes 404 for the list as "nothing
-new". The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
+The turn is in the name, so that a plain server still has the release with a new key for phones that don't know it yet.
+
+[Server.kt](../android/engine/Server.kt) asks for the bytes. An app gives the address of the folder, and nothing more: `Updates(context, "https://..")`.
+
+| Decision | Reason |
+|---|---|
+| It looks **at the start and each time the user comes back**, but not within 30 minutes of the last look that went through | A repair arrives soon, and a user who changes between two apps doesn't ask each time. A look costs one small file |
+| **After a crash, the next start looks at once.** The time of the last look is only on the disk while the app is in the background | That is when a repair is needed most |
+| An engine that can't go on makes it look at once too | The user sees a page with "Try again", and that can already be the repaired release |
+| After a look that didn't go through, a minute passes before the next one | Being offline costs nothing, and a server that is broken gets some rest |
+| The first look waits for the first screen, for up to 3 seconds. Not after a crash | What the app itself fetches first comes first |
+| Only 200 and 206 are good. 404 for the list means that there is nothing new, and for a file it's an error | A list that names a file which isn't there was copied to the server too early |
+| Another address in an answer is never followed | The network of a hotel answers like that, and the app should only ask the server that it was built for |
+| It stops at `most` bytes, and 15 seconds without a byte end it | A bad server can't fill the phone, or keep a look open for ever by saying nothing |
+| Only `https`, except on the phone itself, for tests | The signature protects the release. This keeps others from seeing which app a phone has and which release it gets |
+| The server hears `drip` as the name of the client | Android's own name for it has the phone's model in it |
+
+A server that sends a byte every 14 seconds keeps a look open for long. It holds up nothing but that look. The app needs the permission INTERNET for all
+this, and `drip release` warns when it's missing.
 
 ## `drip release`
 
@@ -313,7 +330,6 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- The requests of the download in the app's native code. `Updates.look` has everything but the network.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

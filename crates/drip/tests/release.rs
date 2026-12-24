@@ -250,6 +250,21 @@ fn only_what_needs_the_store_goes_there() {
 }
 
 #[test]
+fn updates_need_the_internet_whatever_the_scripts_do() {
+    let project = Project::new("internet");
+    project.write("app.drip", "saved a = 1\nfn main() { a += 1 }\n");
+    let text = project.release();
+    assert!(!text.contains("Warning"), "{text}");
+    project.write("AndroidManifest.xml", &manifest(&[]));
+    let text = project.release();
+    let line = "add this line to AndroidManifest.xml: <uses-permission android:name=\"android.permission.INTERNET\" />";
+    assert!(
+        text.contains("its phones never get an update") && text.contains(line),
+        "{text}"
+    );
+}
+
+#[test]
 fn each_build_gets_the_release_that_fits() {
     let project = Project::new("scanner");
     project.release();

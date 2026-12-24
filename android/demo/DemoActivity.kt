@@ -71,7 +71,7 @@ class DemoActivity : Activity(), Phone {
         val app = intent.getStringExtra("app") ?: "demo"
         when {
             old != null -> engine.attach(this)
-            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, app), this)
+            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server, app) { Log.i("drip", it); looks += it }, this)
             else -> engine.start(assets.open(app).use { it.readBytes() }, this)
         }
         renderer.open()
@@ -148,6 +148,12 @@ class DemoActivity : Activity(), Phone {
 
         /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
         var settings: (Configuration.() -> Unit)? = null
+
+        /** Where the app looks for updates. */
+        var server: String? = null
+
+        /** What became of each look. */
+        val looks = java.util.concurrent.CopyOnWriteArrayList<String>()
 
         /** What went wrong since the process began. */
         val troubles = java.util.concurrent.CopyOnWriteArrayList<String>()

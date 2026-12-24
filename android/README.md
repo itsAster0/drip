@@ -21,7 +21,8 @@ own library, and needs Android 8 (API 26) or newer.
 and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs/release.md#the-download). It calls `present`, `measure`, `said`, `seal` and
 `unseal` of `Engine.kt`, and `wants` and `verify` of `Updates.kt`.
 
-- **An app with updates** gives `Updates(context)` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of its assets.
+- **An app with updates** gives `Updates(context, "https://..")` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of
+  its assets, and what is in `release/server` is at that address.
   In `Phone.failed`, ask `engine.goesBack` first. When it's true, a new release has failed before anyone saw it, and another engine begins at once.
 - **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
   of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.

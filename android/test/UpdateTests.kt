@@ -4,8 +4,13 @@ import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.engine.Updates
 import drip.engine.Want
+import java.io.File
 import java.io.FileNotFoundException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
 import java.nio.ByteBuffer
+import java.util.concurrent.CopyOnWriteArrayList
 
 /** What a server has after so many releases. `tools/apk` made them, and `android/demo/updates` has their sources. */
 private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = { _, bytes -> bytes }) = { want: Want, piece: (Long, ByteArray, Int) -> Unit ->
@@ -20,7 +25,7 @@ private fun World.server(number: Int, change: (Want, ByteArray) -> ByteArray = {
     }
 }
 
-private fun World.updates() = Updates(runner.targetContext, "updates")
+private fun World.updates() = Updates(runner.targetContext, assets = "updates")
 private fun World.brings(number: Int) = check(updates().look(server(number))) { "release $number didn't come" }
 
 private fun World.refuses(why: String, get: (Want, (Long, ByteArray, Int) -> Unit) -> Boolean) {
@@ -44,6 +49,68 @@ private fun World.hits(words: String) {
         IntArray(2).also(part::getLocationInWindow).let { (x, y) -> x + part.width / 2 to y + part.height / 2 }
     }
     tap(at.first, at.second)
+}
+
+/** A web server on the phone itself, with what `tools/apk` made after so many releases. */
+private class Folder(private val world: World, var number: Int) : AutoCloseable {
+    private val socket = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+
+    /** Each request: the path without the names, and what it asked for of it. */
+    val asked = CopyOnWriteArrayList<String>()
+
+    /** What it answers in place of the file, by the path. */
+    var says: (String) -> String? = { null }
+
+    /** Closes the connection after so many bytes of a file. */
+    var cut = Int.MAX_VALUE
+    var knowsRange = true
+
+    init {
+        Thread {
+            while (true) {
+                val one = try {
+                    socket.accept()
+                } catch (_: java.io.IOException) {
+                    break
+                }
+                try {
+                    one.use(::answer)
+                } catch (_: java.io.IOException) {
+                    // Whoever asked has gone.
+                }
+            }
+        }.start()
+        DemoActivity.server = "http://127.0.0.1:${socket.localPort}/updates"
+    }
+
+    private fun answer(one: Socket) {
+        val lines = one.getInputStream().bufferedReader()
+        val path = lines.readLine().split(" ")[1].removePrefix("/updates/")
+        val said = generateSequence { lines.readLine().takeIf(String::isNotEmpty) }.associate { it.substringBefore(": ").lowercase() to it.substringAfter(": ") }
+        val from = said["range"]?.removePrefix("bytes=")?.removeSuffix("-")?.toInt() ?: 0
+        asked += (if (path.startsWith("files/")) "file" else "list") + (if (from > 0) " $from" else "")
+        same("drip identity", "${said["user-agent"]} ${said["accept-encoding"]}", "what the server hears of the phone")
+        val out = one.getOutputStream()
+        fun say(text: String) = out.write(text.toByteArray())
+        says(path)?.let { return say("HTTP/1.1 $it\r\nContent-Length: 0\r\n\r\n") }
+        val all = try {
+            world.runner.context.assets.open("server/$number/$path").use { it.readBytes() }
+        } catch (_: FileNotFoundException) {
+            return say("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n")
+        }
+        val start = if (knowsRange) from else 0
+        say(if (start > 0) "HTTP/1.1 206 Part\r\nContent-Range: bytes $start-${all.size - 1}/${all.size}\r\n" else "HTTP/1.1 200 OK\r\n")
+        say("Content-Length: ${all.size - start}\r\n\r\n")
+        out.write(all, start, if (path.startsWith("files/")) minOf(cut, all.size - start) else all.size - start)
+    }
+
+    override fun close() = socket.close()
+}
+
+/** What became of the next look. */
+private fun World.looks(at: Int): String {
+    until("look $at") { DemoActivity.looks.size > at }
+    return DemoActivity.looks[at]
 }
 
 val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -135,5 +202,122 @@ val updateTests: List<Pair<String, World.() -> Unit>> = listOf(
         restart()
         good("One 0", 1)
         brings(2)
+    },
+
+    "updates: the app's own code brings one from a server, and doesn't ask too often" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            restart()
+            same("an update is here for the next start", looks(0))
+            same(listOf("list", "file"), server.asked.toList())
+            restart()
+            good("Two 0", 2)
+            for (way in 1..2) main {
+                activity.engine.background()
+                activity.engine.active()
+            }
+            Thread.sleep(500)
+            same(2, server.asked.size, "requests")
+            // Half an hour later.
+            server.number = 5
+            val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+            restart { note.writeText("${note.readText().toLong() - 30 * 60_000}") }
+            good("Two 0", 2)
+            same("an update is here for the next start", looks(1))
+            restart()
+            good("Five 0", 5)
+            // The app ends without a word, so nothing says that all was well.
+            restart { check(note.delete()) { "no note" } }
+            same("there is no update", looks(2))
+        }
+    },
+
+    "updates: a download that was cut off goes on where it was" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            server.cut = 5000
+            restart()
+            check(looks(0).startsWith("no update: ")) { looks(0) }
+            server.cut = 1000
+            restart()
+            check(looks(1).startsWith("no update: ")) { looks(1) }
+            server.cut = Int.MAX_VALUE
+            restart()
+            same("an update is here for the next start", looks(2))
+            same(listOf("list", "file", "list", "file 5000", "list", "file 6000"), server.asked.toList())
+            restart()
+            good("Two 0", 2)
+            // Another server sends all of it again.
+            server.number = 5
+            server.cut = 5000
+            server.knowsRange = false
+            val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+            restart { note.delete() }
+            check(looks(3).startsWith("no update: ")) { looks(3) }
+            server.cut = Int.MAX_VALUE
+            restart()
+            same("an update is here for the next start", looks(4))
+            same(listOf("file", "list", "file 5000"), server.asked.takeLast(3))
+            restart()
+            good("Five 0", 5)
+        }
+    },
+
+    "updates: a server that says anything else changes nothing" to {
+        good("One 0", 1)
+        Folder(this, 2).use { server ->
+            var at = 0
+            for ((said, why) in listOf(
+                "404 No" to "there is no update", "500 Broken" to "no update: the server said 500",
+                "302 Sign in\r\nLocation: http://127.0.0.1:1/" to "no update: the server said 302",
+                "206 Part\r\nContent-Range: bytes 7-9/10" to "no update: the server said 206", "200 OK" to "no update: the signature is wrong",
+            )) {
+                server.says = { said }
+                val note = File(runner.targetContext.noBackupFilesDir, "releases.looked")
+                restart { note.delete() }
+                same(why, looks(at++))
+            }
+            // The list is there and its file isn't.
+            server.says = { path -> "404 No".takeIf { path.startsWith("files") } }
+            restart()
+            same("no update: the server said 404", looks(at++))
+            good("One 0", 1)
+        }
+        restart()
+        until("a server that is gone") { DemoActivity.looks.size > 6 }
+        check("no update: " in DemoActivity.looks[6]) { "${DemoActivity.looks}" }
+        good("One 0", 1)
+    },
+
+    "updates: an engine that can't go on still gets its repair" to {
+        good("One 0", 1)
+        brings(2)
+        restart()
+        good("Two 0", 2)
+        Folder(this, 5).use { server ->
+            server.says = { "404 No" }
+            restart()
+            same("there is no update", looks(0))
+            restart()
+            good("Two 0", 2)
+            server.says = { null }
+            // It just looked, and does it again because of this.
+            activity.engine.deliver(ByteBuffer.allocateDirect(2).put(1).put(2).apply { flip() })
+            same("an update is here for the next start", looks(1))
+            hits("Try again")
+            good("Five 0", 5)
+        }
+    },
+
+    "updates: only a safe address is one" to {
+        for (bad in listOf("http://example.com/", "http://127.0.0.1.example.com/", "http://127.0.0.1@example.com/", "ftp://127.0.0.2/")) {
+            val said = try {
+                "${Updates(runner.targetContext, bad, "updates")}"
+            } catch (error: IllegalArgumentException) {
+                "${error.message}"
+            }
+            check("come over https" in said) { "$bad: $said" }
+        }
+        Updates(runner.targetContext, "https://example.com/updates", "updates")
     },
 )

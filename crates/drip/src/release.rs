@@ -21,6 +21,9 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+/// The app's own code asks for updates, whatever its scripts do.
+const FOR_UPDATES: &str = "android.permission.INTERNET";
+
 type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
 pub fn keys(file: &str) -> bool {
@@ -507,7 +510,8 @@ impl<'a> Scripts<'a> {
         }
         let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
         let idle = manifest.permissions.iter();
-        let idle = idle.filter(|it| !used.contains(it) && !manifest.own.contains(*it));
+        let idle = idle
+            .filter(|it| !used.contains(it) && !manifest.own.contains(*it) && *it != FOR_UPDATES);
         let idle = idle.map(|it| {
             format!(
                 "Warning: the app has the permission {it}, and nothing in its scripts uses it. The store will ask why\n  \
@@ -515,7 +519,15 @@ impl<'a> Scripts<'a> {
                 line_for(it)
             )
         });
-        Ok(idle.collect())
+        let mut all: String = idle.collect();
+        if !manifest.permissions.contains(FOR_UPDATES) {
+            all += &format!(
+                "Warning: the app doesn't have the permission {FOR_UPDATES}, so its phones never get an update over the air\n  \
+                 Fix: add this line to AndroidManifest.xml: {}\n",
+                line_for(FOR_UPDATES)
+            );
+        }
+        Ok(all)
     }
 }
 
