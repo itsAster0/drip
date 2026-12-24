@@ -84,11 +84,17 @@ impl<'a> Reader<'a> {
         Ok(count)
     }
 
-    pub fn text(&mut self) -> Result<String, usize> {
+    /// Bytes with their length before them.
+    pub fn part(&mut self) -> Result<&'a [u8], usize> {
         let (size, from) = (self.count()?, self.at);
         self.at += size;
-        let text = std::str::from_utf8(&self.bytes[from..self.at]);
-        Ok(text.map_err(|_| from)?.into())
+        Ok(&self.bytes[from..self.at])
+    }
+
+    pub fn text(&mut self) -> Result<String, usize> {
+        let part = self.part()?;
+        let text = std::str::from_utf8(part);
+        Ok(text.map_err(|_| self.at - part.len())?.into())
     }
 
     pub fn all(&mut self, depth: usize) -> Result<Vec<Value>, usize> {

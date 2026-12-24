@@ -11,7 +11,7 @@ use drip_engine::saved::Saved;
 use drip_engine::timers::Timers;
 use drip_plugin::Plugins;
 use drip_vm::{Limits, Vm};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
@@ -245,6 +245,8 @@ impl App {
                 self.live.begin_again();
                 self.has_window = false;
             }
+            // Only for the release.
+            News::Drawn => {}
         }
         self.settle(phone);
     }
@@ -399,6 +401,20 @@ impl App {
         Ok(())
     }
 
+    /// Whether the renderer has a screen with something in it.
+    pub fn shows_something(&self) -> bool {
+        self.has_window && self.live.shows_something()
+    }
+
+    /// The release stays, so what it saved may go to the disk, and what is `gone` leaves it.
+    pub fn stays(&mut self, gone: BTreeSet<String>) {
+        if let Some(saved) = self.live.saved() {
+            saved.let_go();
+        }
+        self.live.remove_gone(gone);
+        self.untidy = true;
+    }
+
     /// Does some cleanup when there is time, and says whether there is more to do.
     pub fn clean(&mut self) -> bool {
         self.untidy = self.untidy && self.live.clean(CLEAN);
@@ -488,6 +504,9 @@ pub mod tests {
         pub troubles: Vec<String>,
         /// How often another renderer took over.
         pub swaps: usize,
+        /// The number of each release that was told, and whether it was new.
+        pub releases: Vec<(u64, bool)>,
+        pub firsts: usize,
     }
 
     impl Measure for Test {
@@ -514,6 +533,8 @@ pub mod tests {
                 Say::Tell { effect, inputs } => self.told.push((effect.into(), inputs.to_vec())),
                 Say::Cancel { call } => self.cancelled.push(call),
                 Say::Trouble(why) => self.troubles.push(why.into()),
+                Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
+                Say::First => self.firsts += 1,
                 Say::Renderer => {
                     self.window = Window::default();
                     self.swaps += 1;

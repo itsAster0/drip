@@ -1,6 +1,7 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
 use crate::app::{App, Now, Rust, load};
+use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
 use drip_engine::saved::{Folders, Saved, Vault};
@@ -43,7 +44,7 @@ impl From<Told> for News {
     }
 }
 
-fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -119,11 +120,19 @@ impl Drop for Ends {
     }
 }
 
+/// What an engine works with.
+pub enum Runs<'a> {
+    /// One module and never another one.
+    Module(&'a [u8]),
+    /// The newest good release, or the one inside the app.
+    Releases(Inside),
+}
+
 /// Works until the inbox is closed or the user leaves the app. An error says why it can't go on. All that
 /// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
-    module: &[u8],
+    runs: Runs,
     folders: &Folders,
     vault: impl Vault,
     plugins: impl FnOnce(drip_plugin::App) -> P,
@@ -137,11 +146,20 @@ pub fn run<P: Plugins + 'static>(
             run: began.elapsed(),
         }
     };
-    let module = load(module)?;
     // It goes after the app, which writes the last values when it goes.
     let _using = Using::new(folders.files);
+    let (mut release, module) = match runs {
+        Runs::Module(module) => (None, load(module)?),
+        Runs::Releases(inside) => {
+            let (release, module) = Running::start(inside, &mut |it| phone.say(it))?;
+            (release, load(&module)?)
+        }
+    };
     let saved = Saved::open(folders, vault);
-    let saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    let mut saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    if release.as_ref().is_some_and(Running::is_new) {
+        saved.hold();
+    }
     let outside = inbox.clone();
     let own = drip_plugin::App::new(move |told| outside.send(Came::Told(told)));
     let _ends = Ends(own.clone());
@@ -169,9 +187,15 @@ pub fn run<P: Plugins + 'static>(
                         let news =
                             read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
                         let leaves = news == News::Background;
+                        if let (News::Drawn, Some(release)) = (&news, &mut release) {
+                            release.drawn();
+                        }
                         app.hear(news, phone);
                         if leaves {
                             app.flush(phone);
+                            if let Some(release) = &mut release {
+                                release.went_well(&mut |it| phone.say(it));
+                            }
                         }
                     }
                     Came::Told(told) => app.hear(told.into(), phone),
@@ -182,13 +206,25 @@ pub fn run<P: Plugins + 'static>(
             break;
         }
         app.present(phone)?;
+        if let Some(release) = &mut release {
+            if app.shows_something() {
+                release.given(&mut |it| phone.say(it));
+            }
+            if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
+                app.stays(gone);
+            }
+        }
         // The first round only shows. Cleanup waits until nothing else came.
         let more = if idle { app.clean() } else { true };
         most = if more {
             Some(Duration::ZERO)
         } else {
-            app.rests(now())
+            let release = release.as_ref().and_then(|it| it.rests(began.elapsed()));
+            app.rests(now()).into_iter().chain(release).min()
         };
+    }
+    if let Some(release) = &mut release {
+        release.ended(&mut |it| phone.say(it));
     }
     Ok(())
 }
@@ -256,7 +292,7 @@ mod tests {
         };
         let ended = run(
             inbox,
-            app,
+            Runs::Module(app),
             &folders,
             ToyVault::default(),
             Plugins::new,
@@ -425,7 +461,7 @@ mod tests {
         });
         run(
             &inbox,
-            &app,
+            Runs::Module(&app),
             &folders,
             ToyVault::default(),
             Plugins::new,
