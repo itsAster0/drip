@@ -141,8 +141,10 @@ impl App {
         let mut at = 0;
         while at < self.files.len() {
             for item in read(&self.files[at].text).file.items {
-                let ItemKind::Use(name) = item.kind else {
-                    continue;
+                let name = match item.kind {
+                    ItemKind::Use(name) => name,
+                    ItemKind::UseMade(it) => it.file,
+                    _ => continue,
                 };
                 let file = format!("{}.drip", name.text);
                 let beside = folder.join(&file);

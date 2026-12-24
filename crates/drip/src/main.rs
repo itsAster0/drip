@@ -38,6 +38,7 @@ drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
+                                           or the `outing` of `use form.of(Outing) as outing`
 drip release <app.drip> <manifest> [--try] Makes an update for each app build in use, or says why the store is needed.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
@@ -336,7 +337,7 @@ fn docs(name: &str, as_json: bool) -> bool {
 }
 
 /// `drip expand app.drip 'json.decode<Mark>'`: the code that was made for this type. Without the type it's all that was made for
-/// `json.decode`, and without a name everything. It's there also when it has a mistake.
+/// `json.decode`, and without a name everything. For `use form.of(Outing) as outing` the name is `outing`. It's there also when it has a mistake.
 fn expand(file: &String, name: &str) -> bool {
     let (apps, good) = read_apps(&[file]);
     let Some(app) = apps.first().filter(|_| good) else {
@@ -356,6 +357,8 @@ fn expand(file: &String, name: &str) -> bool {
         let given = name.split('<').next().unwrap_or("");
         name.is_empty()
             || it.name == name
+            // The `outing` of `use form.of(Outing) as outing` in this file.
+            || it.used_as.iter().any(|(file, used)| *file == 0 && used == name)
             || of == name
             || of == given && short(&it.name[of.len()..]) == name[given.len()..]
     };
@@ -388,7 +391,7 @@ fn question(place: &str, as_json: bool) -> Option<bool> {
         eprintln!("{file} has no line {line} with a column {column}");
         return Some(false);
     };
-    let Some(place) = drip_compiler::at(&app.sources(), 0, byte) else {
+    let Some(place) = drip_compiler::at(&app.sources(), 0, byte, &maker::run) else {
         eprintln!("No value can stand there");
         return Some(false);
     };

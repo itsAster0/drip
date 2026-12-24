@@ -30,7 +30,8 @@ pub enum Error {
 
 // Functions made from a type.
 
-/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it.
+/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it. One in
+/// `use form.of(Outing) as outing` gets it too, and writes a file with names.
 pub type Shape {
   /// As the made code writes it, such as `trial.Mark` or `[trial.Mark]`
   name: text
@@ -48,6 +49,8 @@ pub enum ShapeKind {
   Map(key: text, of: text)
   Maybe(of: text)
   Private(of: text)
+  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`.
+  Screen(inputs: [ShapeField], answer: text)
   /// A function, a view or something that the engine owns
   Other
 }

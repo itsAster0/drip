@@ -48,6 +48,7 @@ view ScanButton() {
 | Blocks that read like keywords | A function whose last input is a block | `retry(3) { sync() }` |
 | Words that make a name | `pub word fn` | `job Sync(every: 2h) { sync() }` |
 | Functions that look into a type | `made by` | `table.row(mark)` |
+| Names for a type or a screen of the app | A function that takes its `Shape` | `use form.of(Outing) as outing` |
 | Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
@@ -76,5 +77,7 @@ pub behavior Swipe(away: () -> nil) {
 - What has to be closed takes a block that gets it: `(Session) -> T!`, with a `type Session { }`. The engine closes it however the block ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made: `CheckForChanges.name`.
 - `pub fn row<T>(of: T) -> [text] made by cells` has no body. The function `cells` takes a `Shape` and gives a text with the body, in the build and for each type. The result is private when a field is. `drip expand app.drip 'table.row<Mark>'` shows what was made. The plugin `json` is built so.
+- `use form.of(Outing) as outing` asks the plugin `form` for a file about `Outing`: its `pub fn of(shape: Shape) -> text!` writes it in the build. What is `pub` in it is there as
+  `outing.Form`. A screen can stand there too, as in `use links.to(Course) as course_link`. `drip expand app.drip outing` shows the file. It can hold `fn`, `type`, `enum`, `view` and `let`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.

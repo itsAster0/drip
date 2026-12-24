@@ -8,7 +8,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | Nr | What | Decision | When |
 |---|---|---|---|
 | A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
-| B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
+| B | [Names that a plugin adds](#names-that-a-plugin-adds) to a file (`derive`) | Yes, with what A builds | **Built**, see the [spec](spec.md#names-made-from-a-type) |
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
@@ -115,8 +115,38 @@ A `date` and a `time` [from a text or a number, and back](spec.md#types-of-your-
 | `json` writes a time as a text, and reads a number as milliseconds | The text says what it is. For a server that wants a number, take a `duration` since `Clock.epoch()` |
 | A `date` in JSON with a time in it is an error | Which day it is depends on the zone, which the app has to say. It takes a `time` and then `t.date(in: zone)` |
 
-**Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
-written in a file.
+## Names that a plugin adds
+
+A function made from a type has one name, which stands in the plugin. A form for a record needs several, and what they look like depends on the fields: a type for what
+was typed so far, a view, a function that reads it. The line that asks for them says what they are called:
+
+```
+use form.of(Outing) as outing          // `outing.Form`, `outing.Draft` ..
+use links.to(Course) as course_link    // `course_link.write(id)`, `course_link.read(link)`
+use sample.of(Outing) as samples       // `samples.one(3)`, `samples.many(20)`
+
+screen Plan() { outing.Form(Outing { place: "", days: 1 }) { new => save(new) } }
+```
+
+**`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
+
+| Decision | Reason |
+|---|---|
+| Every name that was added stands behind one that the app wrote, `outing.` | Who reads `outing.Form` finds `outing` in the same file, at the top, with the plugin and the type in that line. Nothing appears in a file by itself, and no name of the app can clash |
+| A form of `use`, and no new word | It does what `use` does: it brings names from somewhere else. `as` means "under this name" already |
+| `form.of` is an ordinary `pub fn of(shape: Shape) -> text!` | The same `Shape`, the same limits and the same way to run as after `made by`, so a plugin's author learns one thing |
+| It stands at the use, and not at the type | It works for a type of another file or plugin, and a type has only what somebody needs |
+| A screen can stand there too. Its `Shape` has the kind `.Screen`, with its inputs and what it answers | A link needs them, and a screen is no type |
+| Only types and screens stand in the brackets, and no other inputs | None of the three examples needs one. A link's address can come with links themselves |
+| What is written can have `fn`, `type`, `enum`, `view` and `let` | They do nothing by themselves. A `state`, an `on`, an `answer` or a `needs` reaches the whole app, and has to stand where the app's reader sees it. A view can have a `state` as always |
+| The same line in two files gives the same names, made once | So a draft that one file makes fits what the other takes |
+| It can be made from what another line made: `use sample.of(outing.Draft) as drafts` | It's a type like any other. In a circle, the build says so |
+
+- `drip expand app.drip outing` shows the file. A mistake in it shows its line and the `use` that asked for it, and `fail` in the plugin says at that `use` why a type doesn't fit.
+- `drip at` offers these names where they fit, like any others.
+- Sample data alone doesn't need any of it: `fn one<T>(seed: int) -> T made by ..` works, and is better for a single function.
+
+**Not there:** a list of all screens for a plugin, so that one function opens any link. An app writes a `match` or tries one after the other, and sees there what can be opened from outside.
 
 ## A `let` of a file
 

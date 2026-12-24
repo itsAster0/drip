@@ -55,7 +55,39 @@ pub(crate) struct Written {
     pub sees: Vec<Seen>,
     /// The function in `home` that this is, for one of the types that it was asked for.
     pub of: String,
+    /// It has names of its own for the files that asked for them, each with what it's called there. Nothing for a function.
+    pub used_as: Vec<(usize, String)>,
 }
+
+/// `use form.of(Outing) as outing`, with what stands in it.
+pub(crate) struct Ask {
+    pub file: usize,
+    /// All of it after `use`.
+    pub span: Span,
+    pub name: String,
+    /// Nothing after a mistake.
+    pub maker: Option<Id>,
+    pub of: Vec<Of>,
+}
+
+/// What something is made from.
+#[derive(Clone, PartialEq)]
+pub(crate) enum Of {
+    Type(Type),
+    Screen(Id),
+}
+
+/// The names that a file gets from `use form.of(Outing) as outing`.
+pub(crate) struct Names<'a> {
+    pub tree: &'a tree::UseMade,
+    /// The file of the function that writes them.
+    pub from: Option<usize>,
+    /// The file with the names, once it's written.
+    pub made: usize,
+}
+
+/// Stands for a file that isn't written yet. Everything in it is [`Type::Wrong`], without a message.
+pub(crate) const NOT_MADE: usize = usize::MAX;
 
 pub struct Checked {
     /// In the order of the files and their lines. Some may be warnings.
@@ -64,6 +96,8 @@ pub struct Checked {
     pub app: Option<App>,
     /// What was made for this app. Its places come after those of the sources.
     pub made: Vec<crate::MadeCode>,
+    /// The names that are still missing, and the app with [`Type::Wrong`] in their place.
+    pub(crate) open: Option<(App, Vec<Ask>)>,
 }
 
 /// The language's own file.
@@ -169,6 +203,8 @@ pub(crate) struct Checker<'a> {
     /// The functions of the language that are called with a dot.
     pub methods: HashMap<&'a str, Vec<Id>>,
     pub uses: Vec<Vec<usize>>,
+    pub names: Vec<Vec<Names<'a>>>,
+    pub asks: Vec<Ask>,
     pub generics: HashMap<Id, Rc<[Generic]>>,
     /// What a `new` type is made from.
     pub inside: HashMap<Id, Type>,
@@ -208,7 +244,17 @@ pub(crate) struct Checker<'a> {
 /// Checks a whole app. A file that isn't among them can't be used. Functions that are made from a type stay without a body, so they
 /// can't run. For that there is [`crate::check_and_make`].
 pub fn check(sources: &[Source]) -> Checked {
-    check_with(sources, &[])
+    let mut checked = check_with(sources, &[]);
+    for ask in checked.open.take().map_or(vec![], |it| it.1) {
+        checked.errors.push(Error {
+            code: "E058",
+            file: ask.file,
+            span: ask.span,
+            message: format!("Nothing made `{}` here", ask.name),
+            ..Error::default()
+        });
+    }
+    checked
 }
 
 /// The same, with what the compiler wrote.
@@ -222,7 +268,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     loop {
         let more: Vec<usize> = (0..sources.len())
             .filter(|file| {
-                !hidden.contains(file) && checker.uses[*file].iter().any(|f| hidden.contains(f))
+                !hidden.contains(file) && checker.needs_files(*file).any(|f| hidden.contains(&f))
             })
             .collect();
         if more.is_empty() {
@@ -243,6 +289,12 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
     let mut good = errors.iter().all(|error| error.warning);
+    let mut asks = checker.asks;
+    let missing = |it: &Ask| {
+        let mut names = checker.names[it.file].iter();
+        names.any(|names| names.tree.name.text == it.name && names.made == NOT_MADE)
+    };
+    asks.retain(missing);
     // The translators get them in this order, with those of the language at the end.
     checker.words.sort_by_key(|it| (it.file, it.span.start));
     let app = App {
@@ -258,6 +310,14 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         exact: HashSet::new(),
         lets: HashMap::new(),
     };
+    if !asks.is_empty() {
+        return Checked {
+            errors,
+            app: None,
+            made: vec![],
+            open: Some((app, asks)),
+        };
+    }
     if good {
         let native = crate::native::mistakes(&app, &checker.views_asked);
         good = native.is_empty();
@@ -267,6 +327,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         errors,
         app: good.then_some(app),
         made: vec![],
+        open: None,
     }
 }
 
@@ -297,7 +358,7 @@ pub(crate) fn read_all(sources: &[Source]) -> (Vec<tree::File>, Vec<Error>) {
     read_with(sources, &[])
 }
 
-fn read_with(sources: &[Source], written: &[Written]) -> (Vec<tree::File>, Vec<Error>) {
+pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<tree::File>, Vec<Error>) {
     let (mut trees, mut errors) = (vec![], vec![]);
     let texts = sources.iter().map(|it| it.text);
     let texts = texts.chain(written.iter().map(|it| &*it.text));
@@ -344,6 +405,8 @@ impl<'a> Checker<'a> {
             language: files.len() - 1,
             own: files.iter().map(|_| HashMap::new()).collect(),
             uses: files.iter().map(|_| vec![]).collect(),
+            names: files.iter().map(|_| vec![]).collect(),
+            asks: vec![],
             files,
             texts,
             decls: vec![],
@@ -380,6 +443,7 @@ impl<'a> Checker<'a> {
     pub fn run(&mut self) {
         self.declare();
         self.signatures();
+        self.what_to_make();
         self.old_names();
         self.find_looks();
         self.note_needs();

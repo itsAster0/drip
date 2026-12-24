@@ -18,6 +18,7 @@ impl Reader<'_> {
             let private = matches!(
                 kind,
                 ItemKind::Use(_)
+                    | ItemKind::UseMade(_)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -54,7 +55,11 @@ impl Reader<'_> {
         match word {
             "use" if named => {
                 self.bump();
-                Ok(ItemKind::Use(self.lower("a file or a plugin")?))
+                let file = self.lower("a file or a plugin")?;
+                if self.kind() == Kind::Dot {
+                    return self.use_made(file);
+                }
+                Ok(ItemKind::Use(file))
             }
             "needs" if named => {
                 self.bump();
@@ -145,6 +150,43 @@ impl Reader<'_> {
                 _ => Err(self.expected("a declaration, such as `fn` or `screen`")),
             },
         }
+    }
+
+    /// The rest of `use form.of(Outing) as outing`.
+    fn use_made(&mut self, file: Name) -> Res<ItemKind> {
+        let example = format!("use {}", file.text);
+        self.tighten();
+        self.bump();
+        self.tighten();
+        let maker = self.lower("a function")?;
+        if self.kind() != Kind::ParenOpen {
+            let message = format!("`use` brings a whole file, and not only `{}`", maker.text);
+            let fix = format!("write `{example}` and then `{}.{}`", file.text, maker.text);
+            return Err(self.error_at(maker.span, message, &fix));
+        }
+        self.tighten();
+        let (open, errors) = (self.at, self.errors.len());
+        let of = self.list(Kind::ParenClose, Self::ty);
+        let brackets = self.span(open);
+        let example = format!("{example}.{}(..) as name", maker.text);
+        if of.is_empty() && self.errors.len() == errors {
+            let message = "There is no type or screen here to make something from";
+            let fix = format!("write it in the brackets of `{example}`");
+            self.error_at(brackets, message, &fix);
+        }
+        if !self.is("as") {
+            let found = self.found();
+            let message = format!("Expected `as` and a name for what is made, but found {found}");
+            return Err(self.error(message, &format!("write `{example}`")));
+        }
+        self.bump();
+        let name = self.lower("what is made")?;
+        Ok(ItemKind::UseMade(UseMade {
+            file,
+            maker,
+            of,
+            name,
+        }))
     }
 
     /// Words from other languages, before a name.
