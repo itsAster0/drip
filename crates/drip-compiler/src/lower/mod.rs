@@ -226,6 +226,8 @@ enum Job<'t> {
         ty: Type,
         code: Code<'t>,
         outside: Vec<LocalId>,
+        /// What it gets, already worked out.
+        first: Vec<&'t Expr>,
     },
 }
 
@@ -248,6 +250,8 @@ struct Frame<'t> {
     now: BlockId,
     place: Place,
     code: Code<'t>,
+    /// Values that whoever calls it has worked out.
+    given: Vec<(&'t Expr, Vec<Slot>)>,
     result: Type,
     /// Where `continue` and `break` go.
     loops: Vec<(BlockId, BlockId)>,
@@ -608,10 +612,16 @@ impl<'t> Lower<'t> {
                 ty,
                 code,
                 outside,
+                first,
             } => {
                 self.start(id, code, value.span);
                 self.gives(&ty);
                 self.takes(outside);
+                for value in first {
+                    let ty = self.ty(&value.ty);
+                    let slots = self.input(&ty);
+                    self.f.given.push((value, slots));
+                }
                 self.give_value(value, &ty);
             }
             Job::Key(Key::First(state)) => self.first(id, &state),
@@ -1020,6 +1030,7 @@ impl<'t> Frame<'t> {
             now: 0,
             place,
             code,
+            given: vec![],
             result: Type::Nil,
             loops: vec![],
             test: None,

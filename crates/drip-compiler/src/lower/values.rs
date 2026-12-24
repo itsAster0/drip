@@ -17,6 +17,9 @@ impl<'t> Lower<'t> {
 
     /// Works out a value, and gives the slots of its type.
     pub(super) fn expr(&mut self, value: &'t Expr) -> Vec<Slot> {
+        if let Some((_, slots)) = self.f.given.iter().find(|it| std::ptr::eq(it.0, value)) {
+            return slots.clone();
+        }
         let outer = std::mem::replace(&mut self.f.place.span, value.span);
         let slots = self.value(value);
         self.f.place.span = outer;

@@ -478,8 +478,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 ```
 
-Each part has to give a `T!`. They all start at once, and the first failure cancels the others. This is the
-only place where `let` takes several names.
+Each part has to give a `T!`, and its inputs are worked out before any part starts. They all start at once, and the first
+failure cancels the others. This is the only place where `let` takes several names.
 
 ## Functions
 
@@ -534,6 +534,9 @@ one version for each way a value is stored, and only those that are used.
 `single fn sign_in()` never runs twice at once. A second call with the same inputs joins the first and gets
 its answer. A call with other inputs waits, and so does one from a newer version of the code. Once started, it goes on when its callers are gone, but not when its
 scope closes.
+
+So whoever calls it may have to wait, also when it never waits for anything itself. It can't be called where nothing can pause, such
+as in the first value of a state.
 
 ## Screens and views
 
