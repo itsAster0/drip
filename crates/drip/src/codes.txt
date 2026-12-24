@@ -535,7 +535,8 @@ let day = hours * 60
 --- right
 let day = 24 * 60
 === E056 A first value needs itself
-When the app starts, each state gets its first value after those that it reads. In a circle none of them can be the first.
+When the app starts, each state gets its first value after those that it reads. In a circle none of them can be the first. The same goes for
+a `let` outside of a function.
 --- wrong
 state seats = free()
 state taken = 40 - seats
@@ -817,6 +818,14 @@ fn flat<T>(x: T, n: int) -> int { if n == 0 { 0 } else { flat(x, n - 1) } }
 fn main() -> int { flat(1, 3) }
 === E102 A mistake of the compiler
 The code may be right. The compiler noticed that it was about to make something wrong of it, and stopped. Please report it.
+=== E095 A `let` with a bug
+A `let` outside of a function is worked out by the build. So a bug in it is found there, and also one that never ends.
+--- wrong
+let sizes = [8, 12]
+let largest = sizes[2]
+--- right
+let sizes = [8, 12]
+let largest = sizes[sizes.len - 1]
 === E087 An answer that doesn't fit its effect
 A plugin can do the work of an effect in Drip. Then `answer Track { }` has every function of the effect, with the same inputs and the
 same result. What the web needs, what sends something and what opens something for a block needs native code.
@@ -911,3 +920,18 @@ Only `drip check --texts` says this. The texts in a part, a screen or a toast ar
 view Save(run: () -> nil) { button("Save") { run() } }
 --- right
 view Save(run: () -> nil) { button(tr("Save")) { run() } }
+=== W07 Only a finger that moves can do this
+Some people can't swipe, and a screen reader takes the finger for itself. An `action` gives the same a name, which a long press and a screen reader offer.
+--- wrong
+behavior Away(away: () -> nil) {
+  let drag = drag(.Sideways)
+  look { move: drag.x }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}
+--- right
+behavior Away(away: () -> nil) {
+  let drag = drag(.Sideways)
+  action("Remove") { away() }
+  look { move: drag.x }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}

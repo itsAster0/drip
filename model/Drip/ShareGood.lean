@@ -1312,7 +1312,7 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
     try simp only [Bool.and_eq_true, bne_iff_ne, leads_if, leads_nil, leads_one, leads_two] at hl
   case Int | IntK | Num | Bool | Text | Nil | AddI | SubI | MulI | DivI | RemI | AddIK | MulIK | RemIK | AddN | SubN | MulN
       | DivN | RemN | ToNum | Floor | ScaleN | MulAddN | EqI | LtI | LeI | EqN | LtN | LeN | EqT | LtT | EqR | Not | Jump
-      | Back | JumpIf | JumpNot | JumpLtI | JumpLeI | JumpLtIK | Join | LenT | IntT | NumT | FindT => numbers
+      | Back | JumpIf | JumpNot | JumpLtI | JumpLeI | JumpLtIK | Join | LenT | IntT | NumT | FindT | ReadN => numbers
   case Move =>
     refine (same_get hs hl.1).bind fun v x ⟨_, _, hx⟩ => ?_
     exact same_put hf hl.2 hw (hr.keep keeps_share) hsize fun hlt =>
@@ -1693,6 +1693,24 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
   case SplitT =>
     refine (same_text hs hl.1.1).bind fun _ _ e1 => (same_text hs hl.1.2).bind fun _ _ e2 => ?_
     subst e1 e2
+    refine same_steps rfl fun _ => same_put hf hl.2 hw (hr.keep keeps_push) hsize fun hlt =>
+      h.fresh (fun v hv => ?_) rfl ⟨by simp, fun j v x hv hx => ?_⟩ hlt
+    · obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
+      exact fun _ e => by cases e
+    · simp only [Array.getElem?_map, Option.map_eq_some_iff] at hv hx
+      obtain ⟨t, h1, rfl⟩ := hv
+      obtain ⟨t', h2, rfl⟩ := hx
+      cases h1.symm.trans h2
+      exact .plain rfl
+  case CharT =>
+    refine (same_int hs hl.1).bind fun n _ e => ?_
+    subst e
+    cases charText n with
+    | none => exact .bug
+    | some => exact same_set hf hl.2 hw hr h rfl
+  case CodesT =>
+    refine (same_text hs hl.1).bind fun _ _ e => ?_
+    subst e
     refine same_steps rfl fun _ => same_put hf hl.2 hw (hr.keep keeps_push) hsize fun hlt =>
       h.fresh (fun v hv => ?_) rfl ⟨by simp, fun j v x hv hx => ?_⟩ hlt
     · obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv

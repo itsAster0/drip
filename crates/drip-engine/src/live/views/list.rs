@@ -27,6 +27,8 @@ pub(super) struct Rows {
     /// `NONE` for a row that was never drawn, or has no state and is far away.
     views: Vec<u32>,
     pub worn: Worn,
+    /// Which rows stay at the top until the next one of them comes, in order.
+    pub stays: Vec<usize>,
     /// Which rows are for a new item, until they are made. Empty when none is.
     pub came: Vec<bool>,
     /// The rows that were in the tree when the list left it, because another screen is over it.
@@ -63,6 +65,7 @@ impl Rows {
             keys: Vec::new(),
             views: Vec::new(),
             worn,
+            stays: Vec::new(),
             came: Vec::new(),
             left: 0..0,
         }

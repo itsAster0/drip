@@ -118,6 +118,11 @@ pub fn build_to_run<'t>(app: &'t App, wanted: &[Id]) -> Result<Built<'t>, Vec<Er
     build_all(app, wanted, Tells::All, &|_, _| true)
 }
 
+/// A module that works out one `let` of a file, and tells its value when that is plain.
+pub(crate) fn build_let(app: &App, id: Id) -> Result<Built<'_>, Vec<Error>> {
+    build_all(app, &[id], Tells::Results, &|_, _| true)
+}
+
 fn build_all<'t>(
     app: &'t App,
     wanted: &[Id],
@@ -143,6 +148,7 @@ fn build_all<'t>(
         funcs.insert(id, func);
     }
     let all = first_values(&mut made, &mut funcs, all);
+    let all = defaults(&mut made, &mut funcs, all);
     let may = may(&made, &funcs, true);
     for (id, func) in &mut funcs {
         (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
@@ -332,7 +338,7 @@ fn first_values(
         return all;
     }
     let harmful = may(made, funcs, false);
-    let mut next = made.funcs.len();
+    let mut next = free(made, &all);
     let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
     let mut left: Vec<FuncId> = firsts.collect();
     while let Some(id) = left.pop() {
@@ -357,6 +363,83 @@ fn first_values(
         all.push(next);
         next += 1;
     }
+    call_copies(funcs, &copies);
+    for state in &mut made.tables.states {
+        for id in [&mut state.first].into_iter().chain(&mut state.defaults) {
+            *id = copies.get(id).copied().unwrap_or(*id);
+        }
+    }
+    made.tables.shapes.rename(&copies);
+    all
+}
+
+/// The default of a field that a `saved` from before didn't have. It runs before any state is there, also before those of a `let` of
+/// a file. So it gets copies of the functions, which work out what such a `let` is and what a state of the app starts with. Without
+/// them the default would be a bug, and everything in the `saved` would be lost.
+fn defaults(
+    made: &mut Made,
+    funcs: &mut HashMap<FuncId, Func>,
+    mut all: Vec<FuncId>,
+) -> Vec<FuncId> {
+    let mut next = free(made, &all);
+    let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
+    let states = &made.tables.states;
+    let mut left: Vec<FuncId> = states.iter().flat_map(|it| it.defaults.clone()).collect();
+    if left.is_empty() {
+        return all;
+    }
+    // Those that read one, also through others.
+    let mut callers: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
+    let mut open = vec![];
+    for (&id, func) in &*funcs {
+        called_by(func).for_each(|to| callers.entry(to).or_default().push(id));
+        let mut steps = func.blocks.iter().flat_map(|block| &block.steps);
+        if steps.any(|step| matches!(step.what, What::State(at) if states[at].scope.is_none())) {
+            open.push(id);
+        }
+    }
+    let mut reads: HashSet<FuncId> = HashSet::new();
+    while let Some(id) = open.pop() {
+        if reads.insert(id) {
+            open.extend(callers.get(&id).into_iter().flatten());
+        }
+    }
+    while let Some(id) = left.pop() {
+        if copies.contains_key(&id) || !reads.contains(&id) {
+            continue;
+        }
+        let mut copy = funcs[&id].clone();
+        for step in copy.blocks.iter_mut().flat_map(|block| &mut block.steps) {
+            if let What::State(at) = step.what
+                && states[at].scope.is_none()
+            {
+                step.what = What::Call(states[at].first);
+            }
+        }
+        left.extend(called_by(&copy));
+        copies.insert(id, next);
+        funcs.insert(next, copy);
+        all.push(next);
+        next += 1;
+    }
+    call_copies(funcs, &copies);
+    for state in &mut made.tables.states {
+        for id in &mut state.defaults {
+            *id = copies.get(id).copied().unwrap_or(*id);
+        }
+    }
+    made.tables.shapes.rename(&copies);
+    all
+}
+
+/// The first number that no function has.
+fn free(made: &Made, all: &[FuncId]) -> FuncId {
+    let last = all.iter().max().map_or(0, |it| it + 1);
+    last.max(made.funcs.len())
+}
+
+/// Lets copies call each other.
+fn call_copies(funcs: &mut HashMap<FuncId, Func>, copies: &HashMap<FuncId, FuncId>) {
     for id in copies.values() {
         let func = funcs.get_mut(id).expect("it was just made");
         for step in func.blocks.iter_mut().flat_map(|block| &mut block.steps) {
@@ -367,13 +450,6 @@ fn first_values(
             }
         }
     }
-    for state in &mut made.tables.states {
-        for id in [&mut state.first].into_iter().chain(&mut state.defaults) {
-            *id = copies.get(id).copied().unwrap_or(*id);
-        }
-    }
-    made.tables.shapes.rename(&copies);
-    all
 }
 
 fn called_by(func: &Func) -> impl Iterator<Item = FuncId> {

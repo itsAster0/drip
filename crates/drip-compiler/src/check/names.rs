@@ -1176,7 +1176,41 @@ impl<'a> Checker<'a> {
         .note(file, before, "the first one is here");
     }
 
+    /// The names outside, for each with its own name. No two are the same.
+    fn outside(
+        &mut self,
+        all: &mut dyn Iterator<Item = (&'a tree::Name, Option<&'a tree::Expr>)>,
+    ) -> Vec<Option<String>> {
+        let mut seen: HashMap<String, (Span, bool)> = HashMap::new();
+        let mut names = vec![];
+        for (own, given) in all {
+            let text = given.and_then(|it| match &it.kind {
+                tree::ExprKind::Text(pieces) => match pieces.as_slice() {
+                    [tree::Piece::Text(text)] => Some(text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            });
+            let span = given.map_or(own.span, |it| it.span);
+            let name = text.clone().unwrap_or_else(|| own.text.clone());
+            let before = seen.insert(name.clone(), (span, given.is_some()));
+            // Two that have the same name also here are a mistake already.
+            if let Some((first, other)) = before
+                && (other || given.is_some())
+            {
+                let file = self.ctx.file;
+                let message = format!("There are two things called `{name}` outside");
+                self.error("E005", span, message, "give one of them another name")
+                    .note(file, first, "the first one is here");
+            }
+            names.push(text);
+        }
+        names
+    }
+
     pub fn inputs(&mut self, fields: &'a [tree::Field]) -> Rc<[Input]> {
+        let mut outside = fields.iter().map(|it| (&it.name, it.outside.as_ref()));
+        let mut outside = self.outside(&mut outside).into_iter();
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let mut inputs = vec![];
         for field in fields {
@@ -1196,6 +1230,7 @@ impl<'a> Checker<'a> {
                 name: name.text.clone(),
                 span: name.span,
                 ty: self.ty(&field.ty),
+                outside: outside.next().flatten(),
                 has_default: field.default.is_some(),
                 default: std::cell::OnceCell::new(),
             });
@@ -1355,6 +1390,8 @@ impl<'a> Checker<'a> {
                 "put some of them in an `enum` of their own, or use a `text`",
             );
         }
+        let mut outside = it.cases.iter().map(|it| (&it.name, it.outside.as_ref()));
+        let mut outside = self.outside(&mut outside).into_iter();
         let mut seen: HashMap<&str, Span> = HashMap::new();
         let mut cases = vec![];
         for case in &it.cases {
@@ -1396,6 +1433,7 @@ impl<'a> Checker<'a> {
                     })
                     .collect(),
                 message,
+                outside: outside.next().flatten(),
             });
         }
         DeclKind::Enum {

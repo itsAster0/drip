@@ -585,6 +585,8 @@ fn a_native_view_needs_the_store() {
     project.write("plugins/maps/maps.drip", more);
     let text = decided(&project.release());
     assert!(text.contains("The store needs build 3:"), "{text}");
+    // Nobody uses the first build any more, which hasn't the view at all.
+    std::fs::remove_file(project.0.join("release/builds/1.list")).unwrap();
     shows("maps.Map(\"Chennai\")");
     let refused = project.refused();
     assert!(

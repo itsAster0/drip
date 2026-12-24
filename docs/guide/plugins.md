@@ -64,6 +64,7 @@ pub type Job { name: text, every: duration, run: () -> nil! }
 pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.sideways)
+  action("Remove") { away() }
   look { move: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }
@@ -75,6 +76,5 @@ pub behavior Swipe(away: () -> nil) {
 - What has to be closed takes a block that gets it: `(Session) -> T!`, with a `type Session { }`. The engine closes it however the block ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made: `CheckForChanges.name`.
 - `pub fn row<T>(of: T) -> [text] made by cells` has no body. The function `cells` takes a `Shape` and gives a text with the body, in the build and for each type. The result is private when a field is. `drip expand app.drip 'table.row<Mark>'` shows what was made. The plugin `json` is built so.
-- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With
-  `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
+- A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.

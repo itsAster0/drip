@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 83] = [
+const MISTAKES: [(&str, &str, &str); 89] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -253,7 +253,37 @@ const MISTAKES: [(&str, &str, &str); 83] = [
     (
         "let t = \"\\d\"",
         "1:10 `\\d` means nothing in a text",
-        "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r` or `\\t`, and `\\\\` for a `\\` itself",
+        "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r`, `\\t` or `\\u{915}`, and `\\\\` for a `\\` itself",
+    ),
+    (
+        "type A { b as \"c\": text }",
+        "1:12 `as` comes after the type",
+        "write `b: text as \"..\"`, or whatever type it has",
+    ),
+    (
+        "type A { b: text = \"\" as \"c\" }",
+        "1:23 `as` comes before the default",
+        "write it right after the type, and the default after it",
+    ),
+    (
+        "type A { b: text as \"{c}\" }",
+        "1:21 This can't be a name outside",
+        "write a text of one line without values in it, and `\\{` for a brace",
+    ),
+    (
+        "fn a(b: text as \"c\") { }",
+        "1:14 Only a field of a `type` and a case of an `enum` have another name outside",
+        "leave out the `as` and its text",
+    ),
+    (
+        "let t = \"a\\u0915b\"",
+        "1:11 The number of a character goes between braces",
+        "write its number with 1 to 6 digits from 0 to F, as in `\\u{915}`",
+    ),
+    (
+        "let t = \"\\u{d800}\"",
+        "1:10 No character has the number in `\\u{d800}`",
+        "write its number with 1 to 6 digits from 0 to F, as in `\\u{915}`",
     ),
     (
         "state x: int?",

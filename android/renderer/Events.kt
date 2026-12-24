@@ -25,7 +25,7 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
         closed = true
     }
 
-    fun tap(node: Node) = start(1).putInt(node.id).send()
+    fun tap(node: Node, x: Float, y: Float) = start(1).putInt(node.id).putFloat(x).putFloat(y).send()
     fun long(node: Node) = start(2).putInt(node.id).send()
 
     fun drag(node: Node, state: Int, x: Float, y: Float, speedX: Float, speedY: Float) =
@@ -57,9 +57,15 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
 
     fun rests(node: Node, place: Int) = start(11).putInt(node.id).putShort(place.toShort()).send()
 
+    fun link(node: Node, link: Int) = start(12).putInt(node.id).putShort(link.toShort()).send()
+    fun zoomed(node: Node, scale: Float) = start(16).putInt(node.id).putFloat(scale).send()
+    fun backs(on: Boolean, fromRight: Boolean) = start(14).bool(on).bool(fromRight).send()
+    fun arrives(node: Node) = start(15).putInt(node.id).send()
+    fun offer(node: Node, which: Int) = start(13).putInt(node.id).put(which.toByte()).send()
+
     fun called(node: Node, function: Long, values: ByteBuffer) {
         room(values.remaining() + 13)
-        start(12).putInt(node.id).putLong(function).put(values).send()
+        start(17).putInt(node.id).putLong(function).put(values).send()
         // As in a field.
         for (i in 0 until bytes.limit()) bytes.put(i, 0)
     }

@@ -56,7 +56,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 6 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
       ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
@@ -166,6 +166,11 @@ def long (doubled : Int32) (type : UInt16) (code : Array Ins) : ByteArray :=
 def written (k : Int32) : ByteArray := one #[3] #[3, 1] #[i .Num 1 (k := k), i .NumT 0 1, ret]
 
 def quoted (t : String) : String := putText "" t
+
+/-- The number that a text is -/
+def said (t : String) : ByteArray :=
+  { base with texts := #["", t], funcs := #[ready { results := #[1], regs := #[1, 3], code := #[
+    i .Text 1 (k := 1), i .ReadN 0 1, ret] }] }.bytes
 
 /-- A function that has a list, a second one, one of lists, an Int, a Bool, an Opt of a list and another list. Nothing is
 set. Function 1 reads two lists, function 2 reads one and changes another, and function 3 gives two. -/
@@ -418,6 +423,44 @@ def tests : Array (String × ByteArray) := #[
   ("[\"\" \"\"]", about 15 1 1 #[i .SplitT 0 1 2]),
   ("[\"c3a9\" \"f09f9880\"]", about 15 2 0 #[i .SplitT 0 1 2]),
   ("[]", about 15 0 0 #[i .SplitT 0 1 2]),
+  (quoted "a", about 3 0 0 #[i .Int 3 (k := 97), i .CharT 0 3]),
+  (quoted "न", about 3 0 0 #[i .Int 3 (k := 2344), i .CharT 0 3]),
+  (quoted "😀", about 3 0 0 #[i .Int 3 (k := 128512), i .CharT 0 3]),
+  ("\"00\"", about 3 0 0 #[i .CharT 0 3]),
+  ("\"ed9fbf\"", about 3 0 0 #[i .Int 3 (k := 0xD7FF), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0xD800), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0xDFFF), i .CharT 0 3]),
+  ("\"ee8080\"", about 3 0 0 #[i .Int 3 (k := 0xE000), i .CharT 0 3]),
+  ("\"f48fbfbf\"", about 3 0 0 #[i .Int 3 (k := 0x10FFFF), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0x110000), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := -1), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .IntK 3 (k := 0), i .CharT 0 3]),
+  ("[97 44 233 128512 44 44 98]", about 4 3 0 #[i .CodesT 0 1]),
+  ("[]", about 4 0 0 #[i .CodesT 0 1]),
+  ("0x0000000000000000", said "0"),
+  ("0x8000000000000000", said "-0"),
+  ("0x4029000000000000", said "12.50"),
+  ("0x401c000000000000", said "+7"),
+  ("0x3fe0000000000000", said ".5"),
+  ("0x4014000000000000", said "5."),
+  ("0xc092c00000000000", said "-12e2"),
+  ("0x4072c00000000000", said "3E+2"),
+  ("0x4004000000000000", said "25e-1"),
+  ("0x3fb999999999999a", said "0.1"),
+  ("0x4340000000000000", said "9007199254740993"), -- As close as the next one, which is odd
+  ("0x4340000000000001", said "9007199254740993.0000000000000000000000001"),
+  ("0x4340000000000002", said "9007199254740995"),
+  ("0x7fefffffffffffff", said "1.7976931348623158e308"),
+  ("0x7ff0000000000000", said "1.7976931348623159e308"),
+  ("0xfff0000000000000", said "-1e999999999999999999999"),
+  ("0x0000000000000000", said "1e-999999999999999999999"),
+  ("0x0000000000000000", said "0e999999999999999999999"),
+  ("0x0000000000000000", said "2.4703282292062327e-324"),
+  ("0x0000000000000001", said "2.4703282292062328e-324"),
+  ("0x000fffffffffffff", said "2.2250738585072011e-308"),
+  ("0x0010000000000000", said "2.2250738585072012e-308")] ++
+  #["", " ", "-", "+", ".", "e5", "1e", "1e+", "1 ", " 1", "1,5", "--1", "1.2.3", "1e2.5", "0x10", "१", "inf", "-INF",
+    "Infinity", "nan", "NaN", "1_000", "1f"].map (("nan", said ·)) ++ #[
   (quoted "a,,", one #[3] #[3, 15, 3] #[
     i .Text 0 (k := 1), i .Push 1 0, i .Text 2 (k := 4), i .Push 1 2, i .JoinL 0 1 2, ret]),
   (quoted "", one #[3] #[3, 15, 3] #[i .Text 2 (k := 4), i .JoinL 0 1 2, ret]),
@@ -506,6 +549,10 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one #[] #[6, 0] #[i .GetLF 1 0 1, ret]),
   ("refused", one #[] #[13, 3, 0] #[i .SumF 1 0 (k := 1), ret]),
   ("refused", one #[] #[0, 3, 0] #[i .CutT 1 1 2, ret]),
+  ("refused", one #[] #[0, 3] #[i .CharT 0 1, ret]),
+  ("refused", one #[] #[15, 3] #[i .CodesT 0 1, ret]),
+  ("refused", one #[] #[0, 3] #[i .ReadN 0 1, ret]),
+  ("refused", one #[] #[1, 0] #[i .ReadN 0 1, ret]),
   ("refused", one #[] #[4, 10] #[i .Append 0 1, ret]),
   -- Shapes of functions
   ("none", input #[true] #[4] #[ret]),
@@ -717,7 +764,7 @@ def asking : List (String × ByteArray) := [
     scopes := #[{ name := "Account", parent := 0, key := #[0], many := true }]
     funcs := app.funcs.modify 0 fun f => { f with sets := false, code := #[i .Int 5, i .Open 4 (k := 1), ret] } }.bytes),
   ("asks", app.bytes),
-  ("refused", "DRIP".toUTF8 ++ number 4 3 ++ app.bytes.extract 8 app.bytes.size),
+  ("refused", "DRIP".toUTF8 ++ number 4 5 ++ app.bytes.extract 8 app.bytes.size),
   -- States: the register, its type, the scope, the table and the flag
   ("asks", does #[i .GetS 0, i .SetS 0]),
   ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),

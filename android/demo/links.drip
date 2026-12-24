@@ -1,0 +1,40 @@
+// A text with links, what was found in a search, and another way than a swipe.
+
+state said = "nothing yet"
+state items = ["Milk", "Bread"]
+state found = "ea"
+
+behavior Swipe(name: text, away: () -> nil) {
+  let drag = drag(.Sideways)
+  action(name) { away() }
+  look { move: drag.x }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}
+
+screen Home() {
+  column(pad: .large, gap: 20, width: .fill) {
+    paragraph(font: .title) {
+      text("I agree to the ")
+      link("terms of use") { said = "terms" }
+      text(" and to the ")
+      link("rules") { said = "rules" }
+      text(".")
+    }
+    text(said)
+    link("Help") { said = "help" }
+    paragraph {
+      for part, at in "Bread and seaweed".split(found) {
+        if at > 0 { text(found, fill: #FFE066, ink: #000000) }
+        text(part)
+      }
+    }
+    for item in items {
+      card {
+        Swipe("Remove {item}") { items = items.filter(it => it != item) }
+        text(item)
+      }
+    }
+  }
+}
+
+fn main() { open(Home()) }

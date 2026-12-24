@@ -42,6 +42,12 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     show_look(&node.look, f)?;
     show_hears(node, f)?;
     show_says(&node.says, f)?;
+    if node.zoom != [1.0; 2] {
+        write!(f, " zoom={} of {}", node.zoom[1], node.zoom[0])?;
+    }
+    for name in &node.offers {
+        write!(f, " offers={name:?}")?;
+    }
     show_moves(node, f)?;
     if id == screen.focus && id != WINDOW {
         f.write_str(" focus")?;
@@ -92,7 +98,12 @@ fn show_text(paragraph: &Paragraph, f: &mut Formatter) -> Result {
     if style.weight != 400 {
         write!(f, " weight={}", style.weight)?;
     }
-    show_color("color", style.color, f)
+    show_color("color", style.color, f)?;
+    show_color("behind", style.behind, f)?;
+    for piece in paragraph.pieces.iter().filter(|it| it.link > 0) {
+        write!(f, " link={:?}", piece.text)?;
+    }
+    Ok(())
 }
 
 fn show_input(input: &Input, f: &mut Formatter) -> Result {

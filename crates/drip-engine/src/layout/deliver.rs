@@ -19,7 +19,7 @@ impl Tree {
             speed[0] = -speed[0];
         }
         let id = match event {
-            Event::Back => return Ok(Some(event)),
+            Event::Back | Event::Backs { .. } => return Ok(Some(event)),
             Event::Window(ref window) => {
                 self.set_window(
                     window.width,
@@ -31,13 +31,17 @@ impl Tree {
                 self.set_covered([left, top, right, bottom.max(window.keyboard)]);
                 return Ok(Some(event));
             }
-            Event::Tap(node) | Event::Long(node) | Event::Submit(node) => node,
-            Event::Drag { node, .. }
+            Event::Long(node) | Event::Submit(node) | Event::Arrives(node) => node,
+            Event::Tap { node, .. }
+            | Event::Drag { node, .. }
             | Event::Scrolled { node, .. }
             | Event::Typed { node, .. }
             | Event::Focus { node, .. }
             | Event::Pictured { node, .. }
             | Event::Rests { node, .. }
+            | Event::Link { node, .. }
+            | Event::Offer { node, .. }
+            | Event::Zoomed { node, .. }
             | Event::Called { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
@@ -49,16 +53,20 @@ impl Tree {
         }
         let scrolls = matches!(kind, Some(Kind::Scroll { .. }));
         let bits = match event {
-            Event::Tap(_) => hears::TAP,
+            Event::Tap { .. } => hears::TAP,
             Event::Long(_) => hears::LONG,
             Event::Drag { .. } => hears::DRAG_ACROSS | hears::DRAG_DOWN,
-            Event::Rests { .. } if !scrolls => hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Event::Rests { .. } | Event::Arrives(_) if !scrolls => {
+                hears::DRAG_ACROSS | hears::DRAG_DOWN
+            }
             Event::Scrolled { .. } => hears::SCROLLING,
             _ => 0,
         };
         let fits = match event {
             Event::Scrolled { .. } => scrolls,
             Event::Rests { .. } => kind.is_some(),
+            Event::Offer { .. } | Event::Zoomed { .. } => kind.is_some() && !scrolls,
+            Event::Link { .. } => matches!(paint.content.now, Some(Content::Text(_))),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
             Event::Called { .. } => matches!(paint.content.now, Some(Content::Phone { .. })),
             _ if bits != 0 => kind.is_some() && !scrolls,
@@ -78,10 +86,19 @@ impl Tree {
             return Ok(None);
         }
         match &mut event {
+            // From where reading begins, as for everything that the tree places.
+            Event::Tap { at, .. } if self.right_to_left => {
+                at[0] = self.nodes[n].size[0] as f32 - at[0];
+            }
             Event::Rests { place, .. } => match self.rests(n, *place) {
                 Some(at) => *place = at as u16,
                 None => return Ok(None),
             },
+            Event::Zoomed { scale, .. } => {
+                // The renderer has it already. Only another one has to hear of it.
+                let zoom = &mut self.paint[n].zoom.now;
+                zoom[1] = scale.min(zoom[0]);
+            }
             Event::Typed { run, value, .. } => {
                 self.typed(id, *run, value).expect("it is an input");
             }

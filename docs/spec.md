@@ -110,6 +110,13 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 `time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
 
+- `"2026-12-24".date()` is a `date!`, and `"2026-12-24T18:45:00Z".time()` a `time!`, so a text that is none is an error and no bug. A time ends with
+  `Z` or an offset such as `+05:30`, `+0530` or `+05`, the seconds and what is after them can be left out, and a space can stand for the `T`.
+- `"{day}"` and `"{t}"` are written like that, a time always in UTC, and with three digits after the seconds when it isn't a whole one:
+  `2026-12-24T18:45:00.250Z`. A year outside of 0 to 9999 has a sign and six digits.
+- `Clock.epoch()` is the beginning of 1970 in UTC. So a number of milliseconds becomes a time with `Clock.epoch() + n * 1ms`, one of seconds
+  with `n * 1s`, and `(t - Clock.epoch()) / 1ms` is the way back.
+
 ### Numbers
 
 - An `int` becomes a `num` by itself. The other way needs `round`, `floor` or `ceil`.
@@ -118,10 +125,13 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - An `int` that gets too large, or `div` by zero, is a bug.
 - `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole` are built in.
 - `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
+- `"12.5".num()` is a `num!` and `"12".int()` an `int!`, so a text that is none, or too large a number, is an error and no bug. The `num` is the
+  closest one there is. `-3e8`, `+7`, `.5` and `5.` are numbers, and nothing with a space, a `,` or a word in it is one.
 
 ### Text
 
-- `"Hello {name}"` puts values in. `\{` writes a brace. `\"`, `\\`, `\n`, `\r` and `\t` are as elsewhere.
+- `"Hello {name}"` puts values in. `\{` writes a brace, `\"` a `"`, `\\` a `\`, `\n` and `\r` the two ends of a line and `\t` a tab.
+- `\u{915}` is the character with this number, `क`. It has 1 to 6 digits from 0 to F, and a number that no character has is a mistake.
 - `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
 - A `num` in a text has the fewest digits that read back as the same number, and never an exponent: `1.5`, `0.1`,
   `100000000000000000000`. A whole one has no point: `"{2.0}"` is `2`. Zero can be `-0`, and
@@ -132,6 +142,9 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
+- `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`. One that no
+  character has is a bug, as for a place in a list. A list of numbers is the quick way through a long text: any place in it is found at once, and a
+  number is compared faster than a text.
 - `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
   `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
@@ -169,6 +182,9 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
 - `Item { ..old, count: 2 }` makes a changed copy.
 - `key id: text` marks the field that tells records of this type apart. A type has one at most, and it
   can't change. `courses.find("AP1")` then looks it up directly. See [Sources](#sources).
+- `first_name: text as "firstName"` has the second name outside of the app, such as in JSON, and so has the case `AtRisk(days: int) as "at_risk"`. A
+  default comes after it: `kind: text as "type" = "new"`. In the app, and in what a `saved` keeps, only the first one counts. No two fields can have the
+  same name outside.
 - `==` on records asks whether they're the same record. Everything else compares by value.
 
 ## Names
@@ -178,7 +194,14 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
 | `let` | Never changes. Only the fields of a record it holds still can. Inputs of functions work the same way |
 | `var` | Can be set again. Only inside a function |
 
-A `let` outside a function is worked out at build time.
+**A `let` outside a function is worked out once.**
+
+- The build works it out. **A bug in it is a mistake of the build,** and so is one that never ends. It can't pause, change anything or read state.
+- A plain value, such as a number or a short text, then stands wherever it's used. A list, a map, a record or a function is made when the app starts, before the
+  first value of any state. Work that takes long there makes the start slower.
+- Everyone gets the same one. So a record in it that somebody changes is changed for all, until the app closes. For something that should
+  stay or that many places change, a `state` says it better.
+- When a new version comes while the app runs, it stays as it is, with the changed records, as long as the new version would make the same.
 
 A name can't hide another one in the same function.
 
@@ -246,7 +269,8 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 ### When an update changes them
 
-- A new field with a default needs nothing, and neither does a field that is gone.
+- A new field with a default needs nothing, and neither does a field that is gone. A default that reads a state gets what that one starts with,
+  because the values from before are read first.
 - Any other change of a saved type doesn't build. Give the new value a new name.
 - **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
   `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
@@ -668,6 +692,8 @@ What a `look` can set:
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
 - Every part says what it is to a screen reader. `says(.Switch, on: value)` tells it for a `box` of one's own. A theme can't change that.
+- What a swipe does has a name too, for whoever can't swipe: `action("Remove") { away() }`. The check asks for it.
+- `paragraph { text("I agree to the ")  link("terms") { } }` is one text with links in it.
 - A plugin's part has a size and a place like any other. The phone draws what's inside it, so looks can only
   set its space and edge.
 
@@ -892,7 +918,7 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - The name, the inputs and the result stand in the file, so everybody sees each function that exists.
 - A `Shape` has the `name` of the type, its `kind`, and `types` with the kind of every type inside, by its name. A `kind` is `.Record` with fields, `.Enum`
   with cases, `.New`, `.List`, `.Map`, `.Maybe`, `.Private`, one such as `.Int`, or `.Other` for what nobody can look into. A field
-  has its `name`, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
+  has its `name`, its `outside` name, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.
@@ -907,6 +933,7 @@ A behaviour adds something to the part around it, as `tap { }` does. It draws no
 ```
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.sideways)
+  action("Remove") { away() }
   look { move: drag.x }
   on drag.end { if abs(drag.x) > 120 { away() } }
 }
@@ -1091,7 +1118,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `log` `span` `ago`.
+`together` `ask` `page` `check` `log` `span` `ago` `exclusive` `busy`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

@@ -20,10 +20,12 @@ internal data class Style(
     val lineHeight: Float,
     val spacing: Float,
     val colour: Long,
+    val behind: Long,
     val bits: Int,
 )
 
-internal data class Piece(val text: String, val style: Style)
+/** Pieces with the same [link] are one, and 0 is none. */
+internal data class Piece(val text: String, val style: Style, val link: Int)
 
 internal data class Paragraph(val style: Style, val align: Int, val lines: Int, val pieces: List<Piece>)
 
@@ -35,6 +37,7 @@ internal fun Reader.style() = Style(
     lineHeight = f32(0f, 100_000f, "a line height"),
     spacing = f32(-10_000f, 10_000f, "space between letters"),
     colour = colour(),
+    behind = colour(),
     bits = u8(3, "the bits of a style"),
 )
 
@@ -44,7 +47,7 @@ internal fun Reader.paragraph(): Paragraph {
     val lines = u16()
     val count = u16()
     val pieces = ArrayList<Piece>(minOf(count, 16))
-    repeat(count) { pieces += Piece(text(), style()) }
+    repeat(count) { pieces += Piece(text(), style(), u16()) }
     return Paragraph(style, align, lines, pieces)
 }
 

@@ -83,6 +83,12 @@ enum Means {
     Above,
     End,
     Text,
+    /// Holds texts and links, which are pieces of one text.
+    Paragraph,
+    /// A text that does something when it's tapped, alone or in a paragraph.
+    Link,
+    /// Something else that can be done with the part around it, by name.
+    Action,
     Space,
     Button,
     Input,
@@ -93,6 +99,8 @@ enum Means {
     /// One that has other parts inside.
     PhoneHolder,
     Tap,
+    /// The same, for a block that gets the place.
+    TapAt,
     /// What the part around it is.
     Says,
     /// A look for the part around it.
@@ -104,6 +112,8 @@ enum Means {
     Swipe,
     /// Rests at each of its children.
     Pages,
+    /// Two fingers make what is in it larger.
+    Zoom,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -116,6 +126,8 @@ enum Means {
     Toast,
     /// The block of something open is over.
     Close,
+    /// The block of an `exclusive` is over.
+    Unlock,
     Nothing,
 }
 
@@ -124,13 +136,13 @@ impl Means {
         use Means::*;
         matches!(
             self,
-            Holder(_) | Card | Dressed | Themed | Above | Pages | PhoneHolder
+            Holder(_) | Card | Dressed | Themed | Above | Pages | Zoom | Paragraph | PhoneHolder
         )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 45] = {
+const MEANS: [(&str, Means); 51] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -144,6 +156,9 @@ const MEANS: [(&str, Means); 45] = {
         ("draw.dressed", Means::Dressed),
         ("draw.above", Means::Above),
         ("draw.text", Means::Text),
+        ("draw.paragraph", Means::Paragraph),
+        ("draw.link", Means::Link),
+        ("draw.action", Means::Action),
         ("draw.space", Means::Space),
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),
@@ -152,11 +167,13 @@ const MEANS: [(&str, Means); 45] = {
         ("draw.phone", Means::Phone),
         ("draw.holder", Means::PhoneHolder),
         ("draw.tap", Means::Tap),
+        ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
         ("draw.swipe", Means::Swipe),
         ("draw.pages", Means::Pages),
+        ("draw.zooms", Means::Zoom),
         ("on.open", Means::On(When::Open)),
         ("on.every", Means::On(When::Every)),
         ("on.change", Means::On(When::Change)),
@@ -178,6 +195,7 @@ const MEANS: [(&str, Means); 45] = {
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
         ("close", Means::Close),
+        ("lock.give", Means::Unlock),
     ]
 };
 
@@ -194,6 +212,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
     let others = [
         "wait",
         "every",
+        super::LOCK,
         "word",
         "word.field",
         "word.done",
@@ -371,8 +390,14 @@ pub struct Views {
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
-    /// The page that each pager was told last. A finger can have gone on to another one since then.
+    /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
+    peeks: Option<bool>,
+    /// Where the last tap was, and how large its part is.
+    spot: [f64; 4],
+    /// Parts that a finger has let go of, until every block that hears of it is over.
+    let_go: Vec<Id>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -434,6 +459,9 @@ impl Views {
             slid: None,
             trails: Vec::new(),
             paged: Vec::new(),
+            peeks: None,
+            spot: [0.0; 4],
+            let_go: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
             busy: Vec::new(),

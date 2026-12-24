@@ -3,7 +3,9 @@ package drip.renderer
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -147,6 +149,9 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
         set(value) {
             val changed = screen.spoken && field?.words != value?.words
             field = value
+            if (value?.links.isNullOrEmpty()) links = null else if (links == null) links = Links(this, screen)
+            // The Tab key stops here, and then at each link.
+            isFocusable = links != null
             invalidate()
             access.weigh()
             if (changed) access.changed(AccessibilityEvent.CONTENT_CHANGE_TYPE_TEXT)
@@ -155,7 +160,8 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
     /** Several pieces can use different colours, so those are drawn again with every new table. */
     override fun recolour() {
         val lines = lines ?: return
-        if (lines.paragraph.pieces.size > 1 || Colours.inTable(lines.ink)) invalidate()
+        if (lines.paragraph.pieces.size > 1 || lines.links.isNotEmpty() || Colours.inTable(lines.ink)) invalidate()
+        else if (lines.paragraph.pieces.any { Colours.inTable(it.style.behind) }) invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -163,8 +169,20 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
         lines.layout.paint.color = screen.colours.of(lines.ink)
         val shift = lines.shift(width)
         canvas.translate(shift, 0f)
+        links?.draw(canvas, lines)
         lines.layout.draw(canvas)
         canvas.translate(-shift, 0f)
+    }
+
+    /** Only for a text that has any. */
+    private var links: Links? = null
+
+    override fun onTouchEvent(event: MotionEvent) = links?.touched(event) == true || super.onTouchEvent(event)
+    override fun onKeyDown(code: Int, event: KeyEvent) = links?.pressed(code, event) == true || super.onKeyDown(code, event)
+
+    override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(on, direction, from)
+        links?.focused(on, direction)
     }
 
     override fun reset() {
@@ -176,7 +194,7 @@ internal class TextPart(screen: Screen) : Leaf(screen) {
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.text = lines?.words
+        info.text = links?.spoken() ?: lines?.words
     }
 }
 

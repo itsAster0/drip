@@ -4,6 +4,7 @@ use super::blocks::is_nil;
 use super::*;
 use crate::check::walk::{Part, in_block, in_expr};
 use crate::tree::{Binary, Unary};
+use drip_code::border::Value;
 
 impl<'t> Lower<'t> {
     pub(super) fn own_mistake(&mut self, span: Span, what: &str) {
@@ -348,17 +349,6 @@ impl<'t> Lower<'t> {
         let DeclKind::Let(value) = &decl.kind else {
             return self.later("This", span, ty);
         };
-        if self.holds_record(ty, &mut vec![]) {
-            self.cannot(
-                span,
-                format!(
-                    "`{}` holds a record, and a `let` outside of a function can't do that yet",
-                    decl.name
-                ),
-                "make it in a function, and call that where you need it",
-            );
-            return self.zeros(ty);
-        }
         if let (true, Some(literal)) = (
             value.body.block.statements.is_empty(),
             &value.body.block.value,
@@ -375,27 +365,60 @@ impl<'t> Lower<'t> {
         } {
             return self.expr_as(literal, ty);
         }
-        let function = self.function(Key::Let(id));
-        self.call_function(function, vec![], ty)
+        self.lets.insert(id);
+        if let Some(plain) = self.app.lets.get(&id).and_then(|it| it.plain.as_ref()) {
+            return plain.iter().map(|value| self.constant(value)).collect();
+        }
+        if self.slots(ty).is_empty() {
+            let function = self.function(Key::Let(id));
+            return self.call_function(function, vec![], ty);
+        }
+        self.read_state(&Hidden::Own(id), None)
     }
 
-    /// Making such a value again would give other records.
-    fn holds_record(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
+    fn constant(&mut self, value: &Value) -> Slot {
+        let (what, raw) = match value {
+            Value::Int(value) => (What::Int(*value), Raw::Int),
+            Value::Num(value) => (What::Num(*value), Raw::Num),
+            Value::Bool(value) => (What::Bool(*value), Raw::Bool),
+            Value::Text(value) => (What::Text((&**value).into()), Raw::Text),
+            _ => unreachable!("only plain values are kept"),
+        };
+        let raw = self.raw(raw);
+        self.fresh(what, raw, vec![])
+    }
+
+    /// Whether a value of this type is a few slots without a list, a record or a function.
+    pub(super) fn is_plain(&mut self, ty: &Type) -> bool {
+        let ty = self.types.stored(ty);
+        let slots = self.slots(&ty);
+        let plain = |at: &u16| {
+            matches!(
+                self.types.raw[usize::from(*at)],
+                Raw::Int | Raw::Num | Raw::Bool | Raw::Text
+            )
+        };
+        (1..=MOST_RESULTS).contains(&slots.len())
+            && slots.iter().all(plain)
+            && !self.holds_function(&ty, &mut vec![])
+    }
+
+    /// A function is a number too, but another module has another one for it.
+    fn holds_function(&self, ty: &Type, seen: &mut Vec<Type>) -> bool {
         if seen.contains(ty) {
             return false;
         }
         seen.push(ty.clone());
         match ty {
-            Type::List(of) | Type::Maybe(of) | Type::OrError(of, _) | Type::Map(_, of) => {
-                self.holds_record(of, seen)
-            }
+            Type::Fn(..) => true,
+            Type::Maybe(of) | Type::OrError(of, _) => self.holds_function(of, seen),
             Type::Named(id, types) => match &self.app.decls[*id].kind {
                 DeclKind::Enum { cases, .. } => {
                     cases.iter().flat_map(|case| &case.values).any(|(_, ty)| {
-                        self.holds_record(&self.types.stored(&ty.fill(*id, types)), seen)
+                        self.holds_function(&self.types.stored(&ty.fill(*id, types)), seen)
                     })
                 }
-                _ => true,
+                _ => false,
             },
             _ => false,
         }
@@ -467,8 +490,13 @@ impl<'t> Lower<'t> {
             (Type::Text, [slot]) => *slot,
             (Type::Int, [slot]) => self.act(Op::IntT, Raw::Text, &[*slot]),
             (Type::Num, [slot]) => self.act(Op::NumT, Raw::Text, &[*slot]),
-            (Type::Duration, _) => {
-                self.call_language("duration_text", &[], slots.to_vec(), &Type::Text)[0]
+            (ty @ (Type::Duration | Type::Time | Type::Date), _) => {
+                let how = match ty {
+                    Type::Duration => "duration_text",
+                    Type::Time => "time_plain",
+                    _ => "date_plain",
+                };
+                self.call_language(how, &[], slots.to_vec(), &Type::Text)[0]
             }
             (Type::Bool, [slot]) => self.joined(&Type::Text, |lower, out, done| {
                 let (yes, no) = (lower.block(), lower.block());

@@ -54,13 +54,16 @@ internal class Follow(
         const val FINGER_ACROSS = 1
         const val FINGER_DOWN = 2
         const val SCROLLED = 3
-        const val MOST = 1e6f
+        const val BACK = 4
+
+        /** 2^29, as far as a place can be. A header in a long list has a track there. */
+        const val MOST = 536870912f
     }
 }
 
 internal fun Reader.follow(find: (Int) -> Node): Follow {
     val what = u8(4, "a value that follows")
-    val along = u8(3, "the way of a track")
+    val along = u8(4, "the way of a track")
     val number = i32()
     val again = bool()
     val count = u16()
@@ -75,6 +78,7 @@ internal fun Reader.follow(find: (Int) -> Node): Follow {
         if (count == 0) fail("a time needs points")
         return Follow(what, along, number, null, again, ways, values)
     }
+    if (along == Follow.BACK) return Follow(what, along, 0, null, again, ways, values)
     val source = find(number)
     if (if (along == Follow.SCROLLED) source.part != SCROLL else !source.isBox) fail("a part ${source.part} can't be followed this way")
     return Follow(what, along, 0, source, again, ways, values)
@@ -104,6 +108,45 @@ internal interface Source {
 
     /** How far it is, in the way of a track. */
     fun way(along: Int): Float
+}
+
+/** The phone's back gesture, from 0 to 1. Android moves nothing by itself for it. */
+internal class BackGesture(movers: Movers, private val events: Events) : Source {
+    override val followers = ArrayList<BoxPart>(0)
+    private var part = 0f
+    private var fromRight = false
+
+    // A spring counts in pixels, and stops half of one before its end.
+    private val home = Spring(movers, { events.backs(false, fromRight) }) { put(it / STEPS) }
+
+    override fun way(along: Int) = part
+
+    private fun put(new: Float) {
+        part = new
+        for (i in followers.indices) followers[i].moved()
+    }
+
+    fun begin(fromRight: Boolean) {
+        home.stop()
+        put(0f)
+        this.fromRight = fromRight
+        events.backs(true, fromRight)
+    }
+
+    fun go(new: Float) = put(new.coerceIn(0f, 1f))
+
+    /** The page goes back to its place, and only then nobody needs the one below any more. */
+    fun giveUp() = home.go(part * STEPS, 0f, 0f)
+
+    /** The engine closes the page, which goes from where it is now. The next one begins at 0. */
+    fun goThrough() {
+        home.stop()
+        events.back()
+    }
+
+    private companion object {
+        const val STEPS = 1000f
+    }
 }
 
 /** Something that moves by itself. */
@@ -154,7 +197,7 @@ internal class Movers : Choreographer.FrameCallback {
  * Brings a number to its place, with the speed that a finger gave it. It is damped just enough to never go too far, so nothing behind a sheet is
  * seen.
  */
-internal class Spring(private val movers: Movers, private val put: (Float) -> Unit) : Mover {
+internal class Spring(private val movers: Movers, private val ended: () -> Unit = {}, private val put: (Float) -> Unit) : Mover {
     private var goal = 0f
     private var away = 0f
     private var speed = 0f
@@ -184,6 +227,7 @@ internal class Spring(private val movers: Movers, private val put: (Float) -> Un
         val left = (away + (speed + PULL * away) * time) * exp(-PULL * time)
         on = time < LONGEST && (abs(left) >= 0.5f || time < 0.05f)
         put(if (on) goal + left else goal)
+        if (!on) ended()
         return on
     }
 

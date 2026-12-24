@@ -9,7 +9,7 @@ Numbers are little-endian. A list is its length as `u32`, then its items.
 
 | Part | Bytes |
 |---|---|
-| Start | `DRIP`, then the version as `u32`, now 4 |
+| Start | `DRIP`, then the version as `u32`, now 6 |
 | `types` | A list of 5 bytes each: the number of the case (`Int` 0, `Num` 1, `Bool` 2, `Text` 3, `List` 4, `Map` 5, `Record` 6, `Opt` 7, `Scope` 8), then two `u16`. What a case doesn't use is 0 |
 | `records` | A list. Each is its `name`, and `fields` as a list of `u16`. One that the compiler made has no name, or for a function one that begins with `(`. No script changes those, so two are the same when their fields are |
 | `scopes` | A list. Each is its `name`, `parent` as `u16`, `key` as a list of `u16`, and `many` as `u8` |
@@ -76,9 +76,9 @@ A module has no version for an effect. What the effect looks like is its version
 | Records | `New` 49, `NoRow` 50, `GetF` 51, `SetF` 52, |
 | Lists | `NewL` 53, `LenL` 54, `GetL` 55, `TryL` 56, `GetLF` 57, `Each` 58, `SumF` 59, `SetL` 60, `Push` 61, `Insert` 62, `Append` 63, `RemoveL` 64, |
 | Maps | `NewM` 65, `LenM` 66, `TryM` 67, `SetM` 68, `RemoveM` 69, `KeyM` 70, |
-| Text | `Join` 71, `JoinL` 72, `LenT` 73, `IntT` 74, `NumT` 75, `FindT` 76, `CutT` 77, `SplitT` 78, |
-| Scopes and states | `GetS` 79, `SetS` 80, `KeyS` 81, `Outer` 82, `Current` 83, `Open` 84, `Close` 85, |
-| Asking the engine | `Ask` 86, `Single` 87, `Together` 88, `Undo` 89, `Quit` 90, `Forget` 91, |
+| Text | `Join` 71, `JoinL` 72, `LenT` 73, `IntT` 74, `NumT` 75, `FindT` 76, `CutT` 77, `SplitT` 78, `CharT` 79, `CodesT` 80, `ReadN` 81, |
+| Scopes and states | `GetS` 82, `SetS` 83, `KeyS` 84, `Outer` 85, `Current` 86, `Open` 87, `Close` 88, |
+| Asking the engine | `Ask` 89, `Single` 90, `Together` 91, `Undo` 92, `Quit` 93, `Forget` 94, |
 
 ## Rules of the check
 
@@ -100,7 +100,7 @@ whose function 0 has inputs, counts as `refused`. Each module gives one line:
 | Line | When |
 |---|---|
 | `refused` | The bytes or the check |
-| `asks` | The check takes it, and some function has an instruction from 79 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
+| `asks` | The check takes it, and some function has an instruction from 82 on. It isn't run, because only an engine can do that. This comes before the look at function 0 |
 | `bug Overflow`, `bug Stop 3` | A bug, by its name in `Bug` |
 | `none` | It ended without results |
 | `12 true` | The results, with a space between them |

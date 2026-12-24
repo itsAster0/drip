@@ -31,6 +31,21 @@ internal class Lines(
 
     /** What it says. The text of [layout] can have a letter more. */
     val words = paragraph.pieces.joinToString("") { it.text }
+    /** Where each link is in [words]: its number, and from where to where. */
+    val links: List<Link> = buildList {
+        var start = 0
+        for (piece in paragraph.pieces) {
+            val end = start + piece.text.length
+            val last = lastOrNull()
+            if (piece.link != 0 && end > start) {
+                if (last?.number == piece.link && last.end == start) set(size - 1, Link(piece.link, last.start, end)) else add(Link(piece.link, start, end))
+            }
+            start = end
+        }
+    }
+
+    class Link(val number: Int, val start: Int, val end: Int)
+
     val height get() = layout.height
     val baseline get() = layout.getLineBaseline(0)
 
@@ -168,10 +183,12 @@ internal class Texts(private val context: Context, private val colours: Colours)
         // Android asks nobody for the height of a line without letters. This one can't be seen.
         if (heights && (plain.isEmpty() || plain.endsWith('\n'))) plain += "\u200B"
         val turns = side != Lines.CENTRE && plain.contains('\n')
-        if (pieces.size < 2 && !heights && !turns) return plain
+        val only = pieces.singleOrNull()
+        val simple = only == null || only.link == 0 && only.style.behind == 0L
+        if (pieces.size < 2 && simple && !heights && !turns) return plain
 
         val text = SpannableStringBuilder(plain)
-        if (pieces.size > 1) {
+        if (pieces.size > 1 || !simple) {
             var start = 0
             for (piece in pieces) {
                 val end = start + piece.text.length
@@ -245,6 +262,7 @@ private class PieceSpan(
     override fun updateDrawState(paint: TextPaint) {
         Texts.setUp(paint, style, face, part)
         paint.color = colours.of(style.colour)
+        paint.bgColor = colours.of(style.behind)
     }
 }
 
