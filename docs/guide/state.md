@@ -29,10 +29,8 @@ view Settings() {
 - A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
 - The phone may clear what is `in: .cache`, and then it has its first value again. `in: .device` stays out of backups. A later release can change this.
-- To rename one without losing what people chose, say the old name: `saved compact = false was small_rows`. A `saved source` and a
-  scope can have a `was` too. `drip release` stops when a name is gone, and says how long the `was` has to stay.
-- A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the
-  new value a new name, leave the old line there and start with it: `saved view = if weekly { View.Week } else { View.Day }`.
+- To rename one without losing what people chose, say the old name: `saved compact = false was small_rows`.
+- A new field with a default is fine, and so is a field that is gone. For any other change of a saved type see `drip guide release`.
 - Functions and handles, such as an `Image`, can't be saved. What is `private` can, and the phone's secure store seals it.
 
 ## Scopes

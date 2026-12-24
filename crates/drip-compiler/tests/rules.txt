@@ -2724,6 +2724,95 @@ app:2:10: E081: `event` works only in a `test`
   2 | fn f() { event { n += 1 } }
     |          ^^^^^^^^^^^^^^^^
   Fix: call the function as it is. A tap and an `on` are events already
+=== Tests: `earlier` is only for tests
+--- good
+saved n = 0
+test "it stays" {
+  earlier { n = 1 }
+  check(n == 1)
+}
+--- bad
+saved n = 0
+fn f() { earlier { n = 1 } }
+--- says
+app:2:10: E081: `earlier` works only in a `test`
+  2 | fn f() { earlier { n = 1 } }
+    |          ^^^^^^^^^^^^^^^^^
+  Fix: to take a value along to a new name, write `saved new = false was old`
+=== Tests: `earlier` comes first
+--- good
+saved n = 0
+test "it stays" {
+  earlier { n = 1 }
+  earlier { n += 1 }
+  check(n == 2)
+}
+--- bad
+saved n = 0
+test "it stays" {
+  earlier { n = 1 }
+  check(n == 1)
+  earlier { n += 1 }
+}
+--- says
+app:5:3: E081: `earlier { }` comes first in a `test`
+  5 |   earlier { n += 1 }
+    |   ^^^^^^^^^^^^^^^^^^
+  Fix: write it on a line of its own at the start of the test, because the app closes after it
+=== Tests: `earlier` isn't in another one
+--- good
+saved n = 0
+test "it stays" { earlier { n = 1 } }
+--- bad
+saved n = 0
+test "it stays" { earlier { earlier { n = 1 } } }
+--- says
+app:2:29: E081: `earlier { }` comes first in a `test`
+  2 | test "it stays" { earlier { earlier { n = 1 } } }
+    |                             ^^^^^^^^^^^^^^^^^
+  Fix: write it on a line of its own at the start of the test, because the app closes after it
+=== Tests: `older` is in `earlier`
+--- good
+saved n = 0 was m
+test "it stays" {
+  earlier { older("m", 1) }
+  check(n == 1)
+}
+--- bad
+saved n = 0 was m
+test "it stays" {
+  older("m", 1)
+  check(n == 1)
+}
+--- says
+app:3:3: E081: `older` works only in `earlier { }`
+  3 |   older("m", 1)
+    |   ^^^^^^^^^^^^^
+  Fix: write `earlier { older("weekly", true) }` at the start of the test
+=== Tests: `older` takes the name of a `saved`
+--- good
+saved n = 0 was m
+test "it stays" { earlier { older("m", 1) } }
+--- bad
+saved n = 0 was m
+test "it stays" { earlier { older("the old m", 1) } }
+--- says
+app:2:35: E081: This isn't the name of a `saved`
+  2 | test "it stays" { earlier { older("the old m", 1) } }
+    |                                   ^^^^^^^^^^^
+  Fix: write it as in the older release: `"weekly"`, or `"settings.weekly"` when it was in another file
+=== Tests: `older` takes what can be saved
+--- good
+saved n = 0 was m
+test "it stays" { earlier { older("m", 1) } }
+--- bad
+saved n = 0 was m
+test "it stays" { earlier { older("m", () => 1) } }
+--- says
+app:2:29: E019: A `() -> int` can't be saved, so `older` can't take it
+  2 | test "it stays" { earlier { older("m", () => 1) } }
+    |                             ^^^^^^^^^^^^^^^^^^^
+  Fix: leave functions and handles out of it
 === Tests: an answer comes after a time
 --- good
 use bus

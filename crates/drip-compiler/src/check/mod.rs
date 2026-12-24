@@ -87,6 +87,8 @@ pub(crate) struct Known {
     pub change: Id,
     /// The function, not the type of what `on` waits for
     pub own_event: Id,
+    pub earlier: Id,
+    pub older: Id,
     pub list_view: Id,
     pub drag: Id,
     pub text: Id,
@@ -171,6 +173,8 @@ pub(crate) struct Checker<'a> {
     pub words: Vec<Words>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
+    /// See [`App::plain`].
+    pub plain: HashSet<(usize, Span)>,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
 }
@@ -213,6 +217,7 @@ pub fn check(sources: &[Source]) -> Checked {
         words: checker.words,
         picks: checker.picks,
         fills: checker.fills,
+        plain: checker.plain,
         languages: vec![],
     };
     if good {
@@ -314,6 +319,7 @@ impl<'a> Checker<'a> {
             rows: vec![],
             words: vec![],
             picks: vec![],
+            plain: HashSet::new(),
             fills: false,
             acts: does::Acts::default(),
             probe: None,

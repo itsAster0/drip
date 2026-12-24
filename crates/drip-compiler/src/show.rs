@@ -1,7 +1,9 @@
 //! Shows a value that a module gave the way it is written in Drip.
 
 use crate::build::Built;
+use crate::ir::Place as Spot;
 use crate::lower::types::Says;
+use crate::lower::{CheckKind, Of};
 use crate::typed::*;
 use drip_code::border::Value;
 
@@ -12,13 +14,28 @@ fn number(value: &Value) -> i64 {
     }
 }
 
-/// The two sides of a failed `check`, or why else a test failed.
+/// Why a test failed.
 pub enum Why {
-    /// Only that it was false.
-    False,
-    Sides(String, String),
+    /// One of these had to be right. Without `||` there is only one.
+    Check(Vec<Half>),
     /// It ended with an error, and this is its message.
     Error(String),
+}
+
+/// A part of a failed `check`, such as one side of an `&&`.
+pub struct Half {
+    pub place: Spot,
+    pub was: bool,
+    pub looked: Looked,
+}
+
+/// What it looked at.
+pub enum Looked {
+    Nothing,
+    /// The two sides of a comparison.
+    Sides(String, String),
+    /// `shows(..)` with this text.
+    Screen(String),
 }
 
 impl Built<'_> {
@@ -51,21 +68,39 @@ impl Built<'_> {
     }
 
     /// Which check of a test failed, from what the test gave. Nothing when it passed.
-    pub fn failed(&mut self, decl: Id, results: &[Value]) -> Option<(crate::Spot, Why)> {
+    pub fn failed(&mut self, decl: Id, results: &[Value]) -> Option<(Spot, Why)> {
         let Value::Record(fields) = results.first()? else {
             return None;
         };
         let report = self.made.reports.get(&decl)?;
         let check = &report.checks[usize::try_from(number(&fields[0])).ok()?];
         let place = check.place;
-        let why = match &check.kind {
-            crate::lower::CheckKind::False => Why::False,
-            crate::lower::CheckKind::Error(at) => match &fields[usize::from(*at)] {
-                Value::Text(text) => Why::Error(text.clone()),
-                _ => Why::Error(String::new()),
-            },
-            crate::lower::CheckKind::Sides(sides) => {
-                let sides = sides.clone();
+        let text = |at: u16| match &fields[usize::from(at)] {
+            Value::Text(text) => text.clone(),
+            _ => String::new(),
+        };
+        let halves = match &check.kind {
+            CheckKind::Error(at) => return Some((place, Why::Error(text(*at)))),
+            CheckKind::Halves(halves) => halves,
+        };
+        let mut looked: Vec<_> = halves
+            .iter()
+            .map(|half| {
+                let (looked, sides) = match &half.of {
+                    Of::Nothing => (Looked::Nothing, None),
+                    Of::Shows(at) => (Looked::Screen(text(*at)), None),
+                    Of::Sides(sides) => (Looked::Nothing, Some(sides.clone())),
+                };
+                let half = Half {
+                    place: half.place,
+                    was: half.was,
+                    looked,
+                };
+                (half, sides)
+            })
+            .collect();
+        for (half, sides) in &mut looked {
+            if let Some(sides) = sides.take() {
                 let [left, right] = sides.map(|(ty, places)| {
                     let slots: Vec<Value> = places
                         .iter()
@@ -73,10 +108,11 @@ impl Built<'_> {
                         .collect();
                     self.value(&slots, &ty)
                 });
-                Why::Sides(left, right)
+                half.looked = Looked::Sides(left, right);
             }
-        };
-        Some((place, why))
+        }
+        let halves = looked.into_iter().map(|it| it.0).collect();
+        Some((place, Why::Check(halves)))
     }
 
     /// How many slots a type takes.
@@ -260,7 +296,7 @@ fn duration(value: i64) -> String {
 }
 
 /// Unlike `{:?}` this leaves the signs of Hindi and others whole.
-fn quoted(text: &str) -> String {
+pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {

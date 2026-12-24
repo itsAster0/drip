@@ -30,6 +30,7 @@
 
 use crate::error::Span;
 use crate::tree::{Binary, FnKind, Unary};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Index in [`App::decls`].
@@ -79,6 +80,8 @@ pub struct App {
     pub(crate) picks: Vec<(usize, Span, String)>,
     /// Whether a file uses `Language.fill`. Without it, a `tr` knows only what the build gave it.
     pub(crate) fills: bool,
+    /// Values that aren't private, where one that is would do as well. Their type says private.
+    pub(crate) plain: HashSet<(usize, Span)>,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
 }
@@ -414,6 +417,33 @@ pub enum Event {
 pub struct Body {
     pub locals: Vec<Local>,
     pub block: Block,
+}
+
+impl Body {
+    /// Where each `earlier { }` that a test begins with is, and its block. `id` is that function.
+    pub(crate) fn earlier(&self, id: Id) -> impl Iterator<Item = (Span, &Block)> {
+        self.block.statements.iter().map_while(move |statement| {
+            let StmtKind::Expr {
+                value,
+                handler: None,
+            } = &statement.kind
+            else {
+                return None;
+            };
+            let ExprKind::Call(call) = &value.kind else {
+                return None;
+            };
+            let Some(Some(run)) = call.inputs.first() else {
+                return None;
+            };
+            match &run.kind {
+                ExprKind::Small { body, .. } if matches!(call.to, Target::Decl(to) if to == id) => {
+                    Some((value.span, body))
+                }
+                _ => None,
+            }
+        })
+    }
 }
 
 pub struct Local {

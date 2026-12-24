@@ -131,6 +131,8 @@ impl<'t> Lower<'t> {
             let mut counts: HashMap<String, usize> = HashMap::new();
             let mut sites = HashMap::new();
             let path = self.types.path(owner);
+            let file = self.app.decls[owner].file;
+            let mut parts = vec![];
             let body = drawn(self.app, owner).and_then(|it| it.body.as_ref());
             if let Some(body) = body {
                 each_expr(Part::Block(&body.block), &mut |value| {
@@ -149,8 +151,22 @@ impl<'t> Lower<'t> {
                     // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
                     let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
                     sites.insert(value.span, site);
+                    let private = |it: &Expr| {
+                        let plain = self.app.plain.contains(&(file, it.span));
+                        matches!(it.ty, Type::Private(_)) && !plain
+                    };
+                    let drawn = Drawn {
+                        place: Place {
+                            file,
+                            span: value.span,
+                            site: 0,
+                        },
+                        private: call.inputs.iter().flatten().any(private),
+                    };
+                    parts.push((site, drawn));
                 });
             }
+            self.drawn.extend(parts);
             self.sites.insert(owner, sites);
         }
         let site = self.sites[&owner].get(&span).copied();

@@ -1,7 +1,7 @@
 //! Sources: what they do in a test without a screen, and how they get old while one shows them.
 
 use drip_compiler::typed::DeclKind;
-use drip_compiler::{Source, Why, build_to_run, check};
+use drip_compiler::{Looked, Source, Why, build_to_run, check};
 use drip_vm::Limits;
 use live::Outcome;
 
@@ -57,9 +57,11 @@ fn everything_passes() {
                 if let Some((place, why)) = built.failed(id, &results) {
                     let line = text[..place.span.start].lines().count();
                     let why = match why {
-                        Why::False => "false".into(),
                         Why::Error(error) => error,
-                        Why::Sides(left, right) => format!("{left}, not {right}"),
+                        Why::Check(halves) => match &halves[0].looked {
+                            Looked::Sides(left, right) => format!("{left}, not {right}"),
+                            _ => "false".into(),
+                        },
                     };
                     wrong.push(format!("{name}: line {line}: {why}"));
                 }
