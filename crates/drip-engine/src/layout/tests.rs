@@ -80,7 +80,7 @@ fn words(text: &str) -> Content {
     Content::Text(Paragraph {
         pieces: vec![Piece {
             text: text.into(),
-            style: Style::default(),
+            ..Piece::default()
         }],
         ..Paragraph::default()
     })
@@ -1124,8 +1124,10 @@ fn numbers_that_make_no_sense_do_no_harm() {
                     style: Style {
                         weight: number * 400,
                         lines: number as u8,
+                        behind: Color::Named(place),
                         ..style
                     },
+                    link: number,
                 }],
                 ..Paragraph::default()
             };
@@ -1173,6 +1175,7 @@ fn random_values(rng: &mut Rng) -> Values {
         Some(Align::Start),
         Some(Align::Centre),
         Some(Align::End),
+        Some(Align::Baseline),
     ]);
     values.justify = rng.pick(&[
         Justify::Start,
@@ -1188,7 +1191,20 @@ fn random_text(rng: &mut Rng) -> Content {
     let text: Vec<&str> = (0..count)
         .map(|_| rng.pick(&["a", "word", "lengthy", "an", "extraordinary"]))
         .collect();
-    words(&text.join(" "))
+    let mut content = words(&text.join(" "));
+    if let Content::Text(paragraph) = &mut content
+        && rng.percent(20)
+    {
+        paragraph.pieces.push(Piece {
+            text: " more".into(),
+            style: Style {
+                behind: Color::Named(rng.below(3) as u32),
+                ..Style::default()
+            },
+            link: rng.below(3) as u16,
+        });
+    }
+    content
 }
 
 fn random_content(rng: &mut Rng) -> Content {
@@ -1291,6 +1307,9 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                 ..Says::default()
             };
             let _ = tree.set_says(id, rng.percent(50).then_some(says));
+            let _ = tree.set_zoom(id, rng.pick(&[1.0, 1.0, 4.0, f32::NAN]));
+            let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
+            let _ = tree.set_offers(id, offers.collect());
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -1374,6 +1393,8 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
             }
             if node.kind.is_some() {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
+                let _ = new.set_offers(id, paint.offers.now.clone());
+                let _ = new.set_zoom(id, paint.zoom.now[0]);
             }
             new.set_hears(id, paint.hears.now).unwrap();
             new.set_says(id, paint.says.now.as_deref().cloned())
@@ -1395,7 +1416,12 @@ fn noticed(screen: &Screen) -> String {
             node.place[1] += from[1];
             let at = [node.place[0], node.place[1]];
             let plain = Look::default() == node.look && Says::default() == node.says;
-            if node.part == 1 && plain && node.hears == 0 {
+            if node.part == 1
+                && plain
+                && node.hears == 0
+                && node.offers.is_empty()
+                && node.zoom[0] == 1.0
+            {
                 add(screen, kid, at, depth, out);
                 continue;
             }
@@ -1516,7 +1542,7 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             dropped.extend(before.iter().filter(|&&id| tree.known(id).is_err()));
             for id in &dropped {
                 assert!(!screen.nodes.contains_key(id), "a number came back");
-                let tap = [&[1], &id.to_le_bytes()[..]].concat();
+                let tap = tap(*id);
                 assert_eq!(tree.deliver(&tap), Ok(None));
             }
             let (mut new, pairs) = copy(&tree);
@@ -1664,6 +1690,61 @@ fn a_part_comes_and_goes_as_its_ways_say() {
     tree.set_now(-1_000_000);
     screen.apply(&tree.present(ruler).unwrap()).unwrap();
     assert_eq!(screen.nodes.len(), 1);
+}
+
+#[test]
+fn a_row_can_stand_on_one_line_of_writing() {
+    // Letters of this size are as tall, and three quarters of that are above the line.
+    let ruler = &mut |block: &[u8]| {
+        let size = |(_, text): &(i32, Paragraph)| {
+            let size = text.pieces[0].style.size as i32;
+            [size * 3, size, size * 3 / 4]
+        };
+        write_answers(
+            &read_questions(block)
+                .unwrap()
+                .iter()
+                .map(size)
+                .collect::<Vec<_>>(),
+        )
+    };
+    let sized_text = |size: f32| {
+        let mut content = words("abc");
+        if let Content::Text(paragraph) = &mut content {
+            paragraph.pieces[0].style.size = size;
+        }
+        content
+    };
+    let mut tree = window(500, 500);
+    let row = Values {
+        align: Some(Align::Baseline),
+        ..Values::default()
+    };
+    let row = put(&mut tree, WINDOW, Kind::Row, row);
+    let large = put_leaf(&mut tree, row, sized_text(40.0), Values::default());
+    let small = put_leaf(&mut tree, row, sized_text(16.0), Values::default());
+    // As in a button, and in a card where it isn't the first line of a row but of a column.
+    let button = put(&mut tree, row, Kind::Box, padded(10.0, 0.0));
+    let label = put_leaf(&mut tree, button, sized_text(20.0), Values::default());
+    let tall = Values {
+        justify: Justify::Centre,
+        ..sized(Size::Fit, Size::Fixed(48.0))
+    };
+    let column = put(&mut tree, row, Kind::Column, tall);
+    let inside = put_leaf(&mut tree, column, sized_text(8.0), Values::default());
+    let shape = Content::Canvas(Vec::new());
+    let shape = put_leaf(&mut tree, row, shape, Values::default());
+    tree.set_own_size(shape, [10, 10]).unwrap();
+    tree.layout(ruler).unwrap();
+    let top = |tree: &Tree, id: Id| tree.nodes[slot(id)].at[Y];
+    // The line of the large one is the lowest.
+    assert_eq!(top(&tree, large), 0);
+    assert_eq!(top(&tree, small) + 12, 30);
+    assert_eq!(top(&tree, button) + top(&tree, label) + 15, 30);
+    assert_eq!(top(&tree, column) + top(&tree, inside) + 6, 30);
+    assert_eq!(top(&tree, shape) + 10, 30);
+    // As tall as what sticks out below the line: 48 - 20 - 6 of the column.
+    assert_eq!(tree.size(row).unwrap()[Y], 30 + 22);
 }
 
 /// A list in a window, and what the renderer shows of it.
@@ -1863,6 +1944,110 @@ fn a_list_never_jumps_and_never_has_a_hole() {
     }
 }
 
+/// Checks every place that the renderer can go to with what it has, without the engine.
+#[test]
+fn a_header_stays_until_the_next_one_comes() {
+    let mut checked = 0;
+    for seed in 0..60 {
+        let mut rng = Rng(seed);
+        let mut next = 600;
+        let real = (0..next).map(|i| (i, 20 + rng.below(150) as i32)).collect();
+        let mut rows = Rows::new(real, false, false);
+        // Headers have numbers that can be divided by this one.
+        let every = [2, 7, 40, 1000][seed as usize % 4];
+        let stays = |rows: &mut Rows| {
+            let all = rows.real.iter().enumerate();
+            let stays: Vec<usize> = all
+                .filter(|it| it.1.0.is_multiple_of(every))
+                .map(|it| it.0)
+                .collect();
+            rows.list.set_stays(&stays);
+        };
+        stays(&mut rows);
+        rows.update();
+        for step in 0..40 {
+            match rng.below(8) {
+                0 => rows.finger(rng.below(40_000) as i32 - 20_000),
+                1..6 => rows.finger(rng.below(600) as i32 - 250),
+                6 => {
+                    let (at, count) = (rng.below(rows.real.len()), 1 + rng.below(3));
+                    let new = (next..next + count).map(|i| (i, 30 + rng.below(60) as i32));
+                    let new: Vec<_> = new.collect();
+                    next += count;
+                    rows.real.splice(at..at, new);
+                    rows.list.insert(&mut rows.tree, at, count);
+                    stays(&mut rows);
+                }
+                _ => {
+                    let at = rng.below(rows.real.len() - 5);
+                    rows.real.drain(at..at + 3);
+                    rows.list.remove(&mut rows.tree, at..at + 3);
+                    stays(&mut rows);
+                }
+            }
+            rows.update();
+            let node = &rows.screen.nodes[&rows.scroll];
+            let own = |id: &Id| {
+                let kid = &rows.screen.nodes[id];
+                let Some(kid) = kid.kids.first().map(|it| &rows.screen.nodes[it]) else {
+                    return kid.clone();
+                };
+                kid.clone()
+            };
+            let (at, made) = (node.scrolled[Y], rows.list.made());
+            let furthest = node.scroll.unwrap().1[Y] - 500;
+            let name = |shown: &Shown| match &shown.content {
+                Some(Content::Phone { name, .. }) => name.parse::<usize>().unwrap(),
+                _ => unreachable!(),
+            };
+            for scroll in (at - 200).max(0)..(at + 200).min(furthest) {
+                // Where everything is seen, from the top of the window.
+                let mut seen: Vec<(usize, i32, i32)> = vec![];
+                for id in &node.kids {
+                    let (row, inside) = (&rows.screen.nodes[id], own(id));
+                    let follow = row.follows.first().map_or(0.0, |it| {
+                        let [a, b] = it.points[..] else { panic!() };
+                        let way = (scroll as f32).clamp(a[0], b[0]);
+                        let part = if b[0] > a[0] {
+                            (way - a[0]) / (b[0] - a[0])
+                        } else {
+                            1.0
+                        };
+                        a[1] + (b[1] - a[1]) * part
+                    });
+                    let top = row.place[Y] - scroll + follow.round() as i32;
+                    seen.push((name(&inside), top, top + row.place[3]));
+                }
+                let is_header = |it: &&(usize, i32, i32)| it.0.is_multiple_of(every);
+                let above = seen
+                    .iter()
+                    .filter(|it| !is_header(it) && it.1 <= 0 && it.2 > 0);
+                // The header of the first row that can be seen, if that has one.
+                let first = above.map(|it| it.0).next();
+                let Some(first) = first else { continue };
+                let place = rows.real.iter().position(|it| it.0 == first).unwrap();
+                let header = rows.real[..place]
+                    .iter()
+                    .rposition(|it| it.0.is_multiple_of(every));
+                let Some(header) = header else { continue };
+                let shown = seen.iter().find(|it| it.0 == rows.real[header].0);
+                let shown = shown.unwrap_or_else(|| {
+                    panic!("no header {header} at {scroll} of {made:?}, seed {seed}, step {step}")
+                });
+                // At the top, or pushed by the next one, which is right below it then.
+                let next = seen.iter().filter(is_header).find(|it| it.1 > shown.1);
+                let want = next.map_or(0, |next| (next.1 - (shown.2 - shown.1)).min(0));
+                assert!(
+                    (shown.1 - want).abs() <= 1,
+                    "{shown:?} and not {want} at {scroll}, seed {seed}, step {step}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 400_000, "only {checked}");
+}
+
 /// A slow phone shows what the engine made only when the list has moved on.
 #[test]
 fn a_fast_fling_has_rows_two_frames_ahead() {
@@ -2030,7 +2215,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
     add(&[&[12, 1, 0, 0, 0, 3]]);
     // make 2 as a text, put it into 1, place, text: a style, align, lines, one piece
     let size = 16f32.to_le_bytes();
-    let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 1]].concat();
+    let style = [&[0; 4][..], &size, &[0x90, 1], &[0; 1 + 4 + 4 + 5 + 5 + 1]].concat();
     add(&[
         &[1, 2, 0, 0, 0, 2],
         &[2, 1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0],
@@ -2052,6 +2237,7 @@ fn the_bytes_of_present_are_those_of_the_docs() {
         &[3, 0, 0, 0],
         "Hé".as_bytes(),
         &style,
+        &[0, 0],
     ]);
     add(&[&[16, 2, 0, 0, 0]]);
     assert_eq!(
@@ -2077,7 +2263,28 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         right_to_left: true,
     };
     vec![
-        ([&[1][..], &five].concat(), Event::Tap(5)),
+        (
+            [&[1][..], &five, &one, &half].concat(),
+            Event::Tap {
+                node: 5,
+                at: [1.0, 0.5],
+            },
+        ),
+        (
+            vec![14, 1, 0],
+            Event::Backs {
+                on: true,
+                from_right: false,
+            },
+        ),
+        ([&[15][..], &five].concat(), Event::Arrives(5)),
+        (
+            [&[16][..], &five, &one].concat(),
+            Event::Zoomed {
+                node: 5,
+                scale: 1.0,
+            },
+        ),
         ([&[2][..], &five].concat(), Event::Long(5)),
         (
             [&[3][..], &five, &[1], &one, &half, &half, &one].concat(),
@@ -2112,6 +2319,14 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         (
             [&[11][..], &five, &[2, 0]].concat(),
             Event::Rests { node: 5, place: 2 },
+        ),
+        (
+            [&[12][..], &five, &[2, 0]].concat(),
+            Event::Link { node: 5, link: 2 },
+        ),
+        (
+            [&[13][..], &five, &[1]].concat(),
+            Event::Offer { node: 5, which: 1 },
         ),
         (
             [
@@ -2286,7 +2501,7 @@ fn speed() {
 }
 
 fn tap(id: Id) -> Vec<u8> {
-    [&[1], &id.to_le_bytes()[..]].concat()
+    [&[1], &id.to_le_bytes()[..], &[0; 8]].concat()
 }
 
 #[test]
@@ -2302,7 +2517,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
     // The renderer doesn't have it yet, so this can't be about it.
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
     tree.present(ruler).unwrap();
-    assert_eq!(tree.deliver(&tap(first)), Ok(Some(Event::Tap(first))));
+    assert_eq!(
+        tree.deliver(&tap(first)),
+        Ok(Some(Event::Tap {
+            node: first,
+            at: [0.0; 2]
+        }))
+    );
     // It is gone, and the next one is in its slot.
     tree.remove(first).unwrap();
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
@@ -2311,7 +2532,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
     assert_eq!(slot(first), slot(second));
     tree.present(ruler).unwrap();
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
-    assert_eq!(tree.deliver(&tap(second)), Ok(Some(Event::Tap(second))));
+    assert_eq!(
+        tree.deliver(&tap(second)),
+        Ok(Some(Event::Tap {
+            node: second,
+            at: [0.0; 2]
+        }))
+    );
     assert_eq!(tree.set_hears(first, 0), Err(Refused::NoNode));
     // The numbers come round without touching the slot of another node.
     let mut last = second;
@@ -2322,7 +2549,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
         tree.present(ruler).unwrap();
         assert_eq!(slot(last), slot(first));
     }
-    assert_eq!(tree.deliver(&tap(last)), Ok(Some(Event::Tap(last))));
+    assert_eq!(
+        tree.deliver(&tap(last)),
+        Ok(Some(Event::Tap {
+            node: last,
+            at: [0.0; 2]
+        }))
+    );
 
     tree.set_hears(last, hears::LONG).unwrap();
     assert_eq!(tree.deliver(&tap(last)), Ok(None));

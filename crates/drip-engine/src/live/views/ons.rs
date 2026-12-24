@@ -5,7 +5,7 @@ use super::super::{Live, Outside, Value};
 use super::*;
 use crate::layout::DragState;
 use drip_code::border::Interpreter;
-use drip_code::views::Draws;
+use drip_code::views::{Draws, Told};
 
 /// The most values that wait for one `on`. Something that sends faster than its block ends would fill the memory.
 const MOST_WAITING: usize = 1_000;
@@ -21,7 +21,7 @@ pub(super) enum When {
     Change,
     /// When an effect sends something.
     Sent,
-    /// When a finger does something: 0 begins, 1 moves, 2 ends.
+    /// When a finger does something: 0 begins, 1 moves, 2 ends, 3 the part has come to rest.
     Drag,
 }
 
@@ -38,9 +38,13 @@ const WAY: usize = 2;
 /// Its places to rest, as words.
 const PLACES: usize = 3;
 
+/// Which of these the script wants it to be at, when it says so.
+const PLACE: usize = 4;
+
 /// Which `on drag.moved` it is.
 const MOVED: i64 = 1;
 const ENDED: i64 = 2;
+const RESTED: i64 = 3;
 
 impl When {
     /// Where the name of the start that calls its block is.
@@ -323,9 +327,62 @@ impl<I: Interpreter + Draws> Live<I> {
             let Some(&at) = drag.rests.get(usize::from(place)) else {
                 continue;
             };
+            if !self.views.let_go.contains(&node) {
+                self.views.let_go.push(node);
+            }
             let [x, y] = if drag.upright { [0.0, at] } else { [at, 0.0] };
             let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
             self.tell_drag(out, &drag, ENDED, &[record, Value::Num(at)]);
+        }
+    }
+
+    /// A part whose script says where it is goes there again, once every block that hears the end of its drag is over.
+    pub(super) fn settle_drags(&mut self) {
+        let mut let_go = std::mem::take(&mut self.views.let_go);
+        let_go.retain(|&node| {
+            let drags = self.views.dragged(node);
+            let runs = |task: u64| self.tasks.iter().any(|it| it.number == task);
+            let hears = |on: &&On| {
+                let (tale, line) = (&self.views.view(on.view).tale, on.line as usize);
+                on.when == When::Drag
+                    && tale.int(line, WHICH) == ENDED
+                    && drags
+                        .iter()
+                        .any(|it| (it.view, it.number) == (on.view, tale.int(line, DRAG)))
+            };
+            let mut ons = self.views.ons.iter().flatten().filter(hears);
+            if ons.any(|on| runs(on.task) || !on.waits.is_empty()) {
+                return true;
+            }
+            let of_node = self.views.hears.iter().filter(|it| it.0 == node);
+            let mut lines = of_node.filter(|it| self.views.means_of(it.1, it.2) == Means::Drag);
+            let at = lines.find_map(|it| self.views.wants(it.1, it.2));
+            let tree = self.views.tree.as_mut().expect("it's there between frames");
+            if let (Some(at), Some(rest)) = (at, tree.rest(node)) {
+                let rest = Rest {
+                    places: rest.places.clone(),
+                    at,
+                };
+                let _ = tree.set_places(node, Some(rest));
+            }
+            false
+        });
+        self.views.let_go = let_go;
+    }
+
+    /// The renderer has moved the part all the way to its place.
+    pub(super) fn arrived(&mut self, out: &mut impl Outside, node: Id) {
+        let tree = self.views.tree.as_ref().expect("it's there between frames");
+        let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or_default();
+        let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
+        let place = tree.rest(node).map_or(0, |it| it.at);
+        for drag in self.views.dragged(node) {
+            // One without places is back where it began.
+            let at = drag.rests.get(place).copied().unwrap_or(0.0);
+            let [x, y] = if drag.upright { [0.0, at] } else { [at, 0.0] };
+            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
+            self.tell_drag(out, &drag, RESTED, &[record, Value::Num(at)]);
         }
     }
 
@@ -351,6 +408,14 @@ impl Views {
     pub(super) fn rests(&self, v: u32, line: u32) -> Vec<f64> {
         let words = self.view(v).tale.text(line as usize, PLACES).split(' ');
         words.filter_map(|it| it.parse().ok()).collect()
+    }
+
+    /// Which of these places the script says, if it does.
+    pub(super) fn wants(&self, v: u32, line: u32) -> Option<usize> {
+        match self.view(v).tale.input(line as usize, PLACE) {
+            Told::Int(at) => Some(usize::try_from(at).unwrap_or(0)),
+            _ => None,
+        }
     }
 
     pub(super) fn is_drag(&self, v: u32, line: u32, number: u32) -> bool {

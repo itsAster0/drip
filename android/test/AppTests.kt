@@ -13,6 +13,7 @@ import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import plugin.stand_in.Vtop
 
@@ -422,6 +423,227 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
+    "links: a finger, the keyboard and a screen reader follow a link in a text" to {
+        val words = "I agree to the terms of use and to the rules."
+        fun text() = showing(words) as TextPart
+        /** The middle of these letters in the window. */
+        fun at(part: String) = main {
+            val place = IntArray(2).also(text()::getLocationInWindow)
+            val layout = text().lines!!.layout
+            val from = words.indexOf(part)
+            val line = layout.getLineForOffset(from + 1)
+            val across = (layout.getPrimaryHorizontal(from + 1) + layout.getPrimaryHorizontal(from + 2)) / 2
+            place[0] + across.roundToInt() to place[1] + (layout.getLineTop(line) + layout.getLineBottom(line)) / 2
+        }
+        shows(words)
+        shot("links")
+        at("agree").let { (x, y) -> tap(x, y) }
+        same(false, "terms" in texts(), "a tap on the words before it")
+        at("rules").let { (x, y) -> tap(x, y) }
+        until("the rules") { showing("rules") != null }
+        at("terms").let { (x, y) -> tap(x, y) }
+        until("the terms") { showing("terms") != null }
+        // A finger that moves on wants something else.
+        at("rules").let { (x, y) -> drag(x, y, x, y + 300) }
+        same(true, "terms" in texts(), "still the last one")
+        press("Help")
+        until("the link alone") { showing("help") != null }
+        // What was found has a colour behind it.
+        val found = main { showing("Bread and seaweed")!!.run { IntArray(2).also(::getLocationInWindow).let { Rect(it[0], it[1], it[0] + width, it[1] + height) } } }
+        val pixels = pixels()
+        check((found.left until found.right).any { pixels.getPixel(it, found.top + 4) == 0xFFFFE066.toInt() }) { "no colour behind" }
+
+        // TalkBack reads the spans of a node, and calls them through this.
+        val node = spoken().single { it.text?.toString() == words }
+        val spans = (node.text as android.text.Spanned).let { it.getSpans(0, it.length, android.text.style.ClickableSpan::class.java) }
+        same(2, spans.size, "links for a screen reader")
+        spans[1].onClick(renderer.view)
+        until("the rules") { showing("rules") != null }
+
+        // The first key after a finger goes to the first stop, which is the first link.
+        key(KeyEvent.KEYCODE_TAB)
+        until("the focus") { text().isFocused }
+        key(KeyEvent.KEYCODE_ENTER)
+        until("the terms") { showing("terms") != null }
+        key(KeyEvent.KEYCODE_TAB)
+        key(KeyEvent.KEYCODE_ENTER)
+        until("the rules") { showing("rules") != null }
+        key(KeyEvent.KEYCODE_TAB)
+        until("the next text") { showing("Help")!!.isFocused }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "links: what a swipe does has a name for a long press and a screen reader" to {
+        fun card(text: String): BoxPart {
+            var step = showing(text)!!
+            while ((step as? BoxPart)?.offers.isNullOrEmpty()) step = step.parent as View
+            return step as BoxPart
+        }
+        val milk = spoken().single { node -> node.actionList.any { it.label == "Remove Milk" } }
+        same(false, milk.isLongClickable, "a second way to the same")
+        check(milk.performAction(milk.actionList.single { it.label == "Remove Milk" }.id)) { "Android refuses the action" }
+        until("the end of the milk") { showing("Milk") == null }
+        val (x, y) = main { card("Bread").run { IntArray(2).also(::getLocationInWindow).let { it[0] + width - 40 to it[1] + height / 2 } } }
+        down(x, y)
+        SystemClock.sleep(800)
+        up(x, y)
+        // Android's own menu is a window of its own.
+        val end = SystemClock.uptimeMillis() + 5000
+        fun entry() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Remove Bread")?.firstOrNull { it.text != null }
+        while (entry() == null) {
+            check(SystemClock.uptimeMillis() < end) { "no menu" }
+            SystemClock.sleep(50)
+        }
+        shot("links-menu")
+        val place = Rect().also { entry()!!.getBoundsInScreen(it) }
+        tap(place.centerX(), place.centerY())
+        until("the end of the bread") { showing("Bread") == null }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "days: a header stays at the top until the next one pushes it away" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        /** From the top of the list. */
+        fun top(text: String): Int? {
+            var row = showing(text) ?: return null
+            while (row.parent !== list) row = row.parent as View
+            return (row.top + row.translationY - list.scrollY).roundToInt()
+        }
+        fun height(text: String): Int {
+            var row = showing(text)!!
+            while (row.parent !== list) row = row.parent as View
+            return row.height
+        }
+        shows("Day 0")
+        // Every frame counts, and no header may lag behind the rows or jump.
+        val wrong = java.util.Collections.synchronizedList(ArrayList<String>())
+        main {
+            list.viewTreeObserver.addOnPreDrawListener {
+                val days = list.parts().filterIsInstance<TextPart>().map { it.lines?.words.orEmpty() }.filter { it.startsWith("Day ") }
+                val tops = days.associateWith { top(it)!! }
+                val at = tops.filterValues { it <= 0 }.maxByOrNull { it.value }
+                val next = tops.filterValues { it > 0 }.minByOrNull { it.value }
+                val want = if (at != null && next != null) minOf(0, next.value - height(at.key)) else 0
+                if (at == null || abs(at.value - want) > 1) wrong += "at ${list.scrollY}: $tops"
+                true
+            }
+        }
+        main { list.scrollTo(0, 300) }
+        settle()
+        same(0, main { top("Day 0") })
+        shot("days")
+        // What is drawn there is the header, and not the row that passes below it.
+        val (x, y) = main { IntArray(2).also(list::getLocationInWindow).let { it[0] + list.width - 20 to it[1] + 10 } }
+        val line = pixels().getPixel(x, y)
+        main { list.scrollTo(0, 420) }
+        same(line, pixels().getPixel(x, y), "the colour of the header")
+        repeat(4) {
+            down(500, 1900)
+            move(500, 1900, 500, 700, steps = 6, rest = false)
+            up(500, 700)
+            Thread.sleep(500)
+        }
+        repeat(3) {
+            down(500, 900)
+            move(500, 900, 500, 1900, steps = 6, rest = false)
+            up(500, 1900)
+            Thread.sleep(500)
+        }
+        settle()
+        check(wrong.isEmpty()) { "${wrong.size} frames, such as ${wrong.take(3)}" }
+        check(main { list.scrollY } > 1000) { "it hardly moved" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "days: a finger pulls the list down to load it again" to {
+        shows("asked 0")
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        fun pulled() = box("Class 1").translationY
+        val from = main { IntArray(2).also(list::getLocationInWindow)[1] + 300 }
+        // A little is no pull.
+        drag(500, from, 500, from + (20 * unit()).roundToInt())
+        until("its place") { pulled() == 0f }
+        Thread.sleep(300)
+        same(true, "asked 0" in texts(), "a little isn't enough")
+        down(500, from)
+        move(500, from, 500, from + (100 * unit()).roundToInt())
+        shot("days-pull")
+        up(500, from + (100 * unit()).roundToInt())
+        shows("asked 1")
+        until("its place") { (pulled() / unit()).roundToInt() == 72 }
+        until("the end of loading") { pulled() == 0f }
+        // Up in the list only scrolls it.
+        drag(500, from + 600, 500, from)
+        until("the rows") { list.scrollY > 100 }
+        same(0f, main { pulled() })
+        // A screen reader takes the finger for itself, so it finds a button.
+        val button = spoken().single { it.contentDescription == "Refresh" }
+        same("android.widget.Button", button.className.toString())
+        button.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        shows("asked 2")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "map: two fingers make a map larger, and one moves it" to {
+        fun map(): BoxPart {
+            var step = showing("The middle")!!
+            // What the box with the zoom holds.
+            while ((step.parent as BoxPart).run { width == step.width && height == step.height }.not() || step !is BoxPart) step = step.parent as View
+            return step
+        }
+        shows("The middle")
+        val (x, y) = main { map().run { IntArray(2).also(::getLocationInWindow).let { it[0] + width / 2 to it[1] + height / 2 } } }
+        fun place(text: String) = main { Rect().also { showing(text)!!.getGlobalVisibleRect(it) } }
+        val before = place("The middle")
+        // On a button, which must not hear of it.
+        pinch(x, y, 200, 500)
+        val scale = main { map().scaleX }
+        same(true, scale in 2f..3f, "how much larger: $scale")
+        val after = place("The middle")
+        // What is between the fingers stays there, and all else goes away from it.
+        fun off(from: Int, to: Int, middle: Int) = abs(middle + (from - middle) * scale - to)
+        val (offX, offY) = off(before.centerX(), after.centerX(), x) to off(before.centerY(), after.centerY(), y)
+        same(true, offX < 4 && offY < 4, "in its place, but for $offX and $offY")
+        shot("map")
+        // Down and to the right as far as it goes, and what is there can be tapped at its new place.
+        repeat(3) { drag(300, y, 900, y + 700) }
+        val button = place("North west")
+        same(true, button.width() > 0, "the corner")
+        tap(button.centerX(), button.centerY())
+        shows("1 taps")
+        // Two quick taps make it as it was.
+        fun twice() {
+            repeat(2) {
+                down(x, y)
+                up(x, y)
+                Thread.sleep(60)
+            }
+        }
+        twice()
+        until("its own size") { map().scaleX == 1f && map().translationX == 0f && map().translationY == 0f }
+        twice()
+        until("larger again") { map().scaleX == 2.5f }
+        recreate()
+        until("as large in the new activity") { map().scaleX == 2.5f }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "map: a tap has its place, and texts stand on one line" to {
+        val box = main { renderer.view.parts().single { it.contentDescription == "Stars" } }
+        val at = main { IntArray(2).also(box::getLocationInWindow) }
+        tap(at[0] + box.width * 7 / 10, at[1] + box.height / 2)
+        shows("4 stars")
+        tap(at[0] + box.width / 10, at[1] + box.height / 2)
+        shows("1 stars")
+        // Without a finger it's the middle.
+        main { box.performClick() }
+        shows("3 stars")
+        fun line(text: String) = main { (showing(text) as TextPart).run { IntArray(2).also(::getLocationInWindow)[1] + lines!!.baseline } }
+        same(line("249"), line("rupees"), "a small text")
+        same(true, abs(line("249") - line("Buy")) <= 1, "a button")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "spoken: the language of the app changes, turns the page, and is there at the next start" to {
         fun World.x(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[0]
         shows("Good morning")
@@ -480,6 +702,39 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the wide window") { renderer.view.width > renderer.view.height && renderer.view.parts().any { it is BoxPart && it.width > renderer.view.height } }
         shot("attendance-wide")
         turn(false)
+    },
+
+    "attendance: the page follows the back gesture, and the one below can be seen" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            shows("Can skip 2")
+            press("Operating Systems")
+            until("the detail") { renderer.view.words() == listOf("Operating Systems") }
+            fun page() = (renderer.view as android.view.ViewGroup).run { getChildAt(childCount - 1) }
+            // What Android calls while a finger comes in from the edge.
+            val gesture = renderer.gesture()
+            fun at(part: Float) = android.window.BackEvent(40f, 900f, part, android.window.BackEvent.EDGE_LEFT)
+            main { gesture.onBackStarted(at(0f)) }
+            shows("Can skip 2")
+            val blocks = AtomicInteger()
+            DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+            main { gesture.onBackProgressed(at(0.5f)) }
+            same(true, main { page().scaleX } in 0.94f..0.96f, "half of the way")
+            same(true, main { page().translationX } > 0f, "aside")
+            same(0, blocks.get(), "events and blocks")
+            shot("attendance-back")
+            DemoActivity.watch = null
+            main { gesture.onBackCancelled() }
+            until("the page alone") { renderer.view.words() == listOf("Operating Systems") && page().scaleX == 1f }
+            main {
+                gesture.onBackStarted(at(0f))
+                gesture.onBackProgressed(at(0.8f))
+            }
+            shows("Can skip 2")
+            main { gesture.onBackInvoked() }
+            until("the end of the detail") { renderer.view.words().let { "Can skip 2" in it } && (renderer.view as android.view.ViewGroup).childCount == 1 }
+            same(false, finishing)
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        }
     },
 
     "views: a native view gets its text, tells of a tap, and goes away" to {

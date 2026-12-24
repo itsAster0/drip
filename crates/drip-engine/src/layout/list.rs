@@ -3,7 +3,9 @@
 //! scroll, and the user sees nothing of it.
 
 use super::solve::{X, Y};
-use super::{Id, Kind, Measure, Mistake, Refused, Size, Tree, Values, slot};
+use super::{
+    Along, Changes, Follow, Id, Kind, Measure, Mistake, Refused, Size, Tree, Values, slot,
+};
 use std::ops::Range;
 
 /// The most rows at once, also when a script makes rows without a height.
@@ -35,6 +37,10 @@ pub struct List {
     pub(super) speed: i64,
     /// `update` has used the speed, so the next event begins to count anew.
     used: bool,
+    /// Which rows stay at the top while those after them pass, in order.
+    stays: Vec<usize>,
+    /// The last of these before `first`. It is a child of the scroll like the others, and comes before them.
+    pinned: Option<(usize, Id)>,
 }
 
 impl List {
@@ -62,12 +68,15 @@ impl List {
             shift: 0,
             speed: 0,
             used: false,
+            stays: Vec::new(),
+            pinned: None,
         })
     }
 
     /// The tree lost the scroll with its rows. The place and all that is known about the rows stay, for `begin_in`.
     pub fn leave(&mut self) {
         self.rows.clear();
+        self.pinned = None;
         (self.first, self.before) = (0, 0);
     }
 
@@ -86,8 +95,19 @@ impl List {
         self.first..self.first + self.rows.len()
     }
 
+    /// Says which rows stay at the top of the list until the next one of them comes, in order. Only for a list that goes down. Call
+    /// `update` after it.
+    pub fn set_stays(&mut self, rows: &[usize]) {
+        if self.axis == Y && self.stays != rows {
+            self.stays = rows.to_vec();
+        }
+    }
+
     /// The node of a row, when it is in the tree.
     pub fn row(&self, row: usize) -> Option<Id> {
+        if let Some((_, id)) = self.pinned.filter(|it| it.0 == row) {
+            return Some(id);
+        }
         *self.rows.get(row.checked_sub(self.first)?)?
     }
 
@@ -107,6 +127,7 @@ impl List {
     /// `count` new rows before the one that is at `row` now. Call `update` after it.
     pub fn insert(&mut self, tree: &mut Tree, row: usize, count: usize) {
         let row = row.min(self.lengths.len());
+        self.unpin(tree);
         let gap = tree.gap(slot(self.scroll)) as i64;
         let added = i64::from(self.guess) * count as i64;
         // At the very start, new rows come into sight.
@@ -134,6 +155,7 @@ impl List {
     pub fn remove(&mut self, tree: &mut Tree, rows: Range<usize>) {
         let end = rows.end.min(self.lengths.len());
         let rows = rows.start.min(end)..end;
+        self.unpin(tree);
         let gap = tree.gap(slot(self.scroll)) as i64;
         let (visible, start) = self.visible(tree);
         let length = |range: Range<usize>, list: &List| -> i64 {
@@ -203,12 +225,8 @@ impl List {
             }
             for (i, row) in more.enumerate() {
                 if self.rows[i].is_none() {
-                    let id = tree.add(Kind::Column);
-                    let mut values = Values::default();
-                    values.size[1 - self.axis] = Size::Fill(1.0);
-                    tree.set_values(id, values).expect("it was just made");
-                    tree.insert(self.scroll, i, id)
-                        .expect("a scroll has room for rows");
+                    let place = i + usize::from(self.pinned.is_some());
+                    let id = self.new_row(tree, place);
                     self.rows[i] = Some(id);
                     make(tree, row, id);
                 }
@@ -219,6 +237,9 @@ impl List {
         }
         let wanted = self.wanted(tree);
         self.keep(tree, wanted);
+        if !self.stays.is_empty() || self.pinned.is_some() {
+            self.pin(tree, make, measure)?;
+        }
         self.set_rest(tree);
         if self.shift != 0 {
             tree.shift(
@@ -227,7 +248,107 @@ impl List {
                 std::mem::take(&mut self.shift).clamp(-1 << 30, 1 << 30) as i32,
             );
         }
-        tree.layout(measure)
+        tree.layout(measure)?;
+        self.follow(tree);
+        Ok(())
+    }
+
+    /// An empty column in the scroll.
+    fn new_row(&self, tree: &mut Tree, place: usize) -> Id {
+        let id = tree.add(Kind::Column);
+        let mut values = Values::default();
+        values.size[1 - self.axis] = Size::Fill(1.0);
+        tree.set_values(id, values).expect("it was just made");
+        tree.insert(self.scroll, place, id)
+            .expect("a scroll has room for rows");
+        id
+    }
+
+    fn unpin(&mut self, tree: &mut Tree) {
+        if let Some((_, id)) = self.pinned.take() {
+            tree.remove(id).expect("the list made it");
+        }
+    }
+
+    /// Keeps the row that stays above the first one in the tree. With it, and those between the others, the renderer has all that it needs to
+    /// go through the rows that are there.
+    fn pin(
+        &mut self,
+        tree: &mut Tree,
+        make: &mut dyn FnMut(&mut Tree, usize, Id),
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let after = self.stays.partition_point(|&row| row < self.first);
+        let last = self.lengths.len().min(self.first);
+        let row = self.stays[..after].last().copied();
+        let row = row.filter(|&row| row < last && !self.rows.is_empty());
+        if row != self.pinned.map(|it| it.0) {
+            self.unpin(tree);
+            if let Some(row) = row {
+                let id = self.new_row(tree, 0);
+                self.pinned = Some((row, id));
+                make(tree, row, id);
+                self.set_rest(tree);
+                tree.layout(measure)?;
+                let more = self.learn_pinned(tree);
+                self.move_by(more);
+            }
+        }
+        Ok(())
+    }
+
+    /// Takes over the length of the pinned row, which can be only a guess so far. Gives how much longer it is.
+    fn learn_pinned(&mut self, tree: &Tree) -> i64 {
+        let Some((row, id)) = self.pinned else {
+            return 0;
+        };
+        let length = tree.nodes[slot(id)].size[self.axis].max(0);
+        let more = i64::from(length - self.lengths[row]);
+        self.lengths[row] = length;
+        self.total += more;
+        self.before += more;
+        more
+    }
+
+    /// Gives each row that stays its way: from its own place on it moves with the scroll, until the next one pushes it away.
+    fn follow(&mut self, tree: &mut Tree) {
+        let made = self.made();
+        for (row, id) in made.clone().zip(&self.rows) {
+            let Some(id) = *id else { continue };
+            // It was one of them before the items changed.
+            if tree.paint[slot(id)].moves.is_some() && self.stays.binary_search(&row).is_err() {
+                tree.set_follows(id, Vec::new())
+                    .expect("a row holds others");
+            }
+        }
+        let from = self.stays.partition_point(|&row| row < made.start);
+        let to = self.stays.partition_point(|&row| row < made.end);
+        let (pad, gap) = (self.pad(tree), tree.gap(slot(self.scroll)) as i64);
+        let start = |row: usize| pad + self.start_of(row) + gap * row as i64;
+        let end = pad + self.total + gap * self.lengths.len() as i64;
+        let mut left = self.stays[from..to].iter().copied().peekable();
+        let pinned = self.pinned.map(|it| it.0);
+        let mut now = pinned.or_else(|| left.next());
+        while let Some(row) = now {
+            now = left.next();
+            let id = self.row(row).expect("it's in the tree");
+            let own = start(row);
+            // Where the next one begins is only a guess before it's made. Nobody can see it then, so it pushes nothing away.
+            let last = now.map_or(end, start) - i64::from(self.lengths[row]);
+            let last = last.max(own);
+            let laid = i64::from(tree.nodes[slot(id)].at[Y]);
+            let follow = Follow {
+                what: Changes::Down,
+                along: Along::Scroll(self.scroll),
+                again: false,
+                points: vec![
+                    [own as f32, (own - laid) as f32],
+                    [last as f32, (last - laid) as f32],
+                ],
+            };
+            tree.set_follows(id, vec![follow])
+                .expect("a row holds others");
+        }
     }
 
     fn pad(&self, tree: &Tree) -> i64 {
@@ -297,6 +418,9 @@ impl List {
     /// Removes the rows that aren't in `wanted`.
     fn keep(&mut self, tree: &mut Tree, wanted: Range<usize>) {
         let made = self.made();
+        if wanted.is_empty() || self.pinned.is_some_and(|it| wanted.contains(&it.0)) {
+            self.unpin(tree);
+        }
         let start = wanted.start.clamp(made.start, made.end);
         let end = wanted.end.clamp(start, made.end);
         take_out(tree, self.rows.drain(end - made.start..));
@@ -311,6 +435,10 @@ impl List {
         let end = self.start_of(made.end);
         let after = self.total - end + gap * (self.lengths.len() - made.end) as i64;
         let mut rest = [self.before + gap * made.start as i64, after];
+        if let Some((row, _)) = self.pinned {
+            // It takes some of the space before the others.
+            rest[0] -= i64::from(self.lengths[row]) + gap;
+        }
         if made.is_empty() {
             // One gap less, because there is no row between the two.
             rest = [
@@ -364,6 +492,7 @@ impl List {
             self.before += more * made.start as i64;
             moved += more * made.start as i64;
         }
+        moved += self.learn_pinned(tree);
         self.move_by(moved);
     }
 }

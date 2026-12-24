@@ -70,7 +70,7 @@ new one would change the interpreter, the model and the format.
   doesn't hang.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
-the open screens in a row and draws only the last one, and the one below while a finger drags back.
+the open screens in a row and draws only the last one, and the one below while [a finger drags back](screen.md#the-back-gesture).
 
 **`ask(Sure())`** tells the engine to open the screen, and then waits for the effect `screen.answer`. `back(true)` tells the answer: a record with
 the slots of a `bool?`, which the engine keeps for a moment and gives on as it is. So any type can be an answer.
@@ -92,6 +92,16 @@ bottom counts as well as a `tab_bar`.
 
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
+
+**`exclusive("code") { .. }`** keeps two buttons from running together, such as "Sign in" and "Send a new code". While one with this name runs, another one does nothing
+and gives false.
+
+- **`busy("code")`** is true meanwhile, in any view: `button("Sign in", disabled: busy("code"))`.
+- **The name is free again however the event ends**: after the block, a `return`, a failure, a bug, `else undo`, or when its page or account is gone. A `state` of one's
+  own would stay true after a bug. So the engine keeps the names, each with its task, and `else undo` changes nothing about them.
+- The second one is dropped and doesn't wait. A tap that runs seconds later, when the page has changed, is one that nobody expects any more.
+- A name is a text and counts in the whole app, so two files can share one.
+- `latest`, `debounce` and `throttle` come when an app needs them. `on change(query, after: 300ms)` does the most common of these.
 
 **A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
 the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
@@ -133,11 +143,45 @@ more letters out before they are shown, which a block can only do afterwards.
 - `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
 - `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
 
+## Links in a text
+
+```
+screen Terms() { text("Be kind") }
+
+view Agree() {
+  paragraph {
+    text("I agree to the ")
+    link("terms") { go(Terms()) }
+    text(".")
+  }
+}
+```
+
+- **A paragraph is one text**, so its lines break as if it was written in one go. Its pieces are the parts that are there already, with their looks: `font`, `ink`, and
+  `fill` for a colour behind the letters. A part of its own for pieces would be a second way to say the same.
+- Only `text` and `link` go into it, also in an `if` or a `for`. Anything else doesn't build, because it has no place among letters. `text_align` and `lines`
+  belong to the paragraph.
+- **`link` works alone too.** It's a text and no button, so it takes no more room than its letters. A link is underlined always, because not everyone sees a colour.
+- In a test, `press("terms")` follows the link.
+- What was found in a search is a loop:
+
+```
+view Found(name: text, query: text) {
+  paragraph {
+    for part, at in name.split(query) {
+      if at > 0 { text(query, fill: .line) }
+      text(part)
+    }
+  }
+}
+```
+
 ## Behaviours
 
 ```
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.Sideways)
+  action("Remove") { away() }
   state far = false
   look { fill: if far { .accent } else { .card } }
   on drag.moved { far = abs(drag.x) > 120 }
@@ -153,9 +197,13 @@ state, updates and closing work as for any view, and there is little that is new
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
 | `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
+| `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 
 - **All behaviours of a part hear a tap**, in the order in which they are written. When the part is disabled, none does.
+- **The check asks for an `action`** where something can be dragged, as W07. It's a warning and no mistake, because a drag that only moves
+  something to look at needs none. A slider needs none either: `says(.Slider)` can be moved without a finger. In a test, `press("Remove", by: "Milk")` does it.
 - A part that goes both ways listens to the way in which the finger went first.
 - **Something that draws in a behaviour doesn't build**, because it would lie anywhere in the part. `says` is fine.
 - `drag` gives how far the finger went and how large the part is. When something else takes the finger, such as a scroll, it's back at 0. With `rest` it's
@@ -189,6 +237,24 @@ with the function and its item.
 - The rows stay as they are when their item and what the function took along are the same.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
+
+**`list(rows, stays: row => row.day) { row => .. }`** keeps a row for which this is true at the top while those after it pass, until the next one like it pushes it
+away. The rows are one flat list, with the day above its classes, because then an item that comes or goes is found as in any other list.
+
+- **It's a track, so it is never a frame late**: the engine knows where the row and the next one like it begin, and gives the renderer the way between.
+- The engine also keeps the last such row above those that are in the tree. So whatever a finger can reach without the engine has its header.
+- `stays` is asked for every item when the list is told. 10,000 rows cost about as much as a `filter` of them.
+- Such a row has the colour of the page, because the others pass below it. A box in it can have another one.
+
+**`pull_to_refresh(courses.loading, () => courses.refresh()) { list(..) }`** calls its block when a finger pulls down what is in it, from its start, and stays down until
+`loading` is false again. It's written in Drip, with a [drag that rests](#tracks).
+
+- Only a finger opens it. What the engine fetches by itself moves nothing, because nobody asked for it.
+- A screen reader takes the finger for itself, so it finds a button "Refresh" there. In a test, `press("Refresh")` does it.
+- `loading` comes from outside, as `open` of a `dialog` does. So it can't stay down when a fetch fails.
+
+**`zoom(most: 4) { image(map) }`** lets [two fingers](screen.md#zoom) make what is in it larger. It takes the room that is there, so it belongs into a `box` with a size when that is
+too much. No script hears of it.
 
 **`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
 
@@ -346,6 +412,7 @@ screen Stops(names: [text]) {
 
 pub behavior Sheet(closed: () -> nil) {
   let drag = drag(.Upright, rest: [0, 320, 640])
+  action("Close") { closed() }
   look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
   on drag.end { place => if place == 640 { closed() } }
 }
@@ -359,7 +426,9 @@ pub behavior Sheet(closed: () -> nil) {
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
 | `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
+| `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
+| `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
 | `pager(items, at) { at => .. } { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
 
 - **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
@@ -424,6 +493,6 @@ the last one, the app is left.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
-- **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
+- **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.

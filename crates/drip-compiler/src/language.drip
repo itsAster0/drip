@@ -1048,6 +1048,26 @@ single fn permission_from_user(of: text, name: text) -> nil! {
 // Events and screens.
 
 pub fn wait(time: duration) { Engine.wait() }
+// The names of each `exclusive` that runs. Only the engine sets it, so no `else undo` takes back what another event did.
+state locked: [text] = []
+effect Lock { on held: [text] }
+on Lock.held { names => locked = names }
+// Whether nobody had this name. The engine takes it back when the event ends, however that is.
+fn lock_take(name: text) -> bool {
+  Engine.wait()
+  return true
+}
+fn lock_give(name: text) { }
+/// Runs the block unless another one with this name still runs, such as "Sign in" while a new code is on its way. Says whether it ran.
+/// The name is free again when the block is over, also after a bug or when its page is gone.
+pub fn exclusive(name: text, run: () -> nil) -> bool {
+  if !lock_take(name) { return false }
+  run()
+  lock_give(name)
+  return true
+}
+/// Whether an `exclusive` with this name runs, as in `button("Sign in", disabled: busy("sign in")) { }`.
+pub fn busy(name: text) -> bool { locked.has(name) }
 /// Does this, and fails with `.TimedOut` when it takes longer. Then what it still waits for is cancelled.
 pub fn timeout<T>(time: duration, run: () -> T!) -> T! {
   let kept: Kept<T> = Kept { how: .Late }
@@ -1135,7 +1155,8 @@ pub fn font(family: text, size: num, bold: bool = false) -> Font { Font { family
 /// `Part(0.5)` is half of what is around it.
 pub enum Size { Points(points: num), Fill, Content, Part(part: num) }
 pub enum Shadow { Depth(depth: num), None }
-pub enum Align { Start, Center, End, Stretch }
+/// `.Baseline` is for a `row`: texts of different sizes stand on one line of writing.
+pub enum Align { Start, Center, End, Stretch, Baseline }
 pub enum Justify { Start, Center, End, Between, Around }
 pub enum Motion { None, Fade, Slide, Grow }
 /// A number, or one that moves along a track. The words of a track are for the engine: which list it follows or 0 for the time, what begins it
@@ -1240,6 +1261,7 @@ pub look text.title { font: .title }
 pub look text.small { font: .small }
 pub look text.good { ink: .good }
 pub look text.bad { ink: .bad }
+pub look link { ink: .accent }
 // Large enough for a finger.
 pub look button { pad: .medium  corners: .button  disabled { opacity: 0.5 } }
 pub look button.main { fill: .accent  ink: .on_accent  corners: .button }
@@ -1287,6 +1309,8 @@ pub look skeleton {
 }
 pub look tabs.tab { pad: .medium  width: .fill  align: .center  gap: .small  ink: .hint  selected { ink: .accent } }
 pub look tabs.line { height: 2  width: .fill  selected { fill: .accent } }
+pub look pull_to_refresh.sign { width: .fill  height: 72  align: .center  justify: .center  ink: .hint }
+pub look pull_to_refresh.page { width: .fill  height: .fill  fill: .page }
 pub look top_bar { width: .fill  pad: .medium }
 pub look tab_bar { fill: .card  width: .fill }
 pub look tab_bar.tab { pad: .large  width: .fill  align: .center  ink: .hint  selected { ink: .accent } }
@@ -1300,6 +1324,11 @@ pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 pub view box(body: view) { }
 pub view text(value: private text, bold: bool = false) { }
+/// Texts and links that are one text together, such as `paragraph { text("I agree to the ")  link("terms") { go(Terms()) } }`. A `fill`
+/// on one of them is a colour behind its letters.
+pub view paragraph(body: view) { }
+/// A text that does something when it's tapped, alone or in a `paragraph`.
+pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
@@ -1477,7 +1506,17 @@ pub view loading() {
   box(opacity: steps(1400ms, [0: 1, 50: 0.4, 100: 1], repeat: true)) { text(tr("Loading")) }
 }
 
-pub view list<T>(items: [T], scroll: Scrolled? = nil, row: (T) -> view) { }
+/// Makes only the rows that can be seen. A row for which `stays` gives true stays at the top while those after it pass, until the next one
+/// like it comes, such as the day above its classes.
+pub view list<T>(items: [T], scroll: Scrolled? = nil, stays: (T) -> bool = it => false, row: (T) -> view) { }
+// Which rows these are, as words, because a line has no lists.
+fn stays_words<T>(items: [T], stays: (T) -> bool) -> text {
+  var words = ""
+  for one, at in items {
+    if stays(one) { words = "{words} {at}" }
+  }
+  return words
+}
 fn no_page(at: int) { return }
 /// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
 pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, body: (T) -> view) {
@@ -1487,6 +1526,14 @@ pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, body: (T
 }
 // Rests at each of its children.
 view pages(at: int, set: (int) -> nil, body: view) { }
+/// Two fingers make what is in it up to `most` times as large, and so do two quick taps. Then one finger moves it. It takes the room that is there, so
+/// put it into a `box` with a size when that is too much.
+pub view zoom(most: num = 4, body: view) {
+  zooms(most, width: .fill, height: .fill) {
+    box(width: .fill, height: .fill) { body() }
+  }
+}
+view zooms(most: num, body: view) { }
 /// Shows the chosen option. A tap opens a screen with all of them.
 pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
   button(label(value)) {
@@ -1552,6 +1599,37 @@ pub view sheet(open: bool, close: () -> nil, body: view) {
   }
 }
 pub view tooltip(about: text, body: view) { }
+/// A finger that pulls down what scrolls in it, from its start, calls `run`. It stays down until `loading` is false again. For a source:
+/// `pull_to_refresh(courses.loading, () => courses.refresh()) { list(courses) { .. } }`.
+pub view pull_to_refresh(loading: bool, run: () -> nil, body: view) {
+  // What is fetched without a finger moves nothing.
+  state pulled = false
+  let works = pulled && loading
+  on change(loading) { if !loading { pulled = false } }
+  stack(width: .fill, height: .fill) {
+    // It lies behind the page. A screen reader finds it there, because it takes the finger for itself.
+    box(.sign) {
+      says(.Button, if works { tr("Loading") } else { tr("Refresh") }, live: works)
+      tap {
+        pulled = true
+        run()
+      }
+      if works { box(rotate: steps(900ms, [0: 0, 100: 360], repeat: true)) { text("↻", .title) } } else { text("↻", .title) }
+    }
+    box(.page) {
+      Pull(works) {
+        pulled = true
+        run()
+      }
+      body()
+    }
+  }
+}
+behavior Pull(works: bool, run: () -> nil) {
+  let drag = drag(.Upright, rest: [0, 72], at: if works { 1 } else { 0 })
+  look { move_down: drag.y }
+  on drag.end { place => if place > 0 { run() } }
+}
 
 view toast_shown(message: text) {
   row(.toast) {
@@ -1562,17 +1640,28 @@ view toast_shown(message: text) {
 
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }
+/// Where a tap was, from where reading begins and from the top, and how large the part is.
+pub type Spot { x: num, y: num, width: num, height: num }
+/// The same as `tap`, for a block that needs the place: `tap_at { spot => stars = ceil(5 * spot.x / spot.width) }`. A screen reader and a keyboard tap
+/// in the middle, so say with `says` what it is, or give them another way.
+pub view tap_at(run: (Spot) -> nil) { }
+/// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
+/// long press offer all of them by their names.
+pub view action(name: text, run: () -> nil) { }
 pub enum Way { Sideways, Upright }
 /// How far the finger went since it began, and how large the part is that it moves.
 pub type Drag { x: num, y: num, width: num, height: num }
 /// A finger on the part around it, which moves with `look { move: drag.x }`. When it lets go, the part comes to rest at one of the places in
-/// `rest`, or goes back. It begins at the first one, and what scrolls inside goes first.
-pub fn drag(way: Way, rest: [num] = []) -> Drag { }
+/// `rest`, or goes back. It begins at the first one, and what scrolls inside goes first. With `at` the script says at which of them it is: another
+/// number goes there, and when the block of `on drag.end` is over, it is there again.
+pub fn drag(way: Way, rest: [num] = [], at: int = 0) -> Drag { }
 pub fn began(self: Drag) -> Event<nil> { }
 /// Each time the finger moved. Something else can take it away, and then it's back where it began.
 pub fn moved(self: Drag) -> Event<nil> { }
 /// Where it came to rest, or how far it was when there are no such places.
 pub fn end(self: Drag) -> Event<num> { }
+/// The part has moved all the way to where `end` said that it comes to rest.
+pub fn rested(self: Drag) -> Event<num> { }
 /// A value for each of these places of the finger. Between two of them it's mixed, and outside it stays.
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 // The compiler calls this one, with the number that the engine finds the drag by.

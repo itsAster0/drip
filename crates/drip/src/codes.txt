@@ -919,3 +919,18 @@ Only `drip check --texts` says this. The texts in a part, a screen or a toast ar
 view Save(run: () -> nil) { button("Save") { run() } }
 --- right
 view Save(run: () -> nil) { button(tr("Save")) { run() } }
+=== W07 Only a finger that moves can do this
+Some people can't swipe, and a screen reader takes the finger for itself. An `action` gives the same a name, which a long press and a screen reader offer.
+--- wrong
+behavior Away(away: () -> nil) {
+  let drag = drag(.Sideways)
+  look { move: drag.x }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}
+--- right
+behavior Away(away: () -> nil) {
+  let drag = drag(.Sideways)
+  action("Remove") { away() }
+  look { move: drag.x }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}

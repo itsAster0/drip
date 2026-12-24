@@ -31,6 +31,14 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     private val whole = Rect()
     private val target = RectF()
 
+    /** How much larger it is seen than it is, in a box that zooms. */
+    private var larger = 1f
+
+    fun sharpen(scale: Float) {
+        larger = scale
+        settle()
+    }
+
     fun show(new: Picture) {
         if (picture?.source != new.source) {
             ready = null
@@ -44,7 +52,7 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     /** After a block, when its size is known. */
     fun settle() {
         val source = picture?.source ?: return
-        val size = max(width, height)
+        val size = (max(width, height) * larger).toInt()
         // One that was made small for its old place is made again for a larger one.
         val small = ready?.let { it.bitmap.width < it.width } ?: false
         if (asked > 0 && !(small && size > asked)) return
@@ -95,6 +103,7 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
         picture = null
         ready = null
         asked = 0
+        larger = 1f
     }
 }
 
@@ -118,7 +127,7 @@ internal class Pictures(private val screen: Screen) {
         }
         worker.execute {
             val found = try {
-                open(source)?.use { decode(it.readBytes(), min(size, largest)) }
+                open(source)?.use { decode(it.readBytes(), min(size, 2 * largest)) }
             } catch (_: Exception) {
                 // A file that is missing or damaged. The engine hears of it as a size of 0.
                 null

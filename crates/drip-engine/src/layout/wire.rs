@@ -334,6 +334,8 @@ records! {
         line_height: f32 = 0.0 to 100_000.0,
         spacing: f32 = -10_000.0 to 10_000.0,
         color: Color,
+        /// Behind the letters.
+        behind: Color,
         /// 1 underline, 2 strike through.
         lines: u8 = 0 to 3,
     }
@@ -342,6 +344,8 @@ records! {
     Piece {
         text: String,
         style: Style,
+        /// What `link` says when it's tapped. 0 is no link, and pieces with the same number are one.
+        link: u16,
     }
 
     /// While a finger is on it.
@@ -440,9 +444,14 @@ impl Default for Style {
             line_height: 0.0,
             spacing: 0.0,
             color: Color::None,
+            behind: Color::None,
             lines: 0,
         }
     }
+}
+
+impl Style {
+    pub const UNDERLINE: u8 = 1;
 }
 
 impl Input {
@@ -626,7 +635,11 @@ impl Wire for Motion {
 /// What the user or the phone did: one block of `deliver`.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
-    Tap(u32),
+    /// Where it was, from the left and the top of the box. Without a finger it's the middle.
+    Tap {
+        node: u32,
+        at: [f32; 2],
+    },
     Long(u32),
     /// How far since it began, and the speed in pixels a second.
     Drag {
@@ -661,13 +674,38 @@ pub enum Event {
         node: u32,
         place: u16,
     },
+    /// A tap on a link in a text.
+    Link {
+        node: u32,
+        link: u16,
+    },
+    /// One of the names of `offers` was picked, counted from 0.
+    Offer {
+        node: u32,
+        which: u8,
+    },
+    /// The phone's back gesture begins, or was given up. When the user goes through with it, `Back` comes.
+    Backs {
+        on: bool,
+        from_right: bool,
+    },
+    /// A part that a finger let go of has come to its place.
+    Arrives(u32),
+    /// Two fingers made what is in a box so much larger.
+    Zoomed {
+        node: u32,
+        scale: f32,
+    },
 }
 
 impl Event {
     pub fn read(bytes: &[u8]) -> Result<Event, Mistake> {
         let r = &mut Reader::new(bytes);
         let event = match u8::get(r)? {
-            1 => Event::Tap(Wire::get(r)?),
+            1 => Event::Tap {
+                node: Wire::get(r)?,
+                at: Wire::get(r)?,
+            },
             2 => Event::Long(Wire::get(r)?),
             3 => Event::Drag {
                 node: Wire::get(r)?,
@@ -715,6 +753,23 @@ impl Event {
             11 => Event::Rests {
                 node: Wire::get(r)?,
                 place: Wire::get(r)?,
+            },
+            12 => Event::Link {
+                node: Wire::get(r)?,
+                link: Wire::get(r)?,
+            },
+            13 => Event::Offer {
+                node: Wire::get(r)?,
+                which: Wire::get(r)?,
+            },
+            14 => Event::Backs {
+                on: Wire::get(r)?,
+                from_right: Wire::get(r)?,
+            },
+            15 => Event::Arrives(Wire::get(r)?),
+            16 => Event::Zoomed {
+                node: Wire::get(r)?,
+                scale: Limited::get_within(r, 1.0, 100.0)?,
             },
             _ => return r.wrong(0, "an unknown event"),
         };

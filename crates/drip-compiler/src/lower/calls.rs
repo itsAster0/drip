@@ -9,7 +9,7 @@ use drip_code::views::number_of;
 fn is_whole(name: &str) -> bool {
     name.starts_with("language_")
         || name.starts_with("permission_")
-        || ["timeout", "ends", "is_late"].contains(&name)
+        || ["timeout", "ends", "is_late", "exclusive"].contains(&name)
 }
 
 impl<'t> Lower<'t> {
@@ -325,6 +325,10 @@ impl<'t> Lower<'t> {
             }
             ("log" | "span_begins" | "span_ends", _) => {
                 self.tell(name.replace('_', "."), slots, vec![]);
+                vec![]
+            }
+            ("lock_give", _) => {
+                self.tell("lock.give", slots, vec![]);
                 vec![]
             }
             ("date", _) => self.call_language("date_in", &[], slots, result),

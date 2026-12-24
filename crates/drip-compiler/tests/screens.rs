@@ -6,7 +6,7 @@ use drip_compiler::improve::{Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
 use drip_engine::layout::{
-    Along, Changes, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
+    Along, Changes, Color, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
 };
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
@@ -1264,6 +1264,7 @@ fn a_dialog_lies_over_the_screen() {
         .parent(phone.live.views.parent(node_of(&phone, "Really?")).unwrap());
     let mut bytes = vec![1];
     bytes.extend(over.unwrap().to_le_bytes());
+    bytes.extend([0; 8]);
     phone.live.deliver(&mut phone.said, &bytes).unwrap();
     phone.draw();
     assert!(!phone.has("Really?"));
@@ -1574,7 +1575,10 @@ fn a_toast_stands_above_a_bar() {
 /// The node with this text.
 fn node_of(phone: &Phone, what: &str) -> u32 {
     let mut nodes = phone.window.screen.nodes.iter();
-    let is = |node: &Shown| matches!(&node.content, Some(Content::Text(it)) if it.pieces[0].text == what);
+    let is = |node: &Shown| match &node.content {
+        Some(Content::Text(it)) => it.pieces.iter().map(|it| &*it.text).collect::<String>() == what,
+        _ => false,
+    };
     *nodes.find(|it| is(it.1)).expect("a text").0
 }
 
@@ -2305,4 +2309,403 @@ fn main() { go(Home()) }
     assert!(press("Add").is_empty());
     assert_eq!(press("Last"), ["Read 21", "Given 21"]);
     assert_eq!(press("Add"), ["Read 24", "Given 24"]);
+}
+
+const LINKS: &str = r#"
+state said = "nothing"
+state items = ["Milk", "Bread"]
+state off = false
+behavior Swipe(name: text, away: () -> nil) {
+  let drag = drag(.Sideways)
+  action(name) { away() }
+  on drag.end { far => if abs(far) > 120 { away() } }
+}
+screen Home() {
+  paragraph(font: .title, lines: 3) {
+    text("Read the ")
+    link("terms") { said = "terms" }
+    text(" and ")
+    link("rules") { said = "rules" }
+    for part in ["!", "?"] { text(part, bold: true, fill: .line) }
+  }
+  text(said)
+  link("Help") { said = "help" }
+  box {
+    says(.None, disabled: off)
+    link("Off") { said = "off" }
+  }
+  button("Turn off") { off = true }
+  for item in items {
+    card {
+      if item != said { Swipe("Remove {item}") { items = items.filter(it => it != item) } }
+      text(item)
+      button("Keep {item}") { said = item }
+    }
+  }
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn a_paragraph_is_one_text_with_links() {
+    let mut phone = Phone::new(LINKS);
+    let line = line(&phone, "Read the terms and rules!?");
+    let links = " link=\"terms\" link=\"rules\"";
+    assert!(line.contains(" size=20") && line.ends_with(links), "{line}");
+    let id = node_of(&phone, "Read the terms and rules!?");
+    let Some(Content::Text(text)) = &phone.window.screen.nodes[&id].content else {
+        panic!("it's a text");
+    };
+    let numbers: Vec<u16> = text.pieces.iter().map(|it| it.link).collect();
+    assert_eq!((numbers, text.lines), (vec![0, 1, 0, 2, 0, 0], 3));
+    let (link, last) = (&text.pieces[1].style, &text.pieces[5].style);
+    assert!(link.lines == 1 && link.color != text.style.color);
+    assert!(last.weight == 700 && last.behind != Color::None);
+    assert!(phone.window.shows("the terms and"));
+    // Only what shows the answer is another text.
+    phone.press("rules", "");
+    assert!(phone.has("rules"));
+    phone.press("terms", "");
+    assert!(phone.has("terms"));
+    phone.press("Help", "");
+    assert!(phone.has("help"));
+    // A number that no link has does nothing.
+    let mut event = vec![12];
+    event.extend(id.to_le_bytes());
+    for number in [0u16, 3, u16::MAX] {
+        event.truncate(5);
+        event.extend(number.to_le_bytes());
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+    }
+    phone.press("Off", "");
+    assert!(phone.has("off"));
+    phone.press("Help", "");
+    phone.press("Turn off", "");
+    phone.press("Off", "");
+    assert!(phone.has("help"));
+}
+
+#[test]
+fn an_action_is_another_way_than_a_swipe() {
+    let mut phone = Phone::new(LINKS);
+    let offers = |phone: &Phone| -> Vec<String> {
+        let nodes = phone.window.screen.nodes.values();
+        nodes.flat_map(|it| it.offers.clone()).collect()
+    };
+    assert_eq!(offers(&phone).len(), 2);
+    // The behaviour is gone, and with it what it offers.
+    phone.press("Keep Bread", "");
+    assert_eq!(offers(&phone), ["Remove Milk"]);
+    phone.press("Remove Milk", "");
+    assert!(!phone.has("Milk") && phone.has("Bread"));
+    assert!(offers(&phone).is_empty());
+    phone.press("Help", "");
+    assert_eq!(offers(&phone), ["Remove Bread"]);
+}
+
+const DAYS: &str = r#"
+type Row { name: text, day: bool }
+state rows = made()
+state busy = false
+state asked = 0
+fn made() -> [Row] {
+  var all: [Row] = []
+  for n in 0..500 { all.push(Row { name: if n % 25 == 0 { "Day {n}" } else { "Class {n}" }, day: n % 25 == 0 }) }
+  return all
+}
+screen Home() {
+  pull_to_refresh(busy, () => { asked += 1  busy = asked != 2 }) {
+    list(rows, stays: row => row.day) { row => text(row.name) }
+  }
+  button("Done") { busy = false }
+  button("In the background") { busy = true }
+  text("asked {asked}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn a_header_is_there_as_long_as_its_rows() {
+    let mut phone = Phone::new(DAYS);
+    let day = |phone: &Phone, what: &str| {
+        let row = phone.window.screen.nodes[&node_of(phone, what)].parent;
+        let row = &phone.window.screen.nodes[&row.unwrap()];
+        (row.follows.len(), row.look.fill != Color::None)
+    };
+    assert_eq!(day(&phone, "Day 0"), (1, true));
+    phone.scroll(5_000);
+    assert!(phone.has("Class 251") && !phone.has("Class 226") && phone.has("Day 225"));
+    assert_eq!(day(&phone, "Day 225"), (1, true));
+    assert!(!phone.has("Day 200"));
+}
+
+#[test]
+fn a_pull_stays_down_until_what_it_asked_for_is_there() {
+    let mut phone = Phone::new(DAYS);
+    let page = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.rest.is_some()).unwrap();
+        (*id, node.rest.clone().unwrap())
+    };
+    let (id, rest) = page(&phone);
+    assert_eq!(rest, (vec![0.0, 72.0], 0));
+    // Nobody pulled, so nothing moves.
+    phone.press("In the background", "");
+    assert_eq!(page(&phone).1.1, 0);
+    phone.press("Done", "");
+    let pull = |phone: &mut Phone, place: u16| {
+        let mut bytes = vec![11];
+        bytes.extend(id.to_le_bytes());
+        bytes.extend(place.to_le_bytes());
+        let node = phone.window.screen.nodes.get_mut(&id).unwrap();
+        node.rest.as_mut().unwrap().1 = place;
+        phone.live.deliver(&mut phone.said, &bytes).unwrap();
+        phone.draw();
+    };
+    pull(&mut phone, 1);
+    assert!(phone.has("asked 1"));
+    assert_eq!(page(&phone).1.1, 1);
+    phone.press("Done", "");
+    assert_eq!(page(&phone).1.1, 0);
+    // This one is over at once.
+    pull(&mut phone, 1);
+    assert!(phone.has("asked 2"));
+    assert_eq!(page(&phone).1.1, 0);
+    // For a screen reader and a test.
+    phone.press("Refresh", "");
+    assert!(phone.has("asked 3"));
+    assert_eq!(page(&phone).1.1, 1);
+}
+
+const SIGNS: &str = r#"
+state said = ""
+state rows: [int] = []
+fn sign_in() -> int! { wait(1s)  fail("no") }
+screen Home() {
+  button("Sign in", disabled: busy("sign in")) {
+    let ran = exclusive("sign in") {
+      sign_in() else err {
+        said = "{said}{err.message} "
+        return
+      }
+    }
+    said = "{said}{ran} "
+  }
+  button("New code") {
+    if !exclusive("sign in", () => { said = "{said}code " }) { said = "{said}not now " }
+  }
+  button("Bug") {
+    exclusive("sign in") {
+      wait(1s)
+      said = "{rows[3]}"
+    }
+  }
+  button("Another") { exclusive("other", () => { wait(1s) }) }
+  button("Page") { go(Page()) }
+  text("busy {busy("sign in")} {busy("other")}")
+  text("said {said}")
+}
+screen Page() {
+  on open { exclusive("sign in", () => { wait(1s) }) }
+  text("busy {busy("sign in")}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn two_exclusives_with_one_name_never_run_together() {
+    let mut phone = Phone::new(SIGNS);
+    assert!(phone.has("busy false false"));
+    phone.press("Sign in", "");
+    assert!(phone.has("busy true false") && line(&phone, "Sign in").contains("disabled"));
+    phone.press("New code", "");
+    phone.press("Another", "");
+    assert!(phone.has("said not now ") && phone.has("busy true true"));
+    // It lets go after a failure too.
+    phone.goes_on();
+    assert!(phone.has("said not now no true ") && phone.has("busy false false"));
+    phone.press("New code", "");
+    assert!(phone.has("said not now no true code "));
+}
+
+#[test]
+fn an_exclusive_lets_go_when_its_event_ends_in_the_middle() {
+    let mut phone = Phone::new(SIGNS);
+    // The page is gone, and with it what it did.
+    phone.press("Page", "");
+    assert!(phone.has("busy true"));
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("busy false false"));
+
+    phone.press("Bug", "");
+    assert!(phone.has("busy true false"));
+    let mut waits = phone.said.0.iter().filter_map(|out| match out {
+        Out::Start { call, .. } => Some(*call),
+        _ => None,
+    });
+    let call = waits.next_back().unwrap();
+    phone.said.0.clear();
+    phone.live.answer(&mut phone.said, call, vec![]);
+    let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+    assert!(phone.said.0.iter().any(bug));
+    phone.said.0.clear();
+    phone.draw();
+    assert!(phone.has("busy false false"));
+}
+
+const GESTURES: &str = r#"
+state said = ""
+state stars = 0
+behavior Swipe() {
+  let drag = drag(.Sideways, rest: [0, 100])
+  action("Aside") { said = "aside" }
+  look { move: drag.x }
+  on drag.end { place => said = "{said}goes to {place} " }
+  on drag.rested { place => said = "{said}is at {place} " }
+}
+screen Home() {
+  state n = 0
+  button("More") { n += 1 }
+  text("n {n}")
+  card {
+    Swipe()
+    text("Pull me")
+  }
+  box(width: 200) {
+    says(.None, "Stars")
+    tap_at { spot => stars = ceil(5 * spot.x / spot.width) }
+    text("five stars")
+  }
+  text("stars {stars} {said}")
+  button("Next") { go(Second()) }
+}
+screen Second() {
+  text("Second page")
+  button("Third") { go(Third()) }
+}
+screen Third() { text("Third page") }
+fn main() { open(Home()) }
+"#;
+
+/// The box around this text that hears something.
+fn hearing(phone: &Phone, what: &str) -> u32 {
+    let mut at = node_of(phone, what);
+    while phone.window.screen.nodes[&at].hears == 0 {
+        at = phone.window.screen.nodes[&at].parent.unwrap();
+    }
+    at
+}
+
+#[test]
+fn a_tap_says_where_it_was() {
+    let mut phone = Phone::new(GESTURES);
+    let stars = hearing(&phone, "five stars");
+    for (x, want) in [(130.0f32, "stars 4 "), (10.0, "stars 1 ")] {
+        let mut bytes = vec![1];
+        bytes.extend(stars.to_le_bytes());
+        bytes.extend(x.to_le_bytes());
+        bytes.extend(3f32.to_le_bytes());
+        phone.live.deliver(&mut phone.said, &bytes).unwrap();
+        phone.draw();
+        assert!(phone.has(want), "{}", phone.window.screen);
+    }
+    // In the middle.
+    phone.press("Stars", "");
+    assert!(phone.has("stars 3 "));
+}
+
+#[test]
+fn a_part_says_when_it_has_come_to_rest() {
+    let mut phone = Phone::new(GESTURES);
+    let card = hearing(&phone, "Pull me");
+    let mut bytes = vec![11];
+    bytes.extend(card.to_le_bytes());
+    bytes.extend([1, 0]);
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+    assert!(phone.has("stars 0 goes to 100 "));
+    let mut bytes = vec![15];
+    bytes.extend(card.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+    assert!(phone.has("stars 0 goes to 100 is at 100 "));
+}
+
+#[test]
+fn the_back_gesture_shows_the_page_below() {
+    let mut phone = Phone::new(GESTURES);
+    let send = |phone: &mut Phone, bytes: &[u8]| {
+        phone.live.deliver(&mut phone.said, bytes).unwrap();
+        phone.draw()
+    };
+    // The first page has none below it.
+    send(&mut phone, &[14, 1, 0]);
+    assert_eq!(phone.window.screen.nodes[&WINDOW].kids.len(), 1);
+    phone.press("More", "");
+    phone.press("Next", "");
+    assert!(!phone.has("n 1"));
+    let pages = |phone: &Phone| phone.window.screen.nodes[&WINDOW].kids.clone();
+    let top = pages(&phone)[0];
+
+    // Given up, everything is as before.
+    assert!(send(&mut phone, &[14, 1, 0]) > 0);
+    assert!(phone.has("n 1") && phone.has("Second page"));
+    assert_eq!((pages(&phone).len(), pages(&phone)[1]), (2, top));
+    let page = &phone.window.screen.nodes[&top];
+    assert!(page.follows.len() == 2 && page.follows.iter().all(|it| it.along == Along::Back));
+    assert!(page.look.cut_off);
+    send(&mut phone, &[14, 0, 0]);
+    assert!(!phone.has("n 1") && pages(&phone) == [top]);
+    let page = &phone.window.screen.nodes[&top];
+    assert!(page.follows.is_empty() && !page.look.cut_off);
+
+    // From the right it goes to the left. When the user goes through with it, the page below is there already.
+    send(&mut phone, &[14, 1, 1]);
+    let aside = &phone.window.screen.nodes[&top].follows[1];
+    assert!(aside.points[1][1] < 0.0);
+    let below = pages(&phone)[0];
+    assert_eq!(send(&mut phone, &[8]), 0);
+    assert!(phone.has("n 1") && pages(&phone)[0] == below);
+}
+
+#[test]
+fn two_fingers_make_it_larger_and_it_stays_so() {
+    let mut phone = Phone::new(
+        r#"
+        state n = 0
+        screen Home() {
+          button("More") { n += 1 }
+          zoom(most: 5) { text("Map {n}") }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let zoomed = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.zoom[0] > 1.0).expect("a zoom");
+        // The renderer scales its only child.
+        assert!(node.kids.len() == 1 && phone.window.screen.nodes[&node.kids[0]].part == 1);
+        assert!(node.look.cut_off);
+        (*id, node.zoom)
+    };
+    let (id, zoom) = zoomed(&phone);
+    assert_eq!(zoom, [5.0, 1.0]);
+    let mut bytes = vec![16];
+    bytes.extend(id.to_le_bytes());
+    bytes.extend(3f32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    // The renderer knows it, so nothing is sent back.
+    phone.press("More", "");
+    assert!(phone.has("Map 1"));
+    assert_eq!(zoomed(&phone).1, [5.0, 1.0]);
+    // Another renderer hears of it.
+    phone.live.begin_again();
+    phone.window = Window::default();
+    phone
+        .live
+        .deliver(&mut phone.said, &Window::begins())
+        .unwrap();
+    phone.draw();
+    assert_eq!(zoomed(&phone).1, [5.0, 3.0]);
 }

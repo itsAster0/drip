@@ -261,7 +261,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 | 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
 | 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
 | 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
-| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. It needs `go` and the back gesture first |
+| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. `go` and the [back gesture](screen.md#the-back-gesture) are there |
 | 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
 | 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
 
@@ -324,7 +324,7 @@ it has ended.
 
 ## Shaders and parts
 
-Decided on 23 December 2026, from the same list as [what screens still need](screen.md#still-missing-for-version-1).
+Decided on 23 December 2026, from the same list as [what screens needed](screen.md#what-needs-no-bytes-of-its-own).
 
 | What | Decision | Why |
 |---|---|---|
@@ -370,7 +370,7 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 | `--target` | In the [backlog](#backlog), together with the second renderer | With one target there is nothing to choose |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
-| Mouse and keyboard | [The basics](screen.md#still-missing-for-version-1) in version 1 | People who can't use a finger need them too |
+| Mouse and keyboard | [The basics](screen.md#a-mouse-and-a-keyboard) in version 1 | People who can't use a finger need them too |
 | `hovered` in looks, and shortcuts such as `keys("ctrl+s")` | With the web | Nothing on a phone uses them. The renderer changes the look alone, as for `pressed` |
 | Desktop | No renderer of its own | The web version in a window does it. Look again when an app needs more |
 

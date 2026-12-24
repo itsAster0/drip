@@ -162,13 +162,14 @@ impl<'t> Lower<'t> {
         all.unwrap_or_else(|| self.text_of(""))
     }
 
-    /// The start that keeps this state as the phone or the window is. A test has a window, but no phone.
+    /// The start that keeps this state as the phone, the window or the engine says. A test has a window, but no phone.
     pub(super) fn heard(&mut self, state: &Hidden) -> Option<usize> {
         let app = self.app;
         let named = |name| matches!(state, Hidden::Own(id) if self.is_language(*id, name));
         // Their order in the file of the language.
         let which = match state {
             _ if named("app_wide") => 2,
+            _ if named("locked") => 3,
             _ if self.test => return None,
             _ if named("spoken") || named("phone") => 0,
             _ if named("here") => 1,

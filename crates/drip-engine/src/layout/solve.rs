@@ -210,6 +210,18 @@ impl Tree {
             return self.grid_content(n, columns, kids, axis);
         }
         let (mut natural, mut least) = (0.0f64, 0.0f64);
+        if axis == Y && kind == Kind::Row && self.nodes[n].values.align == Some(Align::Baseline) {
+            // As much as sticks out above the line of writing, and below it.
+            let (mut above, mut below) = (0.0f64, 0.0f64);
+            for &kid in kids {
+                let span = self.span(slot(kid), Y);
+                let base = self.base(slot(kid));
+                above = above.max(base);
+                below = below.max(span.natural - base);
+                least = least.max(span.least);
+            }
+            return (above + below, least);
+        }
         if axis_of(kind) != Some(axis) {
             for &kid in kids {
                 let span = self.span(slot(kid), axis);
@@ -239,6 +251,48 @@ impl Tree {
         let rest = self.nodes[n].rest;
         natural += up(one_share) * shares + gaps + rest[0] as f64 + rest[1] as f64;
         (natural, if scrolls { 0.0 } else { least + gaps })
+    }
+
+    /// From the top of a node to its first line of writing, when it's as tall as it wants to be. What has no words stands on the line.
+    fn base(&mut self, n: usize) -> f64 {
+        let tall = self.span(n, Y).natural;
+        let pads = self.pads(n, Y);
+        let node = &self.nodes[n];
+        let (kind, first) = (node.kind, node.kids.first().map(|&kid| slot(kid)));
+        let (Some(kind), Some(first)) = (kind, first) else {
+            let has_words = self.is_text(n) && node.base > 0;
+            return if has_words {
+                (pads[0] + f64::from(node.base)).min(tall)
+            } else {
+                tall
+            };
+        };
+        // Where its first child is.
+        let kids = std::mem::take(&mut self.nodes[n].kids);
+        let inner = (tall - pads[0] - pads[1]).max(0.0);
+        let values = &self.nodes[n].values;
+        let (align, justify) = (values.align, values.justify);
+        let (own, all) = (
+            self.span(first, Y).natural,
+            self.content(n, kind, &kids, Y).0,
+        );
+        let part = |free: f64, align: Align| match align {
+            Align::Start | Align::Baseline => 0.0,
+            Align::Centre => free.max(0.0) / 2.0,
+            Align::End => free.max(0.0),
+        };
+        let base = self.base(first);
+        let start = match kind {
+            Kind::Row if align == Some(Align::Baseline) => {
+                let bases = kids.iter().map(|&kid| self.base(slot(kid)));
+                bases.fold(0.0, f64::max) - base
+            }
+            Kind::Row => part(inner - own, align.unwrap_or(Align::Centre)),
+            Kind::Stack => part(inner - own, justify.as_align()),
+            _ => part(inner - all, justify.as_align()),
+        };
+        self.nodes[n].kids = kids;
+        (pads[0] + start + base).min(tall)
     }
 
     fn grid_content(&mut self, n: usize, columns: Columns, kids: &[Id], axis: usize) -> (f64, f64) {
@@ -339,8 +393,16 @@ impl Tree {
                     (_, X) => (align.unwrap_or(Align::Start), align.is_none()),
                     _ => (align.unwrap_or(Align::Centre), false),
                 };
+                let line = kind == Kind::Row && align == Align::Baseline;
+                let mut lowest = 0.0f64;
+                for &kid in kids.iter().filter(|_| line) {
+                    lowest = lowest.max(self.base(slot(kid)));
+                }
                 for &kid in &kids {
-                    let spot = self.across(slot(kid), axis, inner, align, stretch);
+                    let mut spot = self.across(slot(kid), axis, inner, align, stretch);
+                    if line {
+                        spot.0 = lowest - self.base(slot(kid));
+                    }
                     self.room.spots.push(spot);
                 }
             }
@@ -399,7 +461,7 @@ impl Tree {
         let length = limit(length, self.limits(kid, axis));
         let free = (inner - length).max(0.0);
         let start = match align {
-            Align::Start => 0.0,
+            Align::Start | Align::Baseline => 0.0,
             Align::Centre => free / 2.0,
             Align::End => free,
         };

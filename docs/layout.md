@@ -24,6 +24,8 @@ a picture with a fixed height.
 
 - **Without `align`**, children of a column, stack or grid are as wide as their place, and children of a row are centred.
   A picture is never stretched. With `align`, children are only as wide as they need.
+- **`align: .baseline` in a row** puts all children on one line of writing: a price next to its small currency, and a button next to both. Of a column or a
+  button the first text counts. What has no text stands on the line. For anything but a row it's the start.
 - `smallest` and `largest` count for every kind of size. When they disagree, `smallest` wins.
 - `between` puts what is left between the children. A single child is at the start.
 

@@ -15,7 +15,10 @@ impl<'t> Lower<'t> {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
                     let ty = self.types.means(&ty, &mut vec![]);
-                    let name = if self.is_language(*effect, "Window") {
+                    let name = if ["Window", "Lock"]
+                        .iter()
+                        .any(|it| self.is_language(*effect, it))
+                    {
                         // The engine looks for it.
                         effect_name
                     } else {
@@ -1054,6 +1057,10 @@ impl<'t> Lower<'t> {
         if self.is_language(id, "wait") && !self.test {
             let time = self.in_order(&call.inputs, &[Type::Int]).concat();
             return Some((self.ask("wait".into(), time, &Type::Nil), Type::Nil));
+        }
+        if self.is_language(id, "lock_take") {
+            let name = self.in_order(&call.inputs, &[Type::Text]).concat();
+            return Some((self.ask("lock.take".into(), name, &Type::Bool), Type::Bool));
         }
         None
     }

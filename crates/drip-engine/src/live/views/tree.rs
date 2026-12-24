@@ -6,8 +6,8 @@ use super::super::looks::{
 use super::*;
 use crate::layout::{
     Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
-    Look, Measure, Mistake, Motion, Paragraph, Places, Plain, Pressed, Purpose, Rest, Role, Saying,
-    Size, Style, TextAlign, Values, Way, Ways, hears,
+    Look, Measure, Mistake, Motion, Paragraph, Piece, Places, Plain, Pressed, Purpose, Rest, Role,
+    Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -29,9 +29,19 @@ pub(super) const AUTOFOCUS: usize = 12;
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
 const LIST_NUMBER: usize = 5;
+/// Which rows of a list stay at the top, as words.
+pub(super) const STAYS: usize = 6;
 
 /// Where a button says that it's off.
 const IS_OFF: usize = 3;
+
+/// The words of a text and a link, and the name of an action.
+const WORDS: usize = 2;
+/// The start for the block of a `tap_at`, after the block.
+pub(super) const SPOT: usize = 3;
+
+/// Whether a text is bold.
+const BOLD: usize = 3;
 
 /// Where the inputs of `says` are.
 const ROLE: usize = 2;
@@ -109,13 +119,15 @@ const ENTERS: [Enter; 6] = [
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
-        Means::Text | Means::Icon | Means::Image | Means::Phone => 4,
-        Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
+        Means::Text | Means::Link | Means::Icon | Means::Image | Means::Phone => 4,
+        Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => {
+            3
+        }
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
         Means::Button => 5,
-        Means::List => LIST_NUMBER + 1,
+        Means::List => STAYS + 1,
         Means::Input => SUBMITS + 1,
         _ => 2,
     }
@@ -131,6 +143,8 @@ fn part_name(means: Means) -> &'static str {
         Means::Holder(_) => "column",
         Means::Card => "card",
         Means::Text => "text",
+        Means::Paragraph => "paragraph",
+        Means::Link => "link",
         Means::Space => "space",
         Means::Button => "button",
         Means::Input => "input",
@@ -149,6 +163,8 @@ struct Words<'a> {
     bold: bool,
     set: &'a Set,
     worn: Worn,
+    /// The colour behind the letters.
+    behind: Color,
 }
 
 impl Views {
@@ -157,10 +173,10 @@ impl Views {
         let text = || Content::Text(Paragraph::default());
         match means {
             Means::Holder(kind) => tree.add(kind),
-            Means::Card => tree.add(Kind::Box),
+            Means::Card | Means::Zoom => tree.add(Kind::Box),
             Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
             Means::Pages => tree.add(Kind::Scroll { across: true }),
-            Means::Text => tree.add_leaf(text()),
+            Means::Text | Means::Paragraph | Means::Link => tree.add_leaf(text()),
             Means::Space => tree.add(Kind::Space),
             Means::Icon | Means::Image => tree.add_leaf(Content::Image {
                 source: String::new(),
@@ -269,6 +285,53 @@ impl Views {
                 self.dress(tree, v);
             }
         }
+    }
+
+    /// While the phone's back gesture goes on, the page moves a little aside and gets smaller, and the one below can be seen. The renderer
+    /// moves it alone.
+    pub(super) fn follow_back(&mut self, tree: &mut Tree, top: u32, below: Option<u32>) {
+        let root = self.view(top).root;
+        let mut look = Look {
+            fill: self.looks.color_of(0, named("page")),
+            ..Look::default()
+        };
+        let mut follows = Vec::new();
+        let mut ways = Ways::default();
+        if let (Some(below), Some(from_right)) = (below, self.peeks) {
+            let own = self.view(below).root;
+            let place = |tree: &Tree, node| tree.kids(WINDOW).iter().position(|it| *it == node);
+            if place(tree, own) > place(tree, root) {
+                let at = place(tree, root).expect("the page is in the window");
+                tree.insert(WINDOW, at, own).expect("the window has room");
+            }
+            look.corners = [28.0 * tree.unit(); 4];
+            look.cut_off = true;
+            // The page below often has the same colour, and nobody would see where this one ends.
+            look.shadow = 32.0 * tree.unit();
+            look.shadow_color = Color::Is(0x5900_0000);
+            let width = tree.size(root).map_or(0, |it| it[0]) as f32;
+            let aside = (width * 0.05 - 8.0 * tree.unit()).max(0.0);
+            let aside = if from_right { -aside } else { aside };
+            let follow = |what, from, to| Follow {
+                what,
+                along: Along::Back,
+                again: false,
+                points: vec![[0.0, from], [1.0, to]],
+            };
+            follows = vec![
+                follow(Changes::Scale, 1.0, 0.9),
+                follow(Changes::Across, 0.0, aside),
+            ];
+            // When the user goes through with it, it fades from there.
+            ways = Ways {
+                enter: Way::None,
+                exit: Way::Fade,
+                motion: motion(tree, USUAL),
+            };
+        }
+        tree.set_look(root, Some(look)).expect("it holds others");
+        tree.set_follows(root, follows).expect("it holds others");
+        tree.set_ways(root, ways).expect("it's there");
     }
 
     /// The page that all parts of a screen are on.
@@ -429,10 +492,15 @@ impl Views {
 
         if matches!(part.means, Means::Text | Means::Button) {
             let words = Words {
-                text: tale.text(line, 2),
-                bold: part.means == Means::Text && tale.is_true(line, 3),
+                text: tale.text(line, WORDS),
+                bold: part.means == Means::Text && tale.is_true(line, BOLD),
                 set: &set,
                 worn: inside,
+                behind: match part.means {
+                    Means::Text => looks.color(worn.theme, &set, "fill"),
+                    // The fill of a button is on its box.
+                    _ => Color::None,
+                },
             };
             let mut node = part.node;
             if part.means == Means::Button {
@@ -447,6 +515,50 @@ impl Views {
                 node = tree.kids(node)[0];
             }
             dress_text(tree, node, looks, font_scale, &words);
+        }
+        if matches!(part.means, Means::Paragraph | Means::Link) {
+            let scale = tree.unit() * font_scale;
+            let mut links = 0;
+            let mut pieces = Vec::new();
+            for piece in &view.parts[at..part.end as usize] {
+                if !matches!(piece.means, Means::Text | Means::Link) {
+                    continue;
+                }
+                let line = piece.line as usize;
+                let mut set = Set::NOTHING;
+                looks.read(&mut tale.inputs(line).skip(inputs(piece.means)), &mut set);
+                let kind = number_of(part_name(piece.means));
+                looks.fill(&mut set, inside.theme, kind, tale.int(line, 1), now);
+                let worn = Worn {
+                    ink: set.int("ink").unwrap_or(inside.ink),
+                    font: set.got("font").or(inside.font),
+                    ..inside
+                };
+                let mut style = style(looks, scale, worn);
+                style.behind = looks.color(inside.theme, &set, "fill");
+                let mut link = 0;
+                if piece.means == Means::Link {
+                    links += 1;
+                    link = links;
+                    // Not everyone sees the colour.
+                    style.lines = Style::UNDERLINE;
+                } else if tale.is_true(line, BOLD) {
+                    style.weight = 700;
+                }
+                pieces.push(Piece {
+                    text: tale.text(line, WORDS).to_owned(),
+                    style,
+                    link,
+                });
+            }
+            let paragraph = Paragraph {
+                style: style(looks, scale, inside),
+                align: text_align(&set),
+                lines: text_lines(&set),
+                pieces,
+            };
+            tree.set_content(part.node, Content::Text(paragraph))
+                .expect("it's a text");
         }
         if part.means == Means::Input {
             let field = tree.kids(part.node)[0];
@@ -544,6 +656,8 @@ impl Views {
         let plain = matches!(
             part.means,
             Means::Text
+                | Means::Paragraph
+                | Means::Link
                 | Means::Icon
                 | Means::Image
                 | Means::Phone
@@ -567,6 +681,14 @@ impl Views {
             }
             let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
             look.shift[0] *= mirror;
+            if part.means == Means::Zoom {
+                look.cut_off = true;
+                let most = match tale.input(line, 2) {
+                    Told::Num(most) => most as f32,
+                    _ => 1.0,
+                };
+                tree.set_zoom(part.node, most).expect("it's a box");
+            }
             if part.means == Means::Above && look.fill == Color::None {
                 look.fill = SHADE;
             }
@@ -750,7 +872,8 @@ impl Views {
     /// Each line that hears the taps of this node, in the order in which they were drawn.
     pub(super) fn all_heard_by(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
         let of_node = self.hears.iter().filter(move |it| it.0 == node);
-        let taps = of_node.filter(|it| self.means_of(it.1, it.2) != Means::Drag);
+        let others = [Means::Drag, Means::Link, Means::Action];
+        let taps = of_node.filter(move |it| !others.contains(&self.means_of(it.1, it.2)));
         taps.map(|it| (it.1, it.2))
     }
 
@@ -810,11 +933,35 @@ impl Views {
                     }
                 }
                 Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
-                // It says where it came to rest without being asked.
-                Means::Pages => 0,
+                // These say what happened without being asked.
+                Means::Pages | Means::Link | Means::Action => 0,
                 _ => hears::TAP,
             }
         })
+    }
+
+    /// The line of a link in this text, where the first one is 1. Nothing when it is off.
+    pub(super) fn link(&self, node: Id, link: u16) -> Option<(u32, u32)> {
+        let &(_, v, _) = self.hears.iter().find(|it| it.0 == node)?;
+        let parts = &self.view(v).parts;
+        let at = parts.iter().position(|it| it.node == node)?;
+        let inside = parts[at..parts[at].end as usize].iter();
+        let mut links = inside.filter(|it| it.means == Means::Link);
+        let line = links.nth(usize::from(link).checked_sub(1)?)?.line;
+        self.hears.contains(&(node, v, line)).then_some((v, line))
+    }
+
+    /// The lines with what else can be done with this node, in the order in which they are written.
+    pub(super) fn actions(&self, node: Id) -> impl Iterator<Item = (u32, u32)> {
+        let of_node = self.hears.iter().filter(move |it| it.0 == node);
+        let actions = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Action);
+        actions.map(|it| (it.1, it.2))
+    }
+
+    /// Their names, for the renderer.
+    pub(super) fn offers(&self, node: Id) -> Vec<String> {
+        let name = |(v, line): (u32, u32)| self.view(v).tale.text(line as usize, WORDS);
+        self.actions(node).map(|it| name(it).to_owned()).collect()
     }
 
     /// The number of the screen that a view is on, or 0.
@@ -1090,6 +1237,18 @@ fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {
     }
 }
 
+fn text_align(set: &Set) -> TextAlign {
+    match set.int("text_align") {
+        Some(1) => TextAlign::Centre,
+        Some(2) => TextAlign::End,
+        _ => TextAlign::Start,
+    }
+}
+
+fn text_lines(set: &Set) -> u16 {
+    set.int("lines").unwrap_or(0).clamp(0, 1000) as u16
+}
+
 fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, words: &Words) {
     let color = looks.color_of(words.worn.theme, words.worn.ink);
     let (font, size, heavy) = looks.font_of(words.worn.theme, words.worn.font);
@@ -1099,12 +1258,9 @@ fn dress_text(tree: &mut Tree, node: Id, looks: &mut Looks, font_scale: f32, wor
         size: size * tree.unit() * font_scale,
         weight: if words.bold || heavy { 700 } else { 400 },
         color,
-        align: match words.set.int("text_align") {
-            Some(1) => TextAlign::Centre,
-            Some(2) => TextAlign::End,
-            _ => TextAlign::Start,
-        },
-        lines: words.set.int("lines").unwrap_or(0).clamp(0, 1000) as u16,
+        behind: words.behind,
+        align: text_align(words.set),
+        lines: text_lines(words.set),
     };
     tree.set_plain(node, &plain).expect("it's a text");
 }

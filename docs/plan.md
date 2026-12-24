@@ -176,7 +176,7 @@ saving leaves either all of an event's changes or none.
 - [x] Motion when a part comes and goes
 - [ ] What of [the proposal for motion](later.md#motion) is in version 1,
       and how it's written, is in [views.md](views.md#motion)
-- [ ] Texts of different sizes in a row on one line of writing
+- [x] [Texts of different sizes](layout.md) in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no
       second way to say that. Without a test it's what `main` opens, and there an effect waits for ever, as it's the only answer that
@@ -184,10 +184,10 @@ saving leaves either all of an event's changes or none.
 - [x] A failed test of a screen shows its texts, each with the line behind it, and the one that is most like what was looked for
 - [x] It also shows the order of the effects, and why a late answer was [used or dropped](ir.md)
 - [x] The kit in Drip: switch, sheet, tabs and the others
-- [ ] Headers that stay in a list, and pull to refresh
+- [x] [Headers that stay in a list, and pull to refresh](views.md#lists-and-pages)
 - [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
 - [x] `wide`, in looks and in views
-- [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
+- [x] Blocks for taps, in the library: [`exclusive`](views.md#a-view-is-a-kind-of-scope-and-a-start) first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
 **Done when** a test can open the attendance screen, tap and read what it shows, one changed course sends changes for its row
@@ -216,9 +216,11 @@ real script is taken out again.
       [a page for errors](../android/README.md#when-the-engine-cant-go-on) in place of closing the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
-- [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
+- [x] [The phone's language](screen.md#the-phones-language) and its time zone
+- [x] [Links in a text](screen.md#links-in-a-text), a colour behind a piece, and [another way than a swipe](screen.md#another-way-than-a-swipe)
+- [x] Bytes for where a tap was, for the end of a motion, and for [a screen that follows the back gesture](screen.md#the-back-gesture)
 - [x] [What moves without the engine](screen.md#what-moves-without-the-engine): tracks, moving and turning, places to rest, `pager`, a sheet that a finger pulls, and a drag that a script names
-- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): links, zoom, the table of the phone's language, and the rest
+- [x] [Zoom](screen.md#zoom), and the rest of what was missing in screen.md
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept
