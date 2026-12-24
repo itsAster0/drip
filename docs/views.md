@@ -92,6 +92,7 @@ drawn, and reads `state` new each time. A button takes no second tap while its t
 **A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
 the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
 it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
+The enter key runs its `submit`, and the keyboard stays for the next line of a chat. Without a `submit`, that key ends the typing.
 
 ## Parts made from others
 

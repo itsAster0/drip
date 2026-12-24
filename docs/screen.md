@@ -96,7 +96,7 @@ One block for each event. It starts with a `u8`:
 | 6 | `submit` | node. The enter key of a one-line input |
 | 7 | `focus` | node, on `bool` |
 | 8 | `back` | The phone's back |
-| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool` |
+| 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 
 ## Lists

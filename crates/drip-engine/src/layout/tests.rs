@@ -592,6 +592,45 @@ fn one_new_text_works_out_only_its_own_row() {
 }
 
 #[test]
+fn what_lies_on_the_window_keeps_clear_of_the_bars() {
+    let mut tree = window(200, 400);
+    let page = put(
+        &mut tree,
+        WINDOW,
+        Kind::Column,
+        Values {
+            pad: [[10.0; 2]; 2],
+            ..sized(FILL, FILL)
+        },
+    );
+    let inside = put(&mut tree, page, Kind::Column, sized(FILL, FILL));
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, inside), [10, 10, 180, 380]);
+    tree.set_covered([1, 20, 3, 40]);
+    lay_out(&mut tree);
+    // Its colour goes on behind the bars.
+    assert_eq!(place(&tree, page), [0, 0, 200, 400]);
+    assert_eq!(place(&tree, inside), [11, 30, 176, 320]);
+    // The bars stay where they are when the language goes the other way.
+    tree.set_window(200, 400, 1.0, true);
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, inside), [11, 30, 176, 320]);
+    // Only what is right on the window makes room, also when it was elsewhere before.
+    tree.insert(WINDOW, 1, inside).unwrap();
+    let deep = put(&mut tree, inside, Kind::Column, sized(FILL, FILL));
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, inside), [0, 0, 200, 400]);
+    assert_eq!(place(&tree, deep), [1, 20, 196, 340]);
+    tree.insert(page, 0, inside).unwrap();
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, deep), [0, 0, 176, 320]);
+    // The keyboard is an event like any other, and so is damage.
+    tree.set_covered([-5, 0, 0, i32::MAX]);
+    lay_out(&mut tree);
+    assert_eq!(place(&tree, deep)[3], 0);
+}
+
+#[test]
 fn few_changes_for_moves_and_removals() {
     let (mut tree, _, scroll) = many_rows(1000);
     let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
@@ -1413,7 +1452,9 @@ impl Rows {
             seen.windows(2).all(|two| two[1].1 - two[0].2 == GAP),
             "{seen:?}"
         );
-        assert!(self.list.made().len() < 60);
+        // Twice as many windows in a fast one.
+        let fast = self.list.speed.abs() * 3 > 500 / 2;
+        assert!(self.list.made().len() < if fast { 120 } else { 60 });
         assert_eq!(self.tree.kids(self.scroll).len(), self.list.made().len());
     }
 }
@@ -1508,6 +1549,28 @@ fn a_list_never_jumps_and_never_has_a_hole() {
         };
         assert_eq!((first.0, edge), (rows.real[0].0, 9));
     }
+}
+
+/// A slow phone shows what the engine made only when the list has moved on.
+#[test]
+fn a_fast_fling_has_rows_two_frames_ahead() {
+    let mut rows = Rows::new((0..10_000).map(|i| (i, 60)).collect(), false, false);
+    rows.update();
+    for (by, times) in [(450, 8), (-450, 4)] {
+        for _ in 0..times {
+            rows.finger(by);
+            rows.update();
+        }
+        let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+        node.scrolled[Y] += 2 * by;
+        rows.check_full();
+        let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+        node.scrolled[Y] -= 2 * by;
+    }
+    // A slow finger needs no more than half a window on each side.
+    rows.finger(5);
+    rows.update();
+    assert!(rows.list.made().len() <= 1000 / 67 + 3);
 }
 
 #[test]

@@ -345,6 +345,8 @@ pub struct Tree {
     gone: Vec<Id>,
     unit: f32,
     window: [i32; 2],
+    /// What the bars of the phone and the keyboard cover: left, top, right, bottom.
+    covered: [i32; 4],
     right_to_left: bool,
     colors: Field<Vec<u32>>,
     /// How many places in the table of colours were ever used, and how many the renderer has.
@@ -467,6 +469,7 @@ impl Tree {
             gone: Vec::new(),
             unit: 1.0,
             window: [0; 2],
+            covered: [0; 4],
             right_to_left: false,
             colors: Field::new(Vec::new()),
             colors_used: 0,
@@ -588,11 +591,16 @@ impl Tree {
         if above + self.height(n) > MAX_DEPTH {
             return Err(Refused::TooDeep);
         }
+        let was = self.nodes[n].parent;
         self.unlink(id);
         let kids = &mut self.nodes[p].kids;
         kids.insert(index.min(kids.len()), id);
         self.nodes[n].parent = parent;
         self.mark_dirty(parent);
+        if (was == WINDOW) != (parent == WINDOW) {
+            // Only there does it keep clear of the bars.
+            self.mark_dirty(id);
+        }
         self.mark_regroup(parent);
         Ok(())
     }
@@ -936,6 +944,20 @@ impl Tree {
         if self.window != [width, height] {
             self.window = [width, height];
             self.mark_dirty(WINDOW);
+        }
+    }
+
+    /// What the bars of the phone and the keyboard cover, in pixels: left, top, right, bottom. What lies on the window goes on behind them, and
+    /// what is inside keeps clear of them.
+    pub fn set_covered(&mut self, covered: [i32; 4]) {
+        let covered = covered.map(|side| side.clamp(0, 1_000_000));
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        self.mark_dirty(WINDOW);
+        for at in 0..self.kids(WINDOW).len() {
+            self.mark_dirty(self.kids(WINDOW)[at]);
         }
     }
 

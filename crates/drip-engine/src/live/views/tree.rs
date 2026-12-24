@@ -13,6 +13,8 @@ const VALUE: usize = 2;
 const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
+/// Whether the app gave it a `submit`, which is true or not after all other inputs.
+pub(super) const SUBMITS: usize = 10;
 const IS_DISABLED: usize = 6;
 pub(super) const AUTOFOCUS: usize = 7;
 
@@ -74,7 +76,7 @@ fn inputs(means: Means) -> usize {
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
         Means::Holder(Kind::Grid(_) | Kind::Scroll { .. }) => 3,
         Means::Button | Means::List => 5,
-        Means::Input => 10,
+        Means::Input => 11,
         _ => 2,
     }
 }

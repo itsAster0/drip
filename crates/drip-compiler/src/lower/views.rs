@@ -258,6 +258,12 @@ impl<'t> Lower<'t> {
             let ty = self.types.means(&types[2], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
         }
+        if name == "input" {
+            // The engine can't see that `nothing` does nothing.
+            let submit = function.inputs.iter().position(|it| it.name == "submit");
+            let has = submit.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
+            from.push(self.bool(has));
+        }
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }
@@ -639,8 +645,8 @@ impl<'t> Lower<'t> {
                 let screen_at = self.expr_as(input(0)?, &screen);
                 let start = self.call_start(&screen);
                 self.tell(format!("screen.{name}"), screen_at, vec![start]);
-                if name == "open" {
-                    // The test goes on when it's drawn.
+                if name == "open" && self.test {
+                    // The test goes on when it's drawn. On a phone nobody would answer.
                     self.ask("screen.drawn".into(), vec![], &Type::Nil);
                 }
                 Some((vec![], Type::Nil))
