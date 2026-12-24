@@ -45,8 +45,27 @@ From the tap until the bytes for the renderer are ready, on the screen with thes
 A screen has 16.7 ms for a frame, or 8.3 ms with 120 of them in a second. On a phone all of these miss it. In the order of what they take:
 
 1. **Sorting.** 150,000 turns of a loop of about 20 instructions for 10,000 rows.
-2. **Half of a tap that sorts isn't the script.** The rows of the list are put in their new order one at a time, and each moves all that come after it.
+2. **Half of a tap that sorts isn't the script.** See [below](#rows-in-a-new-order).
 3. **Work that is done again though nothing in it changed.** "Pick" filters, sorts and counts all rows again.
 4. **The small function in `filter`, `count` and `sort`.** Each row makes a call to a function that looks up which one is meant, and that calls it.
    In [views.drip](../trials/speed/views.drip) this is 9 of the 14 instructions for each row.
 5. The loops themselves, one row at a time.
+
+## What was done about it
+
+Each table comes from two builds that ran one after the other on a machine that did nothing else.
+
+### Rows in a new order
+
+- The engine put each row that moved into its new place by itself, and each moved all lengths after it. Now neighbours go in together.
+- A view notes each cell that it reads. A sort reads the same ones 300,000 times, and all these notes were sorted at the end. Now
+  they are folded after 1,024, and a column that counts as a whole takes no more notes.
+
+| Until the bytes for the renderer, in µs | Before | After |
+|---|---|---|
+| Sort by amount | 8,151 | 5,155 |
+| Sort by name | 8,828 | 6,896 |
+| "Pick" | 7,361 | 6,138 |
+| Typing "Coffee" | 3,774 | 2,125 |
+| Attendance for one of 6,000 classes | 6,687 | 2,924 |
+| Another name for a course with them | 905 | 368 |
