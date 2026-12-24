@@ -460,6 +460,8 @@ pub struct ScopeState {
     pub means: String,
     /// For a `saved`, which stays on the phone after the app closes: its shape, as an index in [`Module::shapes`].
     pub saved: Option<u16>,
+    /// Where the phone keeps it. Another release can have it in another place, and means the same one.
+    pub place: Place,
     /// Something in it is private. What the phone keeps of it is sealed by its secure store before it goes into a file.
     pub private: bool,
     /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
@@ -482,6 +484,22 @@ pub enum Of {
     Scope(u16),
     /// A `saved`, as an index in [`Module::states`].
     State(u32),
+}
+
+/// Where a `saved` is kept. The answer of a `saved source` is always in the cache, whatever this says.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+pub enum Place {
+    /// With the app's own files. Never cleared, and in a backup.
+    #[default]
+    Files,
+    /// Never cleared, and in no backup.
+    Device,
+    /// The phone may clear it when it's short of space. In no backup.
+    Cache,
+}
+
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Files, Place::Device, Place::Cache];
 }
 
 /// A type as the language has it, for what is saved.

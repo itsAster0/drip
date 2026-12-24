@@ -5,10 +5,23 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 
 /** What a screen reader such as TalkBack hears of a part. */
 internal class Access(private val view: View, private val screen: Screen) {
     private var says: Says? = null
+
+    /** It lies over the screen, as a dialog does. */
+    val over get() = says?.has(Says.OVER) == true
+
+    /** The user can do something with it, or could if it weren't off. */
+    private val isControl get() = says?.run { role != 0 && role != 5 && role != 6 && role != 10 && !has(Says.HIDDEN) } == true
+    private val means get() = says?.run { (role != 0 || label.isNotEmpty()) && !has(Says.HIDDEN) } == true
+    private val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
+
+    /** How much of its width a slider moves next, and how it was before. */
+    private var step = STEP
+    private var before: String? = null
 
     /** TalkBack knows a control by the name of Android's own class for it. It has none for a link or a tab. */
     val className: CharSequence?
@@ -19,6 +32,7 @@ internal class Access(private val view: View, private val screen: Screen) {
             4 -> "android.widget.RadioButton"
             6 -> "android.widget.ImageView"
             8 -> "android.widget.SeekBar"
+            10 -> "android.widget.ProgressBar"
             else -> null
         }
 
@@ -26,6 +40,10 @@ internal class Access(private val view: View, private val screen: Screen) {
         val old = says
         says = new
         if (old == null && new == null) return
+        if (new == null) {
+            before = null
+            if (Build.VERSION.SDK_INT >= 28 && old!!.has(Says.OVER)) view.accessibilityPaneTitle = null
+        }
         // These two tell the screen reader by themselves when they change.
         view.contentDescription = new?.label?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
@@ -56,20 +74,56 @@ internal class Access(private val view: View, private val screen: Screen) {
             info.isSelected = says.has(Says.SELECTED)
             if (says.has(Says.DISABLED)) info.isEnabled = false
         }
-        if (view.contentDescription == null && merges(view)) {
-            info.contentDescription = StringBuilder().also { words(view as ViewGroup, it) }.ifEmpty { null }
+        if (view.contentDescription == null && speaks(view)) {
+            info.contentDescription = words().joinToString().ifEmpty { null }
+        }
+        if (eats(view)) {
+            // It only keeps a tap from what is behind it, or closes the dialog, which is another action.
+            info.isClickable = false
+            info.removeAction(AccessibilityAction.ACTION_CLICK)
+            if (over) info.addAction(AccessibilityAction.ACTION_DISMISS)
+        }
+        if (slides) {
+            info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
+            info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
         }
         if (Build.VERSION.SDK_INT < 30 && !says?.value.isNullOrEmpty()) {
             info.contentDescription = listOfNotNull(info.contentDescription, says?.value).joinToString()
         }
     }
 
-    /** A box that can be tapped speaks for what is in it, so a screen reader stops there once and not at each text. */
+    /** Does what a screen reader asks for and Android doesn't know. False when it's something else. */
+    fun act(action: Int): Boolean {
+        if (over && action == AccessibilityAction.ACTION_DISMISS.id) return view.performClick()
+        val way = when (action) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
+            else -> return false
+        }
+        val node = (view as? BoxPart)?.node
+        if (!slides || node == null) return false
+        // The app can round the value. When the last step was too small for that, this one is larger.
+        val value = says?.value
+        step = if (value == before) minOf(1f, step * 2) else STEP
+        before = value
+        val across = way * step * view.width * if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) -1 else 1
+        for (state in 0..2) screen.events.drag(node, state, if (state == 0) 0f else across, 0f, 0f, 0f)
+        return true
+    }
+
+    /** A dialog is announced by the first thing it says. */
+    fun announce() {
+        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = first(view as ViewGroup)
+    }
+
+    /** A box that can be tapped or has a name speaks for what is in it, so a screen reader stops there once and not at each text. */
     fun important(asAndroid: Boolean): Boolean {
+        if (over) return asAndroid
+        if (!means && (eats(view) || holdsField(view))) return false
         if (!asAndroid || works(view)) return asAndroid
         var step = view.parent
         while (step is Group) {
-            if (merges(step)) return false
+            if (speaks(step)) return false
             step = step.parent
         }
         return true
@@ -84,26 +138,54 @@ internal class Access(private val view: View, private val screen: Screen) {
         }
     }
 
-    private fun words(group: ViewGroup, out: StringBuilder) {
-        for (i in 0 until group.childCount) {
-            val child = group.getChildAt(i)
-            if (works(child) || child.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
-                continue
-            }
-            val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
-            if (!own.isNullOrEmpty()) {
-                if (out.isNotEmpty()) out.append(", ")
-                out.append(own)
-            } else if (child is ViewGroup) {
-                words(child, out)
+    /** The texts and names in this box. A picture of what a text next to it says too, such as a person's, isn't read twice. */
+    private fun words(): List<CharSequence> {
+        val texts = ArrayList<CharSequence>()
+        val pictures = ArrayList<Int>()
+        fun add(group: ViewGroup) {
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (works(child) || child.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS) {
+                    continue
+                }
+                val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
+                if (!own.isNullOrEmpty()) {
+                    if ((child as Part).access.says?.role == 6) pictures += texts.size
+                    texts += own
+                } else if (child is ViewGroup) {
+                    add(child)
+                }
             }
         }
+        add(view as ViewGroup)
+        return texts.filterIndexed { i, text -> i !in pictures || texts.indices.none { it !in pictures && texts[it] == text } }
+    }
+
+    private fun first(group: ViewGroup): CharSequence? {
+        for (i in 0 until group.childCount) {
+            val child = group.getChildAt(i)
+            val own = child.contentDescription ?: (child as? TextPart)?.lines?.words
+            if (!own.isNullOrEmpty()) return own
+            if (child is ViewGroup) first(child)?.let { return it }
+        }
+        return null
     }
 
     private companion object {
-        fun merges(view: View) = view is BoxPart && (view.isClickable || view.isLongClickable)
+        /** As much of its width as Android's own slider moves. */
+        const val STEP = 0.05f
+
+        /** Its tap does nothing for the user of a screen reader: it's a dialog, or the box in it that keeps taps away from it. */
+        fun eats(view: View) = view is BoxPart && (view.access.over || (view.parent as? Part)?.access?.over == true)
+
+        /** The box around a field only makes it easier to hit. */
+        fun holdsField(view: View) = view is BoxPart && view.childCount == 1 && view.getChildAt(0) is InputPart
 
         /** The user can do something with it, so it has a stop of its own. */
-        fun works(view: View) = merges(view) || view is InputPart || view is ScrollPart || view is PhonePart
+        fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart ||
+            view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view))
+
+        /** It has one stop for all that is in it. */
+        fun speaks(view: View) = view is BoxPart && (works(view) || view.access.means)
     }
 }

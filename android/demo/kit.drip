@@ -1,0 +1,148 @@
+// Every part of the kit once, for the tests on the emulator. They look at it in light and dark, with large letters and from right to left.
+
+type Prefs {
+  loud: bool = false
+  agreed: bool = true
+  size: int = 1
+  tab: int = 0
+  amount: num = 0.5
+  name: text = ""
+  page: int = 0
+  over: Over = .None
+}
+
+enum Over { None, Dialog, Sheet, Menu }
+
+state prefs = Prefs { }
+
+let people = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Mahatma Gandhi", "Rosalind Franklin", "Srinivasa Ramanujan"]
+
+look column.page { pad: .large  gap: .medium  width: .fill }
+
+fn size_name(size: int) -> text {
+  if size == 0 { "Small" } else if size == 1 { "Medium" } else { "Large" }
+}
+
+fn close() { prefs.over = .None }
+
+view Controls() {
+  scroll(height: .fill) {
+    column(.page) {
+      toggle(prefs.loud, "Loud alarms") { on => prefs.loud = on }
+      toggle(true, "Always on", disabled: true) { on => prefs.loud = on }
+      checkbox(prefs.agreed, "I agree to the terms of the library") { on => prefs.agreed = on }
+      radio(prefs.size == 0, "Only small ones") { prefs.size = 0 }
+      choice(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+      slider(prefs.amount, about: "How loud") { new => prefs.amount = new }
+      progress(prefs.amount, "Loaded")
+      input(value: prefs.name, hint: "Your name") { new => prefs.name = new }
+      input(value: "Closed", hint: "Closed", disabled: true) { new => prefs.name = new }
+      select(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+      button("Save", .main) { toast("Saved") }
+      button("Not now") { prefs.name = "" }
+      button("Off", .main, disabled: true) { prefs.name = "" }
+    }
+  }
+}
+
+view Shapes() {
+  scroll(height: .fill) {
+    column(.page) {
+      tabs(["Today", "Tomorrow"], prefs.tab) { at => prefs.tab = at }
+      row(gap: .medium) {
+        avatar("Ada King Lovelace")
+        text("A long name that needs more than one line next to the others", width: .fill)
+        badge("new")
+      }
+      divider()
+      grid(2, gap: .medium) {
+        card {
+          text("One", .title)
+          text("Good news", .good)
+        }
+        card {
+          text("Two", .title)
+          text("Bad news", .bad)
+        }
+        card {
+          row(gap: .small) {
+            icon("bell", about: "Alarms")
+            text("At eight")
+          }
+        }
+        stack {
+          card(width: .fill) { text("Below") }
+          badge("above")
+        }
+      }
+      skeleton()
+      loading()
+      row {
+        text("Start")
+        space()
+        text("End")
+      }
+      scroll(across: true) {
+        row(gap: .small) {
+          for name in people { badge(name) }
+        }
+      }
+      text("{people.len} people, in small letters", .small)
+    }
+  }
+}
+
+view People() {
+  column(.page, height: .fill) {
+    row(gap: .small) {
+      button("Dialog") { prefs.over = .Dialog }
+      button("Sheet") { prefs.over = .Sheet }
+      button("Menu") { prefs.over = .Menu }
+    }
+    list(people, gap: .small) { name =>
+      card {
+        tap { go(Person(name)) }
+        row(gap: .medium) {
+          avatar(name)
+          text(name)
+        }
+      }
+    }
+  }
+}
+
+screen Person(name: text) {
+  column(.page) {
+    top_bar(name) { button("Close") { back() } }
+    avatar(name)
+  }
+}
+
+screen Kit() {
+  column(height: .fill, width: .fill) {
+    top_bar("The kit") { icon("bell", about: "Alarms") }
+    column(height: .fill, width: .fill) {
+      if prefs.page == 0 { Controls() } else if prefs.page == 1 { Shapes() } else { People() }
+    }
+    tab_bar(["Controls", "Shapes", "People"], prefs.page) { at => prefs.page = at }
+  }
+  dialog(prefs.over == .Dialog, close) {
+    text("Delete it?", .title)
+    text("Nobody can bring it back.")
+    row(gap: .small, justify: .end) {
+      button("Keep") { close() }
+      button("Delete", .main) { close() }
+    }
+  }
+  sheet(prefs.over == .Sheet, close) {
+    text("A sheet", .title)
+    text("It stands at the bottom of the screen.")
+    button("Good", .main) { close() }
+  }
+  menu(prefs.over == .Menu, close) {
+    button("Share") { close() }
+    button("Rename") { close() }
+  }
+}
+
+fn main() { open(Kit()) }

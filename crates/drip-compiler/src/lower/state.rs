@@ -425,10 +425,13 @@ impl<'t> Lower<'t> {
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
         };
         let heard = self.heard(state);
-        let mut saved = false;
+        let mut saved = None;
         let (mut after, mut source) = (None, None);
         if let Hidden::Source(id, own) = state {
-            saved = self.source_state(*id, *own).3;
+            saved = self
+                .source_state(*id, *own)
+                .3
+                .then(drip_code::Place::default);
             after = self.age_start(*id, *own);
             source = Some(self.source(*id));
         }
@@ -452,10 +455,10 @@ impl<'t> Lower<'t> {
             Hidden::Source(id, own) => self.source_means(*id, *own),
             _ => self.types.means(&self.state_type(state), &mut vec![]),
         };
-        let private = saved && self.types.holds_private(&self.state_type(state));
+        let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
         let was = match state {
             Hidden::Own(id) => self.app.decls[*id].was.clone(),
-            Hidden::Source(id, _) if saved => {
+            Hidden::Source(id, _) if saved.is_some() => {
                 let part = &name[self.types.path(*id).len()..];
                 let was = self.app.decls[*id].was.iter();
                 was.map(|old| format!("{old}{part}")).collect()
@@ -469,6 +472,7 @@ impl<'t> Lower<'t> {
             scope,
             saved: None,
             private,
+            place: saved.unwrap_or_default(),
             first,
             defaults: vec![],
             after,
@@ -500,7 +504,7 @@ impl<'t> Lower<'t> {
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
                 DeclKind::State { value, saved, .. } => {
-                    if *saved {
+                    if saved.is_some() {
                         self.keep(self.state_at[state], &value.ty);
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)

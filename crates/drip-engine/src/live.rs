@@ -28,7 +28,7 @@ use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::{AllMarked, Marked, Store};
+use store::{AllKeeps, Keeps, Store};
 use views::Views;
 
 /// What the engine tells the app.
@@ -326,7 +326,8 @@ impl Engine for Here<'_> {
             if let Some(store) = &mut self.store
                 && new
             {
-                store.touch(cell, task.job != Job::Source);
+                let event = task.event();
+                store.touch(cell, (task.job != Job::Source).then_some(event));
             }
             if let Some(sources) = &mut self.sources {
                 sources.touch(cell);
@@ -382,7 +383,7 @@ impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
     pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
         let shapes = Shapes::new(&module);
-        let marked = marked(&module);
+        let keeps = all_keeps(&module);
         let code = vm.load(0, module);
         let mut live = Live {
             // After the load, so the names of a module have the same numbers as without these.
@@ -400,7 +401,7 @@ impl<I: Interpreter> Live<I> {
             views: Views::new(),
             sources: Sources::new(),
         };
-        live.learn(0, &code, &marked, shapes);
+        live.learn(0, &code, &keeps, shapes);
         live.sources.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(out, APP, 0, 0, 0) {
@@ -528,7 +529,7 @@ impl<I: Interpreter> Live<I> {
         // The number is only taken when the version stays.
         let number = self.next;
         let shapes = Shapes::new(&module);
-        let marked = marked(&module);
+        let keeps = all_keeps(&module);
         let code = self.vm.load(number, module);
         let new = Version::new(number, code.clone());
         let fits = self.versions.iter().all(|v| v.fits(&new));
@@ -556,7 +557,7 @@ impl<I: Interpreter> Live<I> {
         self.versions.insert(0, new);
         out.say(Out::Loaded { version: number });
         self.tidy(out);
-        self.learn(number, &code, &marked, shapes);
+        self.learn(number, &code, &keeps, shapes);
         self.sources.learn(&code);
         let scopes: Vec<u64> = self.scopes.0.iter().map(|s| s.number).collect();
         for &scope in &scopes {
@@ -650,10 +651,10 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// The phone is short of space, so every answer goes from it that can be fetched again. The app still has those that it uses now.
-    pub fn clear_fetched(&mut self) {
+    /// The phone is short of space, so everything in the cache goes. The app still has what it uses now.
+    pub fn clear_cache(&mut self) {
         if let Some(store) = &mut self.store {
-            store.clear_fetched();
+            store.clear_cache();
         }
     }
 
@@ -662,9 +663,9 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, marked: &AllMarked, shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &AllKeeps, shapes: Shapes) {
         if let Some(store) = &mut self.store {
-            store.learn(version, code, marked, shapes, &self.vm);
+            store.learn(version, code, saved, shapes, &self.vm);
         }
     }
 
@@ -696,17 +697,19 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-fn marked(module: &Checked) -> AllMarked {
+/// What the module says of all that is saved.
+fn all_keeps(module: &Checked) -> AllKeeps {
     let states = module.states.iter().enumerate().map(|(at, state)| {
-        Some(Marked {
+        Some(Keeps {
             shape: state.saved?,
             private: state.private,
+            place: state.place,
             from: module.starts_with(at).into_iter().collect(),
             was: was(module, Of::State(at as u32)),
         })
     });
     let kinds = (1..).take(module.scopes.len());
-    AllMarked {
+    AllKeeps {
         states: states.collect(),
         scopes: kinds.map(|kind| was(module, Of::Scope(kind))).collect(),
     }
@@ -960,7 +963,7 @@ impl<I: Interpreter> Live<I> {
             vm.set(cell, old);
             views.change(cell);
             if let Some(store) = store {
-                store.touch(cell, false);
+                store.touch(cell, None);
             }
             sources.touch(cell);
         });
@@ -1029,9 +1032,11 @@ impl<I: Interpreter> Live<I> {
         for task in &mut self.tasks {
             task.used = 0;
         }
-        let sources = &self.sources;
+        let (sources, tasks) = (&self.sources, &self.tasks);
+        let waits = |event| tasks.iter().any(|t| t.event() == event);
+        let now = sources.now;
         if let Some(store) = &mut self.store
-            && let Err(error) = store.write(&self.vm, |store| sources.shown(store))
+            && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits, now)
         {
             out.say(Out::NotSaved(error));
         }

@@ -168,7 +168,9 @@ impl<'a> Checker<'a> {
                     value,
                     restart,
                 });
-                if saved && let Some(ty) = self.value_types.get(&id).cloned() {
+                if saved.is_some()
+                    && let Some(ty) = self.value_types.get(&id).cloned()
+                {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.within(id, |c| c.can_be_saved_there(id, &name, &ty, span));
                 }
@@ -1116,7 +1118,7 @@ impl<'a> Checker<'a> {
                 let restart = it.restart.as_ref().map(|tree| self.plain(tree, None));
                 let ty = written.unwrap_or_else(|| self.known(&value.ty));
                 let ty = self.can_be_kept(ty, it.value.span);
-                if it.saved {
+                if it.saved.is_some() {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.can_be_saved(name, &ty, span);
                 }

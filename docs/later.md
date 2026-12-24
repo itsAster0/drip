@@ -30,12 +30,12 @@ later breaks no code.
 
 ## The order
 
-The owner wants these after steps 5 to 10 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
+The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
 needs something else comes after it:
 
 1. **Saved values that change their type**, because `was` for a new name is there already.
 2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
-3. **Rules on records, and forms.** Then editing a copy, which a form needs for something that is saved.
+3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
 4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
 5. **The web, and build targets with it.** It's the second renderer, so it also shows what in the first one is only true for Android.
 6. **Calls that have to arrive, workers, and sources that stay connected.**

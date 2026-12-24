@@ -267,7 +267,7 @@ codes! {
     InputKind { Text = 0, Number = 1, Email = 2, Password = 3, Web = 4, Phone = 5, Search = 6, }
     Role {
         None = 0, Button = 1, Switch = 2, Checkbox = 3, Radio = 4, Heading = 5, Image = 6, Link = 7, Slider = 8,
-        Tab = 9,
+        Tab = 9, Progress = 10,
     }
     DragState { Begins = 0, Moves = 1, Ends = 2, TakenAway = 3, }
 }
@@ -372,8 +372,8 @@ records! {
     #[derive(Default)]
     Says {
         role: Role,
-        /// 1 can be on, 2 is on, 4 selected, 8 disabled, 16 hidden.
-        state: u8 = 0 to 31,
+        /// 1 can be on, 2 is on, 4 selected, 8 disabled, 16 hidden, 32 over the rest of the screen.
+        state: u8 = 0 to 63,
         label: String,
         value: String,
     }

@@ -140,6 +140,8 @@ struct Worn {
     font: Option<super::looks::Got>,
     /// Which of `WHENS` hold because of a part around it, such as `selected`.
     when: i64,
+    /// It's inside a part too small for larger letters.
+    symbol: bool,
 }
 
 impl Worn {
@@ -149,6 +151,7 @@ impl Worn {
             theme,
             ink: drip_code::views::named("ink"),
             font: None,
+            symbol: false,
         }
     }
 }

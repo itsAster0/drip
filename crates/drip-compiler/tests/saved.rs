@@ -4,7 +4,7 @@ use drip_code::border::{APP, Interpreter};
 use drip_compiler::typed::{self, DeclKind};
 use drip_compiler::{Built, GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Opened, Saved, ToyVault, Vault};
 use drip_vm::{Limits, Vm};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -31,6 +31,15 @@ impl Disk {
         let folder = std::env::temp_dir().join(name);
         std::fs::create_dir(&folder).unwrap();
         Disk(folder)
+    }
+
+    fn copy(&self) -> Self {
+        let new = Disk::new();
+        for file in std::fs::read_dir(&self.0).unwrap() {
+            let file = file.unwrap();
+            std::fs::copy(file.path(), new.0.join(file.file_name())).unwrap();
+        }
+        new
     }
 
     fn bytes(&self) -> Vec<u8> {
@@ -99,9 +108,13 @@ impl App {
     }
 
     fn on(text: &str, folder: &Path, phone: u64) -> Self {
+        Self::with(text, folder, ToyVault::new(phone))
+    }
+
+    fn with(text: &str, folder: &Path, vault: impl Vault) -> Self {
         let (app, built) = Self::build(text);
         let mut said = Said::default();
-        let saved = Saved::open(folder, ToyVault::new(phone)).unwrap();
+        let saved = Saved::open(&Folders::one(folder), vault).unwrap();
         let live = Live::new(
             Vm::empty(LIMITS),
             built.module.clone(),
@@ -515,11 +528,7 @@ fn what_was_under_an_old_name_goes_on_under_the_new_one() {
         let without = RENAMED.replace(" was weekly", "").replace(" was names", "");
         let without = without.replace(" was User", "").replace(" was rows", "");
         let without = without.replace(" was Part", "").replace(" was size", "");
-        let later = Disk::new();
-        for file in std::fs::read_dir(&disk.0).unwrap() {
-            let file = file.unwrap();
-            std::fs::copy(file.path(), later.0.join(file.file_name())).unwrap();
-        }
+        let later = disk.copy();
         let mut app = App::start(&without, &later);
         assert_eq!(app.does("number"), "4");
         assert_eq!(app.does("shown"), "\"a,b,c\"");
@@ -715,6 +724,74 @@ fn plain_text() -> text { plain }
     let mut app = App::on(text, &disk.0, 2);
     assert_eq!(app.does("name"), "\"nobody\"");
     assert_eq!(app.does("plain_text"), "\"in-sight\"");
+}
+
+/// The phone's secure store during a bad moment. It seals again soon, but it opens nothing in this start.
+struct Shut(ToyVault);
+
+impl Vault for Shut {
+    fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        self.0.seal(value)
+    }
+
+    fn open(&mut self, _: &[u8]) -> Opened {
+        Opened::NotNow
+    }
+}
+
+#[test]
+fn a_bad_moment_of_the_secure_store_signs_nobody_out() {
+    let text = "\
+type Mark { subject: text }
+type Login { name: text, password: private text, marks: [Mark] }
+saved login: Login? = nil
+saved plain = \"\"
+scope Account(key number: text) { saved pin: private text = \"\" }
+fn marks(count: int) -> [Mark] {
+  var all: [Mark] = []
+  for n in 0..count { all.push(Mark { subject: \"mark {n}\" }) }
+  return all
+}
+fn set() {
+  login = Login { name: \"ada\", password: \"one\", marks: marks(5) }
+  Account.open(\"a\").pin = \"1234\"
+  Account.open(\"b\").pin = \"5678\"
+}
+fn set_another() { login = Login { name: \"alan\", password: \"two\", marks: marks(2) } }
+fn set_plain() { plain = \"in-sight\" }
+fn forget_a() { Account.forget(\"a\") }
+fn name() -> text { if let it = login { \"{it.name} {it.marks.len}\" } else { \"nobody\" } }
+";
+    let disk = Disk::new();
+    let shut = || App::with(text, &disk.0, Shut(ToyVault::new(1)));
+    let open = || App::on(text, &disk.0, 1);
+    let entries = |app: &mut App| app.live.saved().unwrap().under(b"").count();
+    let mut app = open();
+    app.does("set");
+    // The login, five marks and their order, and two pins.
+    assert_eq!(entries(&mut app), 9);
+    app.stop();
+
+    // The app starts signed out. What it does then leaves the login alone.
+    let mut app = shut();
+    assert_eq!(app.does("name"), "\"nobody\"");
+    app.does("set_plain");
+    app.stop();
+    let mut app = open();
+    assert_eq!(app.does("name"), "\"ada 5\"");
+    assert_eq!(entries(&mut app), 10);
+    app.stop();
+
+    // Signing in and forgetting count also then, and nothing old is left over.
+    let mut app = shut();
+    app.does("set_another");
+    app.does("forget_a");
+    assert_eq!(app.does("name"), "\"alan 2\"");
+    app.stop();
+    let mut app = open();
+    assert_eq!(app.does("name"), "\"alan 2\"");
+    assert_eq!(entries(&mut app), 6);
+    app.stop();
 }
 
 #[test]
@@ -1127,12 +1204,12 @@ mod random {
         }
     }
 
-    fn with_new_name(text: &str) -> String {
+    fn with_new_name(text: &str, place: &str) -> String {
         let (before, rest) = text.split_once("saved kept:").unwrap();
         let (line, rest) = rest.split_once('\n').unwrap();
         let rest = rest.replace("{ kept }", "{ keeps }");
         let rest = rest.replace("{ kept = ", "{ keeps = ");
-        format!("{before}saved keeps:{line} was kept\n{rest}")
+        format!("{before}saved{place} keeps:{line} was kept\n{rest}")
     }
 
     /// Whether the new types fit, and whether they differ. `cuts` counts how often a file was cut.
@@ -1163,10 +1240,12 @@ mod random {
         let mut app = App::start(&old_text, &disk);
         assert_eq!(app.does("shown"), shown, "{told}");
         app.stop();
-        // Every other one has a new name too, and then the value is there twice.
-        let renamed = |text: String| match seed % 2 {
-            0 => text,
-            _ => with_new_name(&text),
+        // Every other one has a new name too, and then the value is there twice. Half of those have another place as well.
+        let renamed = |text: String| match seed % 8 {
+            1 | 5 => with_new_name(&text, ""),
+            3 => with_new_name(&text, "(in: .cache)"),
+            7 => with_new_name(&text, "(in: .device)"),
+            _ => text,
         };
         let new_text = renamed(new_text);
         let before = disk.bytes();
@@ -1178,7 +1257,7 @@ mod random {
         if after.len() > before.len() && after.starts_with(&before) {
             // The phone lost power in the middle of that. All of it goes along at the next start, or it's there already.
             let end = before.len() + rng.below(after.len() - before.len());
-            let cut = Disk::new();
+            let cut = disk.copy();
             std::fs::write(cut.0.join("saved"), &after[..end]).unwrap();
             let mut app = App::start(&new_text, &cut);
             assert_eq!(app.lost.is_empty(), fits, "{told}");

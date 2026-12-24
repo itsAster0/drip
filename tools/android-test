@@ -12,4 +12,7 @@ old=$($adb shell getprop debug.checkjni)
 trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
 $adb shell setprop debug.checkjni 1
 $adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
+# What the app looked like, and what a screen reader found. Not every test leaves something.
+rm -rf out/shots
+$adb pull /sdcard/Android/data/drip.demo/files/shots out > /dev/null 2>&1 || true
 grep -q ' tests, 0 failed' out/tests.txt

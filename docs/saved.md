@@ -4,17 +4,26 @@ How [saved values](spec.md#saved-values) are kept on the phone. The code is in
 [saved.rs](../crates/drip-engine/src/saved.rs). Keys and values are bytes here.
 
 The engine has every value in memory. After each event it hands over what changed and goes on, and a thread of its own
-writes that. Events that come while the disk is busy are joined and written together, never a part of one.
+writes that. Events that come while the disk is busy are joined and written together, never a part of one. So a key that changes
+ten times in that time is written once.
 
-## The two files
+**A change that is the same as what the file holds is left out.** So a like and its `else undo` write nothing when both come in one
+batch. For a private value the thread also keeps what it sealed last, because the same value sealed again has other bytes.
+
+There are no records for "event 42 is dropped" or "confirmed". They would save the few bytes of writing the old value again. For that, the
+files would have to know events, and a new file could only be made when none waits, or with the old values in it.
+[`unsure`](#not-sure-after-a-crash) gives the useful part without them.
+
+## The files
 
 | File | Holds |
 |---|---|
-| `saved` | Plain `saved` values. It also says which `fetched` file belongs to it, and how much of that counts |
-| `fetched-7` | Values of a `saved source` that can be fetched again. The number goes up with each new file |
+| `saved` | Plain `saved` values. It also says which two other files belong to it, and how much of each counts |
+| `cache-7` | What is `in: .cache`, and answers of a `saved source`. The number goes up with each new file |
+| `device-3` | What is `in: .device`. The number does the same |
 | `saved.new` | The next `saved`, while it's being written |
 
-Both are logs: a change is added at the end. When a file holds more old data than values, and 64 KB on top, a new one with
+Each kind has [a folder of its own](#where-a-value-is-kept). All are logs: a change is added at the end. When a file holds more old data than values, and 64 KB on top, a new one with
 only the values takes its place.
 
 ## Bytes
@@ -26,7 +35,7 @@ Numbers are little-endian. A file starts with 16 bytes, which stay like this in 
 |---|---|
 | Length | `u32`, of what follows the checksum |
 | Checksum | `u64`, CRC-64/XZ of the checksum before it, the length and the rest. The first one starts from the version |
-| Link | Only in `saved`: the number of the `fetched` file and how many of its bytes count, both `u64`. 0 bytes is no file |
+| Links | Only in `saved`: the number of the `cache` file and how many of its bytes count, both `u64`, and the same for the `device` file. 0 bytes is no file |
 | Changes | Any number of them |
 
 A change is `1`, the lengths of key and value as `u32`, the key and the value. It's `2` when the value is sealed. Or it's `0`, the
@@ -121,7 +130,10 @@ for tests. In memory the values are as they are.
 | The thread that writes seals | The Keystore of Android takes milliseconds. No tap waits for that |
 | The whole value, not only its private fields | The user name next to a password says something too, and nothing has to be put together again |
 | When `seal` fails, the write failed: the change stays in memory and the next one tries again | Nothing gets into a file unsealed, and no half of an event either |
-| When `open` fails, the value counts as never saved | A copy of the files on another phone has no key. The user signs in again |
+| `open` has three answers: the value, gone, or not now | "Not now" as "gone" would sign the user out because of one bad moment of the Keystore |
+| Gone: the value counts as never saved | A copy of the files on another phone has no key. The user signs in again |
+| Not now: it's tried again after 20, 80 and 200 ms, for the whole start together | The first screen waits for it, and most bad moments are over by then |
+| Still not now: the app starts with the first value of everything private, and the sealed bytes stay in the files until the app sets that `saved` or forgets it | The next start has them again. Half of a list would look like all of it, so no private value is opened then |
 | When a release makes a value private, the next start seals what is there, as it is, and writes the files anew | The old text doesn't stay in the file, and an older release can still read it |
 
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
@@ -135,18 +147,25 @@ the files to another phone can read nothing private, and there the private value
 
 A write goes in this order, and counts from the moment its record in `saved` is whole:
 
-1. What can be fetched again goes to the end of `fetched-7`, or to a new file. Then it's synced.
-2. The rest goes to the end of `saved` with the new link. Or `saved.new` is written, synced and renamed to `saved`.
-3. When there is a new `fetched` file, the old one is removed, but only once `saved` is synced.
+1. What is in the cache goes to the end of `cache-7`, or to a new file. Then it's synced.
+2. What is for this phone does the same with `device-3`.
+3. The rest goes to the end of `saved` with the new links. Or `saved.new` is written, synced and renamed to `saved`.
+4. When there is a new `cache` or `device` file, the old one is removed, but only once `saved` is synced.
 
-`forget` writes both files anew, so nothing old stays in them. Memory chips can keep old blocks for a while, and only the
-phone's own encryption helps against that. `clear_fetched` removes the `fetched` file before anything else, so it needs no
+An event that changes nothing in a place doesn't touch its file. So most events write one file, and one sync a second is enough.
+
+The phone can clear its cache while the app runs. The next change of something in it finds no file, and writes a new one with all that the app
+has in memory.
+
+`forget` writes all files anew, so nothing old stays in them, and syncs all three folders. An app that stopped earlier may have removed a file
+without the sync, and a loss of power would bring it back. Memory chips can keep old blocks for a while, and only the
+phone's own encryption helps against that. `clear_cache` removes the `cache` file before anything else, so it needs no
 space. It doesn't wait for earlier events, so after a crash it can be done while they are lost.
 
 ## While a release is new
 
 A [new release](release.md#on-the-phone) can be undone until its first screen is there. So `hold` keeps every change in
-memory, also those of `forget` and `clear_fetched`. Reading gives what was just set. `let_go` hands all of it to the writer
+memory, also those of `forget` and `clear_cache`. Reading gives what was just set. `let_go` hands all of it to the writer
 at once. If the app ends before that, none of it was ever on the disk, and the older release finds what it left there. A
 `flush` during that time is an error, because it can't promise anything.
 
@@ -160,9 +179,10 @@ at once. If the app ends before that, none of it was ever on the disk, and the o
 | Any of these before the first screen of a new release | Everything since that start |
 | The disk is full, or a write fails | Nothing. The error is in `trouble()`, and the change stays in memory. The next `write` or `flush` tries all of it again, with new files |
 | Bytes in `saved` are damaged | Every change from the damaged record on. What comes before it is kept |
-| Bytes in `fetched-7` are damaged | The same, but only for values that can be fetched again |
+| Bytes in `cache-7` or `device-3` are damaged | The same, but only for the values in that file |
 | The phone's secure store lost its key | The private values. The user has to sign in again |
-| `fetched-7` is gone | Only its values. This isn't an error, because the phone may clear them |
+| The secure store doesn't work while the app starts | Nothing, but that start has no private values. What the app sets then replaces the old one |
+| `cache-7` or `device-3` is gone | Only its values. This isn't an error: the phone may clear the first, and a backup has neither |
 | The files are from a newer version | Nothing. `open` refuses them and doesn't change them |
 
 - After damage, a value can be an older one, and a key that was removed later can be back. `unread()` says how many bytes
@@ -175,17 +195,17 @@ at once. If the app ends before that, none of it was ever on the disk, and the o
 ## Limits
 
 A value and its key take at most 1 MB, and everything together 32 MB, because all of it is in memory. An event that goes
-over a limit is refused as a whole, with an error that says the size. But first fetched answers make room.
+over a limit is refused as a whole, with an error that says the size. But first the cache makes room.
 [room.rs](../crates/drip-engine/src/live/room.rs) does it:
 
-- **From 28 MB on, answers leave the phone, those not used for longest first.** An answer is used when it comes, and when a screen
-  begins or stops to show it. For the second one there is an entry ` used`, with milliseconds since 1970 as an `i64`. It's written
-  at most once a day.
+- **From 28 MB on, answers and values `in: .cache` leave the phone, those not used for longest first.** An answer is used when it comes, a
+  plain `saved` when it's set, and both when a screen begins or stops to show them. For that there is an entry ` used`, with milliseconds
+  since 1970 as an `i64`. It's written at most once a day.
 - **What a screen shows stays, and so does what the user set.** Once something else than its fetch sets the value of a source, or a field in
-  it, all of that answer moves from `fetched-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
+  it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
 - **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
 - **No tap waits for it.** `Live::clean` does it in small steps, when the app has nothing else to do. Until then 4 MB more are fine, as
-  long as that much can be fetched again.
+  long as that much is in the cache.
 - When an app never calls `clean`, or one event brings more than that, the event itself makes room.
 
 | On a cloud machine, about 28 MB | Slowest idle step | The event itself |
@@ -194,7 +214,7 @@ over a limit is refused as a whole, with an error that says the size. But first 
 | 8,000 answers with 10 records | 0.5 to 0.6 ms | 40 ms |
 | 60,000 answers with one | 0.8 to 1.5 ms | 170 to 190 ms |
 
-`Live::clear_fetched` is for a phone that is short of space itself. All answers go at once, but not what the user set.
+`Live::clear_cache` is for a phone that is short of space itself. Everything in the cache goes at once, but not what the user set in an answer.
 
 | Decision | Reason |
 |---|---|
@@ -203,8 +223,6 @@ over a limit is refused as a whole, with an error that says the size. But first 
 | The whole answer stays, and not only that field | A record without the fields that were fetched can't be read |
 
 ## Where a value is kept
-
-Decided on 24 December 2026, from the owner's fourth list. **In version 1, and not built yet.** All that is above stays the base.
 
 ```
 saved dark = false                               // the app's own files
@@ -218,33 +236,37 @@ saved(in: .device) last_sync: time? = nil        // never cleared, and in no bac
 | `.device` | `noBackupFilesDir` | Never | No |
 | `.cache`, and the answers of every `saved source` | `cacheDir` | When it's short of space | No |
 
-- **`.cache` is today's `fetched` file, made general.** It needs no rule about a default, because every `saved` has a first value, and that one
-  counts again after clearing.
-- **One event is still whole over all three.** `saved` names the other files and how much of them counts, as it does for `fetched` now. So the rule for
-  each place alone isn't needed.
-- **All of it is in memory before the first screen**, also `.cache`. Otherwise a cached value would need a loading state, and then it's a `source`.
-- **One limit of 32 MB for all**, because it's the memory that is short. `.cache` makes room first, what wasn't set or shown for longest before
-  the rest. Pictures and documents don't belong here in any place: a script only has a handle of them, and the plugin that loads them keeps its own files.
-- **What the user set in the answer of a source still moves out of `.cache`.** For a plain `saved(in: .cache)` the app has said itself that it may go.
-- **Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value where the older release left
-  it, and moves it with the next write. An older release that comes back finds it in the same way. So this is no new name, and `drip release` lets it pass.
-- **Private values** are sealed in every place.
+`Engine(context)` in [Engine.kt](../android/engine/Engine.kt) picks these folders, and `Saved::open` gets them. Each place has the same rules for names, types, `private` and `forget`.
+
+**Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value
+where the older release left it, and moves it with the next write, as the bytes it has. An older release that comes back does the same. So this is no
+new name, and `drip release` lets it pass. Only what the phone cleared in between is gone.
+
+| Decision | Reason |
+|---|---|
+| A cleared value has its first value again, and nobody is told | Every `saved` has one, so there is nothing to write for this case |
+| All of it is in memory before the first screen, also `.cache` | Otherwise a cached value would need a loading state, and then it's a `source` |
+| One limit of 32 MB for all | It's the memory that is short. `.cache` makes room first. Pictures and documents don't belong here in any place: a script only has a handle of them, and the plugin that loads them keeps its own files |
+| What the user set in the answer of a source moves out of `.cache`, but a plain `saved(in: .cache)` stays there | For the second one the app has said itself that it may go |
+| `saved(in: .cache) source` doesn't build | Its answer is in the cache already, and what the user set in it must not be |
+| `.files` can't be written | Two ways to say the same thing |
+| After a backup comes back, `saved` counts without its two other files | The backup has only `filesDir`. Refusing it would lose what it's for |
+
+[places.rs](../crates/drip-compiler/tests/places.rs) moves values in both directions, with an older release that comes back, and clears the cache between
+two starts.
 
 ## Not sure after a crash
 
-A like is shown and saved at the pause, and then the app ends before the server has answered. Nobody knows whether the like arrived, but today it looks
-like any other value until `fresh for` is over. **In version 1, and not built yet:**
+A like is shown and saved at the pause, and then the app ends before the server has answered. Nobody knows whether the like arrived.
 
-- When an event has set something in a `saved source` and waits for an effect, the same write has an entry ` unsure` for that source. It's removed when the event
-  is over, whether it went well or not.
-- **At the next start such a source counts as old.** What was on the screen shows, the source is fetched as soon as it's shown, and the server's answer wins, as
-  always for fields that a fetch gives. A field that belongs to the app stays.
+- When an event has set something in the value of a `saved source` and isn't over, the same write has an entry ` unsure` for that source,
+  next to ` updated` and ` old`. It's empty. It leaves when the event is over, whether it went well or not.
+- **At the next start such a source counts as old.** What was on the screen shows, the source is fetched as soon as it's shown, and the
+  server's answer wins, as always for fields that a fetch gives. A field that belongs to the app stays. Once the scope of the source is
+  open, ` old` takes the place of the entry, in one write. So it stays old until the server has answered.
 - A plain `saved` has no server to ask, so nothing changes for it.
 - For something that must not be sent twice, this isn't enough: see [number 7](later.md#plugins-after-the-language).
+- An event that waits for something else, such as a screen, counts too. The engine can't know which effect tells the server, and one fetch
+  too many does no harm.
 
-## Writing less
-
-- A key that changes ten times while the disk is busy is written once. That is so today.
-- **A change that is the same as what the file holds is left out.** So a like and its `else undo` write nothing when both come in one batch. In version 1, a few lines in the writer.
-- **No records for "event 42 is dropped" or "confirmed".** They would save the few bytes of writing the old value again. For that, the files would have to know events, and a new file
-  could only be made when none waits, or with the old values in it. The entry above gives the useful part without them.
+[unsure.rs](../crates/drip-compiler/tests/unsure.rs) stops the app there, once with a server that had the like and once without.

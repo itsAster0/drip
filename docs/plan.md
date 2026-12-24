@@ -152,7 +152,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
 - [x] Which fetched answers go first when the limit is near
-- [ ] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
+- [x] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
       [not sure](saved.md#not-sure-after-a-crash) after a crash, and nothing written for a change that was taken back
 - [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [x] A saved name that is gone, or has moved to another file, stops `drip release` and shows what would be lost
@@ -207,6 +207,7 @@ real script is taken out again.
       within 0.8 ms
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
+- [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
 - [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
       Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest
@@ -225,6 +226,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
 - [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
+- [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
+- [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
+- [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
@@ -252,13 +256,26 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 11. A real screen
 
-**Put off by the owner.** After step 10 comes [what was kept for later](later.md#the-order), and this step when the owner asks for it.
+**Put off by the owner.** After step 10 comes step 12, then [what was kept for later](later.md#the-order), and this step when the owner asks for it.
 
 VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
 compared with the one on Perigee.
 
 **Done when** the app's saved test pages give the same answers, and there is a table with start time, time of a tap, memory,
 size and lines of code. **That table decides which of the two goes on.**
+
+## 12. Open for plugins
+
+What is decided in [open.md](open.md) for after version 1, in this order:
+
+- [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
+- [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
+- [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
+- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
+- [ ] [Warnings from plugins](open.md#warnings-from-plugins)
+
+**Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test
+while the app goes on.
 
 ## Decisions still needed
 

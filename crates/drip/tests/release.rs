@@ -3,7 +3,7 @@
 use drip_code::border::{APP, Interpreter};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::Vm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -630,6 +630,36 @@ fn a_release_takes_a_value_along_to_its_new_name() {
     project.release();
 }
 
+/// The phone finds the value where the older release left it, so nobody loses anything.
+#[test]
+fn another_place_is_no_new_name() {
+    let project = Project::new("place");
+    let script = "saved recent = 1\nfn main() { recent = 2 }\n";
+    project.write("app.drip", script);
+    project.release();
+    for place in ["saved(in: .cache)", "saved(in: .device)", "saved"] {
+        project.write("app.drip", &script.replace("saved", place));
+        project.release();
+    }
+    let text = script.replace("saved", "saved(in: .cache)");
+    project.write(
+        "app.drip",
+        &text.replace("1", "\"a\"").replace("2", "\"b\""),
+    );
+    let why = project.refused();
+    assert!(
+        why.contains("saved app.recent: it has another type, unlike in release 4"),
+        "{why}"
+    );
+    let text = text.replace("recent", "last");
+    project.write("app.drip", &text);
+    let why = project.refused();
+    assert!(why.contains("saved `app.recent` is gone"), "{why}");
+    // Both at once
+    project.write("app.drip", &text.replace("= 1", "= 1 was recent"));
+    project.release();
+}
+
 const COURSES: &str = "use http
 needs Http(\"a.com\")
 type Course { key id: int, name: text, pinned: bool = false }
@@ -706,7 +736,7 @@ impl Project {
         };
         let folder = self.0.join("values");
         std::fs::create_dir_all(&folder).unwrap();
-        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
         let mut live = Live::new(Vm::empty(limits), module, Some(saved), &mut Nobody);
         let main = live.vm.name("app.main()");
         live.event(&mut Nobody, APP, main, vec![]);
@@ -716,7 +746,7 @@ impl Project {
         while live.clean(1000) {}
         let _ = self.look(&mut releases);
         drop(live);
-        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
         names.map(|name| {
             let has = |key: &[u8]| key.windows(name.len()).any(|it| it == name.as_bytes());
             saved.under(b"").filter(|(key, _)| has(key)).count()

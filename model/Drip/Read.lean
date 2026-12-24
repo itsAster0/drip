@@ -77,6 +77,11 @@ def flag : Read Bool := do
   | 1 => return true
   | _ => failure
 
+def place : Read UInt8 := do
+  let place ← u8
+  if place > 2 then failure
+  return place
+
 def maybe (item : Read α) : Read (Option α) := do
   if ← flag then return some (← item) else return none
 
@@ -113,7 +118,7 @@ def module : Read Module := do
     scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16, many := ← flag })
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← maybe u16, «private» := ← flag
-      first := ← u32 })
+      place := ← place, first := ← u32 })
     shapes := ← list (return { slots := ← list u16, is := ← is })
     effects := ← list (return { name := ← text, tells := ← flag, inputs := ← list u16, results := ← list u16 })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })

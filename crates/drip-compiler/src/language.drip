@@ -1067,7 +1067,7 @@ pub view button(label: text, disabled: bool = false, run: () -> nil) { }
 pub view icon(name: text, about: text = "") { }
 
 /// What something is to a screen reader.
-pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Slider, Tab }
+pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Slider, Tab, Progress }
 /// Says what the part around it is. When that is `on` or `disabled`, the looks for `selected` and `disabled` count for it and for all
 /// that is inside. A disabled one takes no taps. A screen reader leaves out what is `.None`.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false) { }
@@ -1092,7 +1092,10 @@ pub view checkbox(value: bool, label: text = "", disabled: bool = false, set: (b
   row(gap: .medium, pad: .small) {
     says(.Checkbox, on: value, disabled: disabled)
     tap { set(!value) }
-    box(.mark) { if value { text("✓", .small) } }
+    box(.mark) {
+      says(.None)
+      if value { text("✓", .small) }
+    }
     if label != "" { text(label) }
   }
 }
@@ -1109,9 +1112,10 @@ fn share(value: num, from: num, to: num) -> num {
   if to <= from { return 0 }
   return max(0.0, min(1.0, (value - from) / (to - from)))
 }
-pub view slider(value: num, from: num = 0, to: num = 1, set: (num) -> nil) {
+/// `about` says to a screen reader what it changes.
+pub view slider(value: num, from: num = 0, to: num = 1, about: text = "", set: (num) -> nil) {
   row(.track) {
-    says(.Slider, value: "{round(share(value, from, to) * 100)}%")
+    says(.Slider, about, value: "{round(share(value, from, to) * 100)}%")
     slide(value, from, to, set)
     box(.done, width: .Part(share(value, from, to))) { }
     box(.knob) { }
@@ -1130,9 +1134,9 @@ pub view choice<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil
     }
   }
 }
-/// How much is done, from 0 to 1.
-pub view progress(value: num) {
-  says(.None, value: "{round(share(value, 0, 1) * 100)}%")
+/// How much is done, from 0 to 1. `about` says to a screen reader of what.
+pub view progress(value: num, about: text = "") {
+  says(.Progress, about, value: "{round(share(value, 0, 1) * 100)}%")
   box(.done, width: .Part(share(value, 0, 1))) { }
 }
 /// Stands for a text that isn't there yet.

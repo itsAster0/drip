@@ -10,11 +10,11 @@ mod toy;
 
 use drip_code::border::{Interpreter, Value};
 use drip_code::{
-    Checked, Effect, Field, Func, Ins, Is, Module, Op, Record, Scope, ScopeState, Shape, Start,
-    Type,
+    Checked, Effect, Field, Func, Ins, Is, Module, Op, Place, Record, Scope, ScopeState, Shape,
+    Start, Type,
 };
 use drip_engine::live::{APP, End, Live, Out, Outside};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use orders::{Runs, What, splits_and_fetches};
 
@@ -104,6 +104,7 @@ fn module(of: u16, shape: u64, funcs: Vec<(&str, Func)>, effects: &[&str]) -> Mo
         means: format!("type {shape}"),
         saved: Some(if of == INT { 0 } else { 1 }),
         private: false,
+        place: Place::Files,
         first: scope.into(),
     };
     let start = |(at, (name, _)): (usize, &(&str, _))| Start {
@@ -440,7 +441,7 @@ fn saved_comes_back() {
     let start = |shape| {
         Real::new(
             What::Fetch(1, shape),
-            Some(Saved::open(&folder, ToyVault::default()).unwrap()),
+            Some(Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap()),
         )
     };
     let mut app = start(0);

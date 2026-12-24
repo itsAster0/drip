@@ -3,6 +3,7 @@
 use super::{PartKind, Place, Reader, Res, Stop};
 use crate::tree::*;
 use crate::words::Kind;
+use drip_code::Place as SavedIn;
 
 impl Reader<'_> {
     pub(super) fn item(&mut self) -> Res<Item> {
@@ -73,6 +74,9 @@ impl Reader<'_> {
                 Ok(ItemKind::Answer { effect, with })
             }
             "state" | "saved" | "source" if named => self.state_or_source(),
+            "saved" if next == Kind::ParenOpen && (!self.fragment || self.ahead(2) == Kind::In) => {
+                self.state_or_source()
+            }
             "scope" if named => self.scope(),
             "single" | "word" if next == Kind::Fn => {
                 let kind = if word == "single" {
@@ -182,18 +186,36 @@ impl Reader<'_> {
         }))
     }
 
-    /// `state`, `saved`, `source` or `saved source`.
+    /// `state`, `saved`, `saved(in: .cache)`, `source` or `saved source`.
     pub(super) fn state_or_source(&mut self) -> Res<ItemKind> {
         let saved = self.is("saved");
-        let source =
-            self.is("source") || self.text(self.at + 1) == "source" && self.ahead(2) == Kind::Name;
+        let source = self.is("source");
         self.bump();
         if source {
-            if saved {
-                self.bump();
-            }
-            return Ok(ItemKind::Source(self.source(saved)?));
+            return Ok(ItemKind::Source(self.source(false)?));
         }
+        let start = self.at;
+        let place = if saved && self.kind() == Kind::ParenOpen {
+            Some(self.saved_in()?)
+        } else {
+            None
+        };
+        if saved && self.is("source") && self.ahead(1) == Kind::Name {
+            if place.is_some() {
+                let span = crate::error::Span {
+                    start: self.words[start].start,
+                    end: self.words[self.at - 1].end,
+                };
+                self.error_at(
+                    span,
+                    "A `saved source` has no place of its own",
+                    "leave this out. What was fetched is in the cache, and what the user set in it stays",
+                );
+            }
+            self.bump();
+            return Ok(ItemKind::Source(self.source(true)?));
+        }
+        let saved = saved.then(|| place.unwrap_or_default());
         let name = self.lower("a state")?;
         let ty = self.optional_type()?;
         if self.kind() != Kind::Set {
@@ -208,7 +230,7 @@ impl Reader<'_> {
         self.join();
         let value = self.value()?;
         let restart = if self.kind() == Kind::For {
-            if saved {
+            if saved.is_some() {
                 self.error(
                     "A `saved` value can't start again with `for`",
                     "use `state`, or leave out the `for`",
@@ -219,7 +241,7 @@ impl Reader<'_> {
         } else {
             None
         };
-        let was = self.was(saved)?;
+        let was = self.was(saved.is_some())?;
         Ok(ItemKind::State(State {
             saved,
             name,
@@ -228,6 +250,35 @@ impl Reader<'_> {
             restart,
             was,
         }))
+    }
+
+    /// `(in: .cache)`
+    fn saved_in(&mut self) -> Res<SavedIn> {
+        const FIX: &str = "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`";
+        self.tighten();
+        self.bump();
+        if self.kind() != Kind::In || self.ahead(1) != Kind::Colon {
+            let found = self.found();
+            return Err(self.error(format!("Expected `in:`, but found {found}"), FIX));
+        }
+        self.bump();
+        self.bump();
+        let place = match (self.kind(), self.text(self.at + 1)) {
+            (Kind::Dot, "cache") => SavedIn::Cache,
+            (Kind::Dot, "device") => SavedIn::Device,
+            _ => {
+                if self.kind() == Kind::Dot {
+                    self.bump();
+                }
+                let found = self.found();
+                return Err(self.error(format!("{found} is no place for a `saved`"), FIX));
+            }
+        };
+        self.bump();
+        self.tighten();
+        self.bump();
+        self.expect(Kind::ParenClose, "`)`")?;
+        Ok(place)
     }
 
     pub(super) fn optional_type(&mut self) -> Res<Option<Ty>> {

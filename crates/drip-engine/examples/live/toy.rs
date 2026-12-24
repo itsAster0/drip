@@ -7,7 +7,9 @@ use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::views::Held;
-use drip_code::{Checked, Field, Func, Is, Op, Record, Scope, ScopeState, Shape, Type, check};
+use drip_code::{
+    Checked, Field, Func, Is, Op, Place, Record, Scope, ScopeState, Shape, Type, check,
+};
 use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
 use std::collections::{BTreeMap, BTreeSet};
@@ -766,6 +768,7 @@ fn module_of(toy: &Module) -> Checked {
             means: String::new(),
             saved: toy.saved.contains(&name).then_some(shape as u16),
             private: false,
+            place: Place::Files,
             first: place as u32,
         });
         module.funcs.push(Func {

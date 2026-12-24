@@ -3,6 +3,7 @@ package drip.test
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -17,7 +18,17 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "signin", "attendance")
+val apps = listOf("demo", "kit", "signin", "attendance")
+
+/** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
+private fun settingsOf(name: String): Configuration.() -> Unit {
+    val words = name.substringBefore(":").split(", ")
+    return {
+        uiMode = if ("dark" in words) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        if ("large" in words) fontScale = 2f
+        if ("mirrored" in words) setLayoutDirection(java.util.Locale.forLanguageTag("ar"))
+    }
+}
 
 /** Runs every test in an activity of its own and says how many failed. `-e only name` runs those with that in their name. */
 class Runner : Instrumentation() {
@@ -43,10 +54,11 @@ class Runner : Instrumentation() {
             vtop = Vtop()
             val result = try {
                 // Each one begins as a phone that never had the app.
-                File(targetContext.filesDir, "saved").deleteRecursively()
+                for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 drip.demo.DemoActivity.answers = vtop::answer
                 drip.demo.DemoActivity.troubles.clear()
-                world = World(this, name.substringBefore(":").takeIf { it in apps })
+                drip.demo.DemoActivity.settings = settingsOf(name)
+                world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()
                 "ok"
             } catch (error: Throwable) {

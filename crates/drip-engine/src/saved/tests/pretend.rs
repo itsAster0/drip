@@ -157,6 +157,13 @@ impl World {
         self.names.keys().cloned().collect()
     }
 
+    /// The phone is short of space, and says so to nobody.
+    pub fn clear_cache(&mut self) {
+        self.names.retain(|name, _| !name.starts_with("cache/"));
+        self.safe_names
+            .retain(|name, _| !name.starts_with("cache/"));
+    }
+
     pub fn bytes(&mut self, name: &str) -> &mut Vec<u8> {
         let file = self.names[name];
         &mut self.files[file].now
@@ -205,6 +212,11 @@ impl Pretend {
             world: self.world.clone(),
             folder,
         }
+    }
+
+    /// A folder for each place of a `saved`.
+    pub fn places(&self) -> [Self; 3] {
+        ["files/", "device/", "cache/"].map(|folder| self.folder(folder))
     }
 
     pub fn world(&self) -> MutexGuard<'_, World> {

@@ -1,8 +1,8 @@
 //! A module as bytes, by `docs/module.md`.
 
 use crate::{
-    Case, Effect, Field, Func, Ins, Is, Module, Of, Op, Part, Record, Refused, Scope, ScopeState,
-    Shape, Source, Start, Type, Was,
+    Case, Effect, Field, Func, Ins, Is, Module, Of, Op, Part, Place, Record, Refused, Scope,
+    ScopeState, Shape, Source, Start, Type, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
@@ -150,6 +150,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &state.means);
         maybe(out, state.saved.as_ref(), u16_out);
         out.push(u8::from(state.private));
+        out.push(state.place as u8);
         u32_out(out, &state.first);
     });
     list(&mut out, &module.shapes, |out, shape| {
@@ -302,13 +303,14 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 many: r.bool()?,
             })
         })?,
-        states: r.list(16, |r| {
+        states: r.list(17, |r| {
             Ok(ScopeState {
                 scope: r.u16()?,
                 name: r.text()?,
                 means: r.text()?,
                 saved: r.maybe(Reader::u16)?,
                 private: r.bool()?,
+                place: r.place()?,
                 first: r.u32()?,
             })
         })?,
@@ -514,6 +516,12 @@ impl Reader<'_> {
         }
     }
 
+    fn place(&mut self) -> Result<Place, Refused> {
+        let [place] = self.take()?;
+        let place = Place::ALL.get(usize::from(place)).copied();
+        place.ok_or_else(|| self.refused("a place for saved values is unknown"))
+    }
+
     fn ins(&mut self) -> Result<Ins, Refused> {
         let [op, a, b, c] = self.take()?;
         let Some(&op) = OPS.get(usize::from(op)) else {
@@ -563,6 +571,7 @@ mod tests {
                 means: "Login?".into(),
                 saved: Some(0x0102),
                 private: true,
+                place: Place::Cache,
                 first: 0x0102_0304,
             }],
             shapes: shapes(),
@@ -732,6 +741,7 @@ mod tests {
                 means: "m".into(),
                 saved: Some(0x0102),
                 private: true,
+                place: Place::Cache,
                 first: 3,
             }],
             shapes: shapes(),
@@ -794,7 +804,7 @@ mod tests {
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
-            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x03\0\0\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x02\x03\0\0\0",
             b"\x06\0\0\0",
             b"\x01\0\0\0\x04\0\x00\x03\0\0\0int",
             b"\0\0\0\0\x01\x05\0",
