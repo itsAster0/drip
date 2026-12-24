@@ -115,6 +115,24 @@ impl Built<'_> {
         Some((place, Why::Check(halves)))
     }
 
+    /// What a test was asked for, as `Http.get("/stops")`, from the name of the effect and its inputs.
+    pub fn asked(&mut self, name: &str, inputs: &[Value]) -> Option<String> {
+        let answer = self.made.answers.get(name)?.clone();
+        let mut left = inputs;
+        let mut shown = vec![];
+        for ty in answer.inputs {
+            shown.push(match ty {
+                Err(instead) => instead.into(),
+                Ok(ty) => {
+                    let (own, rest) = left.split_at_checked(self.count(&ty))?;
+                    left = rest;
+                    self.value(own, &ty)
+                }
+            });
+        }
+        Some(format!("{}({})", answer.name, shown.join(", ")))
+    }
+
     /// How many slots a type takes.
     fn count(&mut self, ty: &Type) -> usize {
         let ty = self.made.types.stored(ty);
@@ -279,7 +297,7 @@ impl Built<'_> {
 }
 
 /// `1h` `90s` `300ms`: with the largest unit that leaves nothing over.
-fn duration(value: i64) -> String {
+pub fn duration(value: i64) -> String {
     let units = [
         (86_400_000, "d"),
         (3_600_000, "h"),

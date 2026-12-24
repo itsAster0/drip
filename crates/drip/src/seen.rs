@@ -1,8 +1,9 @@
 //! What a failed test says about its screen.
 
 use crate::app::App;
-use drip_compiler::{Built, Half, Looked, place, quoted};
-use drip_engine::window::{Seen, Text};
+use drip_compiler::{Built, Half, Looked, duration, place, quoted};
+use drip_engine::window::{Came, Seen, Text};
+use std::time::Duration;
 
 /// More texts than this at once help nobody.
 const SHOWN: usize = 12;
@@ -109,6 +110,11 @@ pub fn screen(app: &App, built: &Built, seen: &Seen) -> String {
     }
     let mut waits: Vec<(&str, usize)> = vec![];
     for effect in &seen.waits {
+        // A test writes it without its file.
+        let effect = match effect.split_once('.') {
+            Some((_, name)) if name.contains('.') => name,
+            _ => effect,
+        };
         match waits.iter_mut().find(|it| it.0 == effect) {
             Some(it) => it.1 += 1,
             None => waits.push((effect, 1)),
@@ -171,6 +177,66 @@ fn closest(what: &str, lines: &[Line]) -> String {
         }
         _ => String::new(),
     }
+}
+
+/// The time in a test.
+fn time(at: Duration) -> String {
+    match at.as_millis() as i64 {
+        0 => "0s".into(),
+        time => duration(time),
+    }
+}
+
+/// What a failed test asked for, in this order, and what became of each. Only the last ones when there are many: the others went well.
+pub fn asked(built: &mut Built, seen: &Seen) -> String {
+    let all = &seen.asked;
+    if all.is_empty() {
+        return String::new();
+    }
+    let mut out = "  What was asked for, by the time in the test:\n".to_string();
+    let first = all.len().saturating_sub(SHOWN);
+    if first > 0 {
+        out += &format!("    {first} more before these\n");
+    }
+    let times: Vec<String> = all[first..].iter().map(|it| time(it.at)).collect();
+    let width = times.iter().map(String::len).max().unwrap_or(0);
+    for (at, from) in (first..).zip(&times) {
+        let it = &all[at];
+        let call = built.asked(&it.name, &it.inputs);
+        let mut call = call.unwrap_or_else(|| it.name.clone());
+        if let Some((end, _)) = call.char_indices().nth(LONG) {
+            call.truncate(end);
+            call += "..)";
+        }
+        let when = |then: Duration| match then == it.at {
+            true => "at once".to_string(),
+            false => format!("at {}", time(then)),
+        };
+        let came = match &it.came {
+            Came::Not => "no answer yet".into(),
+            Came::Told => "told, needs no answer".into(),
+            Came::Answered(then, turn) => {
+                let newer = |other: &drip_engine::window::Asked| {
+                    let first = matches!(other.came, Came::Answered(_, its) if its < *turn);
+                    first && other.name == it.name
+                };
+                let late = if all[at + 1..].iter().any(newer) {
+                    ", after a newer one, and used because nothing had stopped its event"
+                } else {
+                    ""
+                };
+                format!("answered {}{late}", when(*then))
+            }
+            Came::Dropped(then, why) => {
+                let why = why.as_deref();
+                let why =
+                    why.unwrap_or("nothing on the screen or in its event waits for it any more");
+                format!("dropped {}: {why}", when(*then))
+            }
+        };
+        out += &format!("    {from:width$}  {call}  {came}\n");
+    }
+    out
 }
 
 /// What the screen showed, for a failed `check` that looked at it. One that only got a `bool` may have looked as well.

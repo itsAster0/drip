@@ -357,6 +357,7 @@ fn show_wrong(
         }
         (outcome, _) => println!("{}", why_not(&outcome)),
     }
+    print!("{}", seen::asked(built, seen));
     false
 }
 

@@ -564,6 +564,8 @@ a.drip:7:31: There is no item at this place of a list
   called at a.drip:19 in `a bug`
 failed: an undo of its own
 An `else undo` stopped it, or its scope closed. Write `event { }` around the call, as for a tap
+  What was asked for, by the time in the test:
+    0s  send()  answered at once
 3 tests: 1 passed, 2 failed
 "#;
     assert_eq!((code, &*text), (1, want));
@@ -1389,7 +1391,7 @@ a.drip:34  0,300 400x48   slider, 50%, drag across, says "Volume"
 a.drip:35  0,356 400x20   "Loading"
 a.drip:36  0,384 400x80   scroll
 Still waits for an answer, which a test can give with `answer(..)`:
-  http.Http.get
+  Http.get
 "#;
     let (code, shown) = show(&[]);
     assert_eq!((code, &*shown), (0, want), "{shown}");
@@ -1427,4 +1429,108 @@ Still waits for an answer, which a test can give with `answer(..)`:
     ] {
         assert_eq!(show(&[name]), (1, want.into()));
     }
+}
+
+const ASKS: &str = r#"
+use http
+needs Http("shop.example.com")
+needs Log
+effect Log { sent(text: text) }
+
+type Login { key id: int, name: text }
+
+state likes = 0
+state found = ""
+state query = "app"
+source hits(q: text): text = search(q)
+scope Account(key id: text) { }
+
+fn search(q: text) -> text! {
+  let page = Http.get("/search/{q}") else fail
+  return page.body
+}
+
+fn page() in Account { search("mail") else { return } }
+
+fn slow(login: Login, code: private text) { wait(1s) }
+
+fn like() -> int! {
+  likes += 1
+  Http.post("/like", form: ["a": "b"]) else undo
+  return likes
+}
+
+fn both() { let a, b = together(like(), search("both")) else { return } }
+
+fn look(q: text) { found = search(q) else { return } }
+
+screen Home() {
+  text(hits(query).value ?? "None")
+  button("More") { query = "apple" }
+}
+
+test "each one" {
+  answer(Http.get, http.Page { status: 200, body: "x" }, after: 2s)
+  answer(Http.post, fail("No"), after: 1s)
+  answer(slow, nil)
+  slow(Login { id: 1, name: "Ada" }, "abc")
+  open(Home())
+  press("More")
+  let account = Account.open("a")
+  event { account.page() }
+  Clock.move(1s)
+  Account.close()
+  event { both() }
+  Clock.move(1500ms)
+  event { look("late") }
+  Log.sent("Done")
+  check(likes == 1)
+}
+
+test "a newer one" {
+  answer(Http.get, http.Page { status: 200, body: "x" }, after: 3s)
+  event { look("app") }
+  Clock.move(1s)
+  answer(Http.get, http.Page { status: 200, body: "y" }, after: 1s)
+  event { look("apple") }
+  Clock.move(3s)
+  check(found == "y")
+}
+
+test "many" {
+  answer(Http.get, http.Page { status: 200, body: "x" })
+  for i in 0..20 { look("app {i}") }
+  check(found == "y")
+}
+"#;
+
+#[test]
+fn a_failed_test_says_what_was_asked_for() {
+    let files = [("a.drip", ASKS), ("plugins/http.drip", HTTP_PLUGIN)];
+    let (_, code, shown) = drip("asks", &files, &["test", "a.drip"]);
+    assert_eq!(code, 1);
+    // With what each was asked for, but nothing private, and no records that a function of the app gets.
+    let one = r#"  What was asked for, by the time in the test:
+    0s      slow(.., private)  answered at once
+    0s      Http.get("/search/app")  dropped at once: nothing on the screen or in its event waits for it any more
+    0s      Http.get("/search/apple")  answered at 2s
+    0s      Http.get("/search/mail")  dropped at 1s: `Account` closed
+    1s      Http.post("/like", private)  answered at 2s
+    1s      Http.get("/search/both")  dropped at 2s: an `else undo` ended its event
+    2500ms  Http.get("/search/late")  no answer yet
+    2500ms  Log.sent("Done")  told, needs no answer
+failed: a newer one
+"#;
+    assert!(shown.contains(one), "{shown}");
+    let newer = r#"
+    0s  Http.get("/search/app")  answered at 3s, after a newer one, and used because nothing had stopped its event
+    1s  Http.get("/search/apple")  answered at 2s
+failed: many
+"#;
+    assert!(shown.contains(newer), "{shown}");
+    let many = r#"
+    8 more before these
+    0s  Http.get("/search/app 8")  answered at once
+"#;
+    assert!(shown.contains(many), "{shown}");
 }

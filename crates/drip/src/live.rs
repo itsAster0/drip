@@ -2,12 +2,13 @@
 
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
+use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
-use drip_compiler::{EVENT, GAVE, OLDER};
+use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER};
 use drip_engine::live::{End, Live, Out, Outside, take_older};
 use drip_engine::saved::{Memory, Saved, ToyVault};
 use drip_engine::timers::Timers;
-use drip_engine::window::{Letters, Missed, Part, Seen, Text, Want, Window};
+use drip_engine::window::{Asked as Told, Came, Letters, Missed, Part, Seen, Text, Want, Window};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -221,6 +222,7 @@ fn once(
         made_up: time.made_up(*now),
         ..Said::default()
     };
+    let kinds = module.scopes.clone();
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     let start = live.vm.name(start);
     let mut own = None;
@@ -233,6 +235,10 @@ fn once(
     // The calls of `event { }` with the task of each, and whether that came to its end.
     let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
     let mut asked: HashMap<u64, Asked> = HashMap::new();
+    // What a test answers, with its place in `seen`, and how many answers came.
+    let mut answers: HashMap<u64, usize> = HashMap::new();
+    let mut answered = 0;
+    let mut scopes: HashMap<u64, String> = HashMap::new();
     let mut window = Window::default();
     live.deliver(&mut said, &Window::begins())
         .expect("a window has a size");
@@ -248,7 +254,55 @@ fn once(
                 .next()
                 .map_or(Outcome::Stopped, |it| Outcome::Bug(it.1));
         }
+        // An answer that can't be used any more. What came with it in the same moment says why.
+        let undone = out.iter().any(|it| {
+            matches!(
+                it,
+                Out::Ended {
+                    end: End::Undone,
+                    ..
+                }
+            )
+        });
+        let closed = out.iter().find_map(|it| match it {
+            Out::Closed { scope } => scopes.remove(scope),
+            _ => None,
+        });
+        // Views and the places of a source are scopes too, but not for whoever wrote the app.
+        for (scope, kind) in live.scopes() {
+            let kind = (kind as usize).checked_sub(1).map(|at| &kinds[at]);
+            if let Some(kind) = kind.filter(|it| !it.many) {
+                scopes.entry(scope).or_insert_with(|| kind.name.clone());
+            }
+        }
         for out in out {
+            match &out {
+                Out::Cancel { call } => {
+                    if let Some(at) = answers.remove(call) {
+                        let why = match &closed {
+                            _ if undone => Some("an `else undo` ended its event".into()),
+                            Some(scope) => {
+                                let name = scope.split_once('.').map_or(&**scope, |it| it.1);
+                                Some(format!("`{name}` closed"))
+                            }
+                            None => None,
+                        };
+                        seen.asked[at].came = Came::Dropped(*now, why);
+                    }
+                }
+                Out::Tell { effect, inputs } => {
+                    let name = live.vm.text(*effect).strip_prefix(TELL);
+                    if let Some(name) = name.filter(|it| it.starts_with(ANSWERED)) {
+                        seen.asked.push(Told {
+                            name: name.into(),
+                            inputs: inputs.clone(),
+                            at: *now,
+                            came: Came::Told,
+                        });
+                    }
+                }
+                _ => {}
+            }
             if timers.hear(&live.vm, &out, *now) {
                 continue;
             }
@@ -290,6 +344,16 @@ fn once(
                     // This computer has no language to say.
                     ("Phone.language" | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
+                    }
+                    (name, [Value::Int(time), inputs @ ..]) if name.starts_with(ANSWERED) => {
+                        timers.after(call, *time, *now);
+                        answers.insert(call, seen.asked.len());
+                        seen.asked.push(Told {
+                            name: name.into(),
+                            inputs: inputs.to_vec(),
+                            at: *now,
+                            came: Came::Not,
+                        });
                     }
                     ("screen.drawn", _) => {
                         draw(&mut live, &mut said, &mut window);
@@ -370,6 +434,10 @@ fn once(
                 timers.quiet(call, *now);
                 continue;
             }
+        }
+        if let Some(at) = answers.remove(&call) {
+            seen.asked[at].came = Came::Answered(*now, answered);
+            answered += 1;
         }
         let results = match (events.remove(&call), asked.remove(&call)) {
             (Some((_, done)), _) => vec![Value::Bool(done)],

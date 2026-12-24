@@ -5,6 +5,9 @@ use crate::layout::{
     read_questions, write_answers,
 };
 
+use drip_code::border::Value;
+use std::time::Duration;
+
 const WIDTH: i32 = 400;
 const HEIGHT: i32 = 800;
 /// How wide a letter and how tall a line is, for one of the size of the text.
@@ -53,6 +56,28 @@ pub enum Want {
     Start,
 }
 
+/// Something that a test was asked for and answers.
+pub struct Asked {
+    pub name: String,
+    pub inputs: Vec<Value>,
+    /// The time in the test.
+    pub at: Duration,
+    pub came: Came,
+}
+
+/// What became of it.
+#[derive(Clone, PartialEq)]
+pub enum Came {
+    /// It still waits.
+    Not,
+    /// Nobody waits for one like this.
+    Told,
+    /// Then, and as which of all answers.
+    Answered(Duration, usize),
+    /// Then, and why when that is known.
+    Dropped(Duration, Option<String>),
+}
+
 /// What a test saw of its screen last.
 #[derive(Default)]
 pub struct Seen {
@@ -62,6 +87,8 @@ pub struct Seen {
     pub missed: Option<Missed>,
     /// Each with its sites and those of its text.
     pub parts: Vec<(Part, Vec<i64>, Vec<i64>)>,
+    /// What the test was asked for and has an answer to, in this order.
+    pub asked: Vec<Asked>,
     /// The effects without an answer, for [`Want::Start`].
     pub waits: Vec<String>,
 }
