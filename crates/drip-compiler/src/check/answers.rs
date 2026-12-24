@@ -154,10 +154,13 @@ impl<'a> Checker<'a> {
         };
         let name = &self.decls[effect].name;
         let mut wrong = vec![];
-        let (mut native, mut parts) = (
-            (!inputs.is_empty()).then_some("asks for web addresses"),
-            vec![],
-        );
+        let is_log = self.decls[effect].file == self.language && name == "Log";
+        let mut native = if is_log {
+            Some("hears of lines while the screen is drawn")
+        } else {
+            (!inputs.is_empty()).then_some("asks for web addresses")
+        };
+        let mut parts = vec![];
         for call in calls {
             let EffectKind::Call {
                 inputs,

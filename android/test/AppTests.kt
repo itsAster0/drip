@@ -15,6 +15,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import plugin.hears.Heard
 import plugin.stand_in.Vtop
 
 /** The folder that `tools/android-test` copies from. */
@@ -243,6 +244,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shot("failed")
         check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
         check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
+        // The plugin was there before the first event, and heard of all in its order.
+        val heard = Heard.all.toList().run { drop(lastIndexOf("ready")) }
+        same(listOf("ready", "said start 1", "the wait took true"), heard.dropLast(1), "$heard")
+        check(Regex("bug Range( \\d+:\\d+)+ in \"\"").matches(heard.last())) { heard.last() }
         // In an app of a developer it says more.
         same(null, main { page().firstOrNull { it is TextView && "Range" in it.text } })
         main { part("Try again")!!.performClick() }

@@ -37,6 +37,8 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
   the app without a word.
 - A bug of a script stops only its task. `trouble` tells it as `bug Range 1:2 ..`, and names no value of the user.
+  Each different one goes to the [answer of `Bugs`](../docs/native.md#the-log-and-bugs) once. `log` and `span` go to Android's log with the tag `drip`, or to the
+  answer of `Log`.
 
 - The engine has a thread of its own, which Kotlin starts. `run` stays there until the engine ends.
 - An event goes into a queue. The engine takes all that wait and answers with one block, so it catches up when it's behind.

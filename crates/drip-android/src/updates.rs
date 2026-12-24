@@ -126,6 +126,11 @@ impl Running {
         }
     }
 
+    /// Such as `3-1f0c`, as `drip release` calls its file with the lines.
+    pub fn name(&self) -> String {
+        format!("{}-{}", self.number, self.made_for)
+    }
+
     fn tell(&self, say: &mut dyn FnMut(&Say)) {
         say(&Say::Release {
             number: self.number,

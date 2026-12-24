@@ -435,3 +435,28 @@ answer Sync { note(id: int) { Net.try(id) } }
     let codes: Vec<&str> = checked.errors.iter().map(|it| it.code).collect();
     assert_eq!(codes, ["E014"], "{:?}", checked.errors);
 }
+
+#[test]
+fn the_engine_can_start_what_hears_of_a_bug() {
+    let crash = r#"
+effect Send { it(what: text) }
+answer Bugs { found(bug: text, release: text) { Send.it("{release}: {bug}") } }
+"#;
+    let mut app = App::new("fn main() { }", &[("crash", crash)]);
+    let start = app.live.vm.name("answer Bugs.found");
+    let inputs = ["Range 1:2", "3-1f0c"].map(|it| Value::Text(it.into()));
+    app.live.on(&mut app.said, APP, start, inputs.to_vec());
+    assert_eq!(app.said(), ["tell crash.Send.it 3-1f0c: Range 1:2"]);
+    // An app can tell of something itself, and an effect of its own can have the same name.
+    let main = r#"
+effect Bugs { found(bug: text, release: text) }
+fn main() { Bugs.found("mine", release: "") }
+"#;
+    let mut app = App::new(main, &[("crash", crash)]);
+    assert_eq!(app.said(), ["tell main.Bugs.found mine "]);
+    let mut app = App::new(
+        "fn main() { Bugs.found(\"mine\", release: \"1\") }",
+        &[("crash", crash)],
+    );
+    assert_eq!(app.said(), ["tell crash.Send.it 1: mine"]);
+}

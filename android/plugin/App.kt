@@ -187,6 +187,9 @@ abstract class Plugins(val app: App) {
     /** Nobody waits for this call any more. */
     fun cancelled(call: Long) = app.cancelled(call)
 
+    /** Before the first event: makes what hears of bugs and of `log`, so that it can send what an earlier start left behind. */
+    open fun begins() {}
+
     /** The engine is over. */
     fun ended() = app.ended()
 

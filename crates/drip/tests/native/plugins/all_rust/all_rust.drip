@@ -1,3 +1,4 @@
 // Gives back what it gets, in Rust.
 use all
 answer All
+answer Log

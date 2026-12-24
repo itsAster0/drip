@@ -219,7 +219,7 @@ What the engine tells the app, such as "ask the network", is its own matter: `Ou
 `log` and `span` are the effects `log`, `span.begins` and `span.ends`, which [tell](module.md). The engine hands them on at once, in the
 middle of the run, as `Out::Log`, `Out::SpanBegan` and `Out::SpanEnded` with the number of the task. So they are there also when the run
 ends as a bug, and drawing never takes them for a part. The outside looks at the clock, because the engine has none. A task that is
-stopped inside a `span` says no end, so all its spans end with `Out::Ended`.
+stopped inside a `span` says no end, so all its spans end with `Out::Ended`. On a phone they go to the [answer of `Log`](native.md#the-log-and-bugs).
 
 ```rust
 /// The scope of the whole app. Its kind is 0.
