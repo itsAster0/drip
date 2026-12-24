@@ -199,10 +199,18 @@ internal class Access(private val view: View, private val screen: Screen) {
         /** The box around a field only makes it easier to hit. */
         fun holdsField(view: View) = view is BoxPart && view.childCount == 1 && view.getChildAt(0) is InputPart
 
+        /** What a swipe does with it, such as with a sheet, is no reason to speak for a whole list in it. */
+        private fun onlyHolds(view: BoxPart) = view.offers.isNotEmpty() && !view.isClickable && holdsScroll(view)
+
+        private fun holdsScroll(group: ViewGroup): Boolean = (0 until group.childCount).any {
+            val child = group.getChildAt(it)
+            child is ScrollPart || child is ViewGroup && holdsScroll(child)
+        }
+
         /** The user can do something with it, so it has a stop of its own. */
         fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart ||
             view is TextPart && view.lines?.links?.isNotEmpty() == true ||
-            view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view))
+            view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view) && !onlyHolds(view))
 
         /** It has one stop for all that is in it. */
         fun speaks(view: View) = view is BoxPart && (works(view) || view.access.means)

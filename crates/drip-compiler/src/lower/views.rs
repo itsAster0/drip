@@ -277,8 +277,9 @@ impl<'t> Lower<'t> {
         let body = function.inputs.iter().position(|it| it.ty == Type::View);
         // Goes as a number, which the engine finds again in what follows it.
         let scroll = matches!(name, "list" | "scroll").then_some(1);
+        let stays = (name == "list").then_some(2);
         let inputs: Vec<usize> = (0..types.len())
-            .filter(|&at| Some(at) != body && Some(at) != scroll)
+            .filter(|&at| ![body, scroll, stays].contains(&Some(at)))
             .collect();
         let site = self.site(span);
         let look = match &call.look {
@@ -314,9 +315,9 @@ impl<'t> Lower<'t> {
             self.phones.push((class, place, self.f.place));
         }
         let mut from = vec![site, look];
-        from.extend(values.concat());
+        from.extend(values.iter().flatten());
         if name == "list" {
-            let ty = self.types.means(&types[2], &mut vec![]);
+            let ty = self.types.means(&types[3], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
         }
         if let Some(at) = scroll {
@@ -325,6 +326,16 @@ impl<'t> Lower<'t> {
                 _ => self.zeros(&types[at]),
             };
             from.extend(self.call_language("scroll_number", &[], slots, &Type::Int));
+        }
+        if let Some(at) = stays {
+            from.extend(match call.inputs.get(at) {
+                Some(Some(which)) => {
+                    let mut slots = values[0].clone();
+                    slots.extend(self.expr_as(which, &types[at]));
+                    self.call_language("stays_words", &of, slots, &Type::Text)
+                }
+                _ => vec![self.text_of("")],
+            });
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.

@@ -73,6 +73,12 @@ impl<'t> Lower<'t> {
             let places = self.expr_as(rest, &Type::List(Type::Num.into()));
             from.extend(self.call_language("rest_words", &[], places, &Type::Text));
         }
+        if let Some(Some(at)) = call.inputs.get(2) {
+            if from.len() == 3 {
+                from.push(self.text_of(""));
+            }
+            from.extend(self.expr_as(at, &Type::Int));
+        }
         self.tell("draw.drag", from, vec![]);
     }
 

@@ -227,6 +227,21 @@ with the function and its item.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
 
+**`list(rows, stays: row => row.day) { row => .. }`** keeps a row for which this is true at the top while those after it pass, until the next one like it pushes it
+away. The rows are one flat list, with the day above its classes, because then an item that comes or goes is found as in any other list.
+
+- **It's a track, so it is never a frame late**: the engine knows where the row and the next one like it begin, and gives the renderer the way between.
+- The engine also keeps the last such row above those that are in the tree. So whatever a finger can reach without the engine has its header.
+- `stays` is asked for every item when the list is told. 10,000 rows cost about as much as a `filter` of them.
+- Such a row has the colour of the page, because the others pass below it. A box in it can have another one.
+
+**`pull_to_refresh(courses.loading, () => courses.refresh()) { list(..) }`** calls its block when a finger pulls down what is in it, from its start, and stays down until
+`loading` is false again. It's written in Drip, with a [drag that rests](#tracks).
+
+- Only a finger opens it. What the engine fetches by itself moves nothing, because nobody asked for it.
+- A screen reader takes the finger for itself, so it finds a button "Refresh" there. In a test, `press("Refresh")` does it.
+- `loading` comes from outside, as `open` of a `dialog` does. So it can't stay down when a fetch fails.
+
 **`page(source) { .. }`** is a choice right where it stands, on what the source holds. It needs no instruction.
 
 | There is | It shows |
@@ -397,6 +412,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
 | `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
 | `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
+| `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
 | `pager(items, at) { at => .. } { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
 

@@ -184,7 +184,7 @@ saving leaves either all of an event's changes or none.
 - [x] A failed test of a screen shows its texts, each with the line behind it, and the one that is most like what was looked for
 - [x] It also shows the order of the effects, and why a late answer was [used or dropped](ir.md)
 - [x] The kit in Drip: switch, sheet, tabs and the others
-- [ ] Headers that stay in a list, and pull to refresh
+- [x] [Headers that stay in a list, and pull to refresh](views.md#lists-and-pages)
 - [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
 - [x] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go

@@ -147,6 +147,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
             followed = followed or (1 shl it.what)
             (it.source?.view as Source?)?.followers?.let { all -> if (this !in all) all += this }
         }
+        // A header that stays in a list has to be over the rows that pass. Android draws and touches by this, and there is no shadow.
+        translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
         if (new.any { it.source == null } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
         moved()
     }

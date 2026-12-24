@@ -2401,3 +2401,77 @@ fn an_action_is_another_way_than_a_swipe() {
     phone.press("Help", "");
     assert_eq!(offers(&phone), ["Remove Bread"]);
 }
+
+const DAYS: &str = r#"
+type Row { name: text, day: bool }
+state rows = made()
+state busy = false
+state asked = 0
+fn made() -> [Row] {
+  var all: [Row] = []
+  for n in 0..500 { all.push(Row { name: if n % 25 == 0 { "Day {n}" } else { "Class {n}" }, day: n % 25 == 0 }) }
+  return all
+}
+screen Home() {
+  pull_to_refresh(busy, () => { asked += 1  busy = asked != 2 }) {
+    list(rows, stays: row => row.day) { row => text(row.name) }
+  }
+  button("Done") { busy = false }
+  button("In the background") { busy = true }
+  text("asked {asked}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn a_header_is_there_as_long_as_its_rows() {
+    let mut phone = Phone::new(DAYS);
+    let day = |phone: &Phone, what: &str| {
+        let row = phone.window.screen.nodes[&node_of(phone, what)].parent;
+        let row = &phone.window.screen.nodes[&row.unwrap()];
+        (row.follows.len(), row.look.fill != Color::None)
+    };
+    assert_eq!(day(&phone, "Day 0"), (1, true));
+    phone.scroll(5_000);
+    assert!(phone.has("Class 251") && !phone.has("Class 226") && phone.has("Day 225"));
+    assert_eq!(day(&phone, "Day 225"), (1, true));
+    assert!(!phone.has("Day 200"));
+}
+
+#[test]
+fn a_pull_stays_down_until_what_it_asked_for_is_there() {
+    let mut phone = Phone::new(DAYS);
+    let page = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.iter();
+        let (id, node) = nodes.find(|it| it.1.rest.is_some()).unwrap();
+        (*id, node.rest.clone().unwrap())
+    };
+    let (id, rest) = page(&phone);
+    assert_eq!(rest, (vec![0.0, 72.0], 0));
+    // Nobody pulled, so nothing moves.
+    phone.press("In the background", "");
+    assert_eq!(page(&phone).1.1, 0);
+    phone.press("Done", "");
+    let pull = |phone: &mut Phone, place: u16| {
+        let mut bytes = vec![11];
+        bytes.extend(id.to_le_bytes());
+        bytes.extend(place.to_le_bytes());
+        let node = phone.window.screen.nodes.get_mut(&id).unwrap();
+        node.rest.as_mut().unwrap().1 = place;
+        phone.live.deliver(&mut phone.said, &bytes).unwrap();
+        phone.draw();
+    };
+    pull(&mut phone, 1);
+    assert!(phone.has("asked 1"));
+    assert_eq!(page(&phone).1.1, 1);
+    phone.press("Done", "");
+    assert_eq!(page(&phone).1.1, 0);
+    // This one is over at once.
+    pull(&mut phone, 1);
+    assert!(phone.has("asked 2"));
+    assert_eq!(page(&phone).1.1, 0);
+    // For a screen reader and a test.
+    phone.press("Refresh", "");
+    assert!(phone.has("asked 3"));
+    assert_eq!(page(&phone).1.1, 1);
+}

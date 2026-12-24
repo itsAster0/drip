@@ -355,8 +355,10 @@ pub struct Views {
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
-    /// The page that each pager was told last. A finger can have gone on to another one since then.
+    /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    /// Parts that a finger has let go of, until every block that hears of it is over.
+    let_go: Vec<Id>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -415,6 +417,7 @@ impl Views {
             slid: None,
             trails: Vec::new(),
             paged: Vec::new(),
+            let_go: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
             busy: Vec::new(),

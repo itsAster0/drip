@@ -13,6 +13,7 @@ import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import plugin.stand_in.Vtop
 
@@ -497,6 +498,89 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         val place = Rect().also { entry()!!.getBoundsInScreen(it) }
         tap(place.centerX(), place.centerY())
         until("the end of the bread") { showing("Bread") == null }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "days: a header stays at the top until the next one pushes it away" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        /** From the top of the list. */
+        fun top(text: String): Int? {
+            var row = showing(text) ?: return null
+            while (row.parent !== list) row = row.parent as View
+            return (row.top + row.translationY - list.scrollY).roundToInt()
+        }
+        fun height(text: String): Int {
+            var row = showing(text)!!
+            while (row.parent !== list) row = row.parent as View
+            return row.height
+        }
+        shows("Day 0")
+        // Every frame counts, and no header may lag behind the rows or jump.
+        val wrong = java.util.Collections.synchronizedList(ArrayList<String>())
+        main {
+            list.viewTreeObserver.addOnPreDrawListener {
+                val days = list.parts().filterIsInstance<TextPart>().map { it.lines?.words.orEmpty() }.filter { it.startsWith("Day ") }
+                val tops = days.associateWith { top(it)!! }
+                val at = tops.filterValues { it <= 0 }.maxByOrNull { it.value }
+                val next = tops.filterValues { it > 0 }.minByOrNull { it.value }
+                val want = if (at != null && next != null) minOf(0, next.value - height(at.key)) else 0
+                if (at == null || abs(at.value - want) > 1) wrong += "at ${list.scrollY}: $tops"
+                true
+            }
+        }
+        main { list.scrollTo(0, 300) }
+        settle()
+        same(0, main { top("Day 0") })
+        shot("days")
+        // What is drawn there is the header, and not the row that passes below it.
+        val (x, y) = main { IntArray(2).also(list::getLocationInWindow).let { it[0] + list.width - 20 to it[1] + 10 } }
+        val line = pixels().getPixel(x, y)
+        main { list.scrollTo(0, 420) }
+        same(line, pixels().getPixel(x, y), "the colour of the header")
+        repeat(4) {
+            down(500, 1900)
+            move(500, 1900, 500, 700, steps = 6, rest = false)
+            up(500, 700)
+            Thread.sleep(500)
+        }
+        repeat(3) {
+            down(500, 900)
+            move(500, 900, 500, 1900, steps = 6, rest = false)
+            up(500, 1900)
+            Thread.sleep(500)
+        }
+        settle()
+        check(wrong.isEmpty()) { "${wrong.size} frames, such as ${wrong.take(3)}" }
+        check(main { list.scrollY } > 1000) { "it hardly moved" }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "days: a finger pulls the list down to load it again" to {
+        shows("asked 0")
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        fun pulled() = box("Class 1").translationY
+        val from = main { IntArray(2).also(list::getLocationInWindow)[1] + 300 }
+        // A little is no pull.
+        drag(500, from, 500, from + (20 * unit()).roundToInt())
+        until("its place") { pulled() == 0f }
+        Thread.sleep(300)
+        same(true, "asked 0" in texts(), "a little isn't enough")
+        down(500, from)
+        move(500, from, 500, from + (100 * unit()).roundToInt())
+        shot("days-pull")
+        up(500, from + (100 * unit()).roundToInt())
+        shows("asked 1")
+        until("its place") { (pulled() / unit()).roundToInt() == 72 }
+        until("the end of loading") { pulled() == 0f }
+        // Up in the list only scrolls it.
+        drag(500, from + 600, 500, from)
+        until("the rows") { list.scrollY > 100 }
+        same(0f, main { pulled() })
+        // A screen reader takes the finger for itself, so it finds a button.
+        val button = spoken().single { it.contentDescription == "Refresh" }
+        same("android.widget.Button", button.className.toString())
+        button.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+        shows("asked 2")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

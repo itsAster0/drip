@@ -3,9 +3,9 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::SUBMITS;
 use super::*;
-use crate::layout::{Along, Changes, Event, Measure, Mistake};
+use crate::layout::{Along, Changes, Event, Look, Measure, Mistake};
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
-use drip_code::views::{Draws, Hears, Told};
+use drip_code::views::{Draws, Hears, Told, named};
 
 /// Which of its functions a field has for the enter key, and which for each change.
 const SUBMIT: usize = 0;
@@ -241,6 +241,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.settle(out);
             }
             self.settle_fields();
+            self.settle_drags();
             let mut tree = self.views.tree.take().expect("no frame is inside another");
             good = self.draw(out, &mut tree, measure);
             self.views.tree = Some(tree);
@@ -884,10 +885,20 @@ impl<I: Interpreter + Draws> Live<I> {
                 let old = tree.rest(node);
                 let same =
                     matches!(old, Some(Rest { places: Places::At(old), .. }) if *old == places);
-                // Drawn again, it stays where the finger has brought it.
-                let at = old
-                    .map_or(0, |it| it.at)
-                    .min(places.len().saturating_sub(1));
+                // Drawn again, it stays where the finger has brought it, unless the script says another place than before.
+                let mut at = old.map_or(0, |it| it.at);
+                let wants = views.wants(v, part.line).map(|it| it as i64);
+                let told = views.paged.iter_mut().find(|it| it.0 == node);
+                let other = wants != told.as_ref().map(|it| it.1);
+                if let Some(wants) = wants.filter(|_| other) {
+                    at = usize::try_from(wants).unwrap_or(0);
+                    match told {
+                        Some(told) => told.1 = wants,
+                        None => views.paged.push((node, wants)),
+                    }
+                }
+                let at = at.min(places.len().saturating_sub(1));
+                let same = same && old.is_some_and(|it| it.at == at);
                 if !same && !(places.is_empty() && old.is_none()) {
                     let rest = Rest {
                         places: Places::At(places),
@@ -1149,6 +1160,11 @@ impl<I: Interpreter + Draws> Live<I> {
         let of = self.views.view(v).parts[at].of;
         let rows = self.views.lists[of as usize].as_mut().expect("its rows");
         rows.put_in(part.node);
+        let tale = &self.views.all[v as usize].as_ref().expect("it's there");
+        let stays = tale.tale.text(line, tree::STAYS).split(' ');
+        rows.stays.clear();
+        rows.stays
+            .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
@@ -1213,6 +1229,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let Some(mut list) = rows.list.take() else {
             return Ok(());
         };
+        list.set_stays(&rows.stays);
         let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
         let good = list.update(tree, &mut make, measure);
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
@@ -1239,8 +1256,18 @@ impl<I: Interpreter + Draws> Live<I> {
         let rows = self.views.rows(at);
         let mut view = rows.view(row);
         let (worn, owner) = (rows.worn, rows.owner);
+        let stays = rows.stays.binary_search(&row).is_ok();
         // One that only scrolls into view was there before.
         let came = rows.came.get(row).is_some_and(|came| *came);
+        if stays {
+            // The others pass below it, and nobody could read it then.
+            let look = Look {
+                fill: self.views.looks.color_of(worn.theme, named("page")),
+                ..Look::default()
+            };
+            let _ = tree.set_look(node, Some(look));
+        }
+        let rows = self.views.rows(at);
         if view == NONE {
             let inputs = vec![rows.function, rows.item(row)];
             let Some(new) = self.views.add(rows.start, inputs, owner, node) else {

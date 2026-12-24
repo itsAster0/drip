@@ -157,6 +157,7 @@ the place on the way `f32` and the value there `f32`.
   tracks are used once, and the longest has 65 points, which is half a kilobyte.
 - A `follow` comes after all that is made in the same block, so a header can follow a list below it. When what it follows leaves the screen, the
   engine sends the ones that are left.
+- **What follows the scroll that it's in lies over the others there**, for the eye and for a finger. That is a header that stays at the top of a list.
 - With "remove animations" a time is at its last point at once, or stays at the first one when it repeats. What follows a finger goes on.
 
 **Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It goes there by a spring
@@ -293,8 +294,8 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 **Needs nothing new here**
 
 - **Headers that stay at the top of a list** are a track: the header moves with the scroll from its own place to the next header's. The
-  engine knows both places. So it's never a frame late.
-- **Pull to refresh** is a drag that begins where the list ends, a track and a place to rest. It's a behaviour in Drip, in step 7.
+  engine knows both places. So it's never a frame late. [How to write one](views.md#lists-and-pages).
+- **Pull to refresh** is a drag that begins where the list ends, a track and a place to rest. It's a [view in Drip](views.md#lists-and-pages).
 - **Stretching at the end of a list** and **a scroll in a scroll** work already.
 - **Text on a chart** is a `text` with `move` over a `canvas`, both in a `stack`. The engine measures it, and a screen reader finds it.
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.

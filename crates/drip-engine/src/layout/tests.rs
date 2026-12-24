@@ -1881,6 +1881,110 @@ fn a_list_never_jumps_and_never_has_a_hole() {
     }
 }
 
+/// Checks every place that the renderer can go to with what it has, without the engine.
+#[test]
+fn a_header_stays_until_the_next_one_comes() {
+    let mut checked = 0;
+    for seed in 0..60 {
+        let mut rng = Rng(seed);
+        let mut next = 600;
+        let real = (0..next).map(|i| (i, 20 + rng.below(150) as i32)).collect();
+        let mut rows = Rows::new(real, false, false);
+        // Headers have numbers that can be divided by this one.
+        let every = [2, 7, 40, 1000][seed as usize % 4];
+        let stays = |rows: &mut Rows| {
+            let all = rows.real.iter().enumerate();
+            let stays: Vec<usize> = all
+                .filter(|it| it.1.0.is_multiple_of(every))
+                .map(|it| it.0)
+                .collect();
+            rows.list.set_stays(&stays);
+        };
+        stays(&mut rows);
+        rows.update();
+        for step in 0..40 {
+            match rng.below(8) {
+                0 => rows.finger(rng.below(40_000) as i32 - 20_000),
+                1..6 => rows.finger(rng.below(600) as i32 - 250),
+                6 => {
+                    let (at, count) = (rng.below(rows.real.len()), 1 + rng.below(3));
+                    let new = (next..next + count).map(|i| (i, 30 + rng.below(60) as i32));
+                    let new: Vec<_> = new.collect();
+                    next += count;
+                    rows.real.splice(at..at, new);
+                    rows.list.insert(&mut rows.tree, at, count);
+                    stays(&mut rows);
+                }
+                _ => {
+                    let at = rng.below(rows.real.len() - 5);
+                    rows.real.drain(at..at + 3);
+                    rows.list.remove(&mut rows.tree, at..at + 3);
+                    stays(&mut rows);
+                }
+            }
+            rows.update();
+            let node = &rows.screen.nodes[&rows.scroll];
+            let own = |id: &Id| {
+                let kid = &rows.screen.nodes[id];
+                let Some(kid) = kid.kids.first().map(|it| &rows.screen.nodes[it]) else {
+                    return kid.clone();
+                };
+                kid.clone()
+            };
+            let (at, made) = (node.scrolled[Y], rows.list.made());
+            let furthest = node.scroll.unwrap().1[Y] - 500;
+            let name = |shown: &Shown| match &shown.content {
+                Some(Content::Phone { name, .. }) => name.parse::<usize>().unwrap(),
+                _ => unreachable!(),
+            };
+            for scroll in (at - 200).max(0)..(at + 200).min(furthest) {
+                // Where everything is seen, from the top of the window.
+                let mut seen: Vec<(usize, i32, i32)> = vec![];
+                for id in &node.kids {
+                    let (row, inside) = (&rows.screen.nodes[id], own(id));
+                    let follow = row.follows.first().map_or(0.0, |it| {
+                        let [a, b] = it.points[..] else { panic!() };
+                        let way = (scroll as f32).clamp(a[0], b[0]);
+                        let part = if b[0] > a[0] {
+                            (way - a[0]) / (b[0] - a[0])
+                        } else {
+                            1.0
+                        };
+                        a[1] + (b[1] - a[1]) * part
+                    });
+                    let top = row.place[Y] - scroll + follow.round() as i32;
+                    seen.push((name(&inside), top, top + row.place[3]));
+                }
+                let is_header = |it: &&(usize, i32, i32)| it.0.is_multiple_of(every);
+                let above = seen
+                    .iter()
+                    .filter(|it| !is_header(it) && it.1 <= 0 && it.2 > 0);
+                // The header of the first row that can be seen, if that has one.
+                let first = above.map(|it| it.0).next();
+                let Some(first) = first else { continue };
+                let place = rows.real.iter().position(|it| it.0 == first).unwrap();
+                let header = rows.real[..place]
+                    .iter()
+                    .rposition(|it| it.0.is_multiple_of(every));
+                let Some(header) = header else { continue };
+                let shown = seen.iter().find(|it| it.0 == rows.real[header].0);
+                let shown = shown.unwrap_or_else(|| {
+                    panic!("no header {header} at {scroll} of {made:?}, seed {seed}, step {step}")
+                });
+                // At the top, or pushed by the next one, which is right below it then.
+                let next = seen.iter().filter(is_header).find(|it| it.1 > shown.1);
+                let want = next.map_or(0, |next| (next.1 - (shown.2 - shown.1)).min(0));
+                assert!(
+                    (shown.1 - want).abs() <= 1,
+                    "{shown:?} and not {want} at {scroll}, seed {seed}, step {step}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 400_000, "only {checked}");
+}
+
 /// A slow phone shows what the engine made only when the list has moved on.
 #[test]
 fn a_fast_fling_has_rows_two_frames_ahead() {

@@ -53,8 +53,8 @@ pub struct Follow {
     pub points: Vec<[f32; 2]>,
 }
 
-/// How large a number of a track can be.
-const MOST: f32 = 1e6;
+/// How large a number of a track can be. As far as a place, because a header in a long list has a track there.
+const MOST: f32 = super::FAR as f32;
 
 fn limited(number: f32) -> f32 {
     if number.is_nan() {

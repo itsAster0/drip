@@ -54,7 +54,9 @@ internal class Follow(
         const val FINGER_ACROSS = 1
         const val FINGER_DOWN = 2
         const val SCROLLED = 3
-        const val MOST = 1e6f
+
+        /** 2^29, as far as a place can be. A header in a long list has a track there. */
+        const val MOST = 536870912f
     }
 }
 

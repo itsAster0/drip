@@ -29,6 +29,8 @@ pub(super) const AUTOFOCUS: usize = 12;
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
 const LIST_NUMBER: usize = 5;
+/// Which rows of a list stay at the top, as words.
+pub(super) const STAYS: usize = 6;
 
 /// Where a button says that it's off.
 const IS_OFF: usize = 3;
@@ -120,7 +122,7 @@ fn inputs(means: Means) -> usize {
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
         Means::Button => 5,
-        Means::List => LIST_NUMBER + 1,
+        Means::List => STAYS + 1,
         Means::Input => SUBMITS + 1,
         _ => 2,
     }
