@@ -1,7 +1,8 @@
 #!/bin/sh
-# Runs the same random modules in Rust and in the model, and stops at the first round with a different line. Each round also
-# has random apps with tasks, states, scopes and two versions, where the model does the same calls as the engine, and 20,000
-# values that one release saved and another one reads, some of them damaged.
+# Runs the same random modules in Rust and in the model, there with plain values and with lists and maps that are changed in
+# place, and stops at the first round with a different line. Each round also has random apps with tasks, states, scopes and
+# two versions, where the model does the same calls as the engine, and 20,000 values that one release saved and another one
+# reads, some of them damaged.
 # model/compare [rounds of 100,000 modules and 4,000 apps] [first seed]
 set -eu
 cd "$(dirname "$0")"
@@ -40,8 +41,10 @@ while [ $round -lt "$rounds" ]; do
   $rust run 65536 < $out/modules > $out/rust &
   $rust run 9216 < $out/modules > $out/full &
   $rust run 9216 1 < $out/modules > $out/pieces &
+  .lake/build/bin/drip-model share < $out/modules > $out/share &
   .lake/build/bin/drip-model < $out/modules > $out/model
   wait
+  if ! cmp $out/model $out/share; then echo "The model gives another answer when it changes lists in place"; exit 1; fi
   if ! cmp $out/rust $out/full; then echo "A full event gives another answer"; exit 1; fi
   if ! cmp $out/rust $out/pieces; then echo "Cleanup gives another answer"; exit 1; fi
   # The model has no limit on memory.

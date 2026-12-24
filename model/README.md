@@ -5,7 +5,7 @@ modules made by hand, and fails if a proof has a gap. It needs [elan](https://gi
 
 `drip-model` reads the stream in [docs/module.md](../docs/module.md) from standard input and prints one line for each
 module. Besides the lines there, it could print `wrong type` or `no end`. Either would be a mistake in the model.
-`drip-model apps` does the calls of an engine to the interpreter again, one app after the other.
+`drip-model share` does the same with lists and maps that are changed in place. `drip-model apps` does the calls of an engine to the interpreter again, one app after the other.
 
 | File | Holds |
 |---|---|
@@ -24,7 +24,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Saved](Drip/Saved.lean) | Reading what another release saved, from its bytes |
 | [SavedGood](Drip/SavedGood.lean) | The proof that this never gives a value of a wrong type |
 | [Replay](Drip/Replay.lean) | Does the calls of an engine again |
-| [Share](Drip/Share.lean) | Who owns a list: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
+| [Share](Drip/Share.lean) | Who owns a list or map: a second interpreter with memory and marks, and the proof that nobody sees a change in place |
 | [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
@@ -69,25 +69,30 @@ with those of the module, then reads the value and each record that it leads to.
 Assumed is only that the function of a new field gives what it promises, which `results_good` proves. `./compare` reads the same values with the engine and
 here. In 4 of 10 cases a few bytes are damaged.
 
-## Proved about who owns a list
+## Proved about who owns a list or map
 
-For `Move`, `Take`, `Lend`, `Call`, `Ret`, `Push`, `SetL`, `GetL`, `NewL`, `Int`, `AddIK`, `Jump`, `Back`, `JumpLtI` and
-`Stop`, with lists of numbers and of lists, and the states that the real check works out:
+[Share](Drip/Share.lean) runs a module with lists and maps as places in memory, as the Rust interpreter does. It has every instruction that a
+task runs by itself, and follows the states that the real check works out:
 
-- Changing an owned list in place when it has no mark gives the same as when lists are plain values, at every step
-  (`unseen`). So nothing that can still be read changes.
-- A list without the mark has at most one owner, in all functions that run or wait, and is never inside another list
+- Changing an owned list or map in place when it has no mark gives the same as when they are plain values, at every step
+  (`unseen`). So nothing that can still be read changes. The fields of all records show the same too.
+- A list or map without the mark has at most one owner, in all functions that run or wait, and is never inside another one
   (`one_owner`).
-- What is in a list always has the mark already. So `GetL` and copying a list never have to set one (`share_same`).
+- What is in a list, a map, a field or an optional value always has the mark already. So reading it, or copying what it's in, never has
+  to set one (`share_same`).
+- A record is never copied, so it needs no mark. All who hold it see its new fields, here and in `Run`.
+
+`drip-model share` runs modules this way. `./compare` does it with all its random modules, and they give the same lines.
 
 **Between tasks, one rule is enough: what goes to a state, a note, an answer or another task gets the mark first**
-([Others](Drip/Others.lean)). These hold for every module, and for the same instructions:
+([Others](Drip/Others.lean)). These hold for every module, also one that the check refuses, and for the same instructions:
 
 - Whatever a task does until its next pause, all that states, notes and other tasks hold shows the same (`others_same`).
 - When another task goes on then, that is true for it too (`turn`).
 - Giving a value away with the mark, or taking one that has it, keeps it true (`pass_safe`, `take_safe`).
 
-At the end of `Share`, one small module for each of five rules shows what goes wrong without it.
+At the end of `Share`, one small module for each of five rules shows what goes wrong without it, and others do the same with maps, fields and
+optional values.
 
 ## Not proved
 
@@ -98,8 +103,9 @@ At the end of `Share`, one small module for each of five rules shows what goes w
   How the engine writes a value isn't here.
 - That each run ends. The steps make sure of it, but there is no theorem.
 - That reading the bytes, or writing the line, follows `docs/module.md`.
-- Who owns a list for the other instructions, such as `Append`, `Each` and `Some`, and for maps and records. For `GetS`, `SetS`,
-  `Ask`, `Single` and `Together`, only that marking what they pass on is enough, not that each of them does it.
+- For `GetS`, `SetS`, `Ask`, `Single` and `Together`, only that marking the lists and maps that they pass on is enough, not that each of them does it.
+- That Rust sets each mark and looks at it. Random modules test that: with one of eight such places in Rust broken, at least 55 of 100,000 gave
+  another answer, or the interpreter crashed. So the random modules have enough maps and records as they are.
 - That what an engine does is always a `Move`. `drip-model apps` looks at each call
   and says `wrong` when the engine may not make it.
 - Anything about the limit on memory or on copied items, or cleanup, and that frames can lie on each other.

@@ -1,6 +1,7 @@
 import Drip.Replay
 
 /-! `drip-model` reads the stream in `docs/module.md` from standard input and prints one line for each module.
+`drip-model share` does the same with lists and maps that are changed in place.
 `drip-model apps` reads the calls of many apps, and prints what they give. `drip-model saved` reads what a release saved as another one does. -/
 
 /-- Exactly `size` bytes, or fewer when the input ends. -/
@@ -36,7 +37,9 @@ def nextPart (input : IO.FS.Stream) (size : Nat) (each : ByteArray → String) :
 
 partial def main (args : List String) : IO Unit := do
   let (size, each) := if args = ["apps"] then (4, Drip.appLines)
-    else (200, fun bytes => ((if args = ["saved"] then Drip.Saved.line else Drip.line) bytes).push '\n')
+    else
+      let line := if args = ["saved"] then Drip.Saved.line else if args = ["share"] then Drip.Share.line else Drip.line
+      (200, fun bytes => (line bytes).push '\n')
   let input ← IO.getStdin
   let output ← IO.getStdout
   -- A few parts at a time, which keeps memory low.
