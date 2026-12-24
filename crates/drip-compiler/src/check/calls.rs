@@ -221,6 +221,7 @@ impl<'a> Checker<'a> {
                         given.result = Type::private(Type::Text);
                     }
                 }
+                self.known_colors(id, &given.inputs);
                 self.fills |= id == self.known.fill_language;
                 if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
@@ -557,7 +558,7 @@ impl<'a> Checker<'a> {
                 Expr { span, ..value }
             }
             // `Theme.use(Paper)`: the first input is the one before the dot.
-            Node::Record(_) => {
+            Node::Record(_) | Node::New(_) => {
                 let own = Type::named(id, &self.open_for(id));
                 let found = self.methods.get(&*name.text).and_then(|ids| {
                     ids.iter().copied().find(|&method| {
@@ -941,6 +942,7 @@ impl<'a> Checker<'a> {
             inner => inner.clone(),
         };
         let mut given = self.apply(&sig, Some(value), args, block, hint, span);
+        self.known_colors(id, &given.inputs);
         if private {
             given.result = private_result(given.result);
         }

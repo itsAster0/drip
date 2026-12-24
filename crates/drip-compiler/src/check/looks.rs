@@ -261,6 +261,26 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The names in `Base.with(colors: ["accent": mine])` that are written there. Those that come from outside and don't fit do nothing.
+    pub(super) fn known_colors(&mut self, id: Id, inputs: &[Option<Expr>]) {
+        if self.decls[id].file != self.language || self.decls[id].name != "with" {
+            return;
+        }
+        for colors in inputs.iter().flatten() {
+            let ExprKind::Map(all) = &colors.kind else {
+                continue;
+            };
+            let names = self.theme_names("colors");
+            for (name, _) in all {
+                if let Some(text) = written(name).filter(|it| !names.contains(it)) {
+                    // Without the quotes, so that the right name can stand there instead.
+                    let (start, end) = (name.span.start + 1, name.span.end - 1);
+                    self.no_theme_value("colors", text, &names, Span { start, end });
+                }
+            }
+        }
+    }
+
     pub(super) fn theme(&mut self, id: Id, it: &'a tree::Theme) {
         let from = it.from.as_ref().and_then(|path| {
             self.within(id, |c| {

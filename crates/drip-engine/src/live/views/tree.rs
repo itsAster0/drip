@@ -284,6 +284,21 @@ impl Views {
         }
     }
 
+    /// Throws away the themes that the app put together and that no view tells any more.
+    pub(super) fn keep_themes(&mut self) {
+        if !self.looks.are_many() {
+            return;
+        }
+        let mut used = Vec::new();
+        for view in self.all.iter().flatten() {
+            for part in view.parts.iter().filter(|it| it.means == Means::Themed) {
+                let words = view.tale.text(part.line as usize, 2);
+                used.push(self.looks.number(words));
+            }
+        }
+        self.looks.keep(&used);
+    }
+
     /// All that can be seen, after another theme.
     pub(super) fn dress_all(&mut self, tree: &mut Tree) {
         for v in 0..self.all.len() as u32 {
@@ -405,7 +420,7 @@ impl Views {
         };
         if part.means == Means::Themed {
             // Nothing from the theme around it goes on inside.
-            inside = Worn::of(tale.int(line, 2));
+            inside = Worn::of(looks.number(tale.text(line, 2)));
         }
         if part.means == Means::Above {
             // Neither does what a part around it wears, because it isn't on that.

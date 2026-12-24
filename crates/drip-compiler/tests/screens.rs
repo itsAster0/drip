@@ -2038,6 +2038,108 @@ fn a_theme_can_build_a_view() {
     );
 }
 
+/// A theme that the user made: it's saved, sent and read again, and never stops the app.
+#[test]
+fn a_theme_can_be_changed_and_saved() {
+    let mut phone = Phone::new(
+        r#"
+        theme Base {
+          colors { page: #FFFFFF  ink: #000000  accent: #0000AA }
+          dark { page: #111111 }
+          space { small: 8 }
+          corners { card: 10 }
+          fonts { body: font("Sans", 16) }
+        }
+        look box.item { fill: .accent  pad: .small  corners: .card }
+        look box.fixed { fill: #123456  pad: 8  corners: 10 }
+        theme Paper from Base { colors { accent: #00BB00 } }
+        saved mine: Theme = Base
+        state same = false
+        fn put(theme: Theme) {
+          mine = theme
+          mine.use()
+        }
+        view Items() {
+          box(.item) { text("item") }
+          box(.fixed) { text("fixed") }
+        }
+        screen Home() {
+          Items()
+          themed(mine.with(font_scale: 2)) { Items() }
+          row {
+            button("=red") { put(Base.with(colors: ["accent": #FF0000], space_scale: 2)) }
+            button("=more") { put(mine.with(corner_scale: 1.5, space_scale: 0.5, dark: ["page": #222222])) }
+            button("=paper") { put(Paper) }
+            button("=bad") { Theme.use(Theme("main.Gone\nlight accent=658188\nlight no name=1\nspace=-3\nfonts=nan\nwhat")) }
+            button("=grow") { put(mine.with(font_scale: 1.01, space_scale: 1)) }
+            button("=back") { put(Base) }
+            button("=same") { same = mine == Base.with(space_scale: 2).with(space_scale: 0.5) }
+            button("equal {same}") { }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // Of each box with a look: its colour, its corners, and how much room is around its text. Then the size of the letters.
+    let boxes = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let color = |color: Color| match color {
+            Color::Is(color) => color & 0xff_ffff,
+            Color::Named(at) => screen.colors[at as usize] & 0xff_ffff,
+            Color::None => 0,
+        };
+        let mut all = vec![];
+        for part in phone.window.parts() {
+            let Some((_, text)) = part.text.clone() else {
+                continue;
+            };
+            if text.starts_with('=') || text.starts_with("equal") {
+                continue;
+            }
+            let around = &screen.nodes[&screen.nodes[&part.node].parent.unwrap()];
+            let inside = &screen.nodes[&part.node];
+            all.push(format!(
+                "{text} {:06x} {} {} {}",
+                color(around.look.fill),
+                around.look.corners[0],
+                inside.place[0],
+                inside.place[3]
+            ));
+        }
+        all.join(", ")
+    };
+    // The second two are in a theme with letters twice as large.
+    let all = |item: &str, size: i32, below: &str| {
+        format!(
+            "item {item} {size}, fixed 123456 10 8 {size}, item {below} {}, fixed 123456 10 8 {0}",
+            size + 20
+        )
+    };
+    assert_eq!(boxes(&phone), all("0000aa 10 8", 20, "0000aa 10 8"));
+    phone.press("=red", "");
+    assert_eq!(boxes(&phone), all("ff0000 10 16", 20, "ff0000 10 16"));
+    // On top of the last changes. Only what has a name in the theme changes.
+    phone.press("=more", "");
+    assert_eq!(boxes(&phone), all("ff0000 15 8", 20, "ff0000 15 8"));
+    phone.press("=paper", "");
+    assert_eq!(boxes(&phone), all("00bb00 10 8", 20, "00bb00 10 8"));
+    // One from a theme that isn't there any more begins with the first one, and what makes no sense does nothing.
+    phone.press("=bad", "");
+    assert_eq!(boxes(&phone), all("0a0b0c 10 0", 20, "00bb00 10 8"));
+    phone.press("=back", "");
+    phone.press("=same", "");
+    phone.press("equal true", "");
+    let colors = phone.window.screen.colors.len();
+    for _ in 0..200 {
+        phone.press("=grow", "");
+    }
+    // 1.01 to the power of 200 is 7.3, so letters of 16 have grown to 117, and the line around them to 147.
+    assert!(boxes(&phone).starts_with("item 0000aa 10 8 147, "));
+    // Nothing is left of those that were only there for a moment.
+    let more = phone.window.screen.colors.len() - colors;
+    assert!(more < 60, "{more}");
+}
+
 #[test]
 fn a_part_that_is_gone_moves_out_first() {
     let mut phone = Phone::moving(MOVING);

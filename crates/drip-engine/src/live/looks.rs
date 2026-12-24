@@ -3,7 +3,7 @@
 
 use super::told::Tale;
 use crate::layout::{Align, Color, Justify, Size};
-use drip_code::views::{LOOK, Told, WHENS, named};
+use drip_code::views::{LOOK, Told, WHENS, named, number_of};
 
 const FIELDS: usize = LOOK.len();
 
@@ -177,7 +177,21 @@ struct Theme {
     from: i64,
     values: Vec<(Group, i64, f64)>,
     fonts: Vec<(i64, Got)>,
+    /// How much larger the spaces, the corners and the letters are than in the one that it comes from. Only a [`Made`] one has these
+    scales: Option<[f64; 3]>,
 }
+
+/// A theme that the app put together with `Base.with(..)`. It comes to the engine as words, because its tables belong to one version.
+struct Made {
+    number: i64,
+    words: String,
+}
+
+/// From how many of those the ones that nobody has any more are thrown away
+const MANY: usize = 16;
+
+/// The theme of a place whose theme is gone
+const GONE: i64 = i64::MIN;
 
 /// A colour of a theme, by its place in the table of the renderer.
 #[derive(Clone, Copy, PartialEq)]
@@ -200,8 +214,13 @@ pub struct Looks {
     pub told: Vec<(i64, String, String)>,
     /// The same by their starts, one for each set of types
     pub built: Vec<(i64, u32, u32)>,
+    made: Vec<Made>,
+    /// How many there may be before the next look at which are still used
+    room: usize,
+    /// What the app asked for with `Theme.use`, or nothing
+    asked: String,
     /// The theme of the app.
-    pub theme: i64,
+    theme: i64,
     /// Which of `WHENS` hold for the whole window.
     pub now: i64,
 }
@@ -227,6 +246,7 @@ impl Looks {
         self.places.clear();
         self.tracks.clear();
         self.built.clear();
+        self.made.clear();
         self.learnt = 0;
     }
 
@@ -296,12 +316,92 @@ impl Looks {
         self.tracks.truncate(self.learnt);
     }
 
-    /// Without a word from the app, the last theme counts that doesn't come from another one. The app's own are the last.
+    /// What `Theme.use` told. Before the first screen, no theme is known yet.
+    pub fn ask(&mut self, words: &str) {
+        words.clone_into(&mut self.asked);
+        self.choose();
+    }
+
+    /// The theme of the app, after those of a version were learnt or it asked for one.
     pub fn choose(&mut self) {
-        if !self.themes.iter().any(|it| it.number == self.theme) {
-            let first = self.themes.iter().rev().find(|it| it.from == 0);
-            self.theme = first.map_or(0, |it| it.number);
+        let asked = std::mem::take(&mut self.asked);
+        self.theme = match self.number(&asked) {
+            0 => self.first(),
+            number => number,
+        };
+        self.asked = asked;
+    }
+
+    /// Without a word from the app, the last theme counts that doesn't come from another one. The app's own are the last.
+    fn first(&self) -> i64 {
+        let first = self.themes.iter().rev().find(|it| it.from == 0);
+        first.map_or(0, |it| it.number)
+    }
+
+    /// The number of a theme that was told: only its path, or with what the app changed in it. 0 for one that isn't there, so that the
+    /// theme of the app counts.
+    pub fn number(&mut self, words: &str) -> i64 {
+        if self.themes.is_empty() {
+            return 0;
         }
+        let Some((path, changes)) = words.split_once('\n') else {
+            let number = number_of(words);
+            let is = self.themes.iter().any(|it| it.number == number);
+            return if is { number } else { 0 };
+        };
+        if let Some(made) = self.made.iter().find(|it| it.words == words) {
+            return made.number;
+        }
+        let number = number_of(words);
+        let from = match self.number(path) {
+            0 => self.first(),
+            from => from,
+        };
+        let mut theme = Theme {
+            number,
+            from,
+            ..Theme::default()
+        };
+        let mut scales = [1.0; 3];
+        // It can come from anywhere, and whatever is in it, the app has to stay usable.
+        for (name, value) in changes.lines().filter_map(|it| it.split_once('=')) {
+            let Some(value) = value.parse::<f64>().ok().filter(|it| it.is_finite()) else {
+                continue;
+            };
+            let color = (name.split_once(' ')).filter(|_| (0.0..=16_777_215.0).contains(&value));
+            match (name, color) {
+                (_, Some(("light", name))) => theme.values.push((Group::Color, named(name), value)),
+                (_, Some(("dark", name))) => theme.values.push((Group::Dark, named(name), value)),
+                ("space", _) => scales[0] = value.clamp(0.0, 10.0),
+                ("corners", _) => scales[1] = value.clamp(0.0, 10.0),
+                ("fonts", _) => scales[2] = value.clamp(0.1, 10.0),
+                _ => {}
+            }
+        }
+        theme.scales = Some(scales);
+        self.themes.push(theme);
+        let words = words.to_owned();
+        self.made.push(Made { number, words });
+        number
+    }
+
+    /// Whether it's worth to look which of the themes that the app put together are still used.
+    pub fn are_many(&self) -> bool {
+        self.made.len() > self.room.max(MANY)
+    }
+
+    /// Keeps only these, and the one of the app.
+    pub fn keep(&mut self, used: &[i64]) {
+        let own = self.theme;
+        let stays = |number: i64| number == own || used.contains(&number);
+        for made in self.made.iter().filter(|it| !stays(it.number)) {
+            self.themes.retain(|it| it.number != made.number);
+            for place in self.places.iter_mut().filter(|it| it.theme == made.number) {
+                place.theme = GONE;
+            }
+        }
+        self.made.retain(|it| stays(it.number));
+        self.room = self.made.len() * 2;
     }
 
     fn font<'t>(&mut self, inputs: &mut impl Iterator<Item = Told<'t>>) -> Option<Got> {
@@ -400,10 +500,17 @@ impl Looks {
 
     fn value(&self, theme: i64, name: i64, group: Group) -> Option<f64> {
         let mut themes = self.chain(theme);
-        themes.find_map(|theme| {
+        let found = themes.find_map(|theme| {
             let mut values = theme.values.iter();
             let found = values.find(|it| it.0 == group && it.1 == name);
             found.map(|it| it.2)
+        });
+        let scales = self.chain(theme).next().and_then(|it| it.scales);
+        found.map(|value| match (group, scales) {
+            (Group::Space, Some([scale, ..])) | (Group::Corner, Some([_, scale, _])) => {
+                value * scale
+            }
+            _ => value,
         })
     }
 
@@ -439,10 +546,12 @@ impl Looks {
         let theme = if theme == self.theme { 0 } else { theme };
         let place = Place { theme, name: value };
         let at = self.places.iter().position(|it| *it == place);
-        let at = at.unwrap_or_else(|| {
-            self.places.push(place);
-            self.places.len() - 1
-        });
+        let gone = || self.places.iter().position(|it| it.theme == GONE);
+        let at = at.or_else(gone).unwrap_or(self.places.len());
+        match self.places.get_mut(at) {
+            Some(free) => *free = place,
+            None => self.places.push(place),
+        }
         Color::Named(at as u32)
     }
 
@@ -479,6 +588,10 @@ impl Looks {
                 found.map(|it| it.1)
             });
             font = found.unwrap_or(Got::Font(u32::MAX, 16.0, false));
+            let scales = self.chain(theme).next().and_then(|it| it.scales);
+            if let (Got::Font(_, size, _), Some([_, _, scale])) = (&mut font, scales) {
+                *size *= scale;
+            }
         }
         let Got::Font(family, size, bold) = font else {
             unreachable!("only a font is set there");

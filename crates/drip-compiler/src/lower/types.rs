@@ -366,7 +366,7 @@ impl<'t> Types<'t> {
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
-        self.app.files[decl.file].from != From::Language || decl.name == "Theme"
+        self.app.files[decl.file].from != From::Language
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still

@@ -445,7 +445,14 @@ palette, `dark` or `pressed`.
   other. All else keeps its nodes and its state, also when another theme comes from the same one. Without such a view in the app, nothing is looked up.
   In a theme's view, its own name means the same as everywhere: what the theme builds. So a comment can hold comments. To put a frame around the
   usual one, its parts have to be in a view with a name of their own. What the engine draws, such as `button`, a theme can only give a look.
-- `Base.with(..)` gives a value with the changes, so it can be saved. The engine makes a table from it.
+- **A theme as a value is a text**: its path, such as `main.Paper`, and after `Base.with(..)` each change on a line of its own. So `mine == Paper`
+  compares by value, `saved` needs nothing more, and `mine.raw` can be sent and read again with `Theme(text)`. A record would be another one each
+  time. `with` on top of `with` puts the changes together. What was made larger and smaller again is the same theme as before.
+- **The engine makes a table from such a text** when it sees it for the first time, with the theme at that path below it. When there is none any
+  more, that's the first theme of the app. What it can't read does nothing, because the text can come from anywhere, and scales are kept from 0
+  (letters: from 0.1) to 10. When there are many, it throws away those that no view uses, so a slider for a colour leaves nothing behind.
+- **`with` changes only what has a name in the theme**: `pad: .small` grows and `pad: 12` doesn't. Without `dark:`, a dark colour of the theme stays,
+  as in a theme with `from`. A name that is written there has to exist.
 
 ## Motion
 
@@ -585,4 +592,3 @@ the last one, the app is left.
 - **Parts:** `canvas`, which has no shapes to write yet.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
-- **Looks:** `Base.with`.

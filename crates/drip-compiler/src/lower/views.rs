@@ -557,7 +557,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    /// A theme as a value: the number of its name.
+    /// The number of the name of a theme.
     pub(super) fn theme_number(&mut self, id: Id) -> Slot {
         let name = self.types.path(id);
         self.int(number_of(&name))

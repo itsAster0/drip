@@ -32,14 +32,13 @@ view Notice(title: text, late: bool) {
 ```
 
 - `.main` in a view picks `look button.main`. A view of your own gets looks as well: `look Notice { }` and `look Notice.small { }`.
-- **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. Where a
-  look is in a file doesn't matter, and no look reaches into another view.
-- Only `ink` and `font` go down to the parts inside.
-- A view that draws nothing takes no `gap`. An empty `box` does.
+- **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. No look reaches
+  into another view. The theme without `from` decides which names exist, and an unknown name doesn't build.
+- Only `ink` and `font` go down to the parts inside. A view that draws nothing takes no `gap`. An empty `box` does.
 - States: `pressed` `focused` `selected` `disabled`. `focused` also counts for a `row` around the field. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
-- `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right.
-- `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
+- `fill: #2B6CFF  gradient: #7A3CFF` runs from the first colour down into the second, and `gradient_angle: 90` to the right. `width` and
+  `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`, for a part that comes or goes. `transition: 200ms` is for one that changes. A `text`
   can only slide, so put it into a `box` to fade it.
 - `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
@@ -47,7 +46,6 @@ view Notice(title: text, late: bool) {
 - For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`.
 - For what follows a finger: `let drag = drag(.Upright, rest: [0, 320])` in a behaviour, then its `look` has `move_down: drag.y`, or
   the `opacity` is `drag.follow([0: 1, 320: 0])`.
-- The theme without `from` decides which names exist. An unknown name doesn't build.
 
 | Group | What a look can set |
 |---|---|
@@ -75,6 +73,8 @@ view Sample() {
 }
 ```
 
-- It changes values, looks, or how a view is built: a `view` inside a theme replaces the one with that name and those inputs.
-- `Theme.use` changes the whole app, `themed` only the parts in its block. State stays, except in a view that the theme builds.
+- It changes values, looks, or how a view is built: a `view` inside a theme replaces the one with that name and those inputs. `Theme.use`
+  changes the whole app, `themed` only the parts in its block. State stays, except in a view that the theme builds.
+- `Base.with(colors: ["accent": mine], font_scale: 1.2)` gives a `Theme` that the user made. `saved look: Theme = Base` keeps one, `look == Paper`
+  compares it, and `look.raw` is a text to send, which `Theme(text)` reads again.
 - A part made of smaller ones names them: `look toggle.track` and `look toggle.knob`.

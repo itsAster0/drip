@@ -2364,6 +2364,18 @@ app:1:19: E070: The engine draws `button`, so a theme can't build it
   1 | theme Base { view button(title: text) { text(title) } }
     |                   ^^^^^^
   Fix: change how it looks: `look button { .. }`
+=== Themes: a changed one has only names that exist
+--- good
+theme Base { colors { soon: #C0322B } }
+fn mine(color: Color) -> Theme { Base.with(colors: ["soon": color]) }
+--- bad
+theme Base { colors { soon: #C0322B } }
+fn mine(color: Color) -> Theme { Base.with(colors: ["son": color]) }
+--- says
+app:2:54: E070: No theme has `son` in its `colors`
+  2 | fn mine(color: Color) -> Theme { Base.with(colors: ["son": color]) }
+    |                                                      ^^^
+  Fix: write `soon`
 === Themes: text that is hard to read on its fill
 --- good
 theme Base { colors { note: #FFFFFF  on_note: #16181D } }

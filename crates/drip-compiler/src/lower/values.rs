@@ -348,7 +348,8 @@ impl<'t> Lower<'t> {
             return self.read_state(&Hidden::Own(id), scope);
         }
         if matches!(decl.kind, DeclKind::Theme { .. }) {
-            return vec![self.theme_number(id)];
+            let path = self.types.path(id);
+            return vec![self.text_of(&path)];
         }
         let DeclKind::Let(value) = &decl.kind else {
             return self.later("This", span, ty);

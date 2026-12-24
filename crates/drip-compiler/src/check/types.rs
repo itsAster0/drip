@@ -355,10 +355,6 @@ impl Checker<'_> {
         let mut left = vec![(ty.clone(), None)];
         let mut seen = vec![];
         while let Some((ty, field)) = left.pop() {
-            // A theme holds only values and looks, and the spec lets it be saved.
-            if matches!(ty, Type::Named(id, _) if id == self.known.theme) {
-                continue;
-            }
             if let Some((name, more)) = found(&ty) {
                 let place = field.map_or(String::new(), |field| format!(" in {field}"));
                 return Some(format!("`{name}`{place}{more}"));

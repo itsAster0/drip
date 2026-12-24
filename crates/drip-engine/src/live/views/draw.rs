@@ -98,7 +98,7 @@ impl<I: Interpreter> Live<I> {
                     self.views.toast = new.map(|new| (new, self.sources.now + TOAST));
                 }
                 Means::Theme => {
-                    self.views.looks.theme = told.int(line, 0);
+                    self.views.looks.ask(told.text(line, 0));
                     self.views.dress = true;
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
@@ -582,6 +582,7 @@ impl<I: Interpreter + Draws> Live<I> {
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
         self.learn_looks(out);
+        self.views.keep_themes();
         if std::mem::take(&mut self.views.dress) {
             self.views.dress_all(tree);
         }

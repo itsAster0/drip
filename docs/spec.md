@@ -796,7 +796,8 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.
 - A value can be written in a view, such as `pad: 12`. The editor offers the name with the same value.
 - A theme can come over the air or be made by the user: `Base.with(colors: mine, corner_scale: 1.2)` gives a
-  `Theme`, which can be `saved` and shared. It can hold values and looks, but no code.
+  `Theme`, which can be `saved`, and shared as a text with `mine.raw` and `Theme(text)`. It holds colours, also `dark:` ones, and the scales of
+  spaces, corners and letters, but no code.
 - A design system is a plugin with a theme, looks and views. An app can `use` one and change parts of it.
 
 ## The phone

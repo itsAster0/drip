@@ -1233,15 +1233,39 @@ type Whens {
   less_motion: bool
 }
 
-pub type Theme { }
+/// A theme of the source, maybe with changes. It holds no code, so it can be `saved`, and `mine.raw` can be sent and read again with
+/// `Theme(text)`. That is its path, such as `main.Paper`, and each change on a line of its own.
+pub type Theme = new text
 pub fn use(self: Theme) { touched += 1 }
+/// The same theme with other colours, or with larger or smaller spaces, corners and letters. Only what has a name in the theme changes.
 pub fn with(
   self: Theme
   colors: [text: Color] = [:]
+  dark: [text: Color] = [:]
   space_scale: num = 1
   corner_scale: num = 1
   font_scale: num = 1
-) -> Theme { }
+) -> Theme {
+  let lines = self.raw.split("\n")
+  var all: [text: text] = [:]
+  for line in lines {
+    if let at = line.find("=") { all[line.slice(0, at)] = line.slice(at + 1, line.len) }
+  }
+  for name, color in colors { all["light {name}"] = "{color.raw}" }
+  for name, color in dark { all["dark {name}"] = "{color.raw}" }
+  for name, scale in ["space": space_scale, "corners": corner_scale, "fonts": font_scale] {
+    var now = scale
+    if let written = all[name] {
+      let before = read_num(written)
+      if before - before == 0 { now *= before }
+    }
+    // What was made larger and smaller again is the same theme as before.
+    if now == 1 { all.remove(name) } else { all[name] = "{now}" }
+  }
+  var words = lines[0]
+  for name, value in all { words = "{words}\n{name}={value}" }
+  return Theme(words)
+}
 pub view themed(theme: Theme, body: view) { }
 
 theme Plain {
