@@ -381,7 +381,11 @@ pub struct Live<I> {
 impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
     pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+        let shapes = Shapes::new(&module);
+        let saved_states = saved_states(&module);
+        let code = vm.load(0, module);
         let mut live = Live {
+            // After the load, so the names of a module have the same numbers as without these.
             lines: Lines::new(&mut vm),
             vm,
             next: APP + 1,
@@ -396,10 +400,7 @@ impl<I: Interpreter> Live<I> {
             views: Views::new(),
             sources: Sources::new(),
         };
-        let shapes = Shapes::new(&module);
-        let saved = saved_states(&module);
-        let code = live.vm.load(0, module);
-        live.learn(0, &code, &saved, shapes);
+        live.learn(0, &code, &saved_states, shapes);
         live.sources.learn(&code);
         live.versions.push(Version::new(0, code));
         if !live.open_states(out, APP, 0, 0, 0) {
