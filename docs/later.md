@@ -179,6 +179,9 @@ The owner's proposal of 23 December 2026 for an open question of the [spec](spec
 looks of [step 7](plan.md#7-screens-without-a-phone) are designed, and the bytes for fingers in step 9. **How it's written and what it becomes is
 now in [views.md](views.md#motion).**
 
+**Built since then:** [tracks](views.md#tracks), `move` and `rotate`, places to rest, a pager and a sheet that a finger pulls. The points went into the
+change itself and not into a table, [for a reason](screen.md#what-moves-without-the-engine).
+
 **The goal: as flexible as Jetpack Compose, and always smooth.** Motion is described as data and the renderer runs every frame. It
 always has a target, so no frame waits for the engine. Given up on purpose: any code of an app in every frame.
 

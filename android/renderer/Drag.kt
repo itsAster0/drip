@@ -1,5 +1,6 @@
 package drip.renderer
 
+import android.animation.ValueAnimator
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -7,15 +8,86 @@ import android.view.ViewConfiguration
 import kotlin.math.abs
 import kotlin.math.sign
 
-/** A finger that moves over a box which hears drags on [axes]. */
+/** A finger that moves over a box which hears drags on [axes], and where the box comes to rest after that. */
 internal class Drag(private val box: BoxPart, private val screen: Screen, val axes: Int) {
     private val slop = ViewConfiguration.get(box.context).scaledTouchSlop
+    private val slowest = ViewConfiguration.get(box.context).scaledMinimumFlingVelocity.toFloat()
     private var speed: VelocityTracker? = null
     private var finger = 0
     private var startX = 0f
     private var startY = 0f
     var on = false
         private set
+
+    /** It only gets what a scroll inside doesn't need. */
+    var afterScrolls = false
+
+    // Where the box is, to the right and down. A box with places to rest hears one way.
+
+    var x = 0f
+        private set
+    var y = 0f
+        private set
+    private var fromX = 0f
+    private var fromY = 0f
+    private val across = axes == DRAG_ACROSS
+    private val backX = Spring(screen.movers) { put(it, y) }
+    private val backY = Spring(screen.movers) { put(x, it) }
+    private var places = FloatArray(0)
+    private var at = 0
+
+    /** The finger caught it on its way. */
+    private var caught = false
+
+    private fun put(newX: Float, newY: Float) {
+        x = newX
+        y = newY
+        val all = box.followers
+        for (i in all.indices) all[i].moved()
+    }
+
+    fun rest(new: Rest) {
+        val same = places.contentEquals(new.places)
+        if (same && at == new.at) return
+        val glides = same && places.isNotEmpty()
+        places = new.places
+        at = new.at
+        // A finger that holds it goes first, and then it rests in one of the new places.
+        if (on || nested) return
+        if (glides) return glide(0f, 0f)
+        backX.stop()
+        backY.stop()
+        val place = places.getOrElse(at) { 0f }
+        if (across) put(place, 0f) else put(0f, place)
+    }
+
+    /** Goes to its place, from where it is. */
+    private fun glide(speedX: Float, speedY: Float) {
+        val place = places.getOrElse(at) { 0f }
+        val toX = if (across) place else 0f
+        val toY = if (across) 0f else place
+        // Nobody sees it without anything that follows.
+        if (box.followers.isEmpty() || !ValueAnimator.areAnimatorsEnabled()) return put(toX, toY)
+        if (x != toX) backX.go(x, toX, speedX)
+        if (y != toY) backY.go(y, toY, speedY)
+    }
+
+    /** The finger is gone, or never moved it. */
+    private fun settle(speedX: Float, speedY: Float) {
+        if (places.isNotEmpty()) {
+            at = places.next(if (across) x else y, if (across) speedX else speedY, slowest)
+            box.node?.let { screen.events.rests(it, at) }
+        }
+        glide(speedX, speedY)
+    }
+
+    private fun limited(place: Float) = if (places.isEmpty()) place else place.coerceIn(places.first(), places.last())
+
+    fun stop() {
+        backX.stop()
+        backY.stop()
+        put(0f, 0f)
+    }
 
     /** Sees each event before the parts inside do. True once the drag has begun. */
     fun follow(event: MotionEvent): Boolean {
@@ -25,6 +97,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 start(event)
                 speed?.recycle()
                 speed = VelocityTracker.obtain()
+                caught = backX.on || backY.on
+                backX.stop()
+                backY.stop()
+                fromX = x
+                fromY = y
                 // A scroll around the box now leaves this direction to it.
                 box.startNestedScroll(
                     (if (axes and DRAG_ACROSS != 0) View.SCROLL_AXIS_HORIZONTAL else 0) or
@@ -44,8 +121,9 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         speed?.addOnScreen(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_MOVE -> if (on) {
+                carry(event)
                 tell(1, event)
-            } else if (passed(event)) {
+            } else if (box.nestedScrollAxes == 0 && passed(event)) {
                 on = true
                 // It begins at the edge of the slop, so that only this much is lost however quick the finger is.
                 val x = event.screenX(finger) - startX
@@ -53,6 +131,7 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
                 start(event)
                 if (abs(x) >= abs(y)) startX -= x - slop * sign(x) else startY -= y - slop * sign(y)
                 box.parent?.requestDisallowInterceptTouchEvent(true)
+                carry(event)
                 tell(0, event)
             }
             MotionEvent.ACTION_UP -> end(2, event)
@@ -60,6 +139,11 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         }
         return on
     }
+
+    private fun carry(event: MotionEvent) = put(
+        if (axes and DRAG_ACROSS != 0) limited(fromX + event.screenX(finger) - startX) else 0f,
+        if (axes and DRAG_DOWN != 0) limited(fromY + event.screenY(finger) - startY) else 0f,
+    )
 
     private fun start(event: MotionEvent) {
         startX = event.screenX(finger)
@@ -74,19 +158,75 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     }
 
     private fun end(state: Int, event: MotionEvent) {
-        if (on) tell(state, event)
+        val was = on
         on = false
+        if (was) tell(state, event)
+        if (was || caught) if (state == 3) settle(0f, 0f) else settle(speedX(), speedY())
+        caught = false
         speed?.recycle()
         speed = null
         box.stopNestedScroll()
     }
 
+    private fun speedX() = speed?.getXVelocity(finger) ?: 0f
+    private fun speedY() = speed?.getYVelocity(finger) ?: 0f
+
     private fun tell(state: Int, event: MotionEvent) {
         val node = box.node ?: return
         speed?.computeCurrentVelocity(1000, screen.fastest)
-        val across = speed?.getXVelocity(finger) ?: 0f
-        val down = speed?.getYVelocity(finger) ?: 0f
-        screen.events.drag(node, state, event.screenX(finger) - startX, event.screenY(finger) - startY, across, down)
+        screen.events.drag(node, state, event.screenX(finger) - startX, event.screenY(finger) - startY, speedX(), speedY())
+    }
+
+    // A scroll inside
+
+    private var nested = false
+    private var flingX = 0f
+    private var flingY = 0f
+
+    fun shares(axes: Int) = afterScrolls && places.isNotEmpty() &&
+        axes and (if (across) View.SCROLL_AXIS_HORIZONTAL else View.SCROLL_AXIS_VERTICAL) != 0
+
+    /** Moves by as much as there is room for, and says how much that was. A scroll counts the other way than a finger. */
+    private fun give(by: Int): Int {
+        val old = if (across) x else y
+        val new = limited(old - by)
+        if (new == old) return 0
+        if (!nested) {
+            nested = true
+            backX.stop()
+            backY.stop()
+            box.node?.let { screen.events.drag(it, 0, 0f, 0f, 0f, 0f) }
+        }
+        if (across) put(new, 0f) else put(0f, new)
+        return Math.round(old - new)
+    }
+
+    /** A sheet that isn't all the way open goes there before the list in it moves. */
+    fun before(x: Int, y: Int, used: IntArray) {
+        val by = if (across) x else y
+        if (by > 0) used[if (across) 0 else 1] = give(by)
+    }
+
+    fun after(x: Int, y: Int) {
+        give(if (across) x else y)
+    }
+
+    /** The list doesn't fly while the sheet is on its way. */
+    fun flung(x: Float, y: Float): Boolean {
+        val place = if (across) this.x else this.y
+        if (!nested || places.any { abs(it - place) < 0.5f }) return false
+        flingX = -x
+        flingY = -y
+        return true
+    }
+
+    fun left() {
+        if (!nested) return
+        nested = false
+        box.node?.let { screen.events.drag(it, 2, 0f, 0f, flingX, flingY) }
+        settle(flingX, flingY)
+        flingX = 0f
+        flingY = 0f
     }
 }
 

@@ -282,14 +282,12 @@ view Notes(count: int) {
 
 ### Tracks
 
-Not built yet. An app that uses one, or `move`, `move_down` or `rotate`, is told so when it's built, because it would do nothing.
-
-[What was decided](later.md#motion) is that motion is data, written with normal functions. They give a `Moving`, and `opacity`, `scale`, `move`,
-`move_down` and `rotate` in a look take one. A number still stands for itself, as `width: 8` does.
+Motion is data, [written with normal functions](later.md#motion). They give a `Moving`, and `opacity`, `scale`, `move`, `move_down` and `rotate` in a
+look take one. A number still stands for itself, as `width: 8` does.
 
 ```
 view Badge(count: int) {
-  box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1])) { text("{count}") }
+  box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: count)) { text("{count}") }
 }
 
 fn lean(t: num) -> num { 40 * t * (1 - t) }
@@ -304,27 +302,30 @@ screen Stops(names: [text]) {
   box(opacity: scroll.follow([0: 1, 120: 0])) { text("Stops", .title) }
   list(names, scroll: scroll) { name => text(name) }
 }
-
-pub behavior Sheet(closed: () -> nil) {
-  let drag = drag(.Upright, rest: [0, 320, 640])
-  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
-  on drag.end { place => if place == 640 { closed() } }
-}
 ```
 
 | | What it becomes |
 |---|---|
 | `steps(time, points)` | A track over time. The points are in percent of it |
-| `over(time, f)` | The same. `f` is worked out at 64 places while drawing, and only the points go out |
-| `drag.follow(points)`, `scroll.follow(points)` | A track over how far the finger went or the list is scrolled |
-| `rest: [0, 320, 640]` | Goes along with the drag. The renderer takes the nearest one in the way of the finger, moves there with a spring and tells which |
+| `over(time, f)` | The same. `f` is worked out at 65 places while drawing, and only the points go out |
+| `repeat: true` | For both: it begins again at its end. `loading` and `skeleton` use it |
+| `again: count` | For both: it runs once more when this number is another one. Without it, it runs when the part comes |
+| `scrolled()`, `scroll.follow(points)` | A track over how far a `list` or a `scroll` with `scroll: scroll` is scrolled |
+| `pager(items, at) { at => .. } { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
 
-- **A track is a list of points** for an input. Tracks are a table for the renderer, as motions are, so the same one is there once.
-- The points are drawn with straight lines between them, so nothing runs in a frame. `less_motion` leaves out all but what follows a finger.
-- `move` is across and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle.
+- **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
+  all but what follows a finger.
+- `move` is towards the end of a line and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle, clockwise. They
+  move only what is seen: the others keep their places.
+- **Only a box has these**, as with `enter: .fade`. A `text` goes into a `box`.
+- **`scrolled()` is a number that the compiler gives to this call**, and no state. What follows it takes the closest list with that number: in its own view,
+  or else in one around it. So the header and the list can be in two views, and a screen that is there twice has no mix-up.
+- **A `pager` stays where the finger brought it** when it's drawn again with the same `at`, as a field keeps what was typed. It draws all its pages, so it
+  is for a few and not for a thousand.
+- **A finger pulls a `sheet` down and away**, which calls its `close`. A list in it goes first. When `close` doesn't close it, it comes back.
 
-These need new bytes in [screen.md](screen.md): a table of tracks, for a node which value follows which track, for a drag its places
-to rest. Shaders and parts that two screens share come [later](later.md#motion).
+Not built yet: a drag that a script names, as `let drag = drag(.Upright, rest: [0, 320, 640])`, with `drag.follow` and `move_down: drag.y`. The bytes and the
+renderer have it. Shaders and parts that two screens share come [later](later.md#motion).
 
 ## Tests
 
@@ -366,9 +367,9 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet. `pager`, which needs places to rest.
+- **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
-  make a `date` from numbers yet. `loading` stands still until there is motion.
+  make a `date` from numbers yet.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what

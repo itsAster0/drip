@@ -20,10 +20,11 @@ import kotlin.math.max
  * Scrolls one way, with the physics and the edges of Android's own `ScrollView`. Scroll boxes inside each other, and views
  * from plugins, agree through Android's nested scrolling: the inner one goes first and passes on what it can't use.
  */
-internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle) {
+internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollViewStyle), Source {
     override val access = Access(this, screen)
 
     private var across = false
+    val sideways get() = across
     private var insideWidth = 0
     private var insideHeight = 0
 
@@ -48,6 +49,37 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     private var startX = 0f
     private var startY = 0f
     private var speed: VelocityTracker? = null
+
+    override val followers = ArrayList<BoxPart>(0)
+    override fun way(along: Int) = offset.toFloat()
+
+    // The places where it stops, as the pages of a pager.
+    private var places = FloatArray(0)
+    private var at = 0
+    private var wishes = false
+    private val snap = Spring(screen.movers) { move(Math.round(it)) }
+
+    fun rest(new: Rest) {
+        // Another width moves all places. The page stays, and at once.
+        wishes = at != new.at && places.contentEquals(new.places) && settled != 0
+        places = new.places
+        at = new.at
+        if (!dragging && !wishes) snap.stop()
+    }
+
+    /** Goes to one of its places. Says whether it has any. */
+    private fun rests(speed: Float): Boolean {
+        if (places.isEmpty()) return false
+        at = places.next(offset.toFloat(), speed, slowest.toFloat())
+        node?.let { screen.events.rests(it, at) }
+        glide(speed)
+        return true
+    }
+
+    private fun glide(speed: Float) {
+        val to = places[at]
+        if (ValueAnimator.areAnimatorsEnabled()) snap.go(offset.toFloat(), to, speed) else move(Math.round(to))
+    }
 
     private val offset get() = if (across) scrollX else scrollY
     private val length get() = if (across) width else height
@@ -100,6 +132,10 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         byY = 0
         carried += by
         if (by != 0 || offset > range) move(offset + by)
+        if (places.isNotEmpty() && !dragging) {
+            if (wishes) glide(0f) else if (!snap.on) move(Math.round(places[at]))
+            wishes = false
+        }
         // The keyboard takes space from the field that opened it.
         if (length < settled) findFocus()?.let { it.requestRectangleOnScreen(Rect(0, 0, it.width, it.height)) }
         settled = length
@@ -127,6 +163,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     override fun onScrollChanged(x: Int, y: Int, oldX: Int, oldY: Int) {
         super.onScrollChanged(x, y, oldX, oldY)
         if (heard && this !in screen.scrolled) screen.scrolled += this
+        for (i in followers.indices) followers[i].moved()
     }
 
     /** Called before a frame is drawn, so at most once for each. */
@@ -202,7 +239,8 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         speed = VelocityTracker.obtain()
         speed?.addOnScreen(event)
         // A finger on something that moves stops it, and isn't a tap on what is under it.
-        dragging = moves() || held(before) || held(after)
+        dragging = moves() || snap.on || held(before) || held(after)
+        snap.stop()
         if (dragging) parent?.requestDisallowInterceptTouchEvent(true)
         scroller.abortAnimation()
         startNestedScroll(axis)
@@ -267,11 +305,18 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
                     speed?.addOnScreen(event)
                     speed?.computeCurrentVelocity(1000, screen.fastest)
                     val velocity = -((if (across) speed?.getXVelocity(finger) else speed?.getYVelocity(finger)) ?: 0f).toInt()
-                    if (abs(velocity) > slowest) release(velocity)
+                    if (places.isEmpty()) {
+                        if (abs(velocity) > slowest) release(velocity)
+                    } else if (!dispatchNestedPreFling(if (across) velocity.toFloat() else 0f, if (across) 0f else velocity.toFloat())) {
+                        rests(velocity.toFloat())
+                    }
                 }
                 end()
             }
-            MotionEvent.ACTION_CANCEL -> end()
+            MotionEvent.ACTION_CANCEL -> {
+                if (dragging) rests(0f)
+                end()
+            }
         }
         return true
     }
@@ -298,17 +343,23 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     /** Moves by a finger. First an edge that is pulled goes back, then this box moves, and the rest is for the one around it. */
     private fun drag(way: Int, event: MotionEvent) {
         val side = if (across) event.y / max(1, height) else event.x / max(1, width)
-        val left = way - giveBack(way, side)
+        var left = way - giveBack(way, side)
+        // A sheet around it goes up before the list in it moves.
+        taken.fill(0)
+        if (across) dispatchNestedPreScroll(left, 0, taken, null) else dispatchNestedPreScroll(0, left, taken, null)
+        left -= taken[if (across) 0 else 1]
         val was = offset
         move(was + left)
         val used = offset - was
         val rest = left - used
-        val taken = if (across) dispatchNestedScroll(used, 0, rest, 0, null) else dispatchNestedScroll(0, used, 0, rest, null)
-        if (rest == 0 || range == 0 || taken) return
+        val passed = if (across) dispatchNestedScroll(used, 0, rest, 0, null) else dispatchNestedScroll(0, used, 0, rest, null)
+        if (rest == 0 || range == 0 || passed) return
         val part = abs(rest).toFloat() / max(1, length)
         if (rest < 0) pull(before, part, if (across) 1 - side else side) else pull(after, part, if (across) side else 1 - side)
         postInvalidateOnAnimation()
     }
+
+    private val taken = IntArray(2)
 
     private fun pull(edge: EdgeEffect, part: Float, side: Float) {
         if (Build.VERSION.SDK_INT >= 31) edge.onPullDistance(part, side) else edge.onPull(part, side)
@@ -353,6 +404,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         val used = offset - was
         if (across) dispatchNestedScroll(used, 0, rest - used, 0, null) else dispatchNestedScroll(0, used, 0, rest - used, null)
     }
+
+    override fun onNestedPreScroll(target: View, x: Int, y: Int, used: IntArray) {
+        dispatchNestedPreScroll(x, y, used, null)
+    }
+
+    override fun onNestedPreFling(target: View, x: Float, y: Float) = dispatchNestedPreFling(x, y)
 
     override fun onNestedFling(target: View, x: Float, y: Float, consumed: Boolean): Boolean {
         if (consumed) return false
@@ -442,6 +499,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             AccessibilityAction.ACTION_SCROLL_UP.id, AccessibilityAction.ACTION_SCROLL_LEFT.id -> -1
             else -> return super.performAccessibilityAction(action, arguments)
         }
+        if (places.isNotEmpty()) return rests(way * (slowest + 1f))
         val to = (offset + way * length).coerceIn(0, range)
         if (to == offset) return false
         scroll(to, true)
@@ -451,6 +509,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
     override fun reset() {
         super.reset()
         scroller.abortAnimation()
+        snap.stop()
+        places = FloatArray(0)
+        at = 0
+        wishes = false
+        followers.clear()
         heard = false
         wish = null
         byX = 0

@@ -363,6 +363,10 @@ records! {
         shadow_color: Color,
         opacity: f32 = 0.0 to 1.0,
         scale: f32 = 0.0 to 1000.0,
+        /// To the right and down from its place.
+        shift: [f32; 2] = -1_000_000.0 to 1_000_000.0,
+        /// Degrees, clockwise around the middle.
+        turn: f32 = -1_000_000.0 to 1_000_000.0,
         blur: f32 = 0.0 to 100_000.0,
         cut_off: bool,
         pressed: Option<Pressed>,
@@ -445,6 +449,8 @@ impl Default for Look {
             shadow_color: Color::None,
             opacity: 1.0,
             scale: 1.0,
+            shift: [0.0; 2],
+            turn: 0.0,
             blur: 0.0,
             cut_off: false,
             pressed: None,
@@ -629,6 +635,11 @@ pub enum Event {
         node: u32,
         size: Option<[i32; 2]>,
     },
+    /// A finger has let go, and the part goes to this one of its places to rest.
+    Rests {
+        node: u32,
+        place: u16,
+    },
 }
 
 impl Event {
@@ -680,6 +691,10 @@ impl Event {
                 };
                 Event::Pictured { node, size }
             }
+            11 => Event::Rests {
+                node: Wire::get(r)?,
+                place: Wire::get(r)?,
+            },
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

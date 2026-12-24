@@ -450,6 +450,110 @@ fn a_scroll_is_as_large_inside_as_its_children() {
     check_screen(&tree, &screen);
 }
 
+/// A header follows the list below it, a card its own finger, and a pager stops at its pages.
+#[test]
+fn what_follows_and_where_it_rests() {
+    for right_to_left in [false, true] {
+        let mut tree = Tree::new();
+        tree.set_window(300, 400, 2.0, right_to_left);
+        let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+        let header = put(&mut tree, WINDOW, Kind::Column, sized(FILL, Size::Fixed(20.0)));
+        let list = put(&mut tree, WINDOW, Kind::Scroll { across: false }, sized(FILL, FILL));
+        let pager = put(
+            &mut tree,
+            WINDOW,
+            Kind::Scroll { across: true },
+            sized(FILL, Size::Fixed(50.0)),
+        );
+        let pages = [0; 3].map(|_| {
+            put(
+                &mut tree,
+                pager,
+                Kind::Box,
+                sized(Size::Part(1.0), Size::Fixed(50.0)),
+            )
+        });
+        let card = put(&mut tree, WINDOW, Kind::Box, sized(FILL, Size::Fixed(9.0)));
+        let fades = |along| Follow {
+            what: Changes::Opacity,
+            along,
+            again: false,
+            points: vec![[120.0, 0.0], [0.0, 1.0]],
+        };
+        tree.set_follows(header, vec![fades(Along::Scroll(list))])
+            .unwrap();
+        tree.set_hears(card, hears::DRAG_ACROSS).unwrap();
+        tree.set_follows(card, vec![fades(Along::FingerAcross(card))])
+            .unwrap();
+        let rest = |places, at| Some(Rest { places, at });
+        tree.set_places(card, rest(Places::At(vec![0.0, 80.0]), 1))
+            .unwrap();
+        tree.set_places(pager, rest(Places::Children, 1)).unwrap();
+        // Neither a text nor a scroll follows anything, and the window rests nowhere.
+        assert!(tree.set_follows(list, vec![]).is_err());
+        assert!(tree.set_places(WINDOW, None).is_err());
+        assert!(tree.set_places(card, rest(Places::Children, 0)).is_err());
+
+        let mut screen = Screen::new();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        check_screen(&tree, &screen);
+        // The points are in order, and a box without a look exists because of them.
+        let follow = &screen.nodes[&header].follows[0];
+        assert_eq!(follow.points, [[0.0, 1.0], [120.0, 0.0]]);
+        assert_eq!(
+            screen.nodes[&pager].rest,
+            Some((vec![0.0, 300.0, 600.0], 1))
+        );
+        // The second place is on the left where reading goes from right to left.
+        let card_rests = if right_to_left {
+            (vec![-80.0, 0.0], 0)
+        } else {
+            (vec![0.0, 80.0], 1)
+        };
+        assert_eq!(screen.nodes[&card].rest, Some(card_rests));
+
+        let rests = |node: Id, place: u16| {
+            [&[11][..], &node.to_le_bytes(), &place.to_le_bytes()].concat()
+        };
+        // The last page is all the way to the left there.
+        let (raw, page) = if right_to_left { (0, 2) } else { (2, 2) };
+        let told = tree.deliver(&rests(pager, raw)).unwrap();
+        assert_eq!(told, Some(Event::Rests { node: pager, place: page }));
+        // The renderer is there already, and nothing has to be said.
+        tree.set_places(pager, rest(Places::Children, 2)).unwrap();
+        assert!(tree.present(ruler).unwrap().is_empty());
+        assert_eq!(tree.deliver(&rests(pager, 9)), Ok(None));
+        // One that never got a place can't say this.
+        assert_eq!(tree.deliver(&rests(list, 0)), Ok(None));
+
+        // Another width moves all places.
+        tree.remove(pages[0]).unwrap();
+        tree.set_window(200, 400, 2.0, right_to_left);
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        check_screen(&tree, &screen);
+        let (places, _) = screen.nodes[&pager].rest.clone().unwrap();
+        assert_eq!(places, [0.0, 200.0]);
+
+        // What was followed leaves, and comes back.
+        let away = tree.add(Kind::Column);
+        tree.insert(away, 0, list).unwrap();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        assert!(screen.nodes[&header].follows.is_empty());
+        tree.insert(WINDOW, 1, list).unwrap();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        assert_eq!(screen.nodes[&header].follows.len(), 1);
+        tree.set_follows(header, vec![]).unwrap();
+        tree.set_places(card, None).unwrap();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        check_screen(&tree, &screen);
+        assert_eq!(screen.nodes[&card].rest, None);
+        tree.begin_again();
+        let mut other = Screen::new();
+        other.apply(&tree.present(ruler).unwrap()).unwrap();
+        check_screen(&tree, &other);
+    }
+}
+
 /// The one before says where its scrolls are, also those that nobody hears.
 #[test]
 fn another_renderer_goes_on_where_the_last_one_was() {
@@ -1138,7 +1242,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let _ = tree.set_look(id, rng.percent(60).then_some(look));
         }
         16 => {
-            let _ = tree.set_hears(id, [0, 1, 2, 16][rng.below(4)]);
+            let _ = tree.set_hears(id, [0, 1, 2, 4, 40, 16][rng.below(6)]);
             let says = Says {
                 state: rng.below(3) as u8,
                 ..Says::default()
@@ -1147,6 +1251,27 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
+        }
+        18 if rng.percent(60) => {
+            let to = rng.pick(known);
+            let number = |rng: &mut Rng| rng.below(300) as f32 - 100.0;
+            let follow = Follow {
+                what: rng.pick(&[Changes::Opacity, Changes::Across, Changes::Turn]),
+                along: rng.pick(&[Along::Time(3), Along::FingerAcross(to), Along::Scroll(to)]),
+                again: rng.percent(20),
+                points: (0..rng.below(4))
+                    .map(|_| [number(rng), number(rng)])
+                    .collect(),
+            };
+            let some = rng.percent(80);
+            let _ = tree.set_follows(id, if some { vec![follow] } else { vec![] });
+            let places = if rng.percent(50) {
+                Places::Children
+            } else {
+                Places::At((0..rng.below(4)).map(|_| number(rng)).collect())
+            };
+            let at = rng.below(4);
+            let _ = tree.set_places(to, rng.percent(80).then_some(Rest { places, at }));
         }
         18 => {
             let _ = tree.set_own_size(id, [rng.below(300) as i32, rng.below(300) as i32]);
@@ -1233,6 +1358,8 @@ fn noticed(screen: &Screen) -> String {
             }
             // Where the user has scrolled to isn't in the tree.
             (node.kids, node.parent, node.scrolled) = (Vec::new(), None, [0; 2]);
+            // Those have numbers of other nodes in them. `check_screen` looks at them.
+            (node.follows, node.rest) = (Vec::new(), None);
             *out += &format!("{:1$}{node:?}\n", "", depth);
             add(screen, kid, [0; 2], depth + 1, out);
         }
@@ -1289,6 +1416,10 @@ fn check_screen(tree: &Tree, screen: &Screen) {
                 paint.look.now.as_deref().cloned().unwrap_or_default()
             );
             assert_eq!(shown.hears, paint.hears.now);
+            assert_eq!(shown.follows, tree.follows(slot(kid)));
+            let places: Vec<f32> = tree.places(slot(kid)).iter().map(|it| it.0).collect();
+            let rests = shown.rest.as_ref().map_or(&[][..], |it| &it.0);
+            assert_eq!(rests, places);
             assert_eq!(
                 shown.says,
                 paint.says.now.as_deref().cloned().unwrap_or_default()
@@ -1313,7 +1444,7 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
         let mut dropped: Vec<Id> = Vec::new();
         for round in 0..40 {
             let before: Vec<Id> = screen.nodes.keys().copied().collect();
-            for _ in 0..1 + rng.below(if round == 0 { 90 } else { 5 }) {
+            for _ in 0..1 + rng.below(if round == 0 { 110 } else { 5 }) {
                 random_change(&mut tree, &mut rng, &mut known);
             }
             let mut ruler = Ruler::default();
@@ -1843,6 +1974,8 @@ fn the_bytes_of_present_are_those_of_the_docs() {
     add(&[
         &one,
         &one,
+        // Moved by nothing and not turned, and no blur.
+        &[0; 12],
         &[0; 4],
         &[0],
         &[1],
@@ -1933,6 +2066,10 @@ fn events() -> Vec<(Vec<u8>, Event)> {
             Event::Focus { node: 5, on: true },
         ),
         (vec![8], Event::Back),
+        (
+            [&[11][..], &five, &[2, 0]].concat(),
+            Event::Rests { node: 5, place: 2 },
+        ),
         (
             [
                 &[9][..],

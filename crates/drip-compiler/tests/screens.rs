@@ -4,7 +4,7 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Content, Shown, WINDOW, hears};
+use drip_engine::layout::{Along, Changes, Content, Shown, WINDOW, hears};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -1183,6 +1183,121 @@ fn a_dialog_lies_over_the_screen() {
     phone.live.deliver(&mut phone.said, &bytes).unwrap();
     phone.draw();
     assert!(!phone.has("Really?"));
+}
+
+const MOVES: &str = r#"
+state count = 0
+state at = 0
+state asks = false
+fn lean(t: num) -> num { 40 * t * (1 - t) }
+screen Home() {
+  let where = scrolled()
+  box(opacity: where.follow([0: 1, 120: 0]), rotate: 15) { text("Title") }
+  box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: count)) { text("{count}") }
+  box(rotate: over(600ms, lean, repeat: true), move: 8) { text("Bell") }
+  button("More") { count += 1 }
+  button("Open") { asks = true }
+  Inside(where)
+  pager([10, 20, 30], at, new => { at = new }) { it => text("Page {it}") }
+  text("at {at}")
+  sheet(asks, () => { asks = false }) { text("A sheet") }
+}
+view Inside(where: Scrolled) {
+  scroll(scroll: where) { text("Below") }
+}
+fn main() { open(Home()) }
+"#;
+
+/// The box around the node with this text.
+fn around(phone: &Phone, what: &str) -> Shown {
+    let screen = &phone.window.screen;
+    let mut at = screen.nodes[&node_of(phone, what)].parent.unwrap();
+    while screen.nodes[&at].follows.is_empty() && screen.nodes[&at].rest.is_none() {
+        at = screen.nodes[&at].parent.unwrap_or_else(|| panic!("{screen}"));
+    }
+    screen.nodes[&at].clone()
+}
+
+#[test]
+fn what_moves_goes_to_the_renderer_as_points() {
+    let mut phone = Phone::new(MOVES);
+    let title = around(&phone, "Title");
+    let below = phone.window.screen.nodes.iter();
+    let scrolls = below.filter(|it| it.1.scroll.is_some_and(|it| !it.0));
+    let [scroll] = scrolls.map(|it| *it.0).collect::<Vec<_>>()[..] else {
+        panic!("{}", phone.window.screen);
+    };
+    // It's told in another view, and comes later.
+    assert_eq!(title.follows[0].along, Along::Scroll(scroll));
+    assert_eq!(title.follows[0].points, [[0.0, 1.0], [120.0, 0.0]]);
+    assert_eq!(title.look.turn, 15.0);
+    let count = around(&phone, "0");
+    assert_eq!(count.follows[0].what, Changes::Scale);
+    assert_eq!(count.follows[0].along, Along::Time(0));
+    assert_eq!(
+        count.follows[0].points,
+        [[0.0, 0.0], [240.0, 1.2], [400.0, 1.0]]
+    );
+    let bell = around(&phone, "Bell");
+    let points = &bell.follows[0].points;
+    assert_eq!((points.len(), points[32]), (65, [300.0, 10.0]));
+    assert!(bell.follows[0].again && bell.look.shift == [8.0, 0.0]);
+
+    // The same track isn't sent again, and with another number it begins again.
+    phone.press("More", "");
+    assert_eq!(around(&phone, "1").follows[0].along, Along::Time(1));
+    assert_eq!(around(&phone, "Bell").follows, bell.follows);
+}
+
+fn rests(phone: &mut Phone, what: &str, place: u16) {
+    let screen = &phone.window.screen;
+    let mut at = node_of(phone, what);
+    while screen.nodes[&at].rest.is_none() {
+        at = screen.nodes[&at].parent.expect("something that rests");
+    }
+    let mut event = vec![11];
+    event.extend(at.to_le_bytes());
+    event.extend(place.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+}
+
+#[test]
+fn a_pager_says_where_it_is() {
+    let mut phone = Phone::new(MOVES);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 400.0, 800.0], 0)));
+    // It is told once where it came to rest, and no script runs before that.
+    let drawn = phone.live.views.drawn;
+    rests(&mut phone, "Page 10", 2);
+    assert!(phone.has("at 2"));
+    assert_eq!(phone.live.views.drawn, drawn + 1);
+    // Drawing something else leaves it there.
+    phone.press("More", "");
+    assert!(phone.has("at 2"));
+}
+
+#[test]
+fn a_finger_pulls_a_sheet_away() {
+    let mut phone = Phone::new(MOVES);
+    phone.press("Open", "");
+    let sheet = around(&phone, "A sheet");
+    let (places, at) = sheet.rest.clone().unwrap();
+    assert_eq!((places, at), (vec![0.0, sheet.place[3] as f32], 0));
+    assert_eq!(sheet.hears, hears::TAP | hears::DRAG_DOWN | hears::AFTER_SCROLLS);
+    // Back where it was.
+    rests(&mut phone, "A sheet", 0);
+    assert!(phone.has("A sheet"));
+    rests(&mut phone, "A sheet", 1);
+    assert!(!phone.has("A sheet"), "{}", phone.window.screen);
+
+    // One that doesn't close comes back.
+    let stays = MOVES.replace("() => { asks = false }", "() => { count += 1 }");
+    let mut phone = Phone::new(&stays);
+    phone.press("Open", "");
+    rests(&mut phone, "A sheet", 1);
+    assert!(phone.has("1"));
+    assert_eq!(around(&phone, "A sheet").rest.unwrap().1, 0);
 }
 
 /// Otherwise a tap that is meant for a tab would hit the toast.

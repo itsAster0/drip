@@ -884,21 +884,24 @@ pub enum Shadow { Depth(depth: num), None }
 pub enum Align { Start, Center, End, Stretch }
 pub enum Justify { Start, Center, End, Between, Around }
 pub enum Motion { None, Fade, Slide, Grow }
-pub enum Moving { Is(is: num), On(track: Track) }
+/// A number, or one that moves along a track. The words of a track are for the engine: which list it follows or 0 for the time, what begins it
+/// again, whether it repeats, and then places and values in turns.
+pub enum Moving { Is(is: num), On(track: text) }
 
-/// Values at some places of what it runs along. Between two places they are mixed.
-pub type Track { along: Along, points: [int: num], repeat: bool }
-pub enum Along { Time(time: duration), Finger(finger: int), Scroll(scroll: int) }
-
-/// Changes by itself. The points are in percent of the time.
-pub fn steps(time: duration, points: [int: num], repeat: bool = false) -> Moving {
-  Moving.On(Track { along: Along.Time(time), points, repeat })
+fn track(along: int, again: int, repeat: bool, points: [int: num], unit: num) -> Moving {
+  var words = "{along} {again} {if repeat { 1 } else { 0 }}"
+  for at, value in points { words = "{words} {at * unit} {value}" }
+  return Moving.On(words)
+}
+/// Changes by itself. The points are in percent of the time. It runs when the part comes, and once more whenever `again` is another number.
+pub fn steps(time: duration, points: [int: num], repeat: bool = false, again: int = 0) -> Moving {
+  track(0, again, repeat, points, time / 1ms / 100)
 }
 /// Changes by a function, which gets a number from 0 to 1. It is worked out at 64 places before it moves.
-pub fn over(time: duration, of: (num) -> num, repeat: bool = false) -> Moving {
+pub fn over(time: duration, of: (num) -> num, repeat: bool = false, again: int = 0) -> Moving {
   var points: [int: num] = [:]
   for at in 0..65 { points[at] = of(at / 64) }
-  return Moving.On(Track { along: Along.Time(time), points, repeat })
+  return track(0, again, repeat, points, time / 1ms / 64)
 }
 
 type Look {
@@ -1024,7 +1027,10 @@ pub look choice.track { fill: .line  corners: .button  pad: 4  gap: 4  width: .f
 pub look choice.option { width: .fill  pad: .small  corners: 8  align: .center  selected { fill: .card } }
 pub look progress { fill: .line  height: 6  corners: 3  width: .fill }
 pub look progress.done { fill: .accent  height: 6  corners: 3  transition: 200ms }
-pub look skeleton { fill: .line  height: 16  corners: 8  width: .fill }
+pub look skeleton {
+  fill: .line  height: 16  corners: 8  width: .fill
+  opacity: steps(1400ms, [0: 1, 50: 0.4, 100: 1], repeat: true)
+}
 pub look tabs.tab { pad: .medium  width: .fill  align: .center  gap: .small  ink: .hint  selected { ink: .accent } }
 pub look tabs.line { height: 2  width: .fill  selected { fill: .accent } }
 pub look top_bar { width: .fill  pad: .medium }
@@ -1059,7 +1065,7 @@ pub view input(
   set: (text) -> nil
 ) { }
 /// Can be moved when what is inside has no room.
-pub view scroll(across: bool = false, body: view) { }
+pub view scroll(across: bool = false, scroll: Scrolled? = nil, body: view) { }
 
 pub view column(body: view) { }
 pub view row(body: view) { }
@@ -1088,6 +1094,8 @@ behavior Slide(value: num, from: num, to: num, set: (num) -> nil) {
   on drag.began { began = value }
   on drag.moved { set(max(from, min(to, began + drag.x / drag.width * (to - from)))) }
 }
+// A finger pulls the part around it down and away. What scrolls inside goes first.
+view swipe(close: () -> nil) { }
 
 /// A thin line between parts.
 pub view divider() { says(.None) }
@@ -1199,10 +1207,20 @@ pub view avatar(name: text) {
   says(.Image, name)
   text(initials(name))
 }
-pub view loading() { text(tr("Loading")) }
+pub view loading() {
+  box(opacity: steps(1400ms, [0: 1, 50: 0.4, 100: 1], repeat: true)) { text(tr("Loading")) }
+}
 
 pub view list<T>(items: [T], scroll: Scrolled? = nil, row: (T) -> view) { }
-pub view pager<T>(items: [T], body: (T) -> view) { }
+fn no_page(at: int) { return }
+/// Pages next to each other, one at a time. A finger moves them, and `set` hears which one it is then. Another `at` goes there.
+pub view pager<T>(items: [T], at: int = 0, set: (int) -> nil = no_page, body: (T) -> view) {
+  pages(at, set) {
+    for one in items { box(width: .Part(1)) { body(one) } }
+  }
+}
+// Rests at each of its children.
+view pages(at: int, set: (int) -> nil, body: view) { }
 /// Shows the chosen option. A tap opens a screen with all of them.
 pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
   button(label(value)) {
@@ -1255,12 +1273,13 @@ pub view menu(open: bool, close: () -> nil, body: view) {
   }
 }
 pub view popover(open: bool, close: () -> nil, body: view) { }
-/// Like a `dialog`, at the bottom of the screen.
+/// Like a `dialog`, at the bottom of the screen. A finger can pull it down and away.
 pub view sheet(open: bool, close: () -> nil, body: view) {
   if open {
     above(close, justify: .end) {
       card(.panel) {
         tap { }
+        swipe(close)
         body()
       }
     }
@@ -1284,6 +1303,14 @@ pub fn moved(self: Drag) -> Event<nil> { }
 pub fn end(self: Drag) -> Event<num> { }
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 /// How far a list is scrolled.
-pub type Scrolled { }
+pub enum Scrolled { At(at: int) }
+/// For the `scroll` of a `list` or a `scroll`.
 pub fn scrolled() -> Scrolled { }
-pub fn follow(self: Scrolled, points: [int: num]) -> Moving { }
+// The compiler gives each `scrolled()` a number of its own.
+fn scrolled_as(number: int) -> Scrolled { Scrolled.At(number) }
+fn scroll_number(of: Scrolled?) -> int {
+  let it = of else { return 0 }
+  match it { .At(at) => { return at } }
+}
+/// A value for each of these places. Between two of them it's mixed, and outside it stays.
+pub fn follow(self: Scrolled, points: [int: num]) -> Moving { track(scroll_number(self), 0, false, points, 1) }

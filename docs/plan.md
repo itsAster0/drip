@@ -213,8 +213,8 @@ real script is taken out again.
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
-- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
-      Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest
+- [x] [What moves without the engine](screen.md#what-moves-without-the-engine): tracks, moving and turning, places to rest, `pager`, and a sheet that a finger pulls
+- [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first a drag that a script names, and fields for signing in. Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept

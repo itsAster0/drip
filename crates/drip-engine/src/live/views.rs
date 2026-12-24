@@ -8,7 +8,7 @@ mod tree;
 use super::looks::{Kind as LookKind, Looks};
 use super::sources::Seen;
 use super::told::Tale;
-use crate::layout::{self, Id, Tree, WINDOW};
+use crate::layout::{self, Follow, Id, Places, Rest, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use list::Rows;
@@ -18,6 +18,14 @@ use ons::{On, When};
 const CALL: &str = "call () -> nil";
 /// The one for the block of a field.
 const TYPED: &str = "call (text) -> nil";
+/// The one for a function that takes the number of a page.
+const PAGED: &str = "call (int) -> nil";
+
+/// A sheet is where it belongs, and a finger can pull it to where nobody sees it.
+const AWAY: Rest = Rest {
+    places: Places::Away,
+    at: 0,
+};
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
@@ -60,6 +68,10 @@ enum Means {
     On(When),
     /// A finger moves the part around it.
     Drag,
+    /// A finger pulls the part around it away.
+    Swipe,
+    /// Rests at each of its children.
+    Pages,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -78,12 +90,12 @@ enum Means {
 impl Means {
     fn holds(self) -> bool {
         use Means::*;
-        matches!(self, Holder(_) | Card | Dressed | Themed | Above)
+        matches!(self, Holder(_) | Card | Dressed | Themed | Above | Pages)
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 41] = {
+const MEANS: [(&str, Means); 43] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -106,6 +118,8 @@ const MEANS: [(&str, Means); 41] = {
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
+        ("draw.swipe", Means::Swipe),
+        ("draw.pages", Means::Pages),
         ("on.open", Means::On(When::Open)),
         ("on.every", Means::On(When::Every)),
         ("on.change", Means::On(When::Change)),
@@ -286,6 +300,10 @@ pub struct Views {
     says: Vec<(Id, u32)>,
     /// What a finger moves now.
     slid: Option<Slid>,
+    /// What follows a track, and the view that it's in.
+    trails: Vec<(Id, u32, Vec<Follow>)>,
+    /// The page that each pager was told last. A finger can have gone on to another one since then.
+    paged: Vec<(Id, i64)>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -340,6 +358,8 @@ impl Views {
             hears: Vec::new(),
             says: Vec::new(),
             slid: None,
+            trails: Vec::new(),
+            paged: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
             busy: Vec::new(),

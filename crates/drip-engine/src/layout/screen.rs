@@ -4,6 +4,7 @@ use super::wire::{
     Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, Wire, get_short,
 };
 use super::write::{VERSION, change};
+use super::moves::{Along, Follow};
 use super::{Content, FAR, Id, MAX_DEPTH, WINDOW, hears};
 use std::collections::BTreeMap;
 
@@ -23,6 +24,10 @@ pub struct Shown {
     /// Across or down, and the size of what is inside.
     pub scroll: Option<(bool, [i32; 2])>,
     pub scrolled: [i32; 2],
+    /// What changes by itself or with a finger.
+    pub follows: Vec<Follow>,
+    /// The places where it can rest, and which one it's at.
+    pub rest: Option<(Vec<f32>, u16)>,
 }
 
 pub struct Screen {
@@ -183,6 +188,16 @@ impl Screen {
                 while let Some(id) = left.pop() {
                     left.extend(self.nodes.remove(&id).expect("a child exists").kids);
                 }
+                // Nothing moves any more what followed one of these.
+                let nodes: Vec<Id> = self.nodes.keys().copied().collect();
+                for node in self.nodes.values_mut() {
+                    node.follows.retain(|it| match it.along {
+                        Along::Time(_) => true,
+                        Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => {
+                            nodes.binary_search(&id).is_ok()
+                        }
+                    });
+                }
             }
             change::PLACE => {
                 let node = self.child(r)?;
@@ -232,7 +247,7 @@ impl Screen {
             change::HEARS => {
                 let node = self.node(r, &[])?;
                 let able = match node.part {
-                    1 => hears::TAP | hears::LONG | hears::DRAG_ACROSS | hears::DRAG_DOWN,
+                    1 => !hears::SCROLLING & 63,
                     6 => hears::SCROLLING,
                     _ => 0,
                 };
@@ -241,6 +256,44 @@ impl Screen {
                     return r.wrong(start, "something this part can't hear");
                 }
                 node.hears = bits;
+            }
+            change::FOLLOW => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window can't follow anything");
+                }
+                self.node(r, &[1])?;
+                r.at -= 4;
+                let (id, count) = (Id::get(r)?, u8::get(r)?);
+                let mut follows = Vec::new();
+                for _ in 0..count {
+                    let at = r.at;
+                    let follow = Follow::get(r)?;
+                    let (source, part) = match follow.along {
+                        Along::Time(_) => (id, 1),
+                        Along::FingerAcross(id) | Along::FingerDown(id) => (id, 1),
+                        Along::Scroll(id) => (id, 6),
+                    };
+                    if self.nodes.get(&source).is_none_or(|it| it.part != part) {
+                        return r.wrong(at, "nothing there that it can follow");
+                    }
+                    follows.push(follow);
+                }
+                self.nodes.get_mut(&id).expect("it was looked up").follows = follows;
+            }
+            change::REST => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "the window rests nowhere");
+                }
+                let node = self.node(r, &[1, 6])?;
+                let at = r.at;
+                let (places, now): (Vec<f32>, u16) = (get_short(r)?, u16::get(r)?);
+                if places.windows(2).any(|it| it[0] > it[1]) {
+                    return r.wrong(at, "places that aren't in order");
+                }
+                if usize::from(now) >= places.len().max(1) {
+                    return r.wrong(at, "a place that isn't there");
+                }
+                node.rest = (!places.is_empty()).then_some((places, now));
             }
             change::SAYS => {
                 let node = self.child(r)?;
@@ -297,6 +350,8 @@ fn new_node(part: u8) -> Shown {
         says: Says::default(),
         scroll: None,
         scrolled: [0; 2],
+        follows: Vec::new(),
+        rest: None,
     }
 }
 

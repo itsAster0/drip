@@ -40,13 +40,15 @@ the end, each a `u8` and its values:
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
 | 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | Goes to this place, and ends a drag or fling |
-| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, only for a `box`. 16 scrolling, only for a `scroll` |
+| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
 | 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that only the plugin reads |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
+| 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
+| 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -54,7 +56,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
-left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, blur behind `f32`, cut
+left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
 off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
 without asking the engine.
 
@@ -117,6 +119,7 @@ One block for each event. It starts with a `u8`:
 | 8 | `back` | The phone's back |
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
+| 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
 
 ## Lists
 
@@ -126,6 +129,39 @@ The engine can't use `scroll_to` for this, because the user has scrolled on sinc
 
 A scroll is only kept inside its content after the whole block, because the size can come before or after the `scroll_by`.
 When that moves it, the renderer sends `scrolled`.
+
+## What moves without the engine
+
+No frame waits for the engine, and no script runs in one. The engine sends in advance what will move, and the renderer finds two points and mixes them.
+
+**A follow** is one value of a box: which one `u8`, what it goes along `u8`, a number `u32`, again `bool`, and points: a count `u16`, then for each
+the place on the way `f32` and the value there `f32`.
+
+| Value | | Goes along | | The number |
+|---|---|---|---|---|
+| 0 | Opacity | 0 | Milliseconds since it was told | Another one begins it again |
+| 1 | Scale | 1 | How far a finger has moved a `box` to the right, and where that box rests | Node |
+| 2 | Pixels to the right | 2 | The same down | Node |
+| 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
+| 4 | Degrees, clockwise | | | |
+
+- Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
+  point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
+- What follows counts in place of the same value of the look.
+- **The points are in the change, and not in a table as motions are.** A table would never get shorter, because points can come from a state. Most
+  tracks are used once, and the longest has 65 points, which is half a kilobyte.
+- A `follow` comes after all that is made in the same block, so a header can follow a list below it. When what it follows leaves the screen, the
+  engine sends the ones that are left.
+- With "remove animations" a time is at its last point at once, or stays at the first one when it repeats. What follows a finger goes on.
+
+**Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It goes there by a spring
+that never goes too far, and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
+finger can't pull it past the first or the last one.
+
+- A new `place` in `rest` goes there by the same spring. New places, as in a wider window, count at once.
+- `place` is the one that the engine knew last. It takes over what `rests` says, so nothing is sent back.
+- **With 32 in `hears`** a list in a sheet goes first: pulled down, it scrolls to its start, and what is left moves the sheet. Pulled up, a sheet that
+  isn't all the way open goes there first.
 
 ## Typing
 
@@ -193,10 +229,6 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 
 | What | Bytes | Why this way |
 |---|---|---|
-| Tracks, for steps, repeating, and what follows a finger or scrolling | A table of tracks. For a node: which value follows which track, and its input | See [motion](later.md#motion) |
-| Moving and turning | Look: x, y and an angle, each `f32` | The spec already has `move: drag.x` |
-| Places to rest | For a box that hears drags and for a scroll: a count and that many places | Sheets, pagers, and pictures that stop one by one |
-| A list inside a sheet | A box that hears drags says whether it moves before a scroll inside it, or only when that one is at its end | Scrolls already hand over to each other. A box takes every drag for itself |
 | Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
 | What a field is for | `input`: user name, password, new password, one-time code. Bits: hide the text, no corrections, capitals. The greatest length. What the enter key says | Password managers and codes from messages. Hiding is apart from the kind, so a button that shows the password doesn't lose the first |
 | Links in a text | Piece: a number, 0 is none. Event: node and number | A screen reader lists them too |

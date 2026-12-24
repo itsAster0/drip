@@ -8,8 +8,10 @@ import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.renderer.BoxPart
+import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import plugin.stand_in.Vtop
 
@@ -67,6 +69,16 @@ internal fun World.write(text: String, into: String) {
     until("the focus") { renderer.view.parts().any { it is EditText && it.hasFocus() } }
     type(text)
 }
+
+/** The closest box around a text that something moves. */
+private fun World.box(text: String): View {
+    var step = showing(text) ?: throw Wrong("no \"$text\"")
+    while (!(step is BoxPart && step.moves)) step = step.parent as? View ?: throw Wrong("nothing moves \"$text\"")
+    return step
+}
+
+private fun World.turning() = renderer.view.parts().first { it is BoxPart && it.rotation != 0f }
+private fun World.unit() = renderer.view.resources.displayMetrics.density.roundToInt()
 
 /** Whatever a tap does something to has a name. */
 private fun named(lines: List<String>) = check(lines.none { "\"\" clickable" in it }) { "no name:\n${lines.joinToString("\n")}" }
@@ -222,6 +234,92 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the app") { activity.renderer.view.isAttachedToWindow && activity.renderer.view.words() == listOf("Start 2") }
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
+    },
+
+    "moves: what follows scrolling runs without the engine" to {
+        val title = main { box("Fades") }
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
+        same(1f, title.alpha)
+        // Android guesses a little ahead of a finger, and here only what the renderer does alone counts.
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+        main { list.scrollTo(0, 100 * unit()) }
+        same(true, title.alpha in 0.49f..0.51f, "half of the way, at ${title.alpha}")
+        down(500, 1700)
+        move(500, 1700, 500, 1000)
+        up(500, 1000)
+        until("the end of it") { title.alpha == 0f && title.translationY < -19 * unit() }
+        same(0, blocks.get(), "events and blocks")
+    },
+
+    "moves: steps run by themselves, once" to {
+        val badge = main { box("0") }
+        until("the end of the steps") { badge.scaleX == 1f }
+        val seen = java.util.Collections.synchronizedSet(sortedSetOf<Float>())
+        main { badge.viewTreeObserver.addOnPreDrawListener { seen += badge.scaleX; true } }
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        press("Again")
+        until("more than its size") { seen.isNotEmpty() && seen.last() > 1.05f }
+        until("the end of the steps") { box("1").scaleX == 1f }
+        // The one with the new number, whatever moved.
+        same(1, blocks.get(), "blocks")
+        // This one never ends.
+        val bell = main { turning() }
+        val before = main { bell.rotation }
+        until("another angle") { bell.rotation != before }
+    },
+
+    "moves: a pager stops at a page and tells which" to {
+        val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
+        val at = main { IntArray(2).also(pager::getLocationInWindow)[1] + pager.height / 2 }
+        val width = main { pager.width }
+        drag(900, at, 300, at)
+        until("the second page") { pager.scrollX == width }
+        shows("page 1")
+        shot("moves")
+        // Not far enough, and slowly: it goes back.
+        drag(500, at, 420, at)
+        until("the same page") { pager.scrollX == width }
+        press("Last")
+        until("the last page") { pager.scrollX == 2 * width }
+        shows("page 2")
+        turn(true)
+        until("the last page in the wide window") { pager.width > width && pager.scrollX == 2 * pager.width }
+        turn(false)
+        until("the first window") { pager.width == width && pager.scrollX == 2 * width }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "moves: a finger pulls the sheet away, and its list goes first" to {
+        press("Sheet")
+        shows("A sheet")
+        Thread.sleep(400)
+        fun sheet() = box("A sheet")
+        val (title, list) = main {
+            fun middle(view: View) = IntArray(2).also(view::getLocationInWindow).let { it[1] + view.height / 2 }
+            val inside = renderer.view.parts().filterIsInstance<ScrollPart>().last { !it.sideways }
+            middle(showing("A sheet")!!) to middle(inside)
+        }
+        fun inside() = renderer.view.parts().filterIsInstance<ScrollPart>().last { !it.sideways }
+        // Up in the list only scrolls it.
+        drag(500, list, 500, list - 200)
+        until("the list") { inside().scrollY > 100 && sheet().translationY == 0f }
+        // Down brings the list back first, and then the sheet comes along.
+        down(500, list)
+        move(500, list, 500, list + 500)
+        until("both") { inside().scrollY == 0 && sheet().translationY > 100 }
+        shot("moves-sheet")
+        up(500, list + 500)
+        settle()
+        if (main { showing("A sheet") } == null) press("Sheet")
+        until("its place") { showing("A sheet") != null && sheet().translationY == 0f }
+        Thread.sleep(400)
+        down(500, title)
+        move(500, title, 500, title + 500, steps = 6, rest = false)
+        up(500, title + 500)
+        until("the end of the sheet") { renderer.view.words().none { it == "A sheet" } }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
     "attendance: courses come, a card opens, and back returns" to {

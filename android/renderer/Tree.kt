@@ -58,12 +58,15 @@ internal const val MOTIONS = 15
 internal const val FOCUS = 16
 internal const val SHOW_PHONE = 17
 internal const val SCROLL_BY = 18
+internal const val FOLLOW = 19
+internal const val REST = 20
 
 internal const val TAP = 1
 internal const val LONG = 2
 internal const val DRAG_ACROSS = 4
 internal const val DRAG_DOWN = 8
 internal const val SCROLLING = 16
+internal const val AFTER_SCROLLS = 32
 
 /**
  * Reads blocks on the engine's thread, and checks them against the nodes that exist. Everything that can be wrong is found
@@ -178,9 +181,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             SCROLL_TO -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels(), flag = bool())
             HEARS -> {
                 val node = node()
-                val bits = u8(31, "what a node hears")
+                val bits = u8(63, "what a node hears")
                 val able = when (node.part) {
-                    BOX -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN
+                    BOX -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS
                     SCROLL -> SCROLLING
                     else -> 0
                 }
@@ -202,6 +205,21 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val name = text()
                 if (name !in phones) fail("this app has no view \"$name\"", nameAt)
                 changes += Change(kind, node, PhoneData(name, raw()))
+            }
+            FOLLOW -> {
+                val node = child()
+                if (node.part != BOX) fail("a part ${node.part} can't follow anything", start + 1)
+                val count = u8()
+                val follows = ArrayList<Follow>(count)
+                repeat(count) {
+                    follows += follow { nodes[it] ?: fail("there is no node ${it.toUInt()}") }
+                }
+                changes += Change(kind, node, follows)
+            }
+            REST -> {
+                val node = child()
+                if (node.part != BOX && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
+                changes += Change(kind, node, rest())
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
             else -> fail("there is no change $kind", start)

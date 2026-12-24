@@ -30,6 +30,39 @@ pub enum Got {
     Case(i64, f64),
     /// The place of the name in `Looks::families`, the size, and whether it's bold. Of a name in the theme, only the size counts.
     Font(u32, f64, bool),
+    /// The place of a track in `Looks::tracks`.
+    Track(u32),
+}
+
+/// Points that a value goes along.
+#[derive(PartialEq, Debug)]
+pub struct Track {
+    /// The number of a list that it follows, or 0 for the time.
+    pub along: u32,
+    /// Another number begins it again.
+    pub run: u32,
+    pub again: bool,
+    /// Milliseconds or units, and the value there.
+    pub points: Vec<[f32; 2]>,
+}
+
+impl Track {
+    /// Reads what `track` in the file of the language writes.
+    fn read(words: &str) -> Option<Track> {
+        let mut words = words.split(' ');
+        let mut int = || words.next()?.parse::<i64>().ok();
+        let (along, run, again) = (int()?, int()?, int()?);
+        let mut points = Vec::new();
+        while let Some(at) = words.next() {
+            points.push([at.parse().ok()?, words.next()?.parse().ok()?]);
+        }
+        Some(Track {
+            along: along as u32,
+            run: run as u32,
+            again: again != 0,
+            points,
+        })
+    }
 }
 
 /// What is set, by the place in [`LOOK`].
@@ -143,6 +176,9 @@ pub struct Looks {
     looks: Vec<Look>,
     themes: Vec<Theme>,
     families: Vec<String>,
+    tracks: Vec<Track>,
+    /// How many of those belong to looks, and so stay.
+    learnt: usize,
     places: Vec<Place>,
     /// The theme of the app.
     pub theme: i64,
@@ -168,6 +204,8 @@ impl Looks {
         self.looks.clear();
         self.themes.clear();
         self.places.clear();
+        self.tracks.clear();
+        self.learnt = 0;
     }
 
     /// Reads all that one start told, which `kind` knows the lines of.
@@ -218,6 +256,16 @@ impl Looks {
                 theme.values.push((group, number, value));
             }
         }
+        self.learnt = self.tracks.len();
+    }
+
+    pub fn track(&self, place: u32) -> &Track {
+        &self.tracks[place as usize]
+    }
+
+    /// Forgets the tracks that views had in this frame. The tree has them now.
+    pub fn forget_tracks(&mut self) {
+        self.tracks.truncate(self.learnt);
     }
 
     /// Without a word from the app, the last theme counts that doesn't come from another one. The app's own are the last.
@@ -251,10 +299,16 @@ impl Looks {
                 "font" => self.font(inputs),
                 "width" | "height" | "shadow" => case(inputs),
                 "opacity" | "scale" | "move" | "move_down" | "rotate" => {
-                    let got = case(inputs);
-                    // The track, which no renderer follows yet.
-                    inputs.next();
-                    got
+                    let is = case(inputs);
+                    match (is, inputs.next()) {
+                        (Some(Got::Case(1, _)), Some(Told::Text(words))) => {
+                            Track::read(words).map(|track| {
+                                self.tracks.push(track);
+                                Got::Track(self.tracks.len() as u32 - 1)
+                            })
+                        }
+                        (is, _) => is,
+                    }
                 }
                 _ => match inputs.next() {
                     Some(Told::Int(value)) => Some(Got::Int(value)),

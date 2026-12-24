@@ -66,19 +66,26 @@ internal class Look(
         const val OPACITY = 8
         const val SCALE = 9
         const val BEHIND = 10
+        const val RIGHT = 11
+        const val BELOW = 12
+        const val TURN = 13
+        private const val COUNT = 14
 
         const val FILL = 0
         const val SECOND = 1
         const val EDGE = 2
         const val SHADOW = 3
 
+        /** How far a box can be from its place, in pixels and in degrees. */
+        const val FAR = 1e6f
+
         /** A box that was never told how it looks. */
-        val PLAIN = Look(FloatArray(11).also { it[OPACITY] = 1f; it[SCALE] = 1f }, LongArray(4), false, null)
+        val PLAIN = Look(FloatArray(COUNT).also { it[OPACITY] = 1f; it[SCALE] = 1f }, LongArray(4), false, null)
     }
 }
 
 internal fun Reader.look(): Look {
-    val numbers = FloatArray(11)
+    val numbers = Look.PLAIN.numbers.copyOf()
     val colours = LongArray(4)
     fun length(place: Int, what: String) { numbers[place] = f32(0f, 100_000f, what) }
     colours[Look.FILL] = colour()
@@ -92,6 +99,7 @@ internal fun Reader.look(): Look {
     colours[Look.SHADOW] = colour()
     numbers[Look.OPACITY] = f32(0f, 1f, "an opacity")
     numbers[Look.SCALE] = f32(0f, 1000f, "a scale")
+    for (move in Look.RIGHT..Look.TURN) numbers[move] = f32(-Look.FAR, Look.FAR, "a move")
     length(Look.BEHIND, "a blur")
     val cutOff = bool()
     val pressed = if (bool()) {

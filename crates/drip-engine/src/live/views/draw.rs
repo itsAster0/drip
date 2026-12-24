@@ -3,8 +3,8 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::SUBMITS;
 use super::*;
-use crate::layout::{Event, Measure, Mistake};
-use drip_code::border::{Engine, Kept, Rest, Row};
+use crate::layout::{Along, Changes, Event, Measure, Mistake};
+use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::views::{Draws, Hears, Told};
 
 /// Which of its functions a field has for the enter key, and which for each change.
@@ -283,6 +283,7 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Drag {
                 node, state, by, ..
             }) => self.dragged(out, node, state, by),
+            Some(Event::Rests { node, place }) => self.rested(out, node, place),
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Focus { node, on }) => self.focus(node, on),
@@ -366,6 +367,29 @@ impl<I: Interpreter + Draws> Live<I> {
         });
         self.views.typing.extend(task.map(|task| (node, task)));
         self.settle(out);
+    }
+
+    /// A pager shows another page, or a sheet was pulled away.
+    fn rested(&mut self, out: &mut impl Outside, node: Id, place: u16) {
+        let found = self.views.hears.iter().find_map(|&(of, v, line)| {
+            let parts = &self.views.view(v).parts;
+            let means = parts.iter().find(|it| it.line == line)?.means;
+            (of == node && matches!(means, Means::Pages | Means::Swipe)).then_some((v, line, means))
+        });
+        let Some((v, line, means)) = found else {
+            return;
+        };
+        if means == Means::Pages {
+            let page = vec![Value::Int(i64::from(place))];
+            self.call_at(out, (v, line), 0, PAGED, page, false);
+            self.settle(out);
+        } else if place > 0 {
+            self.call_at(out, (v, line), 0, CALL, Vec::new(), false);
+            self.settle(out);
+            // A sheet that stays after all comes back. One that is gone hears nothing of this.
+            let tree = self.views.tree.as_mut().expect("it's there between frames");
+            let _ = tree.set_places(node, Some(AWAY));
+        }
     }
 
     fn focus(&mut self, node: Id, on: bool) {
@@ -515,6 +539,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
+        self.views.send_trails(tree);
         self.views.lift_toast(tree, measure)
     }
 
@@ -644,7 +669,7 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             match self.vm.run(number, &mut used, &mut Drawing(here)) {
                 // The place of a source for its inputs. The check lets nothing else open here.
-                Rest::Open { parent, kind, key } => {
+                Left::Open { parent, kind, key } => {
                     if let Err(end) = self.open(out, number, parent, kind, key) {
                         break end;
                     }
@@ -652,14 +677,14 @@ impl<I: Interpreter + Draws> Live<I> {
                 rest => break rest,
             }
         };
-        if rest == Rest::Done {
+        if rest == Left::Done {
             self.notes.settle(task.notes);
             self.vm.free(number);
             return true;
         }
         self.views.told.clear();
         // Nobody can wait for a view, so it doesn't build when it pauses.
-        let bug = rest == Rest::Bug;
+        let bug = rest == Left::Bug;
         self.end(out, task, if bug { End::Bug } else { End::Stopped });
         false
     }
@@ -773,7 +798,12 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = views.view(v).parts[at];
             let node = match part.means {
                 Means::Button | Means::Input | Means::Above => part.node,
-                Means::Tap | Means::Drag | Means::Says => views.tapped(v, at),
+                Means::Tap | Means::Drag | Means::Swipe | Means::Says => views.tapped(v, at),
+                Means::Pages => {
+                    // It hears nothing while it moves, only where it comes to rest.
+                    views.hears.push((part.node, v, part.line));
+                    continue;
+                }
                 _ => continue,
             };
             if part.means == Means::Says {
@@ -786,6 +816,18 @@ impl<I: Interpreter + Draws> Live<I> {
             if matches!(part.means, Means::Button | Means::Tap | Means::Drag) && views.is_off(v, at)
             {
                 continue;
+            }
+            if part.means == Means::Swipe && node != NONE {
+                let follow = Follow {
+                    what: Changes::Down,
+                    along: Along::FingerDown(node),
+                    again: false,
+                    points: Vec::new(),
+                };
+                let _ = tree.set_follows(node, vec![follow]);
+                if tree.rest(node).is_none() {
+                    let _ = tree.set_places(node, Some(AWAY));
+                }
             }
             // The window itself takes none.
             if node != NONE && tree.set_hears(node, views.bits(node)).is_ok() {

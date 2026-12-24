@@ -24,6 +24,8 @@ pub(super) mod change {
     pub const FOCUS: u8 = 16;
     pub const PHONE: u8 = 17;
     pub const SCROLL_BY: u8 = 18;
+    pub const FOLLOW: u8 = 19;
+    pub const REST: u8 = 20;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -62,6 +64,7 @@ impl Tree {
             self.write_drop(slot(id), &mut out);
         }
         self.room.left_over = left_over;
+        self.write_moves(&mut out);
         for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
             let n = slot(id);
             if self.paint[n].made {
@@ -399,6 +402,9 @@ impl Tree {
             paint.scroll = None;
             paint.scrolled = None;
             paint.furthest = 0;
+            if let Some(moves) = &mut paint.moves {
+                moves.forget();
+            }
             if self.nodes[slot(id)].alive {
                 // It can come back, and then the renderer has to hear everything again.
                 self.mark_stale(id);

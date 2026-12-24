@@ -48,6 +48,7 @@ internal class Screen(
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
+    val movers = Movers()
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
@@ -88,6 +89,7 @@ internal class Screen(
         }
         each(root)
         events.close()
+        movers.seen = false
         closed = true
     }
 
@@ -140,6 +142,16 @@ internal class Screen(
                 unsettled += view
             }
             HEARS -> if (view is ScrollPart) view.heard = change.a != 0 else (view as BoxPart).hears(change.a)
+            FOLLOW -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as BoxPart).follow(change.value as List<Follow>)
+            }
+            REST -> if (view is ScrollPart) {
+                view.rest(change.value as Rest)
+                unsettled += view
+            } else {
+                (view as BoxPart).rest(change.value as Rest)
+            }
             SAYS -> (view as Part).access.says(change.value as Says)
             COLOURS -> {
                 colours.swap(change.value as IntArray)
@@ -193,19 +205,17 @@ internal class Screen(
         node.place = place
         if (view is ScrollPart || view is ImagePart) unsettled += view
         if (old == null || change.motion == null || !ValueAnimator.areAnimatorsEnabled()) {
-            view.translationX = 0f
-            view.translationY = 0f
+            view.shift(0f, 0f)
             view.fill(place.x, place.y, place.width, place.height)
             return
         }
         // The view gets its new place now and is moved back to where it was seen. Only its size needs a layout on the way.
-        val fromX = view.left + view.translationX
-        val fromY = view.top + view.translationY
+        val fromX = view.left + if (view is BoxPart) view.shiftX else view.translationX
+        val fromY = view.top + if (view is BoxPart) view.shiftY else view.translationY
         val fromWidth = view.width
         val fromHeight = view.height
         val step = { part: Float ->
-            view.translationX = (fromX - place.x) * (1 - part)
-            view.translationY = (fromY - place.y) * (1 - part)
+            view.shift((fromX - place.x) * (1 - part), (fromY - place.y) * (1 - part))
             val width = maxOf(0, Math.round(fromWidth + (place.width - fromWidth) * part))
             val height = maxOf(0, Math.round(fromHeight + (place.height - fromHeight) * part))
             if (view.left != place.x || view.top != place.y || view.width != width || view.height != height) {
@@ -215,6 +225,13 @@ internal class Screen(
         }
         step(0f)
         place.moving = change.motion.start(step)
+    }
+
+    /** A box can be moved by its look too. */
+    private fun View.shift(x: Float, y: Float) {
+        if (this is BoxPart) return shift(x, y)
+        translationX = x
+        translationY = y
     }
 
     private fun recolour(view: View) {
@@ -382,6 +399,12 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         viewTreeObserver.addOnPreDrawListener(this)
         screen.windowChanged(resources.configuration)
         requestApplyInsets()
+    }
+
+    /** Something that repeats would keep the phone awake for nobody. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        screen.movers.seen = visibility == VISIBLE
     }
 
     override fun onDetachedFromWindow() {

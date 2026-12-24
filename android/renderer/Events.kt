@@ -53,6 +53,8 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
         bytes.bool(window.dark).bool(window.lessMotion).bool(window.mirrored).send()
     }
 
+    fun rests(node: Node, place: Int) = start(11).putInt(node.id).putShort(place.toShort()).send()
+
     fun pictured(node: Node, width: Int, height: Int) = start(10).putInt(node.id).putInt(width).putInt(height).send()
 }
 

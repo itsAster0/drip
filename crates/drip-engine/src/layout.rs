@@ -3,6 +3,7 @@
 
 mod deliver;
 mod list;
+mod moves;
 mod screen;
 mod show;
 mod solve;
@@ -13,6 +14,7 @@ mod wire;
 mod write;
 
 pub use list::List;
+pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
@@ -51,6 +53,8 @@ pub mod hears {
     pub const DRAG_DOWN: u8 = 8;
     /// The only one for a scroll, and only for a scroll.
     pub const SCROLLING: u8 = 16;
+    /// A drag only gets what a scroll inside doesn't need, as a sheet around a list.
+    pub const AFTER_SCROLLS: u8 = 32;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.
@@ -311,6 +315,8 @@ struct Paint {
     says: Field<Option<Box<Says>>>,
     motion: u16,
     ways: Ways,
+    /// What it follows, and where it rests. Few have any.
+    moves: Option<Box<moves::Moves>>,
     /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
     comes: bool,
     goes: bool,
@@ -366,6 +372,8 @@ pub struct Tree {
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], bool)>,
+    /// Those with `moves`.
+    movers: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 2]>,
@@ -488,6 +496,7 @@ impl Tree {
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
+            movers: Vec::new(),
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
@@ -530,6 +539,7 @@ impl Tree {
             says: Field::new(None),
             motion: 0,
             ways: Ways::default(),
+            moves: None,
             comes: false,
             goes: false,
             leaving: false,
@@ -681,6 +691,9 @@ impl Tree {
             paint.scroll = None;
             paint.shift = [0; 2];
             paint.furthest = 0;
+            if let Some(moves) = &mut paint.moves {
+                moves.forget();
+            }
             node.place = None;
             // It may have other letters.
             if matches!(
@@ -780,6 +793,7 @@ impl Tree {
             || paint.hears.now != 0
             || paint.says.now.is_some()
             || paint.ways.any()
+            || paint.moves.is_some()
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll.
@@ -884,6 +898,10 @@ impl Tree {
         self.unit
     }
 
+    pub fn right_to_left(&self) -> bool {
+        self.right_to_left
+    }
+
     /// As it was told: left, top, right, bottom.
     pub fn covered(&self) -> [i32; 4] {
         self.covered
@@ -946,7 +964,7 @@ impl Tree {
         let able = match self.nodes[n].kind {
             None => 0,
             Some(Kind::Scroll { .. }) => hears::SCROLLING,
-            Some(_) => hears::TAP | hears::LONG | hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Some(_) => !hears::SCROLLING & 63,
         };
         if bits & !able != 0 {
             return Err(Refused::OtherPart);
@@ -955,6 +973,10 @@ impl Tree {
             self.shown_or_not(id);
         }
         Ok(())
+    }
+
+    pub fn hears(&self, id: Id) -> u8 {
+        self.known(id).map_or(0, |n| self.paint[n].hears.now)
     }
 
     pub fn says(&self, id: Id) -> Option<&Says> {

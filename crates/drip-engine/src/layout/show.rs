@@ -41,6 +41,7 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     show_look(&node.look, f)?;
     show_hears(node, f)?;
     show_says(&node.says, f)?;
+    show_moves(node, f)?;
     if id == screen.focus && id != WINDOW {
         f.write_str(" focus")?;
     }
@@ -128,6 +129,9 @@ fn show_look(look: &Look, f: &mut Formatter) -> Result {
         ("shadow", look.shadow, usual.shadow),
         ("opacity", look.opacity, usual.opacity),
         ("scale", look.scale, usual.scale),
+        ("right", look.shift[0], 0.0),
+        ("down", look.shift[1], 0.0),
+        ("turn", look.turn, 0.0),
         ("blur", look.blur, usual.blur),
     ] {
         if value != usual {
@@ -158,6 +162,7 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
         (hears::DRAG_ACROSS, "drag_across"),
         (hears::DRAG_DOWN, "drag_down"),
         (hears::SCROLLING, "scrolling"),
+        (hears::AFTER_SCROLLS, "after_scrolls"),
     ];
     let heard: Vec<&str> = names
         .iter()
@@ -169,6 +174,18 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
     } else {
         write!(f, " hears={}", heard.join(","))
     }
+}
+
+fn show_moves(node: &Shown, f: &mut Formatter) -> Result {
+    for follow in &node.follows {
+        let (what, along) = (follow.what, follow.along);
+        let points = follow.points.len();
+        write!(f, " {what:?}~{along:?}:{points}")?;
+    }
+    if let Some((places, at)) = &node.rest {
+        write!(f, " rests={at} of {places:?}")?;
+    }
+    Ok(())
 }
 
 fn show_says(says: &Says, f: &mut Formatter) -> Result {
