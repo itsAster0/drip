@@ -60,6 +60,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
 | `on change(v, after: t) { }` | The same start, with a loop before the block: it sets the last `v`, asks `wait`, and does so again while `v` is another one by then |
 | `on every(t) { }` | A start with `every`. It asks the effect `every` with the time, its name and its scope, and then runs the block |
+| `let days = ["Mon", "Tue"]` outside of a function | A hidden state, when it isn't one plain value. Its name ends with a number made of all the code that works it out, so a new version keeps the old value as long as that is the same |
 | `job CheckForChanges(every: 2h) { }` | A hidden state with what the word made, worked out once. A start `word 0`, which tells the word, the name and each field that is one plain value. And a start `word main.CheckForChanges`, which runs the block and then asks for `word.done`, or for `word.failed` with a message |
 | `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 | `event { }` in a test | A hidden state with the block, and the effect `event`. Whoever runs the test starts `event`, which runs the block, and answers |

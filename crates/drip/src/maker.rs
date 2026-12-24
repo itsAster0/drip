@@ -1,4 +1,4 @@
-//! Runs a function that writes the body of another one, while an app is checked.
+//! Runs a function that writes the body of another one, or a `let` of a file, while an app is checked.
 
 use super::live::{self, MadeUp, Outcome};
 use drip_code::border::Value;
@@ -15,14 +15,11 @@ const LIMITS: Limits = Limits {
 };
 
 /// It has nothing but its inputs: an effect isn't answered, and there is no time to wait.
-pub fn run(built: &Built, start: &str) -> Result<String, Stopped> {
+pub fn run(built: &Built, start: &str) -> Result<Vec<Value>, Stopped> {
     let mut time = MadeUp { left: 1 };
     let stopped = |why: String| Err(Stopped { why, place: None });
     match live::run(built.module.clone(), start, LIMITS, &mut time) {
-        Outcome::Gave(values) => match values.as_slice() {
-            [Value::Text(text)] => Ok(text.clone()),
-            _ => stopped("It gave no text".into()),
-        },
+        Outcome::Gave(values) => Ok(values),
         Outcome::Bug(failure) => {
             let places: Vec<_> = failure.places.iter().map(|it| (it.func, it.at)).collect();
             // Without its files only the reason is left.

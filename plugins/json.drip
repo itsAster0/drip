@@ -319,10 +319,10 @@ type Reader {
   zeros: int
   minus: bool
   whole: bool
-  // A `let` outside of a function is made again each time that it's used. So these are here, and made once for each text.
-  tens: [num]
-  escapes: [text: text]
 }
+
+let escapes = ["\"": "\"", "/": "/", "b": "\u{8}", "f": "\u{c}", "n": "\n", "r": "\r", "t": "\t"]
+let tens = powers()
 
 fn start(from: text) -> Reader {
   let parts = from.split("\"")
@@ -336,8 +336,6 @@ fn start(from: text) -> Reader {
     zeros: 0,
     minus: false,
     whole: true
-    tens: powers()
-    escapes: ["\"": "\"", "/": "/", "b": "\u{8}", "f": "\u{c}", "n": "\n", "r": "\r", "t": "\t"]
   }
 }
 
@@ -470,7 +468,7 @@ fn unescaped(r: Reader, raw: text) -> text! {
       all.push(if code >= 55296 && code < 57344 { "\u{fffd}" } else { character(code) })
       all.push(part.slice(5, part.len))
     } else {
-      let one = r.escapes[sign] else { fail(" has `\\{sign}`, which means nothing") }
+      let one = escapes[sign] else { fail(" has `\\{sign}`, which means nothing") }
       all.push(one)
       all.push(part.slice(1, part.len))
     }
@@ -536,7 +534,7 @@ fn whole(r: Reader) -> int! {
 
 fn number(r: Reader) -> num! {
   numeral(r, " isn't a number") else fail
-  let size = 0 - scaled(r.tens, r.all, r.zeros)
+  let size = 0 - scaled(r.all, r.zeros)
   if size - size != 0 { fail(" is too large") }
   return if r.minus { -size } else { size }
 }
@@ -605,7 +603,7 @@ fn powers() -> [num] {
 }
 
 // The `num` that is closest to these digits with so many zeros after them, or before them when it's below 0.
-fn scaled(tens: [num], digits: int, zeros: int) -> num {
+fn scaled(digits: int, zeros: int) -> num {
   var size: num = digits
   if digits == 0 { return size }
   if abs(zeros) <= 22 && digits > -9007199254740992 {

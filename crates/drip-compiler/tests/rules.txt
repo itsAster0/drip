@@ -561,6 +561,22 @@ app:1:30: E035: `Item` has two keys
   1 | type Item { key id: int, key count: int }
     |                 ^^
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
+=== Names: a `let` of a file can't need itself
+--- good
+let rows = [1, size()]
+let more = [rows.len]
+fn size() -> int { 2 }
+--- bad
+let rows = [1, size()]
+fn size() -> int { rows.len }
+--- says
+app:1:16: E056: The value of `rows` needs `rows` itself
+  1 | let rows = [1, size()]
+    |                ^^^^^^
+  app:2:20: `size` uses `rows` here
+  2 | fn size() -> int { rows.len }
+    |                    ^^^^
+  Fix: work one of them out without the other
 === Records: two fields can't have the same name outside
 --- good
 type Item { as: int as "as", id: text as "itemId", item_id: text = "" }

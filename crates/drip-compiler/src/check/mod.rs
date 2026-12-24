@@ -255,6 +255,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         languages: vec![],
         made: HashMap::new(),
         exact: HashSet::new(),
+        lets: HashMap::new(),
     };
     if good {
         let native = crate::native::mistakes(&app, &checker.views_asked);

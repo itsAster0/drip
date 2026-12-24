@@ -49,6 +49,8 @@ pub(crate) enum Tells {
     Changes,
     /// These, and a start for each function and test that tells what it gave.
     All,
+    /// Only the start for each.
+    Results,
 }
 
 /// Whether the app build that the module is for has this part of an effect.
@@ -164,6 +166,8 @@ pub(crate) struct State {
     pub private: bool,
     pub place: drip_code::Place,
     pub first: FuncId,
+    /// It's a `let` of a file, so nothing sets it.
+    pub is_let: bool,
     /// What starts it again.
     pub after: Option<usize>,
     /// The source that it's a part of.
@@ -363,6 +367,10 @@ pub struct Made<'t> {
     pub(crate) heard: Vec<Heard>,
     /// The native views, such as `maps.Map`, and where.
     pub(crate) phones: Vec<Shown>,
+    /// Each `let` of a file that isn't written as a plain value.
+    pub(crate) lets: HashSet<Id>,
+    /// Something in it depends on what the app build has.
+    pub(crate) by_build: bool,
 }
 
 /// A call that draws something.
@@ -418,6 +426,8 @@ pub(crate) struct Lower<'t> {
     others: Vec<FuncId>,
     heard: Vec<Heard>,
     phones: Vec<Shown>,
+    lets: HashSet<Id>,
+    by_build: std::cell::Cell<bool>,
     f: Frame<'t>,
 }
 
@@ -437,7 +447,7 @@ pub(crate) fn lower<'t>(
         lower.find_answered();
     }
     let mut ids: Vec<(FuncId, String)> = roots.iter().map(|&id| lower.root(id)).collect();
-    if tells == Tells::All {
+    if matches!(tells, Tells::All | Tells::Results) {
         for (at, &id) in roots.iter().enumerate() {
             if let Some((func, name)) = lower.run_start(id) {
                 lower.others.push(func);
@@ -447,7 +457,7 @@ pub(crate) fn lower<'t>(
             lower.earlier.insert(id, earlier);
         }
     }
-    if tells != Tells::Nothing {
+    if matches!(tells, Tells::All | Tells::Changes) {
         let more = lower.by_itself();
         lower.others.extend(more);
     }
@@ -488,6 +498,8 @@ pub(crate) fn lower<'t>(
         others: lower.others,
         heard: lower.heard,
         phones: lower.phones,
+        lets: lower.lets,
+        by_build: lower.by_build.get(),
     };
     (made, ids)
 }
@@ -566,6 +578,8 @@ impl<'t> Lower<'t> {
             others: vec![],
             heard: vec![],
             phones: vec![],
+            lets: HashSet::new(),
+            by_build: std::cell::Cell::new(false),
             f: Frame::new(0, Place::default(), code),
         }
     }

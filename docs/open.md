@@ -96,12 +96,24 @@ What the language misses, in the order of what it would bring:
 
 | What | What it costs now |
 |---|---|
-| A `let` outside of a function that is really worked out once. Today one that is more than a plain value is worked out at each use, against the [spec](spec.md#names) | `decode` took 36 ms in place of 8 until its tables moved into a record. Needs no instruction |
 | A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
 | A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.
+
+## A `let` of a file
+
+It's [worked out once](spec.md#names), as a state of the app that nobody sets.
+
+| Decision | Reason |
+|---|---|
+| The build runs each one, also those that nothing uses | A bug at the start would keep the app from opening at all, for everyone. It can't read anything from outside, so on a phone it does the same as in the build |
+| Plain values go into the code where they're used | Reading a state takes longer than a number that is there. That is up to 8 numbers and texts of 200 bytes, such as an `enum` |
+| Lists, maps and records are made at the start, and not when they're first used | The first use can be while drawing, where nothing can be set. The start is after the check of the build, so it's known to work and to end |
+| They are made by code and not kept in the module as values | It needs no new instruction, and most are written as lists anyway. For a table with thousands of entries, values in the module could be faster |
+| A changed record stays changed, for all | It's what a record does everywhere else. Refusing it would need a second kind of record that can't change |
+| The name of the state has a number made of its code | A new version with another list gets that one, and one that changed elsewhere keeps the records that a state may point to |
 
 ## Calls with a dot
 

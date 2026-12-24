@@ -121,7 +121,7 @@ struct Step {
     file: usize,
     span: Span,
     place: Place,
-    /// The `state` that it uses.
+    /// The `state` or the `let` of a file that it uses.
     state: Option<Id>,
     /// It runs in a `single fn`, for which others can wait.
     single: bool,
@@ -436,6 +436,12 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Decl(id, scope) => {
                 if matches!(self.c.nodes[*id], Node::State(_)) {
                     self.step(Some(Act::Read), None, span, place);
+                    if let Some(step) = self.unit.steps.last_mut() {
+                        step.state = Some(*id);
+                    }
+                }
+                if matches!(self.c.nodes[*id], Node::Let(_)) {
+                    self.step(None, None, span, place);
                     if let Some(step) = self.unit.steps.last_mut() {
                         step.state = Some(*id);
                     }
@@ -1245,15 +1251,19 @@ impl Checker<'_> {
                     "leave out this call, or put what both need into a plain `fn`",
                 ));
             }
-            if matches!(self.nodes[id], Node::State(_))
-                && let Some(way) = self.way_back(id, |_, step| step.to.or(step.state))
-            {
-                found.push((
-                    way,
-                    "E056",
+            let (message, fix) = match self.nodes[id] {
+                Node::State(_) => (
                     format!("The first value of `{name}` needs `{name}` itself"),
                     "start with a plain value, and set it in an event",
-                ));
+                ),
+                Node::Let(_) => (
+                    format!("The value of `{name}` needs `{name}` itself"),
+                    "work one of them out without the other",
+                ),
+                _ => continue,
+            };
+            if let Some(way) = self.way_back(id, |_, step| step.to.or(step.state)) {
+                found.push((way, "E056", message, fix));
             }
         }
         // Each circle once, and not for each one that is in it.
@@ -1281,7 +1291,7 @@ impl Checker<'_> {
                 Node::State(_) => &unit.steps[..unit.first],
                 _ => &unit.steps[..],
             };
-            let runs = |step: &&Step| matches!(step.place, Place::Here | Place::First);
+            let runs = |step: &&Step| matches!(step.place, Place::Here | Place::First | Place::Let);
             for step in steps.iter().filter(runs) {
                 let Some(to) = next(self, step) else { continue };
                 if from.contains_key(&to) {

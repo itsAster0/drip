@@ -5,7 +5,7 @@
 //! in it have a place and are shown with it. The new body can need more of them, so this goes on until nothing is missing.
 //! Types have their names here and not their numbers, because those change with each file that is added.
 
-use crate::build::{Built, build_to_run};
+use crate::build::{Built, build_let, build_to_run};
 use crate::check::walk::{Part, each_expr};
 use crate::check::{Checked, LANGUAGE, Seen, Source, Written, check_with};
 use crate::error::{Error, Note, Span};
@@ -13,13 +13,18 @@ use crate::ir::Place;
 use crate::texts::escaped;
 use crate::typed::*;
 use crate::words::reserved;
+use drip_code::border::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// A type with more parts than this, such as `[[[..]]]`, comes only from what asks for a new type each time.
 const MOST_PARTS: usize = 60;
 
 /// So many versions of one function for any type are looked at. The build reports more.
 const MOST_VERSIONS: usize = 1000;
+
+/// A longer text is there once, and isn't put in wherever it's used.
+const MOST_BYTES: usize = 200;
 
 /// What was made for one type.
 pub struct MadeCode {
@@ -28,8 +33,8 @@ pub struct MadeCode {
     pub text: String,
 }
 
-/// Runs a function that writes code, which has no inputs and gives a text. It gets no effects, and has a limit.
-pub type Runs<'a> = &'a dyn Fn(&Built, &str) -> Result<String, Stopped>;
+/// Runs one start of a module in the build, and gives what it told. It gets no effects, and has a limit.
+pub type Runs<'a> = &'a dyn Fn(&Built, &str) -> Result<Vec<Value>, Stopped>;
 
 /// Why it gave nothing.
 pub struct Stopped {
@@ -56,7 +61,7 @@ struct Asked {
     span: Span,
 }
 
-/// Checks a whole app and has all functions made that it needs.
+/// Checks a whole app, has all functions made that it needs, and works out each `let` of a file.
 pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
     let mut written: Vec<Written> = vec![];
     let mut asked: Vec<Asked> = vec![];
@@ -97,6 +102,8 @@ pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
                 }
                 errors = wrong;
             }
+        } else if let Some(app) = &mut checked.app {
+            errors = work_out(app, run);
         }
         if !errors.is_empty() {
             checked.app = None;
@@ -649,14 +656,14 @@ fn make(
                 continue;
             }
             let body = match run(&built, &start.start) {
-                Ok(text) => match text.strip_prefix('=') {
+                Ok(given) => match written(&given).strip_prefix('=') {
                     Some(body) => body.to_string(),
                     None => {
                         errors.push(not_made(
                             want,
                             &roots[at],
                             app,
-                            text.trim_start_matches('!'),
+                            written(&given).trim_start_matches('!'),
                         ));
                         continue;
                     }
@@ -713,6 +720,101 @@ fn make(
     let done = done.into_iter().zip(wants);
     let done = done.map(|(one, want)| one.unwrap_or_else(|| blank(want)));
     (done.collect(), errors)
+}
+
+/// What a function that writes code gave.
+fn written(given: &[Value]) -> &str {
+    match given {
+        [Value::Text(text)] => text,
+        _ => "it gave no text",
+    }
+}
+
+// The `let` of a file.
+
+/// Works out each `let` of a file. A bug in one is a mistake of the build then, and none for the user.
+fn work_out(app: &mut App, run: Runs) -> Vec<Error> {
+    let is = |id: &Id| matches!(app.decls[*id].kind, DeclKind::Let(_));
+    let mut errors = vec![];
+    let mut tried = HashSet::new();
+    for id in (0..app.decls.len()).filter(is).collect::<Vec<_>>() {
+        work_out_one(app, id, run, &mut tried, &mut errors);
+    }
+    errors
+}
+
+/// Does nothing for one that was tried before, because others need it. Without a value for it, they have none either.
+fn work_out_one(
+    app: &mut App,
+    id: Id,
+    run: Runs,
+    tried: &mut HashSet<Id>,
+    errors: &mut Vec<Error>,
+) {
+    if !tried.insert(id) {
+        return;
+    }
+    let worked = loop {
+        // What can't run yet is told when the app is built.
+        let Ok(built) = build_let(app, id) else {
+            return;
+        };
+        let [start] = &*built.runs else { return };
+        if start.func.is_err() {
+            return;
+        }
+        let missing = |it: &Id| !app.lets.contains_key(it) && *it != id;
+        let mut needs: Vec<Id> = built.made.lets.iter().copied().filter(missing).collect();
+        needs.sort_unstable();
+        if needs.is_empty() {
+            match run(&built, &start.start) {
+                Ok(given) => {
+                    let mut mark = DefaultHasher::new();
+                    drip_code::encode(&built.module).hash(&mut mark);
+                    let long = |it: &Value| matches!(it, Value::Text(it) if it.len() > MOST_BYTES);
+                    let is_plain =
+                        !given.is_empty() && !built.made.by_build && !given.iter().any(long);
+                    break Worked {
+                        plain: is_plain.then_some(given),
+                        mark: mark.finish(),
+                    };
+                }
+                Err(stopped) => {
+                    errors.push(has_bug(app, id, &stopped));
+                    return;
+                }
+            }
+        }
+        for &one in &needs {
+            work_out_one(app, one, run, tried, errors);
+        }
+        if needs.iter().any(|it| !app.lets.contains_key(it)) {
+            return;
+        }
+    };
+    app.lets.insert(id, worked);
+}
+
+fn has_bug(app: &App, id: Id, stopped: &Stopped) -> Error {
+    let decl = &app.decls[id];
+    let own = app.files.len() - 1;
+    let place = stopped.place.filter(|it| it.file != own);
+    let (file, span) = place.map_or((decl.file, decl.span), |it| (it.file, it.span));
+    let mut error = Error {
+        code: "E095",
+        file,
+        span,
+        message: format!("The build can't work out `{}`: {}", decl.name, stopped.why),
+        ..Error::default()
+    };
+    let whole = match &decl.kind {
+        DeclKind::Let(value) => value.body.block.span,
+        _ => decl.span,
+    };
+    if file != decl.file || span.start < whole.start || span.end > whole.end {
+        error.note(decl.file, decl.span, "it's worked out for this `let`");
+    }
+    error
 }
 
 /// The file and those that it uses, in their order.

@@ -184,7 +184,14 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
 | `let` | Never changes. Only the fields of a record it holds still can. Inputs of functions work the same way |
 | `var` | Can be set again. Only inside a function |
 
-A `let` outside a function is worked out at build time.
+**A `let` outside a function is worked out once.**
+
+- The build works it out. **A bug in it is a mistake of the build,** and so is one that never ends. It can't pause, change anything or read state.
+- A plain value, such as a number or a short text, then stands wherever it's used. A list, a map, a record or a function is made when the app starts, before the
+  first value of any state. Work that takes long there makes the start slower.
+- Everyone gets the same one. So a record in it that somebody changes is changed for all, until the app closes. For something that should
+  stay or that many places change, a `state` says it better.
+- When a new version comes while the app runs, it stays as it is, with the changed records, as long as the new version would make the same.
 
 A name can't hide another one in the same function.
 

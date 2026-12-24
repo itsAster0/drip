@@ -99,7 +99,7 @@ test "a failed fetch says so" {
 - One file is one module: `use stops` gives `stops.star(s)`. Everything is private without `pub`. No circles.
 - `lower_case` for values and functions, `Capital` for types, views, screens and effects. `//` is a comment, `///` describes what is below.
 - A line goes on after an operator, a comma or an open bracket, and when the next one starts with a dot or `else`.
-- `let` can't be set again, but the fields of a record in it can. `var` can be set again and is only for functions. A `let` at the top of a file is worked out at build time.
+- `let` can't be set again, but the fields of a record in it can. `var` can be set again and is only for functions. A `let` at the top of a file is worked out once, and a bug in it is a mistake of the build.
 - Types are written on records, inputs, results and values that start empty: `var found: [Stop] = []`. The rest is worked out.
 
 | Type | Notes |
