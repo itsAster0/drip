@@ -14,7 +14,11 @@ What `back` in `json.drip` gives for a text. MARK is a whole mark.
 [{"grade":1e999}] => [0].grade is too large
 [{"grade":01}] => [0].grade isn't a number
 [{"id":"\q"}] => [0].id has `\q`, which means nothing
-[{"id":"\u0915"}] => [0].id has the character `\u0915`, which can't be read yet
+["\u0915"] => [0] isn't a record
+[{"id":"\u0915\u0Af5","grade":"\ud83d\ude42"}] => [0].grade isn't a number
+[{"id":"\ud83d\q"}] => [0].id has `\q`, which means nothing
+[{"id":"\ud83d\u00:0"}] => [0].id has a `\u` without its number
+[{"id":"\u00g0"}] => [0].id has a `\u` without its number
 [{"id":"\u00"}] => [0].id has a `\u` without its number
 [{"id" "a"}] => [0] has `"` in place of `:`
 [{"standing":"Late"}] => [0].standing can't be `Late`

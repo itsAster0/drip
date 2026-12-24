@@ -74,20 +74,21 @@ Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of
 
 | | Time |
 |---|---|
-| `json.decode` | 8 ms |
-| By hand, one character after the other | 13 ms |
+| `json.decode` | 6 ms, and 9 when it compared texts and not the numbers of characters |
+| By hand, one character after the other | 14 ms |
 | By hand, cut at each `"`, knowing the order of the fields and checking nothing | 2 ms |
 | `json.encode` | 1 ms |
+
+Half of a pair such as `\ud83d\ude42` without the other one becomes `�`. No text can hold it, and some servers cut a text there: losing half an emoji is
+better than losing the page.
 
 What the language misses, in the order of what it would bring:
 
 | What | What it costs now |
 |---|---|
-| A text from the number of a character, and `\r` and `\u{915}` in a text | **`"\u0915"` can't be read**, only the first 256 characters. Many servers write everything beyond English like that, so `decode` fails for them and says why |
 | A `let` outside of a function that is really worked out once. Today one that is more than a plain value is worked out at each use, against the [spec](spec.md#names) | `decode` took 36 ms in place of 8 until its tables moved into a record. Needs no instruction |
 | A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
 | A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
-| A quick way to walk through a text, such as the number of the character at a place | About 3 of the 8 ms: 1 to make a text for each character, 2 to compare them |
 | Another name for a field, such as `firstName` | Such a field can't be read, because names in Drip have no capitals |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't

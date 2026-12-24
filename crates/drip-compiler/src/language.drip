@@ -380,8 +380,19 @@ fn language_parts(written: text) -> [text]? {
       if at == written.len { return nil }
       let next = written.slice(at, at + 1)
       at += 1
-      let plain = if next == "n" { "\n" } else if next == "t" { "\t" } else { next }
-      part = if depth > 0 { "{part}\\{next}" } else { "{part}{plain}" }
+      if depth > 0 {
+        part = "{part}\\{next}"
+      } else if next == "u" {
+        let end = place_in(written.slice(at, written.len), "}")
+        if end < 0 { return nil }
+        let code = language_code(written.slice(at, at + end))
+        if code < 0 { return nil }
+        part = "{part}{character(code)}"
+        at += end + 1
+      } else {
+        let plain = if next == "n" { "\n" } else if next == "r" { "\r" } else if next == "t" { "\t" } else { next }
+        part = "{part}{plain}"
+      }
       continue
     }
     if depth > 0 && c == "\"" { quoted = !quoted }
@@ -405,6 +416,21 @@ fn language_parts(written: text) -> [text]? {
   if depth > 0 { return nil }
   parts.push(part)
   return parts
+}
+// The number of the character in `\u{915}`, from what stands before the last brace. -1 when that is no character.
+fn language_code(written: text) -> int {
+  if written.len < 2 || written.len > 7 { return -1 }
+  var code = 0
+  for sign, at in written.codes() {
+    if at == 0 {
+      if sign != 123 { return -1 }
+      continue
+    }
+    let digit = if sign >= 97 { sign - 87 } else if sign >= 65 { sign - 55 } else { sign - 48 }
+    if digit < 0 || digit > 15 || sign > 57 && sign < 65 { return -1 }
+    code = code * 16 + digit
+  }
+  return if code > 1114111 || code > 55295 && code < 57344 { -1 } else { code }
 }
 // The phone says which of these fits best. With a `pick` it keeps that one from now on. A test has no phone, so it gets an empty list.
 // What it says after that is how it writes numbers and dates in this language, as in `phone_table` below.

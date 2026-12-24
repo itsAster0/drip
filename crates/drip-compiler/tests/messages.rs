@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 83] = [
+const MISTAKES: [(&str, &str, &str); 85] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -253,7 +253,17 @@ const MISTAKES: [(&str, &str, &str); 83] = [
     (
         "let t = \"\\d\"",
         "1:10 `\\d` means nothing in a text",
-        "use `\\{`, `\\\"`, `\\\\`, `\\n` or `\\t`, and `\\\\` for a `\\` itself",
+        "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r`, `\\t` or `\\u{915}`, and `\\\\` for a `\\` itself",
+    ),
+    (
+        "let t = \"a\\u0915b\"",
+        "1:11 The number of a character goes between braces",
+        "write its number with 1 to 6 digits from 0 to F, as in `\\u{915}`",
+    ),
+    (
+        "let t = \"\\u{d800}\"",
+        "1:10 No character has the number in `\\u{d800}`",
+        "write its number with 1 to 6 digits from 0 to F, as in `\\u{915}`",
     ),
     (
         "state x: int?",

@@ -120,7 +120,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 ### Text
 
-- `"Hello {name}"` puts values in. `\{` writes a brace.
+- `"Hello {name}"` puts values in. `\{` writes a brace, `\"` a `"`, `\\` a `\`, `\n` and `\r` the two ends of a line and `\t` a tab.
+- `\u{915}` is the character with this number, `क`. It has 1 to 6 digits from 0 to F, and a number that no character has is a mistake.
 - `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
 - A `num` in a text has the fewest digits that read back as the same number, and never an exponent: `1.5`, `0.1`,
   `100000000000000000000`. A whole one has no point: `"{2.0}"` is `2`. Zero can be `-0`, and

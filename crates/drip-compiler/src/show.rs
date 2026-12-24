@@ -318,6 +318,7 @@ pub fn quoted(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
+            '\0' => out += "\\u{0}",
             '"' | '\\' | '\0'..='\x1f' | '\x7f' => out.extend(c.escape_debug()),
             c => out.push(c),
         }

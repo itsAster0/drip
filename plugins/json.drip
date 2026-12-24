@@ -4,7 +4,7 @@
 ///
 /// - A field that is missing gets its default, and one that can be `nil` needs none. What the type has no field for is skipped.
 /// - A `duration` is a number of milliseconds. A case is a text such as `"Fine"`, and one with values is `{"AtRisk":[2,"late"]}`.
-/// - A character that is written by its number, such as `\u0915`, can't be read yet when that is above 255. As itself it can.
+/// - Half of a pair such as `\ud83d\ude42`, which no text can hold, becomes `\u{fffd}`.
 pub fn decode<T>(from: text) -> T! made by decoder
 
 /// The JSON of a value, on one line. It's private when something in the value is. A `num` that is no usual number becomes `null`.
@@ -61,11 +61,11 @@ fn reads(shape: Shape, type: text) -> text {
 fn list_reader(shape: Shape, of: text) -> text {
   return [
     "var all: {shape.name} = []",
-    "var more = opens(r, \"[\", \"a list\") else fail",
+    "var more = opens(r, open_list, \"a list\") else fail",
     "while more \{",
     "let one: {of} = {reads(shape, of)} else err \{ fail(err, \"[\{all.len}]\{err.message}\") }",
     "all.push(one)",
-    "more = goes_on(r, \"]\") else fail",
+    "more = goes_on(r, close_list) else fail",
     "}",
     "return all"
   ].join("\n")
@@ -74,13 +74,13 @@ fn list_reader(shape: Shape, of: text) -> text {
 fn map_reader(shape: Shape, key: text, of: text) -> text {
   return [
     "var all: {shape.name} = [:]",
-    "var more = opens(r, \"\\\{\", \"a record\") else fail",
+    "var more = opens(r, open_record, \"a record\") else fail",
     "while more \{",
     "let name = named(r) else fail",
     "let key: {key} = read_key(name) else err \{ fail(err, \".\{name}\{err.message}\") }",
     "let one: {of} = {reads(shape, of)} else err \{ fail(err, \".\{name}\{err.message}\") }",
     "all[key] = one",
-    "more = goes_on(r, \"}\") else fail",
+    "more = goes_on(r, close_record) else fail",
     "}",
     "return all"
   ].join("\n")
@@ -94,7 +94,7 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
     )
     if needs_mark(shape, field) { lines.push("var has_{field.name} = false") }
   }
-  lines.push("var more = opens(r, \"\\\{\", \"a record\") else fail")
+  lines.push("var more = opens(r, open_record, \"a record\") else fail")
   lines.push("while more \{")
   lines.push("let name = named(r) else fail")
   for field, i in fields {
@@ -107,7 +107,7 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   }
   let other = "skip(r) else err \{ fail(err, \".\{name}\{err.message}\") }"
   lines.push(if fields.len > 0 { "} else \{\n{other}\n}" } else { other })
-  lines.push("more = goes_on(r, \"}\") else fail")
+  lines.push("more = goes_on(r, close_record) else fail")
   lines.push("}")
   let needed = fields.filter(it => !has_default(it))
   for field in needed {
@@ -144,13 +144,13 @@ fn has_default(field: ShapeField) -> bool { (field.default ?? "nil") != "nil" }
 fn needs_mark(shape: Shape, field: ShapeField) -> bool { can_miss(shape, field) && has_default(field) }
 
 fn enum_reader(shape: Shape, cases: [ShapeCase]) -> text {
-  var lines = ["if peek(r) == \"\\\"\" \{", "let name = string(r) else fail"]
+  var lines = ["if peek(r) == quote \{", "let name = string(r) else fail"]
   for one in cases {
     if one.values.len == 0 { lines.push("if name == \"{one.name}\" \{ return .{one.name} }") }
   }
   lines.push("fail(\" can't be `\{name}`\")")
   lines.push("}")
-  lines.push("let more = opens(r, \"\\\{\", \"one of the cases\") else fail")
+  lines.push("let more = opens(r, open_record, \"one of the cases\") else fail")
   lines.push("if !more \{ fail(\" isn't one of the cases\") }")
   lines.push("let name = named(r) else fail")
   for one in cases {
@@ -158,14 +158,14 @@ fn enum_reader(shape: Shape, cases: [ShapeCase]) -> text {
     lines.push("if name == \"{one.name}\" \{")
     for value, i in one.values {
       lines.push(
-        "expects(r, \"{if i == 0 { "[" } else { "," }}\") else err \{ fail(err, \".{one.name}\{err.message}\") }"
+        "expects(r, {if i == 0 { "open_list" } else { "comma" }}) else err \{ fail(err, \".{one.name}\{err.message}\") }"
       )
       lines.push(
         "let a{i}: {value.type} = {reads(shape, value.type)} else err \{ fail(err, \".{one.name}[{i}]\{err.message}\") }"
       )
     }
-    lines.push("expects(r, \"]\") else err \{ fail(err, \".{one.name}\{err.message}\") }")
-    lines.push("expects(r, \"}\") else fail")
+    lines.push("expects(r, close_list) else err \{ fail(err, \".{one.name}\{err.message}\") }")
+    lines.push("expects(r, close_record) else fail")
     lines.push("r.deep -= 1")
     lines.push("return .{one.name}({numbered(one.values.len)})")
     lines.push("}")
@@ -272,37 +272,37 @@ fn on_one_line<T>(of: T) -> text made by line_maker
 fn line_maker(shape: Shape) -> text {
   return [
     "var all = of",
-    "for sign, i in controls \{",
-    "if all.has(sign) \{ all = all.split(sign).join(written[i]) }",
+    "for code in 0..32 \{",
+    "let sign = character(code)",
+    "if all.has(sign) \{ all = all.split(sign).join(as_escape(code)) }",
     "}",
     "return all"
   ].join("\n")
 }
 
-// The characters 1 to 31, and those from 32 to 126 and 160 to 255. Drip has no way yet to get a character by its number, or to write
-// most of the first ones as `\r`.
-let controls = "\t\n".split("")
-let printed = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ".split(
-  ""
-)
-let written = controls.map(it => as_escape(it))
-
-fn as_escape(sign: text) -> text {
-  if sign == "\n" { return "\\n" }
-  if sign == "\t" { return "\\t" }
-  if sign == controls[12] { return "\\r" }
-  var number = 1
-  while controls[number - 1] != sign { number += 1 }
-  return "\\u00{div(number, 16)}{"0123456789abcdef".slice(number % 16, number % 16 + 1)}"
+fn as_escape(code: int) -> text {
+  if code == 10 { return "\\n" }
+  if code == 9 { return "\\t" }
+  if code == 13 { return "\\r" }
+  return "\\u00{div(code, 16)}{"0123456789abcdef".slice(code % 16, code % 16 + 1)}"
 }
 
 // Reading, for all types.
+
+// The numbers of the characters that mean something. What was made uses them too.
+let quote = 34
+let comma = 44
+let colon = 58
+let open_list = 91
+let close_list = 93
+let open_record = 123
+let close_record = 125
 
 // The text is cut at each `"`. So what is outside of the texts in it has an even place, and only that is read character by character.
 type Reader {
   parts: [text]
   part: int
-  signs: [text]
+  signs: [int]
   at: int
   // How many lists and records are open.
   deep: int
@@ -312,30 +312,24 @@ type Reader {
   minus: bool
   whole: bool
   // A `let` outside of a function is made again each time that it's used. So these are here, and made once for each text.
-  line_end: text
-  digits: [text: int]
   tens: [num]
   escapes: [text: text]
 }
 
 fn start(from: text) -> Reader {
   let parts = from.split("\"")
-  let low = controls
-  let line_end = low[12]
   return Reader {
     parts,
     part: 0,
-    signs: parts[0].split(""),
+    signs: parts[0].codes(),
     at: 0,
     deep: 0
     all: 0,
     zeros: 0,
     minus: false,
     whole: true
-    line_end
-    digits: ["0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9]
     tens: powers()
-    escapes: ["\"": "\"", "/": "/", "b": low[7], "f": low[11], "n": "\n", "r": line_end, "t": "\t"]
+    escapes: ["\"": "\"", "/": "/", "b": "\u{8}", "f": "\u{c}", "n": "\n", "r": "\r", "t": "\t"]
   }
 }
 
@@ -347,33 +341,35 @@ fn told(message: text) -> text {
     else { message }
 }
 
-// The next character that isn't a space, or nothing at the end.
-fn peek(r: Reader) -> text {
+// The next character that isn't a space, or -1 at the end.
+fn peek(r: Reader) -> int {
   while r.at < r.signs.len {
     let sign = r.signs[r.at]
-    if sign != " " && sign != "\n" && sign != r.line_end && sign != "\t" { return sign }
+    if sign != 32 && sign != 10 && sign != 13 && sign != 9 { return sign }
     r.at += 1
   }
-  return if r.part + 1 < r.parts.len { "\"" } else { "" }
+  return if r.part + 1 < r.parts.len { quote } else { -1 }
 }
+
+// The next character, for a message.
+fn shown(r: Reader) -> text { if peek(r) < 0 { "" } else { character(peek(r)) } }
 
 fn wrong(r: Reader, what: text) -> text {
-  return if peek(r) == "" { " ends too early" } else { what }
+  return if peek(r) < 0 { " ends too early" } else { what }
 }
 
-fn expects(r: Reader, sign: text) -> nil! {
-  if peek(r) != sign { fail(wrong(r, " has `{peek(r)}` in place of `{sign}`")) }
+fn expects(r: Reader, sign: int) -> nil! {
+  if peek(r) != sign { fail(wrong(r, " has `{shown(r)}` in place of `{character(sign)}`")) }
   r.at += 1
 }
 
 // After `[` or `{`: whether something is in it.
-fn opens(r: Reader, sign: text, what: text) -> bool! {
+fn opens(r: Reader, sign: int, what: text) -> bool! {
   if peek(r) != sign { fail(wrong(r, " isn't {what}")) }
   r.at += 1
   // The calls for what is inside each other have a limit too, and going over that one would be a bug.
   if r.deep >= 500 { fail(" is too deep") }
-  let end = if sign == "[" { "]" } else { "}" }
-  if peek(r) == end {
+  if peek(r) == (if sign == open_list { close_list } else { close_record }) {
     r.at += 1
     return false
   }
@@ -382,27 +378,27 @@ fn opens(r: Reader, sign: text, what: text) -> bool! {
 }
 
 // After something in a list or a record: whether more comes.
-fn goes_on(r: Reader, end: text) -> bool! {
+fn goes_on(r: Reader, end: int) -> bool! {
   let sign = peek(r)
-  if sign == "," {
+  if sign == comma {
     r.at += 1
     return true
   }
-  if sign != end { fail(wrong(r, " has `{sign}` in place of `,` or `{end}`")) }
+  if sign != end { fail(wrong(r, " has `{shown(r)}` in place of `,` or `{character(end)}`")) }
   r.at += 1
   r.deep -= 1
   return false
 }
 
 fn ends(r: Reader) -> nil! {
-  if peek(r) != "" { fail(" goes on after its end") }
+  if peek(r) >= 0 { fail(" goes on after its end") }
 }
 
 // The name of a field, and the `:` after it.
 fn named(r: Reader) -> text! {
-  if peek(r) != "\"" { fail(wrong(r, " has `{peek(r)}` in place of a name")) }
+  if peek(r) != quote { fail(wrong(r, " has `{shown(r)}` in place of a name")) }
   let name = string(r) else fail
-  expects(r, ":") else fail
+  expects(r, colon) else fail
   return name
 }
 
@@ -414,7 +410,7 @@ fn string(r: Reader) -> text! {
 }
 
 fn between_quotes(r: Reader) -> text! {
-  if peek(r) != "\"" { fail(wrong(r, " isn't a text")) }
+  if peek(r) != quote { fail(wrong(r, " isn't a text")) }
   r.part += 1
   let first = r.part
   // One that ends with a `\` goes on, because the `"` after it belongs to it.
@@ -422,7 +418,7 @@ fn between_quotes(r: Reader) -> text! {
   if r.part + 1 >= r.parts.len { fail(" ends too early") }
   let raw = if r.part == first { r.parts[first] } else { r.parts.slice(first, r.part + 1).join("\"") }
   r.part += 1
-  r.signs = r.parts[r.part].split("")
+  r.signs = r.parts[r.part].codes()
   r.at = 0
   return raw
 }
@@ -450,8 +446,20 @@ fn unescaped(r: Reader, raw: text) -> text! {
     }
     let sign = part.slice(0, 1)
     if sign == "u" {
-      let one = by_number(part) else fail
-      all.push(one)
+      let code = by_number(part) else fail
+      let first = code >= 55296 && code < 56320
+      if first && part.len == 5 && at < parts.len && parts[at].has("u") && parts[at].slice(0, 1) == "u" {
+        // A character above 65535 is written as two.
+        let second = by_number(parts[at]) else fail
+        if second >= 56320 && second < 57344 {
+          all.push(character(65536 + (code - 55296) * 1024 + second - 56320))
+          all.push(parts[at].slice(5, parts[at].len))
+          at += 1
+          continue
+        }
+      }
+      // Some servers cut a text in the middle of a pair. Losing half an emoji is better than losing the page.
+      all.push(if code >= 55296 && code < 57344 { "\u{fffd}" } else { character(code) })
       all.push(part.slice(5, part.len))
     } else {
       let one = r.escapes[sign] else { fail(" has `\\{sign}`, which means nothing") }
@@ -462,54 +470,50 @@ fn unescaped(r: Reader, raw: text) -> text! {
   return all.join("")
 }
 
-fn by_number(part: text) -> text! {
+fn by_number(part: text) -> int! {
   if part.len < 5 { fail(" has a `\\u` without its number") }
   var code = 0
-  for i in 1..5 {
-    let sign = part.slice(i, i + 1)
-    let digit = "0123456789abcdef".find(sign) ?? "0123456789ABCDEF".find(sign) ?? -1
-    if digit < 0 { fail(" has a `\\u` without its number") }
+  for sign in part.slice(1, 5).codes() {
+    let digit = if sign >= 97 { sign - 87 } else if sign >= 65 { sign - 55 } else { sign - 48 }
+    if digit < 0 || digit > 15 || sign > 57 && sign < 65 { fail(" has a `\\u` without its number") }
     code = code * 16 + digit
   }
-  if code > 0 && code < 32 { return controls[code - 1] }
-  if code >= 32 && code < 127 { return printed[code - 32] }
-  if code >= 160 && code < 256 { return printed[code - 65] }
-  fail(" has the character `\\{part.slice(0, 5)}`, which can't be read yet")
+  return code
 }
 
 fn skip(r: Reader) -> nil! {
   let sign = peek(r)
-  if sign == "\"" {
+  if sign == quote {
     let raw = between_quotes(r) else fail
-  } else if sign == "[" {
-    var more = opens(r, "[", "") else fail
+  } else if sign == open_list {
+    var more = opens(r, open_list, "") else fail
     while more {
       skip(r) else fail
-      more = goes_on(r, "]") else fail
+      more = goes_on(r, close_list) else fail
     }
-  } else if sign == "\{" {
-    var more = opens(r, "\{", "") else fail
+  } else if sign == open_record {
+    var more = opens(r, open_record, "") else fail
     while more {
       let name = named(r) else fail
       skip(r) else fail
-      more = goes_on(r, "}") else fail
+      more = goes_on(r, close_record) else fail
     }
   } else if !(word(r, "null") || word(r, "true") || word(r, "false")) {
     numeral(r, " isn't a value") else fail
   }
 }
 
-fn nothing(r: Reader) -> bool { peek(r) == "n" && word(r, "null") }
+fn nothing(r: Reader) -> bool { peek(r) == 110 && word(r, "null") }
 
 fn truth(r: Reader) -> bool! {
   let sign = peek(r)
-  if sign == "t" && word(r, "true") { return true }
-  if sign == "f" && word(r, "false") { return false }
+  if sign == 116 && word(r, "true") { return true }
+  if sign == 102 && word(r, "false") { return false }
   fail(wrong(r, " isn't `true` or `false`"))
 }
 
 fn word(r: Reader, all: text) -> bool {
-  if r.at + all.len > r.signs.len || r.signs.slice(r.at, r.at + all.len).join("") != all { return false }
+  if r.at + all.len > r.signs.len || r.signs.slice(r.at, r.at + all.len) != all.codes() { return false }
   r.at += all.len
   return true
 }
@@ -530,28 +534,29 @@ fn number(r: Reader) -> num! {
 }
 
 fn numeral(r: Reader, why: text) -> nil! {
-  r.minus = peek(r) == "-"
+  r.minus = peek(r) == 45
   if r.minus { r.at += 1 }
   r.all = 0
   r.zeros = 0
   r.whole = true
   let from = r.at
   let count = digits_of(r, false)
-  if count == 0 || count > 1 && r.signs[from] == "0" { fail(wrong(r, why)) }
-  if sign_at(r) == "." {
+  if count == 0 || count > 1 && r.signs[from] == 48 { fail(wrong(r, why)) }
+  if sign_at(r) == 46 {
     r.whole = false
     r.at += 1
     if digits_of(r, true) == 0 { fail(wrong(r, why)) }
   }
-  if sign_at(r) == "e" || sign_at(r) == "E" {
+  if sign_at(r) == 101 || sign_at(r) == 69 {
     r.whole = false
     r.at += 1
-    let less = sign_at(r) == "-"
-    if less || sign_at(r) == "+" { r.at += 1 }
+    let less = sign_at(r) == 45
+    if less || sign_at(r) == 43 { r.at += 1 }
     var by = 0
     let first = r.at
     while r.at < r.signs.len {
-      let digit = r.digits[r.signs[r.at]] else { break }
+      let digit = r.signs[r.at] - 48
+      if digit < 0 || digit > 9 { break }
       by = min(by * 10 + digit, 1000000)
       r.at += 1
     }
@@ -560,7 +565,7 @@ fn numeral(r: Reader, why: text) -> nil! {
   }
 }
 
-fn sign_at(r: Reader) -> text { if r.at < r.signs.len { r.signs[r.at] } else { "" } }
+fn sign_at(r: Reader) -> int { if r.at < r.signs.len { r.signs[r.at] } else { -1 } }
 
 // How many digits stand here. They are counted down from zero, which has room for one more number than up. Those that have no room
 // change nothing that a `num` can hold.
@@ -569,7 +574,8 @@ fn digits_of(r: Reader, after_point: bool) -> int {
   var all = r.all
   var zeros = r.zeros
   while r.at < r.signs.len {
-    let digit = r.digits[r.signs[r.at]] else { break }
+    let digit = r.signs[r.at] - 48
+    if digit < 0 || digit > 9 { break }
     if all > -922337203685477580 || all == -922337203685477580 && digit <= 8 {
       all = all * 10 - digit
       if after_point { zeros -= 1 }
