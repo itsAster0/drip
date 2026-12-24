@@ -176,8 +176,15 @@ saving leaves either all of an event's changes or none.
 - [x] Looks and themes as tables, so that another theme runs no script
 - [x] [Behaviours](views.md#behaviours), and `on` in a view
 - [x] Motion when a part comes and goes
-- [ ] What of [the proposal for motion](later.md#motion) is in version 1,
-      and how it's written, is in [views.md](views.md#motion)
+- [x] What of [the proposal for motion](later.md#motion) is in version 1. How it's written is in [views.md](views.md#motion). By the numbers there:
+  - 1, coming, going and changing: yes, with a time. A row that moves does it by itself, also to another place in its list. The language has no way
+    to write a curve or a spring for it, though the bytes have both. What a finger lets go of moves by a spring
+  - 2, several steps: yes, as `steps`. Rows one after another have no word of their own. Each row can wait in its first steps
+  - 3, a finger or scrolling: yes, with `follow`, places to rest, a pager, a sheet and pull to refresh
+  - 4, a function of one's own: yes, as `over`
+  - 5, a part that two screens share: not in version 1
+  - 6, shapes that change: with `canvas`, in [step 12](#12-open-for-plugins)
+  - 7, views of plugins: they move by themselves, as any native view
 - [x] [Texts of different sizes](layout.md) in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no

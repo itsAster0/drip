@@ -3143,6 +3143,35 @@ test "no seats" { answer(bus.fetch_seats, "none") }
 app:2:43: E010: `"none"` is a `text`, but `bus.fetch_seats` gives an `int`
   2 | test "no seats" { answer(bus.fetch_seats, "none") }
     |                                           ^^^^^^
+=== Tests: only a screen that somebody asks has an answer
+--- good
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "a yes" {
+  answer(Confirm, true)
+  check(ask(Confirm("Sure?")) == true)
+}
+--- bad
+screen Home() { text("Home") }
+test "a yes" {
+  answer(Home, true)
+  open(Home())
+}
+--- says
+app:3:10: E081: Nobody waits for an answer of the screen `Home`
+  3 |   answer(Home, true)
+    |          ^^^^
+  Fix: only a screen with `-> bool` or another type can be asked
+=== Tests: the answer has the type of the screen
+--- good
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "someone goes back" { answer(Confirm, nil) }
+--- bad
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "someone goes back" { answer(Confirm, 5) }
+--- says
+app:2:44: E010: `5` is an `int`, but `Confirm` gives a `bool?`
+  2 | test "someone goes back" { answer(Confirm, 5) }
+    |                                            ^
 === Tests: `answer` is only for tests
 --- good
 use bus

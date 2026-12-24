@@ -1805,6 +1805,25 @@ impl<'a> Checker<'a> {
             };
             return Some(expr(kind, Type::named(self.known.source, &[ty]), tree.span));
         }
+        if let Some(id) = self.function_behind(tree)
+            && let DeclKind::Screen(function) = &self.decls[id].kind
+        {
+            let inputs = function.inputs.iter().map(|it| it.ty.clone()).collect();
+            if function.result == Type::Nil {
+                let shown = self.source(tree.span);
+                self.error(
+                    "E081",
+                    tree.span,
+                    format!("Nobody waits for an answer of the screen `{shown}`"),
+                    "only a screen with `-> bool` or another type can be asked",
+                );
+                return None;
+            }
+            // Someone can always go back without an answer.
+            let result = Type::maybe(function.result.clone());
+            let ty = Type::Fn(inputs, result.into());
+            return Some(expr(ExprKind::Fn(Target::Decl(id)), ty, tree.span));
+        }
         self.ctx.asked = true;
         let value = self.infer(tree, None);
         self.ctx.asked = false;
@@ -1861,7 +1880,9 @@ impl<'a> Checker<'a> {
             ),
             _ => return wrong(span),
         };
-        if let ExprKind::Fn(Target::Decl(id)) = &subject.kind {
+        if let ExprKind::Fn(Target::Decl(id)) = &subject.kind
+            && !matches!(self.nodes[*id], Node::Screen(_))
+        {
             self.answered.push((*id, self.ctx.file, what.value.span));
         }
         let of = match &result {
@@ -1870,7 +1891,14 @@ impl<'a> Checker<'a> {
         };
         // `fail` stands for the answer here, not for the end of the test.
         let before = self.ctx.result.replace(result.clone());
-        let value = self.infer(&with.value, Some(&of));
+        // `question => ..` gets the inputs of what is asked.
+        let small = matches!(with.value.kind, Tree::Small { .. });
+        let hint = if small && !matches!(of, Type::Fn(..)) {
+            Type::Fn(inputs.clone(), result.clone().into())
+        } else {
+            of.clone()
+        };
+        let value = self.infer(&with.value, Some(&hint));
         self.ctx.result = before;
         let shown = self.source(what.value.span).to_string();
         let role = format!("`{shown}` gives");

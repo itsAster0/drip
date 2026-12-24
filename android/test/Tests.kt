@@ -123,7 +123,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
             box(1, 3, 0, 200, 0, 200, 400).tip(3, "Good signal")
             box(0, 2, 1, 600, 400, 400, 400).hears(2, 1).tip(2, "Remove")
         }
-        fun tips() = main { android.view.inspector.WindowInspector.getGlobalWindowViews().filter { it !== view(1).rootView }.flatMap(::words) }
+        fun tips() = main { android.view.inspector.WindowInspector.getGlobalWindowViews().filter { it !== find(1)!!.rootView }.flatMap(::words) }
         val seen = android.os.Build.VERSION.SDK_INT >= 29
         for ((x, words) in listOf(400 to "Good signal", 800 to "Remove")) {
             down(x, 600)
@@ -140,7 +140,7 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         // The card says what is in it, and a button without words is called as its tooltip.
         same(listOf("Good signal", "Remove"), spoken().filter { it.isClickable }.map { it.contentDescription.toString() })
         show { tip(2, "").tip(3, "") }
-        same(listOf(null, null), main { listOf(view(2).tooltipText, view(3).tooltipText) })
+        same(listOf(null, null), main { listOf(find(2)!!.tooltipText, find(3)!!.tooltipText) })
     },
 
     "a press shows without the engine and ends with the finger" to {

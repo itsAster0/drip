@@ -287,20 +287,20 @@ screen Pick(question: text) -> Room {
 screen Number() -> int { button("Seven") { back(7) } }
 screen Maybe() -> text? { button("Nothing") { back(nil) }  button("Word") { back("word") } }
 
-state answer = "none yet"
+state picked = "none yet"
 screen Asks() {
-  text("answer: {answer}")
+  text("answer: {picked}")
   button("Pick") {
     let room = ask(Pick("Which room?")) else {
-      answer = "left"
+      picked = "left"
       return
     }
-    answer = "{room.name} {room.seats}"
+    picked = "{room.name} {room.seats}"
   }
-  button("Number") { answer = "{ask(Number()) ?? 0}" }
+  button("Number") { picked = "{ask(Number()) ?? 0}" }
   button("Maybe") {
     let word = ask(Maybe()) else { return }
-    answer = word
+    picked = word
   }
   button("Say") { toast("Saved") }
   button("Say more") { toast("Saved again") }
@@ -336,6 +336,38 @@ test "an answer that comes too late closes no other screen" {
   check(shows("answer: left"))
   Clock.move(2s)
   check(shows("answer: left"))
+}
+
+test "a test can answer for a screen" {
+  answer(Pick, Room { name: "Attic", seats: 3 })
+  answer(Maybe, nil)
+  answer(Number, 5, after: 2s)
+  open(Asks())
+  press("Pick")
+  // It wasn't there at all, so nothing has to be pressed on it.
+  check(shows("answer: Attic 3"))
+  press("Maybe")
+  check(shows("answer: Attic 3"))
+  press("Number")
+  check(shows("answer: Attic 3"))
+  Clock.move(2s)
+  check(shows("answer: 5"))
+  answer(Pick, question => if question.has("Which") { Room { name: question, seats: 0 } } else { nil })
+  press("Pick")
+  check(shows("answer: Which room? 0"))
+  check(calls(Pick) == 2)
+  answer(Pick, nil)
+  press("Pick")
+  check(shows("answer: left"))
+}
+
+fn is_sure() -> bool { (ask(Pick("Sure?")) ?? Room { name: "", seats: 0 }).seats > 0 }
+
+test "a function that asks can be tested without a screen" {
+  answer(Pick, Room { name: "", seats: 1 })
+  check(is_sure())
+  answer(Pick, nil)
+  check(!is_sure())
 }
 
 test "without a screen nobody answers" {

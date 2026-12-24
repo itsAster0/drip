@@ -576,6 +576,9 @@ test "a tap adds one" {
 - **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
   screen in the next line.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
+- **`answer(Confirm, true)`** says what comes back from `ask(Confirm(..))`, as for an effect: also `after: 2s`, `nil` for someone who goes back, or
+  a function with the inputs of the screen. Then it doesn't open, and `calls(Confirm)` counts. So a test of what happens after a yes doesn't
+  depend on the words of a button. It counts where the screen is written in `ask( )`. One that comes as a value, as in `ask(which)`, opens.
 
 ## Updates
 
@@ -591,4 +594,3 @@ the last one, the app is left.
 
 - **Parts:** `canvas`, which has no shapes to write yet.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
-- **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.

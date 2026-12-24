@@ -19,6 +19,8 @@ state exam = Clock.epoch() + 20811d + 18h + 45m
 let people = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Mahatma Gandhi", "Rosalind Franklin", "Srinivasa Ramanujan"]
 
 look column.page { pad: .large  gap: .medium  width: .fill }
+look card.sky { fill: .accent  gradient: #7A3CFF  gradient_angle: 90  ink: .on_accent }
+look toggle { corners: 8  focused { border: 2 } }
 
 fn size_name(size: int) -> text {
   if size == 0 { "Small" } else if size == 1 { "Medium" } else { "Large" }
@@ -61,9 +63,9 @@ view Shapes() {
       }
       divider()
       grid(2, gap: .medium) {
-        card {
+        card(.sky) {
           text("One", .title)
-          text("Good news", .good)
+          text("Good news")
         }
         card {
           text("Two", .title)

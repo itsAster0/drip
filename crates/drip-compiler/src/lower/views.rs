@@ -700,6 +700,10 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
+        self.screen_of(id, &of, given.concat())
+    }
+
+    pub(super) fn screen_of(&mut self, id: Id, of: &Rc<[Type]>, given: Vec<Slot>) -> Slot {
         let func = self.function(Key::Shows(id, of.clone()));
         let of: Vec<String> = of
             .iter()
@@ -707,7 +711,7 @@ impl<'t> Lower<'t> {
             .collect();
         let called = format!("screen {}<{}>", self.types.path(id), of.join(", "));
         let ty = Type::Fn([].into(), Type::Nil.into());
-        self.closure(func, &ty, given.concat(), called)
+        self.closure(func, &ty, given, called)
     }
 
     /// The function behind such a value.
@@ -747,12 +751,21 @@ impl<'t> Lower<'t> {
                 Some((vec![], Type::Nil))
             }
             "ask" => {
-                self.dress();
-                let screen_at = self.expr_as(input(0)?, &screen);
-                let start = self.call_start(&screen);
-                self.tell("screen.ask", screen_at, vec![start]);
                 let result = Type::maybe(self.ty(call.of.first()?));
-                Some((self.answer_of_screen(&result), result))
+                // A test can say what comes back. Then nobody has to press anything, and the screen doesn't open.
+                if let ExprKind::Call(own) = &input(0)?.kind
+                    && let Target::Decl(id) = own.to
+                    && self.is_answered(id)
+                    && let DeclKind::Screen(function) = &self.app.decls[id].kind
+                {
+                    let of: Rc<[Type]> = [].into();
+                    let types = self.input_types(id, &function.inputs, &of);
+                    let given = self.given(id, &function.inputs, &own.inputs, &types, &of);
+                    let asked = self.function(Key::Asked(Asked::Decl(id, of)));
+                    return Some((self.call_function(asked, given.concat(), &result), result));
+                }
+                let screen_at = self.expr_as(input(0)?, &screen);
+                Some((self.ask_screen(screen_at, &result), result))
             }
             "toast" => {
                 self.dress();
@@ -797,6 +810,14 @@ impl<'t> Lower<'t> {
                 ))
             }
         }
+    }
+
+    /// Opens a screen that is a value, and waits for its answer.
+    pub(super) fn ask_screen(&mut self, screen: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        self.dress();
+        let start = self.call_start(&Type::Fn([].into(), Type::Nil.into()));
+        self.tell("screen.ask", screen, vec![start]);
+        self.answer_of_screen(result)
     }
 
     /// Waits until the screen that was just asked closes. The answer is a record with the slots of a `T?`, because the engine keeps it for
