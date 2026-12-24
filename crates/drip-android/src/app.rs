@@ -342,7 +342,7 @@ impl App {
     pub fn hear(&mut self, news: News, phone: &mut dyn Phone) {
         self.untidy = true;
         let recorder = self.replays.recorder.as_mut();
-        let line = recorder.and_then(|it| it.news(&news));
+        let line = recorder.and_then(|it| it.news(&self.live, &news));
         match news {
             News::Answer { call, results } => {
                 // One that was cancelled meanwhile is fine, and one that Kotlin made up does nothing.

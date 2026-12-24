@@ -8,7 +8,7 @@ pub mod values;
 use crate::app::Now;
 use crate::values::News;
 use drip_code::border::{Cell, Interpreter, Value};
-use drip_code::needs::{hidden, without_hosts, without_marks};
+use drip_code::needs::{hidden, without_hosts};
 use drip_code::{Checked, Type};
 use drip_engine::layout::{Content, Id};
 use drip_engine::live::Live;
@@ -311,10 +311,9 @@ impl Recorder {
                 // One from before, which nobody hears.
                 let which = functions.iter().position(|it| it.0 == number)?;
                 let start = live.vm.text(functions[which].1);
-                let types = self.kinds.calls.get(without_marks(start))?;
-                let hides = hidden(start).unwrap_or_default();
+                let (types, hides) = self.kinds.call(start)?;
                 _ = write!(line.rest, " {which}");
-                put_all(&mut line.rest, &self.kinds, types, &hides, &values);
+                put_all(&mut line.rest, &self.kinds, &types, &hides, &values);
             }
             PICTURED if line.is_private => line.rest = " hidden".into(),
             _ => {
@@ -378,7 +377,7 @@ impl Recorder {
     }
 
     /// Before the engine hears of it. Nothing for what changes nothing in the app.
-    pub fn news(&mut self, news: &News) -> Option<String> {
+    pub fn news(&mut self, live: &Live<Vm>, news: &News) -> Option<String> {
         Some(match news {
             News::Answer { call, results } => {
                 let (effect, nth) = self.calls.remove(call)?;
@@ -389,8 +388,8 @@ impl Recorder {
             }
             News::Happened { event, inputs } => {
                 let mut line = format!("happened {event}");
-                match self.kinds.events.get(event) {
-                    Some((types, hides)) => put_all(&mut line, &self.kinds, types, hides, inputs),
+                match self.kinds.event(&live.views, event, inputs.len()) {
+                    Some((types, hides)) => put_all(&mut line, &self.kinds, &types, &hides, inputs),
                     // Nothing says what is private in it.
                     None => line += &" hidden".repeat(inputs.len()),
                 }

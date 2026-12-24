@@ -403,6 +403,47 @@ fn what_a_native_view_calls_is_written_down() {
 }
 
 #[test]
+fn what_a_view_hears_is_written_down() {
+    let mut it = runs(
+        r#"
+        use more
+        state shown = ""
+        screen Home() {
+          text("here {shown}")
+          on more.Scanner.code { code => shown = code }
+          on more.Scanner.login { it => shown = it.user }
+          on more.Scanner.word { it => shown = "a word" }
+        }
+        fn main() { open(Home()) }
+        "#,
+        r#"
+        pub type Login { user: text, word: private text }
+        pub effect Scanner { on code: text  on login: Login  on word: private text }
+        "#,
+        &Pretend::new(0),
+    );
+    let text = |it: &str| Value::Text(it.into());
+    let login = Value::Record(vec![text("Ada"), text(SECRET)]);
+    for (event, value, shown) in [
+        ("code", text("42"), "here 42"),
+        ("login", login, "here Ada"),
+        ("word", text(SECRET), "here a word"),
+    ] {
+        it.hear(News::Happened {
+            event: format!("more.Scanner.{event}"),
+            inputs: vec![value],
+        });
+        assert!(it.shows(shown));
+    }
+    let want = [
+        "5000 happened more.Scanner.code \"42\"",
+        "5000 happened more.Scanner.login (\"Ada\", hidden)",
+        "5000 happened more.Scanner.word hidden",
+    ];
+    assert_eq!(lines(&mut it), want);
+}
+
+#[test]
 fn it_ends_when_it_is_large() {
     let mut it = runs(
         r#"
