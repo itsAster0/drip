@@ -11,7 +11,6 @@ later breaks no code.
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
-| Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
@@ -34,9 +33,8 @@ The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before 
 needs something else comes after it:
 
 1. **Tools:** a language server, and replaying events. They help with everything that is written after them.
-2. **Forms**, on the [rules](spec.md#rules) of a type and [functions made from it](spec.md#functions-made-from-a-type). Then editing a copy, which a form needs for something that is saved.
-3. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-4. **Calls that have to arrive, workers, and sources that stay connected.**
+2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+3. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
@@ -138,7 +136,7 @@ wrong. The code here is only an example of how it could look.
 | 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
 | 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
-| 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | [Rules](spec.md#rules) | `bind`, an [open question](plan.md#decisions-still-needed) |
+| 6 | Forms | Outings: which fields count depends on the kind, then a review before sending | The plugin [`form`](forms.md) | Nothing new. The review is a screen that shows the record before it's sent |
 | 7 | Sending what must not be sent twice | An outing whose reply got lost | [Kinds of errors](spec.md#kinds-of-errors), `single fn`, `saved` | A plugin for the steps below. "Calls that have to arrive" [above](#after-version-1) is the other case, where a repeat is safe |
 | 8 | Widgets | The next class on the home screen | Views and looks | "Widgets and the lock screen" [above](#after-version-1): a renderer for the few parts that Android allows there |
 | 9 | A view as PNG or PDF | Sharing Wrapped, a timetable or grades | Views, themes, the [private values](spec.md#private-values) | A renderer that can draw off the screen |

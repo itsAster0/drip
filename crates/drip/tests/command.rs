@@ -759,7 +759,7 @@ fn row(of: app.Day) -> text {
     );
 }
 
-const FORM: &str = include_str!("../../drip-compiler/tests/plugins/form.drip");
+const FORM: &str = include_str!("../../../plugins/form.drip");
 const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
 const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
 
@@ -771,11 +771,12 @@ use sample.of(Outing) as samples
 type Outing { place: text, days: int, sure: bool }
 
 state planned: [Outing] = []
+state draft = outing.edit(samples.one(2))
 
 fn main() { open(Plan()) }
 
 screen Plan() {
-  outing.Form(samples.one(2)) { new =>
+  outing.Form(draft) { new =>
     planned.push(new)
     go(Detail(new.place, days: new.days))
   }
@@ -791,12 +792,12 @@ fn follow(link: text) -> text {
 
 test \"a form gives a new record when all of it is right\" {
   open(Plan())
-  check(shows(\"sure\"))
+  check(shows(\"Sure\"))
   write(\"Ooty\", by: \"place 2\")
-  write(\"two\", by: \"2\")
+  write(\"two\", by: \"Days\")
   press(\"Save\")
-  check(shows(\"days has to be a number\") && planned.len == 0)
-  write(\"3\", by: \"two\")
+  check(shows(\"Write a whole number, such as 12\") && planned.len == 0)
+  write(\"3\", by: \"Days\")
   press(\"Save\")
   check(shows(\"Ooty for 3 days\") && planned.len == 1)
 }
@@ -830,7 +831,7 @@ fn names_that_a_plugin_adds_work_on_a_screen() {
     // Who reads `outing` finds the line with it, and this shows what is behind it.
     let made = run(&["expand", "app.drip", "outing"]);
     assert!(
-        made.starts_with("// form.of<app.Outing>\n/// What was typed so far\npub type Draft {"),
+        made.starts_with("// form.of<app.Outing>\n/// An empty draft, with the defaults of the fields\npub fn draft("),
         "{made}"
     );
     assert_eq!(made, run(&["expand", "app.drip", "form.of<Outing>"]));
