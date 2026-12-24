@@ -16,8 +16,9 @@ const VALUE: usize = 2;
 const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
-/// Whether the app gave it a `submit`, which is true or not after all other inputs.
-pub(super) const SUBMITS: usize = 15;
+/// Whether the app gave it a `submit` and a `leave`. Both are true or not, after all other inputs.
+pub(super) const SUBMITS: usize = 17;
+pub(super) const LEAVES: usize = 18;
 const PURPOSE: usize = 6;
 const MOST: usize = 7;
 const CORRECTS: usize = 8;
@@ -25,6 +26,7 @@ const CAPITALS: usize = 9;
 const ENTER: usize = 10;
 const IS_DISABLED: usize = 11;
 pub(super) const AUTOFOCUS: usize = 12;
+const ABOUT: usize = 13;
 
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
@@ -35,8 +37,9 @@ pub(super) const STAYS: usize = 6;
 /// Whether something that lies over the screen stands next to the part before it.
 const BESIDE: usize = 3;
 
-/// Where a button says that it's off.
+/// Where a button says that it's off, and what a screen reader calls it.
 const IS_OFF: usize = 3;
+const CALLED: usize = 4;
 
 /// The words of a text and a link, and the name of an action.
 const WORDS: usize = 2;
@@ -132,9 +135,9 @@ fn inputs(means: Means) -> usize {
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
-        Means::Button => 5,
+        Means::Button => 6,
         Means::List => STAYS + 1,
-        Means::Input => SUBMITS + 1,
+        Means::Input => LEAVES + 1,
         _ => 2,
     }
 }
@@ -526,10 +529,15 @@ impl Views {
             let mut node = part.node;
             if part.means == Means::Button {
                 let off = tale.is_true(line, IS_OFF);
+                let called = tale.text(line, CALLED);
                 let says = Saying {
                     role: Role::Button,
                     state: if off { state::DISABLED } else { 0 },
-                    label: words.text,
+                    label: if called.is_empty() {
+                        words.text
+                    } else {
+                        called
+                    },
                     value: "",
                 };
                 tree.say(node, says).expect("it's a box");
@@ -623,6 +631,18 @@ impl Views {
                 enter,
             };
             let good = tree.set_content(field, Content::Input(input));
+            good.expect("it's a field");
+            let label = tale.text(line, ABOUT);
+            let says = (!label.is_empty()).then_some(Saying {
+                role: Role::None,
+                state: 0,
+                label,
+                value: "",
+            });
+            let good = match says {
+                Some(says) => tree.say(field, says),
+                None => tree.set_says(field, None),
+            };
             good.expect("it's a field");
         }
         if matches!(part.means, Means::Icon | Means::Image) {

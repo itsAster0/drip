@@ -63,7 +63,7 @@ fn try_all(text: &str, random: &mut Random) {
         source("http", include_str!("plugins/http.drip"), true),
         source("bus", include_str!("plugins/bus.drip"), false),
         source("vtop", include_str!("plugins/vtop.drip"), false),
-        source("form", include_str!("plugins/form.drip"), true),
+        source("pane", include_str!("plugins/pane.drip"), true),
         source("links", include_str!("plugins/links.drip"), true),
         source("sample", include_str!("plugins/sample.drip"), true),
         source("careful", include_str!("plugins/careful.drip"), true),

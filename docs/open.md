@@ -125,10 +125,12 @@ use form.of(Outing) as outing          // `outing.Form`, `outing.Draft` ..
 use links.to(Course) as course_link    // `course_link.write(id)`, `course_link.read(link)`
 use sample.of(Outing) as samples       // `samples.one(3)`, `samples.many(20)`
 
-screen Plan() { outing.Form(Outing { place: "", days: 1 }) { new => save(new) } }
+saved draft = outing.draft()
+
+screen Plan() { outing.Form(draft) { new => save(new) } }
 ```
 
-**`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
+This one is a real plugin, see [forms](forms.md). **`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
 
 | Decision | Reason |
 |---|---|

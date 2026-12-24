@@ -714,7 +714,8 @@ as in the first value of a state.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
 - `tap { }` makes the part around it react to a tap.
 - `list(items) { item => .. }` builds only the rows that can be seen.
-- `input(value: name) { new => name = new }` shows a text field.
+- `input(value: name) { new => name = new }` shows a text field. `leave` is a function for when the user goes on to something else, and `about` what a screen reader calls
+  it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
 
 ## Built-in parts
