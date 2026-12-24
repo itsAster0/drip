@@ -38,10 +38,14 @@ class Runner : Instrumentation() {
     /** How often each test runs, to find what only goes wrong once in a while. */
     private var times = 1
 
+    /** `1/2` runs the first of two parts, so that two emulators can share the work. */
+    private var part = listOf(1, 1)
+
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         only = arguments.getString("only") ?: ""
         times = arguments.getString("times")?.toInt() ?: 1
+        arguments.getString("part")?.let { part = it.split("/").map(String::toInt) }
         start()
     }
 
@@ -49,7 +53,7 @@ class Runner : Instrumentation() {
         super.onStart()
         var failed = 0
         val report = StringBuilder()
-        val some = (tests + libraryTests + appTests).filter { only in it.first }
+        val some = (tests + libraryTests + appTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
         val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
