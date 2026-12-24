@@ -700,6 +700,10 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     if word { Place::Word } else { Place::Here },
                 );
+                // Whoever calls it waits for its run, also when that waits for nothing.
+                if self.single {
+                    self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                }
             }
             DeclKind::Screen(function)
             | DeclKind::View(function)
@@ -958,6 +962,9 @@ impl Checker<'_> {
                 .to
                 .is_none_or(|to| self.acts.units[to].file == self.language);
             let message = match (act, ends) {
+                (Act::Pause, _) if step.span == self.decls[id].span => {
+                    format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
+                }
                 (Act::Pause | Act::Wait, true) => {
                     format!("`{name}` pauses here, at `{}`", step.name)
                 }

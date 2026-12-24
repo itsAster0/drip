@@ -3,6 +3,7 @@ type Card { key id: int, likes: int, tags: [text] }
 type Wide { a: int, b: int, c: int }
 enum Shape { Dot, Line(from: int, to: int), Named(name: text, card: Card) }
 state runs = 0
+enum Far { Big(a: int, b: text, c: num, d: bool), Near }
 enum Oops { Gone "It is gone", Odd(n: int) "It is odd", Other(Error) }
 
 state base = 2
@@ -182,6 +183,48 @@ test "two callers share one run" {
   let bad = once(-1) else err {
     check(err.message == "Below zero")
     check(runs == 1)
+    return
+  }
+  check(false)
+}
+// None of these waits for anything.
+single fn quick(n: int) -> int! {
+  runs += 1
+  return n
+}
+fn sets_base() -> int! {
+  base = 5
+  return 1
+}
+fn same(n: int) -> int! { n }
+fn far(n: int) -> Far?!Oops {
+  wait(1ms)
+  if n == 0 { fail(.Odd(7)) }
+  return .Big(n, "two", 3.5, true)
+}
+test "two callers share one run that never waits" {
+  let a, b = together(quick(3), quick(3)) else fail
+  check(a + b == 6)
+  check(runs == 1)
+}
+test "a part never changes what a later one gets" {
+  let a, b = together(sets_base(), same(base)) else fail
+  check(b == 2)
+  let c, d = together(sets_base(), same(base - 1)) else fail
+  check(d == 4)
+}
+test "a part never changes what a later single fn gets" {
+  let a, b = together(sets_base(), quick(base)) else fail
+  check(b == 2)
+  let c, d = together(sets_base(), once(base - 1)) else fail
+  check(d == 8)
+}
+test "parts with many values" {
+  let a, b = together(far(1), far(2)) else fail
+  check(a == .Big(1, "two", 3.5, true))
+  check(b == .Big(2, "two", 3.5, true))
+  let c, d = together(far(1), far(0)) else err {
+    check(err == .Odd(7))
     return
   }
   check(false)
