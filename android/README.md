@@ -34,6 +34,8 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
   also gives `mirrored` on to `Renderer.mirrored`, and sets it from `Engine.mirrored` when it makes a renderer.
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
+- **An app keeps one [`AppEngine`](engine/AppEngine.kt).** `open` gives an activity its engine, `leave` takes it back when the user is gone, and `job` runs a job [without a screen](../docs/native.md#an-engine-without-a-screen)
+  or next to it.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
   the app without a word.
 - A bug of a script stops only its task. `trouble` tells it as `bug Range 1:2 ..`, and names no value of the user.
@@ -77,6 +79,7 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
 | `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
+| `tools/android-edit app.drip` | Shows an app on the emulator, and [each edit of it](../docs/live.md#an-edit-on-the-phone) while it runs. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 
 `am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.

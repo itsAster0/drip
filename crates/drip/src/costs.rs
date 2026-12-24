@@ -25,7 +25,7 @@ fn size(bytes: usize) -> String {
     }
 }
 
-/// Each step of the test, with the views that it drew. The same ones for the same reason are one line.
+/// Each step of the test, with the views that it drew and the sources that it fetched. The same ones for the same reason are one line.
 pub fn steps(steps: &[Cost]) -> String {
     let mut out = String::new();
     for step in steps {
@@ -37,19 +37,21 @@ pub fn steps(steps: &[Cost]) -> String {
             ms(step.layout),
             size(step.made)
         );
-        let mut drawn: Vec<(&(String, String), usize)> = vec![];
-        for it in &step.drawn {
-            match drawn.iter_mut().find(|other| other.0 == it) {
-                Some(other) => other.1 += 1,
-                None => drawn.push((it, 1)),
+        for (did, all) in [("drew", &step.drawn), ("fetched", &step.fetched)] {
+            let mut each: Vec<(&(String, String), usize)> = vec![];
+            for it in all {
+                match each.iter_mut().find(|other| other.0 == it) {
+                    Some(other) => other.1 += 1,
+                    None => each.push((it, 1)),
+                }
             }
-        }
-        for ((view, why), times) in drawn {
-            let times = match times {
-                1 => String::new(),
-                _ => format!(" {times} times"),
-            };
-            out += &format!("  drew {view}{times}: {why}\n");
+            for ((name, why), times) in each {
+                let times = match times {
+                    1 => String::new(),
+                    _ => format!(" {times} times"),
+                };
+                out += &format!("  {did} {name}{times}: {why}\n");
+            }
         }
     }
     out

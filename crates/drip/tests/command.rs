@@ -679,11 +679,12 @@ view Row(item: Item)
 A stand-in for the plugin: only what it looks like.
 Its names have the file before them, such as `http.Page`, but not `Http`.
 
-type Page { body: text, status: int }
+/// `cookies` has what the server wants to hear again, and all that was given with the question. It's for the next question, and for nobody else.
+type Page { body: text, status: int, cookies: private text = "" }
 
 effect Http(host: text) {
-  get(url: text) -> Page!
-  post(url: text, form: private [text: text] = [:]) -> Page!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }  // each call may pause
 "#;
     assert_eq!(drip("docs", &files, &["docs", "http"]).2, want);
@@ -756,6 +757,138 @@ fn row(of: app.Day) -> text {
         (code, text.as_str()),
         (1, "Nothing in this app is made from a type\n")
     );
+}
+
+const FORM: &str = include_str!("../../drip-compiler/tests/plugins/form.drip");
+const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
+const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
+
+/// A form for a record, a link to a screen and made-up records, each in one line of the app.
+const PLAN: &str = "use form.of(Outing) as outing
+use links.to(Detail) as detail_link
+use sample.of(Outing) as samples
+
+type Outing { place: text, days: int, sure: bool }
+
+state planned: [Outing] = []
+
+fn main() { open(Plan()) }
+
+screen Plan() {
+  outing.Form(samples.one(2)) { new =>
+    planned.push(new)
+    go(Detail(new.place, days: new.days))
+  }
+}
+
+screen Detail(place: text, days: int = 1) { text(\"{place} for {days} days\") }
+
+fn follow(link: text) -> text {
+  let screen = detail_link.read(link) else err { return err.message }
+  go(screen)
+  return \"\"
+}
+
+test \"a form gives a new record when all of it is right\" {
+  open(Plan())
+  check(shows(\"sure\"))
+  write(\"Ooty\", by: \"place 2\")
+  write(\"two\", by: \"2\")
+  press(\"Save\")
+  check(shows(\"days has to be a number\") && planned.len == 0)
+  write(\"3\", by: \"two\")
+  press(\"Save\")
+  check(shows(\"Ooty for 3 days\") && planned.len == 1)
+}
+
+test \"a link opens its screen\" {
+  open(Plan())
+  check(follow(detail_link.write(\"A & B\", days: 2)) == \"\")
+  check(shows(\"A & B for 2 days\"))
+  check(follow(\"app.Plan?\") == \"this link goes somewhere else\")
+}
+";
+
+#[test]
+fn names_that_a_plugin_adds_work_on_a_screen() {
+    let files = [
+        ("app.drip", PLAN),
+        ("plugins/form.drip", FORM),
+        ("plugins/links.drip", LINKS),
+        ("plugins/sample.drip", SAMPLE),
+    ];
+    let run = |args: &[&str]| {
+        let (_, code, text) = drip("names", &files, args);
+        assert_eq!(code, 0, "{text}");
+        text
+    };
+    let tested = run(&["test", "app.drip"]);
+    assert!(tested.contains("2 passed"), "{tested}");
+    let checked = run(&["check", "app.drip"]);
+    assert!(checked.ends_with("no mistakes\n"), "{checked}");
+    assert_eq!(run(&["fmt", "app.drip", "--check"]), "");
+    // Who reads `outing` finds the line with it, and this shows what is behind it.
+    let made = run(&["expand", "app.drip", "outing"]);
+    assert!(
+        made.starts_with("// form.of<app.Outing>\n/// What was typed so far\npub type Draft {"),
+        "{made}"
+    );
+    assert_eq!(made, run(&["expand", "app.drip", "form.of<Outing>"]));
+    assert!(
+        run(&["expand", "app.drip", "detail_link"])
+            .contains("pub fn read(link: text) -> Screen<nil>!")
+    );
+}
+
+/// The author of an app sees it at their own line, can have it changed, and can turn it off.
+#[test]
+fn plugins_warn_about_how_they_are_used() {
+    const DATES: &str = "/// The day as a text
+pub fn day(pattern: text) -> text checked by year { pattern }
+
+fn year(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Text(\"YYYY\") => [UseWarning { code: 1, input: \"pattern\", message: \"This is the year of the week\", write: \"\\\"yyyy\\\"\" }]
+    _ => []
+  }
+}
+";
+    let page = "use dates\n\nfn title() -> text { dates.day(\"YYYY\") }\n";
+    let files = [("page.drip", page), ("plugins/dates.drip", DATES)];
+    let (_, code, text) = drip("warns", &files, &["check", "page.drip"]);
+    let want = "page.drip:3:32: warning dates/1: This is the year of the week
+  3 | fn title() -> text { dates.day(\"YYYY\") }
+    |                                ^^^^^^
+  Fix: write `\"yyyy\"`
+";
+    assert_eq!(code, 0, "{text}");
+    assert!(text.starts_with(want), "{text}");
+    assert!(text.ends_with("1 warning\n"), "{text}");
+
+    let (_, code, text) = drip("warns-json", &files, &["check", "page.drip", "--json"]);
+    assert_eq!(code, 0, "{text}");
+    assert!(
+        text.contains("{\"code\":\"dates/1\",\"warning\":true,"),
+        "{text}"
+    );
+
+    let (folder, code, _) = drip("warns-fix", &files, &["fix", "page.drip"]);
+    let fixed = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+    assert_eq!((code, fixed), (0, page.replace("YYYY", "yyyy")));
+
+    // `app.drip` decides for all files, also when it has a mistake that is no matter of this one.
+    let app = "ignore dates/1 // We want the week.\n\nfn main() -> int { \"\" }\n";
+    let files = [("app.drip", app), files[0], files[1]];
+    for command in ["check", "fix"] {
+        let (folder, code, text) = drip("warns-not", &files, &[command, "page.drip"]);
+        let same = std::fs::read_to_string(folder.join("page.drip")).unwrap();
+        assert_eq!((code, &*same), (0, page), "{text}");
+        assert!(!text.contains("warning"), "{text}");
+    }
+
+    let (_, code, text) = drip("warns-explain", &[], &["explain", "dates/1"]);
+    assert_eq!(code, 0);
+    assert!(text.contains("\n  ignore dates/1\n"), "{text}");
 }
 
 /// What was made can have texts for people too.
@@ -1605,25 +1738,25 @@ fn a_failed_test_says_what_was_asked_for() {
     // With what each was asked for, but nothing private, and no records that a function of the app gets.
     let one = r#"  What was asked for, by the time in the test:
     0s      slow(.., private)  answered at once
-    0s      Http.get("/search/app")  dropped at once: nothing on the screen or in its event waits for it any more
-    0s      Http.get("/search/apple")  answered at 2s
-    0s      Http.get("/search/mail")  dropped at 1s: `Account` closed
-    1s      Http.post("/like", private)  answered at 2s
-    1s      Http.get("/search/both")  dropped at 2s: an `else undo` ended its event
-    2500ms  Http.get("/search/late")  no answer yet
+    0s      Http.get("/search/app", private)  dropped at once: nothing on the screen or in its event waits for it any more
+    0s      Http.get("/search/apple", private)  answered at 2s
+    0s      Http.get("/search/mail", private)  dropped at 1s: `Account` closed
+    1s      Http.post("/like", private, private)  answered at 2s
+    1s      Http.get("/search/both", private)  dropped at 2s: an `else undo` ended its event
+    2500ms  Http.get("/search/late", private)  no answer yet
     2500ms  Log.sent("Done")  told, needs no answer
 failed: a newer one
 "#;
     assert!(shown.contains(one), "{shown}");
     let newer = r#"
-    0s  Http.get("/search/app")  answered at 3s, after a newer one, and used because nothing had stopped its event
-    1s  Http.get("/search/apple")  answered at 2s
+    0s  Http.get("/search/app", private)  answered at 3s, after a newer one, and used because nothing had stopped its event
+    1s  Http.get("/search/apple", private)  answered at 2s
 failed: many
 "#;
     assert!(shown.contains(newer), "{shown}");
     let many = r#"
     8 more before these
-    0s  Http.get("/search/app 8")  answered at once
+    0s  Http.get("/search/app 8", private)  answered at once
 "#;
     assert!(shown.contains(many), "{shown}");
 }
@@ -1750,6 +1883,67 @@ test "it" {
 }
 
 #[test]
+fn profile_says_why_a_source_was_fetched() {
+    let text = r#"
+effect Net { get(path: text) -> text! }
+source news: text = Net.get("news") fresh for 1h
+source seats(bus: int): text = Net.get("seats/{bus}")
+state all = false
+view News() { text(news.value ?? "none") }
+view Seats(bus: int) { text(seats(bus).value ?? "?") }
+screen Home() {
+  page(news) { it => text(it) }
+  News()
+  if all { list([1, 2, 3]) { bus => Seats(bus) } }
+  button("Open") { all = true }
+  button("Again") { news.refresh() }
+  button("Old") { news.expire() }
+  button("Get") { let one = seats(9).get() else { return } }
+}
+test "it" {
+  answer(Net.get, fail("offline"))
+  open(Home())
+  answer(Net.get, "good")
+  Clock.move(2s)
+  press("Open")
+  press("Again")
+  press("Old")
+  press("Get")
+  Clock.move(1h)
+}
+"#;
+    let (_, code, shown) = drip("fetched", &[("a.drip", text)], &["profile", "a.drip", "it"]);
+    assert_eq!(code, 0, "{shown}");
+    let steps = shown
+        .lines()
+        .take_while(|line| !line.starts_with("The script by line"));
+    let steps: Vec<&str> = steps
+        .filter(|line| !line.starts_with("  drew"))
+        .map(|line| match line.starts_with(' ') {
+            true => line,
+            false => line.split("  ").next().unwrap(),
+        })
+        .collect();
+    let want = [
+        "open",
+        "  fetched news: `Home` shows it, and it had no answer yet",
+        "Clock.move(2s)",
+        "  fetched news: `Home` shows it, and the last fetch failed",
+        "press(\"Open\")",
+        "  fetched seats 3 times: `Seats` shows it, and it had no answer yet",
+        "press(\"Again\")",
+        "  fetched news: `refresh()` was called",
+        "press(\"Old\")",
+        "  fetched news: `Home` shows it, and `expire()` was called",
+        "press(\"Get\")",
+        "  fetched seats: `get()` was called, and it had no answer that isn't old",
+        "Clock.move(1h)",
+        "  fetched news: `Home` shows it, and it's older than `fresh for`",
+    ];
+    assert_eq!(steps, want, "{shown}");
+}
+
+#[test]
 fn profile_says_what_takes_the_time() {
     let run = |more: &[&str]| {
         let args = [&["profile", "a.drip"], more].concat();
@@ -1799,4 +1993,70 @@ fn profile_says_what_takes_the_time() {
     let (code, shown) = run(&["wrong"]);
     assert_eq!(code, 1);
     assert!(shown.starts_with("failed: wrong\n"), "{shown}");
+}
+
+#[test]
+fn a_test_runs_the_jobs_that_are_due() {
+    const APP: &str = r#"
+use work
+effect Net { get(path: text) -> text! }
+state log = ""
+state runs = 0
+job Often(every: 1h) { runs += 1 }
+job News(every: 2h) {
+  let news = Net.get("news") else fail
+  log = "{log}{news}"
+}
+scope Account(key id: text) {
+  job Sync(every: 30m) { log = "{log}{id}" }
+}
+test "each when it's due" {
+  answer(Net.get, "news ")
+  Clock.move(59m)
+  check(runs == 0)
+  Clock.move(1m)
+  check(runs == 1)
+  Clock.move(3h)
+  check(runs == 4)
+  check(log == "news news ")
+}
+test "one that fails is tried again" {
+  answer(Net.get, fail("offline"))
+  Clock.move(2h)
+  answer(Net.get, "news ")
+  check(log == "")
+  Clock.move(2h)
+  check(log == "news ")
+}
+test "one at a time" {
+  answer(Net.get, "news ", after: 90m)
+  Clock.move(3h)
+  check(runs == 2)
+  Clock.move(30m)
+  check(log == "news ")
+  check(runs == 3)
+}
+test "those of a scope run while it's open" {
+  answer(Net.get, fail("offline"))
+  Clock.move(1h)
+  Account.open("ada")
+  Clock.move(1h)
+  check(log == "adaada")
+  Account.close()
+  Clock.move(1h)
+  check(log == "adaada")
+}
+"#;
+    const WORK: &str = "pub type Job { name: text, every: duration, run: () -> nil! }
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
+";
+    let files = [("a.drip", APP), ("plugins/work.drip", WORK)];
+    let (_, code, shown) = drip("jobs", &files, &["test", "a.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // A bug in a job is one in the app.
+    let bug = APP.replace("{ runs += 1 }", "{ let all: [int] = []\n runs = all[0] }");
+    let files = [("a.drip", &*bug), ("plugins/work.drip", WORK)];
+    let (_, code, shown) = drip("jobs_bug", &files, &["test", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(shown.contains("all[0]"), "{shown}");
 }

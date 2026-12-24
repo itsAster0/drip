@@ -4,13 +4,17 @@
 //! What was written stands in a file of its own, `json.decode<trial.Mark>`, which sees what the plugin's file sees. So mistakes
 //! in it have a place and are shown with it. The new body can need more of them, so this goes on until nothing is missing.
 //! Types have their names here and not their numbers, because those change with each file that is added.
+//!
+//! `use form.of(Outing) as outing` goes the same way, before all functions: what was written is then the file that `outing` stands for.
+//! Until it's there, its names are wrong without a message.
 
 use crate::build::{Built, build_let, build_to_run};
 use crate::check::walk::{Part, each_expr};
-use crate::check::{Checked, LANGUAGE, Seen, Source, Written, check_with};
+use crate::check::{Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_with};
 use crate::error::{Error, Note, Span};
 use crate::ir::Place;
 use crate::texts::escaped;
+use crate::tree::{FnKind, ItemKind, UseMade};
 use crate::typed::*;
 use crate::words::reserved;
 use drip_code::border::Value;
@@ -26,13 +30,6 @@ const MOST_VERSIONS: usize = 1000;
 /// A longer text is there once, and isn't put in wherever it's used.
 const MOST_BYTES: usize = 200;
 
-/// What was made for one type.
-pub struct MadeCode {
-    /// Such as `json.decode<trial.Mark>`. It stands for the path of a file.
-    pub name: String,
-    pub text: String,
-}
-
 /// Runs one start of a module in the build, and gives what it told. It gets no effects, and has a limit.
 pub type Runs<'a> = &'a dyn Fn(&Built, &str) -> Result<Vec<Value>, Stopped>;
 
@@ -44,10 +41,13 @@ pub struct Stopped {
 
 /// One that is still missing.
 struct Want {
-    /// The function without a body, and the one that writes it.
-    of: Id,
+    /// The function without a body. Nothing for a file with names.
+    of: Option<Id>,
+    /// The one that writes it.
     maker: Id,
-    types: Vec<Type>,
+    types: Vec<Of>,
+    /// See [`Written::used_as`].
+    used_as: Vec<(usize, String)>,
     name: String,
     /// The first place that asks for it.
     file: usize,
@@ -61,12 +61,39 @@ struct Asked {
     span: Span,
 }
 
+impl Asked {
+    fn by(want: &Want) -> Asked {
+        Asked {
+            file: want.file,
+            span: want.span,
+        }
+    }
+}
+
 /// Checks a whole app, has all functions made that it needs, and works out each `let` of a file.
 pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
     let mut written: Vec<Written> = vec![];
     let mut asked: Vec<Asked> = vec![];
     loop {
         let mut checked = check_with(sources, &written);
+        let mut errors = vec![];
+        if let Some((app, asks)) = checked.open.take() {
+            let (some, wants) = names_wanted(&app, &asks, sources, &mut written);
+            if !wants.is_empty() {
+                let roots: Vec<Asked> = wants.iter().map(Asked::by).collect();
+                let (new, wrong) = make(&app, sources, &written, &wants, &roots, run);
+                asked.extend(roots);
+                written.extend(new);
+                errors = wrong;
+            }
+            if (some || !wants.is_empty()) && errors.is_empty() {
+                continue;
+            }
+            // Nothing is wrong, and still none of them can be the first.
+            if errors.is_empty() && checked.errors.iter().all(|it| it.warning) {
+                errors.extend(asks.iter().map(in_circle));
+            }
+        }
         let mut wants = vec![];
         if let Some(app) = &mut checked.app
             && app.has_makers()
@@ -78,23 +105,21 @@ pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
         }
         let root = |want: &Want| match want.file.checked_sub(sources.len()) {
             Some(at) if at < asked.len() => asked[at].clone(),
-            _ => Asked {
-                file: want.file,
-                span: want.span,
-            },
+            _ => Asked::by(want),
         };
-        let mut errors = vec![];
         if let Some(app) = &checked.app
             && !wants.is_empty()
         {
             let roots: Vec<Asked> = wants.iter().map(root).collect();
-            let endless = wants
-                .iter()
-                .position(|it| it.types.iter().any(has_many_parts));
+            let endless = wants.iter().position(|it| {
+                it.types
+                    .iter()
+                    .any(|it| matches!(it, Of::Type(ty) if has_many_parts(ty)))
+            });
             if let Some(at) = endless {
                 errors.push(never_ends(&wants[at], &roots[at], app));
             } else {
-                let (new, wrong) = make(app, sources, written.len(), &wants, &roots, run);
+                let (new, wrong) = make(app, sources, &written, &wants, &roots, run);
                 asked.extend(roots);
                 written.extend(new);
                 if wrong.is_empty() {
@@ -121,17 +146,121 @@ pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
                 });
             }
         }
-        let made = written.into_iter().map(|it| MadeCode {
-            name: it.name,
-            text: it.text,
-        });
-        checked.made = made.collect();
+        checked.made = written;
         return checked;
     }
 }
 
 fn name_of<'a>(sources: &[Source<'a>], home: Option<usize>) -> &'a str {
     home.and_then(|at| sources.get(at)).map_or("", |it| it.name)
+}
+
+/// Only the names that files ask for with `use form.of(Outing) as outing`, for a question about one place. What is wrong with them doesn't
+/// matter for it.
+pub(crate) fn make_names(sources: &[Source], run: Runs) -> Vec<Written> {
+    let mut written = vec![];
+    while let Some((app, asks)) = check_with(sources, &written).open {
+        let (some, wants) = names_wanted(&app, &asks, sources, &mut written);
+        let roots: Vec<Asked> = wants.iter().map(Asked::by).collect();
+        let (new, wrong) = make(&app, sources, &written, &wants, &roots, run);
+        if !wrong.is_empty() || new.is_empty() && !some {
+            break;
+        }
+        written.extend(new);
+    }
+    written
+}
+
+/// Finds what can be written for each `use form.of(Outing) as outing` that has no names yet. Says whether some of them only had to be
+/// told of a file that is there already, because another file asked for the same.
+fn names_wanted(
+    app: &App,
+    asks: &[Ask],
+    sources: &[Source],
+    written: &mut [Written],
+) -> (bool, Vec<Want>) {
+    let (mut some, mut wants) = (false, Vec::<Want>::new());
+    let waits: HashSet<usize> = asks.iter().map(|it| it.file).collect();
+    for ask in asks {
+        let Some(maker) = ask.maker else { continue };
+        if !ask.of.iter().all(|it| is_whole(app, it)) {
+            continue;
+        }
+        let home = app.decls[maker].file;
+        // What writes them runs with the files that it uses, so all names in those come first.
+        if used_by(sources, home).iter().any(|it| waits.contains(it)) {
+            continue;
+        }
+        let name = names(app, maker, &ask.of);
+        let used = (ask.file, ask.name.clone());
+        if let Some(there) = written.iter_mut().find(|it| it.name == name) {
+            there.used_as.push(used);
+            some = true;
+        } else if let Some(there) = wants.iter_mut().find(|it| it.name == name) {
+            there.used_as.push(used);
+        } else {
+            wants.push(Want {
+                of: None,
+                maker,
+                types: ask.of.clone(),
+                used_as: vec![used],
+                name,
+                file: ask.file,
+                span: ask.span,
+            });
+        }
+    }
+    (some, wants)
+}
+
+/// Whether all types in it are known.
+fn is_whole(app: &App, of: &Of) -> bool {
+    let mut left = match of {
+        Of::Type(ty) => vec![ty.clone()],
+        Of::Screen(id) => screen_types(app, *id),
+    };
+    let mut seen: HashSet<Type> = HashSet::new();
+    while let Some(ty) = left.pop() {
+        if ty.any(&mut |ty| *ty == Type::Wrong) {
+            return false;
+        }
+        if has_many_parts(&ty) {
+            continue;
+        }
+        ty.any(&mut |ty| {
+            if let Type::Named(id, of) = ty
+                && seen.insert(ty.clone())
+            {
+                let inside: Vec<&Type> = match &app.decls[*id].kind {
+                    DeclKind::New(ty) => vec![ty],
+                    DeclKind::Record { fields, .. } => fields.iter().map(|it| &it.ty).collect(),
+                    DeclKind::Enum { cases, .. } => cases
+                        .iter()
+                        .flat_map(|it| &it.values)
+                        .map(|it| &it.1)
+                        .collect(),
+                    _ => vec![],
+                };
+                left.extend(inside.into_iter().map(|ty| ty.fill(*id, of)));
+            }
+            false
+        });
+    }
+    true
+}
+
+fn in_circle(ask: &Ask) -> Error {
+    Error {
+        code: "E058".into(),
+        file: ask.file,
+        span: ask.span,
+        message: format!(
+            "`{}` is made from something that needs `{}` already",
+            ask.name, ask.name
+        ),
+        fix: Some("take out of these types what this line makes".into()),
+        ..Error::default()
+    }
 }
 
 impl App {
@@ -155,12 +284,16 @@ fn defaults(inputs: &[Input]) -> impl Iterator<Item = &Body> {
 
 /// Every call of a declaration.
 fn each_call<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Call, Span)) {
-    let mut bodies: Vec<&Body> = vec![];
-    let mut call = |value: &'t Expr| {
+    each_value(decl, &mut |value| {
         if let ExprKind::Call(call) = &value.kind {
             f(call, value.span);
         }
-    };
+    });
+}
+
+/// Every value in a declaration.
+pub(crate) fn each_value<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Expr)) {
+    let mut bodies: Vec<&Body> = vec![];
     match &decl.kind {
         DeclKind::Let(value) | DeclKind::Word(value) => bodies.push(&value.body),
         DeclKind::State { value, restart, .. } => {
@@ -184,13 +317,12 @@ fn each_call<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Call, Span)) {
         DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) | DeclKind::Behavior(it) => {
             bodies.extend(defaults(&it.inputs).chain(&it.body));
         }
-        DeclKind::Theme { values, views, .. } => {
+        DeclKind::Theme { values, .. } => {
             bodies.extend(values.iter().map(|it| &it.value));
-            bodies.extend(views.iter().filter_map(|(_, it)| it.body.as_ref()));
         }
         DeclKind::On(on) => {
             if let Event::Value(value) = &on.event {
-                each_expr(Part::Expr(value), &mut call);
+                each_expr(Part::Expr(value), f);
             }
             bodies.push(&on.body);
         }
@@ -204,7 +336,7 @@ fn each_call<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Call, Span)) {
         | DeclKind::Answer { .. } => {}
     }
     for body in bodies {
-        each_expr(Part::Block(&body.block), &mut call);
+        each_expr(Part::Block(&body.block), f);
     }
 }
 
@@ -273,14 +405,20 @@ fn wanted(app: &App, known: &HashMap<&str, usize>) -> (Made, Vec<Want>) {
                 }
                 return;
             };
+            let types: Vec<Of> = types.into_iter().map(Of::Type).collect();
             let name = names(app, to, &types);
             if let Some(file) = known.get(&*name) {
-                made.insert((to, types), own[file]);
+                let types = types.into_iter().filter_map(|it| match it {
+                    Of::Type(ty) => Some(ty),
+                    Of::Screen(_) => None,
+                });
+                made.insert((to, types.collect()), own[file]);
             } else {
                 wants.push(Want {
-                    of: to,
+                    of: Some(to),
                     maker,
                     types,
+                    used_as: vec![],
                     name,
                     file: decl.file,
                     span,
@@ -292,9 +430,13 @@ fn wanted(app: &App, known: &HashMap<&str, usize>) -> (Made, Vec<Want>) {
 }
 
 /// `json.decode<trial.Mark>`
-fn names(app: &App, of: Id, types: &[Type]) -> String {
+fn names(app: &App, of: Id, types: &[Of]) -> String {
     let home = app.decls[of].file;
-    let types: Vec<String> = types.iter().map(|ty| shown(app, ty, home)).collect();
+    let types = types.iter().map(|it| match it {
+        Of::Type(ty) => shown(app, ty, home),
+        Of::Screen(id) => path(app, *id, home),
+    });
+    let types: Vec<String> = types.collect();
     format!("{}<{}>", app.path(of), types.join(", "))
 }
 
@@ -365,31 +507,47 @@ fn module(app: &App, file: usize) -> String {
 // What they are made of.
 
 /// Writes a `Shape` as Drip, with a function for each type in it. They stand in the file that calls what makes the functions.
-struct Shapes<'a> {
+pub(crate) struct Shapes<'a> {
     app: &'a App,
-    sources: &'a [Source<'a>],
+    /// The files that were given, and those that were written.
+    texts: Vec<&'a str>,
     home: usize,
     /// The number of the function for each type, by its name, and the types right inside it.
     numbers: HashMap<String, (usize, Vec<Type>)>,
-    out: String,
+    pub out: String,
 }
 
-impl Shapes<'_> {
-    fn name(&self, ty: &Type) -> String {
+impl<'a> Shapes<'a> {
+    pub fn new(app: &'a App, sources: &[Source<'a>], made: &'a [Written], home: usize) -> Self {
+        let given = sources.iter().map(|it| it.text);
+        Shapes {
+            app,
+            texts: given.chain(made.iter().map(|it| &*it.text)).collect(),
+            home,
+            numbers: HashMap::new(),
+            out: String::new(),
+        }
+    }
+
+    pub fn name(&self, ty: &Type) -> String {
         shown(self.app, ty, self.home)
     }
 
     /// All types inside this one and itself, each once.
     fn inside(&mut self, ty: &Type) -> Vec<Type> {
+        self.all_inside(vec![ty.clone()])
+    }
+
+    fn all_inside(&mut self, types: Vec<Type>) -> Vec<Type> {
         let (mut all, mut seen) = (vec![], HashSet::new());
-        let mut left = VecDeque::from([ty.clone()]);
+        let mut left = VecDeque::from(types);
         while let Some(ty) = left.pop_front() {
             let name = self.name(&ty);
             if !seen.insert(name.clone()) {
                 continue;
             }
             if !self.numbers.contains_key(&name) {
-                self.kind(&ty, &name);
+                self.kind(&ty, name.clone());
             }
             left.extend(self.numbers[&name].1.iter().cloned());
             all.push(ty);
@@ -398,7 +556,7 @@ impl Shapes<'_> {
     }
 
     /// Writes the function that gives the kind of this type.
-    fn kind(&mut self, ty: &Type, name: &str) {
+    fn kind(&mut self, ty: &Type, name: String) {
         let mut inside = vec![];
         let mut one = |c: &Self, ty: &Type| {
             inside.push(ty.clone());
@@ -421,19 +579,9 @@ impl Shapes<'_> {
             Type::Named(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::New(of) => format!(".New({})", one(self, of)),
                 DeclKind::Record { fields, key, .. } if self.app.path(*id) != "Source" => {
-                    before += "  var fields: [ShapeField] = []\n";
-                    for (at, field) in fields.iter().enumerate() {
-                        let default = field.default.get();
-                        let default = default.map(|body| self.source(*id, body.block.span));
-                        before += &format!(
-                            "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {} }})\n",
-                            quoted(&field.name),
-                            quoted(field.outside.as_ref().unwrap_or(&field.name)),
-                            one(self, &field.ty.fill(*id, of)),
-                            default.map_or("nil".into(), quoted),
-                            *key == Some(at),
-                        );
-                    }
+                    let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(*id, of)).collect();
+                    before += &self.fields(*id, fields, &types, *key);
+                    inside.extend(types);
                     ".Record(fields)".into()
                 }
                 DeclKind::Enum { cases, .. } => {
@@ -458,25 +606,68 @@ impl Shapes<'_> {
             },
             _ => ".Other".into(),
         };
+        // `type Box<T> { inside: Box<[T]>? }` holds another type each time.
+        if has_many_parts(ty) {
+            self.add_kind(name, vec![], "", ".Other");
+            return;
+        }
+        self.add_kind(name, inside, &before, &kind);
+    }
+
+    fn add_kind(&mut self, name: String, inside: Vec<Type>, before: &str, kind: &str) {
         let number = self.numbers.len();
         self.out += &format!("fn kind_{number}() -> ShapeKind {{\n{before}  return {kind}\n}}\n");
-        self.numbers.insert(name.into(), (number, inside));
+        self.numbers.insert(name, (number, inside));
+    }
+
+    /// The fields of a record, or the inputs of a screen, with their types.
+    fn fields(&self, of: Id, fields: &[Input], types: &[Type], key: Option<usize>) -> String {
+        let mut out = "  var fields: [ShapeField] = []\n".to_string();
+        for (at, (field, ty)) in fields.iter().zip(types).enumerate() {
+            let default = field.default.get();
+            let default = default.map(|body| self.source(of, body.block.span));
+            out += &format!(
+                "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {} }})\n",
+                quoted(&field.name),
+                quoted(field.outside.as_ref().unwrap_or(&field.name)),
+                quoted(self.name(ty)),
+                default.map_or("nil".into(), quoted),
+                key == Some(at),
+            );
+        }
+        out
     }
 
     fn source(&self, id: Id, span: Span) -> &str {
-        let text = self.sources.get(self.app.decls[id].file);
-        &text.map_or(LANGUAGE, |it| it.text)[span.start..span.end]
+        let text = self.texts.get(self.app.decls[id].file);
+        &text.unwrap_or(&LANGUAGE)[span.start..span.end]
     }
 
-    /// The function that gives the shape of a type.
-    fn shape(&mut self, ty: &Type, number: &str) {
+    /// The function that gives the shape of a type or a screen.
+    pub fn shape(&mut self, of: &Of, number: &str) {
+        let (name, all) = match of {
+            Of::Type(ty) => (self.name(ty), self.inside(ty)),
+            Of::Screen(id) => {
+                let name = path(self.app, *id, self.home);
+                let mut types = screen_types(self.app, *id);
+                let all = self.all_inside(types.clone());
+                if !self.numbers.contains_key(&name)
+                    && let DeclKind::Screen(it) = &self.app.decls[*id].kind
+                {
+                    let answer = types.pop().map_or(String::new(), |it| self.name(&it));
+                    let fields = self.fields(*id, &it.inputs, &types, None);
+                    let kind = format!(".Screen(fields, {})", quoted(answer));
+                    self.add_kind(name.clone(), vec![], &fields, &kind);
+                }
+                (name, all)
+            }
+        };
         let mut body = "  var types: [text: ShapeKind] = [:]\n".to_string();
-        for ty in self.inside(ty) {
+        for ty in all {
             let name = self.name(&ty);
             let kind = self.numbers[&name].0;
             body += &format!("  types[{}] = kind_{kind}()\n", quoted(&name));
         }
-        let name = self.name(ty);
         let kind = self.numbers[&name].0;
         self.out += &format!(
             "fn shape_{number}() -> Shape {{\n{body}  return Shape {{ name: {}, kind: kind_{kind}(), types }}\n}}\n",
@@ -484,37 +675,57 @@ impl Shapes<'_> {
         );
     }
 
-    /// The names of all types inside these that are in other files.
-    fn sees(&mut self, types: &[Type]) -> Vec<Seen> {
+    /// The names of all types inside these that are in other files, and of the screens.
+    fn sees(&mut self, of: &[Of]) -> Vec<Seen> {
         let mut sees = vec![];
-        let mut left: Vec<Type> = types.to_vec();
-        for ty in types {
-            left.extend(self.inside(ty));
+        let mut left = vec![];
+        for of in of {
+            match of {
+                Of::Type(ty) => {
+                    left.push(ty.clone());
+                    left.extend(self.inside(ty));
+                }
+                Of::Screen(id) => {
+                    self.see(*id, &mut sees);
+                    let types = screen_types(self.app, *id);
+                    left.extend(self.all_inside(types));
+                }
+            }
         }
         for ty in left {
             ty.any(&mut |ty| {
                 if let Type::Named(id, _) | Type::OrError(_, id) = ty {
-                    let decl = &self.app.decls[*id];
-                    let one = Seen {
-                        module: module(self.app, decl.file),
-                        name: decl.name.clone(),
-                        file: decl.file,
-                    };
-                    if decl.file != self.home
-                        && decl.file < self.sources.len()
-                        && !sees.contains(&one)
-                    {
-                        sees.push(one);
-                    }
+                    self.see(*id, &mut sees);
                 }
                 false
             });
         }
         sees
     }
+
+    fn see(&self, id: Id, sees: &mut Vec<Seen>) {
+        let decl = &self.app.decls[id];
+        let one = Seen {
+            module: module(self.app, decl.file),
+            name: decl.name.clone(),
+            file: decl.file,
+        };
+        if decl.file != self.home && decl.file < self.texts.len() && !sees.contains(&one) {
+            sees.push(one);
+        }
+    }
 }
 
-fn quoted(text: impl AsRef<str>) -> String {
+/// The types of its inputs, and of its answer at the end.
+fn screen_types(app: &App, id: Id) -> Vec<Type> {
+    let DeclKind::Screen(it) = &app.decls[id].kind else {
+        return vec![];
+    };
+    let inputs = it.inputs.iter().map(|it| it.ty.clone());
+    inputs.chain([it.result.clone()]).collect()
+}
+
+pub(crate) fn quoted(text: impl AsRef<str>) -> String {
     format!("\"{}\"", escaped(text.as_ref()).replace('"', "\\\""))
 }
 
@@ -522,14 +733,18 @@ fn quoted(text: impl AsRef<str>) -> String {
 
 fn not_made(want: &Want, root: &Asked, app: &App, why: &str) -> Error {
     let mut error = Error {
-        code: "E058",
+        code: "E058".into(),
         file: root.file,
         span: root.span,
         message: format!("`{}` can't be made: {why}", want.name),
         ..Error::default()
     };
-    let decl = &app.decls[want.of];
-    error.note(decl.file, decl.span, "this function is made for each type");
+    let decl = &app.decls[want.of.unwrap_or(want.maker)];
+    let what = match want.of {
+        Some(_) => "this function is made for each type",
+        None => "this function writes the names",
+    };
+    error.note(decl.file, decl.span, what);
     error
 }
 
@@ -542,7 +757,7 @@ fn has_many_parts(ty: &Type) -> bool {
 }
 
 fn never_ends(want: &Want, root: &Asked, app: &App) -> Error {
-    let name = app.path(want.of);
+    let name = app.path(want.of.unwrap_or(want.maker));
     let mut error = not_made(want, root, app, "");
     error.message =
         format!("What is made for `{name}` needs it for a new type each time, which never ends");
@@ -553,25 +768,21 @@ fn never_ends(want: &Want, root: &Asked, app: &App) -> Error {
 fn make(
     app: &App,
     sources: &[Source],
-    before: usize,
+    before: &[Written],
     wants: &[Want],
     roots: &[Asked],
     run: Runs,
 ) -> (Vec<Written>, Vec<Error>) {
     let mut done: Vec<Option<Written>> = wants.iter().map(|_| None).collect();
     let mut errors = vec![];
-    let mut homes: Vec<usize> = wants.iter().map(|it| app.decls[it.of].file).collect();
+    // What writes a function stands in the same file as that function.
+    let home_of = |it: &Want| app.decls[it.maker].file;
+    let mut homes: Vec<usize> = wants.iter().map(home_of).collect();
     homes.sort_unstable();
     homes.dedup();
     for home in homes {
-        let mut shapes = Shapes {
-            app,
-            sources,
-            home,
-            numbers: HashMap::new(),
-            out: String::new(),
-        };
-        let here = |it: &(usize, &Want)| app.decls[it.1.of].file == home;
+        let mut shapes = Shapes::new(app, sources, before, home);
+        let here = |it: &(usize, &Want)| home_of(it.1) == home;
         let here: Vec<(usize, &Want)> = wants.iter().enumerate().filter(here).collect();
         let mut sees = vec![];
         for &(at, want) in &here {
@@ -612,9 +823,11 @@ fn make(
             home: None,
             sees,
             of: String::new(),
+            used_as: vec![],
         };
-        let caller = [caller];
-        let checked = check_with(&some, &caller);
+        let mut around = vec![caller];
+        around.extend(names_for(&files, sources.len(), before));
+        let checked = check_with(&some, &around);
         // A place in the file that calls it says nothing to anyone.
         let back = |mut error: Error, at: usize| {
             let Some(&file) = files.get(error.file) else {
@@ -681,23 +894,34 @@ fn make(
                 }
             };
             let sees = shapes.sees(&want.types);
-            let text = format!(
-                "{} {{\n{}\n}}\n",
-                header(app, want, &mut shapes),
-                body.trim_end()
-            );
+            let text = match want.of {
+                Some(of) => {
+                    let header = header(app, of, &want.types, &mut shapes);
+                    format!("{header} {{\n{}\n}}\n", body.trim_end())
+                }
+                None => format!("{}\n", body.trim_end()),
+            };
             let text = crate::format(&text).unwrap_or(text);
-            let more = crate::read(&text).file.items.into_iter().nth(1);
+            let mut items = crate::read(&text).file.items.into_iter();
+            let (more, what, fix) = match want.of {
+                Some(_) => (
+                    items.nth(1),
+                    "more than the body of a function",
+                    "write only what stands between its `{ }`",
+                ),
+                None => (
+                    items.find(|it| !can_be_added(&it.kind)),
+                    "something that can't be added to an app like this",
+                    "write only `fn`, `type`, `enum`, `view` and `let`, and the rest in the plugin's own file",
+                ),
+            };
             if let Some(more) = more {
                 errors.push(Error {
-                    code: "E058",
-                    file: sources.len() + before + at,
+                    code: "E058".into(),
+                    file: sources.len() + before.len() + at,
                     span: more.span,
-                    message: format!(
-                        "`{}` wrote more than the body of a function",
-                        app.path(want.maker)
-                    ),
-                    fix: Some("write only what stands between its `{ }`".into()),
+                    message: format!("`{}` wrote {what}", app.path(want.maker)),
+                    fix: Some(fix.into()),
                     ..Error::default()
                 });
             }
@@ -706,7 +930,10 @@ fn make(
                 text,
                 home: Some(home),
                 sees,
-                of: app.decls[want.of].name.clone(),
+                of: want
+                    .of
+                    .map_or(String::new(), |of| app.decls[of].name.clone()),
+                used_as: want.used_as.clone(),
             });
         }
     }
@@ -716,10 +943,66 @@ fn make(
         home: None,
         sees: vec![],
         of: String::new(),
+        used_as: want.used_as.clone(),
     };
     let done = done.into_iter().zip(wants);
     let done = done.map(|(one, want)| one.unwrap_or_else(|| blank(want)));
     (done.collect(), errors)
+}
+
+/// What only stands there, and does nothing by itself.
+fn can_be_added(kind: &ItemKind) -> bool {
+    match kind {
+        ItemKind::Fn(it) => it.kind != FnKind::Word && it.maker.is_none(),
+        ItemKind::Type(_) | ItemKind::Enum(_) | ItemKind::View(_) | ItemKind::Let(_) => true,
+        _ => false,
+    }
+}
+
+/// The files with names that these ones asked for, when only these are checked. They come after the file that calls what writes, and
+/// `given` is how many files there are in the whole app.
+pub(crate) fn names_for(files: &[usize], given: usize, written: &[Written]) -> Vec<Written> {
+    let mut kept: Vec<usize> = vec![];
+    let mut all = vec![];
+    for (at, it) in written.iter().enumerate() {
+        let new = |file: usize| match file.checked_sub(given) {
+            None => files.iter().position(|&it| it == file),
+            Some(at) => {
+                let at = kept.iter().position(|&it| it == at)?;
+                Some(files.len() + 1 + at)
+            }
+        };
+        let used = it.used_as.iter();
+        let used_as = used.filter_map(|(file, name)| Some((new(*file)?, name.clone())));
+        let used_as: Vec<_> = used_as.collect();
+        let sees: Option<Vec<Seen>> = it
+            .sees
+            .iter()
+            .map(|it| {
+                Some(Seen {
+                    file: new(it.file)?,
+                    module: it.module.clone(),
+                    name: it.name.clone(),
+                })
+            })
+            .collect();
+        let (Some(sees), Some(home)) = (sees, it.home.and_then(new)) else {
+            continue;
+        };
+        if used_as.is_empty() {
+            continue;
+        }
+        kept.push(at);
+        all.push(Written {
+            name: it.name.clone(),
+            text: it.text.clone(),
+            home: Some(home),
+            sees,
+            of: String::new(),
+            used_as,
+        });
+    }
+    all
 }
 
 /// What a function that writes code gave.
@@ -801,7 +1084,7 @@ fn has_bug(app: &App, id: Id, stopped: &Stopped) -> Error {
     let place = stopped.place.filter(|it| it.file != own);
     let (file, span) = place.map_or((decl.file, decl.span), |it| (it.file, it.span));
     let mut error = Error {
-        code: "E095",
+        code: "E095".into(),
         file,
         span,
         message: format!("The build can't work out `{}`: {}", decl.name, stopped.why),
@@ -818,12 +1101,12 @@ fn has_bug(app: &App, id: Id, stopped: &Stopped) -> Error {
 }
 
 /// The file and those that it uses, in their order.
-fn used_by(sources: &[Source], home: usize) -> Vec<usize> {
+pub(crate) fn used_by(sources: &[Source], home: usize) -> Vec<usize> {
     let mut files = vec![home];
     let mut at = 0;
     while at < files.len() {
         for item in crate::read(sources[files[at]].text).file.items {
-            if let crate::tree::ItemKind::Use(name) = item.kind
+            if let ItemKind::Use(name) | ItemKind::UseMade(UseMade { file: name, .. }) = item.kind
                 && let Some(file) = sources.iter().position(|it| it.name == name.text)
                 && !files.contains(&file)
             {
@@ -837,21 +1120,26 @@ fn used_by(sources: &[Source], home: usize) -> Vec<usize> {
 }
 
 /// `fn decode(from: text) -> trial.Mark!`
-fn header(app: &App, want: &Want, shapes: &mut Shapes) -> String {
-    let decl = &app.decls[want.of];
+fn header(app: &App, id: Id, types: &[Of], shapes: &mut Shapes) -> String {
+    let decl = &app.decls[id];
+    let types = types.iter().filter_map(|it| match it {
+        Of::Type(ty) => Some(ty.clone()),
+        Of::Screen(_) => None,
+    });
+    let types: Vec<Type> = types.collect();
     let DeclKind::Fn(function) = &decl.kind else {
         unreachable!("only functions are made");
     };
     let mut private = false;
     let mut inputs = vec![];
     for input in function.inputs.iter() {
-        let ty = input.ty.fill(want.of, &want.types);
+        let ty = input.ty.fill(id, &types);
         let mut inside = shapes.inside(&ty).into_iter();
         private |= inside.any(|ty| matches!(ty, Type::Private(_)));
         inputs.push(format!("{}: {}", input.name, shapes.name(&ty)));
     }
     let hide = |ty: Type| if private { Type::private(ty) } else { ty };
-    let result = match function.result.fill(want.of, &want.types) {
+    let result = match function.result.fill(id, &types) {
         Type::Nil => Type::Nil,
         Type::OrError(of, kind) => Type::OrError(hide((*of).clone()).into(), kind),
         ty => hide(ty),

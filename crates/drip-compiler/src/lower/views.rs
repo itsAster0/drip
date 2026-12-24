@@ -6,10 +6,11 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 26] = [
+const PARTS: [&str; 27] = [
     "paragraph",
     "link",
     "action",
+    "tip",
     "themed",
     "box",
     "text",
@@ -43,6 +44,8 @@ pub(crate) enum Keeps {
     Begun,
     /// The last value after `for`, which has this type.
     Last(Type),
+    /// The scope that holds what is `saved` in the view, whichever of its names asks.
+    Place(Id),
 }
 
 /// The function of a screen, a view or a behaviour, which is a view that draws nothing.
@@ -72,11 +75,12 @@ impl<'t> Lower<'t> {
         };
         let keeps = self.may_keep(id);
         let state = keeps || self.has_state(id);
-        self.runs_in(if state {
-            Some(id)
+        let kind = if state {
+            Some(self.own_kind())
         } else {
             self.app.decls[id].scope
-        });
+        };
+        self.runs_in(kind);
         self.f.view = true;
         self.f.keeping = keeps.then(Default::default);
         self.gives(&Type::Nil);
@@ -104,17 +108,22 @@ impl<'t> Lower<'t> {
         self.step(What::Tell(at), None, from);
     }
 
-    /// The start that draws a screen or a view, and its name.
-    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> (FuncId, String) {
-        let func = self.function(Key::View(id, of.clone()));
-        let mut name = format!("view {}", self.types.path(id));
-        if !of.is_empty() {
-            let of: Vec<String> = of
-                .iter()
-                .map(|ty| self.types.means(ty, &mut vec![]))
-                .collect();
-            name += &format!("<{}>", of.join(", "));
+    /// The start that draws a screen or a view, with those that a theme has for it, and the name of the first.
+    pub(super) fn view_start(&mut self, id: Id, of: &Rc<[Type]>) -> (Vec<FuncId>, String) {
+        let (func, name) = self.one_view(id, of);
+        let mut all = vec![func];
+        for at in 0..self.built.get(&id).map_or(0, Vec::len) {
+            let built = self.built[&id][at];
+            all.push(self.one_view(built, of).0);
         }
+        (all, name)
+    }
+
+    fn one_view(&mut self, id: Id, of: &Rc<[Type]>) -> (FuncId, String) {
+        let func = self.function(Key::View(id, of.clone()));
+        // The engine finds the kind of scope for its state by this name.
+        let kind = self.types.view(id, of);
+        let name = format!("view {}", self.types.path(kind));
         self.start_of(func, name.clone());
         (func, name)
     }
@@ -260,9 +269,9 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
-        let (func, name) = self.view_start(id, &of);
+        let (starts, name) = self.view_start(id, &of);
         let from = std::iter::once(site).chain(given.concat()).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
     }
 
     /// A part that the engine draws.
@@ -489,9 +498,9 @@ impl<'t> Lower<'t> {
 
     fn page_view(&mut self, name: &str, site: Slot, with: Vec<Slot>) {
         let id = self.names[name][0];
-        let (func, name) = self.view_start(id, &[].into());
+        let (starts, name) = self.view_start(id, &[].into());
         let from = std::iter::once(site).chain(with).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
     }
 
     // Looks.
@@ -509,10 +518,6 @@ impl<'t> Lower<'t> {
             None => self.expr_as(value, &ty),
         };
         match LOOK[field] {
-            // Without this they would build and do nothing.
-            name @ ("gradient" | "glass") => {
-                self.cannot(value.span, format!("`{name}` can't run yet"), "");
-            }
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");
@@ -552,7 +557,7 @@ impl<'t> Lower<'t> {
         }
     }
 
-    /// A theme as a value: the number of its name.
+    /// The number of the name of a theme.
     pub(super) fn theme_number(&mut self, id: Id) -> Slot {
         let name = self.types.path(id);
         self.int(number_of(&name))
@@ -608,10 +613,10 @@ impl<'t> Lower<'t> {
                 for look in looks {
                     self.look(look, theme);
                 }
-                if let Some((_, function)) = views.first() {
-                    let span = function.body.as_ref().map(|body| body.block.span);
-                    let span = span.unwrap_or(self.app.decls[id].span);
-                    self.cannot(span, "A `view` in a theme can't run yet", "");
+                for &(view, built) in views {
+                    let names = [view, built].map(|it| self.types.path(it));
+                    let from = names.iter().map(|name| self.text_of(name)).collect();
+                    self.tell("theme.view", from, vec![]);
                 }
             }
             _ => unreachable!("only a look or a theme"),
@@ -695,6 +700,10 @@ impl<'t> Lower<'t> {
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
         let given = self.given(id, &function.inputs, &call.inputs, &types, &of);
+        self.screen_of(id, &of, given.concat())
+    }
+
+    pub(super) fn screen_of(&mut self, id: Id, of: &Rc<[Type]>, given: Vec<Slot>) -> Slot {
         let func = self.function(Key::Shows(id, of.clone()));
         let of: Vec<String> = of
             .iter()
@@ -702,7 +711,7 @@ impl<'t> Lower<'t> {
             .collect();
         let called = format!("screen {}<{}>", self.types.path(id), of.join(", "));
         let ty = Type::Fn([].into(), Type::Nil.into());
-        self.closure(func, &ty, given.concat(), called)
+        self.closure(func, &ty, given, called)
     }
 
     /// The function behind such a value.
@@ -713,10 +722,10 @@ impl<'t> Lower<'t> {
         self.gives(&Type::Nil);
         let types = self.input_types(id, &function.inputs, of);
         let given: Vec<Slot> = types.iter().flat_map(|ty| self.input(ty)).collect();
-        let (func, name) = self.view_start(id, of);
+        let (starts, name) = self.view_start(id, of);
         let site = self.int(0);
         let from = std::iter::once(site).chain(given).collect();
-        self.tell(name, from, vec![func]);
+        self.tell(name, from, starts);
         self.give(vec![]);
     }
 
@@ -742,12 +751,21 @@ impl<'t> Lower<'t> {
                 Some((vec![], Type::Nil))
             }
             "ask" => {
-                self.dress();
-                let screen_at = self.expr_as(input(0)?, &screen);
-                let start = self.call_start(&screen);
-                self.tell("screen.ask", screen_at, vec![start]);
                 let result = Type::maybe(self.ty(call.of.first()?));
-                Some((self.answer_of_screen(&result), result))
+                // A test can say what comes back. Then nobody has to press anything, and the screen doesn't open.
+                if let ExprKind::Call(own) = &input(0)?.kind
+                    && let Target::Decl(id) = own.to
+                    && self.is_answered(id)
+                    && let DeclKind::Screen(function) = &self.app.decls[id].kind
+                {
+                    let of: Rc<[Type]> = [].into();
+                    let types = self.input_types(id, &function.inputs, &of);
+                    let given = self.given(id, &function.inputs, &own.inputs, &types, &of);
+                    let asked = self.function(Key::Asked(Asked::Decl(id, of)));
+                    return Some((self.call_function(asked, given.concat(), &result), result));
+                }
+                let screen_at = self.expr_as(input(0)?, &screen);
+                Some((self.ask_screen(screen_at, &result), result))
             }
             "toast" => {
                 self.dress();
@@ -794,6 +812,14 @@ impl<'t> Lower<'t> {
         }
     }
 
+    /// Opens a screen that is a value, and waits for its answer.
+    pub(super) fn ask_screen(&mut self, screen: Vec<Slot>, result: &Type) -> Vec<Slot> {
+        self.dress();
+        let start = self.call_start(&Type::Fn([].into(), Type::Nil.into()));
+        self.tell("screen.ask", screen, vec![start]);
+        self.answer_of_screen(result)
+    }
+
     /// Waits until the screen that was just asked closes. The answer is a record with the slots of a `T?`, because the engine keeps it for
     /// a moment and gives it on as it is. Without an answer, it's the record that reads as `nil`.
     fn answer_of_screen(&mut self, ty: &Type) -> Vec<Slot> {
@@ -822,15 +848,120 @@ impl<'t> Lower<'t> {
 
     // State.
 
+    /// The kind of scope of the view that this belongs to.
+    pub(super) fn own_kind(&mut self) -> Id {
+        self.types.view(self.f.code.owner, &self.f.code.of)
+    }
+
     /// Which state a local is, when it's one of a view.
-    pub(super) fn local_state(&self, local: LocalId) -> Option<Hidden> {
+    pub(super) fn local_state(&mut self, local: LocalId) -> Option<Hidden> {
         let state = self.f.code.locals.get(local)?.kind == LocalKind::State;
-        state.then_some(Hidden::View(self.f.code.owner, local, Keeps::Value))
+        let state = state && self.saved_state(local).is_none();
+        state.then(|| Hidden::View(self.own_kind(), local, Keeps::Value))
+    }
+
+    /// The declaration behind a `saved` of a view.
+    fn saved_state(&self, local: LocalId) -> Option<Id> {
+        if self.f.code.locals.get(local)?.kind != LocalKind::State {
+            return None;
+        }
+        let place = self.app.in_views.get(&self.f.code.owner)?;
+        place.states.get(&local).copied()
+    }
+
+    /// The record that holds a `saved` of a view, and where its value is in there.
+    pub(super) fn saved_record(&mut self, local: LocalId) -> Option<(Slot, Vec<u16>)> {
+        let state = self.saved_state(local)?;
+        let place = self.app.in_views[&self.f.code.owner].place;
+        let around = self.f.code.scope.map(|(_, slot)| slot);
+        let own = Hidden::View(self.f.code.owner, 0, Keeps::Place(place));
+        let scope = self.state_in(&own, around)[1];
+        let kept = self.state_in(&Hidden::Own(state), Some(scope));
+        let ty = self.kept_record(state);
+        let (there, missing) = (self.block(), self.block());
+        let record = self.is_there(&kept, &Type::Maybe(ty.clone().into()), there, missing);
+        self.begin(missing);
+        // The view gives it its first value before anything else can name it.
+        self.stop("The view of this `saved` was never drawn");
+        self.begin(there);
+        let Type::Named(id, of) = &ty else {
+            unreachable!("it's a record");
+        };
+        Some((record[0], self.types.row(*id, of).fields[0].1.clone()))
+    }
+
+    /// The type of the record around a `saved` of a view.
+    fn kept_record(&mut self, state: Id) -> Type {
+        let DeclKind::State { value, .. } = &self.app.decls[state].kind else {
+            unreachable!("it was made as one");
+        };
+        match self.types.stored(&value.ty) {
+            Type::Maybe(of) => (*of).clone(),
+            _ => unreachable!("it can be missing"),
+        }
+    }
+
+    /// `saved filter = Filter.All`, which has its first value until the phone or an event gives it another one. That it begins isn't
+    /// written to the phone, so a later release can begin with something else.
+    fn view_saved(&mut self, local: LocalId, value: &'t Expr) {
+        let state = self.saved_state(local).expect("the checker made one");
+        let app = self.app;
+        let view = &app.in_views[&self.f.code.owner];
+        let kind = self.types.scope(view.place);
+        let DeclKind::Scope { inputs, within } = &app.decls[view.place].kind else {
+            unreachable!("it was made as one");
+        };
+        let mut from: Vec<Slot> = (within.iter())
+            .map(|&outer| self.scope_slot(outer, None))
+            .collect();
+        let own = drawn(app, self.f.code.owner).expect("only a view has one");
+        for (part, input) in view.keys.iter().zip(inputs.iter()) {
+            let mut slots = self.f.code.slots[&part.input].clone();
+            let ty = self.ty(&own.inputs[part.input].ty);
+            if let (Some(field), Type::Named(id, of)) = (part.field, self.types.core(&ty).clone()) {
+                let row = self.types.row(id, &of);
+                let ty = self.ty(&part.ty);
+                let types = self.slots(&ty);
+                slots = self.fields(slots[0], &row.fields[field].1.clone(), &types);
+            }
+            from.push(self.scope_key(&slots, input));
+        }
+        let ty = self.raw(Raw::Scope(kind));
+        let scope = self.fresh(What::Place(kind), ty, from);
+        let around = self.f.code.scope.map(|(_, slot)| slot);
+        let yes = self.bool(true);
+        let place = Hidden::View(self.f.code.owner, 0, Keeps::Place(view.place));
+        self.write_state(&place, around, vec![yes, scope]);
+
+        let state = Hidden::Own(state);
+        let kept = self.state_in(&state, Some(scope));
+        let Hidden::Own(id) = state else {
+            unreachable!("it was just made");
+        };
+        let record = self.kept_record(id);
+        let maybe = Type::Maybe(record.clone().into());
+        let (done, begin) = (self.block(), self.block());
+        self.is_there(&kept, &maybe, done, begin);
+        self.begin(begin);
+        let ty = self.ty(&self.f.code.locals[local].ty);
+        let slots = self.expr_as(value, &ty);
+        let Type::Named(id, of) = &record else {
+            unreachable!("it's a record");
+        };
+        let row = self.types.row(*id, of);
+        self.report_type();
+        let raw = self.raw(Raw::Record(row.record));
+        let new = self.fresh(What::New(row.fields[0].1.clone()), raw, slots);
+        let new = self.adapt(vec![new], &record, &maybe);
+        self.write_state(&state, Some(scope), new);
+        self.jump(done);
+        self.begin(done);
     }
 
     /// The type of what a view keeps, and what it's called.
     pub(super) fn kept_type(&self, id: Id, local: LocalId, keeps: &Keeps) -> (Type, String) {
-        let body = drawn(self.app, id).and_then(|it| it.body.as_ref());
+        let (decl, of) = self.types.declared(id);
+        let body = drawn(self.app, decl).and_then(|it| it.body.as_ref());
         let Some(body) = body else {
             unreachable!("only a view that was read has state");
         };
@@ -844,9 +975,14 @@ impl<'t> Lower<'t> {
             before => name += &format!(" {}", before + 1),
         }
         match keeps {
-            Keeps::Value => (own.ty.clone(), name),
+            Keeps::Value => (own.ty.fill(decl, of), name),
             Keeps::Begun => (Type::Bool, name + " begun"),
             Keeps::Last(ty) => (ty.clone(), name + " last"),
+            // The engine looks for this one.
+            Keeps::Place(place) => {
+                let name = self.types.path(id) + drip_code::views::PLACE;
+                (Type::Maybe(Type::named(*place, &[]).into()), name)
+            }
         }
     }
 
@@ -859,22 +995,29 @@ impl<'t> Lower<'t> {
         restart: Option<&'t Expr>,
         span: Span,
     ) {
-        let owner = self.f.code.owner;
-        if saved {
-            return self.cannot(span, "`saved` in a view can't run yet", "");
-        }
         if !self.f.view || !self.f.loops.is_empty() {
             return self.own_mistake(span, "state in a row or a loop");
         }
-        if !self.f.code.of.is_empty() {
+        if saved && let Some(restart) = restart {
+            return self.cannot(
+                restart.span,
+                "A `saved` in a view can't start again yet",
+                "leave out the `for`, or keep the value in a `state`",
+            );
+        }
+        if saved && !self.f.code.of.is_empty() {
             return self.cannot(
                 span,
-                "State in a view for any type can't run yet",
+                "`saved` in a view for any type can't run yet",
                 "keep it in the view that draws this one, and pass it in",
             );
         }
+        if saved {
+            return self.view_saved(local, value);
+        }
         let scope = self.f.code.scope.map(|(_, slot)| slot);
-        let of = |keeps| Hidden::View(owner, local, keeps);
+        let own = self.own_kind();
+        let of = |keeps| Hidden::View(own, local, keeps);
         let (begin, done) = (self.block(), self.block());
         let begun = self.state_in(&of(Keeps::Begun), scope)[0];
         let mut last = None;

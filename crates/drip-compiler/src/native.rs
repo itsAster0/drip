@@ -125,17 +125,14 @@ pub struct Phone {
 pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
     let (mut all, mut wrong) = (vec![], vec![]);
     for (id, decl) in app.decls.iter().enumerate() {
-        let views = match &decl.kind {
+        let body = match &decl.kind {
             DeclKind::Fn(it)
             | DeclKind::View(it)
             | DeclKind::Screen(it)
-            | DeclKind::Behavior(it) => {
-                vec![it]
-            }
-            DeclKind::Theme { views, .. } => views.iter().map(|it| &it.1).collect(),
-            _ => vec![],
+            | DeclKind::Behavior(it) => &it.body,
+            _ => &None,
         };
-        for body in views.into_iter().filter_map(|it| it.body.as_ref()) {
+        if let Some(body) = body {
             each_expr(Part::Block(&body.block), &mut |value| {
                 let (to, name) = match &value.kind {
                     ExprKind::Call(call) => (&call.to, call.inputs.first()),
@@ -224,7 +221,7 @@ pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
 
 fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
     Error {
-        code: "E094",
+        code: "E094".into(),
         file,
         span,
         message: message.into(),

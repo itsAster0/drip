@@ -76,7 +76,7 @@ private class Notes : Phone by Nothing {
     val ends = java.util.concurrent.LinkedBlockingQueue<String>()
     override fun ended() = ends.put("ended")
     override fun failed(why: Throwable) = ends.put("${why.message}")
-    fun next() = ends.poll(5, java.util.concurrent.TimeUnit.SECONDS)
+    fun next(ms: Long = 5000) = ends.poll(ms, java.util.concurrent.TimeUnit.MILLISECONDS)
 }
 
 /** The last things that went to the engine and came from it, for the message of a test. */
@@ -126,12 +126,12 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
     "languages: the table says how the phone writes" to {
         fun table(language: String, phone: String, hours24: Boolean = true) = Languages.table(language, Locale.forLanguageTag(phone), hours24)
         val en = table("en", "en-US", hours24 = false)
-        same(44, en.size)
+        same(52, en.size)
         same(listOf("en", "0123456789", ".", ",", "331", "-", "0%", "h:mm a", "MMM d, y", "MMMM d, y"), en.take(10).map { it.replace('\u202f', ' ') })
         same(listOf("AM", "PM", "7", "Jan"), en.subList(10, 14))
         same(listOf("Dec", "January"), en.subList(24, 26))
         same(listOf("December", "Monday", "Tuesday"), en.subList(36, 39))
-        same("Sunday", en.last())
+        same(listOf("Sunday", "MMMM y", "M", "T", "W", "T", "F", "S", "S"), en.drop(43))
         // The language of the app, as the region of the phone writes it.
         val india = table("en", "hi-IN")
         same(listOf("321", "HH:mm", "d MMM y", "7"), listOf(4, 7, 8, 12).map(india::get))
@@ -142,7 +142,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         // Every language of the phone, with its own calendar.
         for (locale in android.icu.util.ULocale.getAvailableLocales()) {
             val all = table(locale.toLanguageTag(), locale.toLanguageTag())
-            check(all.size == 44 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
+            check(all.size == 52 && all[1].codePointCount(0, all[1].length) == 10 && all[4].length == 3 && all[12].toInt() in 1..7 && all.drop(13).none { it.isEmpty() }) { "$all" }
         }
     },
 
@@ -177,6 +177,33 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
             same(false, context.getSharedPreferences("drip", 0).contains("language"))
         }
         same(null, old.asked("Clock.now", emptyList()))
+    },
+
+    "demo: an edit shows at once and keeps what is there" to {
+        fun edit(name: String) = activity.engine.edit(runner.context.assets.open(name).use { it.readBytes() })
+        write("Ada", "Your name")
+        press("Row 2")
+        shows("1 tap")
+        val began = SystemClock.uptimeMillis()
+        edit("edited")
+        shows("Many rows")
+        android.util.Log.i("drip", "the edit was there after ${SystemClock.uptimeMillis() - began} ms")
+        shows("Hello, Ada")
+        press("Row 2")
+        shows("11 taps")
+        // The keyboard goes on with the field.
+        type("m")
+        shows("Hello, Adam")
+        edit("again")
+        shows("Rows and more")
+        press("Row 2")
+        shows("12 taps")
+        same(emptyList<String>(), DemoActivity.troubles.toList())
+        // Damage changes nothing.
+        activity.engine.edit(byteArrayOf(1, 2, 3))
+        until("the trouble") { DemoActivity.troubles.any { "refused" in it } }
+        press("Row 2")
+        shows("13 taps")
     },
 
     "demo: a tap changes one row" to {
@@ -368,6 +395,29 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "library: Kotlin and Rust from two builds don't run together" to {
+        val app = drip.plugin.App(runner.targetContext)
+        val real = drip.app.Plugins(app).made
+        same(true, Regex("drip native [0-9a-f]{64}").matches(real), real)
+        fun ends(name: String): String? {
+            val plugins = object : drip.plugin.Plugins(app) {
+                override val made = name
+                override val views = emptyMap<String, (drip.plugin.App) -> drip.plugin.PhoneView>()
+                override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = false
+            }
+            val notes = Notes()
+            val folder = scratch()
+            val engine = Engine(folder, folder, folder, plugins)
+            engine.start(module("demo"), notes)
+            // One that is refused ends by itself. After `close` nobody would look at it.
+            val refused = notes.next(500)
+            engine.close()
+            return refused ?: notes.next()
+        }
+        same("ended", ends(real))
+        same(true, "two runs of `drip native`" in ends(real.dropLast(1) + "x")!!, "what the developer reads")
     },
 
     "library: whoever has the engine last hears how it ends" to {

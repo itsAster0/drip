@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.Shader
 import android.os.Build
 import android.view.HapticFeedbackConstants
@@ -397,6 +398,16 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         }
     private var hearsLong = false
 
+    /** What it is, in Android's own tooltip: after a long press, under a mouse, and for a screen reader. */
+    var tip = ""
+        set(value) {
+            field = value
+            tooltipText = value.ifEmpty { null }
+            access.weigh()
+        }
+
+    private var tipShown = false
+
     /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
     fun stopTab() {
         isFocusable = isClickable || access.slides || offers.isNotEmpty()
@@ -414,6 +425,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         }
         menu.show()
         return true
+    }
+
+    /** Only a keyboard brings it here. A look can depend on it. */
+    override fun onFocusChanged(on: Boolean, direction: Int, from: Rect?) {
+        super.onFocusChanged(on, direction, from)
+        if (!screen.quiet) node?.let { screen.events.focus(it, on) }
     }
 
     override fun performContextClick() = performLongClick()
@@ -471,6 +488,12 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         // A keyboard and a screen reader tap in the middle.
         val (x, y) = if (tapped) tapX to tapY else width / 2f to height / 2f
         tapped = false
+        // What opens next to it has to know where it is.
+        var around = parent
+        while (around is View) {
+            (around as? ScrollPart)?.tell()
+            around = around.parent
+        }
         node?.let { screen.events.tap(it, x, y) }
         return true
     }
@@ -481,6 +504,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     private var tapY = 0f
 
     override fun performLongClick(): Boolean {
+        if (!hearsLong && offers.isEmpty()) return super.performLongClick().also { tipShown = it }
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         if (hearsLong) node?.let(screen.events::long) else showOffers()
@@ -497,13 +521,23 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     /** The parts inside have no press of their own. */
     override fun dispatchSetPressed(pressed: Boolean) = Unit
 
+    /** Android gives every touch to a view with a tooltip. A tap belongs to the card around it when it takes none itself. */
+    private fun passTap(event: MotionEvent) {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) tipShown = false
+        if (!tapped || tip.isEmpty() || tipShown || isClickable || isLongClickable) return
+        if (event.x < 0 || event.y < 0 || event.x >= width || event.y >= height) return
+        var around = parent
+        while (around is View && !around.isClickable) around = around.parent
+        (around as? BoxPart)?.performClick()
+    }
+
     override fun onInterceptTouchEvent(event: MotionEvent) = drag?.follow(event) ?: false
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         tapped = event.actionMasked == MotionEvent.ACTION_UP
         tapX = event.x
         tapY = event.y
-        val drag = drag ?: return super.onTouchEvent(event)
+        val drag = drag ?: return super.onTouchEvent(event).also { passTap(event) }
         val before = drag.on
         if (drag.follow(event) || before) {
             if (!before) {
@@ -526,6 +560,7 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         zooms(1f, 1f)
         zoomed(1f, 0f, 0f)
         offers = emptyList()
+        if (tip.isNotEmpty()) tip = ""
         hears(0)
         shift(0f, 0f)
         show(Look.PLAIN, null)

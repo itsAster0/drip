@@ -8,6 +8,7 @@ import android.util.Log
 import android.view.Window
 import android.view.WindowManager
 import drip.app.Plugins
+import drip.engine.AppEngine
 import drip.engine.Engine
 import drip.engine.Phone
 import drip.engine.Updates
@@ -21,6 +22,7 @@ import java.util.concurrent.CountDownLatch
 /**
  * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
  * made is a folder there, and gets updates, from the address in the extra `server`.
+ * With the extra `edits`, the app comes from `tools/android-edit` instead, and again after each edit.
  */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
@@ -31,8 +33,10 @@ class DemoActivity : Activity(), Phone {
     @Volatile
     private var left = true
     private var bench: Bench? = null
+    @Volatile
+    private var edits: Edits? = null
 
-    /** Reaches 0 when the engine has written everything and is over. */
+    /** Reaches 0 when the engine has written everything and is over, or goes on without this activity. */
     @Volatile
     var over = CountDownLatch(1)
         private set
@@ -54,13 +58,15 @@ class DemoActivity : Activity(), Phone {
 
     /** With a new engine, or with the one of the activity before. */
     private fun begin(old: Engine?) {
-        // What `drip native` wrote for this app.
-        val engine = old ?: Engine(this, Plugins(App(applicationContext)))
+        left = false
+        over = CountDownLatch(1)
+        intent.getStringExtra("server")?.let { if (server == null) server = it }
+        // One that is edited gets its app from the computer, and has no jobs.
+        val edited = intent.hasExtra("edits")
+        val engine = old ?: if (edited) Engine(this, Plugins(App(this))) else engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
         this.engine = engine
         val plugins = engine.plugins!!
         plugins.app.activity = this
-        left = false
-        over = CountDownLatch(1)
         val bench = if (intent.hasExtra("bench")) Bench() else null
         this.bench = bench
         renderer = Renderer(this, plugins.phones()) { event ->
@@ -69,12 +75,7 @@ class DemoActivity : Activity(), Phone {
             engine.deliver(event)
         }
         renderer.mirrored = engine.mirrored
-        val app = intent.getStringExtra("app") ?: "demo"
-        when {
-            old != null -> engine.attach(this)
-            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server ?: intent.getStringExtra("server"), app) { Log.i("drip", it); looks += it }, this)
-            else -> engine.start(assets.open(app).use { it.readBytes() }, this)
-        }
+        if (old != null) engine.attach(this) else if (edited) Edits(engine, this, intent.getIntExtra("edits", 0)).also { edits = it }.start()
         renderer.open()
         if (started) engine.active()
     }
@@ -90,6 +91,7 @@ class DemoActivity : Activity(), Phone {
     override fun present(changes: ByteBuffer) {
         watch?.invoke("block", changes)
         bench?.present(renderer, changes) ?: renderer.present(changes)
+        edits?.given()
     }
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
@@ -138,13 +140,33 @@ class DemoActivity : Activity(), Phone {
     override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
-        if (!left) engine.close()
+        if (!left) {
+            left = true
+            engine(this, intent.getStringExtra("app") ?: "demo").leave(engine, this)
+        }
         // The next activity may have the engine already.
         if (::engine.isInitialized) engine.plugins?.app?.run { if (activity === this@DemoActivity) activity = null }
         super.onDestroy()
     }
 
     companion object {
+        private val engines = HashMap<String, AppEngine>()
+
+        /** The engine of each app. Any other Android app has only one of these. */
+        fun engine(context: Context, app: String) = synchronized(engines) {
+            val all = context.applicationContext
+            engines.getOrPut(app) {
+                // What `drip native` wrote for this app.
+                AppEngine({ Engine(all, Plugins(App(all))) }, { Log.w("drip", it); troubles += it }) { engine, phone ->
+                    if (all.assets.list(app)!!.isNotEmpty()) {
+                        engine.start(Updates(all, server, app) { Log.i("drip", it); looks += it }, phone)
+                    } else {
+                        engine.start(all.assets.open(app).use { it.readBytes() }, phone)
+                    }
+                }
+            }
+        }
+
         /** Sees every event and every block, each on its own thread. The position of the bytes stays. */
         @Volatile
         var watch: ((what: String, bytes: ByteBuffer) -> Unit)? = null

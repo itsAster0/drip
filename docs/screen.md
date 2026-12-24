@@ -52,6 +52,7 @@ the end, each a `u8` and its values:
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
+| 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -119,7 +120,7 @@ One block for each event. It starts with a `u8`:
 | 4 | `scrolled` | node, x, y `i32`. At most once for each frame |
 | 5 | `typed` | node, run `u32`, value text |
 | 6 | `submit` | node. The enter key of a one-line input |
-| 7 | `focus` | node, on `bool` |
+| 7 | `focus` | node, on `bool`. A field, or a box that the Tab key reached |
 | 8 | `back` | The phone's back |
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
@@ -224,6 +225,16 @@ Some people can't swipe, and a screen reader takes the finger for itself. `offer
 - **The menu is Android's own**, so that it looks as in other apps and works with everything above.
 - They are a change of their own and not in `says`, because few boxes have any, and one can have them without any role.
 
+## A tooltip
+
+`tip` says what a box is, such as a button with only an icon. The renderer gives the words to Android, which shows them after a long press and under
+a mouse that rests, at a place with room. When the box has no text and no label, a screen reader calls it that.
+
+- **It's Android's own**, so it looks and goes away as in other apps. A theme can't change it.
+- **It takes no tap away.** Android gives every touch to a view with a tooltip. So the renderer passes a tap on to the card around it when the box
+  itself takes none.
+- A box that hears a long press or has `offers` keeps those, and shows its tooltip only under a mouse.
+
 ## A mouse and a keyboard
 
 The renderer does all of this alone, without bytes of its own. Some people can't use a finger, and a tablet can have both.
@@ -268,7 +279,7 @@ second way for the same answer. The engine's library knows nothing about languag
 |---|---|---|
 | Input 1 | text | What `Language.use` picked, such as `hi`. Empty when the app only asks |
 | Input 2 | list of texts | The languages of the app, the original first |
-| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 44 texts only the language counts. An empty list changes nothing |
+| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 52 texts only the language counts. An empty list changes nothing |
 
 | Place | What | Example, and where Android has it |
 |---|---|---|
@@ -285,6 +296,8 @@ second way for the same answer. The engine's library knows nothing about languag
 | 13 to 24 | The short names of the months, as in a date | `Jan` .. `Dec` |
 | 25 to 36 | The long ones, as in a date | `January` .. `December` |
 | 37 to 43 | The names of the days, Monday first | `Monday` .. `Sunday` |
+| 44 | A month with its year | `MMMM y`, in Japanese `y年M月`: as for 7, with `yMMMM` |
+| 45 to 51 | The shortest names of the days, for the top of a calendar, Monday first | `M` .. `S`. `DateFormatSymbols.NARROW` |
 
 The table is for the language of place 0 with the region of the phone, always in the Gregorian calendar. In a pattern these letters
 have a meaning: `y` `u` `M` `L` `d` `E` `c` `H` `h` `K` `m` `a` `b` `B`, and `'` around words.
@@ -324,4 +337,5 @@ From a list of the owner's of 23 December 2026, and from [what Mate needed](plan
 - **Stretching at the end of a list** and **a scroll in a scroll** work already.
 - **Text on a chart** is a `text` with `move` over a `canvas`, both in a `stack`. The engine measures it, and a screen reader finds it.
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.
-- **A menu next to a button**, `popover` and `tooltip`: the engine knows where the button is.
+- **A menu next to a button** is a [`popover`](views.md#next-to-a-part). The engine knows where the button is. A `scroll` that nobody listens to
+  tells its place just before a tap in it, because the engine can't know how far a finger went.

@@ -20,7 +20,7 @@ mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 14] = [
+const DOCUMENTS: [(&str, &str); 15] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -32,6 +32,7 @@ const DOCUMENTS: [(&str, &str); 14] = [
     ("screens.md", include_str!("../../../docs/guide/screens.md")),
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
+    ("extend.md", include_str!("../../../docs/guide/extend.md")),
     ("tests.md", include_str!("../../../docs/guide/tests.md")),
     ("release.md", include_str!("../../../docs/guide/release.md")),
     ("views.md", include_str!("../../../docs/views.md")),
@@ -183,7 +184,7 @@ fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
 
 struct Checked {
     app: Option<App>,
-    codes: BTreeSet<&'static str>,
+    codes: BTreeSet<String>,
     shown: String,
 }
 
@@ -192,7 +193,11 @@ fn checked(sources: &[Source]) -> Checked {
     let checked = check_and_make(sources, &maker::run);
     Checked {
         app: checked.app,
-        codes: checked.errors.iter().map(|error| error.code).collect(),
+        codes: checked
+            .errors
+            .iter()
+            .map(|error| error.code.to_string())
+            .collect(),
         shown: checked.errors.iter().map(|it| it.show_in(&files)).collect(),
     }
 }
@@ -277,7 +282,7 @@ fn blocks_are_right() {
         if result.app.is_none() && !around.contains("HERE\n") {
             result = checked(&sources(FILE, &placed(&before, around)));
         }
-        if result.codes != block.refused.as_deref().into_iter().collect() {
+        if result.codes != block.refused.clone().into_iter().collect() {
             let expected = block.refused.as_deref().unwrap_or("nothing");
             wrong += &format!("{place} should give {expected}:\n{}\n", result.shown);
         } else if let Some(app) = &result.app {

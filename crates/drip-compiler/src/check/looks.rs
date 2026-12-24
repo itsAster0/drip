@@ -7,7 +7,6 @@ use crate::error::Span;
 use crate::tree::{self, EntryValue, ThemePart};
 use crate::typed::*;
 use std::collections::HashMap;
-use std::rc::Rc;
 
 /// The name of a look, such as `button.main`, found before the bodies are checked.
 pub(crate) struct NamedLook {
@@ -262,6 +261,26 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The names in `Base.with(colors: ["accent": mine])` that are written there. Those that come from outside and don't fit do nothing.
+    pub(super) fn known_colors(&mut self, id: Id, inputs: &[Option<Expr>]) {
+        if self.decls[id].file != self.language || self.decls[id].name != "with" {
+            return;
+        }
+        for colors in inputs.iter().flatten() {
+            let ExprKind::Map(all) = &colors.kind else {
+                continue;
+            };
+            let names = self.theme_names("colors");
+            for (name, _) in all {
+                if let Some(text) = written(name).filter(|it| !names.contains(it)) {
+                    // Without the quotes, so that the right name can stand there instead.
+                    let (start, end) = (name.span.start + 1, name.span.end - 1);
+                    self.no_theme_value("colors", text, &names, Span { start, end });
+                }
+            }
+        }
+    }
+
     pub(super) fn theme(&mut self, id: Id, it: &'a tree::Theme) {
         let from = it.from.as_ref().and_then(|path| {
             self.within(id, |c| {
@@ -280,14 +299,16 @@ impl<'a> Checker<'a> {
                 None
             })
         });
-        let (mut values, mut looks, mut views) = (vec![], vec![], vec![]);
+        let (mut values, mut looks) = (vec![], vec![]);
         for part in &it.parts {
             match part {
                 ThemePart::Values(entry) => self.theme_part(id, it, entry, &mut values),
                 ThemePart::Look(look) => looks.push(self.within(id, |c| c.look(look))),
-                ThemePart::View(view) => views.extend(self.theme_view(id, view)),
+                ThemePart::View(_) => {}
             }
         }
+        let built = self.built.iter().filter(|it| it.0 == id);
+        let views = built.map(|it| (it.1, it.2)).collect();
         self.decls[id].kind = DeclKind::Theme {
             from,
             values,
@@ -411,15 +432,15 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Another way to build a view, with the same inputs.
-    fn theme_view(&mut self, id: Id, it: &'a tree::View) -> Option<(Id, Function)> {
-        self.within(id, |c| {
+    /// The signature of a view that a theme builds in another way. Its inputs are the same.
+    pub(super) fn built_view(&mut self, id: Id, it: &'a tree::View, theme: Id) {
+        let view = self.within(id, |c| {
             let name = &it.name;
             let Some(super::names::Found::Decl(view)) = c.find(&name.text, name.span) else {
                 c.unknown(&name.text, name.span, "view");
                 return None;
             };
-            let DeclKind::View(function) = &c.decls[view].kind else {
+            let Node::View(tree) = c.nodes[view] else {
                 let (shown, what) = (c.path_of(view), c.what(view));
                 c.error(
                     "E070",
@@ -429,15 +450,54 @@ impl<'a> Checker<'a> {
                 );
                 return None;
             };
-            let wanted = function.inputs.clone();
-            // So that its `T` means the one of the view.
-            c.ctx.owner = Some(view);
+            if c.decls[view].file == c.language && tree.body.statements.is_empty() {
+                c.error(
+                    "E070",
+                    name.span,
+                    format!(
+                        "The engine draws `{}`, so a theme can't build it",
+                        name.text
+                    ),
+                    format!("change how it looks: `look {} {{ .. }}`", name.text),
+                );
+                return None;
+            }
+            Some(view)
+        });
+        let Some(view) = view else { return };
+        let file = self.decls[id].file;
+        if let Some(first) = self.built.iter().find(|it| it.0 == theme && it.1 == view) {
+            let first = self.decls[first.2].span;
+            self.error_in(
+                file,
+                "E005",
+                it.name.span,
+                format!("This theme builds `{}` twice", it.name.text),
+                "leave out one of them",
+            )
+            .note(file, first, "the first one is here");
+            return;
+        }
+        // Its `T` is that of the view, and so is the scope around it.
+        let generics = self.generics(view);
+        if !generics.is_empty() {
+            self.generics.insert(id, generics.clone());
+        }
+        self.decls[id].scope = self.decls[view].scope;
+        let DeclKind::View(function) = &self.decls[view].kind else {
+            return;
+        };
+        let wanted = function.inputs.clone();
+        let own: Vec<Type> = (0..generics.len())
+            .map(|at| Type::Generic(id, at))
+            .collect();
+        self.within(id, |c| {
             let inputs = c.inputs(&it.inputs);
             let same = inputs.len() == wanted.len()
                 && inputs
                     .iter()
                     .zip(wanted.iter())
-                    .all(|(a, b)| a.name == b.name && a.ty == b.ty);
+                    .all(|(a, b)| a.name == b.name && a.ty == b.ty.fill(view, &own));
             if !same {
                 let shown: Vec<String> = wanted
                     .iter()
@@ -446,30 +506,27 @@ impl<'a> Checker<'a> {
                 let (file, place) = (c.decls[view].file, c.decls[view].span);
                 let error = c.error(
                     "E076",
-                    name.span,
+                    it.name.span,
                     format!(
                         "`{}` in a theme needs the same inputs as the view",
-                        name.text
+                        it.name.text
                     ),
-                    format!("write `view {}({}) {{ }}`", name.text, shown.join(", ")),
+                    format!("write `view {}({}) {{ }}`", it.name.text, shown.join(", ")),
                 );
                 error.note(file, place, "the view is here");
-                return None;
+                return;
             }
-            let body = c.view_body(&it.inputs, &inputs, &it.body);
-            Some((
-                view,
-                Function {
-                    maker: None,
-                    kind: tree::FnKind::Plain,
-                    generics: c.generics(view),
-                    inputs,
-                    result: Type::View,
-                    body: Some(body),
-                    does: Does::default(),
-                },
-            ))
-        })
+            c.decls[id].kind = DeclKind::View(Function {
+                maker: None,
+                kind: tree::FnKind::Plain,
+                generics,
+                inputs,
+                result: Type::View,
+                body: None,
+                does: Does::default(),
+            });
+            c.built.push((theme, view, id));
+        });
     }
 
     // Looks.
@@ -648,7 +705,10 @@ impl<'a> Checker<'a> {
                     _ => None,
                 })
             };
-            if let (Some(fill), Some(ink)) = (name("fill"), name("ink")) {
+            for field in ["fill", "gradient"] {
+                let (Some(fill), Some(ink)) = (name(field), name("ink")) else {
+                    continue;
+                };
                 let shown = match &look.name {
                     Some(name) => format!("{}.{name}", self.decls[part].name),
                     None => self.decls[part].name.clone(),
@@ -720,25 +780,6 @@ impl<'a> Checker<'a> {
             next = from.or(plain).filter(|_| steps < 100);
         }
         None
-    }
-
-    /// The body of something that draws, with its inputs.
-    pub fn view_body(
-        &mut self,
-        trees: &'a [tree::Field],
-        inputs: &Rc<[Input]>,
-        block: &'a tree::Block,
-    ) -> Body {
-        self.input_locals(trees, inputs);
-        self.ctx.drawing = true;
-        self.ctx.result = Some(Type::View);
-        let block = self.block(block);
-        let mut body = Body {
-            locals: std::mem::take(&mut self.ctx.locals),
-            block,
-        };
-        self.settle(&mut body);
-        body
     }
 }
 

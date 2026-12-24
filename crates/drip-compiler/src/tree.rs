@@ -28,12 +28,17 @@ pub struct Item {
     pub doc: Option<String>,
     pub public: bool,
     pub kind: ItemKind,
+    /// The function that looks at how this is used, as in `checked by pattern`.
+    pub checker: Option<Name>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub enum ItemKind {
     Use(Name),
+    UseMade(UseMade),
+    /// `ignore http/1`: the app doesn't want this warning of a plugin.
+    Ignore(Ignore),
     /// `needs Http("example.com")`
     Needs(Expr),
     /// `answer Http with http_android` in the app, or `answer Http` in the plugin that does it.
@@ -61,6 +66,22 @@ pub enum ItemKind {
     Word(Word),
     /// Only from `read_fragment`.
     Statement(Stmt),
+}
+
+/// `use form.of(Outing) as outing`: names that a plugin writes for these types and screens.
+#[derive(Clone, Debug)]
+pub struct UseMade {
+    pub file: Name,
+    /// The function that writes them.
+    pub maker: Name,
+    pub of: Vec<Ty>,
+    pub name: Name,
+}
+
+#[derive(Clone, Debug)]
+pub struct Ignore {
+    pub plugin: Name,
+    pub code: i64,
 }
 
 /// `let` or `var`, at the top of a file or in a function.

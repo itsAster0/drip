@@ -54,24 +54,33 @@ fn typed(main: &str, plugins: &[(&str, &str)]) -> Typed {
         .unwrap_or_else(|| panic!("{:?}", checked.errors))
 }
 
+/// With what the phone asks the user about.
+fn asking(main: &str, plugins: &[(&str, &str)]) -> Typed {
+    let mut app = typed(main, plugins);
+    let camera = app.decls.iter().position(|it| it.name == "Camera").unwrap();
+    app.asks_user = [
+        ((camera, 0), "CAMERA".into()),
+        ((camera, 1), "CAMERA MIC".into()),
+    ]
+    .into();
+    app
+}
+
+fn main_of(app: &Typed) -> usize {
+    let is_main = |kind: &DeclKind| matches!(kind, DeclKind::Fn(_));
+    let mut decls = app.decls.iter();
+    decls
+        .position(|it| it.name == "main" && is_main(&it.kind))
+        .unwrap()
+}
+
 impl App {
     /// `can_ask` says whether the app build knows of permissions.
     fn new(main: &str, plugins: &[(&str, &str)], can_ask: bool) -> App {
-        let mut app = typed(main, plugins);
-        let place = |name: &str| app.decls.iter().position(|it| it.name == name).unwrap();
-        let (camera, permission) = (place("Camera"), place("Permission"));
-        app.asks_user = [
-            ((camera, 0), "CAMERA".into()),
-            ((camera, 1), "CAMERA MIC".into()),
-        ]
-        .into();
-        let is_main = |kind: &DeclKind| matches!(kind, DeclKind::Fn(_));
-        let main = app
-            .decls
-            .iter()
-            .position(|it| it.name == "main" && is_main(&it.kind));
-        let has = |id, _| can_ask || id != permission;
-        let built = build_for(&app, &[main.unwrap()], &has).unwrap_or_else(|all| panic!("{all:?}"));
+        let app = asking(main, plugins);
+        let permission = app.decls.iter().position(|it| it.name == "Permission");
+        let has = |id, _| can_ask || Some(id) != permission;
+        let built = build_for(&app, &[main_of(&app)], &has).unwrap_or_else(|all| panic!("{all:?}"));
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), built.module, None, &mut said);
         let start = live.vm.name("main.main()");
@@ -250,6 +259,52 @@ fn main() {
 fn an_app_build_that_knows_no_permissions_gets_the_plain_call() {
     let mut app = App::new(MAIN, &[("camera", CAMERA)], false);
     assert_eq!(app.said(), ["camera.Camera.scan"]);
+}
+
+/// The question would wait for the explanation, and the explanation for the question.
+#[test]
+fn an_explanation_cannot_need_a_yes_itself() {
+    let refused = |why: &str| {
+        let app = asking(MAIN, &[("camera", CAMERA), ("why", why)]);
+        match build_for(&app, &[main_of(&app)], &|_, _| true) {
+            Ok(_) => vec![],
+            Err(errors) => {
+                assert!(errors.iter().all(|it| it.code == "E049" && it.file == 2));
+                let all = errors.iter().map(|it| &why[it.span.start..it.span.end]);
+                all.map(str::to_string).collect::<Vec<_>>()
+            }
+        }
+    };
+    let explain = |body: &str, more: &str| {
+        format!(
+            "use camera\nanswer Reason {{ explain(want: Want) -> bool {{ {body} }} }}\n{more}\n"
+        )
+    };
+    let direct = explain(
+        "let code = Camera.scan() else { return false }  return code != \"\"",
+        "",
+    );
+    let asks = "let yes = ask(Why()) else { return false }  return yes";
+    let button = "screen Why() -> bool { button(\"Look\") { look() } }\nfn look() { Camera.scan() else { return } }";
+    let shown = "screen Why() -> bool { Seen() }\nview Seen() { source code = Camera.scan()\n  text(code.value ?? \"\") }";
+    let opens =
+        "screen Why() -> bool { button(\"Look\") { Camera.open() { it => 1 } else { return } } }";
+    for (why, call) in [
+        (direct, "Camera.scan()"),
+        (explain(asks, button), "Camera.scan()"),
+        (explain(asks, shown), "Camera.scan()"),
+        (explain(asks, opens), "Camera.open() { it => 1 }"),
+    ] {
+        assert_eq!(refused(&why), [call], "{why}");
+    }
+
+    // The light needs no yes, and asking what is allowed isn't using it.
+    let good = "screen Why() -> bool { button(\"Look\") { let on = Camera.light() else { return }  back(Permission.state(Camera.scan) == .Allowed) } }";
+    // After `open` nothing explains any more.
+    let away = "screen Why() -> bool { button(\"Home\") { open(Home()) } }\nscreen Home() { source code = Camera.scan()\n  text(code.value ?? \"\") }";
+    for more in [good, away] {
+        assert_eq!(refused(&explain(asks, more)), [""; 0], "{more}");
+    }
 }
 
 #[test]

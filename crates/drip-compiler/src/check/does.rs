@@ -19,7 +19,7 @@ pub(crate) enum Act {
     Change,
     /// Uses state or a source.
     Read,
-    /// Keeps something `saved` in a view.
+    /// Keeps something `saved` in a view that nothing tells apart from the others of its kind.
     Save,
     /// Ends the whole event with `else undo`.
     Undo,
@@ -350,7 +350,7 @@ impl<'t> Scan<'_, '_, 't> {
                 if let Some(restart) = restart {
                     self.value(restart, Place::Draw);
                 }
-                if saved.is_some() {
+                if saved.is_some() && self.c.is_kept_alone(self.id) {
                     self.step(Some(Act::Save), None, value.span, place);
                 }
             }
@@ -777,21 +777,13 @@ impl<'t> Scan<'_, '_, 't> {
                 self.defaults(&function.inputs);
                 one(self, &function.body, Place::Draw);
             }
-            DeclKind::Theme {
-                values,
-                looks,
-                views,
-                ..
-            } => {
+            DeclKind::Theme { values, looks, .. } => {
                 for value in values {
                     self.body(&value.value, Place::Theme);
                 }
                 for look in looks {
                     self.locals = &[];
                     self.look(&look.entries, Place::Theme);
-                }
-                for (_, function) in views {
-                    one(self, &function.body, Place::Draw);
                 }
             }
             DeclKind::Look(look) => self.look(&look.entries, Place::Theme),
@@ -1110,7 +1102,7 @@ impl Checker<'_> {
         let mut needed: HashMap<Id, Vec<Id>> = HashMap::new();
         for id in 0..self.decls.len() {
             // A function without `pub` that doesn't say so takes on what it uses.
-            if let (Some(scope), Node::Fn(_) | Node::View(_)) =
+            if let (Some(scope), Node::Fn(_) | Node::View(_) | Node::Built(..)) =
                 (self.decls[id].scope, self.nodes[id])
             {
                 needed.insert(id, vec![scope]);
@@ -1358,8 +1350,8 @@ impl Checker<'_> {
                 file,
                 "E073",
                 span,
-                format!("`{name}` keeps a `saved` value, but the items of this list have no `key` to keep it by"),
-                "write `key` before the field that tells the items apart",
+                format!("`{name}` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it"),
+                "give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input",
             )
             .notes = notes;
         }
@@ -1616,11 +1608,6 @@ pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
         DeclKind::On(on) => f(&mut on.body.block),
         DeclKind::Test(body) => f(&mut body.block),
         DeclKind::Word(value) => f(&mut value.body.block),
-        DeclKind::Theme { views, .. } => {
-            for (_, function) in views {
-                one(&mut function.body);
-            }
-        }
         _ => {}
     }
 }

@@ -23,6 +23,8 @@ pub struct Shown {
     pub says: Says,
     /// What else can be done with it, by name.
     pub offers: Vec<String>,
+    /// What the phone shows about it after a long press.
+    pub tip: String,
     /// The largest scale of what is in it, and the one that it has.
     pub zoom: [f32; 2],
     /// Across or down, and the size of what is inside.
@@ -322,6 +324,13 @@ impl Screen {
                 let count = u8::get(r)?;
                 node.offers = (0..count).map(|_| Wire::get(r)).collect::<Result<_, _>>()?;
             }
+            change::TIP => {
+                if self.window_is_next(r) {
+                    return r.wrong(r.at, "nothing is said about the window");
+                }
+                let node = self.node(r, &[1])?;
+                node.tip = Wire::get(r)?;
+            }
             change::COLORS => self.colors = get_short(r)?,
             change::LIGHT => self.light = Some(bool::get(r)?),
             change::MOTIONS => self.motions = get_short(r)?,
@@ -373,6 +382,7 @@ fn new_node(part: u8) -> Shown {
         hears: 0,
         says: Says::default(),
         offers: Vec::new(),
+        tip: String::new(),
         zoom: [1.0; 2],
         scroll: None,
         scrolled: [0; 2],

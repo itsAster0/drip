@@ -108,6 +108,20 @@ a `single fn` of a scope that is closed. What comes after an `undo` counts again
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
+## An edit on the phone
+
+`tools/android-edit app.drip` shows an app on the emulator and looks at the files in its folder. After each edit it builds the app and sends the module to the
+[demo](../android/demo/Edits.kt), which gives it to [`Engine.edit`](../android/engine/Engine.kt). The engine swaps it as above: state, saved values, open pages and
+what is typed stay, and tasks that wait are stopped.
+
+| Decision | Reason |
+|---|---|
+| Neither `fn main()` nor `on App.active` runs again | The app is open already, and a second first screen would hide what the developer looks at. So a change in `main` shows after the next start |
+| An edit that doesn't build never reaches the phone, and a damaged module changes nothing | The app stays as it was |
+| An engine with [updates](release.md) takes no edit | Nobody signed it. The refusal is in Rust, so no mistake in the Kotlin of an app opens a way around the signature |
+| Only the demo asks the computer, and only when it was started with the port. The library takes an edit only when it was built with `EDITS=1` | An app for the store has no code that could run a script nobody signed, and is 12 kB smaller |
+| What a new plugin in Kotlin or Rust does needs `tools/apk` | Native code can't be swapped |
+
 ## Proved, for every module and every order of steps
 
 | What | Theorem |

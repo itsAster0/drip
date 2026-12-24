@@ -49,9 +49,22 @@ pub fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Inbox {
-    pub fn send(&self, came: Came) {
-        lock(&self.waiting).all.push(came);
+    /// Says whether an engine still takes it.
+    pub fn send(&self, came: Came) -> bool {
+        let mut waiting = lock(&self.waiting);
+        if waiting.closed {
+            return false;
+        }
+        waiting.all.push(came);
         self.wake.notify_one();
+        true
+    }
+
+    /// Closes it when nothing waits. So whoever sends something knows for sure whether this engine or the next one has to do it.
+    fn ends(&self) -> bool {
+        let mut waiting = lock(&self.waiting);
+        waiting.closed |= waiting.all.is_empty();
+        waiting.closed
     }
 
     pub fn close(&self) {
@@ -83,8 +96,12 @@ impl Inbox {
 pub trait Phone: Measure {
     /// Shows a block of docs/screen.md.
     fn present(&mut self, block: &[u8]) -> Result<(), String>;
-    /// An exception in it comes out at the next `present`.
+    /// An exception in it comes out at the next `present` or `is_well`.
     fn say(&mut self, say: &Say);
+    /// For an engine that shows nothing.
+    fn is_well(&mut self) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// The folders whose files some engine has open. An activity can start again before the engine of the last one has written
@@ -128,12 +145,16 @@ pub enum Runs<'a> {
     Releases(Inside),
 }
 
-/// Works until the inbox is closed or the user leaves the app. What came before the close is still done, but not shown: Android
+/// Works until the inbox is closed, or until it has neither a screen nor a job. What came before the close is still done, but not shown: Android
 /// tells of the background and closes the app right after it, and a script may save something then. An error says why it can't go on. All that
 /// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
+///
+/// Without a `screen` it's here for the jobs that wait in the inbox. The screen goes when the user leaves, and comes when the app opens
+/// meanwhile: then its renderer takes over.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
     runs: Runs,
+    mut screen: bool,
     folders: &Folders,
     vault: impl Vault,
     plugins: impl FnOnce(drip_plugin::App) -> P,
@@ -152,7 +173,7 @@ pub fn run<P: Plugins + 'static>(
     let (mut release, module) = match runs {
         Runs::Module(module) => (None, load(module)?),
         Runs::Releases(inside) => {
-            let (release, module) = Running::start(inside, &mut |it| phone.say(it))?;
+            let (release, module) = Running::start(inside, screen, &mut |it| phone.say(it))?;
             (release, load(&module)?)
         }
     };
@@ -162,7 +183,9 @@ pub fn run<P: Plugins + 'static>(
         saved.hold();
     }
     let outside = inbox.clone();
-    let own = drip_plugin::App::new(move |told| outside.send(Came::Told(told)));
+    let own = drip_plugin::App::new(move |told| {
+        outside.send(Came::Told(told));
+    });
     let _ends = Ends(own.clone());
     let rust = Rust {
         plugins: Box::new(plugins(own.clone())),
@@ -171,6 +194,8 @@ pub fn run<P: Plugins + 'static>(
     let name = release.as_ref().map(Running::name).unwrap_or_default();
     let mut app = App::new(module, Some(saved), now(), Some(rust), name, phone);
     let mut most = None;
+    // The screen is gone, and the phone doesn't know yet whether the engine goes on.
+    let mut left = false;
     loop {
         let (mut all, closed) = inbox.take(most);
         if closed && all.is_empty() {
@@ -192,9 +217,23 @@ pub fn run<P: Plugins + 'static>(
                     Came::News(bytes) => {
                         let news =
                             read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        if release.is_some() && matches!(news, News::Edit(_)) {
+                            // Whoever comes that far in an app with updates must not get around the signature.
+                            phone.say(&Say::Trouble("an app with updates takes no edit"));
+                            continue;
+                        }
                         let leaves = news == News::Background;
                         if let (News::Drawn, Some(release)) = (&news, &mut release) {
                             release.drawn();
+                        }
+                        if news == News::Leaves && screen {
+                            (screen, left) = (false, true);
+                        }
+                        if news == News::Renderer && !screen {
+                            (screen, left) = (true, false);
+                            if let Some(release) = &mut release {
+                                release.opens(began.elapsed());
+                            }
                         }
                         app.hear(news, phone);
                         if leaves {
@@ -208,10 +247,32 @@ pub fn run<P: Plugins + 'static>(
                 }
             }
         }
-        if app.done || closed {
+        app.work(phone);
+        if std::mem::take(&mut app.done) && screen {
+            (screen, left) = (false, true);
+            app.leaves(phone);
+        }
+        // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
+        if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
+            // Whoever sends something from now on needs another engine.
+            inbox.close();
             break;
         }
-        app.present(phone)?;
+        if screen {
+            app.present(phone)?;
+        } else {
+            phone.is_well()?;
+            if !app.has_jobs() && inbox.ends() {
+                break;
+            }
+            if std::mem::take(&mut left) {
+                app.flush(phone);
+                if let Some(release) = &mut release {
+                    release.ended(&mut |it| phone.say(it));
+                }
+                phone.say(&Say::Left);
+            }
+        }
         if let Some(release) = &mut release {
             if app.shows_something() {
                 release.given(&mut |it| phone.say(it));
@@ -299,6 +360,7 @@ mod tests {
         let ended = run(
             inbox,
             Runs::Module(app),
+            true,
             &folders,
             ToyVault::default(),
             Plugins::new,
@@ -321,7 +383,7 @@ mod tests {
                 assert!(screens.recv().unwrap().contains("\"Row 1\""));
                 match last {
                     None => inbox.close(),
-                    Some(back) => inbox.send(Came::Event(back)),
+                    Some(back) => assert!(inbox.send(Came::Event(back))),
                 }
                 assert_eq!(engine.join().unwrap(), Ok(()));
             });
@@ -500,6 +562,7 @@ mod tests {
         run(
             &inbox,
             Runs::Module(&app),
+            true,
             &folders,
             ToyVault::default(),
             Plugins::new,

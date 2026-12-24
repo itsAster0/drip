@@ -1,5 +1,6 @@
 //! When a source is fetched, and when it's old. The script fetches and merges, and `docs/sources.md` says who does what.
 
+use super::views::{Fetched, WhyFetched};
 use super::*;
 use drip_code::border::Source;
 use std::rc::Rc;
@@ -34,6 +35,8 @@ struct Place {
     expired: bool,
     /// How often in a row it didn't work out.
     tries: u32,
+    /// The last one gave no answer.
+    failed: bool,
     /// It isn't fetched before that by itself.
     again: i64,
 }
@@ -182,6 +185,7 @@ impl Sources {
                 fetched: false,
                 expired: false,
                 tries: 0,
+                failed: false,
                 again: i64::MIN,
             });
             self.places.len() - 1
@@ -232,10 +236,11 @@ impl<I: Interpreter> Live<I> {
     /// happens in the next `present`.
     pub fn next_tick(&self) -> Option<i64> {
         let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
+        let shown = !self.views.hidden;
         let ends = [
             self.views.toast_ends(),
-            self.views.next_end(),
-            self.views.next_on(),
+            self.views.next_end().filter(|_| shown),
+            self.views.next_on().filter(|_| shown),
         ];
         due.into_iter().chain(ends.into_iter().flatten()).min()
     }
@@ -288,6 +293,16 @@ impl<I: Interpreter> Live<I> {
         if new {
             self.settle(out);
         }
+    }
+
+    /// As if another screen lay over all of them.
+    pub(super) fn cover_sources(&mut self, out: &mut impl Outside) {
+        let shown = self.sources.places.iter().filter(|it| it.seen != Seen::Not);
+        let mut all: Vec<_> = shown
+            .map(|it| (it.scope, it.fetch, Seen::Covered))
+            .collect();
+        all.sort_unstable();
+        self.show_only(out, &all);
     }
 
     fn set_seen(&mut self, scope: u64, fetch: u32, seen: Seen) {
@@ -344,6 +359,13 @@ impl<I: Interpreter> Live<I> {
     pub(super) fn touch_fetch(&mut self, scope: u64, fetch: u32) {
         if let Some(source) = self.sources.with(fetch) {
             let is = |it: &Touch| (it.scope, it.source) == (scope, source);
+            if let Some(watch) = &mut self.views.watch {
+                watch.fetched.push(Fetched {
+                    fetch,
+                    why: WhyFetched::Get,
+                    shown: vec![],
+                });
+            }
             // What expired before it began doesn't make its answer old. An earlier fetch that was lost can have left that too.
             self.sources.place(scope, fetch).expired = false;
             self.sources.touched.retain(|it| !is(it));
@@ -547,6 +569,9 @@ impl<I: Interpreter> Live<I> {
                 self.keep(scope, source.loading, &[1]);
             }
         } else if held.loading || wants && !waits {
+            if self.views.watch.is_some() {
+                self.note_fetch(scope, &source, &held);
+            }
             if !held.loading {
                 self.keep(scope, source.loading, &[1]);
             }
@@ -563,6 +588,32 @@ impl<I: Interpreter> Live<I> {
             }
         }
         true
+    }
+
+    /// Notes why this fetch begins, for `drip profile`.
+    fn note_fetch(&mut self, scope: u64, source: &Source, held: &Held) {
+        let now = self.sources.now;
+        let place = self.sources.place(scope, source.fetch);
+        let why = match held.updated {
+            _ if held.loading => WhyFetched::Refresh,
+            _ if place.failed => WhyFetched::Failed,
+            Some(Some(at)) => match held.fresh {
+                Some(fresh) if now >= at.saturating_add(fresh) => WhyFetched::Late,
+                // So do a crash, a clock that was set back and an answer from before the app opened, but a test has none of these.
+                _ => WhyFetched::Expired,
+            },
+            _ => WhyFetched::Empty,
+        };
+        let wanted = (scope, source.fetch);
+        let sources = &self.sources;
+        let shown = (self.views).way_to(&|cell| sources.of_cell(cell) == Some(wanted));
+        if let Some(watch) = &mut self.views.watch {
+            watch.fetched.push(Fetched {
+                fetch: source.fetch,
+                why,
+                shown,
+            });
+        }
     }
 
     /// The fetch of a source is over. Its results are still there.
@@ -592,6 +643,7 @@ impl<I: Interpreter> Live<I> {
         if end == End::Stopped || good && !same {
             return;
         }
+        place.failed = !good;
         if !good {
             place.tries += 1;
             place.again = now.saturating_add(wait(place.tries));

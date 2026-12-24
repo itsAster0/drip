@@ -69,8 +69,8 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
     "http_android asks a server, and says what became of it" to {
         val script = Script(this)
         val http = HttpAnswer(script.app)
-        fun get(url: String) = script.ask(PageKind) { http.get(it, url) }
-        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to "")) }
+        fun get(url: String) = script.ask(PageKind) { http.get(it, url, "") }
+        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to ""), "") }
         Web.asked.clear()
         Web.answer = { asked ->
             when (asked.path) {
@@ -84,13 +84,13 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
                 else -> Reply(404, "nicht da: Ü".toByteArray())
             }
         }
-        same("[GET Größe, 200]", get("https://a.example.com/new"))
-        same("[nicht da: Ü, 404]", get("https://a.example.com/none?a=1"))
-        same("[GET Größe, 200]", get("https://a.example.com/old"))
-        same("[elsewhere, 302]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
+        same("[GET Größe, 200, ]", get("https://a.example.com/new"))
+        same("[nicht da: Ü, 404, ]", get("https://a.example.com/none?a=1"))
+        same("[GET Größe, 200, ]", get("https://a.example.com/old"))
+        same("[elsewhere, 302, ]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
         same("failed 4 The server sends this from one address to the next", get("https://a.example.com/round"))
-        same("[POST Größe, 200]", post("/again"))
-        same("[GET Größe, 200]", post("/sent"))
+        same("[POST Größe, 200, ]", post("/again"))
+        same("[GET Größe, 200, ]", post("/sent"))
         same("failed 4 The connection broke off", get("https://a.example.com/cut"))
         same("failed 4 The answer is too long", get("https://a.example.com/long"))
         same("failed 4 The connection to the server isn't safe", get("https://wrong.example.com/new"))
@@ -106,6 +106,51 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
     },
 
+    "http_android gives a script the cookies, and keeps none" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        val heard = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Web.answer = { asked ->
+            heard += "${asked.path}: ${asked.cookies}"
+            when (asked.path) {
+                "/vtop/login" -> Reply(302, headers = listOf(
+                    "Location: /vtop/content", "Set-Cookie: JSESSIONID=\"a=b\"; Path=/vtop; Secure; HttpOnly", "Set-Cookie: SERVER=x1; Domain=.example.com; Path=/; Max-Age=3600",
+                    "Set-Cookie: foreign=1; Domain=example.org", "Set-Cookie: all=1; Domain=com", "Set-Cookie: over=1; Expires=Wed, 21 Oct 2015 07:28:00 GMT",
+                    "Set-Cookie: here=1", "Set-Cookie: broken",
+                ))
+                "/vtop/renews" -> Reply(200, headers = listOf("Set-Cookie: JSESSIONID=c; Path=/vtop", "Set-Cookie: SERVER=; Domain=example.com; Path=/; Max-Age=0"))
+                "/vtop/short" -> Reply(200, headers = listOf("Set-Cookie: short=1; Max-Age=1; Path=/"))
+                else -> Reply(200)
+            }
+        }
+        /** What the script gets to keep. */
+        fun get(url: String, cookies: String): String {
+            val page = script.ask(PageKind) { http.get(it, url, cookies) }!!
+            check(page.startsWith("[, 200, ")) { page }
+            return page.removePrefix("[, 200, ").removeSuffix("]")
+        }
+        fun hears(url: String, cookies: String): String {
+            heard.clear()
+            get(url, cookies)
+            return heard.single().substringAfter(": ")
+        }
+        val signedIn = get("https://a.example.com/vtop/login", "")
+        same(listOf("/vtop/login: ", "/vtop/content: JSESSIONID=\"a=b\"; here=1; SERVER=x1"), heard.toList(), "also on the way to the next page")
+        same("SERVER=x1", hears("https://a.example.com/vtopics", signedIn), "another folder")
+        same("SERVER=x1", hears("https://b.example.com/vtop/a", signedIn), "another server of the same owner")
+        same("", hears("https://example.org/vtop/a", signedIn), "a server of somebody else")
+        same("", hears("https://a.example.com/vtop/a", ""), "the plugin has nobody's")
+        val renewed = get("https://a.example.com/vtop/renews", signedIn)
+        same("here=1; JSESSIONID=c", hears("https://a.example.com/vtop/a", renewed), "a new one, and one taken back")
+        val short = get("https://a.example.com/vtop/short", "")
+        Thread.sleep(1100)
+        same("", hears("https://a.example.com/", short), "its time is over")
+        // Nothing that a script gives can add a line of its own to what is sent.
+        fun given(value: String) = hears("https://a.example.com/", "a.example.com\t/\tfalse\tfalse\t0\ta\t$value")
+        same("a=b", given("b\rX: y\r\nnonsense"), "the rest isn't from here")
+        same("", given("b\u0000X: y"), "what no header can have")
+    },
+
     "http_android closes the connection of a call that nobody waits for" to {
         val script = Script(this)
         val begun = LinkedBlockingQueue<Unit>()
@@ -115,7 +160,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
             // It promises more than it sends, so the other side waits.
             Reply(200, ByteArray(1000), cut = true)
         }
-        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow") }
+        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow", "") }
         begun.poll(5, TimeUnit.SECONDS)
         check(Web.left.isEmpty()) { "closed too early" }
         script.app.cancelled(call)
@@ -155,7 +200,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         File(activity.cacheDir, "pictures").deleteRecursively()
         Web.answer = { Reply(200, hills()) }
         shows("7 / 10")
-        until("the picture", 15) { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
+        until("the picture") { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
         val picture = main { renderer.view.parts().first { it is ImagePart } }
         same((96 * activity.resources.displayMetrics.density).roundToInt(), picture.width)
         shot("phone")

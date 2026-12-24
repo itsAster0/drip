@@ -204,7 +204,7 @@ impl Reader<'_> {
         if key {
             if !may_be_key {
                 self.error(
-                    "Only a field of a `type` and the input of a `scope` can be a `key`",
+                    "Only a field of a `type` and the input of a `scope` or a `view` can be a `key`",
                     "leave out `key`",
                 );
             }

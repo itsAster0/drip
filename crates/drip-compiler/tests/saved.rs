@@ -6,7 +6,9 @@ use drip_compiler::{Built, GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::saved::{Folders, Opened, Saved, ToyVault, Vault};
 use drip_vm::{Limits, Vm};
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const LIMITS: Limits = Limits {
@@ -67,44 +69,51 @@ impl Outside for Said {
     }
 }
 
+fn checked(text: &str) -> typed::App {
+    let source = Source {
+        name: "main",
+        text,
+        plugin: false,
+    };
+    let checked = check(&[source]);
+    let shown = checked.errors.iter();
+    let shown: String = shown.map(|it| it.show_in(&[("main", text)])).collect();
+    checked.app.unwrap_or_else(|| panic!("{shown}"))
+}
+
+fn built<'a>(app: &'a typed::App, text: &str) -> Rc<RefCell<Built<'a>>> {
+    let plain = |decl: &typed::Decl| {
+        let start = matches!(&decl.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
+        decl.file == 0 && start && decl.scope.is_none()
+    };
+    let wanted: Vec<usize> = (0..app.decls.len())
+        .filter(|&id| plain(&app.decls[id]))
+        .collect();
+    let built = build_to_run(app, &wanted).unwrap_or_else(|all| panic!("{text}\n{all:?}"));
+    for run in &built.runs {
+        assert!(run.func.is_ok(), "{text}\n{:?}", run.func);
+    }
+    Rc::new(RefCell::new(built))
+}
+
 /// An app on a phone. Each function without inputs is something that the user does.
-struct App {
-    built: Built<'static>,
-    app: &'static typed::App,
+struct App<'a> {
+    built: Rc<RefCell<Built<'a>>>,
+    app: &'a typed::App,
     live: Live<Vm>,
     /// The states that got their first value, because what the phone kept doesn't fit.
     lost: Vec<String>,
 }
 
-impl App {
+impl App<'static> {
     fn start(text: &str, disk: &Disk) -> Self {
         Self::on(text, &disk.0, 1)
     }
 
-    fn build(text: &str) -> (&'static typed::App, Built<'static>) {
-        let source = Source {
-            name: "main",
-            text,
-            plugin: false,
-        };
-        let checked = check(&[source]);
-        let shown = checked.errors.iter();
-        let shown: String = shown.map(|it| it.show_in(&[("main", text)])).collect();
-        let app = checked.app.unwrap_or_else(|| panic!("{shown}"));
-        // Each test starts a few.
-        let app: &'static typed::App = Box::leak(app.into());
-        let plain = |decl: &typed::Decl| {
-            let start = matches!(&decl.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
-            decl.file == 0 && start && decl.scope.is_none()
-        };
-        let wanted: Vec<usize> = (0..app.decls.len())
-            .filter(|&id| plain(&app.decls[id]))
-            .collect();
-        let built = build_to_run(app, &wanted).unwrap_or_else(|all| panic!("{text}\n{all:?}"));
-        for run in &built.runs {
-            assert!(run.func.is_ok(), "{text}\n{:?}", run.func);
-        }
-        (app, built)
+    /// Each test starts a few, so these can stay until its end.
+    fn build(text: &str) -> (&'static typed::App, Rc<RefCell<Built<'static>>>) {
+        let app: &'static typed::App = Box::leak(checked(text).into());
+        (app, built(app, text))
     }
 
     fn on(text: &str, folder: &Path, phone: u64) -> Self {
@@ -113,34 +122,47 @@ impl App {
 
     fn with(text: &str, folder: &Path, vault: impl Vault) -> Self {
         let (app, built) = Self::build(text);
-        let mut said = Said::default();
-        let saved = Saved::open(&Folders::one(folder), vault).unwrap();
-        let live = Live::new(
-            Vm::empty(LIMITS),
-            built.module.clone(),
-            Some(saved),
-            &mut said,
-        );
-        assert!(!said.0.contains(&Out::BadFirst), "{text}");
-        let mut new = App {
-            built,
-            app,
-            live,
-            lost: vec![],
-        };
-        new.hear(&said);
-        new
+        Self::of(app, &built, text, folder, vault)
     }
 
     /// A new release comes while the app runs.
     fn update(&mut self, text: &str) {
         let (app, built) = Self::build(text);
         let mut said = Said::default();
-        self.live.load(&mut said, built.module.clone(), true);
+        self.live
+            .load(&mut said, built.borrow().module.clone(), true);
         assert!(said.0.iter().any(|out| matches!(out, Out::Loaded { .. })));
         assert!(!said.0.contains(&Out::BadFirst), "{text}");
         (self.app, self.built) = (app, built);
         self.hear(&said);
+    }
+}
+
+impl<'a> App<'a> {
+    fn of(
+        app: &'a typed::App,
+        built: &Rc<RefCell<Built<'a>>>,
+        text: &str,
+        folder: &Path,
+        vault: impl Vault,
+    ) -> Self {
+        let mut said = Said::default();
+        let saved = Saved::open(&Folders::one(folder), vault).unwrap();
+        let live = Live::new(
+            Vm::empty(LIMITS),
+            built.borrow().module.clone(),
+            Some(saved),
+            &mut said,
+        );
+        assert!(!said.0.contains(&Out::BadFirst), "{text}");
+        let mut new = App {
+            built: built.clone(),
+            app,
+            live,
+            lost: vec![],
+        };
+        new.hear(&said);
+        new
     }
 
     fn hear(&mut self, said: &Said) {
@@ -155,10 +177,12 @@ impl App {
 
     /// Runs a function, and shows what it gives.
     fn does(&mut self, name: &str) -> String {
-        let mut runs = self.built.runs.iter();
+        let built = self.built.borrow();
+        let mut runs = built.runs.iter();
         let run = runs.find(|run| self.app.decls[run.decl].name == name);
         let run = run.unwrap_or_else(|| panic!("there is no {name}"));
         let (decl, start) = (run.decl, self.live.vm.name(&run.start));
+        drop(built);
         let mut said = Said::default();
         self.live.event(&mut said, APP, start, vec![]);
         self.hear(&said);
@@ -176,7 +200,7 @@ impl App {
         let mut said = Said::default();
         self.live.answer(&mut said, call, vec![]);
         self.hear(&said);
-        let shown = self.built.show(decl, &results);
+        let shown = self.built.borrow_mut().show(decl, &results);
         shown.unwrap_or_else(|why| format!("error {why}"))
     }
 
@@ -855,7 +879,7 @@ fn counted() -> int { count }
 /// Random types that change from one release to the next. What the new one shows has to be the same as the value written out for its
 /// types, with what is gone left out, and the defaults where nothing is written.
 mod random {
-    use super::{App, Disk};
+    use super::{App, Disk, ToyVault, built, checked};
     use std::cell::Cell;
 
     struct Rng(u64);
@@ -1234,12 +1258,16 @@ mod random {
         let told = format!("seed {seed}\n{old_text}\n{new_text}");
 
         let disk = Disk::new();
-        let mut app = App::start(&old_text, &disk);
+        // Hundreds of programs, so none of them stays.
+        let old_app = checked(&old_text);
+        let old_built = built(&old_app, &old_text);
+        let start_old = || App::of(&old_app, &old_built, &old_text, &disk.0, ToyVault::new(1));
+        let mut app = start_old();
         app.does("set");
         let shown = app.does("shown");
         assert_eq!(shown, app.does("want"), "{told}");
         app.stop();
-        let mut app = App::start(&old_text, &disk);
+        let mut app = start_old();
         assert_eq!(app.does("shown"), shown, "{told}");
         app.stop();
         // Every other one has a new name too, and then the value is there twice. Half of those have another place as well.
@@ -1250,8 +1278,12 @@ mod random {
             _ => text,
         };
         let new_text = renamed(new_text);
+        let new_app = checked(&new_text);
+        let new_built = built(&new_app, &new_text);
+        let start_new =
+            |disk: &Disk| App::of(&new_app, &new_built, &new_text, &disk.0, ToyVault::new(1));
         let before = disk.bytes();
-        let mut app = App::start(&new_text, &disk);
+        let mut app = start_new(&disk);
         assert_eq!(app.lost.is_empty(), fits, "{told}");
         assert_eq!(app.does("shown"), app.does("want"), "{told}");
         app.stop();
@@ -1261,21 +1293,24 @@ mod random {
             let end = before.len() + rng.below(after.len() - before.len());
             let cut = disk.copy();
             std::fs::write(cut.0.join("saved"), &after[..end]).unwrap();
-            let mut app = App::start(&new_text, &cut);
+            let mut app = start_new(&cut);
             assert_eq!(app.lost.is_empty(), fits, "{told}");
             assert_eq!(app.does("shown"), app.does("want"), "{told}");
             app.stop();
             cuts.set(cuts.get() + 1);
         }
         // Nobody set it, so the old release finds it as it was.
-        let mut app = App::start(&old_text, &disk);
+        let mut app = start_old();
         assert_eq!(app.does("shown"), shown, "{told}");
         app.stop();
         let text = renamed(new.text(&first, &new.write(&own, &new.root, &new)));
-        let mut app = App::start(&text, &disk);
+        let set_app = checked(&text);
+        let set_built = built(&set_app, &text);
+        let start_set = || App::of(&set_app, &set_built, &text, &disk.0, ToyVault::new(1));
+        let mut app = start_set();
         app.does("set");
         app.stop();
-        let mut app = App::start(&text, &disk);
+        let mut app = start_set();
         assert_eq!(app.does("shown"), app.does("want"), "{told}");
         assert!(app.lost.is_empty(), "{told}");
         (fits, old_text != new_text)

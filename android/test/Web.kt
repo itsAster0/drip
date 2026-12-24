@@ -18,7 +18,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.security.auth.x500.X500Principal
 
-internal class Asked(val method: String, val path: String, val body: String)
+internal class Asked(val method: String, val path: String, val body: String, val cookies: String)
 
 /** What the server sends. With [cut] it sends less than it said, and hangs up. */
 internal class Reply(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<String> = emptyList(), val cut: Boolean = false)
@@ -84,13 +84,15 @@ internal object Web {
             val from = BufferedInputStream(it.getInputStream())
             val (method, path) = from.line().split(" ")
             var length = 0
+            var cookies = ""
             while (true) {
                 val header = from.line().ifEmpty { break }
                 if (header.startsWith("content-length:", true)) length = header.substringAfter(':').trim().toInt()
+                if (header.startsWith("cookie:", true)) cookies = header.substringAfter(':').trim()
             }
             val body = String(ByteArray(length) { from.read().toByte() })
             asked += "$method $path $body".trim()
-            val reply = answer(Asked(method, path, body))
+            val reply = answer(Asked(method, path, body, cookies))
             val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close", "Content-Length: ${reply.body.size}") + reply.headers
             val sent = runCatching {
                 it.getOutputStream().run {

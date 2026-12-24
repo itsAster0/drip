@@ -99,6 +99,17 @@ Decided here:
 `Engine.release` says what runs, for [the line of a bug](#the-line-of-a-bug). The releases outlive the engine, so an app whose engine has failed can
 still get the repair.
 
+### A job without a screen
+
+[An engine without a screen](native.md#an-engine-without-a-screen) begins with `Releases::start_unseen`:
+
+- **It runs the last good release, and never tries a new one.** Only a first screen that the user has seen makes a release good, and a job has none.
+  The new one waits until the user opens the app.
+- **Its start isn't counted**, however it ends. A phone ends jobs as it likes, and three of those must not undo a release that works. The other
+  way round, a job that works says nothing about a screen that crashes. When the user leaves during a job, the start has ended well.
+- **When the user opens the app meanwhile**, `Releases::opens` counts from there on, and the ten seconds begin.
+- So a release whose jobs all crash stays. The app itself works, its bugs go to [`Bugs`](native.md#the-log-and-bugs), and the repair comes the usual way.
+
 ### A release that crashes later
 
 Each start of a good release adds a byte to a small file, and `went_well` removes that. **Three bytes at a start mean three
@@ -330,8 +341,8 @@ stops.drip:12:9: There is no item at this place of a list
 
 ## Where the design has a hole
 
-- **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, the
-  battery dies, or the app is started twice only for work in the background. The engine can't tell this from a release that
+- **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, or the
+  battery dies. The engine can't tell this from a release that
   shows nothing. The same is true of three starts that the phone or a debugger ends within ten seconds.
   Going to the home screen and closing the app there is fine once Android has told the app, which took 1.4 seconds on the emulator.
 - **A crash after ten seconds, or after the app was in the background once, counts for nothing.** So does one on a full

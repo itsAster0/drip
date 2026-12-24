@@ -29,6 +29,10 @@ HERE
 view Settings() {
 HERE
 }
+=== spec.md: view StopRow(stop: Stop) {
+type Stop { key id: text }
+HERE
+HERE
 === spec.md: if a && !b { } else if c { } else { }
 enum Load { Waiting, Failed(why: text) }
 fn show(why: text) { }
@@ -382,4 +386,24 @@ test "an error inside" {
     return
   }
   check(false)
+}
+=== spec.md: // In the plugin `sample`
+>>> sample plugin
+HERE
+HERE
+>>> app
+HERE
+HERE
+type Mark { name: text, grade: int }
+test "two samples" { check(two[1].name == "name 2" && two[1].grade == 2) }
+=== spec.md: // Also in the plugin `background`
+>>> often
+type Job { name: text, every: duration, run: () -> nil! }
+HERE
+fn looked_at(every: UseValue) -> int {
+  often(Use { name: "job", types: [], inputs: [UseInput { name: "name", value: .Text("Sync") }, UseInput { name: "every", value: every }] }).len
+}
+test "a job that comes too often" {
+  check(looked_at(.Duration(1m)) == 1)
+  check(looked_at(.Duration(15m)) == 0 && looked_at(.Unknown) == 0)
 }

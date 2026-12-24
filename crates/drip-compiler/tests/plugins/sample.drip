@@ -1,0 +1,47 @@
+// Made-up records, for tests of names that are made from a type.
+
+/// `use sample.of(Mark) as marks` gives `marks.one(n)` and `marks.many(count)`. The same number always gives the same record.
+pub fn of(shape: Shape) -> text! {
+  var names: [text] = []
+  for name, kind in shape.types {
+    if let .Record(fields) = kind { names.push(name) }
+  }
+  var parts: [text] = []
+  for name, i in names {
+    if let .Record(fields) = shape.types[name] ?? .Other {
+      let all = fields.map(field => "{field.name}: {value(shape, names, field)}")
+      parts.push("fn made_{i}(n: int) -> {name} \{ {name} \{ {all.join(", ")} } }\n")
+    }
+  }
+  if !names.has(shape.name) { fail("only a record has samples") }
+  return [
+    "pub fn one(n: int) -> {shape.name} \{ made_{place_of(names, shape.name)}(n) }"
+    "pub fn many(count: int) -> [{shape.name}] \{"
+    "  var all: [{shape.name}] = []"
+    "  for n in 0..count \{ all.push(one(n)) }"
+    "  return all"
+    "}"
+    parts.join("\n")
+  ].join("\n")
+}
+
+fn value(shape: Shape, names: [text], field: ShapeField) -> text {
+  return match shape.types[field.type] ?? .Other {
+    .Text => "\"{field.name} \{n}\""
+    .Int => "n"
+    .Num => "n * 1.5"
+    .Bool => "n % 2 == 0"
+    .New(of) => "{field.type}({if of == "text" { "\"{field.name} \{n}\"" } else { "n" }})"
+    .Maybe(of) => "nil"
+    .List(of) => "[]"
+    .Enum(cases) => ".{(cases.find(one => one.values.len == 0) ?? cases[0]).name}"
+    .Record(fields) => "made_{place_of(names, field.type)}(n)"
+    .Private(of) => if of == "text" { "\"secret \{n}\"" } else { "n" }
+    _ => "nil"
+  }
+}
+
+fn place_of(names: [text], name: text) -> int {
+  for it, i in names { if it == name { return i } }
+  return 0
+}

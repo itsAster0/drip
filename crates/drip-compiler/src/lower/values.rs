@@ -178,6 +178,10 @@ impl<'t> Lower<'t> {
             ExprKind::Local(local) if let Some(state) = self.local_state(*local) => {
                 self.read_state(&state, None)
             }
+            ExprKind::Local(local) if let Some((record, fields)) = self.saved_record(*local) => {
+                let types = self.slots(&ty);
+                self.fields(record, &fields, &types)
+            }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
                 None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {
@@ -344,7 +348,8 @@ impl<'t> Lower<'t> {
             return self.read_state(&Hidden::Own(id), scope);
         }
         if matches!(decl.kind, DeclKind::Theme { .. }) {
-            return vec![self.theme_number(id)];
+            let path = self.types.path(id);
+            return vec![self.text_of(&path)];
         }
         let DeclKind::Let(value) = &decl.kind else {
             return self.later("This", span, ty);

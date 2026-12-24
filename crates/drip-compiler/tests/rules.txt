@@ -923,13 +923,103 @@ view Row(item: Item) {
 }
 view All(items: [Item]) { list(items) { item => Row(item) } }
 --- says
-app:6:49: E073: `Row` keeps a `saved` value, but the items of this list have no `key` to keep it by
+app:6:49: E073: `Row` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it
   6 | view All(items: [Item]) { list(items) { item => Row(item) } }
     |                                                 ^^^^^^^^^
   app:3:16: `Row` keeps a `saved` value here
   3 |   saved open = false
     |                ^^^^^
-  Fix: write `key` before the field that tells the items apart
+  Fix: give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input
+=== Saved: an input of a view can be the `key` of what it keeps
+--- good
+type Item { id: int }
+view Row(key id: int) {
+  saved open = false
+  button("{id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item.id) } }
+--- bad
+type Item { key id: int }
+view Row(id: int) {
+  saved open = false
+  button("{id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item.id) } }
+--- says
+app:6:49: E073: `Row` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it
+  6 | view All(items: [Item]) { list(items) { item => Row(item.id) } }
+    |                                                 ^^^^^^^^^^^^
+  app:3:16: `Row` keeps a `saved` value here
+  3 |   saved open = false
+    |                ^^^^^
+  Fix: give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input
+=== Saved: a `key` input is something that can tell views apart
+--- good
+view Fold(key at: int) {
+  saved open = false
+  text("{open}")
+}
+--- bad
+view Fold(key at: num) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:1:15: E073: `Fold` keeps a `saved` value by its key, but the `num` in `at` can't be one
+  1 | view Fold(key at: num) {
+    |               ^^
+  Fix: make it an `int`, a `text` or a record with a `key`, or keep the value in a `saved` of the file
+=== Saved: every input of a screen says which one it is
+--- good
+type Item { key id: int, name: text }
+screen One(item: Item, done: () -> nil) {
+  saved open = false
+  text("{open}")
+}
+--- bad
+type Item { id: int, name: text }
+screen One(item: Item, done: () -> nil) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:2:12: E073: `One` keeps a `saved` value by its key, but the `Item` in `item` has no `key`
+  2 | screen One(item: Item, done: () -> nil) {
+    |            ^^^^
+  Fix: write `key` before a field of its type, or keep the value in a `saved` of the file
+=== Saved: what tells screens apart isn't private
+--- good
+screen One(code: private text) {
+  state open = false
+  text("{open}")
+}
+--- bad
+screen One(code: private text) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:1:12: E077: `One` can't keep a `saved` value, because `code` is private
+  1 | screen One(code: private text) {
+    |            ^^^^
+  Fix: it says in the file which value it is, so it can't be sealed. Use `state`, or an input that isn't private
+=== Saved: a value in a view has an old name that is free
+--- good
+view One() {
+  saved b = 1 was a
+  text("{b}")
+}
+--- bad
+view One() {
+  saved a = 1
+  saved b = 1 was a
+  text("{a}{b}")
+}
+--- says
+app:3:9: E078: `app.One.a` is still there, so nothing can take its place
+  3 |   saved b = 1 was a
+    |         ^
+  Fix: take the old line out, or leave out the `was`
 === Choices: a condition is a `bool`
 --- good
 fn f(name: text) -> int { if name.len > 0 { 1 } else { 0 } }
@@ -2174,7 +2264,7 @@ look card { padding: 12 }
 app:1:13: E070: A look has nothing to set called `padding`
   1 | look card { padding: 12 }
     |             ^^^^^^^
-  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `opacity`, `glass`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down` and `rotate`
+  Fix: it can have `pad`, `gap`, `width`, `height`, `align`, `justify`, `fill`, `gradient`, `gradient_angle`, `opacity`, `blur`, `corners`, `border`, `shadow`, `ink`, `font`, `text_align`, `lines`, `enter`, `exit`, `transition`, `scale`, `move`, `move_down` and `rotate`
 === Looks: a name in a view needs a look
 --- good
 look text.soon { ink: .bad }
@@ -2248,6 +2338,44 @@ app:2:19: E076: `Bar` in a theme needs the same inputs as the view
   1 | view Bar(title: text) { text(title) }
     |      ^^^
   Fix: write `view Bar(title: text) { }`
+=== Themes: a view is built once in each theme
+--- good
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } } }
+theme Paper from Base { view Bar(title: text) { row { text(title) } } }
+--- bad
+view Bar(title: text) { text(title) }
+theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+--- says
+app:2:67: E005: This theme builds `Bar` twice
+  2 | theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+    |                                                                   ^^^
+  app:2:19: the first one is here
+  2 | theme Base { view Bar(title: text) { card { text(title) } }  view Bar(title: text) { row { text(title) } } }
+    |                   ^^^
+  Fix: leave out one of them
+=== Themes: the engine draws a button
+--- good
+theme Base { look button { opacity: 0.9 } }
+--- bad
+theme Base { view button(title: text) { text(title) } }
+--- says
+app:1:19: E070: The engine draws `button`, so a theme can't build it
+  1 | theme Base { view button(title: text) { text(title) } }
+    |                   ^^^^^^
+  Fix: change how it looks: `look button { .. }`
+=== Themes: a changed one has only names that exist
+--- good
+theme Base { colors { soon: #C0322B } }
+fn mine(color: Color) -> Theme { Base.with(colors: ["soon": color]) }
+--- bad
+theme Base { colors { soon: #C0322B } }
+fn mine(color: Color) -> Theme { Base.with(colors: ["son": color]) }
+--- says
+app:2:54: E070: No theme has `son` in its `colors`
+  2 | fn mine(color: Color) -> Theme { Base.with(colors: ["son": color]) }
+    |                                                      ^^^
+  Fix: write `soon`
 === Themes: text that is hard to read on its fill
 --- good
 theme Base { colors { note: #FFFFFF  on_note: #16181D } }
@@ -3015,6 +3143,35 @@ test "no seats" { answer(bus.fetch_seats, "none") }
 app:2:43: E010: `"none"` is a `text`, but `bus.fetch_seats` gives an `int`
   2 | test "no seats" { answer(bus.fetch_seats, "none") }
     |                                           ^^^^^^
+=== Tests: only a screen that somebody asks has an answer
+--- good
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "a yes" {
+  answer(Confirm, true)
+  check(ask(Confirm("Sure?")) == true)
+}
+--- bad
+screen Home() { text("Home") }
+test "a yes" {
+  answer(Home, true)
+  open(Home())
+}
+--- says
+app:3:10: E081: Nobody waits for an answer of the screen `Home`
+  3 |   answer(Home, true)
+    |          ^^^^
+  Fix: only a screen with `-> bool` or another type can be asked
+=== Tests: the answer has the type of the screen
+--- good
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "someone goes back" { answer(Confirm, nil) }
+--- bad
+screen Confirm(what: text) -> bool { button(what) { back(true) } }
+test "someone goes back" { answer(Confirm, 5) }
+--- says
+app:2:44: E010: `5` is an `int`, but `Confirm` gives a `bool?`
+  2 | test "someone goes back" { answer(Confirm, 5) }
+    |                                            ^
 === Tests: `answer` is only for tests
 --- good
 use bus

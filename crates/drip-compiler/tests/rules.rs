@@ -1,8 +1,13 @@
 //! Every rule of the spec, with a program that builds and one that doesn't. `rules.txt` has them, with the message word for word.
 //! After a change to a message, `DRIP_WRITE=1` writes the new ones, to be read before they are kept.
 
-use drip_compiler::{Source, check, fix};
+use drip_compiler::{Source, check};
 use std::fmt::Write;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
 
 const RULES: &str = include_str!("rules.txt");
 
@@ -70,6 +75,10 @@ fn rules() -> Vec<Rule> {
         .collect();
     assert!(rules.len() > 100, "only {} rules", rules.len());
     rules
+}
+
+fn fix(sources: &[Source]) -> Vec<String> {
+    drip_compiler::fix(sources, &[], &maker::run)
 }
 
 #[test]

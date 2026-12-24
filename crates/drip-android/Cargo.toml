@@ -12,6 +12,10 @@ crate-type = ["cdylib"]
 [lints]
 workspace = true
 
+[features]
+# Takes the app again after an edit, while developing. An app for the store is built without it: nothing there may run a script that nobody signed.
+edits = []
+
 [dependencies]
 drip-code = { path = "../drip-code" }
 drip-engine = { path = "../drip-engine" }
