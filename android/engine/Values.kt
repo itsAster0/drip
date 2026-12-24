@@ -7,11 +7,10 @@ import java.nio.ByteOrder
 // Values of a script are null, Long, Double, Boolean, String, List, Map and Record. The bytes are those of
 // `crates/drip-android/src/values.rs`, and the table is in android/README.md.
 
-internal fun ByteBuffer.text(): String {
-    val bytes = ByteArray(getInt())
-    get(bytes)
-    return bytes.decodeToString()
-}
+/** Bytes with their length before them. */
+internal fun ByteBuffer.part() = ByteArray(getInt()).also { get(it) }
+
+internal fun ByteBuffer.text(): String = part().decodeToString()
 
 internal fun ByteBuffer.values(): List<Any?> = List(getInt()) { value() }
 
@@ -44,10 +43,9 @@ internal class Bytes {
     fun byte(value: Int) = apply { more(1).put(value.toByte()) }
     fun long(value: Long) = apply { more(8).putLong(value) }
 
-    fun text(value: String) = apply {
-        val text = value.encodeToByteArray()
-        more(4 + text.size).putInt(text.size).put(text)
-    }
+    /** With their length before them. */
+    fun part(value: ByteArray) = apply { more(4 + value.size).putInt(value.size).put(value) }
+    fun text(value: String) = part(value.encodeToByteArray())
 
     fun values(all: Collection<Any?>) = apply {
         more(4).putInt(all.size)

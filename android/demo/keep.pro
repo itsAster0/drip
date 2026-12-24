@@ -8,6 +8,11 @@
   private java.nio.ByteBuffer seal(java.nio.ByteBuffer);
   private java.nio.ByteBuffer unseal(java.nio.ByteBuffer);
 }
+-keep class drip.engine.Updates {
+  native <methods>;
+  private void wants(java.nio.ByteBuffer);
+  private java.nio.ByteBuffer verify(java.nio.ByteBuffer);
+}
 -repackageclasses
 -allowaccessmodification
 -dontwarn org.jetbrains.annotations.**

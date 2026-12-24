@@ -1,7 +1,10 @@
 package drip.engine
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Slots
@@ -24,7 +27,7 @@ interface Phone {
     /**
      * The engine can't go on: a mistake in it or in [Phone], a module it refuses, saved values of a newer version, or an app that a
      * bug has left without a screen. It is closed, and what was saved is safe. The user needs another screen now, as
-     * `FailedPage`, and the developer needs [why].
+     * `FailedPage`, and the developer needs [why]. But after a new release, see [Engine.goesBack], another engine begins at once.
      */
     fun failed(why: Throwable)
 
@@ -62,20 +65,36 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var newest: Phone? = null
     private var end: ((Phone) -> Unit)? = null
 
+    /** What runs, once it's known. Always null without [Updates]. */
+    @Volatile
+    var release: Release? = null
+        private set
+
+    /**
+     * For [Phone.failed]: a new release has failed before anyone saw it. The next engine tries it once more, and the one after that runs
+     * what was there before. So there is no need to show the user anything about it.
+     */
+    val goesBack get() = release?.isNew == true
+
     /** Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. */
-    fun start(module: ByteArray, phone: Phone) {
+    fun start(module: ByteArray, phone: Phone) = start(module, null, phone)
+
+    /** Runs the newest release that is good, or the one inside the app. */
+    fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
+
+    private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
             // A frame waits for it, so it goes before what a busy phone does besides.
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-            run(module, phone)
+            run(module, updates, phone)
         }, "engine", 1 shl 21).start()
     }
 
-    private fun run(module: ByteArray, phone: Phone) {
+    private fun run(module: ByteArray, updates: Updates?, phone: Phone) {
         val why = try {
-            work(module, phone)
+            work(module, phone, updates)
             null
         } catch (error: Throwable) {
             error
@@ -102,12 +121,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     /** What the thread does, until the engine ends. */
-    internal fun work(module: ByteArray, phone: Phone) {
+    internal fun work(module: ByteArray, phone: Phone, updates: Updates? = null) {
         this.phone = phone
-        val (files, device, cache) = folders.map(::direct)
+        val parts = Bytes()
+        for (part in folders + (updates?.parts() ?: emptyList())) parts.part(part)
         plugins?.app?.outlet = this
         try {
-            run(number, direct(module), files, device, cache)
+            run(number, direct(module), parts.take().slice(), updates)
         } finally {
             plugins?.ended()
             permissions?.ended()
@@ -170,8 +190,19 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> phone = synchronized(this) { newest!! }
+            6 -> release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
+            7 -> drawn { tell(Bytes().byte(8)) }
             else -> throw IllegalStateException("the engine said $kind")
         }
+    }
+
+    /**
+     * Runs the block when the user has seen what the renderer got last. The renderer does its work on the main thread, so what comes there
+     * after it finds the views, and what comes after the next frame finds them drawn. If that ends the app, this never runs.
+     */
+    private fun drawn(then: () -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        main.post { Choreographer.getInstance().postFrameCallback { main.post(then) } }
     }
 
     /** `drip build` refuses an app in which nobody does this, so only a module from elsewhere comes to the message. */
@@ -192,7 +223,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private fun unseal(sealed: ByteBuffer): ByteBuffer? = vault.open(sealed.asReadOnlyBuffer())
 
     private external fun open(): Long
-    private external fun run(engine: Long, module: ByteBuffer, files: ByteBuffer, device: ByteBuffer, cache: ByteBuffer)
+    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)
     private external fun tell(engine: Long, news: ByteBuffer, size: Int)
     private external fun close(engine: Long)

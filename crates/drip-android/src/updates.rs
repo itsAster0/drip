@@ -1,0 +1,691 @@
+//! The releases on this phone. The engine's thread asks which one runs and says how it goes, and the app's own code brings the next
+//! one. Both can happen at once, and the download goes on when the engine has failed: a broken release must not stop its repair.
+
+use crate::engine::lock;
+use crate::values::{Say, Wants};
+use drip_engine::release::{Download, Error, List, Next, Release, Releases, Verify, sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
+use std::time::Duration;
+
+/// An app that has run for so long didn't crash at its start.
+const WELL: Duration = Duration::from_secs(10);
+/// After an error of the disk it's tried again so much later, and after a look at what the download is doing.
+const AGAIN: Duration = Duration::from_secs(1);
+const BUSY: Duration = Duration::from_millis(100);
+
+/// What `drip release` put into the app, and where the ones from the network are kept.
+pub struct Inside {
+    pub folder: PathBuf,
+    pub module: Vec<u8>,
+    pub list: Vec<u8>,
+    /// The public half of the second key.
+    pub second: Vec<u8>,
+    pub verify: Box<Verify>,
+}
+
+struct Updates {
+    releases: Releases,
+    /// The look for an update that counts, with its number. An older one that is still on its way does nothing.
+    look: Option<(i64, Download)>,
+}
+
+/// `None` when they can't be read.
+type Held = Arc<Mutex<Option<Updates>>>;
+
+/// The releases of each folder, since the first start of an engine. Only tests have more than one folder.
+static ALL: Mutex<BTreeMap<PathBuf, Held>> = Mutex::new(BTreeMap::new());
+
+fn find(folder: &Path) -> Held {
+    let mut all = lock(&ALL);
+    all.entry(folder.into()).or_default().clone()
+}
+
+const NOBODY: &str = "no engine has started with these releases";
+
+/// What an engine runs, and how that goes.
+pub struct Running {
+    updates: Held,
+    number: u64,
+    made_for: String,
+    is_new: bool,
+    step: Step,
+    /// The start is known to have ended well.
+    well: bool,
+    /// When something that went wrong is tried again.
+    again: Duration,
+    trouble: String,
+}
+
+/// How far the first screen is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Step {
+    Nothing,
+    /// The renderer has it.
+    Given,
+    /// The user sees it.
+    Drawn,
+    /// And it's on the disk that the release is good.
+    Good,
+}
+
+impl Running {
+    /// Picks what runs, and gives its module. No other engine may still work with this folder.
+    pub fn start(
+        inside: Inside,
+        say: &mut dyn FnMut(&Say),
+    ) -> Result<(Option<Self>, Vec<u8>), String> {
+        let list = List::decode(&inside.list);
+        let list = list.map_err(|why| format!("the list in the app: {why}"))?;
+        // If the two don't belong together, nothing that the list promises is sure.
+        if !matches!(&list.files[..], [file] if file.name == sha256(&inside.module)) {
+            return Err("the module in the app isn't the one of its list".into());
+        }
+        let (mut number, mut made_for) = (list.number, list.short_name());
+        let updates = find(&inside.folder);
+        let mut held = lock(&updates);
+        // A download that is on its way is over. The next look goes on where it was.
+        *held = None;
+        let started = Releases::start(&inside.folder, list, inside.second, inside.verify);
+        let (releases, release) = match started {
+            Ok(started) => started,
+            Err(why) => {
+                say(&Say::Trouble(&format!("the releases: {why}")));
+                return Ok((None, inside.module));
+            }
+        };
+        if let Some(why) = releases.trouble() {
+            say(&Say::Trouble(&format!("the releases: {why}")));
+        }
+        let mut modules = vec![inside.module];
+        if let Some(Release { list, files }) = release {
+            (number, made_for, modules) = (list.number, list.made_for, files);
+        }
+        let is_new = releases.is_new();
+        *held = Some(Updates {
+            releases,
+            look: None,
+        });
+        drop(held);
+        let running = Running {
+            updates,
+            number,
+            made_for,
+            is_new,
+            step: Step::Nothing,
+            well: false,
+            again: Duration::ZERO,
+            trouble: String::new(),
+        };
+        running.tell(say);
+        match (modules.pop(), modules.is_empty()) {
+            (Some(module), true) => Ok((Some(running), module)),
+            _ => Err(format!("release {number} hasn't one module")),
+        }
+    }
+
+    fn tell(&self, say: &mut dyn FnMut(&Say)) {
+        say(&Say::Release {
+            number: self.number,
+            made_for: &self.made_for,
+            is_new: self.is_new,
+        });
+    }
+
+    /// Nothing that it saves may be on the disk yet.
+    pub fn is_new(&self) -> bool {
+        self.is_new
+    }
+
+    /// The renderer has the first screen. It says when the user can see it.
+    pub fn given(&mut self, say: &mut dyn FnMut(&Say)) {
+        if self.step == Step::Nothing {
+            self.step = Step::Given;
+            say(&Say::First);
+        }
+    }
+
+    pub fn drawn(&mut self) {
+        if self.step == Step::Given {
+            self.step = Step::Drawn;
+        }
+    }
+
+    /// Does what is due, `now` after the start. When the release has become good, this gives the saved values that may leave the phone.
+    pub fn works(&mut self, now: Duration, say: &mut dyn FnMut(&Say)) -> Option<BTreeSet<String>> {
+        let is_well = now >= WELL && !self.well;
+        if now < self.again || self.step != Step::Drawn && !is_well {
+            return None;
+        }
+        let mut held = match self.updates.try_lock() {
+            Ok(held) => held,
+            Err(TryLockError::Poisoned(held)) => held.into_inner(),
+            // A file that has come is being checked, and no frame may wait for that.
+            Err(TryLockError::WouldBlock) => {
+                self.again = now + BUSY;
+                return None;
+            }
+        };
+        let releases = &mut held.as_mut()?.releases;
+        let mut done = Ok(());
+        let mut gone = None;
+        if self.step == Step::Drawn {
+            done = releases.shown();
+            if done.is_ok() {
+                gone = Some(releases.gone());
+                self.step = Step::Good;
+            }
+        }
+        if done.is_ok() && is_well {
+            done = releases.went_well();
+            self.well = done.is_ok();
+        }
+        drop(held);
+        if let Err(why) = done {
+            self.again = now + AGAIN;
+            self.complain(&why, say);
+        }
+        if gone.is_some() {
+            self.is_new = false;
+            self.tell(say);
+        }
+        gone
+    }
+
+    /// How long nothing is due. `None` is for ever.
+    pub fn rests(&self, now: Duration) -> Option<Duration> {
+        let due = if self.step == Step::Drawn {
+            self.again
+        } else if !self.well {
+            self.again.max(WELL)
+        } else {
+            return None;
+        };
+        Some(due.saturating_sub(now))
+    }
+
+    /// The app can't be seen any more, or the user has left it. So this start was no crash, whatever happens from here on.
+    pub fn went_well(&mut self, say: &mut dyn FnMut(&Say)) {
+        if self.well {
+            return;
+        }
+        let ended = lock(&self.updates)
+            .as_mut()
+            .map(|it| it.releases.went_well());
+        match ended {
+            Some(Err(why)) => self.complain(&why, say),
+            _ => self.well = true,
+        }
+    }
+
+    /// The engine is over without a mistake. One that closes itself before it has shown anything is as bad as one that crashes.
+    pub fn ended(&mut self, say: &mut dyn FnMut(&Say)) {
+        if self.step != Step::Nothing {
+            self.went_well(say);
+        }
+    }
+
+    /// The same trouble comes again each time that it's tried, and is said once.
+    fn complain(&mut self, why: &Error, say: &mut dyn FnMut(&Say)) {
+        let why = format!("release {}: {why}", self.number);
+        if why != self.trouble {
+            say(&Say::Trouble(&why));
+            self.trouble = why;
+        }
+    }
+}
+
+/// Begins to look for an update, and gives its number and the first thing to ask for.
+pub fn look(folder: &Path) -> Result<(i64, Wants), String> {
+    static LAST: AtomicI64 = AtomicI64::new(0);
+    let updates = find(folder);
+    let mut held = lock(&updates);
+    let updates = held.as_mut().ok_or(NOBODY)?;
+    let number = LAST.fetch_add(1, Ordering::Relaxed) + 1;
+    let (download, want) = Download::new(&updates.releases);
+    updates.look = Some((number, download));
+    Ok((number, Wants::Get(want)))
+}
+
+/// Does something with the look that has this number. After a mistake it's over.
+fn with<T>(
+    folder: &Path,
+    look: i64,
+    work: impl FnOnce(&mut Download, &mut Releases) -> Result<T, Error>,
+) -> Result<T, String> {
+    let updates = find(folder);
+    let mut held = lock(&updates);
+    let updates = held.as_mut().ok_or(NOBODY)?;
+    let current = updates.look.take_if(|it| it.0 == look);
+    let (_, mut download) = current.ok_or("another start or another look has ended this one")?;
+    let done = work(&mut download, &mut updates.releases).map_err(|why| why.to_string())?;
+    updates.look = Some((look, download));
+    Ok(done)
+}
+
+/// Some of the bytes, as [`Download::piece`] takes them.
+pub fn piece(folder: &Path, look: i64, at: u64, bytes: &[u8]) -> Result<(), String> {
+    with(folder, look, |download, releases| {
+        download.piece(releases, at, bytes)
+    })
+}
+
+/// The server has sent all of them. Gives what to ask for next.
+pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
+    let next = with(folder, look, |download, releases| download.ended(releases))?;
+    Ok(match next {
+        Next::Get(want) => Wants::Get(want),
+        Next::Ready => Wants::Ready,
+        Next::Nothing => Wants::Nothing,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Plugins;
+    use crate::app::tests::{Test, module};
+    use crate::engine::{Came, Inbox, Phone, Runs, run};
+    use drip_engine::layout::Measure;
+    use drip_engine::release::{File, Key, Want, join, list_path};
+    use drip_engine::saved::{Folders, ToyVault};
+    use drip_engine::window::Window;
+    use std::fs;
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    /// A phone with one app. Its files go when the test is over.
+    struct Place(PathBuf);
+
+    impl Drop for Place {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Stands for ECDSA.
+    fn sign(list: &[u8]) -> Vec<u8> {
+        sha256(list).0.into()
+    }
+
+    /// A module with its list. All are for the same builds.
+    struct Made(List, Vec<u8>);
+
+    fn release(number: u64, text: &str) -> Made {
+        let module = module(text);
+        let mut list = List {
+            app: "in.example".into(),
+            number,
+            key: Key {
+                turn: 0,
+                public: b"first".into(),
+            },
+            files: vec![File {
+                name: sha256(&module),
+                size: module.len() as u32,
+            }],
+            ..List::default()
+        };
+        list.made_for = list.short_name();
+        Made(list, module)
+    }
+
+    /// Tells what is on the screen after each block, and what the engine says.
+    struct Hears {
+        test: Test,
+        shown: Sender<String>,
+        inbox: Arc<Inbox>,
+        /// Whether the user ever sees the first screen.
+        draws: bool,
+    }
+
+    impl Measure for Hears {
+        fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+            self.test.measure(questions)
+        }
+    }
+
+    impl Phone for Hears {
+        fn present(&mut self, block: &[u8]) -> Result<(), String> {
+            self.test.present(block)?;
+            let _ = self.shown.send(self.test.window.screen.to_string());
+            Ok(())
+        }
+
+        fn say(&mut self, say: &Say) {
+            if matches!(say, Say::First) && self.draws {
+                self.inbox.send(Came::News(vec![8]));
+            }
+            if let Say::Release { is_new: false, .. } = say {
+                let _ = self.shown.send("good".into());
+            }
+            self.test.say(say);
+        }
+    }
+
+    struct Closes<'a>(&'a Inbox);
+
+    impl Drop for Closes<'_> {
+        fn drop(&mut self) {
+            self.0.close();
+        }
+    }
+
+    impl Place {
+        fn new(name: &str) -> Self {
+            let name = format!("drip-updates-{name}-{}", std::process::id());
+            let folder = std::env::temp_dir().join(name);
+            let _ = fs::remove_dir_all(&folder);
+            Place(folder)
+        }
+
+        fn releases(&self) -> PathBuf {
+            self.0.join("releases")
+        }
+
+        fn inside(&self, app: &Made) -> Inside {
+            Inside {
+                folder: self.releases(),
+                module: app.1.clone(),
+                list: app.0.encode().unwrap(),
+                second: b"second".into(),
+                verify: Box::new(|key, list, signature| key == b"first" && sign(list) == signature),
+            }
+        }
+
+        /// Starts the app and closes it after `acts`. Gives how it ended and what it said.
+        fn runs(
+            &self,
+            app: &Made,
+            draws: bool,
+            acts: impl FnOnce(&Inbox, &Receiver<String>),
+        ) -> (Result<(), String>, Test) {
+            let (shown, screens) = channel();
+            let inbox = Arc::new(Inbox::default());
+            let mut phone = Hears {
+                test: Test::default(),
+                shown,
+                inbox: inbox.clone(),
+                draws,
+            };
+            inbox.send(Came::Event(Window::begins()));
+            let files = self.0.join("saved");
+            let ended = std::thread::scope(|scope| {
+                let engine = scope.spawn(|| {
+                    let folders = Folders::one(&files);
+                    let runs = Runs::Releases(self.inside(app));
+                    let vault = ToyVault::default();
+                    run(&inbox, runs, &folders, vault, Plugins::new, &mut phone)
+                });
+                // Also when `acts` finds a mistake, or else the engine would go on for ever.
+                let closes = Closes(&inbox);
+                acts(&inbox, &screens);
+                drop(closes);
+                engine.join().unwrap()
+            });
+            (ended, phone.test)
+        }
+
+        /// The same, until its first screen is good.
+        fn shows(&self, app: &Made, text: &str) {
+            let (ended, test) = self.runs(app, true, |_, screens| {
+                sees(screens, text);
+                sees(screens, "good");
+            });
+            assert_eq!((ended, test.troubles), (Ok(()), vec![]), "{text}");
+        }
+
+        /// Brings a release to the phone, as the app's own code does.
+        fn brings(&self, new: &Made) -> Result<Wants, String> {
+            let bytes = new.0.encode().unwrap();
+            let bytes = join(&sign(&bytes), &bytes);
+            let (look, mut wants) = look(&self.releases())?;
+            let mut asked = vec![];
+            while let Wants::Get(Want { path, from, .. }) = &wants {
+                let is_list = *path == list_path(&new.0.made_for, 0);
+                let all = if is_list { &bytes } else { &new.1 };
+                // In two pieces, and the first of them again.
+                let from = *from as usize;
+                let half = from + (all.len() - from) / 2;
+                piece(&self.releases(), look, from as u64, &all[from..half])?;
+                piece(&self.releases(), look, half as u64, &all[half..])?;
+                asked.push(path.clone());
+                wants = came(&self.releases(), look)?;
+            }
+            Ok(wants)
+        }
+    }
+
+    fn sees(screens: &Receiver<String>, text: &str) {
+        let mut last = String::new();
+        while !last.contains(text) {
+            let next = screens.recv_timeout(Duration::from_secs(20));
+            last = next.unwrap_or_else(|_| panic!("no \"{text}\" but {last}"));
+        }
+    }
+
+    const COUNTS: &str = r#"
+        saved visits = 0
+        on App.background { visits += 1 }
+        screen Home() { text("one {visits}") }
+        fn main() { open(Home()) }
+    "#;
+
+    /// It adds ten before it shows anything.
+    const ADDS: &str = r#"
+        saved visits = 0
+        screen Home() { text("two {visits}") }
+        fn main() {
+          visits += 10
+          wait(1ms)
+          open(Home())
+        }
+    "#;
+
+    #[test]
+    fn a_new_release_keeps_nothing_until_its_first_screen_was_seen() {
+        let place = Place::new("holds");
+        let app = release(1, COUNTS);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "one 0");
+            sees(screens, "good");
+            inbox.send(Came::News(vec![3]));
+            sees(screens, "one 1");
+            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+            // It's here now, and the older one isn't taken.
+            assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Nothing));
+            assert_eq!(place.brings(&app), Ok(Wants::Nothing));
+        });
+        assert_eq!((ended, test.troubles), (Ok(()), vec![]));
+        assert_eq!(test.releases, [(1, false); 2], "nothing is new about it");
+        assert_eq!(test.firsts, 1);
+        // The user never sees what the renderer got, so nobody may find what it saved.
+        let (ended, test) = place.runs(&app, false, |inbox, screens| {
+            sees(screens, "two 11");
+            inbox.send(Came::News(vec![3]));
+        });
+        assert_eq!((ended, test.releases), (Ok(()), vec![(2, true)]));
+        let (ended, test) = place.runs(&app, true, |_, screens| {
+            sees(screens, "two 11");
+            sees(screens, "good");
+        });
+        assert_eq!(ended, Ok(()));
+        assert_eq!(test.releases, [(2, true), (2, false)]);
+        place.shows(&app, "two 21");
+    }
+
+    #[test]
+    fn one_that_shows_nothing_is_undone_by_itself() {
+        let place = Place::new("blank");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let bug = r#"
+            state all: [int] = []
+            screen Home() { text("{all.len}") }
+            fn main() { if all[3] > 0 { open(Home()) } }
+        "#;
+        // A bug before the screen or in it, one that opens none, and one that the engine refuses. None of them may come again.
+        let ends = "screen Home() { text(\"\") }\nfn main() { wait(1ms) }";
+        let empty = r#"
+            state all: [int] = []
+            screen Home() { text("{all[3]}") }
+            fn main() { open(Home()) }
+        "#;
+        let mut refused = release(5, "fn main() {}");
+        refused.1 = b"nothing".into();
+        refused.0.files[0] = File {
+            name: sha256(&refused.1),
+            size: 7,
+        };
+        for (bad, why) in [
+            (release(2, bug), "no screen after a bug"),
+            (release(3, ends), ""),
+            (release(4, empty), ""),
+            (refused, "refused"),
+        ] {
+            let number = bad.0.number;
+            assert_eq!(place.brings(&bad), Ok(Wants::Ready));
+            for _ in 0..2 {
+                let (ended, test) = place.runs(&app, true, |_, screens| {
+                    // Until the engine has ended, or as long as a user might wait.
+                    let _ = screens.recv_timeout(Duration::from_millis(200));
+                });
+                let ended = ended.err().unwrap_or_default();
+                assert!(ended.contains(why), "{number}: {ended}");
+                assert_eq!(test.releases, [(number, true)]);
+            }
+            place.shows(&app, "one 0");
+            let again = place.brings(&bad).unwrap_err();
+            assert!(again.contains("didn't work"), "{again}");
+        }
+    }
+
+    #[test]
+    fn one_that_crashes_later_is_undone_after_three_starts() {
+        let place = Place::new("crashes");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        place.shows(&app, "two 10");
+        let crash = |background: bool, text: &str| {
+            let (ended, _) = place.runs(&app, true, |inbox, screens| {
+                sees(screens, text);
+                sees(screens, "good");
+                if background {
+                    inbox.send(Came::News(vec![3]));
+                }
+                // Nothing the engine can go on with.
+                inbox.send(Came::Event(vec![1, 2]));
+                let end = std::time::Instant::now();
+                while Arc::strong_count(&find(&place.releases())) > 2 {
+                    assert!(end.elapsed() < Duration::from_secs(20));
+                    std::thread::yield_now();
+                }
+            });
+            assert!(ended.unwrap_err().contains("an event with a mistake"));
+        };
+        crash(false, "two 20");
+        crash(false, "two 30");
+        // Whoever closes the app sends it to the background before.
+        crash(true, "two 40");
+        for visits in [50, 60, 70] {
+            crash(false, &format!("two {visits}"));
+        }
+        // What it saved stays.
+        place.shows(&app, "one 70");
+        assert!(place.brings(&release(2, ADDS)).is_err());
+        let repaired = ADDS.replace("two", "three");
+        assert_eq!(place.brings(&release(3, &repaired)), Ok(Wants::Ready));
+        place.shows(&app, "three 80");
+    }
+
+    #[test]
+    fn a_start_ends_well_after_ten_seconds() {
+        let place = Place::new("well");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        place.shows(&app, "two 10");
+        let starts = || {
+            let files = fs::read_dir(place.releases()).unwrap();
+            let names = files.map(|it| it.unwrap().file_name().into_string().unwrap());
+            names.filter(|it| it.ends_with(".starts")).count()
+        };
+        let start = || {
+            let (running, _) = Running::start(place.inside(&app), &mut |_| {}).unwrap();
+            running.unwrap()
+        };
+        let mut running = start();
+        assert_eq!((starts(), running.rests(Duration::ZERO)), (1, Some(WELL)));
+        let nearly = Duration::from_millis(9_999);
+        running.works(nearly, &mut |_| {});
+        assert_eq!(starts(), 1);
+        // The download checks something, and the engine doesn't wait for it.
+        let held = find(&place.releases());
+        let busy = lock(&held);
+        running.works(WELL, &mut |_| {});
+        assert_eq!((starts(), running.rests(WELL)), (1, Some(BUSY)));
+        drop(busy);
+        running.works(WELL + BUSY, &mut |_| {});
+        assert_eq!((starts(), running.rests(WELL + BUSY)), (0, None));
+    }
+
+    #[test]
+    fn values_that_are_gone_leave_the_phone_with_a_good_release() {
+        let place = Place::new("gone");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        assert_eq!(place.brings(&release(2, ADDS)), Ok(Wants::Ready));
+        place.shows(&app, "two 10");
+        let without = "screen Home() { text(\"three\") }\nfn main() { open(Home()) }";
+        let mut without = release(3, without);
+        without.0.gone = ["main.visits".to_string()].into();
+        assert_eq!(place.brings(&without), Ok(Wants::Ready));
+        // Not one that was never seen.
+        let (_, test) = place.runs(&app, false, |_, screens| sees(screens, "three"));
+        assert_eq!(test.releases, [(3, true)]);
+        place.shows(&app, "three");
+        let (ended, _) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            // Two rounds without anything to do, so that it's cleaned.
+            std::thread::sleep(Duration::from_millis(100));
+            inbox.send(Came::News(vec![3]));
+        });
+        assert_eq!(ended, Ok(()));
+        assert_eq!(place.brings(&release(4, COUNTS)), Ok(Wants::Ready));
+        place.shows(&app, "one 0");
+    }
+
+    #[test]
+    fn only_the_newest_look_counts() {
+        let place = Place::new("looks");
+        let app = release(1, COUNTS);
+        assert!(look(&place.releases()).unwrap_err().contains("no engine"));
+        place.shows(&app, "one 0");
+        let (first, _) = look(&place.releases()).unwrap();
+        let (second, _) = look(&place.releases()).unwrap();
+        assert!(piece(&place.releases(), first, 0, b"a").is_err());
+        piece(&place.releases(), second, 0, b"a").unwrap();
+        // Another start picks anew.
+        place.shows(&app, "one 0");
+        assert!(came(&place.releases(), second).is_err());
+        // One with a mistake is over too.
+        let (third, _) = look(&place.releases()).unwrap();
+        assert!(
+            came(&place.releases(), third)
+                .unwrap_err()
+                .contains("signature")
+        );
+        assert!(piece(&place.releases(), third, 0, b"a").is_err());
+    }
+
+    #[test]
+    fn a_list_of_another_module_is_refused() {
+        let place = Place::new("other");
+        let mut app = release(1, COUNTS);
+        app.1 = module(ADDS);
+        let (ended, _) = place.runs(&app, true, |_, _| {});
+        assert!(ended.unwrap_err().contains("isn't the one of its list"));
+    }
+}
