@@ -67,7 +67,7 @@ impl<'t> Lower<'t> {
     }
 
     /// Tells the engine something. That gives nothing and is no pause. `starts` are the functions that the engine runs because of it.
-    fn tell(&mut self, name: impl Into<String>, from: Vec<Slot>, starts: Vec<FuncId>) {
+    pub(super) fn tell(&mut self, name: impl Into<String>, from: Vec<Slot>, starts: Vec<FuncId>) {
         let at = self.effect(name.into(), true, &from, vec![]);
         self.tables.effects[at].starts = starts;
         self.step(What::Tell(at), None, from);
@@ -257,6 +257,12 @@ impl<'t> Lower<'t> {
         if name == "list" {
             let ty = self.types.means(&types[2], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
+        }
+        if name == "input" {
+            // The engine can't see that `nothing` does nothing.
+            let submit = function.inputs.iter().position(|it| it.name == "submit");
+            let has = submit.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
+            from.push(self.bool(has));
         }
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
@@ -627,7 +633,7 @@ impl<'t> Lower<'t> {
     /// What `go`, `open` and the like do. Nothing for any other function.
     pub(super) fn screen_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
         let name = [
-            "go", "open", "ask", "toast", "press", "write", "shows", "use",
+            "go", "open", "ask", "toast", "press", "write", "shows", "use", "resize",
         ]
         .into_iter()
         .find(|name| self.is_language(id, name))?;
@@ -639,8 +645,8 @@ impl<'t> Lower<'t> {
                 let screen_at = self.expr_as(input(0)?, &screen);
                 let start = self.call_start(&screen);
                 self.tell(format!("screen.{name}"), screen_at, vec![start]);
-                if name == "open" {
-                    // The test goes on when it's drawn.
+                if name == "open" && self.test {
+                    // The test goes on when it's drawn. On a phone nobody would answer.
                     self.ask("screen.drawn".into(), vec![], &Type::Nil);
                 }
                 Some((vec![], Type::Nil))
@@ -663,6 +669,11 @@ impl<'t> Lower<'t> {
             "use" => {
                 let theme = self.expr(input(0)?);
                 self.tell("theme.use", theme, vec![]);
+                Some((vec![], Type::Nil))
+            }
+            "resize" => {
+                let width = self.expr_as(input(0)?, &Type::Int);
+                self.ask("screen.resize".into(), width, &Type::Nil);
                 Some((vec![], Type::Nil))
             }
             "press" | "write" => {

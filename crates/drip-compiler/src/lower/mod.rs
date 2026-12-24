@@ -9,6 +9,7 @@ mod made;
 pub(crate) mod shapes;
 mod sources;
 mod state;
+mod texts;
 pub(crate) mod types;
 mod values;
 mod views;
@@ -26,7 +27,7 @@ use std::rc::Rc;
 use types::{Shared, Types};
 
 /// Something of the language that has no instruction and no way around it yet.
-pub(crate) const NOT_YET: &str = "E100";
+pub const NOT_YET: &str = "E100";
 /// Something that is larger than a module can hold.
 pub(crate) const TOO_LARGE: &str = "E101";
 /// A mistake of the compiler.
@@ -143,16 +144,21 @@ pub(crate) struct State {
     pub name: String,
     pub means: String,
     pub scope: Option<Id>,
+    /// The names of a `saved` in older releases.
+    pub was: Vec<String>,
     /// The shape of a `saved`. There once its first values are.
     pub saved: Option<u16>,
     /// The functions for fields that an older release may not have saved.
     pub defaults: Vec<FuncId>,
     pub private: bool,
+    pub place: drip_code::Place,
     pub first: FuncId,
     /// What starts it again.
     pub after: Option<usize>,
     /// The source that it's a part of.
     pub source: Option<usize>,
+    /// The start that keeps it as the phone says.
+    pub heard: Option<usize>,
 }
 
 pub(crate) struct Effect {
@@ -194,6 +200,7 @@ impl Tables {
                 };
                 let state = &self.states[at];
                 let mut all: Vec<FuncId> = own(state).collect();
+                all.extend(state.heard.map(|at| self.starts[at].func));
                 if let Some(source) = state.source.map(|at| &self.sources[at]) {
                     all.extend(source.states().flat_map(|at| own(&self.states[at])));
                     let starts = source.changed.iter().chain([&source.fetch]);
@@ -226,6 +233,8 @@ enum Job<'t> {
         ty: Type,
         code: Code<'t>,
         outside: Vec<LocalId>,
+        /// What it gets, already worked out.
+        first: Vec<&'t Expr>,
     },
 }
 
@@ -248,6 +257,8 @@ struct Frame<'t> {
     now: BlockId,
     place: Place,
     code: Code<'t>,
+    /// Values that whoever calls it has worked out.
+    given: Vec<(&'t Expr, Vec<Slot>)>,
     result: Type,
     /// Where `continue` and `break` go.
     loops: Vec<(BlockId, BlockId)>,
@@ -608,10 +619,16 @@ impl<'t> Lower<'t> {
                 ty,
                 code,
                 outside,
+                first,
             } => {
                 self.start(id, code, value.span);
                 self.gives(&ty);
                 self.takes(outside);
+                for value in first {
+                    let ty = self.ty(&value.ty);
+                    let slots = self.input(&ty);
+                    self.f.given.push((value, slots));
+                }
                 self.give_value(value, &ty);
             }
             Job::Key(Key::First(state)) => self.first(id, &state),
@@ -1020,6 +1037,7 @@ impl<'t> Frame<'t> {
             now: 0,
             place,
             code,
+            given: vec![],
             result: Type::Nil,
             loops: vec![],
             test: None,

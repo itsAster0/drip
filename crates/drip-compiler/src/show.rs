@@ -166,7 +166,7 @@ impl Built<'_> {
             (Type::Duration, [value]) => duration(number(value)),
             (Type::Time, [value]) => format!("a time ({})", number(value)),
             (Type::Date, [value]) => format!("a date ({})", number(value)),
-            (Type::Text, [Value::Text(text)]) => format!("{text:?}"),
+            (Type::Text, [Value::Text(text)]) => quoted(text),
             (Type::Fn(..), _) => "a function".into(),
             (Type::List(of), [Value::List(items)]) => {
                 let items: Vec<String> = items.iter().map(|raw| item(self, raw, of)).collect();
@@ -257,4 +257,16 @@ fn duration(value: i64) -> String {
         }
     }
     "0ms".into()
+}
+
+/// Unlike `{:?}` this leaves the signs of Hindi and others whole.
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' | '\\' | '\0'..='\x1f' | '\x7f' => out.extend(c.escape_debug()),
+            c => out.push(c),
+        }
+    }
+    out + "\""
 }

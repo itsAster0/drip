@@ -1,7 +1,7 @@
 //! The few things the store asks of a disk, so that tests can put a pretend one in its place.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
 
 /// Files in one folder, by name. What was written is only safe from a loss of power after `sync`, and a new name, a
@@ -42,7 +42,12 @@ impl Disk for Folder {
 
     fn names(&self) -> io::Result<Vec<String>> {
         let mut names = Vec::new();
-        for entry in fs::read_dir(&self.path)? {
+        let entries = match fs::read_dir(&self.path) {
+            // The phone cleared all of its cache.
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(names),
+            entries => entries?,
+        };
+        for entry in entries {
             // A name that isn't text isn't one of ours.
             names.extend(entry?.file_name().into_string().ok());
         }
@@ -50,7 +55,17 @@ impl Disk for Folder {
     }
 
     fn create(&mut self, name: &str) -> io::Result<()> {
-        File::create(self.path.join(name)).map(|_| ())
+        let path = self.path.join(name);
+        let made = File::create(&path);
+        if let Err(error) = &made
+            && error.kind() == ErrorKind::NotFound
+        {
+            fs::create_dir_all(&self.path)?;
+            self.new = true;
+            File::create(&path)?;
+            return Ok(());
+        }
+        made.map(|_| ())
     }
 
     fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {

@@ -1,0 +1,12 @@
+// Keeps one private value, for the test of the phone's secure store.
+
+saved secret: private text = "nothing yet"
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text(secret, .title)
+    button("Keep it") { secret = "kept" }
+  }
+}
+
+fn main() { open(Home()) }

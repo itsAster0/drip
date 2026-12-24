@@ -1,6 +1,7 @@
 //! The tree of a file, as it was written. Types and names aren't worked out yet.
 
 use crate::error::Span;
+use drip_code::Place;
 
 #[derive(Clone, Debug)]
 pub struct File {
@@ -74,12 +75,14 @@ pub struct Let {
 /// `state` or `saved`.
 #[derive(Clone, Debug)]
 pub struct State {
-    pub saved: bool,
+    /// Where, for a `saved`.
+    pub saved: Option<Place>,
     pub name: Name,
     pub ty: Option<Ty>,
     pub value: Expr,
     /// `for query`: starts again when this changes.
     pub restart: Option<Expr>,
+    pub was: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -91,6 +94,7 @@ pub struct Source {
     pub value: Expr,
     pub fresh_for: Option<Expr>,
     pub keep_for: Option<Expr>,
+    pub was: Vec<Path>,
 }
 
 #[derive(Clone, Debug)]
@@ -98,6 +102,8 @@ pub struct Scope {
     pub name: Name,
     pub inputs: Vec<Field>,
     pub within: Option<Path>,
+    /// `was User, app.Login`: names from before, for what is `saved` in it. The last one comes first.
+    pub was: Vec<Path>,
     /// `State`, `Source`, `On` and `Word`.
     pub items: Vec<Item>,
 }

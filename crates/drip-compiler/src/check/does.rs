@@ -321,7 +321,7 @@ impl<'t> Scan<'_, '_, 't> {
                 if let Some(restart) = restart {
                     self.value(restart, Place::Draw);
                 }
-                if *saved {
+                if saved.is_some() {
                     self.step(Some(Act::Save), None, value.span, place);
                 }
             }
@@ -688,6 +688,11 @@ impl<'t> Scan<'_, '_, 't> {
             }
             DeclKind::Fn(function) => {
                 self.defaults(&function.inputs);
+                // These have no body, but what they give changes with the language.
+                let language = decl.file == self.c.language && function.body.is_none();
+                if language && ["tr", "show"].contains(&&*decl.name) {
+                    self.step(Some(Act::Read), None, decl.span, Place::Here);
+                }
                 let word = function.kind == FnKind::Word;
                 self.single = function.kind == FnKind::Single;
                 one(
@@ -695,6 +700,10 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     if word { Place::Word } else { Place::Here },
                 );
+                // Whoever calls it waits for its run, also when that waits for nothing.
+                if self.single {
+                    self.step(Some(Act::Pause), None, decl.span, Place::Here);
+                }
             }
             DeclKind::Screen(function)
             | DeclKind::View(function)
@@ -953,6 +962,9 @@ impl Checker<'_> {
                 .to
                 .is_none_or(|to| self.acts.units[to].file == self.language);
             let message = match (act, ends) {
+                (Act::Pause, _) if step.span == self.decls[id].span => {
+                    format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
+                }
                 (Act::Pause | Act::Wait, true) => {
                     format!("`{name}` pauses here, at `{}`", step.name)
                 }

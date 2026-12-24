@@ -1,7 +1,7 @@
 # After version 1
 
 These were in the first draft of the language. Each is useful, but none is needed to show that the idea works. The
-words they need (`rule` `was` `worker`) aren't in version 1. They mean something only in their place, so adding them
+words they need (`rule` `worker`) aren't in version 1. They mean something only in their place, so adding them
 later breaks no code.
 
 | Feature | Example | Waits for |
@@ -16,6 +16,7 @@ later breaks no code.
 | Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
+| Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | The rules on records above. It's the same idea |
 | Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
@@ -26,6 +27,22 @@ later breaks no code.
 | The web, build targets, tablets, a mouse, desktop | [Other screens](#other-screens) | The same |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
+
+## The order
+
+The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
+needs something else comes after it:
+
+1. **Saved values that change their type**, because `was` for a new name is there already.
+2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
+3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
+4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+5. **The web, and build targets with it.** It's the second renderer, so it also shows what in the first one is only true for Android.
+6. **Calls that have to arrive, workers, and sources that stay connected.**
+7. **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner has to decide where.
+
+The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
+one makes the language bigger for everybody.
 
 ## Rules for these
 
@@ -38,8 +55,7 @@ later breaks no code.
 
 ## Plugins after the language
 
-Ideas from thinking through VIT-AP Mate in Drip. **None is built before the language is done**, and none changes the steps in
-the [plan](plan.md). Each is a plugin or app code through the public interface. If one needs a private way in, the interface is
+Ideas from thinking through VIT-AP Mate in Drip. **None is built before the language is done.** Their place is in [the order](#the-order). Each is a plugin or app code through the public interface. If one needs a private way in, the interface is
 wrong. The code here is only an example of how it could look.
 
 | Nr | Idea | In Mate | Already there | Still needs |
@@ -89,6 +105,65 @@ What each has to get right:
     follow from one belong to the plugins for these.
 
 Outings, Wrapped and Community are the apps to try them on, because each uses several at once.
+
+## Another store behind `saved`
+
+The owner's idea of 24 December 2026: the files of [saved.md](saved.md) as one store of several, as `Vault` is for secrets. After version 1, because:
+
+- **SQLite gains nothing here.** All values are in memory, so nobody ever asks the store a question. Tables that are too large for that are a plugin with effects.
+- **A store that syncs is more than a store.** Two phones change the same value, and someone has to decide which wins. That belongs above `saved`: `on notes.changed` sends,
+  and a `source` brings what others changed. It works today, and shows an error where there is one.
+- **Tests have one already**, in memory.
+
+It stays easy to add: the files know only keys and bytes, and nothing of the language. Any store must then keep three promises: the value is there before the first screen, an event is whole or not there,
+and no tap waits. A test for all stores comes with it, the one that stops the program at every point.
+
+## One feature, many backends
+
+Decided on 24 December 2026, from the owner's fifth list: code that says the same everywhere, a default, a backend that `app.drip` picks once, and a stand-in for tests. **What can be a
+plugin is one.** The engine only gets what a plugin can't do, and that is open to every plugin.
+
+| Nr | Idea | Decision | What the public interface still needs |
+|---|---|---|---|
+| 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | `log` and `span` work, and go to the console of `drip`. Both effects follow in version 1 |
+| 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
+| 3 | Policies for sources | **Works today**, as a function | Nothing |
+| 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
+| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | The engine runs a function of the app without a screen, in version 1. In a test, `Clock.move(2h)` runs what is due |
+| 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
+| 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
+| 8 | Counting what users do | A plugin: `Track.event("opened")` | Effects that nobody waits for, in version 1 |
+| 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with the web. What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
+| 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` is in the library. A plugin with an own one needs an error that carries a value |
+
+**A policy is a function** that takes the fetch. This runs today:
+
+```
+fn patient<T>(run: () -> T!) -> T! {
+  for n in 0..2 {
+    let got = run() else {
+      wait(10s)
+      continue
+    }
+    return got
+  }
+  return run()
+}
+
+saved source courses: [Course] = patient(() => fetch_courses()) fresh for 6h
+```
+
+"Offline first" needs none, because every `saved source` is that. After the policy gives up, the engine tries again later, as always.
+
+**Translations over the air.** They come with every release already, and a release with one changed text is a small download. `Language.fill("hi", words)` is for changing one without a release. It works, and [languages.md](languages.md#without-a-release) says how:
+
+- `words` is a map from the original to the translation, the same as in the files. So one answer of the server fits several releases.
+- The engine drops an entry whose values in braces differ from the original, and says so in the `log`. The original or the translation of the release shows instead.
+- Only for languages that the app has, because the forms for one and many come with the build. It can change words and never code, but nobody signs it, so it's as safe as the server.
+- The plugin keeps them in a `saved source` and calls `fill` before the first screen, so no text changes while someone looks.
+
+**What a backend can't do:** see a private value that the effect doesn't ask for, hold up a tap, or half of an event. The engine sees to that and not the plugin. A plugin for bugs has
+one more duty: its native half sends them even when no script runs any more.
 
 ## Motion
 

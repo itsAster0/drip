@@ -1,0 +1,24 @@
+--- a/grade.drip
++++ b/grade.drip
+@@ -2,12 +2,8 @@
+ pub type Registration { key id: text, grade: int? }
+ 
+-fn grade_of(all: [Registration], id: text) -> int? {
+-  let found = all.find(id) else { return nil }
+-  return found.grade
+-}
+-
+ /// The grade to show for the id of a registration.
+ pub fn grade_text(all: [Registration], id: text) -> text {
+-  let grade = grade_of(all, id) else { return "Pending" }
++  let found = all.find(id) else { return "Not enrolled" }
++  let grade = found.grade else { return "Pending" }
+   return "{grade}"
+ }
+@@ -17,2 +13,6 @@
+   check(grade_text(all, "a") == "9")
+ }
++
++test "without a registration" {
++  check(grade_text([Registration { id: "a", grade: nil }], "b") == "Not enrolled")
++}

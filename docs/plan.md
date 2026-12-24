@@ -130,7 +130,7 @@ what to write.
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
-  The starters of the four that need no screens, state or effects are made, with hidden tests
+  Starters, hidden tests and [the scripts for a try](../trials/tasks/checks.md) are made. Nobody has tried them yet
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
@@ -151,7 +151,9 @@ in less than 100 ms after a change, and the proof has no gaps left open.
       kept outside its scope. Only if cleanup in pieces isn't enough
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
-- [ ] Which fetched answers go first when the limit is near
+- [x] Which fetched answers go first when the limit is near
+- [x] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
+      [not sure](saved.md#not-sure-after-a-crash) after a crash, and nothing written for a change that was taken back
 - [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [x] A saved name that is gone, or has moved to another file, stops `drip release` and shows what would be lost
 
@@ -177,8 +179,8 @@ saving leaves either all of an event's changes or none.
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
-- [ ] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
-- [ ] `wide`, in looks and in views
+- [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
+- [x] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -200,10 +202,12 @@ real script is taken out again.
 ## 9. Android
 
 - [x] [The renderer](../android/README.md): every part and every event of [screen.md](screen.md), with a demo in place of the engine
-- [x] The thin library that joins it to the engine: 376 kB for ARM phones, with a screen made in Rust. On the emulator, half of the taps
-      are shown within 0.4 ms
+- [x] The thin library that joins it to the engine: 1,149 kB for ARM phones with the interpreter, saved values and all else that runs an app.
+      `drip build` makes its module, and both examples of the docs are used by tests on the emulator. There, half of the taps are shown
+      within 0.8 ms
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
+- [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
 - [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
       Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest
@@ -218,6 +222,13 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
 - [ ] Words, behaviours and design systems from plugins
+- [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
+- [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
+- [ ] The effects `Log` and `Bugs`
+- [ ] The engine without a screen, for a job
+- [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
+- [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
+- [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
@@ -245,11 +256,26 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 11. A real screen
 
+**Put off by the owner.** After step 10 comes step 12, then [what was kept for later](later.md#the-order), and this step when the owner asks for it.
+
 VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
 compared with the one on Perigee.
 
 **Done when** the app's saved test pages give the same answers, and there is a table with start time, time of a tap, memory,
 size and lines of code. **That table decides which of the two goes on.**
+
+## 12. Open for plugins
+
+What is decided in [open.md](open.md) for after version 1, in this order:
+
+- [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
+- [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
+- [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
+- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
+- [ ] [Warnings from plugins](open.md#warnings-from-plugins)
+
+**Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test
+while the app goes on.
 
 ## Decisions still needed
 
@@ -274,7 +300,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | One [change of the instructions](#the-change-of-the-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
-| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. `was weekly`, to take the old value along, is still open. Never a guess |
+| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. [A new `saved` that starts with the old one](saved.md#a-new-name) takes its value along. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | It doesn't. A field with a default that [no `Course { .. }` of the fetch gives](sources.md#fields-that-the-answer-leaves-out) belongs to the app |

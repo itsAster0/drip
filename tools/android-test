@@ -5,5 +5,14 @@ cd "$(dirname "$0")/.."
 adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
 tools/apk
 for apk in demo test; do $adb install -r "out/$apk.apk" > /dev/null; done
+# As a phone does by itself after a while.
+$adb shell cmd package compile -m speed -f drip.demo > /dev/null
+# Android checks each call through JNI, which is slower and finds mistakes. Afterwards it's as it was.
+old=$($adb shell getprop debug.checkjni)
+trap '$adb shell "setprop debug.checkjni \"$old\""' EXIT
+$adb shell setprop debug.checkjni 1
 $adb shell am instrument -w ${1:+-e only "'$1'"} drip.test/.Runner | tee out/tests.txt
+# What the app looked like, and what a screen reader found. Not every test leaves something.
+rm -rf out/shots
+$adb pull /sdcard/Android/data/drip.demo/files/shots out > /dev/null 2>&1 || true
 grep -q ' tests, 0 failed' out/tests.txt

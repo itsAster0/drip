@@ -4,6 +4,7 @@ use crate::check::{Checker, Source, checker_for, read_all};
 use crate::error::{Error, Span};
 use crate::tree::{self, FnKind, ItemKind, ThemePart, TypeKind};
 use crate::typed::{DeclKind, Id, Type};
+use drip_code::Place;
 
 pub struct Docs {
     pub name: String,
@@ -122,8 +123,13 @@ impl Checker<'_> {
                 ("let", format!("let {}{value}", self.typed(id?)))
             }
             ItemKind::State(it) => {
-                let kind = if it.saved { "saved" } else { "state" };
-                (kind, format!("{kind} {}", self.typed(id?)))
+                let (kind, place) = match it.saved {
+                    None => ("state", ""),
+                    Some(Place::Files) => ("saved", ""),
+                    Some(Place::Device) => ("saved", "(in: .device)"),
+                    Some(Place::Cache) => ("saved", "(in: .cache)"),
+                };
+                (kind, format!("{kind}{place} {}", self.typed(id?)))
             }
             ItemKind::Source(it) => {
                 let saved = if it.saved { "saved " } else { "" };

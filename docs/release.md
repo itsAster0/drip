@@ -25,7 +25,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
 | Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
-| Gone | A list of names of saved values that may leave the phone. None of them is among those above |
+| Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
 | Permissions | A list of texts |
 | Files | A list: 32 bytes of SHA-256, size as `u32` |
@@ -103,6 +103,10 @@ A saved value that is gone from the source would stay on the phone for ever. So 
 older release had and that aren't in the source any more. `Releases::gone` gives those that **no other release on this phone still
 has**: not the good one before, not the one inside the app, and not one that waits for the next start. Before the first screen of a new
 release it gives none.
+
+A name that a [`was`](saved.md#a-new-name) has is among them by itself, without a line in `release/gone`. It's in the list as a saved value too, with
+the type that it has now, because this release still reads it. So another release with the same `was` keeps it as well, and types are compared as
+always. The engine removes such a value only when it's there under its new name, so an account that hasn't been opened since keeps its own.
 
 The app hands them to `Live::remove_gone` after the first screen, and `Live::clean` removes them in small steps. When one has to
 stay, the next start asks again.
@@ -194,7 +198,7 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 
 ```text
 saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
-  `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
+  `app.per_week` is new and has the same type. If it is the old one, write `was weekly` at the end of its line
   Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
 ```
 
@@ -202,12 +206,17 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     which every field is fetched can go or change. One with inputs has them in its name: `app.marks in app.marks(int)`.
   - When the last such field goes, or a fetch gives it from now on, that needs no word. It's the same as a field that goes from any `saved`,
     and whoever writes it changes just that field. To lose it because another field changed is what nobody would notice.
+  - [Another place](saved.md#where-a-value-is-kept), such as `saved(in: .cache)`, is no new name, so it needs nothing.
   - A `saved` that is still in the source, but isn't used by this release or this build, isn't gone.
   - One in a scope has the scopes and the types of their keys in its name: `app.pins in app.Account(text)`. So moving it to another
     scope, or giving that another key, counts as well.
   - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
     word in the language either.
-  - `was weekly`, which would take the old value along, isn't there yet. Until then a value keeps its old name.
+  - **A new name** is `saved per_week = false was weekly`, and [the value goes along](saved.md#a-new-name). The `was` can go once nobody has an older
+    release any more. When it goes too early, the message says since which release the value has its new name, and after that `release/gone`
+    takes the old one. It finds this in the modules in `release/server` and `release/app`. Without them it says only that the value is gone. It's the
+    same for an old line that another value starts with.
+  - A phone can have missed a name: `was b, a`. In the wrong order it doesn't pass, because a phone with both would take the older value.
 - New web addresses go over the air, and the message always names them.
 - `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
 - `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.

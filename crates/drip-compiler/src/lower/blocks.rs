@@ -202,7 +202,13 @@ impl<'t> Lower<'t> {
                 saved,
                 value,
                 restart,
-            } => self.view_state(*local, *saved, value, restart.as_ref(), statement.span),
+            } => self.view_state(
+                *local,
+                saved.is_some(),
+                value,
+                restart.as_ref(),
+                statement.span,
+            ),
             StmtKind::Source { .. } | StmtKind::On { .. } => {
                 self.cannot(
                     statement.span,
@@ -763,7 +769,8 @@ impl<'t> Lower<'t> {
         self.stop("An `else` went on without a value");
     }
 
-    /// Parts that can't pause run one after the other, which gives the same as all at once.
+    /// Parts that can't pause run one after the other, because a first value may have some too, and that can't pause. It gives the same
+    /// as all at once: each has its inputs before the first one begins, and the first that fails is the last.
     fn together(&mut self, locals: &'t [LocalId], calls: &'t [Expr], handler: &'t Handler) {
         let mut pauses = false;
         for call in calls {
@@ -771,11 +778,14 @@ impl<'t> Lower<'t> {
                 pauses |= matches!(&value.kind, ExprKind::Call(call) if call.does.pauses);
             });
         }
-        let mut given = if pauses {
-            self.parts_at_once(calls).into_iter()
+        let parts = self.prepared(calls);
+        let types: Vec<Type> = parts.iter().map(|it| it.2.clone()).collect();
+        let (mut later, mut given) = (vec![].into_iter(), vec![].into_iter());
+        if pauses {
+            given = self.parts_at_once(parts).into_iter();
         } else {
-            vec![].into_iter()
-        };
+            later = parts.into_iter();
+        }
         let mut kinds = vec![];
         for call in calls {
             if let Type::OrError(_, kind) = self.ty(&call.ty) {
@@ -787,10 +797,10 @@ impl<'t> Lower<'t> {
         let mut error = None;
         let (bad, done) = (self.block(), self.block());
         let mut values = vec![];
-        for call in calls {
-            let (slots, ty) = match given.next() {
-                Some((slots, ty)) => (slots, ty),
-                None => (self.expr(call), self.ty(&call.ty)),
+        for (call, ty) in calls.iter().zip(types) {
+            let slots = match later.next() {
+                Some((func, from, _)) => self.call_function(func, from, &ty),
+                None => given.next().unwrap_or_default(),
             };
             let Type::OrError(_, kind) = &ty else {
                 return self.own_mistake(call.span, "a part of `together` that can't fail");

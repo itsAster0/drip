@@ -168,7 +168,9 @@ impl<'a> Checker<'a> {
                     value,
                     restart,
                 });
-                if saved && let Some(ty) = self.value_types.get(&id).cloned() {
+                if saved.is_some()
+                    && let Some(ty) = self.value_types.get(&id).cloned()
+                {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.within(id, |c| c.can_be_saved_there(id, &name, &ty, span));
                 }
@@ -933,7 +935,7 @@ impl<'a> Checker<'a> {
         };
         if let Tree::If { .. } | Tree::Match { .. } = &tree.kind {
             let value = self.infer(tree, Some(&result));
-            return if value.ty == result || value.ty.is_wrong() {
+            return if value.ty == self.known(&result) || value.ty.is_wrong() {
                 value
             } else {
                 self.fit(value, of, Role::Result)
@@ -963,6 +965,9 @@ impl<'a> Checker<'a> {
             }
             return wrong(value.span);
         }
+        // As for `timeout(5s) { load() }`, which gives what `load` does.
+        self.learn(&result, &value.ty);
+        let of = &Rc::new(self.known(of));
         if got != of {
             let got = Expr {
                 kind: ExprKind::Wrong,
@@ -1113,7 +1118,7 @@ impl<'a> Checker<'a> {
                 let restart = it.restart.as_ref().map(|tree| self.plain(tree, None));
                 let ty = written.unwrap_or_else(|| self.known(&value.ty));
                 let ty = self.can_be_kept(ty, it.value.span);
-                if it.saved {
+                if it.saved.is_some() {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.can_be_saved(name, &ty, span);
                 }
@@ -1538,7 +1543,11 @@ impl<'a> Checker<'a> {
                     };
                     local = self.add_local(name, ty, LocalKind::Let);
                 }
+                // After a value that is only `nil`, a new error is about that.
+                let caught = local.filter(|_| error.is_some());
+                let caught = std::mem::replace(&mut self.ctx.caught, caught);
                 let block = self.block(body);
+                self.ctx.caught = caught;
                 self.ctx.visible.truncate(visible);
                 if !leaves(&block) && !any_wrong(&block) {
                     let end = Span {
@@ -1901,6 +1910,11 @@ impl<'a> Checker<'a> {
                 let (name, file, place) = (decl.name.clone(), decl.file, decl.span);
                 match self.nodes[*id] {
                     Node::State(_) if file == self.ctx.file => true,
+                    Node::State(_) if file == self.language => {
+                        let message = format!("`{source}` changes only with the window of the app");
+                        self.error("E031", span, message, "leave this out");
+                        false
+                    }
                     Node::State(_) => {
                         let from = self.files[file].name.clone();
                         self.error(

@@ -137,6 +137,8 @@ pub use bytes::{OPS, VERSION, decode, encode};
 pub use check::{Checked, Refused, check};
 pub use states::State;
 
+use std::collections::BTreeSet;
+
 /// What a register, field, item or key holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Type {
@@ -458,11 +460,46 @@ pub struct ScopeState {
     pub means: String,
     /// For a `saved`, which stays on the phone after the app closes: its shape, as an index in [`Module::shapes`].
     pub saved: Option<u16>,
+    /// Where the phone keeps it. Another release can have it in another place, and means the same one.
+    pub place: Place,
     /// Something in it is private. What the phone keeps of it is sealed by its secure store before it goes into a file.
     pub private: bool,
     /// The function that gives its first values, and so says which types it holds. At least one. It takes the scope, or nothing
     /// for the app. Those of one scope run in the order of the table. One that opens a scope ends there like after a bug.
     pub first: u32,
+}
+
+/// A name that a `saved`, or a scope with some in it, had in an older release. When the phone has nothing under the new one, the engine
+/// takes what is there under this one. Of two for the same, the one that comes first counts.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Was {
+    pub of: Of,
+    /// Nothing right inside the same scope has it now.
+    pub name: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Of {
+    /// A kind of scope.
+    Scope(u16),
+    /// A `saved`, as an index in [`Module::states`].
+    State(u32),
+}
+
+/// Where a `saved` is kept. The answer of a `saved source` is always in the cache, whatever this says.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default, Debug)]
+pub enum Place {
+    /// With the app's own files. Never cleared, and in a backup.
+    #[default]
+    Files,
+    /// Never cleared, and in no backup.
+    Device,
+    /// The phone may clear it when it's short of space. In no backup.
+    Cache,
+}
+
+impl Place {
+    pub const ALL: [Place; 3] = [Place::Files, Place::Device, Place::Cache];
 }
 
 /// A type as the language has it, for what is saved.
@@ -586,6 +623,7 @@ pub struct Module {
     pub sources: Vec<Source>,
     /// The functions of each `Together`. At least one, and the first result of each is a `Bool` that says whether it failed.
     pub groups: Vec<Vec<u32>>,
+    pub was: Vec<Was>,
     pub ints: Vec<i64>,
     pub nums: Vec<f64>,
     pub texts: Vec<String>,
@@ -658,6 +696,32 @@ impl Module {
     /// The types of the values of a state.
     pub fn holds(&self, state: &ScopeState) -> &[u16] {
         &self.funcs[state.first as usize].results
+    }
+
+    /// Every state marked `saved` that the first values of this one come from, also through others. That is how one gets another name:
+    /// `saved compact = small_rows`.
+    pub fn starts_with(&self, state: usize) -> BTreeSet<usize> {
+        let mut funcs = vec![self.states[state].first as usize];
+        let (mut seen, mut from) = (BTreeSet::from([funcs[0]]), BTreeSet::new());
+        while let Some(func) = funcs.pop() {
+            for ins in &self.funcs[func].code {
+                let next = match ins.op {
+                    Op::Call => ins.k as usize,
+                    Op::GetS => {
+                        let other = ins.k as usize;
+                        if self.states[other].saved.is_some() && other != state {
+                            from.insert(other);
+                        }
+                        self.states[other].first as usize
+                    }
+                    _ => continue,
+                };
+                if seen.insert(next) {
+                    funcs.push(next);
+                }
+            }
+        }
+        from
     }
 
     /// Whether this type can be in an `Opt`. Any other `T?` has a `Bool` before it.

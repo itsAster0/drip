@@ -5,6 +5,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import drip.engine.Engine
+import drip.engine.Phone
+import drip.engine.Vault
 import drip.renderer.BadBytes
 import drip.renderer.BoxPart
 import drip.renderer.Colours
@@ -12,13 +14,14 @@ import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import drip.renderer.Texts
 import drip.renderer.Tree
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
-private fun View.parts(): List<View> =
+internal fun View.parts(): List<View> =
     listOf(this) + if (this is ViewGroup) (0 until childCount).flatMap { getChildAt(it).parts() } else emptyList()
 
-private fun View.words() = parts().filterIsInstance<TextPart>().map { it.lines?.words ?: "" }
+internal fun View.words() = parts().filterIsInstance<TextPart>().map { it.lines?.words ?: "" }
 
 /** A row as its texts, and where it is seen: top and bottom in the window. */
 private class Row(val title: String, val count: String, val top: Int, val bottom: Int) {
@@ -38,7 +41,7 @@ private fun World.rows(): List<Row> = main {
 
 private fun World.row(number: Int) = rows().single { it.number == number }
 private fun World.tap(row: Row) = tap(500, (row.top + row.bottom) / 2)
-private fun World.texts() = main { renderer.view.words() }
+internal fun World.texts() = main { renderer.view.words() }
 
 private fun direct(vararg bytes: Byte): ByteBuffer = ByteBuffer.allocateDirect(bytes.size).put(bytes).apply { flip() }
 
@@ -51,9 +54,27 @@ private inline fun <reified T : Throwable> thrown(work: () -> Unit): T {
     throw Wrong("nothing was thrown")
 }
 
-/** These run the demo as an app does: with the engine in Rust, through the library. */
+/** An app that does nothing. */
+private object Nothing : Phone {
+    override fun present(changes: ByteBuffer) {}
+    override fun measure(questions: ByteBuffer): ByteBuffer = throw Wrong("nothing has to be measured")
+    override fun asked(call: Long, effect: String, inputs: List<Any?>) {}
+    override fun cancelled(call: Long) {}
+    override fun trouble(what: String) {}
+    override fun ended() {}
+}
+
+private fun World.module(app: String) = activity.assets.open(app).use { it.readBytes() }
+
+/** An empty folder. */
+private fun World.scratch() = File(activity.cacheDir, "scratch").apply {
+    deleteRecursively()
+    mkdirs()
+}
+
+/** These run `demo.drip` as an app does, with the engine in Rust, or look at the library alone. */
 val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
-    "library: a tap changes one row" to {
+    "demo: a tap changes one row" to {
         tap(row(3))
         until("the first tap") { "1 tap" in renderer.view.words() }
         same("1 tap", row(3).count)
@@ -62,7 +83,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(1, rows().count { it.count != "not yet" }, "rows that changed")
     },
 
-    "library: only rows near the screen exist, without a hole" to {
+    "demo: only rows near the screen exist, without a hole" to {
         val height = main { renderer.view.height }
         same(1, rows().first().number)
         var last = 0
@@ -94,7 +115,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("1 tap", row(row.number).count)
     },
 
-    "library: a tapped row is still tapped when it comes back" to {
+    "demo: a tapped row is still tapped when it comes back" to {
         tap(row(2))
         until("the tap") { "1 tap" in renderer.view.words() }
         val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
@@ -105,7 +126,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("1 tap", row(2).count)
     },
 
-    "library: typing says hello, and enter ends it" to {
+    "demo: typing says hello, and enter ends it" to {
         val field = main { renderer.view.parts().filterIsInstance<EditText>().single() }
         val at = main { IntArray(2).also(field::getLocationInWindow) }
         tap(at[0] + 50, at[1] + 20)
@@ -118,7 +139,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same("ada", main { field.text.toString() })
     },
 
-    "library: another width moves everything" to {
+    "demo: another width moves everything" to {
         val before = main { renderer.view.width }
         turn(true)
         until("the wide window") { renderer.view.width > before && renderer.view.parts().filterIsInstance<BoxPart>().any { it.width > before } }
@@ -127,51 +148,87 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the first window") { renderer.view.width == before && renderer.view.parts().all { it is ViewGroup || it.width <= before } }
     },
 
-    "library: back ends the app" to {
+    "demo: back ends the app" to {
         key(KeyEvent.KEYCODE_BACK)
         until("the end") { finishing }
     },
 
     "library: a mistake is an exception, and a closed engine does nothing" to {
-        val engine = Engine()
+        val module = module("demo")
+        val engine = Engine(scratch())
         val heap = thrown<IllegalStateException> { engine.deliver(ByteBuffer.wrap(byteArrayOf(8))) }
         check("a buffer with -1 bytes" in heap.message!!) { "${heap.message}" }
         engine.deliver(direct(1, 2))
-        val event = thrown<IllegalStateException> { engine.work() }
+        val event = thrown<IllegalStateException> { engine.work(module, Nothing) }
         check("an event with a mistake" in event.message!!) { "${event.message}" }
         engine.close()
         engine.close()
         engine.deliver(direct(8))
-        engine.work()
+        engine.answer(1, emptyList())
+        engine.work(module, Nothing)
+        val bad = Engine(scratch())
+        val refused = thrown<IllegalStateException> { bad.work(byteArrayOf(1, 2, 3), Nothing) }
+        check("the module is refused" in refused.message!!) { "${refused.message}" }
+        bad.close()
     },
 
     "library: what Kotlin throws comes out again" to {
         // The window of a phone, 1000 x 2000.
-        val window = ByteBuffer.allocateDirect(40).order(ByteOrder.LITTLE_ENDIAN)
+        val window = ByteBuffer.allocateDirect(48).order(ByteOrder.LITTLE_ENDIAN)
         window.put(9).putInt(1000).putInt(2000).putFloat(2f).putFloat(1f).position(40).flip()
         for (bad in listOf("measure", "present", "answer")) {
-            val engine = Engine()
+            val engine = Engine(scratch())
             engine.deliver(window)
-            val error = thrown<Throwable> {
-                engine.connect(
-                    present = { throw BadBytes(7, "present") },
-                    measure = { questions ->
-                        if (bad == "measure") throw BadBytes(5, "measure")
-                        val count = questions.order(ByteOrder.LITTLE_ENDIAN).getInt()
-                        // Too few bytes for the last question must not be read.
-                        val answers = ByteBuffer.allocateDirect(12 * count - if (bad == "answer") 1 else 0)
-                        while (answers.remaining() >= 4) answers.order(ByteOrder.LITTLE_ENDIAN).putInt(10)
-                        answers.apply { flip() }
-                    },
-                )
-                engine.work()
+            val phone = object : Phone by Nothing {
+                override fun present(changes: ByteBuffer) = throw BadBytes(7, "present")
+                override fun measure(questions: ByteBuffer): ByteBuffer {
+                    if (bad == "measure") throw BadBytes(5, "measure")
+                    val count = questions.order(ByteOrder.LITTLE_ENDIAN).getInt()
+                    // Too few bytes for the last question must not be read.
+                    val answers = ByteBuffer.allocateDirect(12 * count - if (bad == "answer") 1 else 0)
+                    while (answers.remaining() >= 4) answers.order(ByteOrder.LITTLE_ENDIAN).putInt(10)
+                    return answers.apply { flip() }
+                }
             }
+            val error = thrown<Throwable> { engine.work(module("demo"), phone) }
             when (bad) {
                 "answer" -> check(error is IllegalStateException && "an answer of measure" in error.message!!) { "$error" }
                 else -> same(bad, (error as BadBytes).why)
             }
             engine.close()
         }
+    },
+
+    "library: the phone's vault opens what it sealed, and nothing else" to {
+        val file = File(scratch(), "vault")
+        val vault = Vault(file)
+        fun bytes(of: ByteBuffer?) = of?.let { ByteArray(it.remaining()).also { bytes -> it.duplicate().get(bytes) } }
+        fun value(of: ByteBuffer?) = bytes(of)?.let { check(it.last() == 1.toByte()) { "no value" }; it.decodeToString(0, it.size - 1) }
+        fun sealed(text: String) = vault.seal(direct(*text.encodeToByteArray()))!!
+        val (one, two) = sealed("secret") to sealed("secret")
+        check(!bytes(one)!!.contentEquals(bytes(two)!!)) { "equal values look the same" }
+        check("secret" !in bytes(one)!!.toString(Charsets.ISO_8859_1)) { "it can be read" }
+        same("secret", value(vault.open(one.duplicate())))
+        same("", value(vault.open(sealed(""))))
+        // The next start of the app has only the file.
+        same("secret", value(Vault(file).open(two.duplicate())))
+        val damaged = direct(*bytes(one)!!.also { it[15] = (it[15] + 1).toByte() })
+        val gone = listOf<Byte>(0)
+        same(gone, bytes(vault.open(damaged))?.toList())
+        same(gone, bytes(vault.open(direct(1, 2)))?.toList())
+        // The key can't be read now, which says nothing about later.
+        val aside = File(file.path + ".aside")
+        check(file.renameTo(aside) && file.mkdir()) { "the key can't be moved" }
+        val shut = Vault(file)
+        same(null, shut.open(two.duplicate()))
+        same(null, shut.seal(direct(1)))
+        check(file.delete() && aside.renameTo(file)) { "the key can't come back" }
+        same("secret", value(shut.open(two.duplicate())))
+        // The key is gone, as after a move to another phone.
+        check(file.delete()) { "no file" }
+        val other = Vault(file)
+        same(gone, bytes(other.open(two.duplicate()))?.toList())
+        same("new", value(other.open(other.seal(direct(*"new".encodeToByteArray()))!!)))
     },
 
     "library: the renderer refuses what the one for tests in Rust refuses" to {

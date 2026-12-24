@@ -16,7 +16,28 @@ pub saved source courses: [Course] = fetch_courses() fresh for 6h
 
 pub fn fetch_courses() -> [Course]! {
   let page = Http.get("/attendance") else fail
-  return [Course { id: page.body, name: "", faculty: "", attended: 0, total: 0, reported: nil, is_lab: false }]
+  var all: [Course] = []
+  for line in page.body.split("\n") {
+    // Compilers|Dr. Rao|9|10|90|theory
+    let parts = line.split("|")
+    if parts.len < 6 { continue }
+    all.push(Course {
+      id: parts[0]
+      name: parts[0]
+      faculty: parts[1]
+      attended: number(parts[2])
+      total: number(parts[3])
+      reported: if parts[4] == "" { nil } else { number(parts[4]) * 1.0 }
+      is_lab: parts[5] == "lab"
+    })
+  }
+  return all
+}
+
+fn number(digits: text) -> int {
+  var all = 0
+  for i in 0..digits.len { all = all * 10 + ("0123456789".find(digits.slice(i, i + 1)) ?? 0) }
+  return all
 }
 
 pub screen CourseDetail(course: Course) { text(course.name) }

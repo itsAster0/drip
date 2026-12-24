@@ -142,6 +142,18 @@ impl Checker<'_> {
     /// The name of a declaration, with its file when that is another one.
     pub fn path_of(&self, id: Id) -> String {
         let decl = &self.decls[id];
+        if decl.file == self.language
+            && let Some((of, name)) = decl.name.split_once('_')
+        {
+            let of = of[..1].to_uppercase() + &of[1..];
+            let of = self.own[self.language].get(&*of);
+            if of.is_some_and(|&of| self.belongs_to(of, name) == Some(id)) {
+                return format!(
+                    "{}.{name}",
+                    self.decls[*of.expect("it was just there")].name
+                );
+            }
+        }
         let here = decl.file == self.ctx.file || decl.file == self.language;
         // Something of a plugin that is written without the plugin's name.
         let direct = self.uses[self.ctx.file].contains(&decl.file) && self.sees_directly(id);
@@ -150,6 +162,14 @@ impl Checker<'_> {
         } else {
             format!("{}.{}", self.files[decl.file].name, decl.name)
         }
+    }
+
+    /// What a type or an effect of the language has besides its own parts: `Language.use` is `language_use` in its file.
+    pub fn belongs_to(&self, id: Id, name: &str) -> Option<Id> {
+        let of = &self.decls[id];
+        let full = format!("{}_{name}", of.name.to_lowercase());
+        let own = || self.own[self.language].get(&*full).copied();
+        (of.file == self.language).then(own)?
     }
 
     /// What to write when two plugins have the same name.
@@ -188,7 +208,10 @@ impl Checker<'_> {
                 ..
             }) => {}
             Some(value) => self.learn_parts(want, &value.ty.clone()),
-            None => self.learn_parts(want, &Type::Nil),
+            None => match want {
+                Type::OrError(of, _) => self.learn_parts(of, &Type::Nil),
+                _ => self.learn_parts(want, &Type::Nil),
+            },
         }
     }
 

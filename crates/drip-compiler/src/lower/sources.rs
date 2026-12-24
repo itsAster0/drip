@@ -467,7 +467,7 @@ impl<'t> Lower<'t> {
             self.adapt(slots, gives, &result)
         } else {
             // `fail` ends only the function that gives the answer.
-            let (func, takes) = self.alone(with, &result);
+            let (func, takes) = self.alone(with, &result, vec![]);
             self.call_function(func, takes, &result)
         };
         let (failed, why, value) = self.parts(given, error);
@@ -1194,7 +1194,9 @@ pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
     for (id, decl) in app.decls.iter().enumerate() {
         match &decl.kind {
             DeclKind::State {
-                saved: true, value, ..
+                saved: Some(_),
+                value,
+                ..
             } => all.push((id, value.ty.clone())),
             DeclKind::Source { saved: true, .. } => {
                 let given = lower.given_by(id);

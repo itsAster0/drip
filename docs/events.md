@@ -53,8 +53,9 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `Account.current` | `Current`: a Bool and the scope |
 | `Http.get(url) else ..` | `Ask`, with the results of a `T!`. The clock, random numbers, `wait` and `ask(OtpSheet(otp))` are effects too |
 | `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
-| `together(f(a), g(b))` | `Together`. Something that isn't one call gets a function of its own. The code after it looks at the first Bool of each part before it uses a value |
+| `together(f(a), g(b))` | `Together`. Something that isn't one call gets a function of its own. All inputs are worked out before it, so no part changes what a later one gets. The code after it looks at the first Bool of each part before it uses a value. When no part can pause, they are plain calls, one after the other |
 | `on App.active { }`, a tap | A start |
+| `App.wide` | A state of the app, and the start `Window.wide` with a Bool. The engine runs it when the window becomes wide or stops being so, and after it loaded a version. Only a module that reads `App.wide` has both |
 | `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
 | `on change(v, after: t) { }` | The same start, with a loop before the block: it sets the last `v`, asks `wait`, and does so again while `v` is another one by then |
@@ -173,6 +174,11 @@ task as by a bug.
 [`drip_code::border`](../crates/drip-code/src/border.rs) has them, and a test compares it with this page. drip-vm implements
 `Interpreter`, and drip-engine implements `Engine`. Neither needs the other one, so each is tested alone with a simple stand-in.
 What the engine tells the app, such as "ask the network", is its own matter: `Outside` keeps only `say`.
+
+`log` and `span` are the effects `log`, `span.begins` and `span.ends`, which [tell](module.md). The engine hands them on at once, in the
+middle of the run, as `Out::Log`, `Out::SpanBegan` and `Out::SpanEnded` with the number of the task. So they are there also when the run
+ends as a bug, and drawing never takes them for a part. The outside looks at the clock, because the engine has none. A task that is
+stopped inside a `span` says no end, so all its spans end with `Out::Ended`.
 
 ```rust
 /// The scope of the whole app. Its kind is 0.

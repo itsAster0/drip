@@ -1,0 +1,138 @@
+# What plugins can extend
+
+Decided on 24 December 2026, from the owner's sixth list. The owner wants Drip open through plugins: what a plugin can do is a plugin, and the core only gets what no
+plugin can, as an interface that every plugin may use. **Nothing here is built yet**, unless it says so. The names are examples until then.
+
+The compiler runs only on the developer's computer. So a plugin that works while the app is built costs the phone nothing.
+
+| Nr | What | Decision | When |
+|---|---|---|---|
+| A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Version 1** |
+| B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
+| C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
+| D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
+| E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook | **Version 1** |
+| F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
+| G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
+| H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
+| | [Calls with a dot](#calls-with-a-dot) | Yes | **Version 1** |
+| | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Version 1** |
+| | Abilities of one's own | No, until a real case needs them | |
+
+## What stays true for all of them
+
+- **A plugin never adds an instruction.** So the check on the phone and the proofs in Lean hold for what plugins make as well.
+- **What a plugin makes is checked like code that was written by hand**, also for `private`, `needs` and pausing.
+- **What runs while building has no effects:** no files, no network, no clock and no random numbers. It's ordinary Drip in the interpreter, so it has the usual limits on steps and
+  memory, and gives the same result every time.
+- **What runs on the phone has a limit** on steps, pixels or memory, and the app goes on when a plugin goes over it.
+- **Every interface has a version and tests that a plugin can run.** Built-in parts pass the same ones.
+
+## Functions made from a type
+
+```
+// In the plugin `json`
+pub fn decode<T>(from: text) -> T! made by decoder
+fn decoder(shape: Shape) -> text { .. }
+
+// In the app
+let marks: [Mark] = json.decode(page) else fail
+```
+
+**`decoder` runs while the app is built, once for each type that is used, and writes the body of `decode` for it.** The phone gets only finished functions, with nothing left to look up.
+`Shape` is an ordinary record: the name of the type, its fields with their types and defaults, the cases of an `enum`, and what is in a list, a map or a `T?`.
+
+| Decision | Reason |
+|---|---|
+| Ordinary Drip that gives a text, and no way to loop over the fields of a `T` in a normal function | The second one needs types as values, a second language inside the first |
+| A plugin writes only the body. Name, inputs and result are in its file | Whoever reads the app sees each function that exists, and no code changes by itself. So the spec's "no macros that change code" stays true |
+| Nothing is written at the type, such as `derive Json` | It works for a type from another plugin too |
+| The type comes from where the result goes | It's how functions for any type work already, so there's no new way to call one |
+| A field with `private` in it makes the text of `encode` private | The rule for [private values](spec.md#private-values) says it already, and the body is checked by it |
+
+- `drip expand json.decode<Mark>` shows what was made. A mistake in it shows that code, and says that the plugin wrote it.
+- `decode` gives a `T!`. What came from outside is checked once, there.
+
+**Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
+written in a file.
+
+## Calls with a dot
+
+`course.percent()` is the same as `percent(course)`. It finds, in this order:
+
+1. a field, or a function that the language has for this type
+2. a function of this file whose first input has that type
+3. a `pub fn` of the file where that type is written. So `page.rows("#table")` works, because `html` has both `Page` and `rows`
+
+- **Two that fit don't build.** That counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
+- Functions of any other file need their name in front, as now: `money.format(12.5)`. Else one more `use` could change what a call means.
+- Nothing else is new: no classes, and no functions inside a type. `drip at` lists what fits after the dot, and that is most of the use.
+
+## Work that nobody waits for
+
+The spec has no word for it, [on purpose](spec.md#events): an event may pause, and a tap runs to its end, also when its screen has closed. So this is only for work that is nobody's
+event. **An effect that is only told, with an answer in Drip, does that**, and both are part of step 10:
+
+```
+// plugins/sync/sync.drip
+pub effect Sync { note(id: int) }
+answer Sync { note(id) { .. } }
+```
+
+What has to be true, with a test for each:
+
+- It starts only when the event that told it went well up to there. After a bug or an `else undo` before that, it never starts.
+- It's an event of its own, so it can change state, and an `undo` in it undoes only that.
+- It belongs to the scope that told it, and ends when that scope closes. So nothing goes on for an account that signed out.
+- An error has to be handled in the answer, or it doesn't build. A bug goes to `Bugs`, as any other.
+
+**Left out: `background { .. }` around any block.** Its errors would have no place to go, and the block would hold names of an event that is over.
+
+## Layouts
+
+`pub layout Masonry(columns: int = 2) { .. }` is a pure function that the engine calls while it lays out a screen. A timetable, a circle of icons and lines of tags become plugins.
+
+- It works in the [two rounds](layout.md) that the engine has: first widths, then heights and places. So each part is measured once, however deep layouts are inside each other.
+- It can't pause, read a state or change anything. What it needs is an input, so the engine knows when to call it again.
+- **It never runs in a frame.** Scrolling, a motion and another theme don't lay out anything, and that stays.
+- When it has a bug or goes over its steps, its parts are placed like in a `column`, and the bug is reported. A screen is never empty because of it.
+- **`column`, `row`, `stack` and `grid` stay in Rust.** They work out only what has changed, and every screen is made of them. But they have no other abilities: a test writes each of them as a
+  plugin and compares every place. That is how we know that the interface is enough.
+
+## Tables
+
+A list in memory is right up to some thousands of records. For more, a plugin brings `Table`, with SQLite in its native half:
+
+- `Table` is an effect, with handles. [Functions made from a type](#functions-made-from-a-type) turn rows into records and back. So the engine needs nothing new.
+- A screen shows a page of it through a `source`, and a change makes that source old. So it's shown, fetched and tested like everything else.
+- It isn't `saved`: an event that changes a state and a table isn't one whole. The guide has to say so.
+
+Another store behind `saved` is [decided already](later.md#another-store-behind-saved). Both get tests that stop the program at every point.
+
+## Kernels
+
+A kernel is a pure function with numbers, colours, `if` and loops with a fixed count. **It's an ordinary `fn`, without a word of its own**, and the compiler checks it where it's used as one:
+
+| Used for | What it becomes | When |
+|---|---|---|
+| A [track](later.md#one-track-for-layers-2-3-4-and-6) | A list of points, worked out before it's needed. Any pure function will do | Version 1 |
+| A [shader](later.md#shaders) | AGSL, later Metal and WGSL, with the other fill for phones that can't | After version 1 |
+| Motion that depends on two moving things | A small program in the renderer, that the phone checks before it runs | After version 1, once a screen needs it |
+
+- The cost of one pixel or one frame is counted when the app is built, and has a limit.
+- A library of kernels is a plugin with `pub fn`. Its own tests use them as kernels, so a mistake shows there and not in an app.
+- **One rule doesn't hold in a shader:** a `num` can differ a little between phones. And a phone can't check the text of a shader, so there the signature of the release has to be enough.
+
+## Warnings from plugins
+
+A plugin can warn about how its own functions, types and parts are used, with a fix for `drip fix`. Its codes begin with its name, such as `http/1`.
+
+- **It sees calls of its own things**, with the types and the inputs that are written out, and not the whole file. If it saw all code, the way the compiler keeps code would be fixed for good,
+  and a plugin could complain about what isn't its business.
+- It can warn but never stop a build, and an app can turn off a code.
+- The example, an address with `http:`, needs none of it: `needs` allows only https already.
+
+## Why no abilities of one's own
+
+`ability Codec { .. }` is the largest change in the list: every type would have to say what it can do, and each call would have to look for it. What the list wants it for is done by smaller things.
+A function takes another function (`by: (T) -> num`), and a codec is a function made from the type. When a plugin shows a case that neither can do, this is open again.

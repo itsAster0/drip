@@ -3,6 +3,7 @@ type Card { key id: int, likes: int, tags: [text] }
 type Wide { a: int, b: int, c: int }
 enum Shape { Dot, Line(from: int, to: int), Named(name: text, card: Card) }
 state runs = 0
+enum Far { Big(a: int, b: text, c: num, d: bool), Near }
 enum Oops { Gone "It is gone", Odd(n: int) "It is odd", Other(Error) }
 
 state base = 2
@@ -186,6 +187,48 @@ test "two callers share one run" {
   }
   check(false)
 }
+// None of these waits for anything.
+single fn quick(n: int) -> int! {
+  runs += 1
+  return n
+}
+fn sets_base() -> int! {
+  base = 5
+  return 1
+}
+fn same(n: int) -> int! { n }
+fn far(n: int) -> Far?!Oops {
+  wait(1ms)
+  if n == 0 { fail(.Odd(7)) }
+  return .Big(n, "two", 3.5, true)
+}
+test "two callers share one run that never waits" {
+  let a, b = together(quick(3), quick(3)) else fail
+  check(a + b == 6)
+  check(runs == 1)
+}
+test "a part never changes what a later one gets" {
+  let a, b = together(sets_base(), same(base)) else fail
+  check(b == 2)
+  let c, d = together(sets_base(), same(base - 1)) else fail
+  check(d == 4)
+}
+test "a part never changes what a later single fn gets" {
+  let a, b = together(sets_base(), quick(base)) else fail
+  check(b == 2)
+  let c, d = together(sets_base(), once(base - 1)) else fail
+  check(d == 8)
+}
+test "parts with many values" {
+  let a, b = together(far(1), far(2)) else fail
+  check(a == .Big(1, "two", 3.5, true))
+  check(b == .Big(2, "two", 3.5, true))
+  let c, d = together(far(1), far(0)) else err {
+    check(err == .Odd(7))
+    return
+  }
+  check(false)
+}
 test "answers" {
   answer(load, big)
   let a = load(2) else fail
@@ -353,4 +396,91 @@ test "a clock with an answer" {
   answer(Clock.now, start)
   check(Clock.now() == start)
   check(calls(Clock.now) == 3)
+}
+
+state got = 0
+fn take(time: duration) -> int! {
+  got += 1
+  wait(time)
+  got += 10
+  return got
+}
+fn refused() -> int! { fail("no") }
+fn nothing(time: duration) -> nil! { wait(time) }
+test "timeout gives what comes in time" {
+  let from = Clock.now()
+  let first = timeout(5s) { take(2s) } else fail
+  check(first == 11)
+  // Nothing goes on after it, and no time goes by that isn't needed.
+  check(Clock.now() - from == 2s)
+  timeout(5s) { nothing(1s) } else fail
+  let at_once = timeout(5s) { 7 } else fail
+  check(at_once == 7)
+  Clock.move(1m)
+  check(got == 11)
+}
+test "timeout stops what takes too long" {
+  let from = Clock.now()
+  timeout(5s) { take(1h) } else err {
+    check(err == .TimedOut)
+    check(Clock.now() - from == 5s)
+    Clock.move(2h)
+    // What it did before stays, and it never went on.
+    check(got == 1)
+    return
+  }
+  check(false)
+}
+test "timeout hands an error on" {
+  timeout(5s) { refused() } else err {
+    check(err == .Failed("no"))
+    return
+  }
+  check(false)
+}
+test "a timeout inside another one" {
+  timeout(1s) { timeout(5s) { take(3s) } } else err {
+    check(err == .TimedOut)
+    let second = timeout(9s) { timeout(1s) { take(3s) } } else other {
+      check(other == .TimedOut)
+      Clock.move(1m)
+      check(got == 2)
+      return
+    }
+    return check(false)
+  }
+  check(false)
+}
+single fn shared() -> int! { take(3s) }
+test "a single fn goes on without the one that waited too long" {
+  timeout(1s) { shared() } else {
+    Clock.move(5s)
+    check(got == 11)
+    return
+  }
+  check(false)
+}
+state watched = 0
+// It isn't a change of the app, so it works here too.
+on change(watched) { timeout(1s) { far_off() } else { return } }
+fn far_off() -> int! {
+  wait(1h)
+  return 1
+}
+state undone = 0
+test "else undo in a timeout takes the whole event back" {
+  let whole = event {
+    undone += 10
+    timeout(5s) {
+      slow_no() else undo
+    } else { return }
+  }
+  Clock.move(1m)
+  check(!whole)
+  check(undone == 0)
+}
+fn slow_no() -> int! {
+  undone += 1
+  wait(1s)
+  fail("no")
 }

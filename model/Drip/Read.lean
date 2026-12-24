@@ -77,6 +77,11 @@ def flag : Read Bool := do
   | 1 => return true
   | _ => failure
 
+def place : Read UInt8 := do
+  let place ← u8
+  if place > 2 then failure
+  return place
+
 def maybe (item : Read α) : Read (Option α) := do
   if ← flag then return some (← item) else return none
 
@@ -89,6 +94,12 @@ def is : Read Is := do
   | 4 => return .record (← text) (← list (return { name := ← text, shape := ← u16, default := ← maybe u32 }))
   | 5 => return .enum (← text) (← flag) (← list (return {
       name := ← text, values := ← list (return { shape := ← u16, slots := ← list u8 }) }))
+  | _ => failure
+
+def of : Read Of := do
+  match ← u8 with
+  | 0 => return .scope (← u32)
+  | 1 => return .state (← u32)
   | _ => failure
 
 def func : Read Func :=
@@ -107,7 +118,7 @@ def module : Read Module := do
     scopes := ← list (return { name := ← text, parent := ← u16, key := ← list u16, many := ← flag })
     states := ← list (return {
       scope := ← u16, name := ← text, means := ← text, saved := ← maybe u16, «private» := ← flag
-      first := ← u32 })
+      place := ← place, first := ← u32 })
     shapes := ← list (return { slots := ← list u16, is := ← is })
     effects := ← list (return { name := ← text, tells := ← flag, inputs := ← list u16, results := ← list u16 })
     starts := ← list (return { name := ← text, func := ← u32, after := ← flag, every := ← flag })
@@ -115,6 +126,7 @@ def module : Read Module := do
       fetch := ← u32, value := ← u32, updated := ← u32, old := ← u32, loading := ← u32, error := ← u32
       fresh := ← u32, keep := ← u32, changed := ← list u32 })
     groups := ← list (list u32)
+    was := ← list (return { of := ← of, name := ← text })
     ints := ← list (return (← u64).toInt64)
     nums := ← list (return Float.ofBits (← u64))
     texts := ← list text

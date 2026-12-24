@@ -47,6 +47,8 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - `int` has 64 bits. Too large, or `div` by zero, is a bug. `1.0 / 0` is infinity.
 - `/` gives a `num`, `div(a, b)` an `int`. `%` takes the sign of the right side.
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`.
+- `tr("{n} stops", one: "One stop")` is a text in the user's language, and has to stand right there. `drip texts app.drip hi` writes `texts/hi.txt`.
+- For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
 - `\{` writes a brace. `text.len` counts Unicode characters, so some emoji count as more than one.
 
 ## Lists and maps

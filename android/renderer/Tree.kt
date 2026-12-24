@@ -187,7 +187,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 if (bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", at - 1)
                 changes += Change(kind, node, a = bits)
             }
-            SAYS -> changes += Change(kind, child(), Says(u8(9, "a role"), u8(31, "a state"), text(), text()))
+            SAYS -> changes += Change(kind, child(), Says(u8(10, "a role"), u8(63, "a state"), text(), text()))
             COLOURS -> {
                 val table = IntArray(u16())
                 for (i in table.indices) table[i] = i32()

@@ -54,9 +54,43 @@ pub fn build_for<'t>(
     let mut wanted = wanted.to_vec();
     wanted.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
         let (effect, part) = event_of(decl)?;
-        has(effect, part).then_some(id)
+        // The states of the language bring their own.
+        let own = decl.file == app.files.len() - 1;
+        (!own && has(effect, part)).then_some(id)
     }));
     build_all(app, &wanted, Tells::Changes, has)
+}
+
+/// What in the first `files` of the app can't run, with the messages that a test or `main` would give: everything with the code
+/// [`NOT_YET`](crate::NOT_YET) is right, but not built yet. What is for any type counts only where something uses it.
+pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
+    let decls = app.decls.iter().enumerate();
+    let wanted = decls.filter(|(_, decl)| {
+        decl.file < files
+            && match &decl.kind {
+                DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) => {
+                    it.generics.is_empty()
+                }
+                DeclKind::On(_) | DeclKind::Test(_) => true,
+                _ => false,
+            }
+    });
+    // Together with a test, effects would be answered and never asked.
+    let (tests, others): (Vec<Id>, Vec<Id>) = wanted
+        .map(|(id, _)| id)
+        .partition(|&id| matches!(app.decls[id].kind, DeclKind::Test(_)));
+    let mut all: Vec<Error> = vec![];
+    for wanted in [others, tests] {
+        let (made, starts) = lower(app, &wanted, Tells::Nothing, &|_, _| true);
+        let ids: Vec<FuncId> = starts.iter().map(|it| it.0).collect();
+        for error in made.why_not(&ids) {
+            if !all.contains(&error) {
+                all.push(error);
+            }
+        }
+    }
+    all.sort_by_key(|error| (error.file, error.span.start));
+    all
 }
 
 /// Every `saved` in the source with its type, when somebody would notice that it's lost. That is each one but a `saved source` in
@@ -194,7 +228,7 @@ fn build_all<'t>(
         .zip(starts)
         .map(|(&decl, (id, start))| Run {
             decl,
-            func: numbers.get(&id).copied().ok_or_else(|| made.why_not(id)),
+            func: numbers.get(&id).copied().ok_or_else(|| made.why_not(&[id])),
             start,
         })
         .collect();
@@ -338,7 +372,7 @@ fn called_by(func: &Func) -> impl Iterator<Item = FuncId> {
 fn good(made: &Made, ids: &[FuncId]) -> Vec<FuncId> {
     ids.iter()
         .copied()
-        .filter(|&id| made.why_not(id).is_empty())
+        .filter(|&id| made.why_not(&[id]).is_empty())
         .collect()
 }
 
@@ -441,9 +475,9 @@ impl Made<'_> {
         all
     }
 
-    fn why_not(&self, id: FuncId) -> Vec<Error> {
+    fn why_not(&self, ids: &[FuncId]) -> Vec<Error> {
         let mut all: Vec<Error> = vec![];
-        for id in self.reached(&[id]) {
+        for id in self.reached(ids) {
             for error in self.errors.get(&id).into_iter().flatten() {
                 if !all.contains(error) {
                     all.push(error.clone());

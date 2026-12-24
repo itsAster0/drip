@@ -1,6 +1,7 @@
 //! Runs the views that have to be drawn, and compares what they tell with what they told before.
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
+use super::tree::SUBMITS;
 use super::*;
 use crate::layout::{DragState, Event, Measure, Mistake, hears};
 use drip_code::border::{Engine, Kept, Rest, Row};
@@ -9,6 +10,9 @@ use drip_code::views::{Draws, Hears, Told};
 /// Which of its functions a field has for the enter key, and which for each change.
 const SUBMIT: usize = 0;
 const TYPE: usize = 1;
+
+/// From how many units across a window is wide.
+const WIDE_FROM: f32 = 600.0;
 
 /// How often what drawing changed may lead to more drawing in one frame. A view only sets its own state, so once is usual.
 const ROUNDS: usize = 8;
@@ -261,7 +265,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 node, state, by, ..
             }) => self.slide(out, node, state, by[0]),
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
-            Some(Event::Submit(node)) => self.call_part(out, node, SUBMIT),
+            Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Focus { node, on }) => self.focus(node, on),
             Some(Event::Scrolled { node, to }) => {
                 let tree = self.views.tree.as_ref().expect("it's there between frames");
@@ -273,9 +277,15 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
             Some(Event::Window(window)) => {
-                self.views.set_now(window.dark, window.less_motion);
+                let was = self.views.is_wide();
+                let wide = window.width as f32 >= WIDE_FROM * window.unit;
+                self.views.set_now(window.dark, wide, window.less_motion);
                 self.views.font_scale = window.font_scale;
                 self.views.dress = true;
+                if wide != was {
+                    self.tell_wide(out);
+                    self.settle(out);
+                }
             }
             _ => {}
         }
@@ -309,6 +319,17 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.busy.push((node, task));
         }
         self.settle(out);
+    }
+
+    /// The enter key. When a field does nothing with it, the user is done typing.
+    fn submit(&mut self, out: &mut impl Outside, field: Id) {
+        let line = self.views.heard_by(field);
+        if line.is_some_and(|(v, line, _)| self.views.view(v).tale.is_true(line as usize, SUBMITS))
+        {
+            return self.call_part(out, field, SUBMIT);
+        }
+        let tree = self.views.tree.as_mut().expect("it's there between frames");
+        tree.set_focus(WINDOW).expect("the window is always there");
     }
 
     /// The field shows it already. Its block hears of each change, also while the one before it still runs.
@@ -433,9 +454,25 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
+    /// Tells the store what the open screens read of the cache, so that this doesn't leave the phone.
+    fn show_cached(&mut self) {
+        let Some(store) = self.store.as_mut().filter(|store| store.has_cached()) else {
+            return;
+        };
+        let mut shown = vec![];
+        for screen in &self.views.screens {
+            self.views
+                .each_read(screen.view, &mut |cell| shown.extend(store.cached(cell)));
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        store.shows(shown, self.sources.now);
+    }
+
     /// Tells the sources which of them the open screens read, and says whether that changed something to draw. Only the last screen can be
     /// seen.
     fn show_sources(&mut self, out: &mut impl Outside) -> bool {
+        self.show_cached();
         if !self.sources.any() {
             return false;
         }
@@ -499,7 +536,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
-        Ok(())
+        self.views.lift_toast(tree, measure)
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
@@ -623,6 +660,8 @@ impl<I: Interpreter + Draws> Live<I> {
                 views: &mut self.views,
                 sources: None,
                 task: Some(&mut task),
+                lines: self.lines,
+                out: Some(out),
             };
             match self.vm.run(number, &mut used, &mut Drawing(here)) {
                 // The place of a source for its inputs. The check lets nothing else open here.

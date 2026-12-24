@@ -16,12 +16,13 @@ mod read;
 mod show;
 #[cfg(test)]
 mod tests;
+mod texts;
 pub mod tree;
 pub mod typed;
 mod words;
 
 pub use at::{Fit, Place, at};
-pub use build::{Ask, Built, Run, build, build_for, build_to_run, saved};
+pub use build::{Ask, Built, Run, build, build_for, build_to_run, cannot_run, saved};
 pub use check::{Checked, Source, check};
 pub use docs::{Docs, Offer, docs};
 pub use error::{Edit, Error, Note, Span, place, show_place};
@@ -29,7 +30,9 @@ pub use fix::fix;
 pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
+pub use lower::NOT_YET;
 pub use show::Why;
+pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";

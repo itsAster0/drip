@@ -9,7 +9,8 @@ use crate::saved::tests::pretend::{Pretend, Rng};
 use crate::saved::{Saved, ToyVault};
 use drip_code::border::{Interpreter, Value};
 use drip_code::{
-    Bug, Checked, Effect, Func, Ins, Is, Module, Op, Scope, ScopeState, Shape, Start, Type, check,
+    Bug, Checked, Effect, Func, Ins, Is, Module, Op, Place, Scope, ScopeState, Shape, Start, Type,
+    check,
 };
 use drip_vm::{Limits, Vm};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -57,7 +58,7 @@ struct App {
 impl App {
     fn start(disk: &Pretend, module: &Checked) -> Self {
         let mut phone = Phone::default();
-        let saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+        let saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
         let live = Live::new(Vm::empty(LIMITS), module.clone(), Some(saved), &mut phone);
         App { live, phone }
     }
@@ -163,10 +164,35 @@ impl Release {
         app
     }
 
+    /// The phone may clear its cache between two starts, and then nothing is left of what was there.
+    fn cleared(&self, disk: &Pretend, rng: &mut Rng) -> bool {
+        let clears = rng.percent(25);
+        if clears {
+            disk.world().clear_cache();
+        }
+        clears && self.program.place == Place::Cache
+    }
+
+    /// Starts the app after that.
+    fn finds_first(&self, disk: &Pretend) {
+        let app = App::start(disk, &self.module);
+        assert!(!app.no_fit());
+        assert_eq!(
+            app.shown(&self.program),
+            show(&self.program, &self.program.first)
+        );
+    }
+
     /// Nothing private is in the files as it is, also when an older release wrote it before it was private.
     fn hides(&self, app: &mut App, disk: &Pretend) {
+        if app.flush() {
+            let saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
+            let is_there =
+                |(key, _): (&crate::saved::Bytes, _)| saved.is_in(self.program.place, key);
+            assert!(saved.under(b"").all(is_there));
+        }
         if self.program.private && app.flush() {
-            let saved = Saved::open_on(disk.clone(), ToyVault::default()).unwrap();
+            let saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
             assert!(saved.under(b"").all(|(key, _)| saved.is_private(key)));
         }
     }
@@ -176,6 +202,8 @@ impl Release {
 static SAME: AtomicUsize = AtomicUsize::new(0);
 static FITS: AtomicUsize = AtomicUsize::new(0);
 static NO_FIT: AtomicUsize = AtomicUsize::new(0);
+static CLEARED: AtomicUsize = AtomicUsize::new(0);
+static MOVED: AtomicUsize = AtomicUsize::new(0);
 
 fn update(seed: u64) {
     let rng = &mut Rng(seed);
@@ -196,6 +224,9 @@ fn update(seed: u64) {
         false => &NO_FIT,
     };
     reached.fetch_add(1, Ordering::Relaxed);
+    if old.program.place != new.program.place {
+        MOVED.fetch_add(1, Ordering::Relaxed);
+    }
     let mut app = if rng.percent(30) {
         // While the app runs. A state of the same type goes on.
         app.live.load(&mut app.phone, new.module.clone(), true);
@@ -204,12 +235,21 @@ fn update(seed: u64) {
         app
     } else {
         drop(app);
+        if old.cleared(&disk, rng) {
+            CLEARED.fetch_add(1, Ordering::Relaxed);
+            new.finds_first(&disk);
+            return;
+        }
         new.finds(&disk, &old, &old.after)
     };
     new.hides(&mut app, &disk);
     if rng.percent(40) {
-        // Nothing is written until the script sets it, so the older release finds what it left.
+        // The new one has only moved it, so the older release finds what it left.
         drop(app);
+        if new.cleared(&disk, rng) {
+            old.finds_first(&disk);
+            return;
+        }
         old.finds(&disk, &old, &old.after);
         return;
     }
@@ -222,8 +262,9 @@ fn update(seed: u64) {
 #[test]
 fn random_updates_and_going_back() {
     many(20_000, update);
-    let reached = [&SAME, &FITS, &NO_FIT].map(|n| n.load(Ordering::Relaxed));
-    println!("the same type, another that fits, one that doesn't: {reached:?}");
+    let reached = [&SAME, &FITS, &NO_FIT, &CLEARED, &MOVED];
+    let reached = reached.map(|n| n.load(Ordering::Relaxed));
+    println!("the same type, another that fits, one that doesn't, cleared, moved: {reached:?}");
     assert!(reached.iter().all(|&n| n > 1_000), "{reached:?}");
 }
 
@@ -292,6 +333,7 @@ fn accounts() -> Checked {
         means: "int".into(),
         saved: Some(0),
         private: false,
+        place: Place::Files,
         first: scope.into(),
     };
     let scope = |name: &str, parent| Scope {

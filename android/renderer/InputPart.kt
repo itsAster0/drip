@@ -30,6 +30,8 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         background = null
         setPadding(0, 0, 0, 0)
         includeFontPadding = false
+        // As every other text, it leans to where reading starts, whatever is typed.
+        textAlignment = TEXT_ALIGNMENT_VIEW_START
         breakStrategy = Layout.BREAK_STRATEGY_SIMPLE
         // The engine keeps the state. Android would also write a password into the app's saved state.
         isSaveEnabled = false

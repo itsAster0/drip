@@ -1,10 +1,15 @@
-//! The engine's thread: takes events from the queue, and shows what they changed.
+//! The engine's thread: takes what happened from the queue, and shows what that changed.
 
-use crate::demo::Demo;
+use crate::app::{App, Now, load};
+use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
+use drip_engine::saved::{Folders, Saved, Vault};
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
-/// The events that the engine hasn't seen yet. The main thread only ever holds the lock to add one.
+/// What the engine hasn't seen yet. The other threads only ever hold the lock to add one.
 #[derive(Default)]
 pub struct Inbox {
     waiting: Mutex<Waiting>,
@@ -13,62 +18,133 @@ pub struct Inbox {
 
 #[derive(Default)]
 struct Waiting {
-    events: Vec<Vec<u8>>,
+    all: Vec<Came>,
     closed: bool,
 }
 
-impl Inbox {
-    fn lock(&self) -> MutexGuard<'_, Waiting> {
-        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
+/// Bytes from outside.
+pub enum Came {
+    /// An event of the renderer, as in docs/screen.md.
+    Event(Vec<u8>),
+    /// [`News`]
+    News(Vec<u8>),
+}
 
-    pub fn send(&self, event: Vec<u8>) {
-        self.lock().events.push(event);
+fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Inbox {
+    pub fn send(&self, came: Came) {
+        lock(&self.waiting).all.push(came);
         self.wake.notify_one();
     }
 
     pub fn close(&self) {
-        self.lock().closed = true;
+        lock(&self.waiting).closed = true;
         self.wake.notify_one();
     }
 
-    /// Waits for events and gives all there are, or `None` when it was closed.
-    fn take(&self) -> Option<Vec<Vec<u8>>> {
-        let waiting = self
-            .wake
-            .wait_while(self.lock(), |waiting| {
-                waiting.events.is_empty() && !waiting.closed
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut waiting = waiting;
-        (!waiting.closed).then(|| std::mem::take(&mut waiting.events))
+    /// Waits for something to happen, but at most this long, and gives all there is. `None` when it was closed.
+    fn take(&self, most: Option<Duration>) -> Option<Vec<Came>> {
+        let quiet = |it: &mut Waiting| it.all.is_empty() && !it.closed;
+        let waiting = lock(&self.waiting);
+        let mut waiting = match most {
+            None => (self.wake.wait_while(waiting, quiet)).unwrap_or_else(PoisonError::into_inner),
+            Some(most) => {
+                let woken = self.wake.wait_timeout_while(waiting, most, quiet);
+                woken.unwrap_or_else(PoisonError::into_inner).0
+            }
+        };
+        (!waiting.closed).then(|| std::mem::take(&mut waiting.all))
     }
 }
 
-/// The renderer, as the engine's thread sees it.
+/// The app around the engine, as the engine's thread sees it.
 pub trait Phone: Measure {
     /// Shows a block of docs/screen.md.
-    fn present(&mut self, block: Vec<u8>) -> Result<(), String>;
+    fn present(&mut self, block: &[u8]) -> Result<(), String>;
+    /// An exception in it comes out at the next `present`.
+    fn say(&mut self, say: &Say);
 }
 
-/// Works until the inbox is closed or the app wants to end. All events that wait are answered with one block, so an engine that
-/// is behind catches up.
-pub fn run(inbox: &Inbox, phone: &mut dyn Phone) -> Result<(), String> {
-    let mut app = Demo::new();
-    while let Some(events) = inbox.take() {
-        for event in events {
-            app.hear(&event)
-                .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?;
+/// The folders whose files some engine has open. An activity can start again before the engine of the last one has written
+/// everything, and two of them would damage the files.
+static USED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+static FREE: Condvar = Condvar::new();
+
+struct Using(PathBuf);
+
+impl Using {
+    fn new(folder: &Path) -> Self {
+        let taken = |used: &mut BTreeSet<PathBuf>| used.contains(folder);
+        let used = FREE.wait_while(lock(&USED), taken);
+        let mut used = used.unwrap_or_else(PoisonError::into_inner);
+        used.insert(folder.into());
+        Using(folder.into())
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        lock(&USED).remove(&self.0);
+        FREE.notify_all();
+    }
+}
+
+/// Works until the inbox is closed or the user leaves the app. All that waits is answered with one block, so an engine that is
+/// behind catches up. `folders` hold the `saved` values.
+pub fn run(
+    inbox: &Inbox,
+    module: &[u8],
+    folders: &Folders,
+    vault: impl Vault,
+    phone: &mut dyn Phone,
+) -> Result<(), String> {
+    let began = Instant::now();
+    let now = || {
+        let clock = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        Now {
+            clock: clock.map_or(0, |it| it.as_millis() as i64),
+            run: began.elapsed(),
+        }
+    };
+    let module = load(module)?;
+    // It goes after the app, which writes the last values when it goes.
+    let _using = Using::new(folders.files);
+    let saved = Saved::open(folders, vault);
+    let saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    let mut app = App::new(module, Some(saved), now(), phone);
+    let mut most = None;
+    while let Some(all) = inbox.take(most) {
+        let idle = all.is_empty();
+        app.at(now(), phone);
+        for came in all {
+            match came {
+                Came::Event(bytes) => app
+                    .deliver(&bytes, phone)
+                    .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
+                Came::News(bytes) => {
+                    let news = read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                    let leaves = news == News::Background;
+                    app.hear(news, phone);
+                    if leaves {
+                        app.flush(phone);
+                    }
+                }
+            }
         }
         if app.done {
             break;
         }
-        let block = app
-            .present(phone)
-            .map_err(|wrong| format!("an answer of measure with a mistake: {wrong:?}"))?;
-        if !block.is_empty() {
-            phone.present(block)?;
-        }
+        app.present(phone)?;
+        // The first round only shows. Cleanup waits until nothing else came.
+        let more = if idle { app.clean() } else { true };
+        most = if more {
+            Some(Duration::ZERO)
+        } else {
+            app.rests(now())
+        };
     }
     Ok(())
 }
@@ -76,46 +152,78 @@ pub fn run(inbox: &Inbox, phone: &mut dyn Phone) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::demo::tests::{Ruler, window};
-    use drip_engine::layout::Screen;
+    use crate::app::tests::{Test, demo, module};
+    use drip_engine::saved::ToyVault;
+    use drip_engine::window::Window;
     use std::sync::mpsc::{Sender, channel};
 
-    struct Test {
-        shown: Sender<String>,
-        screen: Screen,
-    }
+    /// Tells what is on the screen after each block.
+    struct Shows(Test, Sender<String>);
 
-    impl Measure for Test {
+    impl Measure for Shows {
         fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
-            Ruler.measure(questions)
+            self.0.measure(questions)
         }
     }
 
-    impl Phone for Test {
-        fn present(&mut self, block: Vec<u8>) -> Result<(), String> {
-            self.screen
-                .apply(&block)
-                .map_err(|wrong| format!("{wrong:?}"))?;
-            self.shown.send(self.screen.to_string()).unwrap();
+    impl Phone for Shows {
+        fn present(&mut self, block: &[u8]) -> Result<(), String> {
+            self.0.present(block)?;
+            let _ = self.1.send(self.0.window.screen.to_string());
             Ok(())
         }
+
+        fn say(&mut self, say: &Say) {
+            self.0.say(say);
+        }
+    }
+
+    /// Goes with its files when the test is over.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let name = format!("drip-android-{name}-{}", std::process::id());
+            Folder(std::env::temp_dir().join(name))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn runs(
+        inbox: &Inbox,
+        app: &[u8],
+        folder: &Folder,
+        shown: Sender<String>,
+    ) -> Result<(), String> {
+        let phone = &mut Shows(Test::default(), shown);
+        let [files, device, cache] = ["files", "device", "cache"].map(|name| folder.0.join(name));
+        let folders = Folders {
+            files: &files,
+            device: &device,
+            cache: &cache,
+        };
+        run(inbox, app, &folders, ToyVault::default(), phone)
     }
 
     #[test]
-    fn works_until_it_is_closed_or_back() {
+    fn works_until_it_is_closed_or_the_user_leaves() {
+        let app = demo();
         for last in [None, Some(vec![8])] {
+            let folder = Folder::new("ends");
             let (shown, screens) = channel();
             let inbox = Inbox::default();
             std::thread::scope(|scope| {
-                let engine = scope.spawn(|| {
-                    let screen = Screen::new();
-                    run(&inbox, &mut Test { shown, screen })
-                });
-                inbox.send(window());
+                let engine = scope.spawn(|| runs(&inbox, &app, &folder, shown));
+                inbox.send(Came::Event(Window::begins()));
                 assert!(screens.recv().unwrap().contains("\"Row 1\""));
                 match last {
                     None => inbox.close(),
-                    Some(back) => inbox.send(back),
+                    Some(back) => inbox.send(Came::Event(back)),
                 }
                 assert_eq!(engine.join().unwrap(), Ok(()));
             });
@@ -123,13 +231,80 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_event_ends_it_with_a_message() {
-        let inbox = Inbox::default();
-        inbox.send(vec![1, 2]);
-        let phone = &mut Test {
-            shown: channel().0,
-            screen: Screen::new(),
+    fn damage_ends_it_with_a_message() {
+        let folder = Folder::new("damage");
+        let ends = |app: &[u8], came| {
+            let inbox = Inbox::default();
+            inbox.send(came);
+            runs(&inbox, app, &folder, channel().0).unwrap_err()
         };
-        assert!(run(&inbox, phone).unwrap_err().contains("at: 1"));
+        let app = demo();
+        assert!(ends(&app, Came::Event(vec![1, 2])).contains("at: 1"));
+        assert!(ends(&app, Came::News(vec![1, 2])).contains("at 1"));
+        assert!(ends(b"nothing", Came::News(vec![2])).contains("refused"));
+    }
+
+    /// The second engine begins while the first one still writes, as when Android starts the activity again.
+    #[test]
+    fn what_is_saved_is_there_for_the_next_engine() {
+        let app = module(
+            r#"
+            saved visits = 0
+            saved(in: .cache) seen = 0
+            saved(in: .device) starts = 0
+            on App.background {
+              visits += 1
+              seen += 1
+              starts += 1
+            }
+            screen Home() { text("{visits} visits {seen} {starts}") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let folder = Folder::new("saved");
+        for visits in 0..5 {
+            // Before the last start the phone clears its cache.
+            let seen = if visits == 4 { 0 } else { visits };
+            if seen != visits {
+                std::fs::remove_dir_all(folder.0.join("cache")).unwrap();
+            }
+            let (shown, screens) = channel();
+            let inbox = Inbox::default();
+            std::thread::scope(|scope| {
+                scope.spawn(|| runs(&inbox, &app, &folder, shown));
+                inbox.send(Came::Event(Window::begins()));
+                let screen = screens.recv().unwrap();
+                let text = format!("\"{visits} visits {seen} {visits}\"");
+                assert!(screen.contains(&text), "{screen}");
+                inbox.send(Came::News(vec![3]));
+                let more = visits + 1;
+                let more = format!("\"{more} visits {} {more}\"", seen + 1);
+                assert!(screens.recv().unwrap().contains(&more));
+                inbox.close();
+            });
+        }
+    }
+
+    /// One that waits for time asks nobody to wake it.
+    #[test]
+    fn time_goes_on_by_itself() {
+        let app = module(
+            r#"
+            state turns = 0
+            on every(5ms) { turns += 1 }
+            screen Home() { text("{turns} turns") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let folder = Folder::new("time");
+        let (shown, screens) = channel();
+        let inbox = Inbox::default();
+        std::thread::scope(|scope| {
+            scope.spawn(|| runs(&inbox, &app, &folder, shown));
+            inbox.send(Came::Event(Window::begins()));
+            let mut screens = screens.iter();
+            assert!(screens.any(|it| it.contains("\"4 turns\"")));
+            inbox.close();
+        });
     }
 }

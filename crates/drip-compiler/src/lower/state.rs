@@ -15,7 +15,12 @@ impl<'t> Lower<'t> {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
                     let ty = self.types.means(&ty, &mut vec![]);
-                    let name = format!("{} {effect_name}({ty})", self.on_name(id));
+                    let name = if self.is_language(*effect, "Window") {
+                        // The engine looks for it.
+                        effect_name
+                    } else {
+                        format!("{} {effect_name}({ty})", self.on_name(id))
+                    };
                     let func = self.function(Key::On(id));
                     self.start_of(func, name);
                     func
@@ -419,10 +424,14 @@ impl<'t> Lower<'t> {
             Hidden::Event => ("event".into(), None),
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
         };
-        let mut saved = false;
+        let heard = self.heard(state);
+        let mut saved = None;
         let (mut after, mut source) = (None, None);
         if let Hidden::Source(id, own) = state {
-            saved = self.source_state(*id, *own).3;
+            saved = self
+                .source_state(*id, *own)
+                .3
+                .then(drip_code::Place::default);
             after = self.age_start(*id, *own);
             source = Some(self.source(*id));
         }
@@ -446,17 +455,29 @@ impl<'t> Lower<'t> {
             Hidden::Source(id, own) => self.source_means(*id, *own),
             _ => self.types.means(&self.state_type(state), &mut vec![]),
         };
-        let private = saved && self.types.holds_private(&self.state_type(state));
+        let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
+        let was = match state {
+            Hidden::Own(id) => self.app.decls[*id].was.clone(),
+            Hidden::Source(id, _) if saved.is_some() => {
+                let part = &name[self.types.path(*id).len()..];
+                let was = self.app.decls[*id].was.iter();
+                was.map(|old| format!("{old}{part}")).collect()
+            }
+            _ => vec![],
+        };
         self.tables.states.push(State {
+            was,
             name,
             means,
             scope,
             saved: None,
             private,
+            place: saved.unwrap_or_default(),
             first,
             defaults: vec![],
             after,
             source,
+            heard,
         });
         let at = self.tables.states.len() - 1;
         self.state_at.insert(state.clone(), at);
@@ -483,7 +504,7 @@ impl<'t> Lower<'t> {
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
                 DeclKind::State { value, saved, .. } => {
-                    if *saved {
+                    if saved.is_some() {
                         self.keep(self.state_at[state], &value.ty);
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)
@@ -774,6 +795,9 @@ impl<'t> Lower<'t> {
         let types = self.input_types(id, inputs, &[].into());
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
         let result = self.ty(result);
+        if self.test && self.is_language(id, "Phone") {
+            return (self.zeros(&result), result);
+        }
         if self.test {
             let function = self.function(Key::Asked(Asked::Effect(id, at)));
             let slots = self.call_function(function, given.concat(), &result);
@@ -842,25 +866,37 @@ impl<'t> Lower<'t> {
 
     // Several things at once.
 
-    /// The parts of a `together`: for each its failure, its error and its value.
-    pub(super) fn parts_at_once(&mut self, calls: &'t [Expr]) -> Vec<(Vec<Slot>, Type)> {
-        let (mut group, mut from, mut types) = (vec![], vec![], vec![]);
+    /// The parts of a `together` before any of them begins: for each its function, what that takes and what it gives.
+    pub(super) fn prepared(&mut self, calls: &'t [Expr]) -> Vec<(FuncId, Vec<Slot>, Type)> {
+        let mut all = vec![];
         for call in calls {
             let ty = self.ty(&call.ty);
-            let plain = match &call.kind {
-                ExprKind::Call(it) => self.plain_call(it),
-                _ => None,
+            let (plain, first) = match &call.kind {
+                ExprKind::Call(it) => (self.plain_call(it), self.inputs_of(it)),
+                _ => (None, vec![]),
             };
             let (func, takes, gives) = match plain {
                 Some(plain) => plain,
                 None => {
-                    let (func, takes) = self.alone(call, &ty);
+                    let (func, takes) = self.alone(call, &ty, first);
                     (func, takes, ty)
                 }
             };
-            // A later part can't change what this one gets.
-            from.extend(self.fixed(takes));
+            // Working out what a later one takes can't change this.
+            all.push((func, self.fixed(takes), gives));
+        }
+        all
+    }
+
+    /// Runs these parts at once, and gives the value of each.
+    pub(super) fn parts_at_once(
+        &mut self,
+        parts: Vec<(FuncId, Vec<Slot>, Type)>,
+    ) -> Vec<Vec<Slot>> {
+        let (mut group, mut from, mut types) = (vec![], vec![], vec![]);
+        for (func, takes, gives) in parts {
             group.push(func);
+            from.extend(takes);
             types.push(gives);
         }
         let results: Vec<Vec<u16>> = types.iter().map(|ty| self.types.results(ty)).collect();
@@ -880,12 +916,43 @@ impl<'t> Lower<'t> {
             .map(|types| out.by_ref().take(types.len()).collect())
             .collect();
         // What failed is looked at first: the values of a part that was stopped are zero.
-        given.into_iter().zip(types).collect()
+        let given = given.into_iter().zip(&types);
+        given.map(|(given, ty)| self.unpacked(given, ty)).collect()
     }
 
-    /// A function of its own for one value, and what it takes along.
-    pub(super) fn alone(&mut self, value: &'t Expr, ty: &Type) -> (FuncId, Vec<Slot>) {
-        let (outside, takes) = self.outside(Part::Expr(value));
+    /// What a part of `together` has to work out before it begins, when it isn't a plain call.
+    fn inputs_of(&self, call: &'t Call) -> Vec<&'t Expr> {
+        let own = match &call.to {
+            Target::Effect(..) => true,
+            Target::Decl(id) => self.is_single(*id),
+            _ => false,
+        };
+        let mut all = vec![];
+        for input in call.inputs.iter().flatten() {
+            match &input.kind {
+                ExprKind::Source { inputs, .. } => all.extend(inputs.iter().flatten()),
+                // These are the same later.
+                ExprKind::Local(_) | ExprKind::Small { .. } | ExprKind::Fn(_) => {}
+                _ if own => all.push(input),
+                _ => {}
+            }
+        }
+        all.extend(call.scope.as_deref().filter(|_| own));
+        all
+    }
+
+    /// A function of its own for one value, and what it takes along. The values in `first` are worked out here, and not in it.
+    pub(super) fn alone(
+        &mut self,
+        value: &'t Expr,
+        ty: &Type,
+        first: Vec<&'t Expr>,
+    ) -> (FuncId, Vec<Slot>) {
+        let (outside, mut takes) = self.outside(Part::Expr(value));
+        for value in &first {
+            let slots = self.expr(value);
+            takes.extend(self.fixed(slots));
+        }
         let id = self.reserve();
         self.uses[self.f.id].push(id);
         let code = Code {
@@ -897,6 +964,7 @@ impl<'t> Lower<'t> {
             ty: ty.clone(),
             code,
             outside,
+            first,
         };
         self.jobs.push_back((id, job));
         (id, takes)
@@ -1041,7 +1109,7 @@ impl<'t> Lower<'t> {
             }
         } else {
             // `fail` ends only the function that gives the answer.
-            let (func, takes) = self.alone(with, result);
+            let (func, takes) = self.alone(with, result, vec![]);
             let slots = self.call_function(func, takes, result);
             let always = self.function(Key::Always(ty.clone()));
             self.closure(always, &ty, slots, "always".into())

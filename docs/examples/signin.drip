@@ -94,6 +94,8 @@ fn resend(otp: vtop_pages.Otp) -> vtop_pages.Otp! {
   return vtop_pages.new_code(page)
 }
 
+fn main() { open(SignIn()) }
+
 /// The first page of the app.
 screen SignIn() {
   state user = ""

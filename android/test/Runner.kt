@@ -3,8 +3,11 @@ package drip.test
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
+import java.io.File
 
 class Wrong(message: String) : Exception(message)
 
@@ -14,9 +17,25 @@ fun check(good: Boolean, message: () -> String) {
 
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
+/** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
+val apps = listOf("demo", "kit", "signin", "attendance", "keeps")
+
+/** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
+private fun settingsOf(name: String): Configuration.() -> Unit {
+    val words = name.substringBefore(":").split(", ")
+    return {
+        uiMode = if ("dark" in words) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+        if ("large" in words) fontScale = 2f
+        if ("mirrored" in words) setLayoutDirection(java.util.Locale.forLanguageTag("ar"))
+    }
+}
+
 /** Runs every test in an activity of its own and says how many failed. `-e only name` runs those with that in their name. */
 class Runner : Instrumentation() {
     private var only = ""
+
+    /** Answers what an app asks from its very first call on. */
+    lateinit var vtop: Vtop
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
@@ -28,11 +47,18 @@ class Runner : Instrumentation() {
         super.onStart()
         var failed = 0
         val report = StringBuilder()
-        val chosen = (tests + libraryTests).filter { only in it.first }
+        val chosen = (tests + libraryTests + appTests).filter { only in it.first }
         for ((name, test) in chosen) {
             var world: World? = null
+            val began = SystemClock.uptimeMillis()
+            vtop = Vtop()
             val result = try {
-                world = World(this, library = name.startsWith("library"))
+                // Each one begins as a phone that never had the app.
+                for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
+                drip.demo.DemoActivity.answers = vtop::answer
+                drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.settings = settingsOf(name)
+                world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()
                 "ok"
             } catch (error: Throwable) {
@@ -42,14 +68,14 @@ class Runner : Instrumentation() {
             } finally {
                 world?.close()
             }
-            sendStatus(0, Bundle().apply { putString("stream", "$name: $result\n") })
+            sendStatus(0, Bundle().apply { putString("stream", "$name: $result, ${SystemClock.uptimeMillis() - began} ms\n") })
         }
         report.append("${chosen.size} tests, $failed failed")
         finish(if (failed == 0) Activity.RESULT_OK else Activity.RESULT_CANCELED, Bundle().apply { putString("stream", report.toString()) })
     }
 
-    fun open(library: Boolean): Activity = startActivitySync(
-        Intent().setClassName("drip.demo", "drip.demo.DemoActivity").apply { if (!library) putExtra("empty", true) }
+    fun open(app: String?): Activity = startActivitySync(
+        Intent().setClassName("drip.demo", "drip.demo.DemoActivity").putExtra(if (app == null) "empty" else "app", app ?: "")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
     )
 }

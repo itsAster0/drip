@@ -132,7 +132,7 @@ impl<'t> Lower<'t> {
         for (case, name) in names.iter().enumerate() {
             let no = self.when_case(which, case);
             let text = match self.types.says(name) {
-                Some(Says::Text(text)) => self.text_of(text),
+                Some(Says::Text(text)) => self.translated_message(text),
                 Some(Says::Value(at)) => self.case_value(error, &cases, case, at)[0],
                 Some(Says::Error(at)) => {
                     let inner = self.case_value(error, &cases, case, at);

@@ -3,8 +3,8 @@
 A small typed language for phone apps. Screens and logic are written in Drip and can change over the air. The engine is
 Rust, and the first renderer draws with Android's own views.
 
-**This is an experiment.** Logic already builds and runs with `drip check`, `drip run` and `drip test`. The engine draws
-on Android, but only screens made in Rust: state, events and views in Drip come next.
+**This is an experiment.** Apps already build and run with `drip check`, `drip run` and `drip test`, and `drip build`
+makes a module that [runs on Android](android/README.md). Plugins with native code come next.
 
 ```
 view CourseRow(course: Course) {
@@ -28,6 +28,7 @@ Three rules decide the rest:
 | [docs/examples](docs/examples) | Two real screens |
 | [docs/plan.md](docs/plan.md) | The steps, and when each is done |
 | [docs/design.md](docs/design.md) | How it works inside, and why |
+| [docs/open.md](docs/open.md) | What plugins can extend, decided and mostly not built yet |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |
 | [trials](trials) | The speed trials behind the design |

@@ -6,7 +6,9 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::{Checked, Effect, Func, Ins, Module, Op, Scope, ScopeState, Start, State, Type, check};
+use crate::{
+    Checked, Effect, Func, Ins, Module, Op, Place, Scope, ScopeState, Start, State, Type, check,
+};
 
 struct Random(u64);
 
@@ -708,6 +710,7 @@ fn module() -> Module {
         means: String::new(),
         saved: None,
         private: false,
+        place: Place::Files,
         first,
     };
     let start = |func: u32| Start {

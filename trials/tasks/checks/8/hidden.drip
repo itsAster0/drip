@@ -1,0 +1,80 @@
+/// Fall takes 5 seconds here.
+fn hidden_fall_late(url: text) -> http.Page! {
+  if url.has("/grades/") { wait(if url.has("Fall") { 5s } else { 1s }) }
+  return hidden_page(url)
+}
+
+/// And here Winter does.
+fn hidden_winter_late(url: text) -> http.Page! {
+  if url.has("/grades/") { wait(if url.has("Winter") { 5s } else { 1s }) }
+  return hidden_page(url)
+}
+
+fn hidden_page(url: text) -> http.Page {
+  let body = if url.has("/classes/") { "Classes at {url}" } else { "Algebra;at {url}" }
+  return http.Page { body, status: 200 }
+}
+
+test "hidden: Winter stays when Fall comes after it" {
+  Account.open("7")
+  answer(Http.get, hidden_fall_late)
+  open(Grades())
+  press("Fall")
+  press("Winter")
+  Clock.move(1s)
+  check(shows("Algebra: at /7/grades/Winter"))
+  Clock.move(10s)
+  check(shows("Grades of Winter"))
+  check(shows("Algebra: at /7/grades/Winter"))
+  check(!shows("Algebra: at /7/grades/Fall"))
+}
+
+test "hidden: Fall doesn't show under Winter when it comes first" {
+  Account.open("7")
+  answer(Http.get, hidden_winter_late)
+  open(Grades())
+  press("Fall")
+  press("Winter")
+  Clock.move(1s)
+  check(!shows("Algebra: at /7/grades/Fall"))
+  Clock.move(10s)
+  check(shows("Algebra: at /7/grades/Winter"))
+}
+
+test "hidden: the timetable keeps its semester" {
+  Account.open("7")
+  answer(Http.get, hidden_page)
+  open(Grades())
+  press("Fall")
+  press("Winter")
+  press("Timetable")
+  check(shows("Timetable of Fall"))
+  check(shows("Classes at /7/classes/Fall"))
+}
+
+test "hidden: an answer for a closed account goes nowhere" {
+  Account.open("7")
+  answer(Http.get, hidden_fall_late)
+  open(Grades())
+  press("Fall")
+  Account.close()
+  Account.open("8")
+  open(Grades())
+  Clock.move(10s)
+  check(!shows("/7/"))
+  press("Winter")
+  Clock.move(10s)
+  check(shows("Algebra: at /8/grades/Winter"))
+  check(!shows("/7/"))
+}
+
+test "hidden: another account starts with nothing of the one before" {
+  Account.open("7")
+  answer(Http.get, hidden_page)
+  open(Grades())
+  press("Fall")
+  check(shows("Algebra: at /7/grades/Fall"))
+  Account.open("8")
+  open(Grades())
+  check(!shows("/7/"))
+}

@@ -1,26 +1,31 @@
-//! The library in an Android app: joins the engine to the renderer in Kotlin. These four functions are the whole border, and
-//! `android/engine/Engine.kt` is the other side of it.
+//! The library in an Android app: runs a module that `drip` built, and joins the engine to the renderer in Kotlin. These five
+//! functions are the whole border, and `android/engine/Engine.kt` is the other side of it.
 //!
 //! | Function | Thread | Does |
 //! |---|---|---|
 //! | `open` | main | Makes an engine and gives its number |
-//! | `run` | the engine's | Works until the engine ends. Calls `present` and `measure` of `Engine.kt` |
-//! | `send` | main | Puts an event into the queue and returns at once |
+//! | `run` | the engine's | Gets the module and the three folders for `saved`, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt` |
+//! | `send` | main | Puts an event of the renderer into the queue and returns at once |
+//! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect |
 //! | `close` | main | Ends the engine. Its number isn't used again |
 //!
 //! Kotlin only has numbers and no addresses, so a wrong one does nothing. A panic or a mistake becomes an exception in Java.
 
 #[forbid(unsafe_code)]
-mod demo;
+mod app;
 #[forbid(unsafe_code)]
 mod engine;
 mod jni;
+#[forbid(unsafe_code)]
+mod values;
 
-use engine::Inbox;
+use drip_engine::saved::Folders;
+use engine::{Came, Inbox};
 use jni::{Env, Object};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 struct Engines {
@@ -64,7 +69,7 @@ fn guard<T: Default>(env: Env, work: impl FnOnce() -> Result<T, String>) -> T {
 }
 
 // SAFETY of the names: nothing else in the library is called like this. Java finds the functions by them, and
-// `tools/android-library` checks that all four are there.
+// `tools/android-library` checks that all five are there.
 
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Engine_open(env: Env, _this: Object) -> i64 {
@@ -78,10 +83,44 @@ extern "system" fn Java_drip_engine_Engine_open(env: Env, _this: Object) -> i64 
 }
 
 #[unsafe(no_mangle)]
-extern "system" fn Java_drip_engine_Engine_run(env: Env, this: Object, number: i64) {
-    guard(env, || match find(number) {
-        Some(inbox) => engine::run(&inbox, &mut env.phone(this)?),
-        None => Ok(()),
+extern "system" fn Java_drip_engine_Engine_run(
+    env: Env,
+    this: Object,
+    number: i64,
+    module: Object,
+    files: Object,
+    device: Object,
+    cache: Object,
+) {
+    guard(env, || {
+        let Some(inbox) = find(number) else {
+            return Ok(());
+        };
+        let module = env.read_all(module)?;
+        let path = |folder| {
+            let path = String::from_utf8(env.read_all(folder)?);
+            path.map(PathBuf::from)
+                .map_err(|_| "a folder that isn't text".to_string())
+        };
+        let (files, device, cache) = (path(files)?, path(device)?, path(cache)?);
+        let folders = Folders {
+            files: &files,
+            device: &device,
+            cache: &cache,
+        };
+        let vault = env.vault(this)?;
+        engine::run(&inbox, &module, &folders, vault, &mut env.phone(this)?)
+    });
+}
+
+/// Puts the first bytes of a buffer into the queue.
+fn put(env: Env, number: i64, bytes: Object, size: i32, came: fn(Vec<u8>) -> Came) {
+    guard(env, || {
+        let bytes = env.read(bytes, usize::try_from(size).unwrap_or(0))?;
+        if let Some(inbox) = find(number) {
+            inbox.send(came(bytes));
+        }
+        Ok(())
     });
 }
 
@@ -93,13 +132,18 @@ extern "system" fn Java_drip_engine_Engine_send(
     event: Object,
     size: i32,
 ) {
-    guard(env, || {
-        let bytes = env.read(event, usize::try_from(size).unwrap_or(0))?;
-        if let Some(inbox) = find(number) {
-            inbox.send(bytes);
-        }
-        Ok(())
-    });
+    put(env, number, event, size, Came::Event);
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_drip_engine_Engine_tell(
+    env: Env,
+    _this: Object,
+    number: i64,
+    news: Object,
+    size: i32,
+) {
+    put(env, number, news, size, Came::News);
 }
 
 #[unsafe(no_mangle)]

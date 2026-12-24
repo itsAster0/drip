@@ -1,0 +1,21 @@
+#!/bin/sh
+# start <nr> <folder>: makes the folder for one try of a task, with the starter, the task as `TASK.md` and `drip`. Nothing in it says what
+# is checked. DRIP=<command> takes one that is built already.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+nr=${1:-} folder=${2:-}
+[ -n "$folder" ] && [ -d "$here/starters/$nr" ] && [ -n "$nr" ] || { echo "start <1 to 10> <folder>" >&2; exit 2; }
+if [ -e "$folder" ]; then echo "$folder is there already" >&2; exit 2; fi
+if [ -z "${DRIP:-}" ]; then
+  (cd "$here" && cargo build --quiet --release -p drip --config 'profile.release.strip=true')
+  DRIP=${CARGO_TARGET_DIR:-$here/../../target}/release/drip
+fi
+mkdir -p "$folder"
+cp -R "$here/starters/$nr/." "$folder"
+cp "$DRIP" "$folder/drip"
+# What is under a heading, up to the next one.
+part() { awk -v head="$1" '/^## / { on = index($0, head) == 1; next } on' "$here/tasks.md"; }
+{ grep "^## $nr\. " "$here/tasks.md" | cut -c 2-; part "## $nr. "; echo "## Rules"; part "## For every task"; } > "$folder/TASK.md"
+# The app of this one is in use, so it has a release.
+if [ "$nr" = 7 ]; then (cd "$folder" && ./drip keys app.drip && ./drip release app.drip AndroidManifest.xml) > /dev/null; fi
+echo "$folder is ready. Its TASK.md says what to do"

@@ -1,0 +1,21 @@
+--- a/preview.drip
++++ b/preview.drip
+@@ -3,6 +3,6 @@
+ /// The courses with a new name for the first one, to look at before it's saved.
+ pub fn preview(courses: [Course], name: text) -> [Course] {
+-  var draft = courses
+-  draft[0].name = name
++  var draft = courses.map(c => Course { ..c })
++  if draft.len > 0 { draft[0].name = name }
+   return draft
+ }
+@@ -14,2 +14,9 @@
+   check(draft[0].name == "Algebra 2")
+ }
++
++test "the list keeps its name" {
++  let courses = [Course { id: "a", name: "Algebra" }]
++  let draft = preview(courses, "Algebra 2")
++  check(draft[0].name == "Algebra 2")
++  check(courses[0].name == "Algebra")
++}

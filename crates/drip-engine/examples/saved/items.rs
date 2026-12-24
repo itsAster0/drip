@@ -1,7 +1,7 @@
 //! `saved items: [Item] = []` for `main.rs` and `tests/saved.rs`.
 
 use drip_code::{
-    Checked, Field, Func, Ins, Is, Module, Op, Record, ScopeState, Shape, Start, Type, check,
+    Checked, Field, Func, Ins, Is, Module, Op, Place, Record, ScopeState, Shape, Start, Type, check,
 };
 
 const INT: u16 = 0;
@@ -93,6 +93,7 @@ pub fn module() -> Checked {
             means: "[Item]".into(),
             saved: Option::Some(4),
             private: false,
+            place: Place::Files,
             first: 0,
         }],
         shapes: vec![

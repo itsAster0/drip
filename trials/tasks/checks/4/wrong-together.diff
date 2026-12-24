@@ -1,0 +1,32 @@
+--- a/labs.drip
++++ b/labs.drip
+@@ -8,11 +8,16 @@
+   return Sessions {
+     attended: div(attended, size)
+-    held: div(counted, size)
+-    waiting: div(total - counted, size)
++    held: div(counted + size - 1, size)
++    waiting: div(total + size - 1, size) - div(counted + size - 1, size)
+   }
+ }
+ 
+ pub fn of_course(course: Course) -> Sessions {
+-  return sessions(course.attended, course.counted, course.total, course.lab)
++  return sessions(
++    course.attended
++    total: course.total
++    counted: course.counted
++    lab: course.lab
++  )
+ }
+ 
+@@ -23,2 +28,9 @@
+   check(now.waiting == 2)
+ }
++
++test "a lab" {
++  let now = of_course(Course { name: "Physics", attended: 11, total: 16, counted: 14, lab: true })
++  check(now.attended == 5)
++  check(now.held == 7)
++  check(now.waiting == 1)
++}

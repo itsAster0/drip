@@ -130,8 +130,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
-- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()` and `day.show()` write as the
-  user's language does. Neither is built yet.
+- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
+  `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
@@ -236,6 +236,8 @@ button("Dark") { dark = !dark }          // nothing else to do
   have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`, and no answer in which the user set something.
+- `saved(in: .cache)` may be cleared by the phone too, and then has its first value again. `saved(in: .device)` stays out of backups.
+  A later release can [change the place](saved.md#where-a-value-is-kept), and nothing is lost.
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.
@@ -244,6 +246,10 @@ button("Dark") { dark = !dark }          // nothing else to do
 
 - A new field with a default needs nothing, and neither does a field that is gone.
 - Any other change of a saved type doesn't build. Give the new value a new name.
+- **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
+  `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
+- For another type, the new one starts with the old one: `saved view = if weekly { View.Week } else { View.Day }`. It's worked out at the first
+  start, and the old line can go later.
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
@@ -298,7 +304,8 @@ if let note = item.note { text(note) }        // in a view
   with `return`, `break`, `continue` or `fail`.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
-  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message.
+  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in
+  `fail("Couldn't load your marks")`, builds with a warning there, because it loses the kind.
 - **An error is expected**, such as no network, and has to be handled.
 - **A bug is a mistake in the code**, such as `xs[99]`. It stops that event, undoes the state it changed
   since its last pause and reports the line.
@@ -469,7 +476,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 - `after: 300ms` runs once the value stayed the same for that long.
 - One `on` never runs twice at the same time. What comes in meanwhile waits in order. `every` and `change`
   keep only the newest.
-- An event may pause by itself, so there is no word for starting work without waiting for it.
+- An event may pause by itself, so there is no word for starting work without waiting for it. For work that is nobody's event there are
+  [effects that are only told](open.md#work-that-nobody-waits-for).
 - A plugin says what it sends: `effect Push { on opened: Note }`.
 - Work without a screen is a `job`, from a plugin. See [Words that make a name](#words-that-make-a-name).
 
@@ -479,8 +487,15 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 ```
 
-Each part has to give a `T!`. They all start at once, and the first failure cancels the others. This is the
-only place where `let` takes several names.
+Each part has to give a `T!`, and its inputs are worked out before any part starts. They all start at once, and the first
+failure cancels the others. This is the only place where `let` takes several names.
+
+```
+let marks = timeout(5s) { fetch_marks(id) } else err { return }
+```
+
+`timeout` does the same with the clock. When the block takes longer, it fails with `.TimedOut` and whatever it still waits for is
+cancelled. What it changed before that stays, as after any other failure. A `single fn` in it goes on, because others may wait for it too.
 
 ## Functions
 
@@ -536,6 +551,9 @@ one version for each way a value is stored, and only those that are used.
 its answer. A call with other inputs waits, and so does one from a newer version of the code. Once started, it goes on when its callers are gone, but not when its
 scope closes.
 
+So whoever calls it may have to wait, also when it never waits for anything itself. It can't be called where nothing can pause, such
+as in the first value of a state.
+
 ## Screens and views
 
 - A `screen` is a whole page. A `view` is a part. Both only describe what to show.
@@ -543,6 +561,7 @@ scope closes.
 - A screen can give an answer: `screen PickDay(from: date) -> date { }` closes with `back(day)`.
   `let day = ask(PickDay(today)) else { return }` opens it and waits. It is `nil` when the user leaves
   without an answer, or when no screen is open.
+- An app starts at its `fn main()`, which opens the first screen: `fn main() { open(Home()) }`.
 - `toast("Saved")` shows a few words over the screen for a moment.
 - A button takes no second tap while its event is still running.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
@@ -660,6 +679,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - States are `pressed` `focused` `selected` `disabled`. Conditions are `dark` `wide` and `less_motion`.
 - `wide` goes by the window and not by the phone: 600 units or more. So it changes when a phone is unfolded or two apps share the screen, and every
   `state` stays. A view can ask too: `if App.wide { row { .. } }` shows a list and its detail next to each other.
+  In a test the window has 400 units, and `resize(600)` makes it wide.
 - The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
   that is hard to read on its fill, in every theme, and about looks that nothing uses.
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.
@@ -732,6 +752,13 @@ answer Http
   `(host: text)`, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code.
 
+These are decided, and [not built yet](later.md#one-feature-many-backends):
+
+- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
+  what couldn't be sent. `-> nil` waits until it's done.
+- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air.
+- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+
 ### Words that make a name
 
 ```
@@ -801,8 +828,14 @@ test "shows an error without network" {
   check(shows("offline"))
 }
 
+log("reads the page")
 span("read page") { parse(page) }
 ```
+
+- `log("text")` says something to whoever builds the app, and `span("name") { }` how long its block took, with the time it waited.
+- Both work everywhere, also while drawing and in the first value of a state. They are no pause and change nothing.
+- **What was said stays**, also when the event ends with a bug or `else undo`. A `span` ends with its task.
+- Neither takes a private value. For now both go to the console of `drip`.
 
 ```
 test "old courses are fetched again" {
@@ -911,14 +944,14 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-29 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+30 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
-| State and events | `state` `saved` `source` `fresh` `keep` `scope` `on` `undo` |
+| State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |
 | Plugins | `word` |
@@ -926,7 +959,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `span` `ago`.
+`together` `ask` `page` `check` `log` `span` `ago`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

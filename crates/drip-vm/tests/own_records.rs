@@ -2,7 +2,7 @@
 //! opens in between make records too, and these must not hide which ones are its own.
 
 use drip_code::border::{APP, Cell, Engine, Interpreter, Kept, Rest, Row};
-use drip_code::{Func, Ins, Module, Op, Record, Scope, ScopeState, Start, Type, check};
+use drip_code::{Func, Ins, Module, Op, Place, Record, Scope, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
 #[derive(Default)]
@@ -76,6 +76,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
             means: String::new(),
             saved: None,
             private: false,
+            place: Place::Files,
             first: 0,
         }],
         shapes: vec![],
@@ -88,6 +89,7 @@ fn a_record_stays_its_own_when_a_scope_opens() {
         }],
         sources: vec![],
         groups: vec![],
+        was: vec![],
         ints: vec![],
         nums: vec![],
         texts: vec![],

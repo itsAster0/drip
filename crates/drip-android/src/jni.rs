@@ -4,10 +4,13 @@
 //! NDK whenever the library is built.
 
 use crate::engine::Phone;
+use crate::values::{self, Say};
 use drip_engine::layout::Measure;
+use drip_engine::saved::{Opened, Vault};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::offset_of;
 use std::ptr;
+use std::thread::{self, ThreadId};
 
 /// An object, a class or null, as Java gives it. Only good in the call that brought it, and on its thread.
 #[derive(Clone, Copy)]
@@ -35,10 +38,14 @@ struct Table {
     find_class: unsafe extern "system" fn(Env, *const c_char) -> Object,
     _7: [Skipped; 7],
     throw_new: unsafe extern "system" fn(Env, Object, *const c_char) -> i32,
-    _15: [Skipped; 4],
+    _15: [Skipped; 2],
+    exception_clear: unsafe extern "system" fn(Env),
+    _18: [Skipped; 1],
     push_local_frame: unsafe extern "system" fn(Env, i32) -> i32,
     pop_local_frame: unsafe extern "system" fn(Env, Object) -> Object,
-    _21: [Skipped; 10],
+    new_global_ref: unsafe extern "system" fn(Env, Object) -> Object,
+    delete_global_ref: unsafe extern "system" fn(Env, Object),
+    _23: [Skipped; 8],
     get_object_class: unsafe extern "system" fn(Env, Object) -> Object,
     _32: [Skipped; 1],
     get_method_id: unsafe extern "system" fn(Env, Object, *const c_char, *const c_char) -> Method,
@@ -46,12 +53,31 @@ struct Table {
     call_object_method: unsafe extern "system" fn(Env, Object, Method, *const Object) -> Object,
     _37: [Skipped; 26],
     call_void_method: unsafe extern "system" fn(Env, Object, Method, *const Object),
-    _64: [Skipped; 164],
+    _64: [Skipped; 155],
+    get_java_vm: unsafe extern "system" fn(Env, *mut Machine) -> i32,
+    _220: [Skipped; 8],
     exception_check: unsafe extern "system" fn(Env) -> u8,
     new_direct_byte_buffer: unsafe extern "system" fn(Env, *mut c_void, i64) -> Object,
     get_direct_buffer_address: unsafe extern "system" fn(Env, Object) -> *mut u8,
     get_direct_buffer_capacity: unsafe extern "system" fn(Env, Object) -> i64,
 }
+
+/// Java itself, the same for all threads.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Machine(*const *const MachineTable);
+
+#[repr(C)]
+struct MachineTable {
+    _0: [Skipped; 5],
+    detach_current_thread: unsafe extern "system" fn(Machine) -> i32,
+    get_env: unsafe extern "system" fn(Machine, *mut Env, i32) -> i32,
+    attach_current_thread_as_daemon:
+        unsafe extern "system" fn(Machine, *mut Env, *const c_void) -> i32,
+}
+
+/// JNI 1.6, which every Android has.
+const VERSION: i32 = 0x0001_0006;
 
 // The same numbers as in jni.c.
 const _: () = {
@@ -59,16 +85,23 @@ const _: () = {
     assert!(size_of::<Object>() == 8);
     assert!(offset_of!(Table, find_class) == 6 * 8);
     assert!(offset_of!(Table, throw_new) == 14 * 8);
+    assert!(offset_of!(Table, exception_clear) == 17 * 8);
     assert!(offset_of!(Table, push_local_frame) == 19 * 8);
     assert!(offset_of!(Table, pop_local_frame) == 20 * 8);
+    assert!(offset_of!(Table, new_global_ref) == 21 * 8);
+    assert!(offset_of!(Table, delete_global_ref) == 22 * 8);
     assert!(offset_of!(Table, get_object_class) == 31 * 8);
     assert!(offset_of!(Table, get_method_id) == 33 * 8);
     assert!(offset_of!(Table, call_object_method) == 36 * 8);
     assert!(offset_of!(Table, call_void_method) == 63 * 8);
+    assert!(offset_of!(Table, get_java_vm) == 219 * 8);
     assert!(offset_of!(Table, exception_check) == 228 * 8);
     assert!(offset_of!(Table, new_direct_byte_buffer) == 229 * 8);
     assert!(offset_of!(Table, get_direct_buffer_address) == 230 * 8);
     assert!(offset_of!(Table, get_direct_buffer_capacity) == 231 * 8);
+    assert!(offset_of!(MachineTable, detach_current_thread) == 5 * 8);
+    assert!(offset_of!(MachineTable, get_env) == 6 * 8);
+    assert!(offset_of!(MachineTable, attach_current_thread_as_daemon) == 7 * 8);
 };
 
 /// What a function says when it failed and Java has an exception about it already.
@@ -134,63 +167,91 @@ impl Env {
         Ok(unsafe { std::slice::from_raw_parts(start, size) }.to_vec())
     }
 
-    /// Gives an object with the methods `present` and `measure` of `Engine.kt`.
-    pub fn phone(self, engine: Object) -> Result<Java, String> {
-        if engine.0.is_null() {
+    /// Copies all of a direct `ByteBuffer`.
+    pub fn read_all(self, buffer: Object) -> Result<Vec<u8>, String> {
+        if buffer.0.is_null() {
+            return Err("no bytes".into());
+        }
+        // SAFETY: as in `read`, which looks at everything again.
+        let size = unsafe { (self.table().get_direct_buffer_capacity)(self, buffer) };
+        self.read(buffer, usize::try_from(size).unwrap_or(0))
+    }
+
+    /// Finds a method of an object. Java throws when there is none.
+    fn method(self, of: Object, name: &CStr, kind: &CStr) -> Result<Method, String> {
+        if of.0.is_null() {
             return Err("no engine".into());
         }
-        // SAFETY: the object isn't null, and no exception waits: this is the first thing that `run` does.
-        let class = unsafe { (self.table().get_object_class)(self, engine) };
-        let method = |name: &CStr, kind: &CStr| {
-            // SAFETY: an object always has a class, and both texts end with a 0. After a method that wasn't found, `?` below
-            // leaves without another call.
-            let method =
-                unsafe { (self.table().get_method_id)(self, class, name.as_ptr(), kind.as_ptr()) };
-            if method.0.is_null() {
-                Err(THROWN)
-            } else {
-                Ok(method)
-            }
+        if self.thrown() {
+            return Err(THROWN.into());
+        }
+        // SAFETY: the object isn't null, so it has a class. No exception waits, and both texts end with a 0.
+        let method = unsafe {
+            let class = (self.table().get_object_class)(self, of);
+            (self.table().get_method_id)(self, class, name.as_ptr(), kind.as_ptr())
         };
+        if method.0.is_null() {
+            Err(THROWN.into())
+        } else {
+            Ok(method)
+        }
+    }
+
+    /// Gives an object with the methods `present`, `measure` and `said` of `Engine.kt`.
+    pub fn phone(self, engine: Object) -> Result<Java, String> {
         Ok(Java {
             env: self,
             engine,
-            present: method(c"present", c"(Ljava/nio/ByteBuffer;)V")?,
-            measure: method(c"measure", c"(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;")?,
+            present: self.method(engine, c"present", TAKES)?,
+            measure: self.method(engine, c"measure", CHANGES)?,
+            said: self.method(engine, c"said", TAKES)?,
         })
     }
-}
 
-/// The renderer behind `Engine.kt`, for the thread that `run` was called on.
-pub struct Java {
-    env: Env,
-    engine: Object,
-    present: Method,
-    measure: Method,
-}
+    /// Gives the methods `seal` and `unseal` of `Engine.kt`, which any thread can call.
+    pub fn vault(self, engine: Object) -> Result<JavaVault, String> {
+        let (seal, unseal) = (
+            self.method(engine, c"seal", CHANGES)?,
+            self.method(engine, c"unseal", CHANGES)?,
+        );
+        let mut machine = Machine(ptr::null());
+        // SAFETY: no exception waits, and `machine` has room for what is written.
+        let good = unsafe { (self.table().get_java_vm)(self, &raw mut machine) } == 0;
+        // SAFETY: the object isn't null, or it would have no method.
+        let engine = unsafe { (self.table().new_global_ref)(self, engine) };
+        if !good || engine.0.is_null() {
+            return Err("Java gave no reference".into());
+        }
+        Ok(JavaVault {
+            machine,
+            engine,
+            seal,
+            unseal,
+            attached: None,
+        })
+    }
 
-impl Java {
-    /// Calls Kotlin with bytes, which it can only read until it returns. What Java makes on the way is gone afterwards: this
-    /// thread never goes back to Java, so nobody else would clean up.
+    /// Calls Java with bytes, which it can only read until it returns. What Java makes on the way is gone afterwards: these
+    /// threads never go back to Java, so nobody else would clean up.
     fn call<T>(
-        &self,
+        self,
         bytes: &[u8],
         call: impl FnOnce(&Table, Object) -> Result<T, String>,
     ) -> Result<T, String> {
-        let (env, table) = (self.env, self.env.table());
+        let table = self.table();
         // An exception from before, such as one from `measure`. Java can't be called with it.
-        if env.thrown() {
+        if self.thrown() {
             return Err(THROWN.into());
         }
         // SAFETY: no exception waits.
-        if unsafe { (table.push_local_frame)(env, 8) } != 0 {
+        if unsafe { (table.push_local_frame)(self, 8) } != 0 {
             return Err(THROWN.into());
         }
-        // SAFETY: `bytes` lives longer than the buffer is used. `Engine.kt` gives on a buffer that can't be written to, and the
-        // renderer reads all of it before it returns.
+        // SAFETY: `bytes` lives longer than the buffer is used. `Engine.kt` gives on a buffer that can't be written to, and
+        // whoever gets it reads all of it before it returns.
         let buffer = unsafe {
             (table.new_direct_byte_buffer)(
-                env,
+                self,
                 bytes.as_ptr().cast_mut().cast(),
                 bytes.len() as i64,
             )
@@ -201,16 +262,29 @@ impl Java {
             call(table, buffer)
         };
         // SAFETY: it belongs to the push above, and may be called with an exception waiting. Nothing from inside is used after it.
-        unsafe { (table.pop_local_frame)(env, NULL) };
+        unsafe { (table.pop_local_frame)(self, NULL) };
         result
     }
 }
 
-impl Phone for Java {
-    fn present(&mut self, block: Vec<u8>) -> Result<(), String> {
-        self.call(&block, |table, buffer| {
-            // SAFETY: `present` was found in the class of `engine` with exactly this input, and gives nothing.
-            unsafe { (table.call_void_method)(self.env, self.engine, self.present, &buffer) };
+/// How Java writes the types of a method that takes bytes, and of one that also gives some.
+const TAKES: &CStr = c"(Ljava/nio/ByteBuffer;)V";
+const CHANGES: &CStr = c"(Ljava/nio/ByteBuffer;)Ljava/nio/ByteBuffer;";
+
+/// The renderer and the app behind `Engine.kt`, for the thread that `run` was called on.
+pub struct Java {
+    env: Env,
+    engine: Object,
+    present: Method,
+    measure: Method,
+    said: Method,
+}
+
+impl Java {
+    fn give(&self, method: Method, bytes: &[u8]) -> Result<(), String> {
+        self.env.call(bytes, |table, buffer| {
+            // SAFETY: the method was found in the class of `engine` with exactly this input, and gives nothing.
+            unsafe { (table.call_void_method)(self.env, self.engine, method, &buffer) };
             if self.env.thrown() {
                 Err(THROWN.into())
             } else {
@@ -220,13 +294,24 @@ impl Phone for Java {
     }
 }
 
+impl Phone for Java {
+    fn present(&mut self, block: &[u8]) -> Result<(), String> {
+        self.give(self.present, block)
+    }
+
+    fn say(&mut self, say: &Say) {
+        // The exception stays, and the next `present` sees it.
+        let _ = self.give(self.said, &values::write(say));
+    }
+}
+
 impl Measure for Java {
     fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
         // Each answer is three numbers.
         let count = questions
             .first_chunk()
             .map_or(0, |count| u32::from_le_bytes(*count));
-        let answers = self.call(questions, |table, buffer| {
+        let answers = self.env.call(questions, |table, buffer| {
             // SAFETY: `measure` was found in the class of `engine` with exactly this input, and gives an object.
             let answers =
                 unsafe { (table.call_object_method)(self.env, self.engine, self.measure, &buffer) };
@@ -236,5 +321,99 @@ impl Measure for Java {
             self.env.read(answers, count as usize * 12)
         });
         answers.unwrap_or_default()
+    }
+}
+
+/// The phone's secure store. It opens values on the engine's thread, and then goes to the one that writes files, which Java
+/// doesn't know yet.
+pub struct JavaVault {
+    machine: Machine,
+    engine: Object,
+    seal: Method,
+    unseal: Method,
+    /// The thread that this made known to Java, and that it has to take back.
+    attached: Option<ThreadId>,
+}
+
+// SAFETY: `Machine`, a global reference and the numbers of methods are the same on every thread. An `Env` belongs to one
+// thread, so it's asked for again in each call and never kept.
+unsafe impl Send for JavaVault {}
+
+impl JavaVault {
+    fn machine(&self) -> &MachineTable {
+        // SAFETY: Java made it, and its table stays as long as the app runs. `jni.c` checks the places.
+        unsafe { &**self.machine.0 }
+    }
+
+    /// How this thread calls Java.
+    fn env(&mut self) -> Option<Env> {
+        let mut env = Env(ptr::null());
+        // SAFETY: this may always be called, and `env` has room for what is written.
+        if unsafe { (self.machine().get_env)(self.machine, &raw mut env, VERSION) } == 0 {
+            return Some(env);
+        }
+        // SAFETY: as above, and no name for the thread is fine.
+        let good = unsafe {
+            (self.machine().attach_current_thread_as_daemon)(
+                self.machine,
+                &raw mut env,
+                ptr::null(),
+            )
+        };
+        if good != 0 {
+            return None;
+        }
+        self.attached = Some(thread::current().id());
+        Some(env)
+    }
+
+    fn change(&mut self, method: Method, bytes: &[u8]) -> Option<Vec<u8>> {
+        let env = self.env()?;
+        let changed = env.call(bytes, |table, buffer| {
+            // SAFETY: the method was found in the class of `engine` with exactly this input, and gives an object or null.
+            let changed = unsafe { (table.call_object_method)(env, self.engine, method, &buffer) };
+            if env.thrown() {
+                return Err(THROWN.into());
+            }
+            env.read_all(changed)
+        });
+        // On the writer's thread nobody else would take it away.
+        if self.attached == Some(thread::current().id()) && env.thrown() {
+            // SAFETY: this may always be called.
+            unsafe { (env.table().exception_clear)(env) };
+        }
+        changed.ok()
+    }
+}
+
+impl Vault for JavaVault {
+    fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>> {
+        self.change(self.seal, value)
+    }
+
+    fn open(&mut self, sealed: &[u8]) -> Opened {
+        let Some(mut value) = self.change(self.unseal, sealed) else {
+            return Opened::NotNow;
+        };
+        // The byte at the end says whether there is a value.
+        match value.pop() {
+            Some(1) => Opened::Value(value),
+            Some(0) if value.is_empty() => Opened::Gone,
+            _ => Opened::NotNow,
+        }
+    }
+}
+
+impl Drop for JavaVault {
+    fn drop(&mut self) {
+        if let Some(env) = self.env() {
+            // SAFETY: the reference is from `new_global_ref`, and nobody uses it after this. It may be called with an exception.
+            unsafe { (env.table().delete_global_ref)(env, self.engine) };
+        }
+        // Android ends an app when a thread ends that Java still knows. The engine's own thread belongs to Java.
+        if self.attached == Some(thread::current().id()) {
+            // SAFETY: this thread was made known by `env`, and no function of Java runs on it now.
+            unsafe { (self.machine().detach_current_thread)(self.machine) };
+        }
     }
 }

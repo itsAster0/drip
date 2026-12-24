@@ -9,7 +9,7 @@ use drip_engine::timers::Timers;
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How a run ended.
 pub enum Outcome {
@@ -30,6 +30,8 @@ pub trait Time {
     fn sleep(&mut self, time: Duration) -> bool;
     /// What `Clock.now()` gives, in milliseconds, after this much time went by in the run.
     fn now(&self, run: Duration) -> i64;
+    /// How much of this time in the run went by without waiting for it.
+    fn made_up(&self, run: Duration) -> Duration;
 }
 
 /// The time of a test. It's made up, starts at 0, and nothing has to wait for it.
@@ -47,22 +49,70 @@ impl Time for MadeUp {
     fn now(&self, run: Duration) -> i64 {
         run.as_millis() as i64
     }
+
+    fn made_up(&self, run: Duration) -> Duration {
+        run
+    }
+}
+
+/// A `span` that is still open.
+struct Span {
+    task: u64,
+    name: String,
+    began: Instant,
+    made_up: Duration,
 }
 
 #[derive(Default)]
-struct Said(Vec<Out>);
+struct Said {
+    outs: Vec<Out>,
+    spans: Vec<Span>,
+    /// How much time that nothing waited for went by so far.
+    made_up: Duration,
+}
 
 impl Outside for Said {
+    /// Shows at once what is only for the one at the console. That is for errors, so a value that `drip run` prints stays alone.
     fn say(&mut self, out: Out) {
-        self.0.push(out);
+        match out {
+            Out::Log { text } => eprintln!("log: {text}"),
+            Out::SpanBegan { task, name } => self.spans.push(Span {
+                task,
+                name,
+                began: Instant::now(),
+                made_up: self.made_up,
+            }),
+            Out::SpanEnded { task } => {
+                if let Some(at) = self.spans.iter().rposition(|it| it.task == task) {
+                    let span = self.spans.remove(at);
+                    let time = span.began.elapsed() + (self.made_up - span.made_up);
+                    eprintln!("span: {} took {}", span.name, shown(time));
+                }
+            }
+            out => {
+                if let Out::Ended { task, .. } = out {
+                    self.spans.retain(|it| it.task != task);
+                }
+                self.outs.push(out);
+            }
+        }
+    }
+}
+
+fn shown(time: Duration) -> String {
+    let seconds = time.as_secs_f64();
+    if seconds < 1.0 {
+        format!("{:.1} ms", seconds * 1000.0)
+    } else {
+        format!("{seconds:.1} s")
     }
 }
 
 /// Starts an event of the app, and gives its task.
 fn event(live: &mut Live<Vm>, said: &mut Said, start: u32) -> Option<u64> {
-    let before = said.0.len();
+    let before = said.outs.len();
     live.event(said, APP, start, vec![]);
-    match said.0.get(before) {
+    match said.outs.get(before) {
         Some(Out::Began { task, .. }) => Some(*task),
         _ => None,
     }
@@ -89,7 +139,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
     let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
     let start = live.vm.name(start);
     let mut own = None;
-    if !said.0.contains(&Out::BadFirst) {
+    if !said.outs.contains(&Out::BadFirst) {
         live.tick(&mut said, time.now(Duration::ZERO));
         own = event(&mut live, &mut said, start);
     }
@@ -103,7 +153,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
     live.deliver(&mut said, &Window::begins())
         .expect("a window has a size");
     loop {
-        let out = std::mem::take(&mut said.0);
+        let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
@@ -135,7 +185,19 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         let now = Value::Int(time.now(now));
                         live.answer(&mut said, call, vec![now]);
                     }
+                    // This computer has no language to say.
+                    ("Phone.language" | "Phone.zone", _) => {
+                        live.answer(&mut said, call, vec![Value::List(vec![])]);
+                    }
                     ("screen.drawn", _) => {
+                        draw(&mut live, &mut said, &mut window);
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, now);
+                    }
+                    ("screen.resize", [Value::Int(width)]) => {
+                        let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
+                        live.deliver(&mut said, &Window::sized(width))
+                            .expect("a window has a size");
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Drawn);
                         timers.quiet(call, now);
@@ -175,7 +237,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                 _ => {}
             }
         }
-        if !said.0.is_empty() {
+        if !said.outs.is_empty() {
             continue;
         }
         let Some(next) = timers.next() else {
@@ -185,12 +247,13 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
             return Outcome::TooLong;
         }
         now = now.max(next);
+        said.made_up = time.made_up(now);
         live.tick(&mut said, time.now(now));
         let call = timers.over(now).expect("it was due next");
         if asked.contains_key(&call) {
             draw(&mut live, &mut said, &mut window);
             // What it shows now may have begun something, such as a fetch.
-            if !said.0.is_empty() {
+            if !said.outs.is_empty() {
                 timers.quiet(call, now);
                 continue;
             }

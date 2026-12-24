@@ -1,6 +1,7 @@
 //! `drip explain`: what each code means, with a wrong example and the right one.
 
-/// `=== code title`, why, and then the two examples, where `>>> name` starts another file.
+/// `=== code title`, why, and then the two examples, where `>>> name` starts another file, and `>>> hi texts`
+/// the one of a translator.
 const CODES: &str = include_str!("codes.txt");
 
 /// What there is to say about a code, or which codes there are.
@@ -16,10 +17,12 @@ pub fn explain(code: &str) -> Result<String, String> {
     let mut out = String::new();
     for (at, line) in entry.lines().enumerate() {
         if let Some(name) = line.strip_prefix(">>> ") {
-            let (name, folder) = name
-                .strip_suffix(" plugin")
-                .map_or((name, ""), |name| (name, "plugins/"));
-            out += &format!("\n  // {folder}{name}.drip\n");
+            let file = match name.split_once(' ') {
+                Some((name, "texts")) => format!("texts/{name}.txt"),
+                Some((name, _)) => format!("plugins/{name}.drip"),
+                None => format!("{name}.drip"),
+            };
+            out += &format!("\n  // {file}\n");
         } else if let Some(which) = line.strip_prefix("--- ") {
             out += if which == "wrong" {
                 "\nWrong:\n"

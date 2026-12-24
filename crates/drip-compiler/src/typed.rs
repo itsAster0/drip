@@ -73,6 +73,55 @@ pub enum Type {
 pub struct App {
     pub files: Vec<File>,
     pub decls: Vec<Decl>,
+    /// All that can be translated.
+    pub words: Vec<Words>,
+    /// Each literal language in a `Language.use("hi")` or a `Language.fill("hi", ..)`.
+    pub(crate) picks: Vec<(usize, Span, String)>,
+    /// Whether a file uses `Language.fill`. Without it, a `tr` knows only what the build gave it.
+    pub(crate) fills: bool,
+    /// Filled in by [`crate::translate`].
+    pub(crate) languages: Vec<Language>,
+}
+
+/// A text that has translations: a `tr(..)`, or the message of an error.
+pub struct Words {
+    pub file: usize,
+    /// The whole call, or the `enum`.
+    pub span: Span,
+    /// As it's written in the source.
+    pub words: String,
+    pub about: String,
+    /// What stands between its braces, each once.
+    pub(crate) values: Vec<String>,
+    /// The value that picks one of the forms.
+    pub(crate) count: Option<usize>,
+    /// The original, with what `one:` says before it.
+    pub(crate) own: Vec<Vec<Part>>,
+    pub message: bool,
+}
+
+impl Words {
+    pub(crate) fn key(&self) -> (String, String) {
+        (self.words.clone(), self.about.clone())
+    }
+}
+
+pub(crate) struct Language {
+    /// Such as `hi` or `pt-BR`.
+    pub name: String,
+    /// The function that picks a form, or an empty text when there is only one.
+    pub rule: &'static str,
+    /// The names of its forms, in the order of what `rule` gives.
+    pub forms: &'static [&'static str],
+    /// By the text and what it's `about`: each form.
+    pub texts: std::collections::HashMap<(String, String), Vec<Vec<Part>>>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Part {
+    Text(String),
+    /// One of the values of the text.
+    Value(usize),
 }
 
 impl App {
@@ -121,13 +170,16 @@ pub struct Decl {
     pub scope: Option<Id>,
     /// It is written inside `scope`, so there is one for each time the scope is open.
     pub member: bool,
+    /// Of something `saved`, or a scope: the names that the phone may still have it under, as [`App::path`] gives them.
+    pub was: Vec<String>,
     pub kind: DeclKind,
 }
 
 pub enum DeclKind {
     Let(Value),
     State {
-        saved: bool,
+        /// Where, for a `saved`.
+        saved: Option<drip_code::Place>,
         value: Value,
         /// Starts again when this changes.
         restart: Option<Body>,
@@ -350,7 +402,8 @@ pub enum StmtKind {
     },
     State {
         local: LocalId,
-        saved: bool,
+        /// Where, for a `saved`.
+        saved: Option<drip_code::Place>,
         value: Expr,
         restart: Option<Expr>,
     },

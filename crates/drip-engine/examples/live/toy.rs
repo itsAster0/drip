@@ -7,12 +7,15 @@ use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Source, Start, State, Value,
 };
 use drip_code::views::{Draws, Held, Told};
-use drip_code::{Checked, Field, Func, Is, Op, Record, Scope, ScopeState, Shape, Type, check};
+use drip_code::{
+    Checked, Field, Func, Is, Op, Place, Record, Scope, ScopeState, Shape, Type, check,
+};
 use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
 use drip_engine::window::{Letters, Window};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// What a function says about the screens. The number in the register is the view, or the answer of `Back`.
 #[derive(Clone, Copy, Debug)]
@@ -214,6 +217,9 @@ impl Frame {
         }
     }
 }
+
+/// The numbers of a test's states and functions are their own names, and all are below this. The other names come after them.
+const OWN: usize = 10_000;
 
 #[derive(Default)]
 pub struct Toy {
@@ -544,22 +550,25 @@ impl Toy {
 impl Interpreter for Toy {
     fn name(&mut self, text: &str) -> u32 {
         let at = self.names.iter().position(|n| n == text);
-        at.unwrap_or_else(|| {
+        let at = at.unwrap_or_else(|| {
             self.names.push(text.into());
             self.names.len() - 1
-        }) as u32
+        });
+        (OWN + at) as u32
     }
 
     fn text(&self, name: u32) -> &str {
-        &self.names[name as usize]
+        static NUMBERS: LazyLock<Vec<String>> =
+            LazyLock::new(|| (0..OWN).map(|n| format!("number {n}")).collect());
+        let name = name as usize;
+        NUMBERS.get(name).unwrap_or_else(|| &self.names[name - OWN])
     }
 
     fn load(&mut self, version: u64, _: Checked) -> Code {
         let module = self.new.take().expect("a module that loads");
-        // The numbers of the test come first, so that they are their own names.
-        while self.names.len() < 1000 {
-            self.names.push(format!("state {}", self.names.len()));
-        }
+        let own = module.states.iter().map(|state| state.1);
+        let mut own = own.chain(module.funcs.iter().map(|func| func.0));
+        assert!(own.all(|number| (number as usize) < OWN));
         let kinds = (1..10).filter(|k| !module.gone.contains(k));
         let kinds = kinds.map(|kind| Kind {
             kind,
@@ -910,7 +919,7 @@ impl Draws for Toy {
         held: &[Held],
         _: Vec<Value>,
     ) -> bool {
-        let view = self.names[start as usize].strip_prefix("view ");
+        let view = self.text(start).strip_prefix("view ");
         let draw = match (view, held) {
             (Some(view), _) => Draw::View(version, view.parse().expect("its number")),
             // The function of a button. It can be gone by now.
@@ -995,6 +1004,7 @@ fn module_of(toy: &Module) -> Checked {
             means: String::new(),
             saved: toy.saved.contains(&name).then_some(shape as u16),
             private: false,
+            place: Place::Files,
             first: place as u32,
         });
         module.funcs.push(Func {
@@ -1287,6 +1297,9 @@ impl App {
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
             Out::Leave => "leave".into(),
+            Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {
+                unreachable!("no toy app says anything")
+            }
         };
         or_dash(said.iter().map(text).collect(), ", ")
     }

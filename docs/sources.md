@@ -75,6 +75,8 @@ a time.
 `value`, `updated` and `old` of a `saved source` have [shapes](saved.md#what-a-saved-looks-like) like any `saved`. After a restart the value is there before
 the first screen, isn't loading, and is as old as it is. [kept.rs](../crates/drip-compiler/tests/kept.rs) tests it.
 
+- **When the app ended in the middle of an event that had set something in it**, it's old at the next start: see
+  [Not sure after a crash](saved.md#not-sure-after-a-crash).
 - **When the phone needs the space**, answers go, those not used for longest first, but [never what the user set](saved.md#limits).
 - **When the type changed** so that the value doesn't fit, it counts as never fetched, whatever its time says.
 - **`drip release` compares its type and its name** with older releases only when a field in it [belongs to the

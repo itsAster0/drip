@@ -174,6 +174,19 @@ impl Phone {
         self.draw()
     }
 
+    /// Answers each `wait`.
+    fn goes_on(&mut self) {
+        let waits = |out: &Out| match out {
+            Out::Start { call, .. } => Some(*call),
+            _ => None,
+        };
+        let calls: Vec<u64> = self.said.0.iter().filter_map(waits).collect();
+        for call in calls {
+            self.live.answer(&mut self.said, call, vec![]);
+        }
+        self.draw();
+    }
+
     fn scroll(&mut self, to: i32) -> usize {
         let mut nodes = self.window.screen.nodes.iter_mut();
         let (id, node) = nodes.find(|it| it.1.scroll.is_some()).unwrap();
@@ -811,6 +824,113 @@ fn main() { go(Home()) }
     assert!(phone.has("answer 1"));
 }
 
+/// What the app said to the one who builds it, in order. Spans are shown with the number of their task.
+fn log(phone: &Phone) -> Vec<String> {
+    let mut all = vec![];
+    for out in &phone.said.0 {
+        match out {
+            Out::Log { text } => all.push(text.clone()),
+            Out::SpanBegan { task, name } => all.push(format!("{name} begins in {task}")),
+            Out::SpanEnded { task } => all.push(format!("one ends in {task}")),
+            Out::Ended { task, end } if *end != End::Done => all.push(format!("{task} {end:?}")),
+            _ => {}
+        }
+    }
+    all
+}
+
+#[test]
+fn a_log_stays_when_its_event_does_not() {
+    let text = r#"
+state count = first()
+state shown = 0
+fn first() -> int { log("first value")  return 1 }
+fn load() -> int! { wait(1s)  fail("no") }
+fn work(n: int) -> int! { log("part {n}")  wait(1s)  log("part {n} is done")  return n }
+screen Home() {
+  log("drawn with {shown}")
+  let sum = span("adding") { count + shown }
+  text("sum {sum}")
+  button("Show") { shown += 1  log("tapped") }
+  button("Undo") {
+    span("undone") { shown += 1  log("before undo")  load() else undo }
+  }
+  button("Both") {
+    span("both") { let a, b = together(work(1), work(2)) else { return } }
+    log("both are done")
+  }
+  button("Bug") {
+    shown += 1
+    log("before the bug")
+    let none: [int] = []
+    shown = none[3]
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    let said = log(&phone);
+    assert_eq!(said[..2], ["first value", "drawn with 0"]);
+    let number = |line: &str| line.rsplit(' ').next().unwrap().to_owned();
+    let task = number(&said[2]);
+    assert_eq!(
+        said[2..],
+        [
+            format!("adding begins in {task}"),
+            format!("one ends in {task}")
+        ]
+    );
+
+    phone.said.0.clear();
+    phone.press("Show", "");
+    let said = log(&phone);
+    assert_eq!(said[..2], ["tapped", "drawn with 1"]);
+
+    // What it changed went back, and what it said didn't. The span ends with its task.
+    phone.said.0.clear();
+    phone.press("Undo", "");
+    phone.goes_on();
+    let said = log(&phone);
+    let task = number(&said[0]);
+    assert_eq!(
+        [&said[..3], &said[5..7]].concat(),
+        [
+            format!("undone begins in {task}"),
+            "before undo".into(),
+            "drawn with 2".into(),
+            format!("{task} Undone"),
+            "drawn with 1".into(),
+        ]
+    );
+    assert!(phone.has("sum 2"));
+
+    // Both parts run inside the span of the task that waits for them.
+    phone.said.0.clear();
+    phone.press("Both", "");
+    phone.goes_on();
+    let said = log(&phone);
+    let task = number(&said[0]);
+    let want = [
+        &format!("both begins in {task}"),
+        "part 1",
+        "part 2",
+        "part 1 is done",
+        "part 2 is done",
+        &format!("one ends in {task}"),
+        "both are done",
+    ];
+    assert_eq!(said, want);
+
+    phone.said.0.clear();
+    let tap = phone
+        .window
+        .press("Bug", "", |node| phone.live.views.parent(node));
+    phone.live.deliver(&mut phone.said, &tap.unwrap()).unwrap();
+    let said = log(&phone);
+    assert_eq!(said[0], "before the bug");
+    assert!(said[1].ends_with(" Bug"), "{said:?}");
+}
+
 /// Each row shows a source of its own, and there are more of them than are kept without a screen.
 const SEATS: &str = r#"
 source seats(of: int): int = load(of)
@@ -898,6 +1018,64 @@ fn a_switch_says_that_it_is_on() {
     line(&phone, green);
 }
 
+fn drag(phone: &mut Phone, node: u32, state: u8, by: f32) {
+    let mut bytes = vec![3];
+    bytes.extend(node.to_le_bytes());
+    bytes.push(state);
+    for number in [by, 0.0, 0.0, 0.0] {
+        bytes.extend(number.to_le_bytes());
+    }
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+}
+
+#[test]
+fn a_slider_grows_to_the_left_where_reading_does() {
+    let mut phone = Phone::new(KIT);
+    let mut window = Window::begins();
+    *window.last_mut().unwrap() = 1;
+    phone.live.deliver(&mut phone.said, &window).unwrap();
+    phone.draw();
+    let mut nodes = phone.window.screen.nodes.iter();
+    let slides = |it: &(&u32, &Shown)| it.1.hears & hears::DRAG_ACROSS != 0;
+    let (&id, node) = nodes.find(slides).expect("a slider");
+    let width = node.place[2] as f32;
+    drag(&mut phone, id, 0, 0.0);
+    drag(&mut phone, id, 1, -width * 0.25);
+    assert!(phone.has("amount 3"), "{}", phone.window.screen);
+}
+
+#[test]
+fn letters_grow_but_not_in_a_symbol() {
+    let mut phone = Phone::new(
+        r#"
+screen Letters() {
+  checkbox(true, "Agree") { on => close(on) }
+  avatar("Ada Lovelace")
+  box(width: 100, height: 40) { text("Wide") }
+}
+fn close(on: bool) { return }
+fn main() { go(Letters()) }
+"#,
+    );
+    let size = |phone: &Phone, what: &str| {
+        let content = phone.window.screen.nodes[&node_of(phone, what)]
+            .content
+            .as_ref();
+        let Some(Content::Text(text)) = content else {
+            unreachable!("it was found by its text");
+        };
+        text.pieces[0].style.size
+    };
+    let sizes = |phone: &Phone| ["Agree", "Wide", "✓", "AL"].map(|it| size(phone, it));
+    assert_eq!(sizes(&phone), [16.0, 16.0, 13.0, 16.0]);
+    let mut window = Window::begins();
+    window[13..17].copy_from_slice(&2.0f32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &window).unwrap();
+    phone.draw();
+    assert_eq!(sizes(&phone), [32.0, 32.0, 13.0, 16.0]);
+}
+
 #[test]
 fn a_finger_moves_a_slider() {
     let mut phone = Phone::new(KIT);
@@ -906,16 +1084,7 @@ fn a_finger_moves_a_slider() {
         .find(|it| it.1.hears & hears::DRAG_ACROSS != 0)
         .expect("a slider");
     let width = node.place[2] as f32;
-    let drag = |phone: &mut Phone, state: u8, by: f32| {
-        let mut bytes = vec![3];
-        bytes.extend(id.to_le_bytes());
-        bytes.push(state);
-        for number in [by, 0.0, 0.0, 0.0] {
-            bytes.extend(number.to_le_bytes());
-        }
-        phone.live.deliver(&mut phone.said, &bytes).unwrap();
-        phone.draw();
-    };
+    let drag = |phone: &mut Phone, state: u8, by: f32| drag(phone, id, state, by);
     assert!(phone.has("amount 0.5"));
     drag(&mut phone, 0, 0.0);
     drag(&mut phone, 1, width * 0.25);
@@ -942,6 +1111,9 @@ fn a_dialog_lies_over_the_screen() {
     let place: Vec<_> = top.map(|it| it.1.place).collect();
     assert_eq!(place, [[0, 0, 400, 800]; 2], "{}", phone.window.screen);
     assert!(phone.has("Really?") && phone.has("amount 0.5"));
+    // A screen reader hears that nothing behind it can be reached.
+    let mut nodes = phone.window.screen.nodes.values();
+    assert!(nodes.any(|it| it.says.state == 32));
     // The phone's back closes the dialog and not the screen.
     phone.back();
     assert!(!phone.has("Really?") && phone.has("amount 0.5"));
@@ -958,6 +1130,59 @@ fn a_dialog_lies_over_the_screen() {
     phone.live.deliver(&mut phone.said, &bytes).unwrap();
     phone.draw();
     assert!(!phone.has("Really?"));
+}
+
+/// Otherwise a tap that is meant for a tab would hit the toast.
+#[test]
+fn a_toast_stands_above_a_bar() {
+    let mut phone = Phone::new(
+        r#"
+        state at = 0
+        state bar = true
+        screen Home() {
+          column(height: .fill, width: .fill) {
+            column(height: .fill) {
+              button("Save") { toast("Saved") }
+              button("Without") { bar = false }
+            }
+            if bar { tab_bar(["One", "Two"], at) { new => at = new } }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let window = |keyboard: i32| {
+        let mut event = Window::begins();
+        // After the size, the unit, the font and four edges, of which the last is what the phone's bar takes.
+        event[29..33].copy_from_slice(&24i32.to_le_bytes());
+        event[33..37].copy_from_slice(&keyboard.to_le_bytes());
+        event
+    };
+    let edges = |phone: &Phone, what: &str| {
+        let mut at = Some(node_of(phone, what));
+        let height = phone.window.screen.nodes[&at.unwrap()].place[3];
+        let mut top = 0;
+        while let Some(id) = at {
+            top += phone.window.screen.nodes[&id].place[1];
+            at = phone.window.screen.nodes[&id].parent;
+        }
+        (top, top + height)
+    };
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Save", "");
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(tabs.1 <= 800 - 24, "{}", phone.window.screen);
+    assert!(toast.1 < tabs.0, "{}", phone.window.screen);
+    // The keyboard pushes both up.
+    phone.live.deliver(&mut phone.said, &window(300)).unwrap();
+    phone.draw();
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(toast.1 < tabs.0 && tabs.1 <= 500, "{}", phone.window.screen);
+    // Without a bar it goes to the bottom.
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Without", "");
+    let toast = edges(&phone, "Saved");
+    assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
 }
 
 /// The node with this text.
@@ -1061,4 +1286,32 @@ fn a_row_moves_out_when_its_item_is_gone() {
     assert!(!phone.window.shows("Bob") && phone.window.shows("Cid"));
     phone.press("More", "");
     assert!(phone.window.shows("Dan"));
+}
+
+#[test]
+fn a_wide_window_has_other_looks_and_no_less_state() {
+    let before = "look card.side { width: 100  wide { width: 300 } }\nscreen A() {\n  state open = false\n  \
+        card(.side) { text(\"Side\") }\n  button(\"Open\") { open = true }\n  if open { text(\"Opened\") }\n}\nfn main() { go(A()) }";
+    let mut phone = Phone::new(before);
+    let side = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.values();
+        nodes.any(|it| it.place[2] == 300)
+    };
+    phone.press("Open", "");
+    assert!(!side(&phone));
+    let resize = |phone: &mut Phone, width| {
+        let event = Window::sized(width);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw()
+    };
+    // Only looks, so no view runs again.
+    assert_eq!(resize(&mut phone, 600), 0);
+    assert!(side(&phone) && phone.has("Opened"));
+    // A new version that asks for it knows at once, although the window has the same size.
+    phone.update(&before.replace("if open {", "if App.wide { text(\"Wide\") }\n  if open {"));
+    assert!(phone.has("Wide") && phone.has("Opened"));
+    assert!(resize(&mut phone, 599) > 0);
+    assert!(!phone.has("Wide") && !side(&phone) && phone.has("Opened"));
+    // Another height, such as that of a keyboard, tells the app nothing.
+    assert_eq!(resize(&mut phone, 500), 0);
 }

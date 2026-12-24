@@ -392,7 +392,7 @@ fn jump(ins: &Ins) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Effect, Record, Scope, ScopeState, Start, check};
+    use crate::{Effect, Place, Record, Scope, ScopeState, Start, check};
 
     const NOT_LENDABLE: &str = "an input is lent from a register of the call";
 
@@ -463,6 +463,7 @@ mod tests {
                 means: "".into(),
                 saved: None,
                 private: false,
+                place: Place::Files,
                 first: 6,
             }],
             effects: vec![Effect {

@@ -3,6 +3,7 @@ package drip.renderer
 import android.content.Context
 import android.graphics.Paint
 import android.graphics.Typeface
+import android.icu.text.BreakIterator
 import android.os.Build
 import android.text.Layout
 import android.text.SpannableStringBuilder
@@ -19,7 +20,13 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 /** A text that is laid out. It is measured on the engine's thread and drawn on the main one, without a second layout. */
-internal class Lines(val paragraph: Paragraph, val layout: StaticLayout, private val given: Int, private val side: Int) {
+internal class Lines(
+    val paragraph: Paragraph,
+    val layout: StaticLayout,
+    private val given: Int,
+    private val side: Int,
+    shrunk: Boolean,
+) {
     val width: Int
 
     /** What it says. The text of [layout] can have a letter more. */
@@ -38,7 +45,8 @@ internal class Lines(val paragraph: Paragraph, val layout: StaticLayout, private
         for (line in 0 until layout.lineCount) widest = max(widest, layout.getLineMax(line))
         width = ceil(widest).toInt()
         val last = layout.lineCount - 1
-        whole = layout.getEllipsisCount(last) == 0 &&
+        // With more space, smaller letters could be larger again.
+        whole = !shrunk && layout.getEllipsisCount(last) == 0 &&
             layout.lineCount == words.count { it == '\n' } + 1
     }
 
@@ -65,7 +73,12 @@ internal class Texts(private val context: Context, private val colours: Colours)
     @Volatile
     var mirrored = context.resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
 
+    /** How much larger the user wants letters. The main thread sets it. */
+    @Volatile
+    var larger = context.resources.configuration.fontScale
+
     private var madeMirrored = false
+    private val breaks = BreakIterator.getLineInstance()
     private val faces = HashMap<Triple<String, Int, Boolean>, Typeface>()
 
     // A screen is measured first and shown afterwards, so this has to hold the texts of a few screens.
@@ -95,18 +108,43 @@ internal class Texts(private val context: Context, private val colours: Colours)
         return lines
     }
 
+    /**
+     * Letters that the user made larger can be too large for a word in a narrow place. They shrink until the word fits, because half a word is
+     * harder to read than a smaller one. They never get smaller than the app wrote them.
+     */
     private fun layOut(paragraph: Paragraph, space: Int): Lines {
+        val lines = layOut(paragraph, space, 1f)
+        val larger = larger
+        if (space <= 0 || larger <= 1f || lines.layout.lineCount < 2) return lines
+        val text = lines.layout.text
+        breaks.setText(text.toString())
+        if ((0 until lines.layout.lineCount - 1).all { breaks.isBoundary(lines.layout.getLineEnd(it)) }) return lines
+        var widest = 0f
+        var start = breaks.first()
+        while (true) {
+            val end = breaks.next()
+            if (end == BreakIterator.DONE) break
+            var letters = end
+            while (letters > start && text[letters - 1].isWhitespace()) letters--
+            widest = max(widest, Layout.getDesiredWidth(text, start, letters, lines.layout.paint))
+            start = end
+        }
+        // Widths don't shrink evenly, as letters are fitted to pixels.
+        return layOut(paragraph, space, (space / widest * 0.98f).coerceIn(1 / larger, 1f))
+    }
+
+    private fun layOut(paragraph: Paragraph, space: Int, part: Float): Lines {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
         val only = paragraph.pieces.singleOrNull()
         val style = only?.style ?: paragraph.style
-        setUp(paint, style, face(style))
+        setUp(paint, style, face(style), part)
 
         val side = when {
             paragraph.align == 1 -> Lines.CENTRE
             (paragraph.align == 0) != madeMirrored -> Lines.LEFT
             else -> Lines.RIGHT
         }
-        val text = text(paragraph, side)
+        val text = text(paragraph, side, part)
         val width = if (space >= 0) space else ceil(Layout.getDesiredWidth(text, paint)).toInt() + 1
         val builder = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
             .setIncludePad(false)
@@ -119,11 +157,11 @@ internal class Texts(private val context: Context, private val colours: Colours)
         }
         // Without it, letters of a taller font such as Arabic run into the line above.
         if (Build.VERSION.SDK_INT >= 28) builder.setUseLineSpacingFromFallbacks(true)
-        return Lines(paragraph, builder.build(), width, side)
+        return Lines(paragraph, builder.build(), width, side, shrunk = part < 1f)
     }
 
     /** The plain text when one style says it all. Android draws that quicker than a text with spans. */
-    private fun text(paragraph: Paragraph, side: Int): CharSequence {
+    private fun text(paragraph: Paragraph, side: Int, part: Float): CharSequence {
         val pieces = paragraph.pieces
         var plain = if (pieces.size == 1) pieces[0].text else buildString { pieces.forEach { append(it.text) } }
         val heights = if (pieces.isEmpty()) paragraph.style.lineHeight > 0 else pieces.any { it.style.lineHeight > 0 }
@@ -137,12 +175,12 @@ internal class Texts(private val context: Context, private val colours: Colours)
             var start = 0
             for (piece in pieces) {
                 val end = start + piece.text.length
-                val span = PieceSpan(piece.style, face(piece.style), colours)
+                val span = PieceSpan(piece.style, face(piece.style), part, colours)
                 if (end > start) text.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 start = end
             }
         }
-        if (heights) text.setSpan(LineHeights(paragraph), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
+        if (heights) text.setSpan(LineHeights(paragraph, part), 0, text.length, Spanned.SPAN_INCLUSIVE_INCLUSIVE)
         if (turns) {
             var start = 0
             while (start < text.length) {
@@ -188,10 +226,10 @@ internal class Texts(private val context: Context, private val colours: Colours)
     companion object {
         private const val FREE = Int.MAX_VALUE
 
-        /** Everything of a style but its colour, which can change without a layout. */
-        fun setUp(paint: TextPaint, style: Style, face: Typeface) {
+        /** Everything of a style but its colour, which can change without a layout. [part] makes the letters smaller. */
+        fun setUp(paint: TextPaint, style: Style, face: Typeface, part: Float = 1f) {
             paint.typeface = face
-            paint.textSize = style.size
+            paint.textSize = style.size * part
             paint.letterSpacing = style.spacing / style.size
             paint.isUnderlineText = style.bits and 1 != 0
             paint.isStrikeThruText = style.bits and 2 != 0
@@ -199,18 +237,19 @@ internal class Texts(private val context: Context, private val colours: Colours)
     }
 }
 
-private class PieceSpan(private val style: Style, private val face: Typeface, private val colours: Colours) :
-    MetricAffectingSpan() {
-    override fun updateMeasureState(paint: TextPaint) = Texts.setUp(paint, style, face)
+private class PieceSpan(
+    private val style: Style, private val face: Typeface, private val part: Float, private val colours: Colours,
+) : MetricAffectingSpan() {
+    override fun updateMeasureState(paint: TextPaint) = Texts.setUp(paint, style, face, part)
 
     override fun updateDrawState(paint: TextPaint) {
-        Texts.setUp(paint, style, face)
+        Texts.setUp(paint, style, face, part)
         paint.color = colours.of(style.colour)
     }
 }
 
 /** Gives each line the height that its pieces ask for, with the letters in the middle of it. */
-private class LineHeights(private val paragraph: Paragraph) : LineHeightSpan {
+private class LineHeights(private val paragraph: Paragraph, private val part: Float) : LineHeightSpan {
     override fun chooseHeight(
         text: CharSequence, start: Int, end: Int, spanStart: Int, lineTop: Int, metrics: Paint.FontMetricsInt,
     ) {
@@ -230,5 +269,5 @@ private class LineHeights(private val paragraph: Paragraph) : LineHeightSpan {
         metrics.bottom = metrics.descent
     }
 
-    private fun wanted(style: Style, natural: Int) = if (style.lineHeight > 0) style.lineHeight else natural.toFloat()
+    private fun wanted(style: Style, natural: Int) = if (style.lineHeight > 0) style.lineHeight * part else natural.toFloat()
 }

@@ -1,0 +1,100 @@
+// The courses of a student, and a page for each.
+use http
+needs Http("campus.example.com")
+
+pub type CourseId = new text
+
+pub type Course {
+  key id: CourseId
+  name: text
+  teacher: text
+  slot: text
+  room: text
+}
+
+pub source courses: [Course] = fetch_courses() fresh for 6h
+
+/// One course in each line: its id, name, teacher, slot and room.
+pub fn read_courses(body: text) -> [Course]! {
+  var found: [Course] = []
+  for line in body.split("\n") {
+    let parts = line.split(";")
+    if parts.len != 5 { fail("The list of courses can't be read") }
+    found.push(Course {
+      id: CourseId(parts[0])
+      name: parts[1]
+      teacher: parts[2]
+      slot: parts[3]
+      room: parts[4]
+    })
+  }
+  return found
+}
+
+pub fn fetch_courses() -> [Course]! {
+  let page = Http.get("/courses") else fail
+  let found = read_courses(page.body) else fail
+  return found
+}
+
+/// The id of the course with this name.
+fn id_of(name: text) -> CourseId {
+  for course in courses.value {
+    if course.name == name { return course.id }
+  }
+  return CourseId("")
+}
+
+view CourseCard(course: Course) {
+  card {
+    tap { go(CourseDetail(id_of(course.name))) }
+    text(course.name, .title)
+    text("Slot {course.slot}")
+  }
+}
+
+pub screen Courses() {
+  column(pad: 16, gap: 8, height: .fill) {
+    text("Your courses", .title)
+    page(courses, empty: "No courses yet") { all =>
+      list(all) { course => CourseCard(course) }
+    }
+  }
+}
+
+pub screen CourseDetail(id: CourseId) {
+  column(pad: 16, gap: 8) {
+    if let course = courses.value.find(id) {
+      text(course.name, .title)
+      text(course.teacher)
+      text("Room {course.room}")
+    } else {
+      text("This course isn't in your list")
+    }
+    button("Back") { back() }
+  }
+}
+
+theme Base {
+  colors { card: #FFFFFF  ink: #16181D }
+  fonts { title: font("Sans", 20, bold: true) }
+}
+
+look card { fill: .card  pad: 12  corners: 12 }
+look text.title { font: .title }
+
+test "a tap opens the page of a course" {
+  answer(Http.get, http.Page { body: "a1;Algebra;Dr. Rao;A1;101\nb1;Botany;Dr. Sen;B1;202", status: 200 })
+  open(Courses())
+  press("Botany")
+  check(shows("Dr. Sen"))
+  check(shows("Room 202"))
+  press("Back")
+  check(shows("Your courses"))
+}
+
+test "a list that can't be read is an error" {
+  answer(Http.get, http.Page { body: "Sign in first", status: 200 })
+  open(Courses())
+  check(shows("The list of courses can't be read"))
+}

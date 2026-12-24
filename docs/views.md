@@ -83,7 +83,10 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
 
 **`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds, also when the clock is set back. A new one
-takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`.
+takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`. It stands above
+the keyboard and above a bar at the bottom of the screen, so a tap meant for a tab reaches it. **What a bar is** needs no name: all that
+comes after the part of a `column` that takes the rest of the height, as under a `list`. So a button of one's own that stays at the
+bottom counts as well as a `tab_bar`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
@@ -93,6 +96,7 @@ drawn, and reads `state` new each time. A button takes no second tap while its t
 **A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
 the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
 it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
+The enter key runs its `submit`, and the keyboard stays for the next line of a chat. Without a `submit`, that key ends the typing.
 
 ## Parts made from others
 
@@ -106,6 +110,12 @@ it sets anything loses nothing that was typed meanwhile. A tap on its edge puts 
 | `slide(value, from, to)` | A finger that moves across the part around it changes the number. How far it went counts and not where it began, so a touch alone changes nothing |
 | `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
 
+- **What a screen reader needs is a part of each control.** `slider(n, about: "Volume")` and `progress(n, "Loaded")` have no words of their own, so
+  `about` is their name. A tick, the letters of an `avatar` and what lies behind a dialog aren't read.
+- **Sideways means forwards.** Where reading goes from right to left, a slider fills from the right, and a finger to the left makes it more.
+- **Letters grow as the user wants, in two cases less.** In a part with a fixed size below 48 in both directions they stay as they are, because it's a
+  symbol, such as a tick or initials. And where a word has no room, the renderer makes the text smaller until no word is broken, but
+  never smaller than the app wrote it.
 - **`says` is for everyone**, because an app has switches of its own too. `above` and `slide` stay in the language until behaviours do that.
 - **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
   one's own views as for `badge`. The box is outside of the view, so a `says` at the top of the view
@@ -315,11 +325,10 @@ the last one, the app is left.
 - **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet. `pager`, which needs places to rest.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet. `loading` stands still until there is motion.
-- **Screen readers** can't move a slider, and still find what is behind a dialog.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
   a field is for and for the name of the enter key come in step 9.
-- **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
+- **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#tracks):** `steps`, `over` and `follow`, `move`, `move_down` and `rotate`, and `list(scroll:)`. They need new bytes, and the renderer on
   the phone has to follow them. A row that goes to another place in its list is made again there, so it doesn't move yet.

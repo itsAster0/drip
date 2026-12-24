@@ -1,8 +1,8 @@
 //! A module as bytes, by `docs/module.md`.
 
 use crate::{
-    Case, Effect, Field, Func, Ins, Is, Module, Op, Part, Record, Refused, Scope, ScopeState,
-    Shape, Source, Start, Type,
+    Case, Effect, Field, Func, Ins, Is, Module, Of, Op, Part, Place, Record, Refused, Scope,
+    ScopeState, Shape, Source, Start, Type, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
@@ -150,6 +150,7 @@ pub fn encode(module: &Module) -> Vec<u8> {
         text(out, &state.means);
         maybe(out, state.saved.as_ref(), u16_out);
         out.push(u8::from(state.private));
+        out.push(state.place as u8);
         u32_out(out, &state.first);
     });
     list(&mut out, &module.shapes, |out, shape| {
@@ -222,6 +223,15 @@ pub fn encode(module: &Module) -> Vec<u8> {
     list(&mut out, &module.groups, |out, parts| {
         list(out, parts, u32_out);
     });
+    list(&mut out, &module.was, |out, was| {
+        let (case, at) = match was.of {
+            Of::Scope(kind) => (0, kind.into()),
+            Of::State(at) => (1, at),
+        };
+        out.push(case);
+        u32_out(out, &at);
+        text(out, &was.name);
+    });
     list(&mut out, &module.ints, |out, n| out.extend(n.to_le_bytes()));
     list(&mut out, &module.nums, |out, n| {
         out.extend(n.to_bits().to_le_bytes());
@@ -293,13 +303,14 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                 many: r.bool()?,
             })
         })?,
-        states: r.list(16, |r| {
+        states: r.list(17, |r| {
             Ok(ScopeState {
                 scope: r.u16()?,
                 name: r.text()?,
                 means: r.text()?,
                 saved: r.maybe(Reader::u16)?,
                 private: r.bool()?,
+                place: r.place()?,
                 first: r.u32()?,
             })
         })?,
@@ -339,6 +350,17 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
             })
         })?,
         groups: r.list(4, |r| r.list(4, Reader::u32))?,
+        was: r.list(9, |r| {
+            let (is_state, at) = (r.bool()?, r.u32()?);
+            let kind = u16::try_from(at).map(Of::Scope);
+            Ok(Was {
+                of: match is_state {
+                    true => Of::State(at),
+                    false => kind.map_err(|_| r.refused("there is no such kind of scope"))?,
+                },
+                name: r.text()?,
+            })
+        })?,
         ints: r.list(8, |r| Ok(i64::from_le_bytes(r.take()?)))?,
         nums: r.list(8, |r| Ok(f64::from_bits(u64::from_le_bytes(r.take()?))))?,
         texts: r.list(4, Reader::text)?,
@@ -494,6 +516,12 @@ impl Reader<'_> {
         }
     }
 
+    fn place(&mut self) -> Result<Place, Refused> {
+        let [place] = self.take()?;
+        let place = Place::ALL.get(usize::from(place)).copied();
+        place.ok_or_else(|| self.refused("a place for saved values is unknown"))
+    }
+
     fn ins(&mut self) -> Result<Ins, Refused> {
         let [op, a, b, c] = self.take()?;
         let Some(&op) = OPS.get(usize::from(op)) else {
@@ -543,6 +571,7 @@ mod tests {
                 means: "Login?".into(),
                 saved: Some(0x0102),
                 private: true,
+                place: Place::Cache,
                 first: 0x0102_0304,
             }],
             shapes: shapes(),
@@ -584,6 +613,16 @@ mod tests {
                 changed: vec![0x0102_0304],
             }],
             groups: vec![vec![], vec![1, 0x0102_0304]],
+            was: vec![
+                Was {
+                    of: Of::Scope(1),
+                    name: "User".into(),
+                },
+                Was {
+                    of: Of::State(0x0102_0304),
+                    name: "sign_in".into(),
+                },
+            ],
             ints: vec![i64::MIN, -1],
             nums: vec![-0.0, f64::INFINITY],
             texts: vec!["".into(), "é🙂".into()],
@@ -702,6 +741,7 @@ mod tests {
                 means: "m".into(),
                 saved: Some(0x0102),
                 private: true,
+                place: Place::Cache,
                 first: 3,
             }],
             shapes: shapes(),
@@ -729,6 +769,16 @@ mod tests {
                 changed: vec![8],
             }],
             groups: vec![vec![6]],
+            was: vec![
+                Was {
+                    of: Of::Scope(1),
+                    name: "O".into(),
+                },
+                Was {
+                    of: Of::State(2),
+                    name: "o".into(),
+                },
+            ],
             ints: vec![-2],
             nums: vec![1.0],
             texts: vec!["é".into()],
@@ -754,7 +804,7 @@ mod tests {
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
-            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x03\0\0\0",
+            b"\x01\0\0\0\x02\x01\x01\0\0\0s\x01\0\0\0m\x01\x02\x01\x01\x02\x03\0\0\0",
             b"\x06\0\0\0",
             b"\x01\0\0\0\x04\0\x00\x03\0\0\0int",
             b"\0\0\0\0\x01\x05\0",
@@ -771,6 +821,8 @@ mod tests {
             b"\x07\0\0\0",
             b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
+            b"\x02\0\0\0\0\x01\0\0\0\x01\0\0\0O",
+            b"\x01\x02\0\0\0\x01\0\0\0o",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
             b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
             b"\x01\0\0\0\x02\0\0\0\xc3\xa9",
@@ -832,7 +884,7 @@ mod tests {
             assert_eq!(why(&set(8, &one)), "an unused part of a type isn't 0");
         }
         let text = [1, 0, 0, 0, 1, 0, 0, 0, 0xff];
-        assert_eq!(why(&set(52, &text)), "a text isn't UTF-8");
+        assert_eq!(why(&set(56, &text)), "a text isn't UTF-8");
         // pauses, sets, inside and the first of `lent`
         for wrong in [1, 2, 3, 8] {
             let mut func = [0; 21];
@@ -840,7 +892,7 @@ mod tests {
             func[4] = 1;
             func[wrong] = 2;
             let one = [&[1, 0, 0, 0][..], &func].concat();
-            assert_eq!(why(&set(56, &one)), "a yes or no isn't 1 or 0", "{wrong}");
+            assert_eq!(why(&set(60, &one)), "a yes or no isn't 1 or 0", "{wrong}");
         }
         let mut code = encode(&Module {
             funcs: vec![Func {

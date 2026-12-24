@@ -345,6 +345,8 @@ pub struct Tree {
     gone: Vec<Id>,
     unit: f32,
     window: [i32; 2],
+    /// What the bars of the phone and the keyboard cover: left, top, right, bottom.
+    covered: [i32; 4],
     right_to_left: bool,
     colors: Field<Vec<u32>>,
     /// How many places in the table of colours were ever used, and how many the renderer has.
@@ -467,6 +469,7 @@ impl Tree {
             gone: Vec::new(),
             unit: 1.0,
             window: [0; 2],
+            covered: [0; 4],
             right_to_left: false,
             colors: Field::new(Vec::new()),
             colors_used: 0,
@@ -588,11 +591,16 @@ impl Tree {
         if above + self.height(n) > MAX_DEPTH {
             return Err(Refused::TooDeep);
         }
+        let was = self.nodes[n].parent;
         self.unlink(id);
         let kids = &mut self.nodes[p].kids;
         kids.insert(index.min(kids.len()), id);
         self.nodes[n].parent = parent;
         self.mark_dirty(parent);
+        if (was == WINDOW) != (parent == WINDOW) {
+            // Only there does it keep clear of the bars.
+            self.mark_dirty(id);
+        }
         self.mark_regroup(parent);
         Ok(())
     }
@@ -808,6 +816,11 @@ impl Tree {
         self.unit
     }
 
+    /// As it was told: left, top, right, bottom.
+    pub fn covered(&self) -> [i32; 4] {
+        self.covered
+    }
+
     /// The renderer has this value already, so it isn't sent back.
     fn typed(&mut self, id: Id, run: u32, value: &str) -> Result<(), Refused> {
         let n = self.known(id)?;
@@ -939,6 +952,20 @@ impl Tree {
         }
     }
 
+    /// What the bars of the phone and the keyboard cover, in pixels: left, top, right, bottom. What lies on the window goes on behind them, and
+    /// what is inside keeps clear of them.
+    pub fn set_covered(&mut self, covered: [i32; 4]) {
+        let covered = covered.map(|side| side.clamp(0, 1_000_000));
+        if self.covered == covered {
+            return;
+        }
+        self.covered = covered;
+        self.mark_dirty(WINDOW);
+        for at in 0..self.kids(WINDOW).len() {
+            self.mark_dirty(self.kids(WINDOW)[at]);
+        }
+    }
+
     pub fn set_colors<C: IntoIterator<Item = u32, IntoIter: Clone>>(&mut self, colors: C) {
         let colors = colors.into_iter();
         if !self.colors.now.iter().copied().eq(colors.clone()) {
@@ -1001,6 +1028,44 @@ impl Tree {
     /// x and y in pixels from the left and the top of the parent, after `layout`.
     pub fn at(&self, id: Id) -> Option<[i32; 2]> {
         self.known(id).ok().map(|n| self.nodes[n].at)
+    }
+
+    /// How much of the window a bar at the bottom of this page takes, in pixels and with what the phone covers there. A bar is what comes after the
+    /// part of a column that takes all the room that is left, after `layout`. More than half of the window is no bar.
+    pub fn bar(&self, page: Id) -> i32 {
+        let (mut at, mut top) = (page, 0);
+        while let Ok(n) = self.known(at) {
+            let node = &self.nodes[n];
+            top += node.at[Y];
+            let grows = |&kid: &Id| {
+                let kid = &self.nodes[slot(kid)];
+                let scrolls = matches!(kid.kind, Some(Kind::Scroll { across: false }));
+                scrolls
+                    || matches!(kid.values.size[Y], Size::Fill(_))
+                    || kid.kind == Some(Kind::Space)
+            };
+            let found = match node.kind {
+                Some(Kind::Scroll { .. } | Kind::Row) | None => return 0,
+                Some(Kind::Column | Kind::Box) => node.kids.iter().rposition(grows),
+                Some(_) => None,
+            };
+            let last = node.kids.len().wrapping_sub(1);
+            at = match (found, &node.kids[..]) {
+                (Some(found), kids) if found < last => {
+                    top += self.nodes[slot(kids[found + 1])].at[Y];
+                    let bar = self.window[Y] - top;
+                    return if bar * 2 < self.window[Y] {
+                        bar.max(0)
+                    } else {
+                        0
+                    };
+                }
+                (Some(found), kids) => kids[found],
+                (None, &[only]) => only,
+                (None, _) => return 0,
+            };
+        }
+        0
     }
 
     /// How many nodes were worked out, over the whole life of the tree. One counts again for each pass that has to work

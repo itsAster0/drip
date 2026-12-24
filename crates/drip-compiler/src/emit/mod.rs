@@ -9,7 +9,7 @@ mod shapes;
 use crate::ir::{self, FuncId, Place, Slot};
 use crate::lower::Tables;
 use crate::lower::types::Types;
-use drip_code::{Ins, Module, Op, Type as Raw};
+use drip_code::{Ins, Module, Of, Op, Type as Raw, Was};
 use live::{Live, can_lend};
 use select::{K, Selected};
 use std::collections::{HashMap, HashSet};
@@ -77,6 +77,7 @@ pub fn module(
         starts: vec![],
         sources: vec![],
         groups: vec![],
+        was: vec![],
         ints: consts.ints,
         nums: consts.nums,
         texts: consts.texts,
@@ -369,6 +370,17 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
     starts.sort_by_key(|&start| tables.starts[start].after);
     starts.splice(first..first, again);
 
+    let olds = states.iter().enumerate();
+    module.was = olds
+        .flat_map(|(at, &state)| {
+            let was = tables.states[state].was.iter();
+            was.map(move |old| (at, old))
+        })
+        .map(|(at, old)| Was {
+            of: Of::State(at as u32),
+            name: old.clone(),
+        })
+        .collect();
     module.states = states
         .iter()
         .map(|&at| &tables.states[at])
@@ -378,6 +390,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             means: state.means.clone(),
             saved: state.saved,
             private: state.private,
+            place: state.place,
             first: func(state.first),
         })
         .collect();
@@ -557,6 +570,16 @@ fn used_types(module: &mut Module, types: &Types) {
             many: types.is_many(scope),
         })
         .collect();
+    let kinds = types.scopes.iter().zip(&scopes[1..]);
+    let kinds = kinds.filter(|(_, used)| **used).zip(1..);
+    let olds = kinds.flat_map(|((&scope, _), kind)| {
+        let was = types.app.decls[scope].was.iter();
+        was.map(move |old| Was {
+            of: Of::Scope(kind),
+            name: old.clone(),
+        })
+    });
+    module.was.extend(olds);
     for state in &mut module.states {
         state.scope = kind(state.scope);
     }
