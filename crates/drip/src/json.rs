@@ -1,6 +1,6 @@
 //! What the command knows, as JSON.
 
-use drip_compiler::{Docs, Error, Place, Span, place};
+use drip_compiler::{Docs, Error, NOT_YET, Place, Span, place};
 
 fn text(value: &str) -> String {
     let mut out = String::from("\"");
@@ -49,7 +49,8 @@ pub fn message(error: &Error, files: &[(&str, &str)]) -> String {
     format!(
         "{{\"code\":\"{}\",\"warning\":{},{},\"message\":{},\"fix\":{},\"edits\":{},\"notes\":{}}}",
         error.code,
-        error.warning,
+        // What can't run yet is no mistake either.
+        error.warning || error.code == NOT_YET,
         at(files, error.file, error.span),
         text(&error.message),
         or_null(error.fix.as_deref()),

@@ -27,7 +27,7 @@ use std::rc::Rc;
 use types::{Shared, Types};
 
 /// Something of the language that has no instruction and no way around it yet.
-pub(crate) const NOT_YET: &str = "E100";
+pub const NOT_YET: &str = "E100";
 /// Something that is larger than a module can hold.
 pub(crate) const TOO_LARGE: &str = "E101";
 /// A mistake of the compiler.

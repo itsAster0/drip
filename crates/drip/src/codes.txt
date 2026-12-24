@@ -716,8 +716,8 @@ fn pick() { Language.use("hi") }
 Save
   = सेव करें
 === E100 This can't run yet
-The code is right, but a part of the language that it uses isn't built yet, such as motion. `drip check`
-doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
+The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
+that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
 --- wrong
 screen Home() { canvas() }
 fn main() { go(Home()) }
