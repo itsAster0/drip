@@ -145,12 +145,12 @@ pub enum Runs<'a> {
     Releases(Inside),
 }
 
-/// Works until the inbox is closed or the user leaves the app. What came before the close is still done, but not shown: Android
+/// Works until the inbox is closed, or until it has neither a screen nor a job. What came before the close is still done, but not shown: Android
 /// tells of the background and closes the app right after it, and a script may save something then. An error says why it can't go on. All that
 /// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
 ///
-/// Without a `screen` it's here for the jobs that wait in the inbox, and ends after the last one. When the app opens meanwhile, its renderer
-/// takes over and the engine goes on as any other.
+/// Without a `screen` it's here for the jobs that wait in the inbox. The screen goes when the user leaves, and comes when the app opens
+/// meanwhile: then its renderer takes over.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
     runs: Runs,
@@ -194,6 +194,8 @@ pub fn run<P: Plugins + 'static>(
     let name = release.as_ref().map(Running::name).unwrap_or_default();
     let mut app = App::new(module, Some(saved), now(), Some(rust), name, phone);
     let mut most = None;
+    // The screen is gone, and the phone doesn't know yet whether the engine goes on.
+    let mut left = false;
     loop {
         let (mut all, closed) = inbox.take(most);
         if closed && all.is_empty() {
@@ -224,8 +226,11 @@ pub fn run<P: Plugins + 'static>(
                         if let (News::Drawn, Some(release)) = (&news, &mut release) {
                             release.drawn();
                         }
+                        if news == News::Leaves && screen {
+                            (screen, left) = (false, true);
+                        }
                         if news == News::Renderer && !screen {
-                            screen = true;
+                            (screen, left) = (true, false);
                             if let Some(release) = &mut release {
                                 release.opens(began.elapsed());
                             }
@@ -243,7 +248,14 @@ pub fn run<P: Plugins + 'static>(
             }
         }
         app.work(phone);
-        if app.done || closed {
+        if std::mem::take(&mut app.done) && screen {
+            (screen, left) = (false, true);
+            app.leaves(phone);
+        }
+        // A release that nobody has seen is held back, so what a job saves would be lost. It ends with its screen.
+        if closed || left && release.as_ref().is_some_and(Running::is_unsure) {
+            // Whoever sends something from now on needs another engine.
+            inbox.close();
             break;
         }
         if screen {
@@ -252,6 +264,13 @@ pub fn run<P: Plugins + 'static>(
             phone.is_well()?;
             if !app.has_jobs() && inbox.ends() {
                 break;
+            }
+            if std::mem::take(&mut left) {
+                app.flush(phone);
+                if let Some(release) = &mut release {
+                    release.ended(&mut |it| phone.say(it));
+                }
+                phone.say(&Say::Left);
             }
         }
         if let Some(release) = &mut release {

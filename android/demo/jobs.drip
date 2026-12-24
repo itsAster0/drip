@@ -11,6 +11,7 @@ job Count(every: 1h) { done += 1 }
 // Until the user presses the button.
 job Slow(every: 1h) {
   slow = "begins"
+  enough = false
   while !enough { wait(100ms) }
   slow = "over"
   done += 1

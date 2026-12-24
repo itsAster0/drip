@@ -28,6 +28,8 @@ pub enum News {
     Edit(Vec<u8>),
     /// The phone has time for something that the app made with a word. [`Say::Worked`] is the answer.
     Job(Job),
+    /// The user has left for good. The engine only goes on while it has a job.
+    Leaves,
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,6 +74,8 @@ pub enum Say<'a> {
     First,
     /// A job is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
     Worked { number: u64, why: Option<&'a str> },
+    /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
+    Left,
 }
 
 /// What the download needs next.
@@ -128,6 +132,7 @@ pub fn write(say: &Say) -> Vec<u8> {
             out.push(u8::from(why.is_none()));
             put_text(&mut out, why.unwrap_or_default());
         }
+        Say::Left => out.push(9),
     }
     out
 }
@@ -248,6 +253,7 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
             most: Duration::from_millis(u64::from_le_bytes(left.take()?)),
             name: left.text()?,
         }),
+        11 => News::Leaves,
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -377,7 +383,8 @@ pub mod tests {
             most: Duration::from_secs(60),
         });
         assert_eq!(read(&job(3, "main.Sync", 60_000)), Ok(news));
-        assert_eq!(read(&[11]), Err(0));
+        assert_eq!(read(&[11]), Ok(News::Leaves));
+        assert_eq!(read(&[12]), Err(0));
         assert_eq!(read(&[]), Err(0));
     }
 

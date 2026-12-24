@@ -266,6 +266,13 @@ impl App {
         app
     }
 
+    /// The user has left, and the engine may go on for its jobs.
+    pub fn leaves(&mut self, phone: &mut dyn Phone) {
+        self.has_window = false;
+        self.live.hide_all(&mut self.said);
+        self.settle(phone);
+    }
+
     /// Comes before everything else that happens then. What is due by now happens here.
     pub fn at(&mut self, now: Now, phone: &mut dyn Phone) {
         self.now = now;
@@ -330,6 +337,7 @@ impl App {
                 self.has_window = false;
             }
             News::Job(job) => self.jobs.add(job),
+            News::Leaves => self.leaves(phone),
             // Only for the release.
             News::Drawn => {}
             #[cfg(any(test, feature = "edits"))]
@@ -650,6 +658,8 @@ pub mod tests {
         /// The number of each release that was told, and whether it was new.
         pub releases: Vec<(u64, bool)>,
         pub firsts: usize,
+        /// How often the engine went on without a screen.
+        pub lefts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
     }
@@ -680,6 +690,7 @@ pub mod tests {
                 Say::Trouble(why) => self.troubles.push(why.into()),
                 Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
                 Say::First => self.firsts += 1,
+                Say::Left => self.lefts += 1,
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Renderer => {
                     self.window = Window::default();
@@ -732,6 +743,16 @@ pub mod tests {
             self.app.at(self.now, &mut self.phone);
             self.app.work(&mut self.phone);
             self.app.present(&mut self.phone).unwrap();
+        }
+
+        pub fn rests(&self) -> Option<Duration> {
+            self.app.rests(self.now)
+        }
+
+        /// The user opens the app again after [`News::Leaves`].
+        pub fn comes_back(&mut self) {
+            self.hear(News::Renderer);
+            self.deliver(&Window::begins());
         }
 
         pub fn press(&mut self, what: &str) {

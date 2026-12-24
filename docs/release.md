@@ -106,7 +106,7 @@ still get the repair.
 - **It runs the last good release, and never tries a new one.** Only a first screen that the user has seen makes a release good, and a job has none.
   The new one waits until the user opens the app.
 - **Its start isn't counted**, however it ends. A phone ends jobs as it likes, and three of those must not undo a release that works. The other
-  way round, a job that works says nothing about a screen that crashes.
+  way round, a job that works says nothing about a screen that crashes. When the user leaves during a job, the start has ended well.
 - **When the user opens the app meanwhile**, `Releases::opens` counts from there on, and the ten seconds begin.
 - So a release whose jobs all crash stays. The app itself works, its bugs go to [`Bugs`](native.md#the-log-and-bugs), and the repair comes the usual way.
 
