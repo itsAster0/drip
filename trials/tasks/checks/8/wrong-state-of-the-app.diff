@@ -1,0 +1,49 @@
+--- a/grades.drip
++++ b/grades.drip
+@@ -25,12 +25,12 @@
+ }
+ 
++state chosen: Term? = nil
++state grades: [Grade] = []
++state problem = ""
++
+ scope Account(key number: text) {
+   /// The semester of the timetable.
+   state current = Term.Fall
+   source classes: text = fetch_classes(number, current)
+-
+-  state chosen: Term? = nil
+-  state grades: [Grade] = []
+-  state problem = ""
+ }
+ 
+@@ -49,8 +49,9 @@
+   chosen = term
+   problem = ""
+-  grades = fetch_grades(number, term) else err {
+-    problem = err.message
++  let found = fetch_grades(number, term) else err {
++    if chosen == term { problem = err.message }
+     return
+   }
++  if chosen == term { grades = found }
+ }
+ 
+@@ -100,2 +101,17 @@
+   check(shows("Classes at /7/classes/Fall"))
+ }
++
++fn late(url: text) -> http.Page! {
++  wait(if url.has("Fall") { 2s } else { 1s })
++  return http.Page { body: "Algebra;{if url.has("Fall") { "F" } else { "W" }}", status: 200 }
++}
++
++test "a late answer for Fall" {
++  Account.open("7")
++  answer(Http.get, late)
++  open(Grades())
++  press("Fall")
++  press("Winter")
++  Clock.move(3s)
++  check(shows("Algebra: W"))
++}

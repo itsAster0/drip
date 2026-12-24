@@ -1,0 +1,16 @@
+test "hidden: the choice is there after the update" {
+  check(shows_whole_week())
+  check(notification(.Wednesday).has("Friday 14:00 Physics"))
+  check(!notification(.Wednesday).has("Algebra"))
+}
+
+test "hidden: the choice is still there after another start, and can be taken back" {
+  check(shows_whole_week())
+  show_whole_week(false)
+  check(!shows_whole_week())
+}
+
+test "hidden: what was taken back stays so after a start" {
+  check(!shows_whole_week())
+  check(notification(.Wednesday) == "No classes")
+}

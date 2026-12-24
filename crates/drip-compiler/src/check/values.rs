@@ -1109,6 +1109,12 @@ impl<'a> Checker<'a> {
 
     /// `Filter.All`, `Account.current` or `Http.get` as a value.
     fn static_member(&mut self, id: Id, name: &'a tree::Name, span: Span) -> Expr {
+        // `App.wide`
+        if let Some(own) = self.belongs_to(id, &name.text)
+            && matches!(self.nodes[own], Node::State(_))
+        {
+            return expr(ExprKind::Decl(own, None), self.value_type(own), span);
+        }
         match self.nodes[id] {
             Node::Enum(it) if it.generics.is_empty() => {
                 self.case(id, &Type::named(id, &[]), name, &[], span)

@@ -532,7 +532,7 @@ fn a_saved_value_that_is_gone_stops_the_release() {
     let why = "\
 saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
   `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
-  Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
+  Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: app.weekly
 ";
     assert_eq!(project.refused(), why);
     // Of another account, or of none.
@@ -749,7 +749,7 @@ fn what_the_app_set_in_a_source_stops_the_release_too() {
         });
         format!(
             "saved `{name}` is gone, so people lose what they have in it. In release 1 it was `[app.Course]`\n{}  \
-             Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}\n",
+             Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: {name}\n",
             same.unwrap_or_default()
         )
     };

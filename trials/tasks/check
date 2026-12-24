@@ -1,0 +1,10 @@
+#!/bin/sh
+# check <nr> <folder>: checks what was made in a folder of `start`, one line for each check. Ends with 0 when it passed.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+[ $# = 2 ] && [ -d "$here/starters/$1" ] && [ -d "$2" ] || { echo "check <1 to 10> <folder>" >&2; exit 2; }
+folder=$(cd "$2" && pwd)
+cd "$here"
+cargo build --quiet -p drip --bin drip --example check-task
+target=${CARGO_TARGET_DIR:-$here/../../target}/debug
+exec "$target/examples/check-task" "$target/drip" "$1" "$folder"

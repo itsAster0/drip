@@ -13,6 +13,7 @@ pub const FOCUSED: i64 = 1 << 1;
 pub const SELECTED: i64 = 1 << 2;
 pub const DISABLED: i64 = 1 << 3;
 pub const DARK: i64 = 1 << 4;
+pub const WIDE: i64 = 1 << 5;
 pub const LESS_MOTION: i64 = 1 << 6;
 const _: () = assert!(WHENS.len() == 7);
 

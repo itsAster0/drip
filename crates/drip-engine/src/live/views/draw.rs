@@ -10,6 +10,9 @@ use drip_code::views::{Draws, Hears, Told};
 const SUBMIT: usize = 0;
 const TYPE: usize = 1;
 
+/// From how many units across a window is wide.
+const WIDE_FROM: f32 = 600.0;
+
 /// How often what drawing changed may lead to more drawing in one frame. A view only sets its own state, so once is usual.
 const ROUNDS: usize = 8;
 
@@ -281,9 +284,15 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
             }
             Some(Event::Window(window)) => {
-                self.views.set_now(window.dark, window.less_motion);
+                let was = self.views.is_wide();
+                let wide = window.width as f32 >= WIDE_FROM * window.unit;
+                self.views.set_now(window.dark, wide, window.less_motion);
                 self.views.font_scale = window.font_scale;
                 self.views.dress = true;
+                if wide != was {
+                    self.tell_wide(out);
+                    self.settle(out);
+                }
             }
             _ => {}
         }

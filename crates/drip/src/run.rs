@@ -19,12 +19,11 @@ const LIMITS: Limits = Limits {
 
 /// The app with its types, after its mistakes were shown when it has any.
 pub fn checked(app: &App) -> Option<typed::App> {
-    let checked = drip_compiler::check(&app.sources());
-    let shown = app.shown();
-    for error in checked.errors.iter().filter(|error| !error.warning) {
-        eprintln!("{}", error.show_in(&shown));
+    let (typed, errors) = app.check();
+    for error in errors.iter().filter(|error| !error.warning) {
+        eprintln!("{}", error.show_in(&app.shown_for(error)));
     }
-    checked.app
+    typed
 }
 
 fn show_errors(app: &App, errors: &[Error]) {
@@ -227,6 +226,13 @@ fn show_failed(app: &App, place: Spot, why: &Why) {
             show_at(app, place, "This is false");
             println!("  Left:  {left}");
             println!("  Right: {right}");
+            // Two values that look the same differ only when there is a record in them.
+            let code = &app.files[place.file].text[place.span.start..place.span.end];
+            if left == right && left.contains('{') && code.contains(" == ") {
+                println!(
+                    "  These are different records with the same fields. `==` asks if it is the same record"
+                );
+            }
         }
     }
 }

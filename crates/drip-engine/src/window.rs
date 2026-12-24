@@ -80,6 +80,13 @@ impl Window {
         Self::event(false, false)
     }
 
+    /// The same window with another width.
+    pub fn sized(width: i32) -> Vec<u8> {
+        let mut bytes = Self::begins();
+        bytes[1..5].copy_from_slice(&width.to_le_bytes());
+        bytes
+    }
+
     /// The same window in the dark or not, and with motion or not. Without, a test sees at once what comes at the end.
     pub fn event(dark: bool, moves: bool) -> Vec<u8> {
         let mut bytes = vec![9];

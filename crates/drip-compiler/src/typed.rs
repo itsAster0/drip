@@ -73,6 +73,51 @@ pub enum Type {
 pub struct App {
     pub files: Vec<File>,
     pub decls: Vec<Decl>,
+    /// All that can be translated.
+    pub words: Vec<Words>,
+    /// Each literal language in a `Language.use("hi")`.
+    pub(crate) picks: Vec<(usize, Span, String)>,
+    /// Filled in by [`crate::translate`].
+    pub(crate) languages: Vec<Language>,
+}
+
+/// A text that has translations: a `tr(..)`, or the message of an error.
+pub struct Words {
+    pub file: usize,
+    /// The whole call, or the `enum`.
+    pub span: Span,
+    /// As it's written in the source.
+    pub words: String,
+    pub about: String,
+    /// What stands between its braces, each once.
+    pub(crate) values: Vec<String>,
+    /// The value that picks one of the forms.
+    pub(crate) count: Option<usize>,
+    /// The original, with what `one:` says before it.
+    pub(crate) own: Vec<Vec<Part>>,
+    pub message: bool,
+}
+
+impl Words {
+    pub(crate) fn key(&self) -> (String, String) {
+        (self.words.clone(), self.about.clone())
+    }
+}
+
+pub(crate) struct Language {
+    /// Such as `hi` or `pt-BR`.
+    pub name: String,
+    /// The function that picks a form, or an empty text when there is only one.
+    pub rule: &'static str,
+    /// By the text and what it's `about`: each form.
+    pub texts: std::collections::HashMap<(String, String), Vec<Vec<Part>>>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Part {
+    Text(String),
+    /// One of the values of the text.
+    Value(usize),
 }
 
 impl App {

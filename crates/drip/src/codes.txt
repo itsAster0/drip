@@ -705,6 +705,39 @@ fn f(password: private text) { log(password) }
 --- right
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
+=== E091 This text can't be translated
+The build looks for every `tr(..)` in the source, because the translators need a list of all texts. So the text has to stand right there.
+--- wrong
+fn title(open: bool) -> text { tr(if open { "Open" } else { "Closed" }) }
+--- right
+fn title(open: bool) -> text { if open { tr("Open") } else { tr("Closed") } }
+=== E092 A mistake in a translation
+Each value of the original has to be in the translation, and a text with `one:` needs each form that the language has.
+--- wrong
+fn title(n: int) -> text { tr("{n} rooms", one: "One room") }
+>>> ru texts
+{n} rooms
+  one = {n} комната
+  other = {n} комнат
+--- right
+fn title(n: int) -> text { tr("{n} rooms", one: "One room") }
+>>> ru texts
+{n} rooms
+  one = {n} комната
+  few = {n} комнаты
+  many = {n} комнат
+=== E093 The app doesn't have this language
+Only a language with a file in `texts` can be picked, and `en`, which the source is written in.
+--- wrong
+fn pick() { Language.use("hl") }
+>>> hi texts
+Save
+  = सेव करें
+--- right
+fn pick() { Language.use("hi") }
+>>> hi texts
+Save
+  = सेव करें
 === E100 This can't run yet
 The code is right, but a part of the language that it uses isn't built yet, such as motion. `drip check`
 doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.
@@ -782,3 +815,9 @@ fn f(from: text, to: text) { move_to(to, from) }
 --- right
 fn move_to(from: text, to: text) { }
 fn f(from: text, to: text) { move_to(from, to) }
+=== W06 This text has no translations
+Only `drip check --texts` says this. The texts in a part, a screen or a toast are for people, so an app in several languages has a `tr` around each.
+--- wrong
+view Save(run: () -> nil) { button("Save") { run() } }
+--- right
+view Save(run: () -> nil) { button(tr("Save")) { run() } }

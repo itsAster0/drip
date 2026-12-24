@@ -130,7 +130,7 @@ what to write.
 - [x] The checker refuses `1 + fail("x")`, and `v == nil` works for every `T?`, also without `Equal`
 - [x] Every example in the docs is checked by the tests, and run when it uses no screens. `drip docs`
 - [ ] Ten [small tasks](../trials/tasks/tasks.md) for an agent that has only the guide and the tool. Eight have to pass.
-  The starters of the four that need no screens, state or effects are made, with hidden tests
+  Starters, hidden tests and [the scripts for a try](../trials/tasks/checks.md) are made. Nobody has tried them yet
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
@@ -181,8 +181,8 @@ saving leaves either all of an event's changes or none.
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
-- [ ] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
-- [ ] `wide`, in looks and in views
+- [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
+- [x] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -224,6 +224,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The interface for native halves
 - [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
 - [ ] Design systems from plugins
+- [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
+- [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
+- [ ] The engine without a screen, for a job
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
       or cancelling, and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`

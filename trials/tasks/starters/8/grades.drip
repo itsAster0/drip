@@ -1,0 +1,101 @@
+// Grades of any semester, and the timetable of the one that is running.
+use http
+needs Http("campus.example.com")
+
+pub enum Term { Fall, Winter }
+
+pub type Grade { key course: text, letter: text }
+
+pub fn term_name(term: Term) -> text {
+  match term {
+    .Fall => "Fall"
+    .Winter => "Winter"
+  }
+}
+
+/// One in each line, such as `Algebra;A`.
+pub fn read_grades(body: text) -> [Grade]! {
+  var found: [Grade] = []
+  for line in body.split("\n") {
+    let parts = line.split(";")
+    if parts.len != 2 { fail("The grades can't be read") }
+    found.push(Grade { course: parts[0], letter: parts[1] })
+  }
+  return found
+}
+
+scope Account(key number: text) {
+  /// The semester of the timetable.
+  state current = Term.Fall
+  source classes: text = fetch_classes(number, current)
+
+  state chosen: Term? = nil
+  state grades: [Grade] = []
+  state problem = ""
+}
+
+pub fn fetch_classes(number: text, term: Term) -> text! {
+  let page = Http.get("/{number}/classes/{term_name(term)}") else fail
+  return page.body
+}
+
+pub fn fetch_grades(number: text, term: Term) -> [Grade]! {
+  let page = Http.get("/{number}/grades/{term_name(term)}") else fail
+  let found = read_grades(page.body) else fail
+  return found
+}
+
+fn choose(term: Term) in Account {
+  chosen = term
+  problem = ""
+  grades = fetch_grades(number, term) else err {
+    problem = err.message
+    return
+  }
+}
+
+pub screen Grades() in Account {
+  column(pad: 16, gap: 8, height: .fill) {
+    row(gap: 8) {
+      button("Fall") { choose(.Fall) }
+      button("Winter") { choose(.Winter) }
+    }
+    if let term = chosen { text("Grades of {term_name(term)}") } else { text("Choose a semester") }
+    if problem != "" { text(problem) }
+    list(grades) { grade => text("{grade.course}: {grade.letter}") }
+    button("Timetable") { go(Timetable()) }
+  }
+}
+
+pub screen Timetable() in Account {
+  column(pad: 16, gap: 8) {
+    text("Timetable of {term_name(current)}")
+    if let all = classes.value { text(all) }
+    button("Back") { back() }
+  }
+}
+
+/// A server for the tests.
+fn server(url: text) -> http.Page! {
+  let body = if url.has("/classes/") { "Classes at {url}" } else { "Algebra;A" }
+  return http.Page { body, status: 200 }
+}
+
+test "the grades of a semester" {
+  Account.open("7")
+  answer(Http.get, server)
+  open(Grades())
+  check(shows("Choose a semester"))
+  press("Winter")
+  check(shows("Grades of Winter"))
+  check(shows("Algebra: A"))
+}
+
+test "the timetable shows the semester that is running" {
+  Account.open("7")
+  answer(Http.get, server)
+  open(Grades())
+  press("Timetable")
+  check(shows("Timetable of Fall"))
+  check(shows("Classes at /7/classes/Fall"))
+}

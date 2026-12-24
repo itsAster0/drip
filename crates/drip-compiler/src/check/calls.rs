@@ -196,6 +196,21 @@ impl<'a> Checker<'a> {
                 if id == self.known.list_view {
                     self.rows_need_keys(&given);
                 }
+                let mut given = given;
+                if id == self.known.tr {
+                    self.tr(&given.inputs, span);
+                    // What is private stays so.
+                    let words = given.inputs.first().and_then(Option::as_ref);
+                    if words.is_some_and(is_secret) {
+                        given.result = Type::private(Type::Text);
+                    }
+                }
+                if id == self.known.use_language
+                    && let Some(Some(to)) = given.inputs.first()
+                    && let Some(name) = written(to)
+                {
+                    self.picks.push((self.ctx.file, to.span, name.into()));
+                }
                 call(Target::Decl(id), given, scope, span)
             }
             Node::New(_) => {
@@ -444,6 +459,9 @@ impl<'a> Checker<'a> {
         hint: Option<&Type>,
         span: Span,
     ) -> Expr {
+        if let Some(own) = self.belongs_to(id, &name.text) {
+            return self.call_decl(own, None, args, block, hint, span, name.span);
+        }
         let shown = self.path_of(id);
         match self.nodes[id] {
             Node::Effect(_) => {
@@ -1827,4 +1845,10 @@ fn is_late(arg: Arg) -> bool {
         Tree::Paren(of) => is_late(Arg::Tree(of)),
         _ => false,
     }
+}
+
+/// Whether a text has something private in it.
+fn is_secret(text: &Expr) -> bool {
+    let secret = |piece: &Piece| matches!(piece, Piece::Value(value) if value.ty.open().1);
+    matches!(&text.kind, ExprKind::Text(pieces) if pieces.iter().any(secret))
 }

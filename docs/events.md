@@ -55,6 +55,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `single fn f() in Account` | A start with `inside`. `Single` with the account as its first input |
 | `together(f(a), g(b))` | `Together`. Something that isn't one call gets a function of its own. All inputs are worked out before it, so no part changes what a later one gets. The code after it looks at the first Bool of each part before it uses a value. When no part can pause, they are plain calls, one after the other |
 | `on App.active { }`, a tap | A start |
+| `App.wide` | A state of the app, and the start `Window.wide` with a Bool. The engine runs it when the window becomes wide or stops being so, and after it loaded a version. Only a module that reads `App.wide` has both |
 | `state x = v for y` | The state, a hidden one with the last `y`, and a start with `after` that compares `y` and sets both |
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
 | `on change(v, after: t) { }` | The same start, with a loop before the block: it sets the last `v`, asks `wait`, and does so again while `v` is another one by then |

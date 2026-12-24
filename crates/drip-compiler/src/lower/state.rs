@@ -15,7 +15,12 @@ impl<'t> Lower<'t> {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
                     let ty = self.types.means(&ty, &mut vec![]);
-                    let name = format!("{} {effect_name}({ty})", self.on_name(id));
+                    let name = if self.is_language(*effect, "Window") {
+                        // The engine looks for it.
+                        effect_name
+                    } else {
+                        format!("{} {effect_name}({ty})", self.on_name(id))
+                    };
                     let func = self.function(Key::On(id));
                     self.start_of(func, name);
                     func
@@ -422,6 +427,7 @@ impl<'t> Lower<'t> {
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
             Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
         };
+        let heard = self.heard(state);
         let mut saved = false;
         let (mut after, mut source) = (None, None);
         if let Hidden::Source(id, own) = state {
@@ -460,6 +466,7 @@ impl<'t> Lower<'t> {
             defaults: vec![],
             after,
             source,
+            heard,
         });
         let at = self.tables.states.len() - 1;
         self.state_at.insert(state.clone(), at);
@@ -782,6 +789,9 @@ impl<'t> Lower<'t> {
         let types = self.input_types(id, inputs, &[].into());
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
         let result = self.ty(result);
+        if self.test && self.is_language(id, "Phone") {
+            return (self.zeros(&result), result);
+        }
         if self.test {
             let function = self.function(Key::Asked(Asked::Effect(id, at)));
             let slots = self.call_function(function, given.concat(), &result);

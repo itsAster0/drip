@@ -362,6 +362,6 @@ the last one, the app is left.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
   a field is for and for the name of the enter key come in step 9.
-- **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
+- **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#tracks):** `steps`, `over` and `follow`, `move`, `move_down` and `rotate`, and `list(scroll:)`. They need new bytes, and the renderer on
   the phone has to follow them. A row that goes to another place in its list is made again there, so it doesn't move yet.

@@ -1,0 +1,31 @@
+// The college's service for outings, and a stand-in for it in tests.
+
+pub type Outing { key id: text, place: text }
+
+pub effect Outings {
+  /// Asks for permission to go out. Each call makes a new request.
+  send(place: text) -> text!
+  /// The requests that the college has.
+  all() -> [Outing]!
+}
+
+state taken: [Outing] = []
+
+/// Takes the request and gives its id.
+pub fn takes(place: text) -> text! {
+  let id = "r{taken.len + 1}"
+  taken.push(Outing { id, place })
+  return id
+}
+
+/// Takes the request, but the reply never arrives.
+pub fn loses_the_reply(place: text) -> text! {
+  taken.push(Outing { id: "r{taken.len + 1}", place })
+  fail(.TimedOut)
+}
+
+/// Says no.
+pub fn refuses(place: text) -> text! { fail(.Denied, "No outings this week, also not to {place}") }
+
+/// What was taken so far.
+pub fn tells() -> [Outing]! { return taken }

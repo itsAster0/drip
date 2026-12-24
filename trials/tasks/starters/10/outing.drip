@@ -1,0 +1,72 @@
+// Asking the college for an outing.
+use outings
+
+/// What was asked for and has no answer yet.
+saved waiting: text? = nil
+state status = ""
+
+pub source requests: [outings.Outing] = Outings.all()
+
+/// Hands the request in, and says how it went.
+fn send(place: text) {
+  waiting = place
+  status = "Sending"
+  Outings.send(place) else err {
+    status = "Couldn't send: {err.message}"
+    return
+  }
+  waiting = nil
+  status = "Sent"
+  requests.expire()
+}
+
+/// What didn't get through is tried again.
+fn open_outing() {
+  go(Ask())
+  if let it = waiting { send(it) }
+}
+
+pub screen Home() {
+  column(pad: 16, gap: 8) {
+    text("Campus")
+    button("Outing") { open_outing() }
+  }
+}
+
+pub screen Ask() {
+  state place = ""
+
+  column(pad: 16, gap: 8, height: .fill) {
+    input(value: place, hint: "Where to") { new => place = new }
+    button("Send", disabled: place == "") { send(place) }
+    if status != "" { text(status) }
+    text("Your requests")
+    page(requests, empty: "None yet") { all =>
+      list(all) { outing => text("To {outing.place}") }
+    }
+    button("Refresh") { requests.refresh() }
+    button("Back") { back() }
+  }
+}
+
+test "a request is sent" {
+  answer(Outings.send, outings.takes)
+  answer(Outings.all, outings.tells)
+  open(Home())
+  press("Outing")
+  check(shows("None yet"))
+  write("Town", by: "Where to")
+  press("Send")
+  check(shows("Sent"))
+  press("Refresh")
+  check(shows("To Town"))
+}
+
+test "a refused request says why" {
+  answer(Outings.send, outings.refuses)
+  answer(Outings.all, outings.tells)
+  open(Ask())
+  write("Town", by: "Where to")
+  press("Send")
+  check(shows("No outings this week"))
+}

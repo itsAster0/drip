@@ -10,6 +10,7 @@ mod made;
 pub(crate) mod shapes;
 mod sources;
 mod state;
+mod texts;
 pub(crate) mod types;
 mod values;
 mod views;
@@ -161,6 +162,8 @@ pub(crate) struct State {
     pub after: Option<usize>,
     /// The source that it's a part of.
     pub source: Option<usize>,
+    /// The start that keeps it as the phone says.
+    pub heard: Option<usize>,
 }
 
 pub(crate) struct Effect {
@@ -202,6 +205,7 @@ impl Tables {
                 };
                 let state = &self.states[at];
                 let mut all: Vec<FuncId> = own(state).collect();
+                all.extend(state.heard.map(|at| self.starts[at].func));
                 if let Some(source) = state.source.map(|at| &self.sources[at]) {
                     all.extend(source.states().flat_map(|at| own(&self.states[at])));
                     let starts = source.changed.iter().chain([&source.fetch]);

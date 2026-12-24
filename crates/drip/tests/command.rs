@@ -5,6 +5,7 @@ use std::process::Command;
 fn drip(test: &str, files: &[(&str, &str)], args: &[&str]) -> (PathBuf, i32, String) {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
     std::fs::create_dir_all(folder.join("plugins")).unwrap();
+    std::fs::create_dir_all(folder.join("texts")).unwrap();
     for (name, source) in files {
         std::fs::write(folder.join(name), source).unwrap();
     }
@@ -340,6 +341,19 @@ deep.drip:8:26: Something was divided by zero
     assert!(text.ends_with("  ..\n"), "{text}");
 }
 
+/// Both sides look the same then, so the message says why they aren't.
+#[test]
+fn test_says_that_records_are_different_ones() {
+    let text = "type Stop { name: text }\n\ntest \"a copy\" {\n  let a = Stop { name: \"A\" }\n  \
+                let b = Stop { ..a }\n  check(a == b)\n}\n\ntest \"itself\" {\n  let a = Stop { name: \"A\" }\n  \
+                check(a != a)\n}\n";
+    let (_, code, text) = drip("same", &[("same.drip", text)], &["test", "same.drip"]);
+    assert_eq!(code, 1);
+    let note = "  Right: Stop { name: \"A\" }\n  These are different records with the same fields. `==` asks if it is the same record\nfailed: itself\n";
+    assert!(text.contains(note), "{text}");
+    assert_eq!(text.matches("different records").count(), 1, "{text}");
+}
+
 /// A release keeps the lines in a file. What the phone tells of a bug then shows the same as here, without the sources.
 #[test]
 fn bug_shows_the_lines_of_a_release() {
@@ -648,4 +662,54 @@ fn two_plugins_for_one_effect_need_a_pick() {
     files.push(("app.drip", "answer Http with http_other\n"));
     let (_, code, text) = drip("doers-picked", &files, &["check", "stops.drip"]);
     assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+}
+
+#[test]
+fn the_texts_of_the_translators_belong_to_the_app() {
+    let app = "fn main() -> text {\n  Language.use(\"hi\")\n  return tr(\"Save\")\n}\n";
+    let good = [("app.drip", app), ("texts/hi.txt", "Save\n  = सेव करें\n")];
+    let (_, code, text) = drip("texts", &good, &["run", "app.drip"]);
+    assert_eq!((code, &*text), (0, "\"सेव करें\"\n"));
+    let bad = [good[0], ("texts/hi.txt", "Save\n  one = सेव करें\n")];
+    let want = "texts/hi.txt:2:3: E092: This text has no forms, so nothing asks for `one`";
+    for command in ["run", "check", "test"] {
+        let (_, code, text) = drip("texts", &bad, &[command, "app.drip"]);
+        assert_eq!(code, 1);
+        assert!(text.starts_with(want), "{command}: {text}");
+    }
+}
+
+#[test]
+fn texts_writes_what_is_missing() {
+    let app = "fn main() -> text { tr(\"{2} files\", one: \"One file\") }\nview A() { text(\"Hello\") }\n";
+    let old = "Old\n  = Alt\n{2} files\n  one = Eine Datei\n  other = {2} Dateien\n";
+    let files = [("app.drip", app), ("texts/de.txt", old)];
+    let (folder, code, text) = drip("texts-writes", &files, &["texts", "app.drip", "pl"]);
+    assert_eq!(code, 0, "{text}");
+    let read = |name| std::fs::read_to_string(folder.join("texts").join(name)).unwrap();
+    assert!(read("de.txt").starts_with(old));
+    let polish = read("pl.txt");
+    assert!(
+        polish.starts_with("{2} files\n  one =\n  few =\n  many =\n\n"),
+        "{polish}"
+    );
+    assert!(text.starts_with("texts/de.txt:1: nothing uses \"Old\" any more\ntexts/de.txt: "));
+    // The second time there is nothing left to do.
+    let (_, _, text) = drip("texts-writes", &[], &["texts", "app.drip"]);
+    assert!(text.contains("texts/pl.txt: 0 added, "), "{text}");
+    assert_eq!(read("pl.txt"), polish);
+    let (_, code, text) = drip("texts-writes", &[], &["check", "app.drip", "--texts"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.contains("app.drip:2:17: warning W06: This text has no translations"),
+        "{text}"
+    );
+    let (_, code, text) = drip("texts-writes", &[], &["texts", "app.drip", "xx"]);
+    assert_eq!(code, 1);
+    assert!(
+        text.contains("texts/xx.txt: There is no other language `xx`"),
+        "{text}"
+    );
+    let (_, code, _) = drip("texts-none", &files[..1], &["texts", "app.drip"]);
+    assert_eq!(code, 1);
 }

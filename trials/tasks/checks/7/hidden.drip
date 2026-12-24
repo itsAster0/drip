@@ -1,0 +1,11 @@
+test "hidden: a new user sees only today" {
+  check(!shows_whole_week())
+  check(notification(.Wednesday) == "No classes")
+}
+
+test "hidden: the switch still works" {
+  show_whole_week(true)
+  check(notification(.Wednesday).has("Friday 14:00 Physics"))
+  show_whole_week(false)
+  check(!shows_whole_week())
+}
