@@ -318,7 +318,7 @@ impl<'t> Lower<'t> {
         let slots = inputs.concat();
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
-            ("raw" | "day_at", _) => slots,
+            ("raw" | "day_at" | "time_at", _) => slots,
             ("picture", _) => {
                 let folder = self.text_of("pictures/");
                 vec![self.act(Op::Join, Raw::Text, &[folder, slots[0]])]
@@ -343,6 +343,12 @@ impl<'t> Lower<'t> {
             }
             ("place_in", _) => vec![self.act(Op::FindT, Raw::Int, &slots)],
             ("slice", _) => vec![self.act(Op::CutT, Raw::Text, &slots)],
+            ("read_num", _) => vec![self.act(Op::ReadN, Raw::Num, &slots)],
+            ("character", _) => vec![self.act(Op::CharT, Raw::Text, &slots)],
+            ("codes", _) => {
+                let int = self.raw(Raw::Int);
+                vec![self.act(Op::CodesT, Raw::List(int), &slots)]
+            }
             ("join", _) => vec![self.act(Op::JoinL, Raw::Text, &slots)],
             ("plus" | "minus", Some(ty)) => {
                 let with = if name == "plus" {

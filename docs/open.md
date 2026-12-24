@@ -74,24 +74,62 @@ Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of
 
 | | Time |
 |---|---|
-| `json.decode` | 8 ms |
-| By hand, one character after the other | 13 ms |
+| `json.decode` | 6 ms, and 9 when it compared texts and not the numbers of characters |
+| By hand, one character after the other | 14 ms |
 | By hand, cut at each `"`, knowing the order of the fields and checking nothing | 2 ms |
 | `json.encode` | 1 ms |
 
-What the language misses, in the order of what it would bring:
+In a list of 1,000, a whole number takes 0.4 µs, a `num` 0.5 and one with 17 digits 2, and a `time` 1.3.
 
-| What | What it costs now |
+Half of a pair such as `\ud83d\ude42` without the other one becomes `�`. No text can hold it, and some servers cut a text there: losing half an emoji is
+better than losing the page.
+
+Another name for a field, such as `firstName` or `class`, is written at the field: `first_name: text as "firstName"`.
+
+| Decision | Reason |
 |---|---|
-| A text from the number of a character, and `\r` and `\u{915}` in a text | **`"\u0915"` can't be read**, only the first 256 characters. Many servers write everything beyond English like that, so `decode` fails for them and says why |
-| A `let` outside of a function that is really worked out once. Today one that is more than a plain value is worked out at each use, against the [spec](spec.md#names) | `decode` took 36 ms in place of 8 until its tables moved into a record. Needs no instruction |
-| A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
-| A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
-| A quick way to walk through a text, such as the number of the character at a place | About 3 of the 8 ms: 1 to make a text for each character, 2 to compare them |
-| Another name for a field, such as `firstName` | Such a field can't be read, because names in Drip have no capitals |
+| No rule such as "`first_name` also reads `firstName`" | Reading could try both, but `encode` has to choose one, and a server drops a name that it doesn't know without a word. Nor does it help with `class`, `type` and `_id`. A server that uses both kinds needs the names at the fields anyway |
+| `as` and a text, after the type | It's how other languages say "under this name", it can hold any name, and it's found with a search for `firstName` |
+| Cases of an `enum` too | A server says `"at_risk"`, and a case in Drip begins with a capital |
+| It's in the `Shape`, as `outside` | So each plugin gets it, such as one for a table or a database. JSON is nothing special in the language |
+| A `saved` keeps the first name | Nobody outside reads it, and `was` is there to rename |
+
+A `num` and an `int` [from a text](spec.md#numbers):
+
+| Decision | Reason |
+|---|---|
+| `"..".num()` and `"..".int()` can fail | People and servers write these texts. A bug would stop the app for a letter in a field |
+| An instruction, `ReadN`, for the `num` | The last digit is right only when it's worked out with whole numbers of up to a thousand digits. Rust has that already |
+| `int` is a few lines of Drip | It needs nothing new, and is fast enough for what people type |
+| `1,5` is an error | In another language it's 15 tenths, or 1500 when three digits follow. Only the app knows what its field asks for |
+| `.5`, `5.` and `+5` are fine, and `inf` is an error | People type the first ones. Nobody means the last one, and it would go on through every sum |
+
+A `date` and a `time` [from a text or a number, and back](spec.md#types-of-your-own-from-others):
+
+| Decision | Reason |
+|---|---|
+| `"..".date()` and `"..".time()`, as `t.date(in: zone)` is there already | One word to look for, and a dot after the text finds it |
+| `"{t}"` is `2026-12-24T18:45:00Z`, and `t.show()` stays for people | It's the same for a number: `"{n}"` is for servers. No third way to write a time is needed |
+| A number becomes a time with `Clock.epoch() + n * 1ms` | The unit stands there. With `time(n)` one of seconds would be in January 1970, and nothing would say so |
+| A time without `Z` or an offset is an error | Nobody can tell which moment it is, and a guess is right on the phone of the developer only. An app that knows better writes `"{it}Z".time()` |
+| `json` writes a time as a text, and reads a number as milliseconds | The text says what it is. For a server that wants a number, take a `duration` since `Clock.epoch()` |
+| A `date` in JSON with a time in it is an error | Which day it is depends on the zone, which the app has to say. It takes a `time` and then `t.date(in: zone)` |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.
+
+## A `let` of a file
+
+It's [worked out once](spec.md#names), as a state of the app that nobody sets.
+
+| Decision | Reason |
+|---|---|
+| The build runs each one, also those that nothing uses | A bug at the start would keep the app from opening at all, for everyone. It can't read anything from outside, so on a phone it does the same as in the build |
+| Plain values go into the code where they're used | Reading a state takes longer than a number that is there. That is up to 8 numbers and texts of 200 bytes, such as an `enum` |
+| Lists, maps and records are made at the start, and not when they're first used | The first use can be while drawing, where nothing can be set. The start is after the check of the build, so it's known to work and to end |
+| They are made by code and not kept in the module as values | It needs no new instruction, and most are written as lists anyway. For a table with thousands of entries, values in the module could be faster |
+| A changed record stays changed, for all | It's what a record does everywhere else. Refusing it would need a second kind of record that can't change |
+| The name of the state has a number made of its code | A new version with another list gets that one, and one that changed elsewhere keeps the records that a state may point to |
 
 ## Calls with a dot
 

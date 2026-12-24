@@ -334,5 +334,4 @@ are in [drip-code](../crates/drip-code/src/lib.rs).
 What waits:
 - **Changing a list inside a record or a list in place.** It needs an instruction that takes a field, and marks that are set when
   reading instead of storing. `undo` keeps old values, so this comes with [state](#6-state-and-events).
-- **Records and lists that never change, kept in the module.** They can be state that is set once, so this waits for state.
 - **Calling a function by its number.** Asking which one it is works. First measure what it costs.

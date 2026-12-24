@@ -405,6 +405,19 @@ def step (m : Module) (s : State) : Run State :=
       let s ← s.useSteps (text.utf8ByteSize / 512)
       { s with cells := s.cells.push { marked := false, items := (splitText text part).map (.plain ∘ .text) } }.put i.a
         (.ref s.cells.size)
+    | .CharT => do
+      (match charText (← s.int i.b) with
+      | some text => s.set i.a (.text text)
+      | none => .error (.bug .Range))
+    | .CodesT => do
+      let text ← s.text i.b
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      { s with cells := s.cells.push { marked := false, items := (codesOf text).map (.plain ∘ .int) } }.put i.a
+        (.ref s.cells.size)
+    | .ReadN => do
+      let text ← s.text i.b
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      s.set i.a (.num (readNum text))
     | _ => .error .leftOut
 
 def start (f : Func) (steps : Nat) : State := { func := f, regs := fill #[] f.regs.size, steps }

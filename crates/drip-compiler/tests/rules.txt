@@ -561,6 +561,49 @@ app:1:30: E035: `Item` has two keys
   1 | type Item { key id: int, key count: int }
     |                 ^^
   Fix: leave out one `key`. To tell them apart by both, make one field from the two
+=== Names: a `let` of a file can't need itself
+--- good
+let rows = [1, size()]
+let more = [rows.len]
+fn size() -> int { 2 }
+--- bad
+let rows = [1, size()]
+fn size() -> int { rows.len }
+--- says
+app:1:16: E056: The value of `rows` needs `rows` itself
+  1 | let rows = [1, size()]
+    |                ^^^^^^
+  app:2:20: `size` uses `rows` here
+  2 | fn size() -> int { rows.len }
+    |                    ^^^^
+  Fix: work one of them out without the other
+=== Records: two fields can't have the same name outside
+--- good
+type Item { as: int as "as", id: text as "itemId", item_id: text = "" }
+enum Kind { Old "It's old" as "old", New(by: text) as "new", Other }
+--- bad
+type Item { id: text as "itemId", other: text as "itemId" }
+--- says
+app:1:50: E005: There are two things called `itemId` outside
+  1 | type Item { id: text as "itemId", other: text as "itemId" }
+    |                                                  ^^^^^^^^
+  app:1:25: the first one is here
+  1 | type Item { id: text as "itemId", other: text as "itemId" }
+    |                         ^^^^^^^^
+  Fix: give one of them another name
+=== Cases: the name outside can't be another case
+--- good
+enum Kind { Old, New as "old" }
+--- bad
+enum Kind { Old, New as "Old" }
+--- says
+app:1:25: E005: There are two things called `Old` outside
+  1 | enum Kind { Old, New as "Old" }
+    |                         ^^^^^
+  app:1:13: the first one is here
+  1 | enum Kind { Old, New as "Old" }
+    |             ^^^
+  Fix: give one of them another name
 === Records: `Item { id }` is a record, and `Swipe { away }` a behaviour with a block
 --- good
 use background
@@ -2860,6 +2903,22 @@ app:2:7: E090: `"got {password}"` is private, but the input `message` of `log` t
   2 |   log("got {password}")
     |       ^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a time from a private text is private, and whether it failed isn't
+--- good
+fn born(from: private text) -> private date! {
+  let day = from.date() else err { fail(err, err.message) }
+  return day
+}
+--- bad
+fn born(from: private text) -> date! {
+  let day = from.date() else fail
+  return day
+}
+--- says
+app:3:10: E090: `day` is private, but this function gives a plain `date`
+  3 |   return day
+    |          ^^^
+  Fix: use something that isn't private, or make what takes it a `private date`
 === Private: texts in a list can be joined, and stay private
 --- good
 fn one(p: private text) -> private text { [p, p].join(" ") }

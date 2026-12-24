@@ -487,6 +487,12 @@ theorem step_rel (h : step m o = .ok o') : Rel o o' := by
     refine (rel_steps hs).trans (rel_new (fun v hv => ?_) h)
     obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
     exact known_plain
+  case CodesT =>
+    obtain ⟨_, _, h⟩ := bind_ok h
+    obtain ⟨s, hs, h⟩ := bind_ok h
+    refine (rel_steps hs).trans (rel_new (fun v hv => ?_) h)
+    obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
+    exact known_plain
   all_goals numbers
 
 theorem after_rel (n : Nat) (h : after m o n = .ok o') : Rel o o' := by

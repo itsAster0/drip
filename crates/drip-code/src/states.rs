@@ -149,6 +149,9 @@ impl<'a> Flow<'a> {
             | Op::LenT
             | Op::IntT
             | Op::NumT
+            | Op::CharT
+            | Op::CodesT
+            | Op::ReadN
             | Op::KeyS
             | Op::Outer => {
                 read(regs, &[b])?;
@@ -621,6 +624,9 @@ mod tests {
             (ins(LenT, INT, TEXT, 0, 0), &[TEXT]),
             (ins(IntT, TEXT, INT, 0, 0), &[INT]),
             (ins(NumT, TEXT, NUM, 0, 0), &[NUM]),
+            (ins(CharT, TEXT, INT, 0, 0), &[INT]),
+            (ins(CodesT, 2, TEXT, 0, 0), &[TEXT]),
+            (ins(ReadN, NUM, TEXT, 0, 0), &[TEXT]),
             (ins(FindT, INT, TEXT, TEXT, 0), &[TEXT]),
             (ins(Call, 1, 0, 0, READS), &[2, 3]),
             (ins(Ret, 2, 0, 0, 0), &[2]),

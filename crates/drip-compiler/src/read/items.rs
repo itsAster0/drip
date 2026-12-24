@@ -584,11 +584,13 @@ impl Reader<'_> {
             } else {
                 None
             };
+            let outside = r.outside()?;
             Ok(Case {
                 doc,
                 name,
                 values,
                 message,
+                outside,
                 span: r.span(start),
             })
         });
