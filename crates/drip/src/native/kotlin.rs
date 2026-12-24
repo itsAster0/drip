@@ -85,6 +85,7 @@ impl Names<'_> {
             }
             Ty::Maybe(of) => format!("{}?", self.ty(of)),
             Ty::Error => self.own("Error", "drip.plugin"),
+            Ty::Image => self.own("Image", "drip.plugin"),
             Ty::Named(at) => self.named(*at),
         }
     }
@@ -98,6 +99,7 @@ impl Names<'_> {
             Ty::Bool => format!("{kinds}.bool"),
             Ty::Text => format!("{kinds}.text"),
             Ty::Error => format!("{kinds}.error"),
+            Ty::Image => format!("{kinds}.image"),
             Ty::List(of) => format!("{kinds}.list({})", self.kind(of)),
             Ty::Map(key, of) => format!("{kinds}.map({}, {})", self.kind(key), self.kind(of)),
             Ty::Maybe(of) => format!("{kinds}.maybe({})", self.kind(of)),
@@ -244,7 +246,7 @@ fn named(out: &mut String, names: &Names, at: usize) {
 /// Inside of an `enum`, a case can be called like any type.
 fn full(names: &Names, ty: &Ty) -> String {
     let all = [
-        "Unit", "Long", "Double", "Boolean", "String", "List", "Map", "Error",
+        "Unit", "Long", "Double", "Boolean", "String", "List", "Map", "Error", "Image",
     ];
     let taken = all.iter().map(|it| it.to_string()).collect();
     Names { taken, ..*names }.ty(ty)

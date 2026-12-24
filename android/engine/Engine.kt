@@ -30,6 +30,9 @@ interface Phone {
      * `FailedPage`, and the developer needs [why]. But after a new release, see [Engine.goesBack], another engine begins at once.
      */
     fun failed(why: Throwable)
+
+    /** For `Renderer.mirrored`, whenever the app has asked for its language. */
+    fun mirrored(mirrored: Boolean?) {}
 }
 
 /**
@@ -37,7 +40,7 @@ interface Phone {
  *
  * What the app keeps is in three folders: [files] is in backups, [device] isn't, and the phone may clear [cache], also while
  * the app runs. Only one engine at a time has them open. The next one waits for that. [plugins] is what `drip native` wrote for the
- * app, and does its effects.
+ * app, and does its effects. Of those that the language has, `Permission` is done here.
  */
 class Engine(files: File, device: File, cache: File, val plugins: Plugins? = null) : Outlet {
     /** The folders that Android has for this. */
@@ -48,7 +51,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
+    private val permissions = plugins?.let { Permissions(it.app, ::answer) }
     private val vault = Vault(File(files, "vault"))
+    private val languages = plugins?.app?.context?.let(::Languages)
+
+    /** What a new renderer begins with, as `Renderer.mirrored`. */
+    val mirrored: Boolean? get() = languages?.mirrored
 
     /** The one that the engine's thread calls. */
     private lateinit var phone: Phone
@@ -128,6 +136,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             run(number, direct(module), parts.take().slice(), updates)
         } finally {
             plugins?.ended()
+            permissions?.ended()
         }
     }
 
@@ -214,7 +223,13 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /** `drip build` refuses an app in which nobody does this, so only a module from elsewhere comes to the message. */
     private fun asked(call: Long, effect: String, inputs: List<Any?>) {
-        if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) != true) phone.trouble("nobody does `$effect`")
+        // Here and now, so that the first frame is in the right language.
+        languages?.asked(effect, inputs)?.let {
+            phone.mirrored(languages.mirrored)
+            return answer(call, listOf(it))
+        }
+        if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
+        if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
     }
 
     @Suppress("unused")

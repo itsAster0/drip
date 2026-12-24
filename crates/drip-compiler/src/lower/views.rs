@@ -6,9 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 20] = [
+const PARTS: [&str; 21] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages",
+    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages", "image",
 ];
 
 /// What a `state` of a view keeps.

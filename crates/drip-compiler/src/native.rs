@@ -55,6 +55,8 @@ pub enum Ty {
     Named(usize),
     /// Why something went wrong.
     Error,
+    /// A picture in a file.
+    Image,
 }
 
 pub struct Named {
@@ -211,6 +213,15 @@ pub(crate) fn mistakes(app: &App, views_asked: &[(usize, Span, Id)]) -> Vec<Erro
     all
 }
 
+/// `Camera.scan`
+pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
+    let decl = &typed.decls[effect];
+    match &decl.kind {
+        DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
+        _ => decl.name.clone(),
+    }
+}
+
 fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
     Error {
         code: "E094",
@@ -320,6 +331,7 @@ impl Reads<'_> {
                 inner => Ty::Maybe(Box::new(inner)),
             },
             Type::Named(id, _) if *id == self.error => Ty::Error,
+            Type::Named(id, _) if self.types.is_image(*id) => Ty::Image,
             Type::Named(id, of) if of.is_empty() => self.named(*id),
             _ => {
                 self.refuse(

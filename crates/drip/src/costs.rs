@@ -101,3 +101,26 @@ pub fn lines(app: &App, built: &Built, spent: &[(usize, usize, Duration, u64)]) 
     }
     out
 }
+
+/// The instructions that took the most time, for whoever works on the language: how often each ran says more than its time, because asking
+/// for the time takes longer than most of them.
+pub fn instructions(built: &Built, spent: &[(usize, usize, Duration, u64)]) -> String {
+    let mut all: HashMap<String, (Duration, u64)> = HashMap::new();
+    for &(func, at, time, times) in spent {
+        let op = built.module.funcs[func].code[at].op;
+        let sum = all.entry(format!("{op:?}")).or_default();
+        (sum.0, sum.1) = (sum.0 + time, sum.1 + times);
+    }
+    let total: u64 = all.values().map(|it| it.1).sum();
+    let mut all: Vec<_> = all.into_iter().collect();
+    all.sort_by_key(|(op, (_, times))| (std::cmp::Reverse(*times), op.clone()));
+    let mut out = format!("By instruction, {total} in all:\n");
+    for (op, (time, times)) in all.iter().take(SHOWN) {
+        let share = *times as f64 / total.max(1) as f64 * 100.0;
+        out += &format!(
+            "  {share:>3.0}%  {times:>9} times  {:>10}  {op}\n",
+            ms(*time)
+        );
+    }
+    out
+}

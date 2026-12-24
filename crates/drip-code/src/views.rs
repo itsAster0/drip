@@ -43,8 +43,8 @@ pub trait Hears {
     /// The task asks for an effect that tells. The run goes on right after it.
     fn tells(&mut self, _effect: u32, _inputs: &mut dyn Iterator<Item = Told<'_>>) {}
     /// The same for one that is a plugin's work, which [`is_for_a_plugin`](crate::needs::is_for_a_plugin) says. It gets copies, because
-    /// the script goes on with its records.
-    fn tells_plugin(&mut self, _effect: u32, _inputs: Vec<Value>) {}
+    /// the script goes on with its records. `scope` is the one that told it: that of the last function which is inside of one, or the app.
+    fn tells_plugin(&mut self, _effect: u32, _scope: u64, _inputs: Vec<Value>) {}
     /// Every value that it still keeps. Cleanup starts from these too.
     fn held(&self, _each: &mut dyn FnMut(Held)) {}
 }

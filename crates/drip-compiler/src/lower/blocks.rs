@@ -334,6 +334,14 @@ impl<'t> Lower<'t> {
                 let inner = self.inside(slots, &ty, &want, inner);
                 self.bind(*local, inner);
             }
+            Condition::Case(pattern, value) => {
+                if let Some((slots, cases)) = self.cased(value) {
+                    let which = self.case_of(&slots, &cases);
+                    self.fits(pattern, &slots, &cases, which, no);
+                    self.jump(yes);
+                }
+                self.begin(yes);
+            }
         }
         no
     }
@@ -372,34 +380,62 @@ impl<'t> Lower<'t> {
         arms: &'t [Arm],
         body: &mut dyn FnMut(&mut Self, &'t Block),
     ) {
-        let ty = self.ty(&value.ty);
-        let slots = self.expr(value);
-        let Type::Named(id, of) = &ty else {
-            // The value leaves before anything is chosen.
-            return self.stop("A `match` without a value was reached");
+        let Some((slots, cases)) = self.cased(value) else {
+            return;
         };
-        let cases = self.types.cases(*id, of);
-        self.report_type();
         let which = self.case_of(&slots, &cases);
         for arm in arms {
-            let Some(case) = arm.case else {
+            if arm.pattern.case.is_none() && arm.pattern.test.is_none() {
                 return body(self, &arm.body);
-            };
-            let (yes, no) = (self.block(), self.block());
-            let number = self.int(case as i64);
-            let test = self.act(Op::EqI, Raw::Bool, &[which, number]);
-            self.end(End::If { test, yes, no });
-            self.begin(yes);
-            for (at, name) in arm.names.iter().enumerate() {
-                if let Some(local) = name {
-                    let value = self.case_value(&slots, &cases, case, at);
-                    self.bind(*local, value);
-                }
             }
+            let no = self.block();
+            self.fits(&arm.pattern, &slots, &cases, which, no);
             body(self, &arm.body);
             self.begin(no);
         }
         self.stop("A `match` had no case for this value");
+    }
+
+    /// The value of an `enum` and its cases. Nothing when the value leaves before anything is chosen.
+    fn cased(&mut self, value: &'t Expr) -> Option<(Vec<Slot>, Rc<types::Cases>)> {
+        let ty = self.ty(&value.ty);
+        let slots = self.expr(value);
+        let Type::Named(id, of) = &ty else {
+            self.stop("A choice without a value was reached");
+            return None;
+        };
+        let cases = self.types.cases(*id, of);
+        self.report_type();
+        Some((slots, cases))
+    }
+
+    /// Goes on with the names of the pattern when the value fits it, and else with the block `no`.
+    fn fits(
+        &mut self,
+        pattern: &'t Pattern,
+        slots: &[Slot],
+        cases: &types::Cases,
+        which: Slot,
+        no: BlockId,
+    ) {
+        if let Some(case) = pattern.case {
+            let yes = self.block();
+            let number = self.int(case as i64);
+            let test = self.act(Op::EqI, Raw::Bool, &[which, number]);
+            self.end(End::If { test, yes, no });
+            self.begin(yes);
+            for (at, name) in pattern.names.iter().enumerate() {
+                if let Some(local) = name {
+                    let value = self.case_value(slots, cases, case, at);
+                    self.bind(*local, value);
+                }
+            }
+        }
+        if let Some(test) = &pattern.test {
+            let yes = self.block();
+            self.test_of(test, yes, no);
+            self.begin(yes);
+        }
     }
 
     // Loops.

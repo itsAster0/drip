@@ -1,0 +1,120 @@
+package drip.test
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import java.io.BufferedInputStream
+import java.io.InputStream
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URL
+import java.net.URLConnection
+import java.net.URLStreamHandler
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.KeyManagerFactory
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManagerFactory
+import javax.security.auth.x500.X500Principal
+
+internal class Asked(val method: String, val path: String, val body: String)
+
+/** What the server sends. With [cut] it sends less than it said, and hangs up. */
+internal class Reply(val status: Int, val body: ByteArray = ByteArray(0), val headers: List<String> = emptyList(), val cut: Boolean = false)
+
+/**
+ * A web server on this phone. While the tests run, every address with `https` leads here, whatever its host, so no test can ask a real server.
+ * Its key is made on the emulator, and only these tests trust it.
+ */
+internal object Web {
+    val asked = CopyOnWriteArrayList<String>()
+
+    /** What it answers. A test sets it before it asks. */
+    @Volatile
+    var answer: (Asked) -> Reply = { Reply(404) }
+
+    /** For a server that can't be reached. */
+    @Volatile
+    var online = true
+
+    /** Connections that the other side has given up. */
+    val left = CopyOnWriteArrayList<String>()
+
+    fun begin() {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        if (!store.containsAlias("web")) {
+            val what = KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
+            val key = KeyGenParameterSpec.Builder("web", what).setCertificateSubject(X500Principal("CN=localhost"))
+                .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256).build()
+            KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+                initialize(key)
+                generateKeyPair()
+            }
+        }
+        val trusted = KeyStore.getInstance(KeyStore.getDefaultType()).apply {
+            load(null)
+            setCertificateEntry("web", store.getCertificate("web"))
+        }
+        val keys = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm()).apply { init(store, null) }
+        val trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(trusted) }
+        val context = SSLContext.getInstance("TLS").apply { init(keys.keyManagers, trust.trustManagers, null) }
+        val server = context.serverSocketFactory.createServerSocket(0)
+        val nobody = ServerSocket(0).run { localPort.also { close() } }
+        HttpsURLConnection.setDefaultSSLSocketFactory(context.socketFactory)
+        // The certificate has no list of hosts. `wrong.` stands for a server with the certificate of another one.
+        HttpsURLConnection.setDefaultHostnameVerifier { host, _ -> host == "localhost" }
+
+        val plain = URL("https://localhost/")
+        URL.setURLStreamHandlerFactory { kind ->
+            if (kind != "https") null else object : URLStreamHandler() {
+                override fun openConnection(url: URL): URLConnection {
+                    val host = if (url.host.startsWith("wrong.")) "127.0.0.1" else "localhost"
+                    return URL(plain, "https://$host:${if (online) server.localPort else nobody}${url.file}").openConnection()
+                }
+            }
+        }
+        thread { while (true) server.accept().let { thread { serve(it) } } }
+    }
+
+    private fun thread(run: () -> Unit) = Thread(run, "web").apply { isDaemon = true }.start()
+
+    private fun serve(socket: Socket) = try {
+        socket.use {
+            val from = BufferedInputStream(it.getInputStream())
+            val (method, path) = from.line().split(" ")
+            var length = 0
+            while (true) {
+                val header = from.line().ifEmpty { break }
+                if (header.startsWith("content-length:", true)) length = header.substringAfter(':').trim().toInt()
+            }
+            val body = String(ByteArray(length) { from.read().toByte() })
+            asked += "$method $path $body".trim()
+            val reply = answer(Asked(method, path, body))
+            val head = listOf("HTTP/1.1 ${reply.status} It", "Connection: close", "Content-Length: ${reply.body.size}") + reply.headers
+            it.getOutputStream().run {
+                write((head.joinToString("\r\n") + "\r\n\r\n").toByteArray())
+                write(reply.body, 0, if (reply.cut) reply.body.size / 2 else reply.body.size)
+                flush()
+            }
+            if (path == "/slow") {
+                // Ends when the other side hangs up, in one way or another.
+                runCatching { from.read() }
+                left += path
+            }
+            Unit
+        }
+    } catch (_: java.io.IOException) {
+        // Whoever asked is gone, or didn't trust this server.
+    }
+
+    private fun InputStream.line(): String {
+        val line = StringBuilder()
+        while (true) {
+            val byte = read()
+            if (byte < 0) throw java.io.EOFException()
+            if (byte == '\n'.code) return line.toString().trimEnd('\r')
+            line.append(byte.toChar())
+        }
+    }
+}

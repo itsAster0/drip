@@ -221,6 +221,7 @@ pub(crate) fn apply(types: &mut Types, at: usize, cases: &[usize]) -> Func {
         inside: false,
         pauses: false,
         sets: false,
+        tells: false,
         results: results.clone(),
         slots,
         blocks: vec![new_block(place)],

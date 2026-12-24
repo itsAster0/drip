@@ -881,3 +881,116 @@ fn main() -> int {
   }
   return span("a value") { box.n + 3 }
 }
+
+// = ["skip 12", "skip 3", "attend", "attend a lot", "none"]
+fn main() -> [text] { [tell(.Safe(12)), tell(.Safe(3)), tell(.Risk(1)), tell(.Risk(11)), tell(.None)] }
+enum Standing { Safe(n: int), Risk(n: int), None }
+fn tell(s: Standing) -> text {
+  match s {
+    .Safe(n) if n >= 5 && n < 100 => "skip {n}"
+    .Risk(n) if n > 10 => "attend a lot"
+    .Safe(n) => "skip {n}"
+    .Risk(_) => "attend"
+    .None => "none"
+  }
+}
+
+// = ["first", "dark", "a: 2", "other", "nothing", "two", "soon"]
+fn main() -> [text] {
+  return [
+    tell(.Page(0, "x"))
+    tell(.Shade(.Dark))
+    tell(.Page(2, "a"))
+    tell(.Page(-3, "b"))
+    tell(.Maybe(nil))
+    tell(.Maybe(2))
+    tell(.Wait(3s))
+  ]
+}
+enum Shade { Light, Dark }
+enum Load { Page(at: int, name: text), Shade(Shade), Maybe(n: int?), Wait(d: duration) }
+fn tell(load: Load) -> text {
+  match load {
+    .Page(0, _) => "first"
+    .Page(n, "a") if n != 7 => "a: {n}"
+    .Shade(.Dark) => "dark"
+    .Maybe(nil) => "nothing"
+    .Maybe(n) if n == 2 => "two"
+    .Wait(3s) => "soon"
+    _ => "other"
+  }
+}
+
+// = [4, 1, 0, 7]
+fn main() -> [int] { [size(.Both(1, 3), 0), size(.One(true), 0), size(.One(false), 0), size(.One(false), 7)] }
+enum Load { Both(a: int, b: int), One(ok: bool) }
+fn size(load: Load, other: int) -> int {
+  if let .Both(a, b) = load { a + b } else if other > 0 { other } else if let .One(true) = load { 1 } else { 0 }
+}
+
+// = [3, 2, 0]
+fn main() -> [int] {
+  var out: [int] = []
+  let loads: [Load] = [.Many([1, 2, 3]), .Many([]), .Got(nil)]
+  for load in loads {
+    match load {
+      // A name before the `=>` isn't a small function.
+      .Many(all) if all.has(1) => { out.push(all.len) }
+      .Many(_) => out.push(2)
+      _ if out.len == 2 => out.push(0)
+      _ => out.push(9)
+    }
+  }
+  return out
+}
+enum Load { Many(all: [int]), Got(n: int?) }
+
+// = [5, -1, -1]
+fn main() -> [int] { [f(.Got(5), true), f(.Got(5), false), f(.Got(nil), true)] }
+enum Load { Got(n: int?) }
+fn f(load: Load, ready: bool) -> int {
+  match load {
+    .Got(n) if n != nil && ready => n
+    .Got(_) => -1
+  }
+}
+
+// = [9, 10, 5, 3, 2, 8, 4, 1]
+fn main() -> [int] {
+  let item = Item { count: 3, name: "a" }
+  let missing: Item? = nil
+  let half = item.half() ?? 0
+  return [
+    item.times(3)
+    item.next().times(by: 2) + item.name.size() + missing.or_one()
+    [item, item.next(), item].longest() + item.or_one() - 1
+    [1, 2, 3].size_of()
+    item.changed_by(c => c - 1)
+    item.changed_by { c => c + 5 }
+    4.twice().half_of()
+    half
+  ]
+}
+type Item { count: int, name: text }
+fn times(item: Item, by: int) -> int { item.count * by }
+fn next(item: Item) -> Item { Item { ..item, count: item.count + 1 } }
+fn size(word: text) -> int { word.len }
+fn or_one(item: Item?) -> int { if let it = item { it.count } else { 1 } }
+fn longest(all: [Item]) -> int { all.len }
+fn size_of<T>(all: [T]) -> int { all.len }
+fn changed_by(item: Item, how: (int) -> int) -> int { how(item.count) }
+fn twice(n: num) -> num { n * 2 }
+fn half_of(n: num) -> int { round(n / 2) }
+fn half(item: Item) -> int? { if item.count > 2 { div(item.count, 2) } else { nil } }
+
+// = ["fetched 2", "nothing"]
+fn main() -> [text]! {
+  let first = Id(2).fetch() else fail
+  let second = Id(0).fetch() else err { return [first, err.message] }
+  return [first, second]
+}
+type Id = new int
+fn fetch(id: Id) -> text! {
+  if id.raw == 0 { fail("nothing") }
+  return "fetched {id.raw}"
+}

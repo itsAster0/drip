@@ -55,7 +55,7 @@ class World(val runner: Runner, private val app: String?) {
                     view.text = text
                 }
             }
-        }), fetched = { source -> if (source.endsWith("good")) activity.assets.open("hills.png") else null }) {
+        })) {
             val event = read(it)
             events += event
             answer(event)

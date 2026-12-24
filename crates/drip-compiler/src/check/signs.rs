@@ -26,6 +26,9 @@ pub(crate) fn sign(with: Binary) -> &'static str {
     }
 }
 
+/// An `enum`, the types of its `T`s, and whether the value is private.
+type Cases = (Id, std::rc::Rc<[Type]>, bool);
+
 impl<'a> Checker<'a> {
     pub fn unary(
         &mut self,
@@ -551,10 +554,21 @@ impl<'a> Checker<'a> {
                     let local = self.add_local(name, of, LocalKind::Let);
                     Condition::Let(local.unwrap_or(0), value)
                 }
+                tree::Condition::Case(pattern, value) => {
+                    let value = self.plain(value, None);
+                    let of = self.cases_of(&value, "if let");
+                    let pattern = self.pattern(pattern, None, of.as_ref(), &[]);
+                    let any = Pattern {
+                        case: None,
+                        names: vec![],
+                        test: None,
+                    };
+                    Condition::Case(pattern.unwrap_or(any), value)
+                }
             };
             let (yes, no) = match &condition {
                 Condition::Is(value) => (self.facts(value, true), self.facts(value, false)),
-                Condition::Let(..) => (vec![], vec![]),
+                Condition::Let(..) | Condition::Case(..) => (vec![], vec![]),
             };
             self.ctx.there.extend(yes);
             let body = self.branch(&branch.body, hint, gives);
@@ -718,41 +732,19 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Expr {
         let value = self.plain(value, None);
-        let ty = self.known(&value.ty);
-        let (inner, private) = ty.open();
-        let (id, types) = match inner {
-            Type::Named(id, of) if matches!(self.nodes[*id], Node::Enum(_)) => (*id, of.clone()),
-            ty if ty.is_wrong() => {
-                // The arms may hold mistakes of their own.
-                for arm in arms {
-                    self.arm_body(arm, &[], hint, gives);
-                }
-                return wrong(span);
+        let Some(of) = self.cases_of(&value, "match") else {
+            // The arms may hold mistakes of their own.
+            for arm in arms {
+                self.arm(arm, None, &[], hint, gives);
             }
-            _ => {
-                let (source, shown) = (self.source(value.span), self.show(&ty));
-                let fix = match inner {
-                    Type::Maybe(of) if matches!(**of, Type::Named(..)) => {
-                        format!("write `if let x = {source} {{ match x {{ }} }}`")
-                    }
-                    Type::Maybe(_) => format!("write `if let x = {source} {{ }}`"),
-                    _ => "use `if`".to_string(),
-                };
-                self.error(
-                    "E010",
-                    value.span,
-                    format!(
-                        "`match` goes over the cases of an `enum`, but `{source}` is {}",
-                        a(&shown)
-                    ),
-                    fix,
-                );
-                return wrong(span);
-            }
+            return wrong(span);
         };
+        let id = of.0;
         let cases = self.cases(id);
         let shown = self.path_of(id);
         let mut seen: Vec<usize> = vec![];
+        // Cases with an `if` or a value, which can also not fit.
+        let mut partly: Vec<(usize, Span)> = vec![];
         let mut rest: Option<Span> = None;
         let mut done = vec![];
         let mut good = true;
@@ -768,83 +760,17 @@ impl<'a> Checker<'a> {
                 .note(file, first, "the `_` is here");
                 break;
             }
-            let (case, types) = match &arm.pattern {
-                tree::Pattern::Any => {
-                    rest = Some(arm.span);
-                    (None, vec![])
-                }
-                tree::Pattern::Case { name, values } => {
-                    let Some(at) = cases.iter().position(|case| case.name == name.text) else {
-                        good = false;
-                        let names: Vec<String> = cases
-                            .iter()
-                            .enumerate()
-                            .filter(|(at, _)| !seen.contains(at))
-                            .map(|(_, case)| case.name.clone())
-                            .collect();
-                        let close = super::closest(&name.text, names.iter().map(String::as_str))
-                            .map(str::to_string);
-                        let fix = match &close {
-                            Some(close) => format!("write `.{close}`"),
-                            None => format!("it has {}", all_of(&names[..names.len().min(8)])),
-                        };
-                        let error = self.error(
-                            "E006",
-                            name.span,
-                            format!("`{shown}` has no case `{}`", name.text),
-                            fix,
-                        );
-                        if let Some(close) = close {
-                            error.edit(name.span, close);
-                        }
-                        self.arm_body(arm, &[], hint, gives);
-                        continue;
-                    };
-                    if seen.contains(&at) {
-                        self.error(
-                            "E025",
-                            name.span,
-                            format!("`.{}` is here twice, and only the first counts", name.text),
-                            "leave out one of them",
-                        );
-                    }
-                    seen.push(at);
-                    let case = &cases[at];
-                    let mut types: Vec<Type> = case
-                        .values
-                        .iter()
-                        .map(|(_, ty)| ty.fill(id, &types))
-                        .collect();
-                    if private {
-                        types = types.into_iter().map(Type::private).collect();
-                    }
-                    if !values.is_empty() && values.len() != types.len() {
-                        self.error(
-                            "E025",
-                            name.span,
-                            format!(
-                                "`.{}` holds {}, but {} named here",
-                                name.text,
-                                count(types.len(), "value"),
-                                if values.len() == 1 {
-                                    "1 is".to_string()
-                                } else {
-                                    format!("{} are", values.len())
-                                }
-                            ),
-                            if types.is_empty() {
-                                format!("write only `.{}`", name.text)
-                            } else {
-                                "write a name for each, or `_` for one you don't use".to_string()
-                            },
-                        );
-                        types = vec![Type::Wrong; values.len()];
-                    }
-                    (Some(at), types)
-                }
+            let Some(arm_done) = self.arm(arm, Some(&of), &seen, hint, gives) else {
+                good = false;
+                continue;
             };
-            let (names, body) = self.arm_body(arm, &types, hint, gives);
-            done.push(Arm { case, names, body });
+            match (arm_done.pattern.case, &arm_done.pattern.test) {
+                (Some(case), None) => seen.push(case),
+                (Some(case), Some(_)) => partly.push((case, arm.span)),
+                (None, None) => rest = Some(arm.span),
+                (None, Some(_)) => {}
+            }
+            done.push(arm_done);
         }
         let missing: Vec<String> = cases
             .iter()
@@ -857,7 +783,9 @@ impl<'a> Checker<'a> {
             end: span.start + 5,
         };
         let outside = self.files[self.decls[id].file].from != From::App
-            && self.decls[id].file != self.ctx.file;
+            && self.decls[id].file != self.home()
+            // What was made knows all cases that there are in this build.
+            && self.written_at(self.ctx.file).is_none();
         if rest.is_none() && good {
             if !missing.is_empty() {
                 let some = &missing[..missing.len().min(6)];
@@ -867,7 +795,8 @@ impl<'a> Checker<'a> {
                 } else {
                     all_of(some)
                 };
-                self.error(
+                let file = self.ctx.file;
+                let error = self.error(
                     "E023",
                     word,
                     format!("This `match` doesn't cover {names}"),
@@ -876,6 +805,14 @@ impl<'a> Checker<'a> {
                         missing[0]
                     ),
                 );
+                // One place is enough for each case.
+                partly.retain(|(case, _)| !seen.contains(case));
+                partly.dedup_by_key(|(case, _)| *case);
+                for (case, span) in partly {
+                    let name = &cases[case].name;
+                    let why = format!("this one takes `.{name}` only sometimes");
+                    error.note(file, span, &why);
+                }
             } else if outside {
                 let from = if self.decls[id].file == self.language {
                     "the engine".to_string()
@@ -902,25 +839,228 @@ impl<'a> Checker<'a> {
         expr(ExprKind::Match { value, arms: done }, ty, span)
     }
 
-    fn arm_body(
+    /// The `enum` that a `match` or an `if let` asks about, with the types of its `T`s and whether it's private.
+    fn cases_of(&mut self, value: &Expr, word: &str) -> Option<Cases> {
+        let ty = self.known(&value.ty);
+        let (inner, private) = ty.open();
+        match inner {
+            Type::Named(id, of) if matches!(self.nodes[*id], Node::Enum(_)) => {
+                return Some((*id, of.clone(), private));
+            }
+            ty if ty.is_wrong() => return None,
+            _ => {}
+        }
+        let (source, shown) = (self.source(value.span), self.show(&ty));
+        let fix = match inner {
+            Type::Maybe(of) if matches!(**of, Type::Named(..)) => {
+                format!("write `if let x = {source} {{ match x {{ }} }}`")
+            }
+            Type::Maybe(_) => format!("write `if let x = {source} {{ }}`"),
+            _ => "use `if`".to_string(),
+        };
+        let does = if word == "match" {
+            "goes over"
+        } else {
+            "with a case asks for one of"
+        };
+        self.error(
+            "E010",
+            value.span,
+            format!(
+                "`{word}` {does} the cases of an `enum`, but `{source}` is {}",
+                a(&shown)
+            ),
+            fix,
+        );
+        None
+    }
+
+    /// One case of a `match`. Nothing when there is no such case.
+    fn arm(
         &mut self,
         arm: &'a tree::Arm,
-        types: &[Type],
+        of: Option<&Cases>,
+        seen: &[usize],
         hint: Option<&Type>,
         gives: bool,
-    ) -> (Vec<Option<LocalId>>, Block) {
+    ) -> Option<Arm> {
         let (visible, there) = (self.ctx.visible.len(), self.ctx.there.len());
-        let mut names = vec![None; types.len()];
-        if let tree::Pattern::Case { values, .. } = &arm.pattern {
-            for (at, name) in values.iter().enumerate() {
-                let ty = types.get(at).cloned().unwrap_or(Type::Wrong);
-                let local = self.add_local(name, ty, LocalKind::Let);
-                if let Some(place) = names.get_mut(at) {
-                    *place = local;
-                }
+        let pattern = self.pattern(&arm.pattern, arm.test.as_ref(), of, seen);
+        let body = self.arm_body(arm, hint, gives);
+        self.ctx.visible.truncate(visible);
+        self.ctx.there.truncate(there);
+        Some(Arm {
+            pattern: pattern?,
+            body,
+        })
+    }
+
+    /// Brings in the names of a pattern. What its test shows holds from here on.
+    fn pattern(
+        &mut self,
+        pattern: &'a tree::Pattern,
+        test: Option<&'a tree::Expr>,
+        of: Option<&Cases>,
+        seen: &[usize],
+    ) -> Option<Pattern> {
+        let mut done = match pattern {
+            tree::Pattern::Any => Some(Pattern {
+                case: None,
+                names: vec![],
+                test: None,
+            }),
+            tree::Pattern::Case { name, values } => {
+                let case = of.and_then(|of| self.case_named(name, values.len(), of, seen));
+                let types = match &case {
+                    Some((_, types)) => types.clone(),
+                    None => vec![Type::Wrong; values.len()],
+                };
+                let (names, test) = self.held(name, values, &types);
+                case.map(|(case, _)| Pattern {
+                    case: Some(case),
+                    names,
+                    test,
+                })
+            }
+        };
+        if let Some(test) = test {
+            let test = self.condition(test);
+            if let Some(done) = &mut done {
+                done.test = Some(self.both(done.test.take(), test));
             }
         }
-        let body = match &arm.body {
+        if let Some(test) = done.as_ref().and_then(|done| done.test.as_ref()) {
+            let facts = self.facts(test, true);
+            self.ctx.there.extend(facts);
+        }
+        done
+    }
+
+    /// Finds a case and the types of its values, as many as are written.
+    fn case_named(
+        &mut self,
+        name: &tree::Name,
+        written: usize,
+        (id, of, private): &Cases,
+        seen: &[usize],
+    ) -> Option<(usize, Vec<Type>)> {
+        let cases = self.cases(*id);
+        let Some(at) = cases.iter().position(|case| case.name == name.text) else {
+            let names: Vec<String> = cases
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| !seen.contains(at))
+                .map(|(_, case)| case.name.clone())
+                .collect();
+            let close =
+                super::closest(&name.text, names.iter().map(String::as_str)).map(str::to_string);
+            let fix = match &close {
+                Some(close) => format!("write `.{close}`"),
+                None => format!("it has {}", all_of(&names[..names.len().min(8)])),
+            };
+            let shown = self.path_of(*id);
+            let error = self.error(
+                "E006",
+                name.span,
+                format!("`{shown}` has no case `{}`", name.text),
+                fix,
+            );
+            if let Some(close) = close {
+                error.edit(name.span, close);
+            }
+            return None;
+        };
+        if seen.contains(&at) {
+            self.error(
+                "E025",
+                name.span,
+                format!("`.{}` is here twice, and only the first counts", name.text),
+                "leave out one of them",
+            );
+        }
+        let types = cases[at].values.iter().map(|(_, ty)| ty.fill(*id, of));
+        let types: Vec<Type> = if *private {
+            types.map(Type::private).collect()
+        } else {
+            types.collect()
+        };
+        if written == 0 || written == types.len() {
+            return Some((at, types));
+        }
+        self.error(
+            "E025",
+            name.span,
+            format!(
+                "`.{}` holds {}, but {} named here",
+                name.text,
+                count(types.len(), "value"),
+                if written == 1 {
+                    "1 is".to_string()
+                } else {
+                    format!("{written} are")
+                }
+            ),
+            if types.is_empty() {
+                format!("write only `.{}`", name.text)
+            } else {
+                "write a name for each, or `_` for one you don't use".to_string()
+            },
+        );
+        Some((at, vec![Type::Wrong; written]))
+    }
+
+    /// The names for the values of a case, and what compares those that are written out.
+    fn held(
+        &mut self,
+        case: &tree::Name,
+        values: &'a [tree::Held],
+        types: &[Type],
+    ) -> (Vec<Option<LocalId>>, Option<Expr>) {
+        let mut names = vec![None; types.len()];
+        let mut test = None;
+        for ((held, ty), name) in values.iter().zip(types).zip(&mut names) {
+            let value = match held {
+                tree::Held::Name(held) => {
+                    *name = self.add_local(held, ty.clone(), LocalKind::Let);
+                    continue;
+                }
+                tree::Held::Value(value) => self.plain(value, Some(ty)),
+            };
+            if ty.is_wrong() || value.ty.is_wrong() {
+                continue;
+            }
+            self.ctx.locals.push(Local {
+                name: String::new(),
+                span: value.span,
+                ty: ty.clone(),
+                kind: LocalKind::Let,
+                depth: self.ctx.depth,
+            });
+            let local = self.ctx.locals.len() - 1;
+            *name = Some(local);
+            let private = ty.open().1;
+            let (local, span) = (
+                expr(ExprKind::Local(local), ty.clone(), case.span),
+                value.span,
+            );
+            let same = self.compare(Binary::Equal, local, value, private, span);
+            test = Some(self.both(test, same));
+        }
+        (names, test)
+    }
+
+    fn both(&self, first: Option<Expr>, second: Expr) -> Expr {
+        let Some(first) = first else { return second };
+        let private = first.ty.open().1 || second.ty.open().1;
+        let span = Span {
+            start: first.span.start,
+            end: second.span.end,
+        };
+        self.sign(Binary::And, first, second, Type::Bool, private, span)
+    }
+
+    fn arm_body(&mut self, arm: &'a tree::Arm, hint: Option<&Type>, gives: bool) -> Block {
+        match &arm.body {
             tree::SmallBody::Block(block) => self.branch(block, hint, gives),
             tree::SmallBody::Expr(value) if gives => {
                 let value = self.branch_value(value, hint);
@@ -935,10 +1075,7 @@ impl<'a> Checker<'a> {
                 value: None,
                 span: value.span,
             },
-        };
-        self.ctx.visible.truncate(visible);
-        self.ctx.there.truncate(there);
-        (names, body)
+        }
     }
 
     // Failing.

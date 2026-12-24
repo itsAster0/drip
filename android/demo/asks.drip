@@ -1,0 +1,24 @@
+// Asks for what the user has to allow, with the screen of the plugin `why`.
+use lens
+
+fn main() { open(Home()) }
+
+screen Home() {
+  state said = "nothing yet"
+
+  button("Look") {
+    said = "asking"
+    said = Lens.look() else why {
+      said = "no: {why == .Denied}"
+      return
+    }
+  }
+  button("State") {
+    said = match Permission.state(Lens.look) {
+      .Allowed => "allowed"
+      .Blocked => "blocked"
+      _ => "not yet"
+    }
+  }
+  text(said)
+}

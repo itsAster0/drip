@@ -198,6 +198,8 @@ struct Task {
     notes: Last,
     /// The scopes that its functions are inside of, as of its last pause.
     inside: Vec<u64>,
+    /// As in [`Event`].
+    until: u64,
     /// For a part: the task that waits for it, then those around that one.
     outers: Vec<u64>,
     /// While it waits for parts: their tasks, and nothing for one that was stopped.
@@ -228,11 +230,24 @@ struct Open {
     there: bool,
 }
 
-/// An event that waits for an `on`.
+/// An event that waits for an `on`, or work that somebody told.
 struct Event {
     scope: u64,
     start: u32,
     inputs: Vec<Value>,
+    /// It ends when this scope closes, too. That is the one that told it, for an answer in Drip, which itself is in no scope.
+    until: u64,
+}
+
+impl Event {
+    fn new(scope: u64, start: u32, inputs: Vec<Value>) -> Event {
+        Event {
+            scope,
+            start,
+            inputs,
+            until: APP,
+        }
+    }
 }
 
 struct Version {
@@ -330,8 +345,13 @@ impl Hears for Here<'_> {
         }
     }
 
-    fn tells_plugin(&mut self, effect: u32, inputs: Vec<Value>) {
-        self.views.to_plugins.push((effect, inputs));
+    fn tells_plugin(&mut self, effect: u32, scope: u64, inputs: Vec<Value>) {
+        // A function outside of any scope tells it for whatever began the task.
+        let scope = match &self.task {
+            Some(task) if scope == APP => task.scope,
+            _ => scope,
+        };
+        self.views.to_plugins.push((effect, scope, inputs));
     }
 
     fn differs(&mut self, cell: Cell) {
@@ -441,17 +461,13 @@ impl<I: Interpreter> Live<I> {
 
     /// Something happened in this scope, such as a tap.
     pub fn event(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
-        self.start(out, Job::Event, false, scope, start, inputs);
+        self.start(out, Job::Event, false, Event::new(scope, start, inputs));
         self.settle(out);
     }
 
     /// Something happened that an `on` handles. If that one still runs, this waits.
     pub fn on(&mut self, out: &mut impl Outside, scope: u64, start: u32, inputs: Vec<Value>) {
-        self.queue.push(Event {
-            scope,
-            start,
-            inputs,
-        });
+        self.queue.push(Event::new(scope, start, inputs));
         self.settle(out);
     }
 
@@ -543,7 +559,8 @@ impl<I: Interpreter> Live<I> {
             }
             self.stop(out, |_, t| t.is(Job::Source, scope, source));
         }
-        self.start(out, Job::Source, false, scope, source, Vec::new());
+        let event = Event::new(scope, source, Vec::new());
+        self.start(out, Job::Source, false, event);
         self.settle(out);
     }
 
@@ -629,7 +646,7 @@ impl<I: Interpreter> Live<I> {
         let start = self.vm.name("Window.wide");
         if self.versions[0].start(start).is_some() {
             let wide = vec![Value::Bool(self.views.is_wide())];
-            self.start(out, Job::Event, false, APP, start, wide);
+            self.start(out, Job::Event, false, Event::new(APP, start, wide));
         }
     }
 
@@ -808,7 +825,8 @@ impl<I: Interpreter> Live<I> {
 
     fn can_wait(&self, task: &Task) -> bool {
         let there = |&outer: &u64| self.tasks.iter().any(|t| t.number == outer);
-        task.inside.iter().all(|&s| self.scopes.is_live(s)) && task.outers.iter().all(there)
+        let mut scopes = task.inside.iter().chain([&task.until]);
+        scopes.all(|&s| self.scopes.is_live(s)) && task.outers.iter().all(there)
     }
 
     /// The task is in this scope, or in one inside it.
@@ -842,15 +860,13 @@ impl<I: Interpreter> Live<I> {
     }
 
     /// A new task in the newest version.
-    fn start(
-        &mut self,
-        out: &mut impl Outside,
-        job: Job,
-        quiet: bool,
-        scope: u64,
-        start: u32,
-        inputs: Vec<Value>,
-    ) {
+    fn start(&mut self, out: &mut impl Outside, job: Job, quiet: bool, event: Event) {
+        let Event {
+            scope,
+            start,
+            inputs,
+            until,
+        } = event;
         let (task, version) = (self.next, self.versions[0].number);
         if !self.scopes.is_open(scope)
             || self.versions[0].start(start).is_none()
@@ -861,6 +877,7 @@ impl<I: Interpreter> Live<I> {
         }
         let mut task = self.task(job, version, scope, start);
         task.quiet = quiet;
+        task.until = until;
         out.say(Out::Began {
             task: task.number,
             version,
@@ -881,6 +898,7 @@ impl<I: Interpreter> Live<I> {
             wait: Wait::Go,
             notes: Last::NONE,
             inside: Vec::new(),
+            until: APP,
             outers: Vec::new(),
             parts: Vec::new(),
             done: Vec::new(),
@@ -903,8 +921,8 @@ impl<I: Interpreter> Live<I> {
             if rest == Rest::Bug || undone {
                 self.views.forget_told();
             }
-            for (effect, inputs) in std::mem::take(&mut self.views.to_plugins) {
-                self.tell_plugin(out, effect, inputs);
+            for (effect, scope, inputs) in std::mem::take(&mut self.views.to_plugins) {
+                self.tell_plugin(out, effect, scope, inputs);
             }
             self.heard(out, task.version, task.screen);
         }
@@ -946,16 +964,24 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// An answer in Drip gets one after the other, as an `on` does.
-    fn tell_plugin(&mut self, out: &mut impl Outside, effect: u32, inputs: Vec<Value>) {
-        if self.vm.text(effect).starts_with(ANSWER) {
-            self.queue.push(Event {
-                scope: APP,
-                start: effect,
-                inputs,
-            });
-        } else {
+    /// An answer in Drip gets one after the other, as an `on` does. It ends with the `scope` that told it. A screen, or the place of a
+    /// source, isn't one: a tap goes on when its screen closes, and so does what it told.
+    fn tell_plugin(&mut self, out: &mut impl Outside, effect: u32, scope: u64, inputs: Vec<Value>) {
+        if !self.vm.text(effect).starts_with(ANSWER) {
             out.say(Out::Tell { effect, inputs });
+            return;
+        }
+        // Only those have a key.
+        let is_written =
+            |s: &&Scope| s.key != 0 && !self.versions.iter().any(|v| v.many.contains(&s.kind));
+        let until = self.scopes.around(scope).find(is_written);
+        let until = until.map_or(APP, |s| s.number);
+        // The event may have closed it since.
+        if self.scopes.is_open(until) {
+            self.queue.push(Event {
+                until,
+                ..Event::new(APP, effect, inputs)
+            });
         }
     }
 
@@ -1077,7 +1103,7 @@ impl<I: Interpreter> Live<I> {
             };
             if let Some(at) = self.after.iter().position(|a| !busy(a.0, a.1)) {
                 let (scope, start) = self.after.remove(at);
-                self.start(out, Job::On, true, scope, start, Vec::new());
+                self.start(out, Job::On, true, Event::new(scope, start, Vec::new()));
             } else if let Some(at) = self.tasks.iter().position(ready) {
                 let task = self.tasks.remove(at);
                 match task.wait {
@@ -1088,7 +1114,7 @@ impl<I: Interpreter> Live<I> {
                 }
             } else if let Some(at) = self.queue.iter().position(|e| !busy(e.scope, e.start)) {
                 let event = self.queue.remove(at);
-                self.start(out, Job::On, false, event.scope, event.start, event.inputs);
+                self.start(out, Job::On, false, event);
             } else if !self.look_after(out) {
                 break;
             }
@@ -1126,11 +1152,7 @@ impl<I: Interpreter> Live<I> {
             if !self.tasks.iter().any(|t| t.is(Job::On, scope, start.name))
                 && !self.queue.iter().any(queued)
             {
-                self.queue.push(Event {
-                    scope,
-                    start: start.name,
-                    inputs: Vec::new(),
-                });
+                (self.queue).push(Event::new(scope, start.name, Vec::new()));
             }
         }
     }
@@ -1225,11 +1247,7 @@ impl<I: Interpreter> Live<I> {
             && self.scopes.is_open(task.scope)
             && self.repeats(&task)
         {
-            self.queue.push(Event {
-                scope: task.scope,
-                start: task.start,
-                inputs: Vec::new(),
-            });
+            (self.queue).push(Event::new(task.scope, task.start, Vec::new()));
         }
         self.back(&mut task, from);
         // The nearest one that is still there. When a part is cancelled, its own parts may go after it.
@@ -1506,7 +1524,7 @@ impl<I: Interpreter> Live<I> {
     /// What waits for an `on` goes with its scope.
     fn drop_queued(&mut self) {
         let scopes = &self.scopes;
-        self.queue.retain(|event| scopes.is_open(event.scope));
+        (self.queue).retain(|event| scopes.is_open(event.scope) && scopes.is_open(event.until));
         self.after.retain(|&(scope, _)| scopes.is_open(scope));
     }
 

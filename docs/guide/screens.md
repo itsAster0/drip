@@ -74,7 +74,7 @@ screen About() { Section("Stops") { text("{stops.len} stops") } }
 ## Parts
 
 - To arrange: `box` `card` `column` `row` `stack` `grid(2)` `space()` `divider()`, `scroll` for a page that can be longer than the phone, and `pager(photos, at, new => { at = new }) { photo => text(photo) }` for one page at a time.
-- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `avatar(name)` `progress(0.4, "Loaded")` `skeleton()` `loading()` `top_bar(title) { }`
+- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `image(photo, about: "Ada")` for an `Image` from a plugin or `picture("logo.png")`, the file `pictures/logo.png`, `avatar(name)` `progress(0.4, "Loaded")` `skeleton()` `loading()` `top_bar(title) { }`
 - To set: `toggle(on, "Alarms") { new => on = new }`, also `checkbox` and `slider(n, from: 0, to: 9, about: "Volume")`. `tabs(titles, at) { new => at = new }`, also `tab_bar`.
   `select(size, sizes, name_of) { new => size = new }` for one of a list, and `choice` for a few short ones. `radio(at == 1, "Bus") { at = 1 }`
 - Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet` and `menu`. Each stays as long as its first input is `true`.

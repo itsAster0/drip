@@ -154,9 +154,9 @@ impl Checker<'_> {
                 );
             }
         }
-        let here = decl.file == self.ctx.file || decl.file == self.language;
+        let here = decl.file == self.home() || decl.file == self.language;
         // Something of a plugin that is written without the plugin's name.
-        let direct = self.uses[self.ctx.file].contains(&decl.file) && self.sees_directly(id);
+        let direct = self.uses[self.home()].contains(&decl.file) && self.sees_directly(id);
         if here || direct {
             decl.name.clone()
         } else {

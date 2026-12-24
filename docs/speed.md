@@ -1,0 +1,52 @@
+# Where the time of a script goes
+
+Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. No phone was measured: one takes several times as long. Compare times
+only within one table, because the machine isn't always equally fast.
+
+| What | How |
+|---|---|
+| A test or an app of one's own | `drip profile stops.drip "a test"`: each step, line and instruction |
+| [trials/speed](../trials/speed) | `cargo run --release -p drip-compiler --example scripts`: the middle one of 12 rounds, next to the same in Rust. With `code by_day` it shows the instructions of a function |
+
+## Ordinary screens
+
+All tests of both examples and of the ten [tasks](../trials/tasks/tasks.md), 23 in all:
+
+- **The script of a tap takes at most 0.05 ms**, and layout takes 3 to 8 times as long as the script. A test with a screen runs 1,300 to 2,200 instructions.
+- Half of these put a number or a text into a register for the next `Ask`, which tells a part. Each part is an `Ask`, and these take most of the time.
+- So nothing that makes numbers or loops faster can be felt there.
+
+## Long lists
+
+[list.drip](../trials/speed/list.drip) has 10,000 rows that are searched, sorted and added up:
+
+| 10,000 rows | Drip µs | Rust µs | Times slower |
+|---|---|---|---|
+| Sum of a field | 5.3 | 4.4 | 1.2 |
+| Filter, then sum | 159 | 12.5 | 12.7 |
+| Count | 144 | 3.4 | 43 |
+| Count with two conditions | 211 | 6.0 | 35 |
+| The largest | 130 | 3.6 | 36 |
+| Search in two texts | 723 | 113 | 6.4 |
+| Sort by a whole number | 4,665 | 112 | 42 |
+| Sort by a decimal | 4,721 | 187 | 25 |
+| Sort by a text | 7,951 | 1,178 | 6.8 |
+| Add up by shop, in a map | 453 | 215 | 2.1 |
+
+From the tap until the bytes for the renderer are ready, on the screen with these rows:
+
+| | µs |
+|---|---|
+| Sort by amount | 13,696 |
+| Sort by name | 15,105 |
+| "Pick", which changes a number next to the list | 11,188 |
+| Typing "Coffee" into the search | 6,440 |
+
+A screen has 16.7 ms for a frame, or 8.3 ms with 120 of them in a second. On a phone all of these miss it. In the order of what they take:
+
+1. **Sorting.** 150,000 turns of a loop of about 20 instructions for 10,000 rows.
+2. **Half of a tap that sorts isn't the script.** The rows of the list are put in their new order one at a time, and each moves all that come after it.
+3. **Work that is done again though nothing in it changed.** "Pick" filters, sorts and counts all rows again.
+4. **The small function in `filter`, `count` and `sort`.** Each row makes a call to a function that looks up which one is meant, and that calls it.
+   In [views.drip](../trials/speed/views.drip) this is 9 of the 14 instructions for each row.
+5. The loops themselves, one row at a time.

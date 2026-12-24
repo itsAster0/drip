@@ -449,10 +449,28 @@ impl Reader<'_> {
         let head = self.attempt(|r| {
             let name = r.lower("a function")?;
             let (generics, inputs) = (r.generics()?, r.inputs(false)?);
-            Ok((name, generics, inputs, r.result()?, r.within()?))
+            let (result, within) = (r.result()?, r.within()?);
+            let start = r.at;
+            Ok((name, generics, inputs, result, within, r.maker()?, start))
         })?;
-        let body = self.block(Place::Function, false)?;
-        let (name, generics, inputs, result, within) = head.ok_or(Stop)?;
+        let written = head.as_ref().is_none_or(|it| it.5.is_none());
+        let written = written.then(|| self.block(Place::Function, false));
+        let (name, generics, inputs, result, within, maker, start) = head.ok_or(Stop)?;
+        let body = match written {
+            Some(body) => body?,
+            None if self.kind() == Kind::BraceOpen => {
+                let fix = "leave out `made by`, or the block";
+                return Err(self.error(
+                    "This function is made by another one, so it has no block",
+                    fix,
+                ));
+            }
+            None => Block {
+                names: vec![],
+                statements: vec![],
+                span: self.span(start),
+            },
+        };
         Ok(Fn {
             kind,
             name,
@@ -460,8 +478,26 @@ impl Reader<'_> {
             inputs,
             result,
             within,
+            maker,
             body,
         })
+    }
+
+    /// `made by decoder`
+    fn maker(&mut self) -> Res<Option<Name>> {
+        if !self.is("made") {
+            return Ok(None);
+        }
+        self.bump();
+        if !self.is("by") {
+            let found = self.found();
+            return Err(self.error(
+                format!("Expected `by`, but found {found}"),
+                "write `made by` and the function that writes the body",
+            ));
+        }
+        self.bump();
+        self.lower("a function").map(Some)
     }
 
     fn result(&mut self) -> Res<Option<Ty>> {

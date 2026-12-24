@@ -3,8 +3,8 @@
 use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
 use crate::value::Records;
-use crate::world::World;
-use drip_code::border::{Engine, Value};
+use crate::world::{Spot, World, frames};
+use drip_code::border::{APP, Engine, Value};
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{Bug, Type};
 
@@ -12,17 +12,17 @@ use drip_code::{Bug, Type};
 /// has heard nothing, and this can run again.
 ///
 /// # Safety
-/// The registers from `row` on hold good values of the types of the inputs, and nothing uses them after this.
+/// The registers from `row` on hold good values of the types of the inputs, and nothing uses them after this. `spot` is as for `frames`.
 #[inline(never)]
 pub unsafe fn tell(
     heap: &mut Heap,
     world: &World,
     engine: &mut impl Engine,
-    version: usize,
+    spot: Spot,
     effect: usize,
     row: *mut u64,
 ) -> Result<(), Bug> {
-    let of = &world.versions[version];
+    let of = &world.versions[spot.version];
     if of.outside[effect] {
         let types = &of.module.effects[effect].inputs;
         // SAFETY: the caller promises that these are there.
@@ -38,7 +38,12 @@ pub unsafe fn tell(
         }
         heap.copies = left;
         let copied = row().map(|(value, ty)| heap.value(value, ty, Records::Copied));
-        engine.tells_plugin(of.effects[effect], copied.collect());
+        // SAFETY: the caller promises the same.
+        let mut frames = unsafe { frames(spot) };
+        let scoped = frames.find(|&(_, at, _)| of.module.funcs[of.place(at).func].inside);
+        // SAFETY: the first register of a function inside a scope holds that scope.
+        let scope = scoped.map_or(APP, |(base, ..)| unsafe { *spot.stack.add(base) });
+        engine.tells_plugin(of.effects[effect], scope, copied.collect());
         return Ok(());
     }
     let (starts, types) = (of.starts_too[effect], &of.module.effects[effect].inputs);

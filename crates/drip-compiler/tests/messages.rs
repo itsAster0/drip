@@ -253,7 +253,7 @@ const MISTAKES: [(&str, &str, &str); 83] = [
     (
         "let t = \"\\d\"",
         "1:10 `\\d` means nothing in a text",
-        "use `\\{`, `\\\"`, `\\\\`, `\\n` or `\\t`, and `\\\\` for a `\\` itself",
+        "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r` or `\\t`, and `\\\\` for a `\\` itself",
     ),
     (
         "state x: int?",

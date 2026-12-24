@@ -425,6 +425,8 @@ impl<'t> Scan<'_, '_, 't> {
         let span = value.span;
         match &value.kind {
             ExprKind::Call(call) => return self.call(value, call, place),
+            // Only its name, for `Permission.ask`.
+            ExprKind::Fn(Target::Effect(..)) if value.ty == Type::Text => {}
             ExprKind::Small { .. } | ExprKind::Fn(_) => return self.function(value, Place::Kept),
             ExprKind::Local(id) if matches!(value.ty.open().0, Type::Fn(..)) => {
                 if self.bound.contains_key(id) {
@@ -515,6 +517,12 @@ impl<'t> Scan<'_, '_, 't> {
                 for branch in branches {
                     match &branch.condition {
                         Condition::Is(value) | Condition::Let(_, value) => self.value(value, place),
+                        Condition::Case(pattern, value) => {
+                            self.value(value, place);
+                            if let Some(test) = &pattern.test {
+                                self.value(test, place);
+                            }
+                        }
                     }
                     self.function_block(&branch.body, place);
                 }
@@ -525,6 +533,9 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Match { value, arms } => {
                 self.value(value, place);
                 for arm in arms {
+                    if let Some(test) = &arm.pattern.test {
+                        self.value(test, place);
+                    }
                     self.function_block(&arm.body, place);
                 }
             }
@@ -734,6 +745,18 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     if word { Place::Word } else { Place::Here },
                 );
+                if let Some(maker) = function.maker {
+                    self.step(
+                        None,
+                        Some(maker),
+                        self.c.maker_of(self.id).map_or(decl.span, |it| it.span),
+                        Place::Build,
+                    );
+                }
+                // It does what each one that was made for a type does.
+                for made in self.c.made_from(self.id) {
+                    self.step(None, Some(made), decl.span, Place::Here);
+                }
                 // Whoever calls it waits for its run, also when that waits for nothing.
                 if self.single {
                     self.step(Some(Act::Pause), None, decl.span, Place::Here);
@@ -998,6 +1021,12 @@ impl Checker<'_> {
                 .to
                 .is_none_or(|to| self.acts.units[to].file == self.language);
             let message = match (act, ends) {
+                _ if self.maker_of(id).is_some() => {
+                    let file = step
+                        .to
+                        .map_or(self.decls[id].file, |to| self.decls[to].file);
+                    format!("`{}` was made for it", self.files[file].name)
+                }
                 (Act::Pause, _) if step.span == self.decls[id].span => {
                     format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
                 }

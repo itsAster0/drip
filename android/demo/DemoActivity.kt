@@ -68,6 +68,7 @@ class DemoActivity : Activity(), Phone {
             watch?.invoke("event", event)
             engine.deliver(event)
         }
+        renderer.mirrored = engine.mirrored
         val app = intent.getStringExtra("app") ?: "demo"
         when {
             old != null -> engine.attach(this)
@@ -92,6 +93,8 @@ class DemoActivity : Activity(), Phone {
     }
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
+
+    override fun mirrored(mirrored: Boolean?) = runOnUiThread { renderer.mirrored = mirrored }
 
     override fun trouble(what: String) {
         Log.w("drip", what)

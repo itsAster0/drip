@@ -72,6 +72,11 @@ impl Inbox {
         };
         (!waiting.closed).then(|| std::mem::take(&mut waiting.all))
     }
+
+    /// What has come since.
+    fn more(&self) -> Vec<Came> {
+        std::mem::take(&mut lock(&self.waiting).all)
+    }
 }
 
 /// The app around the engine, as the engine's thread sees it.
@@ -164,29 +169,37 @@ pub fn run<P: Plugins + 'static>(
     };
     let mut app = App::new(module, Some(saved), now(), Some(rust), phone);
     let mut most = None;
-    while let Some(all) = inbox.take(most) {
+    while let Some(mut all) = inbox.take(most) {
         let idle = all.is_empty();
         app.at(now(), phone);
-        for came in all {
-            match came {
-                Came::Event(bytes) => app
-                    .deliver(&bytes, phone)
-                    .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
-                Came::News(bytes) => {
-                    let news = read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
-                    let leaves = news == News::Background;
-                    if let (News::Drawn, Some(release)) = (&news, &mut release) {
-                        release.drawn();
-                    }
-                    app.hear(news, phone);
-                    if leaves {
-                        app.flush(phone);
-                        if let Some(release) = &mut release {
-                            release.went_well(&mut |it| phone.say(it));
+        // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
+        // so nobody who tells something all the time holds a frame back.
+        for look in 0..2 {
+            if look == 1 {
+                all = inbox.more();
+            }
+            for came in all.drain(..) {
+                match came {
+                    Came::Event(bytes) => app
+                        .deliver(&bytes, phone)
+                        .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
+                    Came::News(bytes) => {
+                        let news =
+                            read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        let leaves = news == News::Background;
+                        if let (News::Drawn, Some(release)) = (&news, &mut release) {
+                            release.drawn();
+                        }
+                        app.hear(news, phone);
+                        if leaves {
+                            app.flush(phone);
+                            if let Some(release) = &mut release {
+                                release.went_well(&mut |it| phone.say(it));
+                            }
                         }
                     }
+                    Came::Told(told) => app.hear(told.into(), phone),
                 }
-                Came::Told(told) => app.hear(told.into(), phone),
             }
         }
         if app.done {
@@ -221,6 +234,8 @@ mod tests {
     use super::*;
     use crate::Plugins;
     use crate::app::tests::{Test, demo, module};
+    use crate::values::tests::answer;
+    use drip_code::border::Value;
     use drip_engine::saved::ToyVault;
     use drip_engine::window::Window;
     use std::sync::mpsc::{Sender, channel};
@@ -399,6 +414,61 @@ mod tests {
             inbox.close();
             assert!(last.contains("\"all good\""), "{last}");
         });
+    }
+
+    /// The language and the time zone would otherwise be wrong in the first frame.
+    #[test]
+    fn what_the_phone_answers_at_once_is_in_the_same_frame() {
+        struct Answers(Shows, Arc<Inbox>);
+        impl Measure for Answers {
+            fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+                self.0.measure(questions)
+            }
+        }
+        impl Phone for Answers {
+            fn present(&mut self, block: &[u8]) -> Result<(), String> {
+                self.0.present(block)
+            }
+            fn say(&mut self, say: &Say) {
+                if let Say::Call { call, effect, .. } = say {
+                    assert_eq!(*effect, "Phone.zone");
+                    let zone = Value::List(vec![Value::Int(19_800_000)]);
+                    self.1.send(Came::News(answer(*call, &[zone])));
+                }
+            }
+        }
+        let app = module(
+            r#"
+            screen Home() { text("{Clock.zone().ahead[0]}") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let (folder, inbox) = (Folder::new("answers"), Arc::new(Inbox::default()));
+        let folders = Folders {
+            files: &folder.0,
+            device: &folder.0.join("device"),
+            cache: &folder.0.join("cache"),
+        };
+        let (shown, screens) = channel();
+        inbox.send(Came::News(vec![2]));
+        inbox.send(Came::Event(Window::begins()));
+        let phone = &mut Answers(Shows(Test::default(), shown), inbox.clone());
+        let ends = inbox.clone();
+        let first = std::thread::spawn(move || {
+            let first = screens.recv();
+            ends.close();
+            first.unwrap()
+        });
+        run(
+            &inbox,
+            Runs::Module(&app),
+            &folders,
+            ToyVault::default(),
+            Plugins::new,
+            phone,
+        )
+        .unwrap();
+        assert!(first.join().unwrap().contains("\"19800000\""));
     }
 
     /// One that waits for time asks nobody to wake it.

@@ -126,6 +126,9 @@ open class Call<T> internal constructor(
     /** Runs the block on a thread for slow work. An exception in it is a failure of the effect and not of the app. */
     fun work(run: () -> Unit) = App.threads.execute { guard(run) }
 
+    /** Runs the block on the main thread, where Android's views belong. An exception in it is a failure too. */
+    fun main(run: () -> Unit) = app.main { guard(run) }
+
     internal open fun guard(run: () -> Unit) {
         app.guard("the plugin for `$effect`", run)
     }

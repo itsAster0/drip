@@ -1,0 +1,12 @@
+Good morning
+  = सुप्रभात
+
+{taps} taps
+  one = {taps} बार दबाया
+  other = {taps} बार दबाया
+
+First
+  = पहला
+
+Second
+  = दूसरा

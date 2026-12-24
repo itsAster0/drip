@@ -18,7 +18,6 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
-import java.io.InputStream
 import java.nio.ByteBuffer
 
 /** The main thread's half: the views, and everything they share. */
@@ -28,7 +27,6 @@ internal class Screen(
     private val texts: Texts,
     val colours: Colours,
     val phones: Map<String, PhoneMaker>,
-    fetched: (String) -> InputStream?,
     deliver: (ByteBuffer) -> Unit,
     private val light: (Boolean) -> Unit,
 ) {
@@ -36,7 +34,7 @@ internal class Screen(
 
     /** Android holds back normal messages while a frame waits. A change should still be in that frame. */
     val main = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
-    val pictures = Pictures(this, fetched)
+    val pictures = Pictures(this)
     val fastest = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
 
     // Only one view draws at a time, so they share these.
@@ -316,11 +314,24 @@ internal class Screen(
         for (i in glasses.indices) glasses[i].recordGlass()
     }
 
+    var mirrored: Boolean? = null
+        set(value) {
+            if (field == value) return
+            field = value
+            windowChanged(context.resources.configuration)
+            root.tell()
+        }
+
     fun windowChanged(configuration: Configuration) {
-        texts.mirrored = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        val now = when (mirrored) {
+            null -> configuration.layoutDirection
+            true -> View.LAYOUT_DIRECTION_RTL
+            false -> View.LAYOUT_DIRECTION_LTR
+        }
+        texts.mirrored = now == View.LAYOUT_DIRECTION_RTL
         texts.larger = configuration.fontScale
-        if (direction == configuration.layoutDirection) return
-        direction = configuration.layoutDirection
+        if (direction == now) return
+        direction = now
         // Screen readers go through the parts in this direction, and fields lean to its start.
         fun turn(view: View) {
             if (view !is Group) return
@@ -475,7 +486,7 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         screen.windowFocused()
     }
 
-    private fun tell() {
+    fun tell() {
         val insets = insets
         if (width == 0 || height == 0 || insets == null) return
         val settings = resources.configuration
@@ -506,6 +517,6 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         width, height, resources.displayMetrics.density, settings.fontScale, left, top, right, bottom, keyboard,
         dark = settings.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES,
         lessMotion = !ValueAnimator.areAnimatorsEnabled(),
-        mirrored = settings.layoutDirection == LAYOUT_DIRECTION_RTL,
+        mirrored = screen.direction == LAYOUT_DIRECTION_RTL,
     )
 }

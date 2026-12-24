@@ -342,7 +342,7 @@ impl Splitter<'_> {
                     let escape = self.at;
                     self.at += 1;
                     match self.rest().chars().next() {
-                        Some('{' | '"' | '\\' | 'n' | 't') => self.at += 1,
+                        Some('{' | '"' | '\\' | 'n' | 'r' | 't') => self.at += 1,
                         Some('}') => {
                             self.at += 1;
                             self.error(
@@ -355,7 +355,7 @@ impl Splitter<'_> {
                         Some(c) if c != '\n' && c != '\r' => {
                             self.at += c.len_utf8();
                             let message = format!("`\\{c}` means nothing in a text");
-                            let known = "use `\\{`, `\\\"`, `\\\\`, `\\n` or `\\t`, and `\\\\` for a `\\` itself";
+                            let known = "use `\\{`, `\\\"`, `\\\\`, `\\n`, `\\r` or `\\t`, and `\\\\` for a `\\` itself";
                             self.error(escape, self.at, message, known);
                         }
                         _ => {}

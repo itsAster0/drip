@@ -113,6 +113,12 @@ macro_rules! walk {
                     for branch in branches {
                         match &$($m)? branch.condition {
                             Condition::Is(value) | Condition::Let(_, value) => f($part::Expr(value)),
+                            Condition::Case(pattern, value) => {
+                                f($part::Expr(value));
+                                if let Some(test) = &$($m)? pattern.test {
+                                    f($part::Expr(test));
+                                }
+                            }
                         }
                         f($part::Block(&$($m)? branch.body));
                     }
@@ -123,6 +129,9 @@ macro_rules! walk {
                 ExprKind::Match { value, arms } => {
                     f($part::Expr(value));
                     for arm in arms {
+                        if let Some(test) = &$($m)? arm.pattern.test {
+                            f($part::Expr(test));
+                        }
                         f($part::Block(&$($m)? arm.body));
                     }
                 }

@@ -65,6 +65,7 @@ enum Means {
     Button,
     Input,
     Icon,
+    Image,
     /// A native view of a plugin.
     Phone,
     Tap,
@@ -102,7 +103,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 43] = {
+const MEANS: [(&str, Means); 44] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -120,6 +121,7 @@ const MEANS: [(&str, Means); 43] = {
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),
         ("draw.icon", Means::Icon),
+        ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
         ("draw.tap", Means::Tap),
         ("draw.says", Means::Says),
@@ -309,8 +311,8 @@ pub struct Views {
     tree: Option<Tree>,
     /// What the run told so far.
     pub(super) told: Tale,
-    /// The same for the plugins: an effect and what it gets.
-    pub(super) to_plugins: Vec<(u32, Vec<Value>)>,
+    /// The same for the plugins: an effect, the scope that told it, and what it gets.
+    pub(super) to_plugins: Vec<(u32, u64, Vec<Value>)>,
     /// What it read, while it draws.
     pub(super) reads: Vec<Cell>,
     /// What changed since the last drawing, and which view did it.
