@@ -9,6 +9,7 @@ mod made;
 pub(crate) mod shapes;
 mod sources;
 mod state;
+mod texts;
 pub(crate) mod types;
 mod values;
 mod views;

@@ -155,9 +155,9 @@ fn check(files: &[&String], as_json: bool) -> bool {
     let mut messages = vec![];
     let mut warnings = 0;
     for app in &apps {
-        let errors = drip_compiler::check(&app.sources()).errors;
-        let shown = app.shown();
+        let (_, errors) = app.check();
         for error in &errors {
+            let shown = app.shown_for(error);
             good &= error.warning;
             warnings += usize::from(error.warning);
             messages.push(if as_json {
@@ -205,7 +205,7 @@ fn fix(files: &[&String]) -> bool {
             }
             file.text = text;
         }
-        let errors = drip_compiler::check(&app.sources()).errors;
+        let (_, errors) = app.check();
         left += errors.iter().filter(|error| !error.warning).count();
     }
     match left {

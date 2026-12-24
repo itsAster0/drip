@@ -1,0 +1,534 @@
+//! Texts in several languages: what `tr` gives in each, and the mistakes in `tr` and in the files of the translators.
+
+use drip_compiler::{Source, Texts, build_to_run, check, translate, typed::DeclKind};
+use drip_vm::Limits;
+use live::Outcome;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 10_000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+/// What `main` gives, or the mistakes.
+fn run(text: &str, texts: &[(&str, &str)]) -> String {
+    let sources = [Source {
+        name: "main",
+        text,
+        plugin: false,
+    }];
+    let names: Vec<String> = texts
+        .iter()
+        .map(|it| format!("texts/{}.txt", it.0))
+        .collect();
+    let mut files = vec![("main", text)];
+    files.extend(names.iter().zip(texts).map(|(name, it)| (&**name, it.1)));
+    let shown = |errors: &[drip_compiler::Error]| {
+        let errors: Vec<String> = errors.iter().map(|it| it.show_in(&files)).collect();
+        errors.join("\n")
+    };
+    let checked = check(&sources);
+    let Some(mut app) = checked.app else {
+        return shown(&checked.errors);
+    };
+    let texts: Vec<Texts> = texts
+        .iter()
+        .map(|&(language, text)| Texts { language, text })
+        .collect();
+    let errors = translate(&mut app, &texts);
+    if !errors.is_empty() {
+        return shown(&errors);
+    }
+    let main = app
+        .decls
+        .iter()
+        .position(|decl| decl.name == "main" && matches!(decl.kind, DeclKind::Fn(_)))
+        .expect("the program has a `main`");
+    let mut built = match build_to_run(&app, &[main]) {
+        Ok(built) => built,
+        Err(errors) => return shown(&errors),
+    };
+    if let Err(errors) = &built.runs[0].func {
+        return shown(errors);
+    }
+    let mut time = live::MadeUp { left: 1000 };
+    let start = built.runs[0].start.clone();
+    match live::run(built.module.clone(), &start, LIMITS, &mut time) {
+        Outcome::Gave(results) => match built.show(main, &results) {
+            Ok(text) => text,
+            Err(message) => format!("error {message}"),
+        },
+        Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
+        Outcome::Needs(effect) => format!("needs {effect}"),
+        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
+    }
+}
+
+/// What `body` gives in each of these languages, with the original first.
+fn says(body: &str, texts: &[(&str, &str)]) -> Vec<String> {
+    let mut all = vec!["en"];
+    all.extend(texts.iter().map(|it| it.0));
+    let one = |language: &&str| {
+        let text = format!(
+            "fn main() -> text {{\n  let name = \"Asha\"\n  Language.use(\"{language}\")\n  return {body}\n}}"
+        );
+        let given = run(&text, texts);
+        given.trim_matches('"').to_string()
+    };
+    all.iter().map(one).collect()
+}
+
+#[test]
+fn a_text_is_in_the_language_of_the_app() {
+    let texts = [
+        ("hi", "Hello {name}\n  = {name}, नमस्ते\n\nNot used\n  = X\n"),
+        // Not translated yet.
+        ("de", "Hello {name}\n  =\n"),
+        ("fr", ""),
+        ("pt-BR", "Hello {name}\r\n\t=Oi {  name }\r\n"),
+    ];
+    assert_eq!(
+        says("tr(\"Hello {name}\")", &texts),
+        [
+            "Hello Asha",
+            "Asha, नमस्ते",
+            "Hello Asha",
+            "Hello Asha",
+            "Oi Asha"
+        ]
+    );
+    assert_eq!(says("tr(\"Hello {name}\")", &[]), ["Hello Asha"]);
+}
+
+#[test]
+fn a_value_is_worked_out_once_and_can_be_anywhere() {
+    let texts = [(
+        "de",
+        "{next()}, {next()}, {name}\n  = {name}: {next()} \\{b} \\\\ \"q\"\\n{next()}",
+    )];
+    let text = "state n = 0\nfn next() -> int {\n  n += 1\n  return n\n}\nfn main() -> [text] {\n  let name = \"Asha\"\n  \
+        let first = tr(\"{next()}, {next()}, {name}\")\n  Language.use(\"de\")\n  return [first, tr(\"{next()}, {next()}, {name}\"), \"{n}\"]\n}";
+    assert_eq!(
+        run(text, &texts),
+        "[\"1, 1, Asha\", \"Asha: 3 {b} \\\\ \\\"q\\\"\\n3\", \"4\"]"
+    );
+}
+
+#[test]
+fn about_tells_two_meanings_apart() {
+    let texts = [(
+        "de",
+        "Off\n  about a switch\n  = Aus\n\nOff\n  about a day without work\n  = Frei\n\nOff\n  = Weg\n",
+    )];
+    let body = "tr(\"Off\", about: \"a switch\") + tr(\"Off\") + tr(\"Off\", about: \"a day without work\")";
+    let body = body.replace(") + ", ")}{").replace(
+        "tr(\"Off\", about: \"a switch\")}",
+        "{tr(\"Off\", about: \"a switch\")}",
+    );
+    assert_eq!(
+        says(&format!("\"{body}}}\""), &texts),
+        ["OffOffOff", "AusWegFrei"]
+    );
+}
+
+/// A text for each of these numbers.
+fn counted(language: &str, text: &str, numbers: &str) -> String {
+    let source = format!(
+        "fn main() -> text {{\n  Language.use(\"{language}\")\n  return {numbers}.map(n => tr(\"{{n}} files\", one: \"One file\")).join(\"|\")\n}}"
+    );
+    let texts = [(language, text)];
+    let texts = if language == "en" { &[][..] } else { &texts };
+    run(&source, texts).trim_matches('"').to_string()
+}
+
+#[test]
+fn a_number_picks_the_form() {
+    assert_eq!(
+        counted("en", "", "[0, 1, 2, -1, -5]"),
+        "0 files|One file|2 files|One file|-5 files"
+    );
+    let arabic = "{n} files\n  zero = Z\n  one = O\n  two = T\n  few = {n}f\n  many = {n}m\n  other = {n}x\n";
+    assert_eq!(
+        counted(
+            "ar",
+            arabic,
+            "[0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111, -4]"
+        ),
+        "Z|O|T|3f|10f|11m|99m|100x|102x|103f|111m|-4f"
+    );
+    let japanese = "{n} files\n  other = {n}個\n";
+    assert_eq!(counted("ja", japanese, "[0, 1, 5]"), "0個|1個|5個");
+    let polish = "{n} files\n  one = {n} plik\n  few = {n} pliki\n  many = {n} plików\n";
+    assert_eq!(
+        counted("pl", polish, "[1, 2, 5, 12, 22, 25]"),
+        "1 plik|2 pliki|5 plików|12 plików|22 pliki|25 plików"
+    );
+}
+
+/// The samples of CLDR 46 for whole numbers, and what each language says for them.
+const SAMPLES: [(&str, &[(&str, &str)]); 24] = [
+    ("fr", &[("one", "0, 1"), ("other", "2, 17, 100, 1000")]),
+    ("de", &[("one", "1"), ("other", "0, 2, 16, 100, 1000000")]),
+    (
+        "tzm",
+        &[
+            ("one", "0, 1, 11, 24, 99"),
+            ("other", "2, 10, 100, 106, 1000"),
+        ],
+    ),
+    (
+        "is",
+        &[
+            ("one", "1, 21, 71, 101, 1001"),
+            ("other", "0, 2, 11, 16, 111, 1000"),
+        ],
+    ),
+    (
+        "fil",
+        &[
+            ("one", "0, 1, 2, 3, 5, 7, 8, 10, 13, 15, 100"),
+            ("other", "4, 6, 9, 14, 104, 1004"),
+        ],
+    ),
+    (
+        "lv",
+        &[
+            ("zero", "0, 10, 11, 19, 20, 111, 1000"),
+            ("one", "1, 21, 101, 1001"),
+            ("other", "2, 9, 22, 102"),
+        ],
+    ),
+    (
+        "lag",
+        &[("zero", "0"), ("one", "1"), ("other", "2, 17, 1000")],
+    ),
+    (
+        "he",
+        &[("one", "1"), ("two", "2"), ("other", "0, 3, 17, 100")],
+    ),
+    (
+        "shi",
+        &[("one", "0, 1"), ("few", "2, 10"), ("other", "11, 26, 1000")],
+    ),
+    (
+        "ro",
+        &[
+            ("one", "1"),
+            ("few", "0, 2, 16, 101, 119, 1001"),
+            ("other", "20, 35, 100, 120, 1000"),
+        ],
+    ),
+    (
+        "ru",
+        &[
+            ("one", "1, 21, 101, 1001"),
+            ("few", "2, 4, 22, 104, 1002"),
+            ("many", "0, 5, 11, 12, 14, 19, 100, 111, 112"),
+        ],
+    ),
+    (
+        "hr",
+        &[
+            ("one", "1, 21, 101"),
+            ("few", "2, 4, 22, 104"),
+            ("other", "0, 5, 11, 12, 19, 100"),
+        ],
+    ),
+    (
+        "lt",
+        &[
+            ("one", "1, 21, 81, 101"),
+            ("few", "2, 9, 22, 29, 102"),
+            ("other", "0, 10, 11, 12, 20, 30, 111"),
+        ],
+    ),
+    (
+        "cs",
+        &[("one", "1"), ("few", "2, 4"), ("other", "0, 5, 22, 100")],
+    ),
+    (
+        "sl",
+        &[
+            ("one", "1, 101, 201"),
+            ("two", "2, 102"),
+            ("few", "3, 4, 103, 104"),
+            ("other", "0, 5, 19, 100, 105"),
+        ],
+    ),
+    (
+        "gd",
+        &[
+            ("one", "1, 11"),
+            ("two", "2, 12"),
+            ("few", "3, 10, 13, 19"),
+            ("other", "0, 20, 21, 100, 111"),
+        ],
+    ),
+    (
+        "gv",
+        &[
+            ("one", "1, 11, 21, 101"),
+            ("two", "2, 12, 102"),
+            ("few", "0, 20, 40, 100, 120"),
+            ("other", "3, 10, 13, 23, 103"),
+        ],
+    ),
+    (
+        "br",
+        &[
+            ("one", "1, 21, 31, 101"),
+            ("two", "2, 22, 102"),
+            ("few", "3, 4, 9, 23, 109"),
+            ("many", "1000000"),
+            (
+                "other",
+                "0, 5, 8, 10, 11, 12, 13, 71, 72, 79, 91, 99, 100, 1000",
+            ),
+        ],
+    ),
+    (
+        "ga",
+        &[
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3, 6"),
+            ("many", "7, 10"),
+            ("other", "0, 11, 25, 100"),
+        ],
+    ),
+    (
+        "mt",
+        &[
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "0, 3, 10, 103, 109"),
+            ("many", "11, 19, 111, 117"),
+            ("other", "20, 35, 100, 101, 102"),
+        ],
+    ),
+    (
+        "ar",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3, 10, 103, 110"),
+            ("many", "11, 26, 99, 111"),
+            ("other", "100, 102, 200, 1000"),
+        ],
+    ),
+    (
+        "cy",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3"),
+            ("many", "6"),
+            ("other", "4, 5, 7, 20, 100"),
+        ],
+    ),
+    (
+        "kw",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            (
+                "two",
+                "2, 22, 142, 1000, 20000, 40000, 80000, 100000, 1000000100000",
+            ),
+            ("few", "3, 23, 143, 1003"),
+            ("many", "21, 41, 101, 1001"),
+            ("other", "4, 19, 100, 21000, 30000, 1000000"),
+        ],
+    ),
+    ("zh", &[("other", "0, 1, 2, 100")]),
+];
+
+#[test]
+fn every_rule_says_what_unicode_says() {
+    std::thread::scope(|scope| {
+        for (language, forms) in SAMPLES {
+            scope.spawn(move || {
+                let names = forms
+                    .iter()
+                    .map(|(name, _)| format!("  {name} = {name}{{n}}\n"));
+                let text = format!("{{n}} files\n{}", names.collect::<String>());
+                for (name, numbers) in forms {
+                    let want: Vec<String> =
+                        numbers.split(", ").map(|n| format!("{name}{n}")).collect();
+                    let given = counted(language, &text, &format!("[{numbers}]"));
+                    assert_eq!(given, want.join("|"), "{language}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_message_of_an_error_is_translated_too() {
+    let text = "enum No { Money \"There is no money left\" }\n\
+        fn pay() -> int!No { fail(.Money) }\nfn main() -> text {\n  Language.use(\"de\")\n  \
+        let paid = pay() else e { return e.message }\n  return \"{paid}\"\n}";
+    let german = "There is no money left\n  = Es ist kein Geld mehr da\n";
+    assert_eq!(run(text, &[("de", german)]), "\"Es ist kein Geld mehr da\"");
+}
+
+#[test]
+fn an_app_knows_its_languages() {
+    let text = "fn main() -> [text] {\n  let first = Language.now()\n  Language.use(first)\n  \
+        for name in [\"xx\", \"de\"] { Language.use(name) }\n  var all = Language.all()\n  all.push(first)\n  all.push(Language.now())\n  return all\n}";
+    assert_eq!(
+        run(text, &[("hi", ""), ("de", "")]),
+        "[\"en\", \"hi\", \"de\", \"en\", \"de\"]"
+    );
+}
+
+/// The one mistake of a program, without the lines that show it.
+fn mistake(text: &str, texts: &[(&str, &str)]) -> String {
+    let given = run(text, texts);
+    let lines = given.lines().filter(|line| {
+        let start = line.trim_start();
+        !start.starts_with('|') && !start.starts_with(|c: char| c.is_ascii_digit())
+    });
+    lines
+        .map(|line| format!("{line}\n"))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn a_mistake_in_tr_says_what_to_write() {
+    for (body, want) in [
+        (
+            "tr(name)",
+            "main:3:13: E091: What `tr` gets has to be a text that is written right here, because the build looks for all of them\n  \
+             Fix: write it as `tr(\"..\")`. When there are several, put `tr` around each where it's written",
+        ),
+        (
+            "tr(\"\")",
+            "main:3:13: E091: There is nothing to translate in this text",
+        ),
+        (
+            "tr(\" {name}\")",
+            "main:3:13: E091: A text to translate can't begin or end with a space, which nobody sees in a file\n  \
+             Fix: put it outside, as in `\"{tr(\"Name\")} \"`, or use a `gap`",
+        ),
+        (
+            "tr(\"{name} files\", one: \"One file\")",
+            "main:3:34: E091: `one:` is for a text with a whole number in it, which says how many there are\n  \
+             Fix: leave it out, or put the number into the text",
+        ),
+        (
+            "tr(\"{n} files\", one: \"{name}\")",
+            "main:3:31: E091: `{name}` isn't in the text itself\n  \
+             Fix: both have the same values, only the number can be left out here",
+        ),
+        (
+            "tr(\"Off\", about: name)",
+            "main:3:27: E091: `about:` is for the translator, so it's a plain text on one line\n  \
+             Fix: write what the text means, such as `\"a day off\"`",
+        ),
+    ] {
+        let text =
+            format!("fn main() -> text {{\n  let name = \"a\"; let n = 2\n  return {body}\n}}")
+                .replace("; ", "\n  ");
+        let text = text.replacen("\n  let n = 2", "", usize::from(!body.contains("{n}")));
+        let want = if body.contains("{n}") {
+            want.replace("main:3", "main:4")
+        } else {
+            want.into()
+        };
+        assert_eq!(mistake(&text, &[]), want);
+    }
+    let twice = "fn main() -> text {\n  let n = 2\n  let a = tr(\"{n} files\")\n  return tr(\"{n} files\", one: \"One file\")\n}";
+    assert_eq!(
+        mistake(twice, &[]),
+        "main:4:10: E091: This text is there twice, and only one of them has `one:`\n  main:3:11: the other one\n  \
+         Fix: give both the same `one:`. When they mean different things, one gets an `about:`"
+    );
+}
+
+#[test]
+fn a_mistake_of_a_translator_says_what_to_write() {
+    let source = "fn main() -> text {\n  let (n, name) = (2, \"a\")\n  return \"{tr(\"{n} files for {name}\", one: \"One file for {name}\")}{tr(\"Save\")}\"\n}";
+    let source = source.replace(
+        "let (n, name) = (2, \"a\")",
+        "let n = 2\n  let name = \"a\"",
+    );
+    for (language, text, want) in [
+        (
+            "ru",
+            "{n} files for {name}\n  one = {n} для {name}\n",
+            "texts/ru.txt:1:1: E092: `ru` also needs `few` and `many` here\n  Fix: add below it:\n  few = ..\n  many = ..",
+        ),
+        (
+            "de",
+            "{n} files for {name}\n  one = Eine\n  other = {n} für {name}\n",
+            "texts/de.txt:2:9: E092: This leaves out `{name}` of the original\n  Fix: put it where it belongs in the sentence",
+        ),
+        (
+            "de",
+            "Save\n  = {Sichern}\n",
+            "texts/de.txt:2:5: E092: The original has no value `{Sichern}`\n  Fix: a brace in the text itself is written `\\{`",
+        ),
+        (
+            "de",
+            "{n} files for {name}\n  few = {n}\n",
+            "texts/de.txt:2:3: E092: `de` has no form `few` for whole numbers\n  Fix: it has `one` and `other`",
+        ),
+        (
+            "de",
+            "Save\n  one = Sichern\n",
+            "texts/de.txt:2:3: E092: This text has no forms, so nothing asks for `one`\n  Fix: write `= ..`",
+        ),
+        (
+            "de",
+            "Save\n  = Sichern\nSave\n  = Speichern\n",
+            "texts/de.txt:3:1: E092: This text is there twice\n  Fix: leave out one of them. When they mean different things, each gets an `about ..`",
+        ),
+        (
+            "de",
+            "  = Sichern\n",
+            "texts/de.txt:1:3: E092: This belongs to no text\n  Fix: write the original above it, at the start of a line",
+        ),
+        (
+            "de",
+            "Save\n  Sichern\n",
+            "texts/de.txt:2:3: E092: This line says nothing\n  Fix: write `= ..` for a translation, `other = ..` for one of its forms, or put an original at the start of the line",
+        ),
+        (
+            "xx",
+            "",
+            "texts/xx.txt:1:1: E092: Nobody knows a language `xx`\n  Fix: name the file by the code of the language, such as `hi.txt` or `pt-BR.txt`",
+        ),
+        (
+            "en",
+            "",
+            "texts/en.txt:1:1: E092: The texts in the source are the English ones already\n  Fix: change them there. `en-GB.txt` is for another kind of English",
+        ),
+    ] {
+        assert_eq!(mistake(&source, &[(language, text)]), want);
+    }
+    let text = "fn main() -> text {\n  Language.use(\"hl\")\n  return \"\"\n}";
+    assert_eq!(
+        mistake(text, &[("hi", "")]),
+        "main:2:16: E093: The app has no texts in `hl`, only in `en` and `hi`\n  \
+         Fix: add the file `texts/hl.txt`, or take one of `Language.all()`"
+    );
+}
+
+#[test]
+fn a_text_is_not_worked_out_while_building() {
+    let given = mistake("let a = tr(\"Save\")\nfn main() -> text { a }", &[]);
+    assert!(
+        given.starts_with("main:1:9: E055: `tr` uses state"),
+        "{given}"
+    );
+}

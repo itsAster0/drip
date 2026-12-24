@@ -16,6 +16,7 @@ mod read;
 mod show;
 #[cfg(test)]
 mod tests;
+mod texts;
 pub mod tree;
 pub mod typed;
 mod words;
@@ -30,6 +31,7 @@ pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use show::Why;
+pub use texts::{IN_TEXTS, Texts, translate};
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";

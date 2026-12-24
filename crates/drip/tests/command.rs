@@ -5,6 +5,7 @@ use std::process::Command;
 fn drip(test: &str, files: &[(&str, &str)], args: &[&str]) -> (PathBuf, i32, String) {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(test);
     std::fs::create_dir_all(folder.join("plugins")).unwrap();
+    std::fs::create_dir_all(folder.join("texts")).unwrap();
     for (name, source) in files {
         std::fs::write(folder.join(name), source).unwrap();
     }
@@ -648,4 +649,19 @@ fn two_plugins_for_one_effect_need_a_pick() {
     files.push(("app.drip", "answer Http with http_other\n"));
     let (_, code, text) = drip("doers-picked", &files, &["check", "stops.drip"]);
     assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
+}
+
+#[test]
+fn the_texts_of_the_translators_belong_to_the_app() {
+    let app = "fn main() -> text {\n  Language.use(\"hi\")\n  return tr(\"Save\")\n}\n";
+    let good = [("app.drip", app), ("texts/hi.txt", "Save\n  = सेव करें\n")];
+    let (_, code, text) = drip("texts", &good, &["run", "app.drip"]);
+    assert_eq!((code, &*text), (0, "\"सेव करें\"\n"));
+    let bad = [good[0], ("texts/hi.txt", "Save\n  one = सेव करें\n")];
+    let want = "texts/hi.txt:2:3: E092: This text has no forms, so nothing asks for `one`";
+    for command in ["run", "check", "test"] {
+        let (_, code, text) = drip("texts", &bad, &[command, "app.drip"]);
+        assert_eq!(code, 1);
+        assert!(text.starts_with(want), "{command}: {text}");
+    }
 }
