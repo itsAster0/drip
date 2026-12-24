@@ -426,6 +426,11 @@ impl<'t> Lower<'t> {
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
             Hidden::Watched(id, at, last) => self.watched(*id, *at, last.as_ref()).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
+            Hidden::Kept(_, _, holds) => match holds {
+                kept::Holds::Good => Type::Bool,
+                kept::Holds::Turn => Type::Int,
+                kept::Holds::Answer(ty) | kept::Holds::From(_, ty) => ty.clone(),
+            },
         }
     }
 
@@ -465,6 +470,19 @@ impl<'t> Lower<'t> {
             }
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
             Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
+            Hidden::Kept(id, at, holds) => {
+                let name = format!("{} kept {at}", self.types.path(*id));
+                // No state may have another type in the next version, and an answer often has one.
+                let of = |ty| drip_code::views::number_of(&self.types.means(ty, &mut vec![]));
+                let name = match holds {
+                    // The engine looks for this one.
+                    kept::Holds::Good => name,
+                    kept::Holds::Turn => name + " turn",
+                    kept::Holds::Answer(ty) => format!("{name} answer {:x}", of(ty)),
+                    kept::Holds::From(at, ty) => format!("{name} from {at} {:x}", of(ty)),
+                };
+                (name, Some(*id))
+            }
         };
         let heard = self.heard(state);
         let mut saved = None;
@@ -538,7 +556,7 @@ impl<'t> Lower<'t> {
             Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
                 self.start_decl(id, *decl, &[]);
             }
-            Hidden::View(view, ..) | Hidden::Watched(view, ..) => {
+            Hidden::View(view, ..) | Hidden::Watched(view, ..) | Hidden::Kept(view, ..) => {
                 self.start_own(id);
                 self.runs_in(Some(*view));
             }
@@ -625,7 +643,9 @@ impl<'t> Lower<'t> {
         let scope = match state {
             Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
             // Only what is in the view itself can name it.
-            Hidden::View(..) | Hidden::Watched(..) => self.f.code.scope.map(|(_, slot)| slot),
+            Hidden::View(..) | Hidden::Watched(..) | Hidden::Kept(..) => {
+                self.f.code.scope.map(|(_, slot)| slot)
+            }
             _ => None,
         };
         self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
@@ -895,7 +915,49 @@ impl<'t> Lower<'t> {
             return (slots, result);
         }
         let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
-        (self.ask(name, given.concat(), &result), result)
+        let slots = self.when_allowed(id, at, &result, |lower| {
+            lower.ask(name, given.concat(), &result)
+        });
+        (slots, result)
+    }
+
+    /// Lets the user say yes first where the phone wants that. A no is the failure of the call.
+    fn when_allowed(
+        &mut self,
+        id: Id,
+        at: usize,
+        result: &Type,
+        then: impl FnOnce(&mut Self) -> Vec<Slot>,
+    ) -> Vec<Slot> {
+        let of = self.app.asks_user.get(&(id, at));
+        // An app build that can't ask doesn't get the question. The call fails there as it always did.
+        let of = of.filter(|_| self.has(self.names["Permission"][0], None));
+        let (Some(of), Type::OrError(value, kind)) = (of, result) else {
+            return then(self);
+        };
+        let nothing = Type::OrError(Type::Nil.into(), *kind);
+        let from = [of.clone(), crate::native::shown_part(self.app, id, at)];
+        let from = from.map(|text| self.text_of(&text)).to_vec();
+        let given = self.call_language("permission_for", &[], from, &nothing);
+        let (failed, error, _) = self.parts(given, *kind);
+        self.joined(result, |lower, slots, done| {
+            let (no, yes) = (lower.block(), lower.block());
+            lower.end(End::If {
+                test: failed,
+                yes: no,
+                no: yes,
+            });
+            lower.begin(no);
+            let mut from = vec![failed];
+            from.extend(error);
+            from.extend(lower.zeros(value));
+            lower.copy_all(&from, slots);
+            lower.jump(done);
+            lower.begin(yes);
+            let from = then(lower);
+            lower.copy_all(&from, slots);
+            lower.jump(done);
+        })
     }
 
     /// `Camera.open() { camera => .. }`. The engine closes it when it's told `close`, or when the task ends before that.
@@ -924,7 +986,9 @@ impl<'t> Lower<'t> {
             let name = drip_code::needs::with_block(&self.effect_name(id, at));
             let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
             let opened = Type::OrError(opened[0].clone().into(), *kind);
-            self.ask(name, given.concat(), &opened)
+            self.when_allowed(id, at, &opened, |lower| {
+                lower.ask(name, given.concat(), &opened)
+            })
         };
         let (failed, error, handle) = self.parts(opened, *kind);
         let at = self.types.function(takes);

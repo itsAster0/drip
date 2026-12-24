@@ -1,0 +1,61 @@
+// A screen that works something out from all classes of a term, next to things that change often and have nothing to do with it.
+
+type Class { key id: int, course: int, there: bool, minutes: int }
+type Course { key id: int, name: text }
+
+state classes: [Class] = []
+state courses: [Course] = []
+state clock = 0
+state note = ""
+
+fn there(all: [Class], course: Course) -> int { all.count(c => c.course == course.id && c.there) }
+fn held(all: [Class], course: Course) -> int { all.count(c => c.course == course.id) }
+fn hours(all: [Class]) -> int { div(all.sum(.minutes), 60) }
+
+fn percent(all: [Class], course: Course) -> int {
+  let all_held = held(all, course)
+  return if all_held == 0 { 0 } else { div(there(all, course) * 100, all_held) }
+}
+
+fn rename(course: Course, name: text) { course.name = name }
+
+view CourseRow(course: Course) {
+  card {
+    text(course.name)
+    text("{percent(classes, course)}%")
+  }
+}
+
+screen Term() {
+  column(height: .fill) {
+    text("Hours {hours(classes)}, clock {clock}")
+    input(value: note, hint: "Note") { new => note = new }
+    button("Tick") { clock += 1 }
+    button("Rename") { rename(courses[0], "Course {clock}") }
+    button("Attend") { classes[0].there = !classes[0].there }
+    list(courses) { c => CourseRow(c) }
+  }
+}
+
+theme Base { colors { card: #FFFFFF } }
+look card { fill: .card  pad: 8 }
+
+fn fill(n: int) {
+  for i in 0..8 { courses.push(Course { id: i, name: "Course {i}" }) }
+  for i in 0..n { classes.push(Class { id: i, course: i % 8, there: i % 5 != 0, minutes: 50 }) }
+}
+
+fn main() {
+  fill(6000)
+  open(Term())
+}
+
+test "ticks and names" {
+  fill(600)
+  open(Term())
+  press("Tick")
+  press("Rename")
+  press("Attend")
+  write("a", by: "Note")
+  check(shows("clock 1"))
+}

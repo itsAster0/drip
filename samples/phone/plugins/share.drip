@@ -1,0 +1,6 @@
+// Gives a text to another app that the user picks. `share_android` does it.
+
+pub effect Share {
+  /// Waits until the list of apps is there. Nobody hears what the user does with it.
+  send(words: text) -> nil!
+}

@@ -33,7 +33,17 @@ pub(super) struct Rows {
     left: Range<usize>,
 }
 
+/// Where the item of a row was before.
+#[derive(Clone, Copy, PartialEq)]
+enum Was {
+    New,
+    Stays(usize),
+    /// Its row is made again.
+    Moves(usize),
+}
+
 /// What a new list means for the rows, first to last.
+#[derive(Debug)]
 enum Change {
     Remove(Range<usize>),
     Insert(usize, usize),
@@ -134,34 +144,18 @@ impl Rows {
             changes.push(Change::Remove(front..front + old.len()));
             changes.push(Change::Insert(front, new.len()));
         } else {
-            // Where each key was, the last one first. The same one twice counts by order.
-            let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
-            for (at, &key) in old.iter().enumerate().rev() {
-                places.entry(key).or_default().push(at);
-            }
-            // The rows that stay in the tree keep their order. The others are taken out, and go in again where they are now.
-            let mut next = 0;
-            for (at, key) in new.iter().enumerate() {
-                let was = places.get_mut(key).and_then(Vec::pop);
-                views.push(was.map_or(NONE, |was| self.views[front + was]));
-                let place = front + at;
-                match was {
-                    Some(was) if was >= next => {
-                        changes.push(Change::Remove(place..place + was - next));
-                        next = was + 1;
-                    }
-                    was => {
-                        self.came[place] = was.is_none();
-                        changes.push(Change::Insert(place, 1));
-                        moved.extend(was.map(|was| self.views[front + was]));
-                    }
+            let (rows, left) = places(old, new, front, &mut changes);
+            for (at, was) in rows.into_iter().enumerate() {
+                self.came[front + at] = was == Was::New;
+                views.push(match was {
+                    Was::New => NONE,
+                    Was::Stays(was) | Was::Moves(was) => self.views[front + was],
+                });
+                if let Was::Moves(was) = was {
+                    moved.push(self.views[front + was]);
                 }
-                // Those that were passed over come later, or are gone.
             }
-            let end = front + new.len();
-            changes.push(Change::Remove(end..end + old.len() - next));
-            let left = places.values().flatten();
-            for &was in left {
+            for was in left {
                 goes(was);
                 gone.push(self.views[front + was]);
             }
@@ -203,5 +197,106 @@ impl Rows {
     pub fn is_made(&self, row: usize) -> bool {
         let list = self.list.as_ref();
         list.is_some_and(|list| list.row(row).is_some())
+    }
+}
+
+/// Finds the new keys among the old ones, and gives those that are gone. The rows that stay in the tree keep their order. The others are
+/// taken out, and go in again where they are now. Both lists begin at `front`.
+fn places(
+    old: &[u64],
+    new: &[u64],
+    front: usize,
+    changes: &mut Vec<Change>,
+) -> (Vec<Was>, Vec<usize>) {
+    // Where each key was, the last one first. The same one twice counts by order.
+    let mut places: HashMap<u64, Vec<usize>> = HashMap::new();
+    for (at, &key) in old.iter().enumerate().rev() {
+        places.entry(key).or_default().push(at);
+    }
+    let mut next = 0;
+    let mut rows = Vec::with_capacity(new.len());
+    for (at, key) in new.iter().enumerate() {
+        let place = front + at;
+        let was = places.get_mut(key).and_then(Vec::pop);
+        rows.push(match was {
+            Some(was) if was >= next => {
+                if was > next {
+                    changes.push(Change::Remove(place..place + was - next));
+                }
+                next = was + 1;
+                Was::Stays(was)
+            }
+            was => {
+                // Each change moves all rows after it, and a new order puts in nearly all of them.
+                match changes.last_mut() {
+                    Some(Change::Insert(from, count)) if *from + *count == place => *count += 1,
+                    _ => changes.push(Change::Insert(place, 1)),
+                }
+                was.map_or(Was::New, Was::Moves)
+            }
+        });
+        // Those that were passed over come later, or are gone.
+    }
+    let end = front + new.len();
+    changes.push(Change::Remove(end..end + old.len() - next));
+    (rows, places.into_values().flatten().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Does the changes to the old rows, where a new one or one that moved is `None`.
+    fn after(old: &[u64], new: &[u64]) -> (Vec<Option<u64>>, usize) {
+        let mut changes = vec![];
+        let (rows, left) = places(old, new, 0, &mut changes);
+        let mut now: Vec<Option<u64>> = old.iter().copied().map(Some).collect();
+        for change in &changes {
+            match change {
+                Change::Remove(rows) => drop(now.drain(rows.clone())),
+                Change::Insert(row, count) => {
+                    now.splice(row..row, std::iter::repeat_n(None, *count));
+                }
+            }
+        }
+        for (was, key) in rows.iter().zip(new) {
+            match was {
+                Was::New => {}
+                Was::Stays(was) | Was::Moves(was) => assert_eq!(old[*was], *key),
+            }
+        }
+        let kept = rows.iter().filter(|it| **it != Was::New).count();
+        assert_eq!(kept + left.len(), old.len());
+        (now, changes.len())
+    }
+
+    #[test]
+    fn rows_that_stay_are_where_the_new_list_has_them() {
+        let mut n = 7_u32;
+        let mut random = |below: u32| {
+            n = n.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            u64::from((n >> 16) % below)
+        };
+        for _ in 0..2000 {
+            let (many, more) = (random(12), random(12));
+            let old: Vec<u64> = (0..many).map(|_| random(9)).collect();
+            let new: Vec<u64> = (0..more).map(|_| random(9)).collect();
+            let (rows, _) = after(&old, &new);
+            assert_eq!(rows.len(), new.len(), "{old:?} {new:?}");
+            for (row, key) in rows.iter().zip(&new) {
+                assert!(row.is_none_or(|row| row == *key), "{old:?} {new:?}");
+            }
+        }
+    }
+
+    /// Each change moves all rows after it, so 10,000 of them would take longer than the sort.
+    #[test]
+    fn a_new_order_takes_few_changes() {
+        let old: Vec<u64> = (0..10_000).collect();
+        let new: Vec<u64> = (0..10_000).rev().collect();
+        assert!(after(&old, &new).1 <= 3);
+        // Every seventh row goes to the end of what it was among.
+        let new: Vec<u64> = (0..10_000).map(|at| at * 7 % 10_000).collect();
+        assert!(after(&old, &new).1 < 3_000);
     }
 }

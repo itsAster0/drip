@@ -1,0 +1,88 @@
+# Where the time of a script goes
+
+Measured for step 8 of the [plan](plan.md#8-speed), on a cloud machine with an AMD Ryzen 9 9950X. No phone was measured: one takes several times as long. Compare times
+only within one table, because the machine isn't always equally fast.
+
+| What | How |
+|---|---|
+| A test or an app of one's own | `drip profile stops.drip "a test"`: each step, line and instruction |
+| [trials/speed](../trials/speed) | `cargo run --release -p drip-compiler --example scripts`: the middle one of 12 rounds, next to the same in Rust. With `code by_day` it shows the instructions of a function |
+
+## Ordinary screens
+
+All tests of both examples and of the ten [tasks](../trials/tasks/tasks.md), 23 in all:
+
+- **The script of a tap takes at most 0.05 ms**, and layout takes 3 to 8 times as long as the script. A test with a screen runs 1,300 to 2,200 instructions.
+- Half of these put a number or a text into a register for the next `Ask`, which tells a part. Each part is an `Ask`, and these take most of the time.
+- So nothing that makes numbers or loops faster can be felt there.
+
+## Long lists
+
+[list.drip](../trials/speed/list.drip) has 10,000 rows that are searched, sorted and added up:
+
+| 10,000 rows | Drip µs | Rust µs | Times slower |
+|---|---|---|---|
+| Sum of a field | 5.3 | 4.4 | 1.2 |
+| Filter, then sum | 159 | 12.5 | 12.7 |
+| Count | 144 | 3.4 | 43 |
+| Count with two conditions | 211 | 6.0 | 35 |
+| The largest | 130 | 3.6 | 36 |
+| Search in two texts | 723 | 113 | 6.4 |
+| Sort by a whole number | 4,665 | 112 | 42 |
+| Sort by a decimal | 4,721 | 187 | 25 |
+| Sort by a text | 7,951 | 1,178 | 6.8 |
+| Add up by shop, in a map | 453 | 215 | 2.1 |
+
+From the tap until the bytes for the renderer are ready, on the screen with these rows:
+
+| | µs |
+|---|---|
+| Sort by amount | 13,696 |
+| Sort by name | 15,105 |
+| "Pick", which changes a number next to the list | 11,188 |
+| Typing "Coffee" into the search | 6,440 |
+
+A screen has 16.7 ms for a frame, or 8.3 ms with 120 of them in a second. On a phone all of these miss it. In the order of what they take:
+
+1. **Sorting.** 150,000 turns of a loop of about 20 instructions for 10,000 rows.
+2. **Half of a tap that sorts isn't the script.** See [below](#rows-in-a-new-order).
+3. **Work that is done again though nothing in it changed.** "Pick" filters, sorts and counts all rows again.
+4. **The small function in `filter`, `count` and `sort`.** Each row makes a call to a function that looks up which one is meant, and that calls it.
+   In [views.drip](../trials/speed/views.drip) this is 9 of the 14 instructions for each row.
+5. The loops themselves, one row at a time.
+
+## What was done about it
+
+Each table comes from one run or from two right after each other, on a machine that did nothing else. A cloud machine isn't always equally fast, so
+compare only within a table.
+
+### Rows in a new order
+
+- The engine put each row that moved into its new place by itself, and each moved all lengths after it. Now neighbours go in together.
+- A view notes each cell that it reads. A sort reads the same ones 300,000 times, and all these notes were sorted at the end. Now
+  they are folded after 1,024, and a column that counts as a whole takes no more notes.
+
+| Until the bytes for the renderer, in µs | Before | After |
+|---|---|---|
+| Sort by amount | 8,151 | 5,155 |
+| Sort by name | 8,828 | 6,896 |
+| "Pick" | 7,361 | 6,138 |
+| Typing "Coffee" | 3,774 | 2,125 |
+| Attendance for one of 6,000 classes | 6,687 | 2,924 |
+| Another name for a course with them | 905 | 368 |
+
+### Answers that a view keeps
+
+[How it works](views.md#answers-that-a-view-keeps). Both columns are from one run:
+
+| Until the bytes for the renderer, in µs | Worked out each time | Kept |
+|---|---|---|
+| "Pick" next to 10,000 rows, searched and sorted | 9,932 | 175 |
+| "Pick" when the search left 1,250 | 2,377 | 95 |
+| Another name for a course of 6,000 classes | 662 | 30 |
+| A clock next to them | 40 | 18 |
+| Sort by amount | 8,787 | 8,673 |
+| Typing "Coffee" | 4,202 | 4,229 |
+| Attendance for one of 6,000 classes | 4,774 | 4,980 |
+
+Work whose input changed takes as long as before. Noting what it depends on can't be seen among these numbers.

@@ -6,9 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 20] = [
+const PARTS: [&str; 21] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages",
+    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages", "image",
 ];
 
 /// What a `state` of a view keeps.
@@ -46,13 +46,15 @@ impl<'t> Lower<'t> {
         let Some(function) = drawn(self.app, id) else {
             unreachable!("only a screen or a view is drawn");
         };
-        let state = self.has_state(id);
+        let keeps = self.may_keep(id);
+        let state = keeps || self.has_state(id);
         self.runs_in(if state {
             Some(id)
         } else {
             self.app.decls[id].scope
         });
         self.f.view = true;
+        self.f.keeping = keeps.then(Default::default);
         self.gives(&Type::Nil);
         let inputs: Vec<Type> = function.inputs.iter().map(|it| self.ty(&it.ty)).collect();
         for (at, ty) in inputs.iter().enumerate() {
@@ -407,6 +409,7 @@ impl<'t> Lower<'t> {
             ExprKind::Small { inputs, body } => {
                 if let [Some(local)] = &**inputs {
                     self.bind(*local, value);
+                    self.page_in_view(*local, source, scope);
                 }
                 self.statements(body);
                 if let Some(value) = &body.value {

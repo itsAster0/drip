@@ -109,7 +109,7 @@ const ENTERS: [Enter; 6] = [
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
-        Means::Text | Means::Icon | Means::Phone => 4,
+        Means::Text | Means::Icon | Means::Image | Means::Phone => 4,
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
@@ -136,6 +136,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Input => "input",
         Means::List => "list",
         Means::Icon => "icon",
+        Means::Image => "image",
         Means::Phone => "phone",
         Means::Above => "above",
         _ => "",
@@ -161,7 +162,7 @@ impl Views {
             Means::Pages => tree.add(Kind::Scroll { across: true }),
             Means::Text => tree.add_leaf(text()),
             Means::Space => tree.add(Kind::Space),
-            Means::Icon => tree.add_leaf(Content::Image {
+            Means::Icon | Means::Image => tree.add_leaf(Content::Image {
                 source: String::new(),
                 fit: Fit::Fit,
                 tint: Color::None,
@@ -491,13 +492,24 @@ impl Views {
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
         }
-        if part.means == Means::Icon {
-            let icon = Content::Image {
-                source: format!("icons/{}.png", tale.text(line, 2)),
-                fit: Fit::Fit,
-                tint: looks.color_of(worn.theme, inside.ink),
+        if matches!(part.means, Means::Icon | Means::Image) {
+            let name = tale.text(line, 2);
+            let picture = if part.means == Means::Icon {
+                Content::Image {
+                    source: format!("icons/{name}.png"),
+                    fit: Fit::Fit,
+                    tint: looks.color_of(worn.theme, inside.ink),
+                }
+            } else {
+                Content::Image {
+                    source: name.to_owned(),
+                    // The same as `Fit` while it has its own shape.
+                    fit: Fit::Fill,
+                    tint: Color::None,
+                }
             };
-            tree.set_content(part.node, icon).expect("it's a picture");
+            tree.set_content(part.node, picture)
+                .expect("it's a picture");
             let about = tale.text(line, 3);
             let good = if about.is_empty() {
                 tree.set_says(part.node, None)
@@ -533,6 +545,7 @@ impl Views {
             part.means,
             Means::Text
                 | Means::Icon
+                | Means::Image
                 | Means::Phone
                 | Means::List
                 | Means::Space

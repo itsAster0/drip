@@ -155,8 +155,8 @@ fn take_in(func: &mut Func, small: &HashMap<FuncId, Small>) -> usize {
             if let What::Call(called) = step.what
                 && let Some(one) = small.get(&called)
                 && one.size <= room
-                // While it waits, the task has to be seen in its scope.
-                && (!(one.func.inside && one.func.pauses)
+                // While it waits, the task has to be seen in its scope. What it tells belongs to that one too.
+                && (!(one.func.inside && (one.func.pauses || one.func.tells))
                     || func.inside && step.from.first() == Some(&0))
             {
                 room -= one.size;

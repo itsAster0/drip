@@ -6,9 +6,9 @@ own library, and needs Android 8 (API 26) or newer.
 | Folder | Holds |
 |---|---|
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
-| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
+| `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, [Updates.kt](engine/Updates.kt) for [releases](../docs/release.md), [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md), and [Languages.kt](engine/Languages.kt) for [the phone's language and time zone](../docs/screen.md#the-phones-language) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, [spoken.drip](demo/spoken/spoken.drip) has three languages, [updates](demo/updates) has five releases of one app, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
@@ -17,16 +17,21 @@ own library, and needs Android 8 (API 26) or newer.
 
 ## The library
 
-[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has five functions, `open`, `run`, `send`, `tell`
-and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`.
+[drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has `open`, `run`, `send`, `tell`
+and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs/release.md#the-download). It calls `present`, `measure`, `said`, `seal` and
+`unseal` of `Engine.kt`, and `wants` and `verify` of `Updates.kt`.
 
+- **An app with updates** gives `Updates(context, "https://..")` to `Engine.start`: what `drip release` left in `release/app` is in the folder `release` of
+  its assets, and what is in `release/server` is at that address.
+  In `Phone.failed`, ask `engine.goesBack` first. When it's true, a new release has failed before anyone saw it, and another engine begins at once.
 - **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
   of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
 - The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.
 - **Effects go to the plugins.** `drip native app.drip out/native` writes the class `drip.app.Plugins`, and `Engine(context, plugins)` takes it. Those in
   Rust are built into the library with `DRIP_PLUGINS`, and are asked first. An effect that the app may not use is refused before
   any plugin hears of it, and told as `trouble`. `Renderer(activity, plugins.phones())` shows their native views.
-- **`Phone` is what an app fills in:** the two of the renderer, what the developer has to know, and the end.
+- **`Phone` is what an app fills in:** the two of the renderer, what the developer has to know, and the end. An app in several languages
+  also gives `mirrored` on to `Renderer.mirrored`, and sets it from `Engine.mirrored` when it makes a renderer.
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
@@ -68,7 +73,8 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/android-library` | Builds the library for ARM phones and for the emulator. Needs Rust with both targets, and the NDK |
 | `tools/apk`, `tools/apk release` | Builds the library, the demo and the tests, or the small demo. Needs `kotlinc`, a JDK and the Android SDK in `ANDROID_HOME` |
 | `tools/emulator` | Starts the emulator on a cloud machine |
-| `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name |
+| `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
+| `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 
 `am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.

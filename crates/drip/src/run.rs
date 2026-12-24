@@ -5,6 +5,7 @@ use crate::costs;
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
 use crate::native::{can, unanswered};
+use crate::needs;
 use crate::seen;
 use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
@@ -133,8 +134,15 @@ pub fn build(file: &String, to: &str) -> bool {
     let Some(app) = &only(file) else {
         return false;
     };
-    let Some(typed) = checked(app) else {
+    let Some(mut typed) = checked(app) else {
         return false;
+    };
+    typed.asks_user = match needs::asked(app, &typed) {
+        Ok(asked) => asked,
+        Err(wrong) => {
+            wrong.iter().for_each(|it| eprintln!("{it}"));
+            return false;
+        }
     };
     let main = match main_of(app, &typed) {
         Ok(main) => main,
@@ -362,6 +370,7 @@ pub fn profile(file: &String, test: Option<&String>) -> bool {
         }
         print!("{}", costs::steps(&steps));
         print!("{}", costs::lines(app, built, &lines));
+        print!("{}", costs::instructions(built, &lines));
         true
     })
 }

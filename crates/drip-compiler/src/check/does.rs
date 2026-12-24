@@ -425,6 +425,8 @@ impl<'t> Scan<'_, '_, 't> {
         let span = value.span;
         match &value.kind {
             ExprKind::Call(call) => return self.call(value, call, place),
+            // Only its name, for `Permission.ask`.
+            ExprKind::Fn(Target::Effect(..)) if value.ty == Type::Text => {}
             ExprKind::Small { .. } | ExprKind::Fn(_) => return self.function(value, Place::Kept),
             ExprKind::Local(id) if matches!(value.ty.open().0, Type::Fn(..)) => {
                 if self.bound.contains_key(id) {

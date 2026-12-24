@@ -1,0 +1,8 @@
+// What asking a web server looks like. `http_android` does it, and an app can bring another one.
+
+pub type Page { body: text, status: int }
+
+pub effect Http(host: text) {
+  get(url: text) -> Page!
+  post(url: text, form: private [text: text] = [:]) -> Page!
+}

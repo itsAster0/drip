@@ -37,6 +37,7 @@ impl Names<'_> {
             Ty::Map(key, of) => format!("::drip_plugin::Map<{}, {}>", self.ty(key), self.ty(of)),
             Ty::Maybe(of) => format!("::std::option::Option<{}>", self.ty(of)),
             Ty::Error => "::drip_plugin::Error".into(),
+            Ty::Image => "::drip_plugin::Image".into(),
             Ty::Named(at) => self.named(*at),
         }
     }

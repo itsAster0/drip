@@ -24,15 +24,20 @@ impl Hears for Drawing<'_> {
     const READS: bool = true;
 
     fn reads(&mut self, cell: Cell) {
-        self.0.views.reads.push(cell);
+        self.0.views.reads.note(cell);
     }
 
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        self.0.tells(effect, inputs);
+        if !self.0.views.told_kept(effect, inputs) {
+            self.0.tells(effect, inputs);
+        }
     }
 
     fn differs(&mut self, cell: Cell) {
-        self.0.differs(cell);
+        // What it keeps of an answer is no news to anybody.
+        if !self.0.views.works.are_open() {
+            self.0.differs(cell);
+        }
     }
 
     fn held(&self, each: &mut dyn FnMut(Held)) {
@@ -267,6 +272,15 @@ impl<I: Interpreter + Draws> Live<I> {
     /// Whether nothing is there for the user, and nothing runs that could bring it.
     pub fn is_blank(&self) -> bool {
         self.views.screens.is_empty() && self.tasks.is_empty()
+    }
+
+    /// Whether the screen that was drawn last has anything in it. One is empty after a bug in its own view.
+    pub fn shows_something(&self) -> bool {
+        let screen = self.views.screens.last().filter(|it| it.view != NONE);
+        let tree = self.views.tree.as_ref();
+        screen
+            .zip(tree)
+            .is_some_and(|(it, tree)| !tree.kids(self.views.view(it.view).root).is_empty())
     }
 
     /// Something from the renderer, as the bytes of `deliver`.
@@ -525,7 +539,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.place_toast(tree, toast);
         }
         for _ in 0..ROUNDS {
-            self.views.mark();
+            self.mark();
             for v in [Some(top), toast].into_iter().flatten() {
                 self.redraw(out, tree, v, false);
             }
@@ -650,7 +664,8 @@ impl<I: Interpreter + Draws> Live<I> {
         inputs: &[Held],
     ) -> bool {
         self.views.told.clear();
-        self.views.reads.clear();
+        self.views.reads.begin();
+        self.views.works.begin();
         let number = self.next;
         if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
             return false;
@@ -883,6 +898,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let version = self.versions[0].number;
         let view = self.views.view_mut(v);
         let (start, new) = (view.start, view.version == u64::MAX);
+        let other = !new && view.version != version;
         (view.stale, view.version) = (false, version);
         if let Some(watch) = &mut self.views.watch {
             // The first reason is enough, and none of them is one for the next time.
@@ -895,6 +911,9 @@ impl<I: Interpreter + Draws> Live<I> {
             };
             watch.drawn.push((start, why));
         }
+        if other {
+            self.lose_kept(v);
+        }
         self.views.drawing = v;
         let scope = self.scope_of(out, v);
         // The view keeps its own, because the task forgets those that it doesn't need any more.
@@ -905,12 +924,14 @@ impl<I: Interpreter + Draws> Live<I> {
         let good = scope.is_some_and(|scope| self.run_told(out, version, start, scope, &inputs));
         self.views.passed = inputs;
         self.views.drawing = NONE;
-        if !good {
+        if good {
+            self.keep_answers(v);
+        } else {
             self.views.told.clear();
         }
-        let mut reads = std::mem::take(&mut self.views.reads);
-        keep_reads(&mut reads, &mut self.views.view_mut(v).reads);
-        self.views.reads = reads;
+        let mut reads = std::mem::take(&mut self.views.view_mut(v).reads);
+        self.views.reads.end(&mut reads);
+        self.views.view_mut(v).reads = reads;
         self.compare(out, tree, v);
     }
 
@@ -1039,10 +1060,10 @@ impl<I: Interpreter + Draws> Live<I> {
         let views = &mut self.views;
         let child = views.all[part.of as usize].as_mut();
         let child = child.expect("its parent knows it");
-        let mut both = child.inputs.iter().zip(views.told.passed(line));
         // In a new version it may take more or fewer.
         let same = child.inputs.len() == views.told.passed(line).count()
-            && both.all(|(&old, new)| self.vm.alike(old, new));
+            && (child.inputs.iter().zip(views.told.passed(line)))
+                .all(|(&old, new)| self.vm.alike(old, new));
         if !same {
             child.inputs.clear();
             child.inputs.extend(views.told.passed(line));
@@ -1050,6 +1071,7 @@ impl<I: Interpreter + Draws> Live<I> {
             if let Some(watch) = &mut views.watch {
                 watch.marked.push((part.of, Why::Inputs));
             }
+            self.let_go_of_inputs(part.of);
         }
     }
 

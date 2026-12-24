@@ -4,8 +4,9 @@
 //! NDK whenever the library is built.
 
 use crate::engine::Phone;
-use crate::values::{self, Say};
+use crate::values::{self, Say, Wants};
 use drip_engine::layout::Measure;
+use drip_engine::release::Verify;
 use drip_engine::saved::{Opened, Vault};
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::mem::offset_of;
@@ -22,6 +23,9 @@ pub struct Object(*mut c_void);
 #[repr(transparent)]
 struct Method(*mut c_void);
 
+// SAFETY: it's a number and nothing is read through it here. Java takes it from every thread.
+unsafe impl Send for Method {}
+
 /// How a thread calls Java. Nobody can make one here: Java gives it to each function of the border. It holds an address, so
 /// Rust doesn't let it go to another thread.
 #[derive(Clone, Copy)]
@@ -29,6 +33,12 @@ struct Method(*mut c_void);
 pub struct Env(*const *const Table);
 
 const NULL: Object = Object(ptr::null_mut());
+
+impl Object {
+    pub fn is_null(self) -> bool {
+        self.0.is_null()
+    }
+}
 
 type Skipped = *const c_void;
 
@@ -214,20 +224,70 @@ impl Env {
             self.method(engine, c"seal", CHANGES)?,
             self.method(engine, c"unseal", CHANGES)?,
         );
-        let mut machine = Machine(ptr::null());
-        // SAFETY: no exception waits, and `machine` has room for what is written.
-        let good = unsafe { (self.table().get_java_vm)(self, &raw mut machine) } == 0;
-        // SAFETY: the object isn't null, or it would have no method.
-        let engine = unsafe { (self.table().new_global_ref)(self, engine) };
-        if !good || engine.0.is_null() {
-            return Err("Java gave no reference".into());
-        }
         Ok(JavaVault {
-            machine,
-            engine,
+            engine: self.shared(engine)?,
             seal,
             unseal,
             attached: None,
+        })
+    }
+
+    /// Gives the method `verify` of `Updates.kt`, for every thread that Java knows. The object may not lead to a screen, because this
+    /// keeps it until the next start of an engine.
+    pub fn verify(self, updates: Object) -> Result<Box<Verify>, String> {
+        let verify = JavaVerify {
+            verify: self.method(updates, c"verify", CHANGES)?,
+            updates: self.shared(updates)?,
+        };
+        Ok(Box::new(move |key, list, signature| {
+            verify.is_good(key, list, signature)
+        }))
+    }
+
+    /// Calls the method `wants` of `Updates.kt`.
+    pub fn wants(self, updates: Object, wants: &Wants) -> Result<(), String> {
+        let method = self.method(updates, c"wants", TAKES)?;
+        self.give(updates, method, &values::write_wants(wants))
+    }
+
+    /// An object that stays when this call is over. `free` takes it back.
+    fn shared(self, object: Object) -> Result<Shared, String> {
+        if object.0.is_null() || self.thrown() {
+            return Err("no object".into());
+        }
+        let mut machine = Machine(ptr::null());
+        // SAFETY: no exception waits, and `machine` has room for what is written.
+        let good = unsafe { (self.table().get_java_vm)(self, &raw mut machine) } == 0;
+        // SAFETY: the object isn't null, and Java gave it to the call that is running.
+        let object = unsafe { (self.table().new_global_ref)(self, object) };
+        if !good || object.0.is_null() {
+            return Err("Java gave no reference".into());
+        }
+        Ok(Shared { machine, object })
+    }
+
+    /// Calls a method with bytes that gives nothing. It has to be one of this object.
+    fn give(self, object: Object, method: Method, bytes: &[u8]) -> Result<(), String> {
+        self.call(bytes, |table, buffer| {
+            // SAFETY: `method` was found in the class of `object` with exactly this input, and gives nothing.
+            unsafe { (table.call_void_method)(self, object, method, &buffer) };
+            if self.thrown() {
+                Err(THROWN.into())
+            } else {
+                Ok(())
+            }
+        })
+    }
+
+    /// Calls a method with bytes that gives bytes. It has to be one of this object.
+    fn change(self, object: Object, method: Method, bytes: &[u8]) -> Result<Vec<u8>, String> {
+        self.call(bytes, |table, buffer| {
+            // SAFETY: `method` was found in the class of `object` with exactly this input, and gives an object or null.
+            let changed = unsafe { (table.call_object_method)(self, object, method, &buffer) };
+            if self.thrown() {
+                return Err(THROWN.into());
+            }
+            self.read_all(changed)
         })
     }
 
@@ -282,15 +342,7 @@ pub struct Java {
 
 impl Java {
     fn give(&self, method: Method, bytes: &[u8]) -> Result<(), String> {
-        self.env.call(bytes, |table, buffer| {
-            // SAFETY: the method was found in the class of `engine` with exactly this input, and gives nothing.
-            unsafe { (table.call_void_method)(self.env, self.engine, method, &buffer) };
-            if self.env.thrown() {
-                Err(THROWN.into())
-            } else {
-                Ok(())
-            }
-        })
+        self.env.give(self.engine, method, bytes)
     }
 }
 
@@ -324,38 +376,84 @@ impl Measure for Java {
     }
 }
 
+/// An object that any thread can use.
+struct Shared {
+    machine: Machine,
+    object: Object,
+}
+
+// SAFETY: `Machine` and a global reference are the same on every thread. An `Env` belongs to one thread, so it's asked for again in
+// each call and never kept.
+unsafe impl Send for Shared {}
+
+impl Shared {
+    fn machine(&self) -> &MachineTable {
+        // SAFETY: Java made it, and its table stays as long as the app runs. `jni.c` checks the places.
+        unsafe { &**self.machine.0 }
+    }
+
+    /// How this thread calls Java. `None` when Java doesn't know the thread.
+    fn env(&self) -> Option<Env> {
+        let mut env = Env(ptr::null());
+        // SAFETY: this may always be called, and `env` has room for what is written.
+        let known = unsafe { (self.machine().get_env)(self.machine, &raw mut env, VERSION) } == 0;
+        known.then_some(env)
+    }
+
+    /// Only for `drop` of whoever has this.
+    fn free(&self, env: Env) {
+        // SAFETY: the reference is from `new_global_ref`, and nobody uses it after this. It may be called with an exception.
+        unsafe { (env.table().delete_global_ref)(env, self.object) };
+    }
+}
+
+/// The phone's check of a signature.
+struct JavaVerify {
+    updates: Shared,
+    verify: Method,
+}
+
+impl JavaVerify {
+    fn is_good(&self, key: &[u8], list: &[u8], signature: &[u8]) -> bool {
+        let Some(env) = self.updates.env() else {
+            return false;
+        };
+        let asked = values::write_parts(&[key, list, signature]);
+        env.change(self.updates.object, self.verify, &asked)
+            .is_ok_and(|said| said == [1])
+    }
+}
+
+impl Drop for JavaVerify {
+    fn drop(&mut self) {
+        // Only threads of Java have releases. For any other the object stays, which is safe.
+        if let Some(env) = self.updates.env() {
+            self.updates.free(env);
+        }
+    }
+}
+
 /// The phone's secure store. It opens values on the engine's thread, and then goes to the one that writes files, which Java
 /// doesn't know yet.
 pub struct JavaVault {
-    machine: Machine,
-    engine: Object,
+    engine: Shared,
     seal: Method,
     unseal: Method,
     /// The thread that this made known to Java, and that it has to take back.
     attached: Option<ThreadId>,
 }
 
-// SAFETY: `Machine`, a global reference and the numbers of methods are the same on every thread. An `Env` belongs to one
-// thread, so it's asked for again in each call and never kept.
-unsafe impl Send for JavaVault {}
-
 impl JavaVault {
-    fn machine(&self) -> &MachineTable {
-        // SAFETY: Java made it, and its table stays as long as the app runs. `jni.c` checks the places.
-        unsafe { &**self.machine.0 }
-    }
-
     /// How this thread calls Java.
     fn env(&mut self) -> Option<Env> {
-        let mut env = Env(ptr::null());
-        // SAFETY: this may always be called, and `env` has room for what is written.
-        if unsafe { (self.machine().get_env)(self.machine, &raw mut env, VERSION) } == 0 {
+        if let Some(env) = self.engine.env() {
             return Some(env);
         }
+        let mut env = Env(ptr::null());
         // SAFETY: as above, and no name for the thread is fine.
         let good = unsafe {
-            (self.machine().attach_current_thread_as_daemon)(
-                self.machine,
+            (self.engine.machine().attach_current_thread_as_daemon)(
+                self.engine.machine,
                 &raw mut env,
                 ptr::null(),
             )
@@ -369,14 +467,7 @@ impl JavaVault {
 
     fn change(&mut self, method: Method, bytes: &[u8]) -> Option<Vec<u8>> {
         let env = self.env()?;
-        let changed = env.call(bytes, |table, buffer| {
-            // SAFETY: the method was found in the class of `engine` with exactly this input, and gives an object or null.
-            let changed = unsafe { (table.call_object_method)(env, self.engine, method, &buffer) };
-            if env.thrown() {
-                return Err(THROWN.into());
-            }
-            env.read_all(changed)
-        });
+        let changed = env.change(self.engine.object, method, bytes);
         // On the writer's thread nobody else would take it away.
         if self.attached == Some(thread::current().id()) && env.thrown() {
             // SAFETY: this may always be called.
@@ -407,13 +498,12 @@ impl Vault for JavaVault {
 impl Drop for JavaVault {
     fn drop(&mut self) {
         if let Some(env) = self.env() {
-            // SAFETY: the reference is from `new_global_ref`, and nobody uses it after this. It may be called with an exception.
-            unsafe { (env.table().delete_global_ref)(env, self.engine) };
+            self.engine.free(env);
         }
         // Android ends an app when a thread ends that Java still knows. The engine's own thread belongs to Java.
         if self.attached == Some(thread::current().id()) {
             // SAFETY: this thread was made known by `env`, and no function of Java runs on it now.
-            unsafe { (self.machine().detach_current_thread)(self.machine) };
+            unsafe { (self.engine.machine().detach_current_thread)(self.engine.machine) };
         }
     }
 }

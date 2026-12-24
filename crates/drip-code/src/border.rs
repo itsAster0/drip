@@ -59,7 +59,7 @@ pub struct Start {
     pub name: u32,
     /// The kind of scope that it runs in. 0 is the app.
     pub kind: u32,
-    /// Equal for equal types of all inputs.
+    /// Equal for equal types of all inputs, without the scope that it runs in.
     pub inputs: u32,
     pub after: bool,
     pub every: bool,
@@ -197,7 +197,8 @@ pub trait Interpreter {
     /// Puts back an old value from a note, or sets what the engine keeps of a source. That is no change, so there is no note of it. Does
     /// nothing for a scope that is closed.
     fn set(&mut self, cell: Cell, old: u64);
-    /// No loaded version has this state any more. All its values in this scope go.
+    /// All values of this state go from this scope, because no loaded version has it any more or because nobody needs them. Until something
+    /// sets it, it reads as zero.
     fn forget(&mut self, scope: u64, first: u32);
 
     /// The values behind the key of a scope. Of one for `Forget` only until the next `run`.

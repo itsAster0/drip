@@ -112,6 +112,7 @@ more letters out before they are shown, which a block can only do afterwards.
 |---|---|
 | `says(.Switch, on: value)` | What the part around it is to a screen reader. With `on` or `disabled`, the looks for `selected` and `disabled` count for that part and all inside. A disabled one takes no taps |
 | `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
+| `image(photo, about: "Ada")` | A picture that a [plugin](native.md#pictures) keeps, or `picture("logo.png")` for the file `pictures/logo.png` of the app. It keeps its shape. When its look sets both sides, what doesn't fit is cut off |
 | `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
 
 - **What a screen reader needs is a part of each control.** `slider(n, about: "Volume")` and `progress(n, "Loaded")` have no words of their own, so
@@ -235,6 +236,38 @@ views faster, but makes every drawing a third slower, and with 20 or 40 views on
   events are as fast as before. The price is the size of that loop in the library.
 - An event that changes 2,000 fields sorts them once. Then each view looks up its own cells: 10 µs together.
 - `Current` counts as a read too: whether an account is open is a cell of its scope.
+
+## Answers that a view keeps
+
+A tap that changes a number next to a list draws the whole view again, and with it would come each filter, sort and sum in it. So a view keeps
+the answers of such work, and works one out again only when something in it changed. Nobody writes anything for that, and nobody can see it.
+
+| Kept is | Because |
+|---|---|
+| A call, an `if` or a `match` in a screen or a view that has a loop in it, also in a function that it calls. Not in a `for`, a row, or a view for any type | Keeping costs a test and four states. That is more than anything short |
+| Of a chain such as `all.sort(.day).filter(..)` each part | Another filter doesn't sort again |
+| Nothing that makes a record | A record is only like itself, so one could see whether it's the same one |
+| Nothing that logs, or that a test answers or counts | Each call counts there |
+
+**When it's worked out again:**
+
+- **A state or a field that it read changed.** The engine knows what was read between `kept.begin` and `kept.end`, which the view tells around the work.
+  When one of these cells changes, it sets the state back that says that the answer is good. When the view had the answer, it tells
+  `kept.used`, and all these cells count as read again. No new instruction, and nothing new in the format.
+- **A `let` or an input is another one.** The view keeps them too and compares, when that takes a few steps: numbers, texts, records and an `enum`
+  of these.
+- **A list isn't compared.** For one that is itself a kept answer, the view compares how often that was worked out. For an input of the view,
+  the engine sets the answer back when the input is another one. Any other one is read again as part of the work, so its cells count. A `var` with a list
+  can't be followed like that, so work with one isn't kept.
+- **There is a new version.** The same place can be other work now.
+
+**A drawing doesn't have to come to an answer:** an `if` goes the other way, a bug comes before it, or the one around it is still good. So the engine
+looks at each answer by what that read itself, and not by what the view read last. It doesn't let go of one only because a drawing didn't
+come to it: then two tabs in one view would work out everything again at each change between them.
+
+A bug in the middle leaves no answer. In memory there is at most one answer for each place in an open view. Its list goes when something that it read
+changes, also when nobody comes back to it. A screen with a sorted and filtered list of 10,000 rows keeps two more lists of 80 KB each.
+How much time all this saves is in [speed.md](speed.md#answers-that-a-view-keeps).
 
 ## Looks and themes
 
@@ -378,7 +411,7 @@ test "a tap adds one" {
 ## Updates
 
 A new version draws every open screen again, with its start of the same name. Sites and names stay, so state does too. A part that is gone is
-gone with its state, and a state with another type begins again. When a screen itself is gone or takes something else, it closes. If it was
+gone with its state, and a state with another type begins again. A screen that gets its first state, or loses its last one, stays open. When a screen itself is gone or takes something else, it closes. If it was
 the last one, the app is left.
 
 - **The engine keeps the view of a screen, not the function that `go` got.** Functions are numbered in each version, so an old one can't be
@@ -387,7 +420,7 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet.
+- **Parts:** `canvas`, which has no shapes to write yet.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.

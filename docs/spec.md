@@ -94,7 +94,8 @@ test "an empty course is 0 percent" {
 | `time` | A moment |
 | `date` | A day, without a time zone |
 | `private T` | A `T` that stays out of logs, traces and replays |
-| Handles, such as `Image` | Something the engine owns |
+| Handles, such as a `Session` | Something that a plugin keeps open |
+| `Image` | The name of a picture in a file |
 
 Types are written on records, function inputs and results, and values that start empty, such as `[]` or `nil`. The
 compiler works out the rest, so `saved dark = false` is a `bool`. There is no `any`.
@@ -793,7 +794,7 @@ account.balance = left                   // warning: worked out before the pause
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
-- The language brings only `App`, `Clock` and `Random`. `Http`, `Camera` and the rest come from [plugins](#plugins).
+- The language brings only `App`, `Clock` and `Random`, and `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user). `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
 
@@ -836,7 +837,9 @@ answer Http
 - **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
   what couldn't be sent. `-> nil` waits until it's done. The plugin gets copies, and nothing after a bug or `else undo`: an event is told whole or not at all.
 - **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air. It has every function of the effect, one that is told gets one call after the
-  other, and each call is a run of its own. What sends events, asks for web addresses or opens something for a block needs native code.
+  other, and each call is an event of its own: it can change state, and `else undo` in it takes back only that. What sends events, asks for web addresses or opens something for a block needs native code.
+- **What was told starts when the event that told it pauses or ends**, so never after a bug or `else undo` before that. Work in Drip belongs to
+  the `scope` that told it, such as `Account`, and ends when that one closes. A screen isn't one: what a tap told goes on when its screen closes.
 - **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
 - **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
   engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
@@ -1032,7 +1035,8 @@ already knows what is in it, so nothing asks for a type or converts one.
 | `date` | A number | `i32` |
 | A record | Its row number | `u32` |
 | `text`, lists, maps | A reference | A reference |
-| Handles, such as `Image` | A number and a version | The same |
+| Handles, such as a `Session` | The number of a call | The same |
+| `Image` | A text | The same |
 | `enum` with values | Which case, then a slot for each value | One column each |
 | A function | Its number and the values it uses | A reference |
 | `T?` of a record or reference | 0 is `nil` | The same |

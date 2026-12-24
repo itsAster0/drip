@@ -7,7 +7,9 @@ use drip_code::views::number_of;
 
 /// Whether this function of the language does all it says in its body, also when it changes something or pauses.
 fn is_whole(name: &str) -> bool {
-    name.starts_with("language_") || ["timeout", "ends", "is_late"].contains(&name)
+    name.starts_with("language_")
+        || name.starts_with("permission_")
+        || ["timeout", "ends", "is_late"].contains(&name)
 }
 
 impl<'t> Lower<'t> {
@@ -317,6 +319,10 @@ impl<'t> Lower<'t> {
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
             ("raw" | "day_at" | "time_at", _) => slots,
+            ("picture", _) => {
+                let folder = self.text_of("pictures/");
+                vec![self.act(Op::Join, Raw::Text, &[folder, slots[0]])]
+            }
             ("log" | "span_begins" | "span_ends", _) => {
                 self.tell(name.replace('_', "."), slots, vec![]);
                 vec![]

@@ -263,3 +263,175 @@ test "an answer changes nothing" {
         assert!(built.failed(*id, gave).is_none(), "{gave:?}");
     }
 }
+
+/// Two accounts, and an answer in Drip that needs the network. `Net.next` gives the test its turns.
+const SYNC: &str = r#"
+pub effect Sync { note(id: int)  fails() -> nil! }
+effect Net { send(id: int) -> nil }
+state sent = ""
+pub fn all() -> text { return sent }
+answer Sync {
+  note(id: int) {
+    sent = "{sent} {id}"
+    Net.send(id)
+    sent = "{sent} {id * 10}"
+  }
+  fails() -> nil! { fail(.Offline) }
+}
+"#;
+
+const ACCOUNTS: &str = r#"
+use sync
+effect Turn { next(what: text) -> nil }
+scope Account(key id: text) { state count = 0 }
+"#;
+
+fn with_sync(main: &str) -> App {
+    App::new(&format!("{ACCOUNTS}{main}"), &[("sync", SYNC)])
+}
+
+#[test]
+fn it_starts_only_when_the_event_went_well_up_to_there() {
+    for ends in ["all[3] = 1", "Sync.fails() else undo"] {
+        let mut app = with_sync(&format!(
+            r#"
+state all: [int] = []
+fn main() {{
+  Sync.note(1)
+  Turn.next("a")
+  Sync.note(2)
+  {ends}
+}}
+"#
+        ));
+        // The first one is on its way before the event pauses.
+        let first = ["ask main.Turn.next a", "ask sync.Net.send 1"];
+        assert_eq!(app.said(), first, "{ends}");
+        app.answer();
+        assert!(app.answer().is_empty(), "{ends}");
+        assert!(app.calls.is_empty(), "the second one never starts: {ends}");
+    }
+}
+
+#[test]
+fn an_undo_in_it_takes_back_only_its_own() {
+    for ends in [
+        "Net.try(id) else undo",
+        "Net.wait()  let xs = [1]  sent = \"{xs[id]}\"",
+    ] {
+        let sync = format!(
+            r#"
+pub effect Sync {{ note(id: int) }}
+effect Net {{ try(id: int) -> nil!  wait() -> nil }}
+state sent = ""
+pub fn all() -> text {{ return sent }}
+answer Sync {{
+  note(id: int) {{
+    sent = "{{sent}} {{id}}"
+    if id == 2 {{ {ends} }}
+  }}
+}}
+"#
+        );
+        let main = format!(
+            r#"{ACCOUNTS}
+state mine = 0
+fn main() {{
+  mine = 7
+  Sync.note(1)
+  Sync.note(2)
+  Turn.next("a")
+  Turn.next("{{mine}} {{sync.all()}}")
+}}
+"#
+        );
+        let mut app = App::new(&main, &[("sync", &sync)]);
+        assert_eq!(app.said().len(), 2, "{ends}");
+        // The network fails, or the bug comes after its pause.
+        let failed = if ends.contains("undo") {
+            let message = Value::Text(String::new());
+            vec![Value::Bool(true), Value::Int(0), Value::Nil, message]
+        } else {
+            vec![]
+        };
+        app.live.answer(&mut app.said, app.calls[1], failed);
+        app.live.answer(&mut app.said, app.calls[0], vec![]);
+        let left = if ends.contains("undo") { " 1" } else { " 1 2" };
+        assert_eq!(
+            app.said(),
+            [format!("ask main.Turn.next 7 {left}")],
+            "{ends}"
+        );
+    }
+}
+
+#[test]
+fn it_ends_when_the_scope_that_told_it_closes() {
+    // Told in the scope, by a function outside of it that one inside calls, and in a part.
+    for tells in [
+        "Sync.note(id)",
+        "helps(id)",
+        "let a, b = together(part(id), part(id + 1)) else { return }",
+    ] {
+        let mut app = with_sync(&format!(
+            r#"
+fn helps(id: int) {{ Sync.note(id) }}
+fn part(id: int) -> nil! {{ Sync.note(id) }}
+pub fn tell(id: int) in Account {{ count += 1  {tells} }}
+fn main() {{
+  let first = Account.open("a")
+  first.tell(1)
+  Turn.next("a")
+  Account.open("b").tell(5)
+  Sync.note(8)
+  Turn.next(sync.all())
+}}
+"#
+        ));
+        assert_eq!(
+            app.said(),
+            ["ask main.Turn.next a", "ask sync.Net.send 1"],
+            "{tells}"
+        );
+        // What waited for the first account is over, and what it told after that never starts.
+        assert_eq!(
+            app.answer(),
+            ["ask main.Turn.next  1", "ask sync.Net.send 5"],
+            "{tells}"
+        );
+        // Nobody waits for that call any more.
+        assert!(app.answer().is_empty(), "{tells}");
+    }
+}
+
+#[test]
+fn an_event_that_closes_its_scope_ends_what_it_told_there() {
+    let mut app = with_sync(
+        r#"
+pub fn out() in Account { Sync.note(1)  Account.close() }
+fn main() {
+  let account = Account.open("a")
+  account.out()
+  Sync.note(2)
+}
+"#,
+    );
+    // The app told the second one, and is still there.
+    assert_eq!(app.said(), ["ask sync.Net.send 2"]);
+}
+
+#[test]
+fn an_error_in_it_is_handled_or_it_does_not_build() {
+    let sync = r#"
+pub effect Sync { note(id: int) }
+effect Net { try(id: int) -> nil! }
+answer Sync { note(id: int) { Net.try(id) } }
+"#;
+    let source = |name, text, plugin| Source { name, text, plugin };
+    let checked = check(&[
+        source("main", "use sync\nfn main() { Sync.note(1) }", false),
+        source("sync", sync, true),
+    ]);
+    let codes: Vec<&str> = checked.errors.iter().map(|it| it.code).collect();
+    assert_eq!(codes, ["E014"], "{:?}", checked.errors);
+}

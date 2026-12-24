@@ -126,6 +126,9 @@ open class Call<T> internal constructor(
     /** Runs the block on a thread for slow work. An exception in it is a failure of the effect and not of the app. */
     fun work(run: () -> Unit) = App.threads.execute { guard(run) }
 
+    /** Runs the block on the main thread, where Android's views belong. An exception in it is a failure too. */
+    fun main(run: () -> Unit) = app.main { guard(run) }
+
     internal open fun guard(run: () -> Unit) {
         app.guard("the plugin for `$effect`", run)
     }
@@ -172,6 +175,9 @@ interface PhoneView {
 
 /** All plugins in Kotlin of an app. `drip native` writes the class. */
 abstract class Plugins(val app: App) {
+    /** A name for all native code of the app. The library has the same, or else the two were built from different code. */
+    open val made = ""
+
     /** Gives `false` when none of them does this effect. [call] is 0 for one that is only told. It's called on the engine's thread. */
     abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
 

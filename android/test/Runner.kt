@@ -2,9 +2,12 @@ package drip.test
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.app.LocaleManager
 import android.content.Intent
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.os.LocaleList
 import android.os.SystemClock
 import android.util.Log
 import java.io.File
@@ -19,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "moves")
+val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "moves", "phone", "asks", "spoken", "updates")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -51,9 +54,11 @@ class Runner : Instrumentation() {
 
     override fun onStart() {
         super.onStart()
+        Web.begin()
+        Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
         var failed = 0
         val report = StringBuilder()
-        val some = (tests + libraryTests + appTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
+        val some = (tests + libraryTests + appTests + pluginTests + updateTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
         val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
@@ -62,7 +67,12 @@ class Runner : Instrumentation() {
             val result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
+                for (name in listOf("releases", "releases.looked", "refused")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
+                targetContext.getSharedPreferences("drip", 0).edit().clear().commit()
+                if (Build.VERSION.SDK_INT >= 33) targetContext.getSystemService(LocaleManager::class.java).applicationLocales = LocaleList.getEmptyLocaleList()
                 drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.looks.clear()
+                drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
