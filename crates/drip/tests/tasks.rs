@@ -123,8 +123,9 @@ fn rename_a_setting() {
     let lines = solved(7, "starter");
     let look = lines.iter().filter(|it| it.said == Said::Look);
     let look: Vec<&str> = look.map(|it| it.text.as_str()).collect();
+    let kept = matches!(look[..], [it] if it.starts_with("weekly kept its name"));
     assert!(
-        matches!(look[..], [it] if it.starts_with("weekly kept its name")),
+        kept && lines.iter().all(|it| it.said != Said::Failed),
         "{}",
         shown(&lines)
     );

@@ -81,12 +81,20 @@ pub fn check(drip: &Path, task: u32, made: &Path, work: &Path) -> Result<Vec<Lin
     let mut lines = vec![it.same_plugins()?];
     let (mine, new) = it.tests(&mut lines)?;
     lines.extend(it.own(&mine)?);
-    lines.push(it.fails_before(&new)?);
+    let new_name = if task == 7 {
+        Some(it.new_name()?)
+    } else {
+        None
+    };
+    // Whoever leaves the name has nothing to test.
+    if new_name.as_ref().is_none_or(|it| it.said == Said::Passed) {
+        lines.push(it.fails_before(&new)?);
+    }
     lines.push(it.same_functions()?);
     lines.extend(it.hidden()?);
-    if task == 7 {
+    if let Some(new_name) = new_name {
         lines.extend(it.after_the_update()?);
-        lines.push(it.new_name()?);
+        lines.push(new_name);
     }
     Ok(lines)
 }

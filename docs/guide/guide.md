@@ -1,7 +1,7 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main` and `drip test` runs the tests, so far without
-screens. `drip check` finds mistakes, `drip explain E013` says more about one, `drip fix` makes changes with one right answer,
+This describes version 1 of the language. `drip run` calls `main`, so far without screens, and `drip test` runs
+the tests. `drip check` finds mistakes, `drip explain E013` says more about one, `drip fix` makes changes with one right answer,
 `drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file or plugin offers. Three take `--json`: `check`, `at`, `docs`.
 
 ## What people get wrong
