@@ -184,3 +184,53 @@ fn the_files_are_formatted() {
     }
     assert!(seen >= 20, "{seen}");
 }
+
+/// Somebody who tries a task gets the starter, its text and `drip`, and no word of what is checked.
+#[test]
+fn a_folder_for_a_try() {
+    let folder = folder("start");
+    let start = |task: u32| {
+        let made = folder.join(task.to_string());
+        let mut command = Command::new(format!("{TASKS}/start"));
+        run(command.arg(task.to_string()).arg(&made).env("DRIP", DRIP));
+        let mut names: Vec<String> = std::fs::read_dir(&made)
+            .unwrap()
+            .map(|it| it.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        (made, names)
+    };
+    let (made, names) = start(6);
+    assert_eq!(names, ["TASK.md", "cards.drip", "drip", "plugins"]);
+    let text = std::fs::read_to_string(made.join("TASK.md")).unwrap();
+    assert!(text.starts_with("# 6. Draw without waiting\n"), "{text}");
+    assert!(text.contains("./drip guide"), "{text}");
+    assert!(
+        !text.contains("Rename a setting") && !text.contains("check.rs"),
+        "{text}"
+    );
+    run(Command::new("./drip")
+        .args(["test", "cards.drip"])
+        .current_dir(&made));
+
+    // That app is in use, so its tool knows the old name.
+    let (made, names) = start(7);
+    let there = [
+        ".keys",
+        "AndroidManifest.xml",
+        "TASK.md",
+        "app.drip",
+        "drip",
+        "release",
+    ];
+    assert_eq!(names, there);
+    let app = std::fs::read_to_string(made.join("app.drip")).unwrap();
+    std::fs::write(made.join("app.drip"), app.replace("weekly", "show_week")).unwrap();
+    let out = Command::new("./drip")
+        .args(["release", "app.drip", "AndroidManifest.xml"])
+        .current_dir(&made)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stderr).unwrap();
+    assert!(text.contains("saved `app.weekly` is gone"), "{text}");
+}
