@@ -208,7 +208,10 @@ impl Checker<'_> {
                 ..
             }) => {}
             Some(value) => self.learn_parts(want, &value.ty.clone()),
-            None => self.learn_parts(want, &Type::Nil),
+            None => match want {
+                Type::OrError(of, _) => self.learn_parts(of, &Type::Nil),
+                _ => self.learn_parts(want, &Type::Nil),
+            },
         }
     }
 

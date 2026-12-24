@@ -669,6 +669,35 @@ pub effect Random {
 // Events and screens.
 
 pub fn wait(time: duration) { Engine.wait() }
+/// Does this, and fails with `.TimedOut` when it takes longer. Then what it still waits for is cancelled.
+pub fn timeout<T>(time: duration, run: () -> T!) -> T! {
+  let kept: Kept<T> = Kept { how: .Late }
+  // The first part of a `together` that fails stops the others. So both of these always fail, and the first one counts.
+  let ended, late = together(ends(run, kept), is_late(time)) else {
+    return match kept.how {
+      .Gave(value) => value
+      .Failed(why) => fail(why)
+      .Late => fail(.TimedOut)
+    }
+  }
+  fail(.TimedOut)
+}
+enum Ended<T> { Gave(value: T), Failed(why: Error), Late }
+type Kept<T> { how: Ended<T> }
+fn ends<T>(run: () -> T!, kept: Kept<T>) -> nil! {
+  let value = run() else why {
+    put_in(kept, .Failed(why))
+    fail(why)
+  }
+  put_in(kept, .Gave(value))
+  fail("")
+}
+fn is_late(time: duration) -> nil! {
+  wait(time)
+  fail(.TimedOut)
+}
+/// Sets the field. It counts as no change, because only `timeout` has this record.
+fn put_in<T>(kept: Kept<T>, how: Ended<T>) { }
 pub fn every(time: duration) -> Event<nil> { }
 pub fn change<T: Equal>(value: T, after: duration = 0ms) -> Event<nil> { }
 pub fn go<T>(to: Screen<T>) { touched += 1 }

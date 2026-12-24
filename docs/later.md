@@ -119,7 +119,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Effects that nobody waits for, in version 1 |
 | 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with the web. What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
-| 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` in the library, in version 1. A plugin can't write it yet |
+| 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` is in the library. A plugin with an own one needs an error that carries a value |
 
 **A policy is a function** that takes the fetch. This runs today:
 

@@ -933,7 +933,7 @@ impl<'a> Checker<'a> {
         };
         if let Tree::If { .. } | Tree::Match { .. } = &tree.kind {
             let value = self.infer(tree, Some(&result));
-            return if value.ty == result || value.ty.is_wrong() {
+            return if value.ty == self.known(&result) || value.ty.is_wrong() {
                 value
             } else {
                 self.fit(value, of, Role::Result)
@@ -963,6 +963,9 @@ impl<'a> Checker<'a> {
             }
             return wrong(value.span);
         }
+        // As for `timeout(5s) { load() }`, which gives what `load` does.
+        self.learn(&result, &value.ty);
+        let of = &Rc::new(self.known(of));
         if got != of {
             let got = Expr {
                 kind: ExprKind::Wrong,

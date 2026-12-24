@@ -485,6 +485,13 @@ let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 Each part has to give a `T!`, and its inputs are worked out before any part starts. They all start at once, and the first
 failure cancels the others. This is the only place where `let` takes several names.
 
+```
+let marks = timeout(5s) { fetch_marks(id) } else err { return }
+```
+
+`timeout` does the same with the clock. When the block takes longer, it fails with `.TimedOut` and whatever it still waits for is
+cancelled. What it changed before that stays, as after any other failure. A `single fn` in it goes on, because others may wait for it too.
+
 ## Functions
 
 ```

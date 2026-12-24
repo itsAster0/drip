@@ -148,6 +148,11 @@ HERE
 >>> report
 state waiting: [text] = []
 pub fn send() { waiting = [] }
+=== spec.md: let marks = timeout(5s) { fetch_marks(id) } else err { return }
+fn fetch_marks(id: int) -> [int]! { [id] }
+fn f(id: int) {
+HERE
+}
 === spec.md: let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 fn fetch_marks(id: int) -> [int]! { [id] }
 fn fetch_exams() -> [text]! { [] }
