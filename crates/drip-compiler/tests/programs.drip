@@ -799,6 +799,28 @@ fn main() -> [text] { let all = "žlab"  return [all.slice(1, 3), all.slice(4, 4
 // = bug Range
 fn main() -> text { "žl".slice(1, 3) }
 
+// = [1, 5, 5]
+type Row { n: int }
+let row = Row { n: 1 }
+let rows = [row]
+fn main() -> [int] {
+  let before = row.n
+  rows[0].n = 5
+  return [before, row.n, rows[0].n]
+}
+
+// = [[97, 381, 128578], []]
+fn main() -> [[int]] { ["aŽ🙂".codes(), "".codes()] }
+
+// = ["क", "🙂", "a"]
+fn main() -> [text] { [2325, 128578, 97].map(character) }
+
+// = bug Range
+fn main() -> text { character(55296) }
+
+// = bug Range
+fn main() -> text { character(-1) }
+
 // = bug Range
 fn main() -> text { "žl".slice(2, 1) }
 

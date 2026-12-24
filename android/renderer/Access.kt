@@ -19,6 +19,8 @@ internal class Access(private val view: View, private val screen: Screen) {
     private val means get() = says?.run { (role != 0 || label.isNotEmpty()) && !has(Says.HIDDEN) } == true
     val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
 
+    private val offers get() = (view as? BoxPart)?.offers.orEmpty()
+
     /** How much of its width a slider moves next, and how it was before. */
     private var step = STEP
     private var before: String? = null
@@ -85,6 +87,13 @@ internal class Access(private val view: View, private val screen: Screen) {
             info.removeAction(AccessibilityAction.ACTION_CLICK)
             if (over) info.addAction(AccessibilityAction.ACTION_DISMISS)
         }
+        val offers = offers
+        if (offers.isNotEmpty()) {
+            // The menu of the long press has the same, which would only be a longer way.
+            info.isLongClickable = false
+            info.removeAction(AccessibilityAction.ACTION_LONG_CLICK)
+            for ((which, name) in offers.withIndex()) info.addAction(AccessibilityAction(FIRST_OFFER + which, name))
+        }
         if (slides) {
             info.addAction(AccessibilityAction.ACTION_SCROLL_FORWARD)
             info.addAction(AccessibilityAction.ACTION_SCROLL_BACKWARD)
@@ -97,6 +106,10 @@ internal class Access(private val view: View, private val screen: Screen) {
     /** Does what a screen reader asks for and Android doesn't know. False when it's something else. */
     fun act(action: Int): Boolean {
         if (over && action == AccessibilityAction.ACTION_DISMISS.id) return view.performClick()
+        if (action - FIRST_OFFER in offers.indices) {
+            (view as BoxPart).node?.let { screen.events.offer(it, action - FIRST_OFFER) }
+            return true
+        }
         val way = when (action) {
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> 1
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> -1
@@ -177,15 +190,27 @@ internal class Access(private val view: View, private val screen: Screen) {
         /** As much of its width as Android's own slider moves. */
         const val STEP = 0.05f
 
+        /** The numbers of actions from here on are for an app. */
+        private const val FIRST_OFFER = 0x01000000
+
         /** Its tap does nothing for the user of a screen reader: it's a dialog, or the box in it that keeps taps away from it. */
         fun eats(view: View) = view is BoxPart && (view.access.over || (view.parent as? Part)?.access?.over == true)
 
         /** The box around a field only makes it easier to hit. */
         fun holdsField(view: View) = view is BoxPart && view.childCount == 1 && view.getChildAt(0) is InputPart
 
+        /** What a swipe does with it, such as with a sheet, is no reason to speak for a whole list in it. */
+        private fun onlyHolds(view: BoxPart) = view.offers.isNotEmpty() && !view.isClickable && holdsScroll(view)
+
+        private fun holdsScroll(group: ViewGroup): Boolean = (0 until group.childCount).any {
+            val child = group.getChildAt(it)
+            child is ScrollPart || child is ViewGroup && holdsScroll(child)
+        }
+
         /** The user can do something with it, so it has a stop of its own. */
         fun works(view: View) = view is InputPart || view is ScrollPart || view is PhonePart ||
-            view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view))
+            view is TextPart && view.lines?.links?.isNotEmpty() == true ||
+            view is BoxPart && (view.access.isControl || (view.isClickable || view.isLongClickable) && !eats(view) && !holdsField(view) && !onlyHolds(view))
 
         /** It has one stop for all that is in it. */
         fun speaks(view: View) = view is BoxPart && (works(view) || view.access.means)

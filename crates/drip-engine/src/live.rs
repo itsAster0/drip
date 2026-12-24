@@ -221,6 +221,9 @@ impl Task {
     }
 }
 
+/// The effect that takes the name of an `exclusive`. The engine answers it itself, at once.
+const LOCK: &str = "lock.take";
+
 /// A call that opens something for a block, as in `Camera.open() { camera => .. }`.
 struct Open {
     /// Whose block it is. When that task ends, it's closed.
@@ -410,6 +413,8 @@ pub struct Live<I> {
     tasks: Vec<Task>,
     /// In the order in which they were asked for.
     open: Vec<Open>,
+    /// The names that an `exclusive` holds, each with its task.
+    locks: Vec<(u64, String)>,
     /// Events that wait for an `on` that still runs, oldest first. Starts with `every` begin from here too.
     queue: Vec<Event>,
     /// The scope and name of each start with `after` that has to run.
@@ -441,6 +446,7 @@ impl<I: Interpreter> Live<I> {
             scopes: Scopes::new(),
             tasks: Vec::new(),
             open: Vec::new(),
+            locks: Vec::new(),
             queue: Vec::new(),
             after: Vec::new(),
             changed: false,
@@ -924,7 +930,7 @@ impl<I: Interpreter> Live<I> {
             for (effect, scope, inputs) in std::mem::take(&mut self.views.to_plugins) {
                 self.tell_plugin(out, effect, scope, inputs);
             }
-            self.heard(out, task.version, task.screen);
+            self.heard(out, &task);
         }
         // A bug takes back what this run changed.
         if rest != Rest::Bug && self.notes.has(task.notes, task.part) {
@@ -936,6 +942,8 @@ impl<I: Interpreter> Live<I> {
                 if let Some(screen) = self.views.asked.take() {
                     self.pause(out, task, Wait::Call(call));
                     self.wait_for_screen(screen, call);
+                } else if self.vm.text(effect) == LOCK {
+                    self.lock(out, task);
                 } else if self.pause(out, task, Wait::Call(call)) {
                     let inputs = self.vm.asked(number);
                     if has_block(self.vm.text(effect)) {
@@ -1236,6 +1244,7 @@ impl<I: Interpreter> Live<I> {
                 out.say(Out::Cancel { call });
             }
         }
+        self.unlock(task.number, None);
         let from = match end {
             End::Undone => 0,
             End::Bug => task.part,
@@ -1308,6 +1317,53 @@ impl<I: Interpreter> Live<I> {
         }
         if let Some(at) = outer {
             self.tell(out, self.tasks[at].number, task.number, end);
+        }
+    }
+
+    /// An `exclusive` begins, unless another one has its name.
+    fn lock(&mut self, out: &mut impl Outside, task: Task) {
+        let number = task.number;
+        if !self.pause(out, task, Wait::Go) {
+            return;
+        }
+        let name = match self.vm.asked(number).pop() {
+            Some(Value::Text(name)) => name,
+            _ => String::new(),
+        };
+        let free = !self.locks.iter().any(|it| it.1 == name);
+        if free {
+            self.locks.push((number, name));
+            self.tell_locks();
+        }
+        let good = self.vm.answer(number, vec![Value::Bool(free)]);
+        let task = self.tasks.iter_mut().find(|it| it.number == number);
+        if let (false, Some(task)) = (good, task) {
+            task.wait = Wait::Bug;
+        }
+    }
+
+    /// The block of an `exclusive` is over, or with no name the whole task.
+    fn unlock(&mut self, task: u64, name: Option<&str>) {
+        let had = self.locks.len();
+        self.locks
+            .retain(|it| it.0 != task || name.is_some_and(|name| it.1 != name));
+        if self.locks.len() < had {
+            self.tell_locks();
+        }
+    }
+
+    /// What reads `busy` is drawn again.
+    fn tell_locks(&mut self) {
+        let start = self.vm.name("Lock.held");
+        if self.versions[0].start(start).is_some() {
+            let names = self.locks.iter().map(|it| Value::Text(it.1.clone()));
+            let names = Value::List(names.collect());
+            self.queue.push(Event {
+                scope: APP,
+                start,
+                inputs: vec![names],
+                until: APP,
+            });
         }
     }
 

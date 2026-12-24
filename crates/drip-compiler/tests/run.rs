@@ -139,10 +139,6 @@ fn what_can_not_run_yet_says_so() {
             "`glass` can't run yet",
         ),
         (
-            "type A { n: int }\nlet a = A { n: 1 }\nfn main() -> int { a.n }",
-            "`a` holds a record",
-        ),
-        (
             "fn all(n: int) -> int { if n == 0 { 0 } else { more([n], n) } }\nfn more<T>(x: T, n: int) -> int { if n == 0 { 0 } else { more([x], n - 1) } }\nfn main() -> int { all(3) }",
             "E101",
         ),

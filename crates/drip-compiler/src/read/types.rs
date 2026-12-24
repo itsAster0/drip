@@ -1,7 +1,7 @@
 //! Types, and the inputs and fields that have one.
 
 use super::{Reader, Res};
-use crate::tree::{Field, Generic, Name, Path, Ty, TyKind};
+use crate::tree::{Expr, ExprKind, Field, Generic, Name, Path, Piece, Ty, TyKind};
 use crate::words::Kind;
 
 impl Reader<'_> {
@@ -223,6 +223,13 @@ impl Reader<'_> {
         } else {
             self.lower(what)?
         };
+        if self.is("as") && self.ahead(1) == Kind::Quote {
+            let fix = format!(
+                "write `{}: text as \"..\"`, or whatever type it has",
+                name.text
+            );
+            return Err(self.error("`as` comes after the type", &fix));
+        }
         if !self.eat(Kind::Colon) {
             let (found, name) = (self.found(), &name.text);
             let message = format!("`{name}` needs a type, but found {found}");
@@ -231,19 +238,50 @@ impl Reader<'_> {
         }
         self.join();
         let ty = self.ty()?;
+        if what == "an input" && self.is("as") && self.ahead(1) == Kind::Quote {
+            return Err(self.error(
+                "Only a field of a `type` and a case of an `enum` have another name outside",
+                "leave out the `as` and its text",
+            ));
+        }
+        let outside = self.outside()?;
         let default = if self.eat(Kind::Set) {
             self.join();
             Some(self.value()?)
         } else {
             None
         };
+        if self.is("as") && self.ahead(1) == Kind::Quote {
+            let fix = "write it right after the type, and the default after it";
+            return Err(self.error("`as` comes before the default", fix));
+        }
         Ok(Field {
             doc,
             key,
             name,
             ty,
+            outside,
             default,
             span: self.span(start),
         })
+    }
+
+    /// `as "firstName"`
+    pub(super) fn outside(&mut self) -> Res<Option<Expr>> {
+        if !self.is("as") || self.ahead(1) != Kind::Quote {
+            return Ok(None);
+        }
+        self.bump();
+        let name = self.text_value()?;
+        if let ExprKind::Text(pieces) = &name.kind
+            && !matches!(&**pieces, [Piece::Text(text)] if !text.chars().any(char::is_control))
+        {
+            self.error_at(
+                name.span,
+                "This can't be a name outside",
+                "write a text of one line without values in it, and `\\{` for a brace",
+            );
+        }
+        Ok(Some(name))
     }
 }

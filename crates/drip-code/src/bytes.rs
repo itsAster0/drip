@@ -7,7 +7,7 @@ use crate::{
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 6;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -90,6 +90,9 @@ pub const OPS: [Op; Op::COUNT as usize] = [
     Op::FindT,
     Op::CutT,
     Op::SplitT,
+    Op::CharT,
+    Op::CodesT,
+    Op::ReadN,
     Op::GetS,
     Op::SetS,
     Op::KeyS,
@@ -800,7 +803,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x04\0\0\0",
+            b"DRIP\x06\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
@@ -867,8 +870,11 @@ mod tests {
             bytes
         };
         assert_eq!(why(&set(0, b"DROP")), "this isn't a module");
-        for version in [3, 5] {
-            assert_eq!(why(&set(4, &[version, 0, 0, 0])), "the version is unknown");
+        for version in [VERSION - 1, VERSION + 1] {
+            assert_eq!(
+                why(&set(4, &version.to_le_bytes())),
+                "the version is unknown"
+            );
         }
         assert_eq!(
             why(&set(8, &[1, 0, 0, 0, 9, 0, 0, 0, 0])),

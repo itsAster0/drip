@@ -117,6 +117,8 @@ pub struct Field {
     pub key: bool,
     pub name: Name,
     pub ty: Ty,
+    /// The text after `as`: its name outside of the app, such as in JSON.
+    pub outside: Option<Expr>,
     pub default: Option<Expr>,
     pub span: Span,
 }
@@ -179,6 +181,8 @@ pub struct Case {
     pub values: Vec<CaseValue>,
     /// The text of an error.
     pub message: Option<Expr>,
+    /// As for a [`Field`].
+    pub outside: Option<Expr>,
     pub span: Span,
 }
 

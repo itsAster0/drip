@@ -58,6 +58,16 @@ check("milk".has("l") && !"milk".has("a"))
 check("milk".slice(1, 3) == "il")
 === bug spec.md: When one of them isn't there, that is a bug
 check("milk".slice(1, 5) == "ilk")
+=== spec.md: `first_name: text as "firstName"` has the second name outside of the app
+type Person { first_name: text as "firstName", kind: text as "type" = "new" }
+---
+check(Person { first_name: "A" }.kind == "new")
+=== spec.md: `\u{915}` is the character with this number, `क`
+check("\u{915}" == "क" && "\u{1F642}\r" == "🙂{character(13)}")
+=== spec.md: `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`
+check("aé".codes() == [97, 233] && character(233) == "é")
+=== bug spec.md: One that no character has is a bug
+check(character(55296) == "")
 === spec.md: `text.len` counts Unicode characters
 check("é".len == 1)
 === spec.md: After `var ys = xs`, changing `ys` never changes `xs`

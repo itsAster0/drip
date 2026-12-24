@@ -22,9 +22,10 @@ data class Font(
     val bits: Int = 0,
     val spacing: Float = 0f,
     val name: String = "",
+    val behind: Ink = Ink.NONE,
 )
 
-class Words(val font: Font, val pieces: List<Pair<String, Font>>, val align: Int = 0, val lines: Int = 0) {
+class Words(val font: Font, val pieces: List<Pair<String, Font>>, val align: Int = 0, val lines: Int = 0, val links: List<Int> = emptyList()) {
     constructor(text: String, font: Font, align: Int = 0, lines: Int = 0) : this(font, listOf(text to font), align, lines)
 }
 
@@ -72,11 +73,11 @@ class Writer {
     fun ink(ink: Ink) = u8(ink.kind).i32(ink.value)
 
     fun font(font: Font) = text(font.name).f32(font.size).u16(font.weight).bool(font.slanted).f32(font.height)
-        .f32(font.spacing).ink(font.ink).u8(font.bits)
+        .f32(font.spacing).ink(font.ink).ink(font.behind).u8(font.bits)
 
     fun words(words: Words) = apply {
         font(words.font).u8(words.align).u16(words.lines).u16(words.pieces.size)
-        for ((text, font) in words.pieces) text(text).font(font)
+        for ((i, piece) in words.pieces.withIndex()) text(piece.first).font(piece.second).u16(words.links.getOrElse(i) { 0 })
     }
 
     fun make(node: Int, part: Int) = u8(1).i32(node).u8(part)
@@ -130,6 +131,13 @@ class Writer {
         places.forEach(::f32)
         u16(at)
     }
+
+    fun offers(node: Int, vararg names: String) = apply {
+        u8(22).i32(node).u8(names.size)
+        names.forEach(::text)
+    }
+
+    fun zoom(node: Int, most: Float, now: Float = 1f) = u8(23).i32(node).f32(most).f32(now)
 
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)
 

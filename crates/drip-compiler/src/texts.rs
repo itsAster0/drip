@@ -6,6 +6,7 @@ use crate::check::{all_of, closest};
 use crate::error::{Error, Span};
 use crate::tree::Binary;
 use crate::typed::*;
+use crate::words::escape;
 use std::collections::{HashMap, HashSet};
 
 /// One file of the folder `texts`.
@@ -163,15 +164,17 @@ pub(crate) fn pieces(text: &str) -> Result<Vec<Raw>, &'static str> {
         at += c.len_utf8();
         match c {
             '\\' => {
-                let next = text[at..].chars().next();
-                at += next.map_or(0, char::len_utf8);
-                plain.push(match next {
-                    Some('n') => '\n',
-                    Some('r') => '\r',
-                    Some('t') => '\t',
-                    Some(c) => c,
-                    None => return Err("nothing comes after the `\\` at its end"),
+                let next = escape(&text[at..]).or_else(|| {
+                    let c = text[at..].chars().next().filter(|&c| c != 'u')?;
+                    Some((c, c.len_utf8()))
                 });
+                let (c, length) = next.ok_or(if text.len() == at {
+                    "nothing comes after the `\\` at its end"
+                } else {
+                    "a `\\u` in it needs the number of a character, as in `\\u{915}`"
+                })?;
+                plain.push(c);
+                at += length;
             }
             '{' => {
                 let end = value_end(text, at).ok_or("a `{` in it is never closed")?;
@@ -214,6 +217,7 @@ pub(crate) fn escaped(text: &str) -> String {
             '\n' => out += "\\n",
             '\r' => out += "\\r",
             '\t' => out += "\\t",
+            c if c.is_control() => out += &format!("\\u{{{:x}}}", u32::from(c)),
             c => out.push(c),
         }
     }
@@ -770,6 +774,7 @@ mod tests {
             ("Hello {name}", "Hello {name}"),
             ("Say \\\"hi\\\"", "Say \"hi\""),
             ("a\\n\\{b} \\\\", "a\\n\\{b} \\\\"),
+            ("\\r\\u{915}\\u{1F642}{a}\\u{0}", "\\rक🙂{a}\\u{0}"),
             ("{ a.b(1) }!", "{a.b(1)}!"),
             ("{xs.join(\", {y}\")} left", "{xs.join(\", {y}\")} left"),
             (
@@ -781,7 +786,7 @@ mod tests {
             assert_eq!(read(text).as_deref(), Ok(want));
             assert_eq!(read(want).as_deref(), Ok(want));
         }
-        for text in ["{a", "{}", "a\\", "{\"}", "{a(\"\\"] {
+        for text in ["{a", "{}", "a\\", "{\"}", "{a(\"\\", "\\u0915", "\\u{d800}"] {
             assert!(read(text).is_err(), "{text}");
         }
     }

@@ -15,6 +15,7 @@ import android.view.SoundEffectConstants
 import android.view.View
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.widget.PopupMenu
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -122,8 +123,68 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         scaleY = scale
         translationX = shiftX + value(Follow.ACROSS, Look.RIGHT)
         translationY = shiftY + value(Follow.DOWN, Look.BELOW)
+        if (inZoom != 1f || zoomX != 0f || zoomY != 0f) {
+            // Android scales around the middle, and this counts from the corner.
+            scaleX = scale * inZoom
+            scaleY = scale * inZoom
+            translationX += zoomX + width * (inZoom - 1) / 2
+            translationY += zoomY + height * (inZoom - 1) / 2
+        }
         rotation = value(Follow.TURN, Look.TURN)
     }
+
+    // Two fingers
+
+    private var zoom: Zoom? = null
+
+    /** How much larger the box around it shows it, and where its corner is there. */
+    private var inZoom = 1f
+    private var zoomX = 0f
+    private var zoomY = 0f
+
+    fun zooms(most: Float, now: Float) {
+        if (most <= 1f) {
+            zoom?.show(1f, 1f)
+            zoom = null
+        } else {
+            (zoom ?: Zoom(this, screen).also { zoom = it }).show(most, now)
+        }
+    }
+
+    fun zoomed(scale: Float, x: Float, y: Float) {
+        inZoom = scale
+        zoomX = x
+        zoomY = y
+        arrange()
+    }
+
+    /** The pictures in it are shown so much larger. */
+    fun sharpen(scale: Float) {
+        fun each(group: Group) {
+            for (i in 0 until group.childCount) {
+                val child = group.getChildAt(i)
+                if (child is ImagePart) child.sharpen(scale) else if (child is Group) each(child)
+            }
+        }
+        each(this)
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val zoom = zoom ?: return super.dispatchTouchEvent(event)
+        if (!zoom.watch(event)) {
+            super.dispatchTouchEvent(event)
+            return true
+        }
+        // What is inside may have seen how it began.
+        val end = MotionEvent.obtain(event)
+        end.action = MotionEvent.ACTION_CANCEL
+        super.dispatchTouchEvent(end)
+        end.recycle()
+        return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent) =
+        event.actionMasked == MotionEvent.ACTION_SCROLL && zoom?.wheel(event) == true || super.onGenericMotionEvent(event)
 
     private var follows = emptyList<Follow>()
     val moves get() = follows.isNotEmpty()
@@ -136,24 +197,28 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
 
+    private fun source(of: Follow): Source? = if (of.along == Follow.BACK) screen.back else of.source?.view as Source?
+
     fun follow(new: List<Follow>) {
-        for (it in follows) (it.source?.view as Source?)?.followers?.remove(this)
+        for (it in follows) source(it)?.followers?.remove(this)
         // What is the same goes on from where it is.
         began = LongArray(new.size) { i -> follows.indexOfFirst(new[i]::same).let { if (it < 0) NOT_YET else began[it] } }
         follows = new
         followed = 0
         for (it in new) {
             followed = followed or (1 shl it.what)
-            (it.source?.view as Source?)?.followers?.let { all -> if (this !in all) all += this }
+            source(it)?.followers?.let { all -> if (this !in all) all += this }
         }
-        if (new.any { it.source == null } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
+        // A header that stays in a list has to be over the rows that pass. Android draws and touches by this, and there is no shadow.
+        translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
+        if (new.any { it.along == Follow.TIME } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
         moved()
     }
 
     override fun step(now: Long): Boolean {
         var goesOn = false
         for (i in follows.indices) {
-            if (follows[i].source != null) continue
+            if (follows[i].along != Follow.TIME) continue
             if (began[i] == NOT_YET) began[i] = now
             if (now - began[i] < follows[i].end) goesOn = true
             followedTo[follows[i].what] = follows[i].at((now - began[i]).toFloat())
@@ -166,10 +231,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     fun moved() {
         for (i in follows.indices) {
             val it = follows[i]
-            val source = it.source
             followedTo[it.what] = when {
                 // Whatever is gone can't be followed, and the engine says so in the same block.
-                source != null -> it.at((source.view as Source?)?.way(it.along) ?: continue)
+                it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
                 !ValueAnimator.areAnimatorsEnabled() -> it.still
                 began[i] == NOT_YET -> it.at(0f)
                 else -> continue
@@ -194,6 +258,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun onSizeChanged(width: Int, height: Int, oldWidth: Int, oldHeight: Int) {
         stale = true
         gradient = null
+        zoom?.settle()
+        ((parent as? BoxPart)?.zoom)?.settle()
     }
 
     private fun refresh() {
@@ -304,7 +370,8 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
-        isLongClickable = bits and LONG != 0
+        hearsLong = bits and LONG != 0
+        isLongClickable = hearsLong || offers.isNotEmpty()
         // The other button of a mouse.
         isContextClickable = isLongClickable
         // Without this, a box that stops hearing under a finger would never let go.
@@ -320,9 +387,33 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         stopTab()
     }
 
+    /** What else can be done with it, by name. A long press shows them, and a screen reader has a menu of its own for them. */
+    var offers = emptyList<String>()
+        set(value) {
+            field = value
+            stopTab()
+            isLongClickable = hearsLong || value.isNotEmpty()
+            isContextClickable = isLongClickable
+        }
+    private var hearsLong = false
+
     /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
     fun stopTab() {
-        isFocusable = isClickable || access.slides
+        isFocusable = isClickable || access.slides || offers.isNotEmpty()
+    }
+
+    private fun showOffers(): Boolean {
+        val node = node
+        if (offers.isEmpty() || node == null) return false
+        val menu = PopupMenu(context, this)
+        for ((which, name) in offers.withIndex()) menu.menu.add(0, which, which, name)
+        menu.setOnMenuItemClickListener {
+            // The part can be another one by now.
+            if (this.node === node) screen.events.offer(node, it.itemId)
+            true
+        }
+        menu.show()
+        return true
     }
 
     override fun performContextClick() = performLongClick()
@@ -330,6 +421,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     /** A slider under the keyboard. Enter and the space bar are Android's own, as is going from part to part. */
     override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val menu = code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_F10 && event.isShiftPressed ||
+            !isClickable && (code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_SPACE)
+        if (menu && showOffers()) return true
         val way = when (code) {
             KeyEvent.KEYCODE_DPAD_RIGHT -> 1
             KeyEvent.KEYCODE_DPAD_LEFT -> -1
@@ -374,14 +468,22 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         super.performClick()
         // Android does this only for a listener.
         playSoundEffect(SoundEffectConstants.CLICK)
-        node?.let(screen.events::tap)
+        // A keyboard and a screen reader tap in the middle.
+        val (x, y) = if (tapped) tapX to tapY else width / 2f to height / 2f
+        tapped = false
+        node?.let { screen.events.tap(it, x, y) }
         return true
     }
+
+    /** Where the finger was that taps now. */
+    private var tapped = false
+    private var tapX = 0f
+    private var tapY = 0f
 
     override fun performLongClick(): Boolean {
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
         performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-        node?.let(screen.events::long)
+        if (hearsLong) node?.let(screen.events::long) else showOffers()
         return true
     }
 
@@ -398,6 +500,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun onInterceptTouchEvent(event: MotionEvent) = drag?.follow(event) ?: false
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        tapped = event.actionMasked == MotionEvent.ACTION_UP
+        tapX = event.x
+        tapY = event.y
         val drag = drag ?: return super.onTouchEvent(event)
         val before = drag.on
         if (drag.follow(event) || before) {
@@ -418,6 +523,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         follow(emptyList())
         followers.clear()
         resting = null
+        zooms(1f, 1f)
+        zoomed(1f, 0f, 0f)
+        offers = emptyList()
         hears(0)
         shift(0f, 0f)
         show(Look.PLAIN, null)

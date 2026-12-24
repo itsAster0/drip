@@ -91,6 +91,17 @@ pub struct App {
     /// Functions for any type that call one that is made with a `T` of theirs. So it makes a difference for them whether that is a
     /// `duration` or an `int`.
     pub(crate) exact: HashSet<Id>,
+    /// What the build found out about each `let` of a file. Filled in by [`crate::check_and_make`].
+    pub(crate) lets: HashMap<Id, Worked>,
+}
+
+/// A `let` of a file that the build has worked out.
+#[derive(Default)]
+pub(crate) struct Worked {
+    /// Its slots, when each is one plain value. Then this stands where the `let` is used, and nothing is left of it.
+    pub plain: Option<Vec<drip_code::border::Value>>,
+    /// Another number when something in what it's made of is different.
+    pub mark: u64,
 }
 
 /// A text that has translations: a `tr(..)`, or the message of an error.
@@ -290,6 +301,8 @@ pub struct Input {
     pub name: String,
     pub span: Span,
     pub ty: Type,
+    /// What stands after `as` at a field of a type.
+    pub outside: Option<String>,
     pub has_default: bool,
     /// Filled in after all signatures are known.
     pub default: std::cell::OnceCell<Body>,
@@ -300,6 +313,8 @@ pub struct Case {
     /// Without a name of its own, a value has an empty one.
     pub values: Vec<(String, Type)>,
     pub message: Option<String>,
+    /// What stands after `as`.
+    pub outside: Option<String>,
 }
 
 pub struct EffectCall {

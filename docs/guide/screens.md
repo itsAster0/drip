@@ -36,10 +36,10 @@ screen Detail(stop: Stop) {
 
 - **Drawing can't pause and can't change state.** Both belong in an event: the block of a `button`, `tap`, `input` or `on`.
 - `tap { }` makes the part around it react to a tap, also a single text: `box { text("Terms")  tap { open = !open } }`. Of a `tap` inside another one, only the inner one runs.
-- `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item.
+- `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item. With `list(rows, stays: row => row.day) { row => }`, such a row stays at the top until the next one comes.
 - `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
   It can also have `hint`, `keyboard`, `secret` for a password, `disabled`, `autofocus`, and `submit`, a function for the enter key.
-- A `button` or `tap` takes no second tap while its event is still running.
+- A `button` or `tap` takes no second tap while its event is still running. Two buttons that must not run together both get an `exclusive("code") { }` around their block, and show it with `button("Sign in", disabled: busy("code")) { }`.
 - `page(source) { value => }` shows a source with its loading, empty, offline and error states.
 
 ## Asking for an answer
@@ -73,8 +73,8 @@ screen About() { Section("Stops") { text("{stops.len} stops") } }
 
 ## Parts
 
-- To arrange: `box` `card` `column` `row` `stack` `grid(2)` `space()` `divider()`, `scroll` for a page that can be longer than the phone, and `pager(photos, at, new => { at = new }) { photo => text(photo) }` for one page at a time.
-- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `image(photo, about: "Ada")` for an `Image` from a plugin or `picture("logo.png")`, the file `pictures/logo.png`, `avatar(name)` `progress(0.4, "Loaded")` `skeleton()` `loading()` `top_bar(title) { }`
+- To arrange: `box` `card` `column` `row` `stack` `grid(2)` `space()` `divider()`, `scroll` for a page that can be longer than the phone, and `pager(photos, at, new => { at = new }) { photo => text(photo) }` for one page at a time. `zoom { }` for a map or a photo.
+- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `image(photo, about: "Ada")` for an `Image` from a plugin or `picture("logo.png")`, the file `pictures/logo.png`, `avatar(name)` `progress(0.4, "Loaded")` `skeleton()` `loading()` `top_bar(title) { }` For links in a text: `paragraph { text("I agree to the ")  link("terms") { go(Terms()) } }`. In it, `text(word, fill: .line)` has a colour behind it.
 - To set: `toggle(on, "Alarms") { new => on = new }`, also `checkbox` and `slider(n, from: 0, to: 9, about: "Volume")`. `tabs(titles, at) { new => at = new }`, also `tab_bar`.
   `select(size, sizes, name_of) { new => size = new }` for one of a list, and `choice` for a few short ones. `radio(at == 1, "Bus") { at = 1 }`
 - Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet` and `menu`. Each stays as long as its first input is `true`.

@@ -3,9 +3,10 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::SUBMITS;
 use super::*;
-use crate::layout::{Along, Changes, Event, Measure, Mistake};
+use crate::layout::{Along, Changes, Event, Look, Measure, Mistake};
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
-use drip_code::views::{Draws, Hears, Told};
+use drip_code::views::{Draws, Hears, Told, named};
+use std::borrow::Cow;
 
 /// Which of its functions a field has for the enter key, and which for each change.
 const SUBMIT: usize = 0;
@@ -68,8 +69,9 @@ impl Engine for Drawing<'_> {
 }
 
 impl<I: Interpreter> Live<I> {
-    /// What a task told counts when it comes to rest. `from` is the screen that it belongs to.
-    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, version: u64, from: u64) {
+    /// What a task told counts when it comes to rest.
+    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, task: &Task) {
+        let (version, from) = (task.version, task.screen);
         let told = std::mem::take(&mut self.views.told);
         for line in 0..told.len() {
             let means = self.views.means(&self.vm, told.effect(line));
@@ -97,6 +99,7 @@ impl<I: Interpreter> Live<I> {
                     self.views.dress = true;
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
+                Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
                 Means::Close => self.close_open(out, told.int(line, 0) as u64),
                 _ => {}
             }
@@ -141,6 +144,9 @@ impl<I: Interpreter> Live<I> {
     /// Closes one of the open screens, and gives its answer to whoever waits for that.
     fn close_screen(&mut self, out: &mut impl Outside, at: usize, answer: Option<Held>) {
         let screen = self.views.screens.remove(at);
+        if at == self.views.screens.len() {
+            self.views.peeks = None;
+        }
         self.drop_view(out, screen.view);
         self.views.bury();
         if let Some(call) = screen.call {
@@ -181,6 +187,9 @@ impl<I: Interpreter> Live<I> {
         let view = self.views.all[v as usize].take();
         let view = view.expect("a view goes once");
         self.views.free.push(v);
+        // The part around a behaviour can stay, and the renderer has to hear that it does less now.
+        let heard = self.views.hears.iter().filter(|it| it.1 == v);
+        self.views.was.extend(heard.map(|it| it.0));
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
@@ -238,6 +247,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 self.settle(out);
             }
             self.settle_fields();
+            self.settle_drags();
             let mut tree = self.views.tree.take().expect("no frame is inside another");
             good = self.draw(out, &mut tree, measure);
             self.views.tree = Some(tree);
@@ -287,7 +297,13 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn deliver(&mut self, out: &mut impl Outside, bytes: &[u8]) -> Result<(), Mistake> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         match tree.deliver(bytes)? {
-            Some(Event::Tap(node)) => self.tap(out, node),
+            Some(Event::Tap { node, at }) => self.tap(out, node, at),
+            Some(Event::Backs { on, from_right }) => {
+                // What lies over a screen just closes.
+                let shows = on && self.views.screens.len() > 1 && self.views.on_top().is_none();
+                self.views.peeks = shows.then_some(from_right);
+            }
+            Some(Event::Arrives(node)) => self.arrived(out, node),
             Some(Event::Back) => match self.views.on_top() {
                 Some(node) => self.call_part(out, node, 0),
                 None => {
@@ -299,6 +315,14 @@ impl<I: Interpreter + Draws> Live<I> {
                 node, state, by, ..
             }) => self.dragged(out, node, state, by),
             Some(Event::Rests { node, place }) => self.rested(out, node, place),
+            Some(Event::Link { node, link }) => {
+                let line = self.views.link(node, link);
+                self.call_only(out, node, line);
+            }
+            Some(Event::Offer { node, which }) => {
+                let line = self.views.actions(node).nth(usize::from(which));
+                self.call_only(out, node, line);
+            }
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.submit(out, node),
             Some(Event::Focus { node, on }) => self.focus(node, on),
@@ -327,7 +351,7 @@ impl<I: Interpreter + Draws> Live<I> {
         Ok(())
     }
 
-    fn tap(&mut self, out: &mut impl Outside, node: Id) {
+    fn tap(&mut self, out: &mut impl Outside, node: Id, at: [f32; 2]) {
         if self
             .views
             .heard_by(node)
@@ -339,15 +363,35 @@ impl<I: Interpreter + Draws> Live<I> {
             field.map(|field| tree.set_focus(field));
             return;
         }
+        let tree = self.views.tree.as_ref().expect("it's there between frames");
+        let unit = tree.unit().max(f32::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or_default().map(|it| it as f32);
+        let spot = [at[0], at[1], size[0], size[1]].map(|it| f64::from(it / unit));
+        self.views.spot = spot;
         // The only function that it was told.
         self.call_part(out, node, 0);
     }
 
-    /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
-    fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+    /// Whether something that began with this node still runs.
+    fn is_busy(&mut self, node: Id) -> bool {
         let waits = |task: u64| self.tasks.iter().any(|it| it.number == task);
         self.views.busy.retain(|it| waits(it.1));
-        if self.views.busy.iter().any(|it| it.0 == node) {
+        self.views.busy.iter().any(|it| it.0 == node)
+    }
+
+    /// Calls the function of one line, for a link or an action. It takes no second one while that runs.
+    fn call_only(&mut self, out: &mut impl Outside, node: Id, line: Option<(u32, u32)>) {
+        if self.is_busy(node) {
+            return;
+        }
+        let task = line.and_then(|line| self.call_at(out, line, 0, CALL, Vec::new(), false));
+        self.views.busy.extend(task.map(|task| (node, task)));
+        self.settle(out);
+    }
+
+    /// Calls a function without inputs that a part was told, the `which`th one. It takes no second one while that runs.
+    fn call_part(&mut self, out: &mut impl Outside, node: Id, which: usize) {
+        if self.is_busy(node) {
             return;
         }
         // A behaviour can hear the taps of a part that hears them itself.
@@ -355,7 +399,18 @@ impl<I: Interpreter + Draws> Live<I> {
             // One of them can close the screen that the others are on.
             let place = self.views.all_heard_by(node).nth(at);
             let Some(place) = place else { break };
-            if let Some(task) = self.call_at(out, place, which, CALL, Vec::new(), false) {
+            let (start, inputs) = if self.views.means_of(place.0, place.1) == Means::TapAt {
+                let tale = &self.views.view(place.0).tale;
+                let spot = self.views.spot.map(Value::Num).to_vec();
+                (
+                    Cow::Owned(tale.text(place.1 as usize, tree::SPOT).to_owned()),
+                    vec![Value::Record(spot)],
+                )
+            } else {
+                // Without a copy, because a tap that is warm asks for no memory.
+                (Cow::Borrowed(CALL), Vec::new())
+            };
+            if let Some(task) = self.call_at(out, place, which, &start, inputs, false) {
                 self.views.busy.push((node, task));
             }
         }
@@ -525,14 +580,26 @@ impl<I: Interpreter + Draws> Live<I> {
             return Ok(());
         };
         let (top, others) = (top.view, others.len());
+        if others == 0 {
+            self.views.peeks = None;
+        }
+        let below = self
+            .views
+            .peeks
+            .map(|_| self.views.screens[others - 1].view);
         for at in 0..others {
             let screen = self.views.screens[at].view;
-            self.views.sleep(tree, screen);
+            if Some(screen) != below {
+                self.views.sleep(tree, screen);
+            }
         }
-        if self.views.view(top).root == NONE {
-            let page = self.views.page(tree);
-            self.views.view_mut(top).root = page;
+        for screen in below.into_iter().chain([top]) {
+            if self.views.view(screen).root == NONE {
+                let page = self.views.page(tree);
+                self.views.view_mut(screen).root = page;
+            }
         }
+        self.views.follow_back(tree, top, below);
         self.views.coming = tree.is_made(self.views.view(top).root);
         let toast = self.views.toast.map(|it| it.0.view);
         if let Some(toast) = toast {
@@ -540,7 +607,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         for _ in 0..ROUNDS {
             self.mark();
-            for v in [Some(top), toast].into_iter().flatten() {
+            for v in [Some(top), below, toast].into_iter().flatten() {
                 self.redraw(out, tree, v, false);
             }
             self.views.dress_those_again(tree);
@@ -789,7 +856,10 @@ impl<I: Interpreter + Draws> Live<I> {
             let mut inside = 0;
             let parts = &self.views.view(part.of).parts;
             while let Some(one) = parts.get(inside) {
-                if matches!(one.means, Means::Tap | Means::Drag) {
+                if matches!(
+                    one.means,
+                    Means::Tap | Means::TapAt | Means::Drag | Means::Action
+                ) {
                     self.hear_parts(tree, part.of);
                     break;
                 }
@@ -814,7 +884,23 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = views.view(v).parts[at];
             let node = match part.means {
                 Means::Button | Means::Input | Means::Above => part.node,
-                Means::Tap | Means::Drag | Means::Swipe | Means::Says => views.tapped(v, at),
+                Means::Tap
+                | Means::TapAt
+                | Means::Drag
+                | Means::Swipe
+                | Means::Says
+                | Means::Action => views.tapped(v, at),
+                Means::Link => {
+                    let node = if part.node == NONE {
+                        views.tapped(v, at)
+                    } else {
+                        part.node
+                    };
+                    if !views.is_off(v, at) {
+                        views.hears.push((node, v, part.line));
+                    }
+                    continue;
+                }
                 Means::Pages => {
                     // It hears nothing while it moves, only where it comes to rest.
                     views.hears.push((part.node, v, part.line));
@@ -829,7 +915,10 @@ impl<I: Interpreter + Draws> Live<I> {
                 }
                 continue;
             }
-            if matches!(part.means, Means::Button | Means::Tap | Means::Drag) && views.is_off(v, at)
+            if matches!(
+                part.means,
+                Means::Button | Means::Tap | Means::TapAt | Means::Drag | Means::Action
+            ) && views.is_off(v, at)
             {
                 continue;
             }
@@ -842,10 +931,20 @@ impl<I: Interpreter + Draws> Live<I> {
                 let old = tree.rest(node);
                 let same =
                     matches!(old, Some(Rest { places: Places::At(old), .. }) if *old == places);
-                // Drawn again, it stays where the finger has brought it.
-                let at = old
-                    .map_or(0, |it| it.at)
-                    .min(places.len().saturating_sub(1));
+                // Drawn again, it stays where the finger has brought it, unless the script says another place than before.
+                let mut at = old.map_or(0, |it| it.at);
+                let wants = views.wants(v, part.line).map(|it| it as i64);
+                let told = views.paged.iter_mut().find(|it| it.0 == node);
+                let other = wants != told.as_ref().map(|it| it.1);
+                if let Some(wants) = wants.filter(|_| other) {
+                    at = usize::try_from(wants).unwrap_or(0);
+                    match told {
+                        Some(told) => told.1 = wants,
+                        None => views.paged.push((node, wants)),
+                    }
+                }
+                let at = at.min(places.len().saturating_sub(1));
+                let same = same && old.is_some_and(|it| it.at == at);
                 if !same && !(places.is_empty() && old.is_none()) {
                     let rest = Rest {
                         places: Places::At(places),
@@ -880,9 +979,17 @@ impl<I: Interpreter + Draws> Live<I> {
             }
         }
         views.sort_hears(v);
+        let mut at = 0;
+        while let Some(&(node, of, line)) = views.hears.get(at) {
+            if of == v && views.means_of(v, line) == Means::Action {
+                let _ = tree.set_offers(node, views.offers(node));
+            }
+            at += 1;
+        }
         for node in was.drain(..) {
             // Another view can still listen to the same part.
             let _ = tree.set_hears(node, views.bits(node));
+            let _ = tree.set_offers(node, views.offers(node));
         }
         for node in said.drain(..) {
             if !views.says.iter().any(|it| it.0 == node) {
@@ -992,7 +1099,12 @@ impl<I: Interpreter + Draws> Live<I> {
                 node: before.map_or(NONE, |it| it.node),
                 of: before.map_or(NONE, |it| it.of),
             };
-            if part.node == NONE {
+            // The pieces of a paragraph are one text.
+            let holder = open.last().map_or(NONE, |it| it.0);
+            let is_piece = matches!(means, Means::Text | Means::Link)
+                && holder != NONE
+                && fresh[holder as usize].means == Means::Paragraph;
+            if part.node == NONE && !is_piece {
                 part.node = self.views.node(tree, means);
                 if self.views.coming {
                     let _ = tree.comes(part.node);
@@ -1094,6 +1206,11 @@ impl<I: Interpreter + Draws> Live<I> {
         let of = self.views.view(v).parts[at].of;
         let rows = self.views.lists[of as usize].as_mut().expect("its rows");
         rows.put_in(part.node);
+        let tale = &self.views.all[v as usize].as_ref().expect("it's there");
+        let stays = tale.tale.text(line, tree::STAYS).split(' ');
+        rows.stays.clear();
+        rows.stays
+            .extend(stays.filter_map(|it| it.parse::<usize>().ok()));
         let other = !self.vm.alike(rows.function, function);
         if other {
             rows.function = function;
@@ -1158,6 +1275,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let Some(mut list) = rows.list.take() else {
             return Ok(());
         };
+        list.set_stays(&rows.stays);
         let mut make = |tree: &mut Tree, row, node| self.make_row(out, tree, at, row, node);
         let good = list.update(tree, &mut make, measure);
         let rows = self.views.lists[at as usize].as_mut().expect("its rows");
@@ -1184,8 +1302,18 @@ impl<I: Interpreter + Draws> Live<I> {
         let rows = self.views.rows(at);
         let mut view = rows.view(row);
         let (worn, owner) = (rows.worn, rows.owner);
+        let stays = rows.stays.binary_search(&row).is_ok();
         // One that only scrolls into view was there before.
         let came = rows.came.get(row).is_some_and(|came| *came);
+        if stays {
+            // The others pass below it, and nobody could read it then.
+            let look = Look {
+                fill: self.views.looks.color_of(worn.theme, named("page")),
+                ..Look::default()
+            };
+            let _ = tree.set_look(node, Some(look));
+        }
+        let rows = self.views.rows(at);
         if view == NONE {
             let inputs = vec![rows.function, rows.item(row)];
             let Some(new) = self.views.add(rows.start, inputs, owner, node) else {

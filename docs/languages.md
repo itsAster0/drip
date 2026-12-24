@@ -135,6 +135,7 @@ take 4,022 bytes, and 21,733 in an app with `fill`. With one translation these a
 |---|---|
 | Money, "5 minutes ago", the order of names in a language | A plugin |
 | Short names of days, "December 2026", a span of two dates | When an app needs them. Each is one more text in the table |
+| The year, month and day of a `date`, the day after it, and a time from a `date` and a clock in a zone | When an app needs them. The language counts with them already |
 | Another table for a test, such as `with Language("hi")` | When an app needs it. `Language.use` in a test changes only the texts |
 | Forms for more than one number in a text, and for "he" and "she" | After version 1. Until then, two texts and an `if` |
 | Files for the programs of translators | A tool that turns `texts` into theirs and back |
