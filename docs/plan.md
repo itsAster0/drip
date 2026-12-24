@@ -221,7 +221,7 @@ real script is taken out again.
 - [ ] The [list of what is missing](screen.md#still-missing-for-version-1): links, zoom, the table of the phone's language, and the rest
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
-- [ ] An edit shows on the emulator with its state kept
+- [x] [An edit shows on the emulator](live.md#an-edit-on-the-phone) with its state kept
 
 **Done when** the attendance screen works on the emulator with TalkBack, an edit shows in less than a second, and the
 library for ARM phones is at most 1.5 MB. The size is measured from the first build on.

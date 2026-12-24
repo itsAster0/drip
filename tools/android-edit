@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Shows an app in Drip on the emulator, and each edit of it at once. The app goes on: its state, what is saved and its open pages stay.
+
+  tools/android-edit <app.drip> [drip]
+
+Needs the demo of `tools/apk` there. It looks at every file in the folder of the app. An edit that doesn't build shows its mistakes here, and the
+app stays as it was. What needs a new plugin in Kotlin or Rust needs `tools/apk` too. `drip` is the command, or else target/debug/drip.
+"""
+import os
+import select
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+app = os.path.abspath(sys.argv[1])
+os.chdir(os.path.dirname(os.path.abspath(__file__)) + "/..")
+drip = sys.argv[2] if len(sys.argv) > 2 else os.environ.get("CARGO_TARGET_DIR", "target") + "/debug/drip"
+adb = [os.environ.get("ANDROID_HOME", os.path.expanduser("~/android")) + "/platform-tools/adb", "-s", "emulator-5554"]
+folder = os.path.dirname(app)
+
+
+def files():
+    """Every file with its time and size. What a save has just taken away counts as gone."""
+    found = {}
+    for place, folders, names in os.walk(folder):
+        folders[:] = [name for name in folders if name not in ("release", "out") and not name.startswith(".")]
+        for name in names:
+            path = os.path.join(place, name)
+            try:
+                about = os.stat(path)
+            except FileNotFoundError:
+                continue
+            found[path] = (about.st_mtime_ns, about.st_size)
+    return found
+
+
+def built():
+    with tempfile.TemporaryDirectory() as to:
+        good = subprocess.run([drip, "build", app, to + "/app"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        if good.returncode:
+            print(good.stdout.strip(), flush=True)
+            return None
+        with open(to + "/app", "rb") as module:
+            return module.read()
+
+
+def shown(phone, since):
+    """Waits until the user sees it. An edit that changes nothing on the screen gives no answer."""
+    if not select.select([phone], [], [], 5)[0]:
+        print("built, and nothing on the screen has changed", flush=True)
+    elif phone.recv(1):
+        print(f"shown after {(time.monotonic() - since) * 1000:.0f} ms", flush=True)
+    else:
+        sys.exit("the app is closed")
+
+
+seen = files()
+since = time.monotonic()
+module = built()
+if module is None:
+    sys.exit(1)
+with socket.create_server(("127.0.0.1", 0)) as server:
+    port = server.getsockname()[1]
+    subprocess.run([*adb, "reverse", f"tcp:{port}", f"tcp:{port}"], check=True, stdout=subprocess.DEVNULL)
+    try:
+        # -S ends the app that runs. The new one gets the port, and nothing else.
+        start = [*adb, "shell", f"am start -S -n drip.demo/.DemoActivity --ei edits {port}"]
+        subprocess.run(start, check=True, stdout=subprocess.DEVNULL)
+        server.settimeout(20)
+        phone = server.accept()[0]
+        with phone:
+            while True:
+                if module is not None:
+                    phone.sendall(struct.pack(">I", len(module)) + module)
+                    shown(phone, since)
+                # A byte that comes now is the end, or an answer that came late.
+                while (now := files()) == seen:
+                    if select.select([phone], [], [], 0.05)[0] and not phone.recv(1):
+                        sys.exit("the app is closed")
+                since = time.monotonic()
+                seen = now
+                module = built()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        subprocess.run([*adb, "reverse", "--remove", f"tcp:{port}"], check=False, stdout=subprocess.DEVNULL)

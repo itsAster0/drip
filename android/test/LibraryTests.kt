@@ -179,6 +179,33 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(null, old.asked("Clock.now", emptyList()))
     },
 
+    "demo: an edit shows at once and keeps what is there" to {
+        fun edit(name: String) = activity.engine.edit(runner.context.assets.open(name).use { it.readBytes() })
+        write("Ada", "Your name")
+        press("Row 2")
+        shows("1 tap")
+        val began = SystemClock.uptimeMillis()
+        edit("edited")
+        shows("Many rows")
+        android.util.Log.i("drip", "the edit was there after ${SystemClock.uptimeMillis() - began} ms")
+        shows("Hello, Ada")
+        press("Row 2")
+        shows("11 taps")
+        // The keyboard goes on with the field.
+        type("m")
+        shows("Hello, Adam")
+        edit("again")
+        shows("Rows and more")
+        press("Row 2")
+        shows("12 taps")
+        same(emptyList<String>(), DemoActivity.troubles.toList())
+        // Damage changes nothing.
+        activity.engine.edit(byteArrayOf(1, 2, 3))
+        until("the trouble") { DemoActivity.troubles.any { "refused" in it } }
+        press("Row 2")
+        shows("13 taps")
+    },
+
     "demo: a tap changes one row" to {
         tap(row(3))
         until("the first tap") { "1 tap" in renderer.view.words() }

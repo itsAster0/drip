@@ -61,7 +61,8 @@ for app in $wanted; do cp out/modules/${app#*/} "out/$kind-assets"; done
 if [ "$kind" = release ]; then all=demo; else all=views; fi
 "$drip" native out/apps/$all.drip out/native
 
-DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library > out/library.txt &
+if [ "$kind" = release ]; then edits=; else edits=1; fi
+EDITS=$edits DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library > out/library.txt &
 library=$!
 rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex
 # The files of the plugins have no spaces in their names.
@@ -111,6 +112,12 @@ else
   compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --classpath out/demo.jar --classpath "$stdlib" \
     --output out/test-dex out/test.jar
+  # The demo after two edits, for a test that shows them. The name of a file is part of the names of its states.
+  mkdir -p out/edits
+  sed -e 's/"10,000 rows"/"Many rows"/' -e 's/one.taps += 1/one.taps += 10/' android/demo/demo.drip > out/edits/demo.drip
+  "$drip" build out/edits/demo.drip out/test-assets/edited
+  sed 's/^state rows = made()/&\nstate more = "and more"/; s/"10,000 rows"/"Rows {more}"/' android/demo/demo.drip > out/edits/demo.drip
+  "$drip" build out/edits/demo.drip out/test-assets/again
   # Damaged blocks, and what the renderer for tests in Rust says about each.
   VERDICTS="$PWD/out/test-assets/verdicts" cargo test --quiet -p drip-engine --lib -- --ignored write_verdicts > /dev/null
   pack test android/test/AndroidManifest.xml out/test-dex out/test-assets
