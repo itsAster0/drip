@@ -40,6 +40,16 @@ fn axis_of(kind: Kind) -> Option<usize> {
     }
 }
 
+/// What `lengths` works with. It only keeps its room.
+#[derive(Default)]
+pub(super) struct Line {
+    fillers: Vec<(usize, f64, Span)>,
+    takers: Vec<Taker>,
+    /// Where one of the takers begins or stops to rise.
+    turns: Vec<(f64, f64)>,
+    places: Vec<usize>,
+}
+
 /// One that takes a part of the room.
 struct Taker {
     weight: f64,
@@ -49,19 +59,19 @@ struct Taker {
 
 /// Finds the level at which `level * weight`, kept between `least` and `most`, uses up the room. Like water in
 /// glasses that are joined.
-fn level(room: f64, takers: &[Taker]) -> f64 {
+fn level(room: f64, takers: &[Taker], turns: &mut Vec<(f64, f64)>) -> f64 {
     let mut used: f64 = takers.iter().map(|t| t.least).sum();
     if used >= room {
         return 0.0;
     }
-    let mut turns: Vec<(f64, f64)> = Vec::with_capacity(takers.len() * 2);
+    turns.clear();
     for t in takers {
         turns.push((t.least / t.weight, t.weight));
         turns.push((t.most / t.weight, -t.weight));
     }
     turns.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (mut at, mut rising) = (0.0, 0.0);
-    for (turn, change) in turns {
+    for &mut (turn, change) in turns {
         // Only the ones that still rise use up room, and one without a `most` rises for ever.
         if turn > at {
             let more = if rising > 1e-9 {
@@ -301,14 +311,14 @@ impl Tree {
         let pads = self.pads(n, axis);
         let kids = std::mem::take(&mut self.nodes[n].kids);
         let mut inside = size;
-        let spots = match kind {
+        let first = self.room.spots.len();
+        match kind {
             Kind::Grid(columns) => self.cells(n, columns, &kids, axis, inner),
             _ if axis_of(kind) == Some(axis) => {
-                let (spots, used) = self.line(n, kind, &kids, axis, inner);
+                let used = self.line(n, kind, &kids, axis, inner);
                 if matches!(kind, Kind::Scroll { .. }) && used > inner {
                     inside = (used + pads[0] + pads[1]).min(1e9) as i32;
                 }
-                spots
             }
             _ => {
                 let align = self.nodes[n].values.align;
@@ -317,13 +327,15 @@ impl Tree {
                     (_, X) => (align.unwrap_or(Align::Start), align.is_none()),
                     _ => (align.unwrap_or(Align::Centre), false),
                 };
-                kids.iter()
-                    .map(|&kid| self.across(slot(kid), axis, inner, align, stretch))
-                    .collect()
+                for &kid in &kids {
+                    let spot = self.across(slot(kid), axis, inner, align, stretch);
+                    self.room.spots.push(spot);
+                }
             }
-        };
+        }
         self.nodes[n].inside[axis] = inside;
-        for (&kid, (start, length)) in kids.iter().zip(spots) {
+        for (i, &kid) in kids.iter().enumerate() {
+            let (start, length) = self.room.spots[first + i];
             // Edges are rounded and not sizes, so neighbours touch.
             let from = whole(pads[0] + start).min(1e9);
             let to = whole(pads[0] + start + length).min(1e9);
@@ -336,6 +348,7 @@ impl Tree {
             self.nodes[slot(kid)].at[axis] = at;
             self.arrange(slot(kid), axis, length);
         }
+        self.room.spots.truncate(first);
         self.nodes[n].kids = kids;
     }
 
@@ -381,15 +394,8 @@ impl Tree {
         (start, length)
     }
 
-    /// Start and length of children one after the other, and how much room they use.
-    fn line(
-        &mut self,
-        n: usize,
-        kind: Kind,
-        kids: &[Id],
-        axis: usize,
-        inner: f64,
-    ) -> (Vec<(f64, f64)>, f64) {
+    /// Puts start and length of children one after the other into `spots`, and gives how much room they use.
+    fn line(&mut self, n: usize, kind: Kind, kids: &[Id], axis: usize, inner: f64) -> f64 {
         let scrolls = matches!(kind, Kind::Scroll { .. });
         let rest = self.nodes[n].rest.map(|pixels| pixels as f64);
         let mut gap = self.gap(n);
@@ -420,12 +426,12 @@ impl Tree {
                     0.0
                 }
             };
-        let spots = lengths.into_iter().map(|length| {
-            let start = at;
+        for length in lengths.drain(..) {
+            self.room.spots.push((at, length));
             at += length + gap;
-            (start, length)
-        });
-        (spots.collect(), used)
+        }
+        self.room.lengths = lengths;
+        used
     }
 
     /// `whole_room` is what a `Part` is a part of.
@@ -437,9 +443,12 @@ impl Tree {
         whole_room: f64,
         scrolls: bool,
     ) -> Vec<f64> {
-        let mut lengths = Vec::with_capacity(kids.len());
+        let mut lengths = std::mem::take(&mut self.room.lengths);
+        let mut line = std::mem::take(&mut self.room.line);
         // What fits without giving way, and the ones that take what is left.
-        let (mut used, mut fillers) = (0.0, Vec::new());
+        let mut used = 0.0;
+        let fillers = &mut line.fillers;
+        fillers.clear();
         for (i, &kid) in kids.iter().enumerate() {
             let kid = slot(kid);
             let span = self.span(kid, axis);
@@ -462,32 +471,46 @@ impl Tree {
                 .map(|(_, _, span)| span.natural.min(quarter).max(span.least))
                 .sum();
             if used + kept > usable + 1e-3 {
-                self.shrink(kids, axis, usable - kept, &mut lengths);
+                self.shrink(kids, axis, usable - kept, &mut lengths, &mut line);
                 used = lengths.iter().sum();
             }
         }
-        let takers: Vec<Taker> = fillers
-            .iter()
-            .map(|&(i, weight, span)| {
-                let most = self.limits(slot(kids[i]), axis).1;
-                let least = if scrolls { span.natural } else { span.least };
-                Taker {
-                    weight,
-                    least,
-                    most: most.max(least),
-                }
-            })
-            .collect();
-        let level = level(usable - used, &takers);
-        for ((i, ..), t) in fillers.iter().zip(&takers) {
+        line.takers.clear();
+        for &(i, weight, span) in &line.fillers {
+            let most = self.limits(slot(kids[i]), axis).1;
+            let least = if scrolls { span.natural } else { span.least };
+            line.takers.push(Taker {
+                weight,
+                least,
+                most: most.max(least),
+            });
+        }
+        let level = level(usable - used, &line.takers, &mut line.turns);
+        for ((i, ..), t) in line.fillers.iter().zip(&line.takers) {
             lengths[*i] = limit(level * t.weight, (t.least, t.most));
         }
+        self.room.line = line;
         lengths
     }
 
     /// Makes the longest children shorter until all fit in `room`.
-    fn shrink(&mut self, kids: &[Id], axis: usize, room: f64, lengths: &mut [f64]) {
-        let (mut fixed, mut takers, mut places) = (0.0, Vec::new(), Vec::new());
+    fn shrink(
+        &mut self,
+        kids: &[Id],
+        axis: usize,
+        room: f64,
+        lengths: &mut [f64],
+        line: &mut Line,
+    ) {
+        let mut fixed = 0.0;
+        let Line {
+            takers,
+            turns,
+            places,
+            ..
+        } = line;
+        takers.clear();
+        places.clear();
         for (i, &kid) in kids.iter().enumerate() {
             let span = self.span(slot(kid), axis);
             let gives_way =
@@ -503,35 +526,29 @@ impl Tree {
                 fixed += lengths[i];
             }
         }
-        let level = level(room - fixed, &takers);
-        for (i, t) in places.into_iter().zip(takers) {
+        let level = level(room - fixed, takers, turns);
+        for (&mut i, t) in places.iter_mut().zip(takers) {
             lengths[i] = limit(level, (t.least, t.most));
         }
     }
 
-    /// Start and length of each child in the cells of a grid.
-    fn cells(
-        &mut self,
-        n: usize,
-        columns: Columns,
-        kids: &[Id],
-        axis: usize,
-        inner: f64,
-    ) -> Vec<(f64, f64)> {
+    /// Puts start and length of each child in the cells of a grid into `spots`.
+    fn cells(&mut self, n: usize, columns: Columns, kids: &[Id], axis: usize, inner: f64) {
         let count = self.columns(n, columns);
         let gap = self.gap(n);
-        let mut spots = Vec::with_capacity(kids.len());
         if axis == X {
             let align = self.nodes[n].values.align;
             let cell = ((inner - gap * (count - 1) as f64) / count as f64).max(0.0);
             for (i, &kid) in kids.iter().enumerate() {
                 let align_or = align.unwrap_or(Align::Start);
                 let (start, length) = self.across(slot(kid), X, cell, align_or, align.is_none());
-                spots.push(((i % count) as f64 * (cell + gap) + start, length));
+                let start = (i % count) as f64 * (cell + gap) + start;
+                self.room.spots.push((start, length));
             }
-            return spots;
+            return;
         }
-        let mut tall = Vec::with_capacity(kids.len().div_ceil(count));
+        let mut tall = std::mem::take(&mut self.room.lengths);
+        tall.clear();
         for row in kids.chunks(count) {
             tall.push(
                 row.iter()
@@ -554,14 +571,14 @@ impl Tree {
                 },
             ),
         };
-        for (row, tall) in kids.chunks(count).zip(tall) {
+        for (row, tall) in kids.chunks(count).zip(tall.drain(..)) {
             for &kid in row {
                 let (start, length) = self.across(slot(kid), Y, tall, Align::Start, false);
-                spots.push((at + start, length));
+                self.room.spots.push((at + start, length));
             }
             at += tall + gap + more;
         }
-        spots
+        self.room.lengths = tall;
     }
 }
 

@@ -5,9 +5,10 @@ use super::*;
 use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
-/// The parts that the engine draws. The others can't run yet.
-const PARTS: [&str; 11] = [
-    "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "list", "tap",
+/// The parts that the engine draws. The others are views of the language, or can't run yet.
+const PARTS: [&str; 18] = [
+    "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
+    "tap", "scroll", "grid", "icon", "says", "above", "slide",
 ];
 
 /// What a `state` of a view keeps.
@@ -168,14 +169,38 @@ impl<'t> Lower<'t> {
             };
             return self.cannot(span, format!("{what} can't run yet"), "");
         };
-        if decl.file == self.language {
+        if decl.file == self.language && function.body.is_none() {
             return self.own_part(id, function, call, span);
         }
-        if !call.looks.is_empty() || call.look.is_some() {
-            self.cannot(span, "A look for a view of your own can't run yet", "");
-        }
         let site = self.site(span);
+        // Only a view that has a look gets a box for it.
+        let dressed = !call.looks.is_empty() || call.look.is_some() || self.has_look(id);
+        if dressed {
+            let look = match &call.look {
+                Some(look) => self.expr(look)[0],
+                None => self.int(-1),
+            };
+            let part = self.types.path(id);
+            let mut from = vec![site, look, self.int(number_of(&part))];
+            for (field, value) in &call.looks {
+                from.extend(self.look_value(*field, value));
+            }
+            self.tell("draw.dressed", from, vec![]);
+        }
         self.view_told(id, function, call, site);
+        if dressed {
+            self.tell("draw.end", vec![], vec![]);
+        }
+    }
+
+    /// Whether the app has a look without a name for this view, maybe in a theme.
+    fn has_look(&self, id: Id) -> bool {
+        let is = |look: &Look| look.part == Some(id) && look.name.is_none();
+        self.app.decls.iter().any(|decl| match &decl.kind {
+            DeclKind::Look(look) => is(look),
+            DeclKind::Theme { looks, .. } => looks.iter().any(is),
+            _ => false,
+        })
     }
 
     /// Tells the engine that this view belongs here. It draws it later, or not at all when nothing in it changed.
@@ -388,7 +413,10 @@ impl<'t> Lower<'t> {
         let mut slots = vec![self.int(field as i64)];
         let own = self.expr_as(value, &ty);
         match LOOK[field] {
-            "gradient" => self.cannot(value.span, "`gradient` can't run yet", ""),
+            // Without this they would build and do nothing.
+            name @ ("gradient" | "glass" | "move" | "move_down" | "rotate") => {
+                self.cannot(value.span, format!("`{name}` can't run yet"), "");
+            }
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");
@@ -407,11 +435,8 @@ impl<'t> Lower<'t> {
     }
 
     /// `.title` where the look of a part goes.
-    pub(super) fn look_name(&mut self, name: &str, ty: &Type) -> Slot {
-        let Type::Look(part) = ty else {
-            return self.int(-1);
-        };
-        let name = format!("{}.{name}", self.types.path(*part));
+    pub(super) fn look_name(&mut self, part: Id, name: &str) -> Slot {
+        let name = format!("{}.{name}", self.types.path(part));
         self.int(number_of(&name))
     }
 
@@ -601,9 +626,11 @@ impl<'t> Lower<'t> {
 
     /// What `go`, `open` and the like do. Nothing for any other function.
     pub(super) fn screen_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
-        let name = ["go", "open", "press", "shows", "use"]
-            .into_iter()
-            .find(|name| self.is_language(id, name))?;
+        let name = [
+            "go", "open", "ask", "toast", "press", "write", "shows", "use",
+        ]
+        .into_iter()
+        .find(|name| self.is_language(id, name))?;
         let input = |at: usize| call.inputs.get(at)?.as_ref();
         let screen = Type::Fn([].into(), Type::Nil.into());
         match name {
@@ -618,23 +645,41 @@ impl<'t> Lower<'t> {
                 }
                 Some((vec![], Type::Nil))
             }
+            "ask" => {
+                self.dress();
+                let screen_at = self.expr_as(input(0)?, &screen);
+                let start = self.call_start(&screen);
+                self.tell("screen.ask", screen_at, vec![start]);
+                let result = Type::maybe(self.ty(call.of.first()?));
+                Some((self.answer_of_screen(&result), result))
+            }
+            "toast" => {
+                self.dress();
+                let shown = self.screen_value(self.names["toast_shown"][0], call);
+                let start = self.call_start(&screen);
+                self.tell("screen.toast", vec![shown], vec![start]);
+                Some((vec![], Type::Nil))
+            }
             "use" => {
                 let theme = self.expr(input(0)?);
                 self.tell("theme.use", theme, vec![]);
                 Some((vec![], Type::Nil))
             }
-            "press" => {
+            "press" | "write" => {
                 let mut from = self.expr_as(input(0)?, &Type::Text);
                 from.extend(match input(1) {
                     Some(by) => self.expr_as(by, &Type::Text),
                     None => vec![self.text_of("")],
                 });
-                let good = self.ask("screen.press".into(), from, &Type::Bool);
+                let good = self.ask(format!("screen.{name}"), from, &Type::Bool);
                 let (yes, no) = (self.block(), self.block());
                 let test = good[0];
                 self.end(End::If { test, yes, no });
                 self.begin(no);
-                self.stop("Nothing on the screen that can be pressed shows this text");
+                self.stop(match name {
+                    "press" => "Nothing on the screen that can be pressed shows this text",
+                    _ => "There is no such field on the screen to write into",
+                });
                 self.begin(yes);
                 Some((vec![], Type::Nil))
             }
@@ -648,11 +693,30 @@ impl<'t> Lower<'t> {
         }
     }
 
-    pub(super) fn back(&mut self, call: &'t Call, span: Span) {
-        if call.inputs.iter().any(Option::is_some) {
-            return self.cannot(span, "`back` with an answer can't run yet", "");
+    /// Waits until the screen that was just asked closes. The answer is a record with the slots of a `T?`, because the engine keeps it for
+    /// a moment and gives it on as it is. Without an answer, it's the record that reads as `nil`.
+    fn answer_of_screen(&mut self, ty: &Type) -> Vec<Slot> {
+        let types = self.slots(ty);
+        let record = self.types.tuple(&types);
+        let raw = self.raw(Raw::Record(record));
+        let at = self.effect("screen.answer".into(), false, &[], vec![raw]);
+        let answer = self.fresh(What::Ask(at), raw, vec![]);
+        let all: Vec<u16> = (0..types.len() as u16).collect();
+        self.fields(answer, &all, &types)
+    }
+
+    pub(super) fn back(&mut self, call: &'t Call) {
+        let mut from = vec![];
+        if let Some(Some(answer)) = call.inputs.first() {
+            let owner = &self.app.decls[self.f.code.owner].kind;
+            let DeclKind::Screen(function) = owner else {
+                unreachable!("only a screen answers");
+            };
+            let ty = Type::maybe(self.ty(&function.result));
+            let slots = self.expr_as(answer, &ty);
+            from.push(self.pack(slots));
         }
-        self.tell("screen.back", vec![], vec![]);
+        self.tell("screen.back", from, vec![]);
     }
 
     // State.
@@ -699,14 +763,14 @@ impl<'t> Lower<'t> {
             return self.cannot(span, "`saved` in a view can't run yet", "");
         }
         if !self.f.view || !self.f.loops.is_empty() {
-            return self.cannot(
-                span,
-                "State in a row or in a loop can't run yet",
-                "move it into a view of its own, and draw that here",
-            );
+            return self.own_mistake(span, "state in a row or a loop");
         }
         if !self.f.code.of.is_empty() {
-            return self.cannot(span, "State in a view for any type can't run yet", "");
+            return self.cannot(
+                span,
+                "State in a view for any type can't run yet",
+                "keep it in the view that draws this one, and pass it in",
+            );
         }
         let scope = self.f.code.scope.map(|(_, slot)| slot);
         let of = |keeps| Hidden::View(owner, local, keeps);

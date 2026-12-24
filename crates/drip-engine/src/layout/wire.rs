@@ -336,6 +336,7 @@ records! {
         lines: u8 = 0 to 3,
     }
 
+    #[derive(Default)]
     Piece {
         text: String,
         style: Style,

@@ -162,7 +162,8 @@ nearest one in the direction of the finger, moves there with a spring, and says 
 | Late frames are measured on a real graphics chip | Only the emulator may be used, and that one draws with the processor | Tests count script runs and layouts during a motion, which must be 0. Frame times come from the emulator for now, only to compare two versions |
 
 **New bytes** in [screen.md](screen.md): a table of tracks, as for motions. For a node: which value follows which track, and what its
-input is. For a drag: its places to rest. And an event that says a motion has ended, so that a part that goes stays until then.
+input is. For a drag: its places to rest. A part that goes needs none, because [the engine's clock](views.md#coming-going-and-changing) says when
+it has ended.
 
 ## Shaders and parts
 

@@ -2,7 +2,7 @@
 //! engine to the file, so that the model can do the same calls, and prints what each of them gave. `docs/module.md` has the format.
 
 use drip_code::border::{Cell, Code, Engine, Interpreter, Kept, Rest, Row, Value};
-use drip_code::views::{Hears, Told};
+use drip_code::views::{Hears, Held, Told};
 use drip_code::{Bug, Checked, Ins, Op, check, encode};
 use drip_fuzz::{Simple, moved, random_tasks};
 use drip_vm::{Limits, Vm};
@@ -374,6 +374,9 @@ impl Interpreter for Recorder {
     }
     fn asked(&self, task: u64) -> Vec<Value> {
         self.vm.asked(task)
+    }
+    fn answer_held(&mut self, _: u64, _: Held) -> bool {
+        unreachable!("these apps have no screens")
     }
     fn answer(&mut self, task: u64, results: Vec<Value>) -> bool {
         // `asked` can't write, and nothing has changed since then.

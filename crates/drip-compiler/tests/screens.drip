@@ -200,3 +200,202 @@ test "a view that goes takes its parts along" {
   press("Hide")
   check(shows("inside first"))
 }
+
+state typed = ""
+state sent = 0
+
+screen Fields() {
+  text("Name")
+  input(value: typed, hint: "Your name", submit: () => { sent += 1 }) { new => if new.len <= 5 { typed = new } }
+  text("typed {typed}, sent {sent}")
+  state secret = ""
+  input(value: secret, hint: "Password", secret: true) { new => secret = new }
+  if secret == "abc" { text("right") }
+  input(value: "", hint: "Closed", disabled: true) { new => typed = "never" }
+}
+
+test "a field hands on what is typed" {
+  open(Fields())
+  check(shows("Your name"))
+  write("Ada")
+  check(shows("typed Ada, sent 0"))
+  // What the block doesn't take goes from the field too.
+  write("Ada Lovelace", by: "Ada")
+  check(!shows("Lovelace"))
+  check(shows("typed Ada, sent 0"))
+  write("Bob", by: "Name")
+  check(shows("typed Bob, sent 0"))
+}
+
+test "a password is not shown" {
+  open(Fields())
+  write("abc", by: "Password")
+  check(shows("right"))
+  check(!shows("abc"))
+}
+
+test "a field that is off takes nothing" {
+  open(Fields())
+  write("x", by: "Closed")
+  check(!shows("never"))
+}
+
+type Room { name: text, seats: int }
+screen Pick(question: text) -> Room {
+  text(question)
+  button("Large") { back(Room { name: "Hall", seats: 90 }) }
+  button("Slow") {
+    wait(1s)
+    back(Room { name: "Late", seats: 1 })
+  }
+  button("None") { back() }
+}
+screen Number() -> int { button("Seven") { back(7) } }
+screen Maybe() -> text? { button("Nothing") { back(nil) }  button("Word") { back("word") } }
+
+state answer = "none yet"
+screen Asks() {
+  text("answer: {answer}")
+  button("Pick") {
+    let room = ask(Pick("Which room?")) else {
+      answer = "left"
+      return
+    }
+    answer = "{room.name} {room.seats}"
+  }
+  button("Number") { answer = "{ask(Number()) ?? 0}" }
+  button("Maybe") {
+    let word = ask(Maybe()) else { return }
+    answer = word
+  }
+  button("Say") { toast("Saved") }
+  button("Say more") { toast("Saved again") }
+}
+
+test "a screen answers" {
+  open(Asks())
+  press("Pick")
+  check(shows("Which room?"))
+  check(!shows("answer:"))
+  press("Large")
+  check(shows("answer: Hall 90"))
+  press("Number")
+  press("Seven")
+  check(shows("answer: 7"))
+  press("Maybe")
+  press("Word")
+  check(shows("answer: word"))
+}
+
+test "leaving a screen answers nothing" {
+  open(Asks())
+  press("Pick")
+  press("None")
+  check(shows("answer: left"))
+}
+
+test "an answer that comes too late closes no other screen" {
+  open(Asks())
+  press("Pick")
+  press("Slow")
+  press("None")
+  check(shows("answer: left"))
+  Clock.move(2s)
+  check(shows("answer: left"))
+}
+
+test "without a screen nobody answers" {
+  let room = ask(Pick("Which room?"))
+  check(room == nil)
+}
+
+test "a toast goes by itself" {
+  open(Asks())
+  press("Say")
+  check(shows("Saved"))
+  check(shows("answer:"))
+  Clock.move(3s)
+  press("Say more")
+  Clock.move(2s)
+  check(shows("Saved again"))
+  Clock.move(3s)
+  check(!shows("Saved"))
+}
+
+type Prefs { loud: bool = false, agreed: bool = false, size: int = 1, tab: int = 0, amount: num = 0.5, asking: bool = false }
+state prefs = Prefs { }
+
+fn size_name(size: int) -> text {
+  if size == 0 { "Small" } else if size == 1 { "Medium" } else { "Large" }
+}
+
+screen Parts() {
+  scroll(height: .fill) {
+    top_bar("Settings") { button("Ask") { prefs.asking = true } }
+    tabs(["One", "Two"], prefs.tab) { at => prefs.tab = at }
+    text("tab {prefs.tab}")
+    toggle(prefs.loud, "Loud") { on => prefs.loud = on }
+    text("loud {prefs.loud}")
+    checkbox(prefs.agreed, "I agree", disabled: !prefs.loud) { on => prefs.agreed = on }
+    text("agreed {prefs.agreed}")
+    choice(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+    text("size {prefs.size}")
+    grid(2) {
+      badge("new")
+      avatar("Ada King Lovelace")
+      icon("bell", about: "Alarms")
+      progress(prefs.amount)
+    }
+    divider()
+    skeleton()
+    loading()
+    slider(prefs.amount) { new => prefs.amount = new }
+    button("Off", disabled: true) { prefs.size = 0 }
+  }
+  dialog(prefs.asking, () => { prefs.asking = false }) {
+    text("Really?")
+    button("Yes") { prefs.asking = false }
+  }
+}
+
+test "parts of the kit change what they show" {
+  open(Parts())
+  check(shows("AK"))
+  press("Two")
+  check(shows("tab 1"))
+  press("Loud")
+  check(shows("loud true"))
+  press("I agree")
+  check(shows("agreed true"))
+  check(shows("✓"))
+  press("Large")
+  check(shows("size 2"))
+  check(!shows("Really?"))
+  press("Ask")
+  check(shows("Really?"))
+  press("Yes")
+  check(!shows("Really?"))
+}
+
+test "a checkbox that is off takes no tap" {
+  open(Parts())
+  press("I agree")
+}
+
+test "a button that is off takes no tap" {
+  open(Parts())
+  press("Off")
+}
+
+screen Sizes() {
+  select(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+}
+
+test "a select asks a screen" {
+  open(Sizes())
+  press("Medium")
+  check(shows("Small"))
+  press("Large")
+  check(shows("Large"))
+  check(!shows("Small"))
+}

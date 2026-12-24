@@ -28,12 +28,12 @@ pub(super) mod change {
 
 pub(super) const VERSION: u8 = 1;
 
-fn near(place: i32) -> i32 {
+pub(super) fn near(place: i32) -> i32 {
     place.clamp(-FAR, FAR)
 }
 
 /// A change with the node it is about.
-fn start(out: &mut Vec<u8>, change: u8, id: Id) {
+pub(super) fn start(out: &mut Vec<u8>, change: u8, id: Id) {
     change.put(out);
     id.put(out);
 }
@@ -42,7 +42,9 @@ impl Tree {
     /// Lays out what changed and gives one block for the renderer. It is empty when nothing on the screen changes.
     pub fn present(&mut self, measure: &mut dyn Measure) -> Result<Vec<u8>, Mistake> {
         self.layout(measure)?;
-        let mut out = vec![VERSION];
+        let mut out = std::mem::take(&mut self.room.out);
+        out.clear();
+        out.push(VERSION);
         if self.colors.take_changed() {
             self.write_colors(&mut out);
         }
@@ -51,12 +53,14 @@ impl Tree {
             put_short(&self.motions.now, &mut out);
         }
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
-        let mut left_over = Vec::new();
+        let mut left_over = std::mem::take(&mut self.room.left_over);
         self.write(0, 0, [0; 2], &mut left_over, &mut out);
         left_over.append(&mut self.gone);
-        for id in left_over {
+        self.take_ended(&mut left_over);
+        for id in left_over.drain(..) {
             self.write_drop(slot(id), &mut out);
         }
+        self.room.left_over = left_over;
         for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
             let n = slot(id);
             if self.paint[n].made {
@@ -79,7 +83,11 @@ impl Tree {
         if self.colors_used > self.colors_sent {
             self.write_colors(&mut out);
         }
-        Ok(if out.len() == 1 { Vec::new() } else { out })
+        if out.len() == 1 {
+            self.room.out = out;
+            return Ok(Vec::new());
+        }
+        Ok(out)
     }
 
     fn write_colors(&mut self, out: &mut Vec<u8>) {
@@ -91,8 +99,7 @@ impl Tree {
     }
 
     /// The renderer refuses a motion that isn't in the table.
-    fn motion(&self, n: usize) -> u16 {
-        let motion = self.paint[n].motion;
+    pub(super) fn in_table(&self, motion: u16) -> u16 {
         if usize::from(motion) <= self.motions.now.len() {
             motion
         } else {
@@ -127,7 +134,11 @@ impl Tree {
             if n != 0 {
                 self.write_place(n, place, out);
             }
+            let comes = std::mem::take(&mut self.paint[n].comes) && self.paint[n].fresh;
             self.write_values(n, out);
+            if comes {
+                self.write_enter(n, out);
+            }
         }
         let node = &mut self.nodes[n];
         node.place = Some(place);
@@ -167,7 +178,7 @@ impl Tree {
             place[2].min(FAR),
             place[3].min(FAR),
         ];
-        let (id, motion) = (self.nodes[n].id, self.motion(n));
+        let (id, motion) = (self.nodes[n].id, self.in_table(self.paint[n].motion));
         let paint = &mut self.paint[n];
         if paint.place != Some(place) {
             start(out, change::PLACE, id);
@@ -178,12 +189,16 @@ impl Tree {
     }
 
     fn write_values(&mut self, n: usize, out: &mut Vec<u8>) {
-        let (id, motion) = (self.nodes[n].id, self.motion(n));
+        let (id, motion) = (self.nodes[n].id, self.in_table(self.paint[n].motion));
         let paint = &mut self.paint[n];
         let fresh = std::mem::take(&mut paint.fresh);
         if paint.content.take_changed() || fresh {
             let used = paint.content.now.as_ref().map_or(0, Content::colors);
             self.colors_used = self.colors_used.max(used);
+            if matches!(paint.content.now, Some(Content::Input(_))) {
+                // What was typed before could be a password.
+                paint.content.spare = None;
+            }
             match &paint.content.now {
                 None => {}
                 Some(Content::Text(paragraph)) => {
@@ -355,6 +370,9 @@ impl Tree {
         if !self.is_on_screen(host) {
             return self.write_drop(host, out);
         }
+        if self.write_exit(n, out) {
+            return;
+        }
         self.leave_host(n);
         let id = self.nodes[n].id;
         start(out, change::DROP, id);
@@ -362,6 +380,9 @@ impl Tree {
         while let Some(id) = left.pop() {
             let paint = &mut self.paint[slot(id)];
             left.append(&mut paint.kids);
+            if std::mem::take(&mut paint.leaving) {
+                self.leaving.retain(|it| it.0 != id);
+            }
             paint.made = false;
             paint.regroup = true;
             paint.host = NOBODY;

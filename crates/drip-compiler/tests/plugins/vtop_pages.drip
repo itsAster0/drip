@@ -16,9 +16,13 @@ pub fn landing(page: http.Page) -> Landing! {
 }
 pub fn after_login(page: http.Page) -> Step?! {
   if page.status != 200 { fail(page.body) }
+  if page.body == "code" { return .NeedsCode(Otp { csrf: "ghi", sent_at: Clock.now() }) }
   return .SignedIn(Session { number: "23BCE0001", csrf: "def" })
 }
-pub fn after_code(page: http.Page) -> Session! { fail(page.body) }
+pub fn after_code(page: http.Page) -> Session! {
+  if page.status != 200 { fail(page.body) }
+  return Session { number: "23BCE0001", csrf: "jkl" }
+}
 pub fn new_code(page: http.Page) -> Otp! { fail(page.body) }
 pub fn is_login(page: http.Page) -> bool { page.status == 401 }
 
@@ -26,6 +30,12 @@ pub fn is_login(page: http.Page) -> bool { page.status == 401 }
 state signed_in = false
 pub fn signed_out_then_page(url: text) -> http.Page! {
   return http.Page { body: url, status: if signed_in { 200 } else { 401 } }
+}
+/// Wants a code after the password, which is 123456.
+pub fn code_page(url: text, form: private [text: text]) -> http.Page! {
+  if url == "/vtop/login" { return http.Page { body: "code", status: 200 } }
+  let good = if let code = form["otpCode"] { code == "123456" } else { false }
+  return http.Page { body: if good { "in" } else { "That code is wrong" }, status: if good { 200 } else { 403 } }
 }
 pub fn signed_in_page(url: text, form: private [text: text]) -> http.Page! {
   signed_in = true

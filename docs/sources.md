@@ -54,10 +54,11 @@ that the network is back.
   a new version.
 - **Old** is what was expired, what is older than `fresh`, and what came from the future, because the clock was set back. Without
   `fresh`, everything is that wasn't fetched since the app opened. What was never fetched isn't old: there is nothing yet.
-- **It fetches** what is shown and is old or was never fetched, and what `refresh()` asked for. Nothing else.
+- **It fetches** what is shown and is old or was never fetched, and what `refresh()` asked for. Nothing else. What only a screen under
+  another one shows isn't fetched before that one is seen again.
 - **After a failure** it waits 2 seconds, then twice as long each time, up to 5 minutes. The network coming back, or showing it again,
   ends the wait. `refresh()` never waits.
-- **When no screen shows it any more**, the fetch is cancelled, unless a `get()` waits for it. The state stays.
+- **When no open screen shows it any more**, the fetch is cancelled, unless a `get()` waits for it. The state stays.
 - **After a good fetch** it sets `updated`, and `old` to false. When the script said `expire()` while the fetch ran, it stays old and
   is fetched again: the answer may be from before the change.
 - **Older than `keep`:** `value`, `updated` and `old` become zero, also on the phone. That happens at a `tick`, shown or not, and when a

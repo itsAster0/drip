@@ -4,6 +4,7 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
+use drip_engine::layout::{Content, Shown, WINDOW, hears};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -69,10 +70,15 @@ fn every_test_ends_as_it_says() {
             Outcome::Needs(effect) => format!("needs {effect}"),
         };
         let want = match name.as_str() {
-            "what is not there can not be pressed" => {
+            "what is not there can not be pressed"
+            | "a checkbox that is off takes no tap"
+            | "a button that is off takes no tap" => {
                 "Nothing on the screen that can be pressed shows this text"
             }
             "a bug while drawing fails the test" => "Range",
+            "a field that is off takes nothing" => {
+                "There is no such field on the screen to write into"
+            }
             _ => "passed",
         };
         if end != want {
@@ -394,7 +400,7 @@ fn lines(phone: &Phone, text: &str) -> (String, String) {
             let place = word.split_once('=').and_then(|(name, place)| {
                 let is_color = ["fill", "color"].contains(&name);
                 let place = place.parse::<usize>().ok().filter(|_| is_color)?;
-                Some(format!("{name}=#{:06x}", screen.colors[place]))
+                Some(format!("{name}=#{:08x}", screen.colors[place]))
             });
             place.unwrap_or_else(|| word.to_owned())
         });
@@ -409,22 +415,26 @@ fn a_look_counts_in_its_order() {
     let of = |text, line: &str, around: &str| {
         assert_eq!(lines(&phone, text), (line.to_owned(), around.to_owned()));
     };
-    let card = "fill=#ffffff corners=16";
-    of("Plain", "\"Plain\" size=16 color=#101010", card);
-    of("Title", "\"Title\" size=20 weight=700 color=#101010", card);
+    let card = "fill=#ffffffff corners=16";
+    of("Plain", "\"Plain\" size=16 color=#ff101010", card);
+    of(
+        "Title",
+        "\"Title\" size=20 weight=700 color=#ff101010",
+        card,
+    );
     // The name comes before the plain look, and `ink` goes down.
-    let red = "\"Loud\" size=16 color=#00ff0000";
-    of("Loud", red, "fill=#2b6cff corners=16");
+    let red = "\"Loud\" size=16 color=#ffff0000";
+    of("Loud", red, "fill=#ff2b6cff corners=16");
     of(
         "Paper",
-        "\"Paper\" size=30 color=#101010",
-        "fill=#fbf6e9 border=1",
+        "\"Paper\" size=30 color=#ff101010",
+        "fill=#fffbf6e9 border=1",
     );
     let shown = phone.window.screen.to_string();
     // Also into another view.
     let deep: Vec<&str> = shown.lines().filter(|it| it.contains("\"deep\"")).collect();
     assert!(
-        !deep[0].contains("#00ff0000") && deep[1].contains("#00ff0000"),
+        !deep[0].contains("#ffff0000") && deep[1].contains("#ffff0000"),
         "{shown}"
     );
     let button = shown
@@ -443,13 +453,16 @@ fn another_theme_runs_no_script() {
     // Only the table of colours, because these are all that this theme changes.
     assert_eq!(phone.window.screen.changes, changes + 1);
     assert_eq!(phone.window.screen.to_string(), nodes);
-    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#eeeeee");
+    assert_eq!(
+        lines(&phone, "Plain").0,
+        "\"Plain\" size=16 color=#ffeeeeee"
+    );
 
     // This one also has other corners, fonts and looks.
     assert_eq!(phone.press("Paper", "Loud"), 0);
     let (title, card) = lines(&phone, "Title");
-    assert_eq!(title, "\"Title\" size=30 color=#101010");
-    assert_eq!(card, "fill=#fbf6e9 border=1");
+    assert_eq!(title, "\"Title\" size=30 color=#ff101010");
+    assert_eq!(card, "fill=#fffbf6e9 border=1");
 }
 
 #[test]
@@ -457,11 +470,14 @@ fn dark_only_sends_colors() {
     let mut phone = Phone::new(LOOKS);
     let changes = phone.window.screen.changes;
     (phone.live)
-        .deliver(&mut phone.said, &Window::event(true))
+        .deliver(&mut phone.said, &Window::event(true, false))
         .unwrap();
     assert_eq!(phone.draw(), 0);
     assert_eq!(phone.window.screen.changes, changes + 1);
-    assert_eq!(lines(&phone, "Plain").0, "\"Plain\" size=16 color=#f2f3f5");
+    assert_eq!(
+        lines(&phone, "Plain").0,
+        "\"Plain\" size=16 color=#fff2f3f5"
+    );
 }
 
 const BEFORE: &str = r#"
@@ -672,15 +688,121 @@ fn a_source_that_no_open_screen_shows_is_not_fetched() {
     assert!(phone.waits().is_empty());
 }
 
+impl Phone {
+    fn tick(&mut self, now: i64) -> usize {
+        self.live.tick(&mut self.said, now);
+        self.draw()
+    }
+
+    /// The phone's own way back.
+    fn back(&mut self) -> usize {
+        self.live.deliver(&mut self.said, &[8]).unwrap();
+        self.draw()
+    }
+}
+
+#[test]
+fn a_covered_screen_starts_no_fetch() {
+    let text = SOURCE.replace("= load()", "= load() fresh for 5s");
+    let mut phone = Phone::new(&text);
+    phone.answer();
+    phone.press("Other", "");
+    phone.tick(60_000);
+    assert!(phone.waits().is_empty());
+    // Coming back shows the old value and fetches a new one.
+    phone.back();
+    assert!(phone.has("100 seats"));
+    assert_eq!(phone.waits().len(), 1);
+    phone.answer();
+    assert!(phone.has("200 seats"));
+
+    // The same for one that failed, which is tried again when it's seen.
+    phone.press("Break", "");
+    phone.press("Refresh", "");
+    phone.press("Other", "");
+    phone.answer();
+    phone.tick(600_000);
+    assert!(phone.waits().is_empty());
+    phone.back();
+    assert_eq!(phone.waits().len(), 1);
+}
+
+#[test]
+fn a_field_keeps_what_is_typed_while_its_block_runs() {
+    let text = r#"
+state query = ""
+screen Search() {
+  text("query {query}")
+  input(value: query, autofocus: true) { new =>
+    wait(1s)
+    query = new
+  }
+}
+look input { focused { border: 3 } }
+fn main() { go(Search()) }
+"#;
+    let mut phone = Phone::new(text);
+    let field = phone.window.screen.focus;
+    assert_ne!(field, 0, "the field took the focus");
+    let mut focus = vec![7];
+    focus.extend(field.to_le_bytes());
+    focus.push(1);
+    assert!(!phone.window.screen.to_string().contains("border=3"));
+    phone.live.deliver(&mut phone.said, &focus).unwrap();
+    phone.draw();
+    assert!(phone.window.screen.to_string().contains("border=3"));
+
+    let typed = phone.window.write("ab", "", |_| None).unwrap();
+    phone.live.deliver(&mut phone.said, &typed).unwrap();
+    phone.draw();
+    assert!(phone.window.shows("ab") && phone.has("query "));
+    phone.answer();
+    assert!(phone.window.shows("ab") && phone.has("query ab"));
+}
+
+#[test]
+fn the_way_back_answers_nothing() {
+    let text = r#"
+state answer = "none"
+screen Home() {
+  text("answer {answer}")
+  button("Ask") { answer = ask(Sure()) ?? "left" }
+}
+screen Sure() -> text { button("Yes") { back("yes") } }
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text);
+    phone.press("Ask", "");
+    assert_eq!(phone.live.tasks().count(), 1);
+    phone.back();
+    assert!(phone.has("answer left"));
+    assert_eq!(phone.live.tasks().count(), 0);
+
+    // A new version where the question has another answer: the old one can't be taken.
+    phone.press("Ask", "");
+    let other = text
+        .replace("-> text", "-> int")
+        .replace("back(\"yes\")", "back(1)");
+    let other = other.replace("ask(Sure()) ?? \"left\"", "\"{ask(Sure()) ?? 0}\"");
+    phone.update(&other);
+    phone.press("Yes", "");
+    assert!(phone.has("answer left"));
+    phone.press("Ask", "");
+    phone.press("Yes", "");
+    assert!(phone.has("answer 1"));
+}
+
 /// Each row shows a source of its own, and there are more of them than are kept without a screen.
 const SEATS: &str = r#"
 source seats(of: int): int = load(of)
 fn load(of: int) -> int! { wait(1s)  return of * 10 }
 screen Rows() {
+  button("Cover") { go(Over()) }
   list([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49]) { n =>
     page(seats(n)) { free => text("{n} has {free}") }
   }
 }
+screen Over() { text("Over") }
 fn main() { go(Rows()) }
 "#;
 
@@ -699,4 +821,225 @@ fn each_row_shows_the_source_for_its_inputs() {
         "{}",
         phone.window.screen
     );
+
+    // Under another screen, all of them stay, although there are more than are kept without a screen.
+    phone.press("Cover", "");
+    assert!(phone.has("Over"));
+    phone.back();
+    assert!(phone.has("0 has 0") && phone.has("7 has 70"));
+    assert!(phone.waits().is_empty());
+}
+
+const KIT: &str = r#"
+type Prefs { loud: bool = false, off: bool = true, amount: num = 0.5, asking: bool = false, columns: int = 2 }
+state prefs = Prefs { }
+look Note { fill: #112233 }
+look Note.wide { width: .fill }
+look toggle.track { selected { fill: #00AA00 } }
+view Note(words: text) { text(words) }
+screen Parts() {
+  toggle(prefs.loud, "Loud") { on => prefs.loud = on }
+  slider(prefs.amount, from: 0, to: 10) { new => prefs.amount = new }
+  text("amount {prefs.amount}")
+  button("Ask") { prefs.asking = true }
+  button("Send", disabled: prefs.off) { prefs.off = true }
+  button("Allow") {
+    prefs.off = false
+    prefs.columns = 1
+  }
+  Note("plain")
+  Note("wide", .wide)
+  icon("bell", about: "Alarms")
+  grid(prefs.columns) {
+    text("left")
+    text("right")
+  }
+  dialog(prefs.asking, () => { prefs.asking = false }) { text("Really?") }
+}
+fn main() { go(Parts()) }
+"#;
+
+/// The first line of the screen with this in it.
+fn line(phone: &Phone, what: &str) -> String {
+    let shown = phone.window.screen.to_string();
+    let line = shown.lines().find(|it| it.contains(what));
+    line.unwrap_or_else(|| panic!("no {what}\n{shown}"))
+        .to_owned()
+}
+
+#[test]
+fn a_switch_says_that_it_is_on() {
+    let mut phone = Phone::new(KIT);
+    let green = "fill=#ff00aa00";
+    assert!(!phone.window.screen.to_string().contains(green));
+    let before = line(&phone, "role=switch");
+    phone.press("Loud", "");
+    assert_ne!(line(&phone, "role=switch"), before);
+    // The look is for a smaller part of it.
+    line(&phone, green);
+}
+
+#[test]
+fn a_finger_moves_a_slider() {
+    let mut phone = Phone::new(KIT);
+    let mut nodes = phone.window.screen.nodes.iter();
+    let (&id, node) = nodes
+        .find(|it| it.1.hears & hears::DRAG_ACROSS != 0)
+        .expect("a slider");
+    let width = node.place[2] as f32;
+    let drag = |phone: &mut Phone, state: u8, by: f32| {
+        let mut bytes = vec![3];
+        bytes.extend(id.to_le_bytes());
+        bytes.push(state);
+        for number in [by, 0.0, 0.0, 0.0] {
+            bytes.extend(number.to_le_bytes());
+        }
+        phone.live.deliver(&mut phone.said, &bytes).unwrap();
+        phone.draw();
+    };
+    assert!(phone.has("amount 0.5"));
+    drag(&mut phone, 0, 0.0);
+    drag(&mut phone, 1, width * 0.25);
+    assert!(phone.has("amount 3"), "{}", phone.window.screen);
+    // How far it went since it began counts, and it stops at the end.
+    drag(&mut phone, 1, width * 0.5);
+    assert!(phone.has("amount 5.5"), "{}", phone.window.screen);
+    drag(&mut phone, 2, width * 5.0);
+    assert!(phone.has("amount 10"), "{}", phone.window.screen);
+    drag(&mut phone, 0, 0.0);
+    drag(&mut phone, 1, -width * 0.5);
+    assert!(phone.has("amount 5"), "{}", phone.window.screen);
+    // Something else took the finger.
+    drag(&mut phone, 3, 0.0);
+    assert!(phone.has("amount 10"), "{}", phone.window.screen);
+}
+
+#[test]
+fn a_dialog_lies_over_the_screen() {
+    let mut phone = Phone::new(KIT);
+    phone.press("Ask", "");
+    let shown = phone.window.screen.nodes.iter();
+    let top = shown.filter(|it| it.1.parent == Some(WINDOW));
+    let place: Vec<_> = top.map(|it| it.1.place).collect();
+    assert_eq!(place, [[0, 0, 400, 800]; 2], "{}", phone.window.screen);
+    assert!(phone.has("Really?") && phone.has("amount 0.5"));
+    // The phone's back closes the dialog and not the screen.
+    phone.back();
+    assert!(!phone.has("Really?") && phone.has("amount 0.5"));
+    // So does a tap next to it, and one on it doesn't.
+    phone.press("Ask", "");
+    phone.press("Really?", "");
+    assert!(phone.has("Really?"));
+    let over = phone
+        .live
+        .views
+        .parent(phone.live.views.parent(node_of(&phone, "Really?")).unwrap());
+    let mut bytes = vec![1];
+    bytes.extend(over.unwrap().to_le_bytes());
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+    assert!(!phone.has("Really?"));
+}
+
+/// The node with this text.
+fn node_of(phone: &Phone, what: &str) -> u32 {
+    let mut nodes = phone.window.screen.nodes.iter();
+    let is = |node: &Shown| matches!(&node.content, Some(Content::Text(it)) if it.pieces[0].text == what);
+    *nodes.find(|it| is(it.1)).expect("a text").0
+}
+
+#[test]
+fn a_look_for_a_view_of_ones_own() {
+    let mut phone = Phone::new(KIT);
+    let (_, plain) = lines(&phone, "plain");
+    assert_eq!(plain, "fill=#ff112233");
+    let width = |phone: &Phone, text| {
+        let parent = phone.window.screen.nodes[&node_of(phone, text)].parent;
+        phone.window.screen.nodes[&parent.unwrap()].place[2]
+    };
+    assert_eq!(width(&phone, "wide"), 400);
+    // Nothing hears a tap on the button that is off.
+    let hears = |phone: &Phone| line(phone, "says=\"Send\"").contains("hears");
+    assert!(!hears(&phone), "{}", phone.window.screen);
+    let top = |phone: &Phone, text| {
+        let node = &phone.window.screen.nodes[&node_of(phone, text)];
+        node.place[1]
+    };
+    assert_eq!(top(&phone, "left"), top(&phone, "right"));
+    phone.press("Allow", "");
+    assert!(hears(&phone), "{}", phone.window.screen);
+    // Another number of columns, in the same grid.
+    assert!(top(&phone, "left") < top(&phone, "right"));
+    line(&phone, "icons/bell.png");
+}
+
+const MOVING: &str = r#"
+state names = ["Ada", "Bob", "Cid"]
+state open = false
+state notes = 0
+look card.note { enter: .Fade  exit: .Grow  transition: 300ms }
+look box.row { enter: .Slide  exit: .Slide }
+screen Home() {
+  button("Note") { notes += 1 }
+  button("Clear") { notes = 0 }
+  button("Less") { names = names.filter { it => it != "Bob" } }
+  button("More") { names.push("Dan") }
+  if notes > 0 { card(.note) { text("note {notes}") } }
+  list(names) { name => box(.row) { text(name) } }
+}
+fn main() { go(Home()) }
+"#;
+
+impl Phone {
+    /// The same app on a phone that has motion.
+    fn moving(text: &str) -> Phone {
+        let mut phone = Phone::new(text);
+        let window = Window::event(false, true);
+        phone.live.deliver(&mut phone.said, &window).unwrap();
+        phone.draw();
+        phone
+    }
+}
+
+#[test]
+fn a_part_that_is_gone_moves_out_first() {
+    let mut phone = Phone::moving(MOVING);
+    let nodes = phone.window.screen.nodes.len();
+    let changes = phone.window.screen.changes;
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 1"));
+    let first = phone.window.screen.changes - changes;
+    // Changing it isn't coming again.
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 2"));
+    assert!(phone.window.screen.changes - changes < first + 3);
+
+    phone.press("Clear", "");
+    assert!(phone.window.shows("note 2"));
+    assert_eq!(phone.live.next_tick(), Some(1_300));
+    // Another one can come meanwhile.
+    phone.press("Note", "");
+    assert!(phone.window.shows("note 1") && phone.window.shows("note 2"));
+    phone.tick(1_300);
+    assert!(phone.window.shows("note 1") && !phone.window.shows("note 2"));
+    phone.press("Clear", "");
+    phone.tick(1_600);
+    assert_eq!(phone.window.screen.nodes.len(), nodes);
+
+    // Without motion it's gone at once.
+    let mut phone = Phone::new(MOVING);
+    phone.press("Note", "");
+    phone.press("Clear", "");
+    assert!(!phone.window.shows("note 1"));
+}
+
+#[test]
+fn a_row_moves_out_when_its_item_is_gone() {
+    let mut phone = Phone::moving(MOVING);
+    phone.press("Less", "");
+    assert!(phone.window.shows("Bob"));
+    phone.tick(1_200);
+    assert!(!phone.window.shows("Bob") && phone.window.shows("Cid"));
+    phone.press("More", "");
+    assert!(phone.window.shows("Dan"));
 }

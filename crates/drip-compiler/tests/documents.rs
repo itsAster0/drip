@@ -316,7 +316,7 @@ fn examples_are_right() {
         assert_eq!(result.shown, "");
         let (passed, wrong) = run(&result.app.unwrap());
         assert_eq!(wrong, "");
-        assert_eq!(passed, if name == "attendance" { 3 } else { 1 });
+        assert_eq!(passed, if name == "attendance" { 4 } else { 2 });
     }
 }
 

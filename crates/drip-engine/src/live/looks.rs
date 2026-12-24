@@ -9,9 +9,15 @@ const FIELDS: usize = LOOK.len();
 
 /// The bits of `WHENS`.
 pub const PRESSED: i64 = 1;
+pub const FOCUSED: i64 = 1 << 1;
+pub const SELECTED: i64 = 1 << 2;
+pub const DISABLED: i64 = 1 << 3;
 pub const DARK: i64 = 1 << 4;
 pub const LESS_MOTION: i64 = 1 << 6;
 const _: () = assert!(WHENS.len() == 7);
+
+/// A colour of a script has no opacity, and the renderer wants one in front.
+const OPAQUE: u32 = 0xff00_0000;
 
 /// The value of one field. A name of the theme is still a negative number in it.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -61,6 +67,7 @@ impl Set {
         match self.got(name)? {
             Got::Case(0, points) => Some(Size::Fixed(points as f32)),
             Got::Case(1, _) => Some(Size::Fill(1.0)),
+            Got::Case(3, part) => Some(Size::Part(part as f32)),
             _ => Some(Size::Fit),
         }
     }
@@ -319,7 +326,7 @@ impl Looks {
 
     pub fn color_of(&mut self, theme: i64, value: i64) -> Color {
         if value >= 0 {
-            return Color::Is(value as u32);
+            return Color::Is(OPAQUE | value as u32);
         }
         // The app's own theme can change, and then only the table does.
         let theme = if theme == self.theme { 0 } else { theme };
@@ -333,15 +340,15 @@ impl Looks {
     }
 
     /// The table for the renderer.
-    pub fn colors(&self) -> Vec<u32> {
+    pub fn colors(&self) -> impl Iterator<Item = u32> + Clone {
         let dark = self.now & DARK != 0;
-        let color = |place: &Place| {
+        let color = move |place: &Place| {
             let of = |group| self.value(place.theme, place.name, group);
             // A dark one is only there when it's another one.
             let value = dark.then(|| of(Group::Dark)).flatten();
-            value.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32
+            OPAQUE | value.or_else(|| of(Group::Color)).unwrap_or(0.0) as u32
         };
-        self.places.iter().map(color).collect()
+        self.places.iter().map(color)
     }
 
     /// The name, the size and whether it's bold.

@@ -804,6 +804,24 @@ impl Interpreter for Vm {
         true
     }
 
+    fn answer_held(&mut self, task: u64, held: Held) -> bool {
+        let waits = self.world.task(task);
+        assert_eq!(waits.wait, Wait::Answer, "it doesn't wait for an effect");
+        let row = self.row(waits);
+        // Another version can have another type for it.
+        if row.gives != [held.ty] {
+            return false;
+        }
+        // A value of the engine is good, because `held` gives it to cleanup. This finds a mistake there.
+        let good = self.world.has(&self.heap, held.value, held.ty);
+        assert!(good, "not a value that was kept");
+        let mut task = self.take(task);
+        (self.heap).share(self.heap.kinds[usize::from(held.ty)].code(), held.value);
+        task.stack[row.results] = held.value;
+        self.goes_on(task);
+        true
+    }
+
     fn opened(&mut self, task: u64, scope: u64) {
         let mut task = self.take(task);
         let row = self.row(&task);
@@ -901,7 +919,12 @@ impl Vm {
         let func = of.module.starts[k].func as usize;
         let code = &of.module.funcs[func];
         let types = code.regs[..usize::from(code.inputs)].iter();
-        let types: Vec<u16> = types.map(|&ty| of.types[usize::from(ty)]).collect();
+        let types = types.map(|&ty| of.types[usize::from(ty)]);
+        // It keeps its room, because every view and every tap begins here. Without a task, it's made again.
+        let mut room = std::mem::take(&mut self.types);
+        room.clear();
+        room.extend(types);
+        let types = room;
         let first = usize::from(code.inside);
         let after = first + held.len();
         let fit = |(it, &ty): (&Held, &u16)| it.ty == ty;
@@ -929,6 +952,7 @@ impl Vm {
         }
         task.stack[FIRST + after..][..values.len()].copy_from_slice(&values);
         self.keep_inputs(&mut task, &types);
+        self.types = types;
         self.ready(task);
         true
     }

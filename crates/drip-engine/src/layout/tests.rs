@@ -992,7 +992,11 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
                     rng.percent(30),
                 );
             }
-            tree.set_colors((0..3 + rng.below(3)).map(|_| rng.below(9) as u32).collect());
+            tree.set_colors(
+                (0..3 + rng.below(3))
+                    .map(|_| rng.below(9) as u32)
+                    .collect::<Vec<_>>(),
+            );
             tree.set_motions(vec![Motion::Spring {
                 stiffness: 1.0 + rng.below(5) as f32,
                 damping: 1.0,
@@ -1195,6 +1199,120 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
         }
     }
     assert!(most > 40, "the trees were small: {most}");
+}
+
+const QUICK: Motion = Motion::Time {
+    ms: 200.0,
+    curve: [0.0, 0.0, 1.0, 1.0],
+};
+
+/// Whatever else changes meanwhile, nothing is left over once all motions have ended.
+#[test]
+fn parts_that_go_leave_nothing_behind() {
+    let mut leaving = 0;
+    for seed in 0..400 {
+        let mut rng = Rng(seed);
+        let (mut tree, mut screen) = (window(300, 400), Screen::new());
+        let (mut known, mut now) = (vec![WINDOW], 0);
+        for round in 0..40 {
+            for _ in 0..1 + rng.below(if round == 0 { 90 } else { 5 }) {
+                let way = |rng: &mut Rng| rng.pick(&[Way::None, Way::Fade, Way::Grow, Way::Slide]);
+                let ways = Ways {
+                    enter: way(&mut rng),
+                    exit: way(&mut rng),
+                    motion: rng.below(3) as u16,
+                };
+                let id = rng.pick(&known);
+                tree.set_ways(id, ways).unwrap();
+                let _ = tree.comes(id);
+                let id = rng.pick(&known);
+                if rng.percent(20) && id != WINDOW {
+                    tree.goes(id).unwrap();
+                    let _ = tree.remove(id);
+                    known.retain(|&id| tree.known(id).is_ok());
+                }
+                random_change(&mut tree, &mut rng, &mut known);
+                tree.set_motions(vec![QUICK]);
+            }
+            let ends = rng.percent(30);
+            now += if ends { 200 } else { rng.below(90) as i64 };
+            tree.set_now(now);
+            let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+            let block = tree.present(ruler).unwrap();
+            screen
+                .apply(&block)
+                .unwrap_or_else(|mistake| panic!("seed {seed}, round {round}: {mistake:?}"));
+            leaving += tree.leaving.len();
+            if ends {
+                now += 200;
+                tree.set_now(now);
+                let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+                screen.apply(&tree.present(ruler).unwrap()).unwrap();
+                assert_eq!(tree.next_end(), None);
+                check_screen(&tree, &screen);
+            }
+        }
+    }
+    assert!(leaving > 1000, "only {leaving} had a way out");
+}
+
+#[test]
+fn a_part_comes_and_goes_as_its_ways_say() {
+    let mut tree = window(100, 200);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let mut screen = Screen::new();
+    tree.set_motions(vec![QUICK]);
+    let fixed = Values {
+        size: [Size::Fixed(50.0), Size::Fixed(20.0)],
+        ..Values::default()
+    };
+    let card = put(&mut tree, WINDOW, Kind::Box, fixed);
+    let ways = |enter, exit| Ways {
+        enter,
+        exit,
+        motion: 1,
+    };
+    tree.set_ways(card, ways(Way::Fade, Way::Slide)).unwrap();
+    tree.set_hears(card, hears::TAP).unwrap();
+    tree.comes(card).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    // It's there at the end, on the way from where it can't be seen.
+    assert_eq!(screen.nodes[&card].look.opacity, 1.0);
+    // The table, make, put, place and hears of a usual one, and then two looks for the way.
+    assert_eq!(screen.changes, 7);
+
+    tree.goes(card).unwrap();
+    tree.remove(card).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    let gone = &screen.nodes[&card];
+    assert_eq!((gone.place, gone.hears), ([0, 20, 50, 20], 0));
+    assert_eq!(tree.next_end(), Some(200));
+    tree.set_now(199);
+    assert!(tree.present(ruler).unwrap().is_empty());
+    tree.set_now(200);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert!(!screen.nodes.contains_key(&card));
+    assert_eq!(tree.next_end(), None);
+
+    // One that only goes out of sight does so at once.
+    let row = put(&mut tree, WINDOW, Kind::Box, fixed);
+    tree.set_ways(row, ways(Way::Slide, Way::Slide)).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    tree.remove(row).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes.len(), 1);
+
+    // A clock that was turned back holds nothing up.
+    let last = put(&mut tree, WINDOW, Kind::Box, fixed);
+    tree.set_ways(last, ways(Way::None, Way::Grow)).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    tree.goes(last).unwrap();
+    tree.remove(last).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes[&last].look.opacity, 0.0);
+    tree.set_now(-1_000_000);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.nodes.len(), 1);
 }
 
 /// A list in a window, and what the renderer shows of it.

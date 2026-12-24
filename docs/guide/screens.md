@@ -37,7 +37,8 @@ screen Detail(stop: Stop) {
 - **Drawing can't pause and can't change state.** Both belong in an event: the block of a `button`, `tap`, `input` or `on`.
 - `tap { }` makes the part around it react to a tap.
 - `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item.
-- `input` shows `value` and hands each new text to its block, which sets the state.
+- `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
+  It can also have `hint`, `keyboard`, `secret` for a password, `disabled`, `autofocus`, and `submit`, a function for the enter key.
 - A button takes no second tap while its event is still running.
 - `page(source) { value => }` shows a source with its loading, empty, offline and error states.
 
@@ -56,7 +57,8 @@ fn clear() {
 }
 ```
 
-`ask` opens the screen and waits. It gives `nil` when the user leaves without an answer.
+`ask` opens the screen and waits. It gives `nil` when the user leaves without an answer, or when no screen is open.
+`back()` closes the screen that it's in, also after a pause. `toast("Saved")` shows a few words over the screen for 4 seconds.
 
 ## Views inside views
 
@@ -66,15 +68,13 @@ view Section(title: text, body: view) {
   body()
 }
 
-screen About() {
-  Section("Stops") { text("{stops.len} stops") }
-}
+screen About() { Section("Stops") { text("{stops.len} stops") } }
 ```
 
 ## Parts
 
-- Basic: `box` `text` `image` `canvas` `input` `scroll` `phone`
-- Layout: `column` `row` `stack` `grid` `space`
-- Made from them: `card` `divider` `button` `badge` `toggle` `checkbox` `radio` `slider` `choice` `progress` `skeleton` `tabs`
-  `top_bar` `tab_bar` `icon` `avatar` `loading` `list` `pager` `select` `pick_date` `pick_time`
-- Above the screen: `dialog` `menu` `popover` `sheet` `toast` `tooltip`
+- To arrange: `box` `card` `column` `row` `stack` `grid(2)` `space()` `divider()`, and `scroll` for a page that can be longer than the phone.
+- To show: `text` `badge("New")` `icon("bell")` for the file `icons/bell.png`, `avatar(name)` `progress(0.4)` `skeleton()` `loading()` `top_bar(title) { }`
+- To set: `toggle(on, "Alarms") { new => on = new }`, also `checkbox` and `slider(n, from: 0, to: 9)`. `tabs(titles, at) { new => at = new }`, also `tab_bar`.
+  `select(size, sizes, name_of) { new => size = new }` for one of a list, and `choice` for a few short ones. `radio(at == 1, "Bus") { at = 1 }`
+- Above the screen: `dialog(asking, () => { asking = false }) { }`, also `sheet` and `menu`. Each stays as long as its first input is `true`.

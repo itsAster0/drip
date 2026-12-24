@@ -803,7 +803,7 @@ impl<'t> Lower<'t> {
         results: Vec<u16>,
     ) -> usize {
         let inputs: Vec<u16> = from.iter().map(|&slot| self.f.func.slots[slot]).collect();
-        let key = (name.clone(), inputs.clone());
+        let key = (name.clone(), inputs.clone(), results.clone());
         if let Some(&at) = self.effect_at.get(&key) {
             return at;
         }
@@ -819,49 +819,13 @@ impl<'t> Lower<'t> {
         at
     }
 
-    /// `wait` and `ask`, which are effects without looking like one. Nothing for any other function.
-    pub(super) fn language_effect(
-        &mut self,
-        id: Id,
-        call: &'t Call,
-        span: Span,
-    ) -> Option<(Vec<Slot>, Type)> {
+    /// `wait`, which is an effect without looking like one. Nothing for any other function.
+    pub(super) fn language_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
         if self.is_language(id, "wait") && !self.test {
             let time = self.in_order(&call.inputs, &[Type::Int]).concat();
             return Some((self.ask("wait".into(), time, &Type::Nil), Type::Nil));
         }
-        if !self.is_language(id, "ask") {
-            return None;
-        }
-        let Some(Some(Expr {
-            kind: ExprKind::Call(opens),
-            ..
-        })) = call.inputs.first()
-        else {
-            self.cannot(span, "A screen in a value can't be asked yet", "");
-            return Some((vec![], Type::Never));
-        };
-        let Target::Decl(screen) = opens.to else {
-            self.cannot(span, "A screen in a value can't be asked yet", "");
-            return Some((vec![], Type::Never));
-        };
-        let DeclKind::Screen(function) = &self.app.decls[screen].kind else {
-            self.cannot(span, "Only a screen can be asked", "");
-            return Some((vec![], Type::Never));
-        };
-        let of: Rc<[Type]> = opens.of.iter().map(|ty| self.ty(ty)).collect();
-        let result = Type::maybe(self.types.stored(&function.result.fill(screen, &of)));
-        let mut from = vec![];
-        from.extend(self.scope_of(screen, opens.scope.as_deref()));
-        let types = self.input_types(screen, &function.inputs, &of);
-        let given = self.given(screen, &function.inputs, &opens.inputs, &types, &of);
-        from.extend(given.concat());
-        if self.test {
-            self.stop("A test can't answer a screen yet");
-            return Some((self.zeros(&result), result));
-        }
-        let name = format!("ask {}", self.types.path(screen));
-        Some((self.ask(name, from, &result), result))
+        None
     }
 
     pub(super) fn single(

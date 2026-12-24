@@ -175,7 +175,8 @@ saving leaves either all of an event's changes or none.
 - [ ] `drip show`, a screen as text. The ten tasks again, now with screens
 - [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
       used or dropped. Only while developing
-- [ ] The kit in Drip: button, card, switch, sheet, tabs. Headers that stay in a list, and pull to refresh
+- [x] The kit in Drip: switch, sheet, tabs and the others
+- [ ] Headers that stay in a list, and pull to refresh
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -260,7 +261,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | The order in which things happen | 4 | Written down in the spec: from left to right, each input once, `&&` `\|\|` `??` stop early, `sort` keeps the order of equal ones, a `for` goes over the list as it was at the start. Every improvement has to keep it |
 | More for `match`: `.Safe(n) if n >= 5`, `.Page(0)` and `if let .AtRisk(n) = standing` | 5 | Yes to all three. A case with an `if` doesn't count as covered |
 | Inputs that have to be named, for ones that are easily swapped | 4 | Try it: two neighbours of the same type get a warning when they aren't named |
-| What the guide couldn't say, because the spec doesn't: tapping and typing in a test, the inputs of `toggle`, `select` and `toast`, how an app picks its first theme | 7 | |
+| What the guide couldn't say, because the spec doesn't: the inputs of `toggle` and `select`, how an app picks its first theme | 7 | |
 | Reading JSON, and splitting a text | 5 | Splitting is built in. JSON is a plugin that fills a record type that the script names |
 | Whether `Http.get` takes a path or a whole address | 10 | A whole address, checked against `needs` |
 | Whether another file can make a record of a type | 4 | Yes, but only its own file can change one |

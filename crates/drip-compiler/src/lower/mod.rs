@@ -327,7 +327,7 @@ pub(crate) struct Lower<'t> {
     tables: Tables,
     state_at: HashMap<Hidden, usize>,
     /// By name and inputs, because any function can tell what it gave.
-    effect_at: HashMap<(String, Vec<u16>), usize>,
+    effect_at: HashMap<(String, Vec<u16>, Vec<u16>), usize>,
     start_at: HashMap<FuncId, usize>,
     source_at: HashMap<Id, usize>,
     /// What the fetch of each source gives, once somebody asked.

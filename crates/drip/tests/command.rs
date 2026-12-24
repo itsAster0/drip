@@ -226,7 +226,7 @@ fn low(n: int) -> int! { if n < 3 { fail("Too low") } else { n } }
 
 type Login { user: text, password: private text }
 
-screen Home() { icon("a") }
+screen Home() { canvas() }
 fn start() { go(Home()) }
 
 test "adds up" { check(1 + 1 == 2) }
@@ -410,9 +410,9 @@ sums.drip:35:18: It ended with an error: Too low
   35 |   let n = low(1) else fail
      |                  ^^^^^^^^^
 can't run yet: needs a screen
-sums.drip:11:17: E100: `icon` can't run yet
-  11 | screen Home() { icon("a") }
-     |                 ^^^^^^^^^
+sums.drip:11:17: E100: `canvas` can't run yet
+  11 | screen Home() { canvas() }
+     |                 ^^^^^^^^
 7 tests: 1 passed, 5 failed, 1 can't run yet
 "#;
     assert_eq!((code, &*text), (1, want));
@@ -489,7 +489,7 @@ fn the_example_passes_its_tests() {
     ];
     let (_, code, text) = drip("example", &files, &["test", "attendance.drip"]);
     assert_eq!(code, 0, "{text}");
-    assert!(text.ends_with("3 tests: 3 passed\n"), "{text}");
+    assert!(text.ends_with("4 tests: 4 passed\n"), "{text}");
 }
 
 const SHOP: &str = r#"// Everything about the shop.

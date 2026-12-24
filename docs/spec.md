@@ -183,7 +183,7 @@ A name can't hide another one in the same function.
 | Word | Lives | Who can change it |
 |---|---|---|
 | `state` in a file | Until the app closes. With `pub`, other files can read it | That file |
-| `state` in a view | While that view is on the screen. In a `list` it follows its item | That view |
+| `state` in a view | While that view is on the screen. In a `list` it follows its item. A row or a loop has none itself | That view |
 | `saved` | On the phone, after the app closes. See [Saved values](#saved-values) | The file, scope or view that has it |
 | `source` | As `state`, or as `saved` with `saved source` | The fetch, and that file |
 
@@ -403,7 +403,7 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
 - **`fresh for 6h`: older than that, and it's fetched again by itself.** The old value stays on the screen until the new one
   is there, so nobody looks at an empty page.
 - That happens when it's shown, while it's on the screen, when the app comes back and when the network does. What no
-  screen shows isn't fetched.
+  screen shows, or only one under another, isn't fetched.
 - Without `fresh for`, it's fetched once each time the app opens.
 - **`keep for 1d`: older than that, and it isn't shown at all.** It's removed from the phone too. Use it when an old answer
   is worse than none. Without it, the answer stays until the phone needs the space, and the ones not used for longest go
@@ -540,6 +540,7 @@ scope closes.
 - A screen can give an answer: `screen PickDay(from: date) -> date { }` closes with `back(day)`.
   `let day = ask(PickDay(today)) else { return }` opens it and waits. It is `nil` when the user leaves
   without an answer, or when no screen is open.
+- `toast("Saved")` shows a few words over the screen for a moment.
 - A button takes no second tap while its event is still running.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
 - `tap { }` makes the part around it react to a tap.
@@ -583,7 +584,7 @@ What a `look` can set:
 
 - Anything else is a `view` made from these, with its own looks.
 - A part made of smaller ones names them, so a theme can reach each: `look toggle.track` and `look toggle.knob`.
-- Every part says what it is to a screen reader. A `box` can be told: a switch that is on. A theme can't change that.
+- Every part says what it is to a screen reader. `says(.Switch, on: value)` tells it for a `box` of one's own. A theme can't change that.
 - A plugin's part has a size and a place like any other. The phone draws what's inside it, so looks can only
   set its space and edge.
 

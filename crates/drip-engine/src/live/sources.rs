@@ -13,12 +13,21 @@ const LONGEST: i64 = 5 * 60_000;
 /// `fresh for` less than this would fetch without an end.
 const FRESHEST: i64 = 1_000;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Seen {
+    /// The screen that one can see shows it.
+    Now,
+    /// Only a screen under another one. It keeps what it has, and a fetch that runs goes on, but none begins for something that nobody
+    /// sees.
+    Covered,
+    Not,
+}
+
 /// What the engine knows of a source in one scope, next to what its states say.
 struct Place {
     scope: u64,
     fetch: u32,
-    /// A screen shows it.
-    shown: bool,
+    seen: Seen,
     /// It was fetched since the app opened.
     fetched: bool,
     /// `expire()` came while it was fetched, so the answer may be from before that.
@@ -50,7 +59,7 @@ pub(super) struct Sources {
     /// The scope and `value` of those that the phone kept in a type that can't become the one it has now.
     misfits: Vec<(u64, u32)>,
     /// Milliseconds since 1970, as of the last `tick`.
-    now: i64,
+    pub(super) now: i64,
     /// Nothing gets old before that.
     due: i64,
     /// There can be more places than are kept.
@@ -151,9 +160,9 @@ impl Sources {
         self.all.iter().position(|it| it.fetch == fetch)
     }
 
-    /// Those on a screen, as the store knows them.
+    /// Those on an open screen, as the store knows them.
     pub fn shown(&self, store: &Store) -> Vec<Vec<u8>> {
-        let shown = self.places.iter().filter(|place| place.shown);
+        let shown = self.places.iter().filter(|place| place.seen != Seen::Not);
         let all = shown
             .filter_map(|place| store.answer(place.scope, self.all[self.with(place.fetch)?].value));
         all.collect()
@@ -169,7 +178,7 @@ impl Sources {
             self.places.push(Place {
                 scope,
                 fetch,
-                shown: false,
+                seen: Seen::Not,
                 fetched: false,
                 expired: false,
                 tries: 0,
@@ -208,11 +217,16 @@ impl<I: Interpreter> Live<I> {
             self.touch_sources();
             self.settle(out);
         }
+        if self.views.toast_ends().is_some_and(|end| now >= end) {
+            self.end_toast(out);
+        }
     }
 
-    /// When something gets old, or is tried again.
+    /// When something gets old or is tried again, a toast goes, or a part that is gone has moved out.
     pub fn next_tick(&self) -> Option<i64> {
-        Some(self.sources.due).filter(|&due| due != i64::MAX)
+        let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
+        let ends = [self.views.toast_ends(), self.views.next_end()];
+        due.into_iter().chain(ends.into_iter().flatten()).min()
     }
 
     /// The network is back, so nothing waits after a failure any more.
@@ -230,7 +244,7 @@ impl<I: Interpreter> Live<I> {
             out.say(Out::Refused);
             return;
         }
-        self.set_shown(scope, fetch, shown);
+        self.set_seen(scope, fetch, if shown { Seen::Now } else { Seen::Not });
         if shown {
             self.settle(out);
         } else {
@@ -238,24 +252,25 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// The screens show these sources and no others: the scope and the fetch of each, in order.
-    pub(super) fn show_only(&mut self, out: &mut impl Outside, all: &[(u64, u32)]) {
+    /// The open screens read these sources and no others: the scope and the fetch of each, in order.
+    pub(super) fn show_only(&mut self, out: &mut impl Outside, all: &[(u64, u32, Seen)]) {
         let places = self.sources.places.iter();
-        let was: Vec<(u64, u32)> = places
-            .filter(|it| it.shown)
-            .map(|it| (it.scope, it.fetch))
+        let was: Vec<(u64, u32, Seen)> = places
+            .filter(|it| it.seen != Seen::Not)
+            .map(|it| (it.scope, it.fetch, it.seen))
             .collect();
         // All of them first, so that none goes because there are too many.
         let mut new = false;
-        for &(scope, fetch) in all {
-            if !was.contains(&(scope, fetch)) && self.scopes.is_open(scope) {
-                self.set_shown(scope, fetch, true);
-                new = true;
+        for &(scope, fetch, seen) in all {
+            if !was.contains(&(scope, fetch, seen)) && self.scopes.is_open(scope) {
+                self.set_seen(scope, fetch, seen);
+                new |= seen == Seen::Now;
             }
         }
-        for (scope, fetch) in was {
-            if all.binary_search(&(scope, fetch)).is_err() && self.scopes.is_open(scope) {
-                self.set_shown(scope, fetch, false);
+        for (scope, fetch, _) in was {
+            let is = all.binary_search_by_key(&(scope, fetch), |it| (it.0, it.1));
+            if is.is_err() && self.scopes.is_open(scope) {
+                self.set_seen(scope, fetch, Seen::Not);
                 self.leave(out, scope, fetch);
             }
         }
@@ -264,9 +279,16 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    fn set_shown(&mut self, scope: u64, fetch: u32, shown: bool) {
+    fn set_seen(&mut self, scope: u64, fetch: u32, seen: Seen) {
         let place = self.sources.place(scope, fetch);
-        place.shown = shown;
+        place.seen = seen;
+        if seen != Seen::Not && self.is_many(scope) {
+            self.scopes.keep(scope, Stay::Shown);
+        }
+        if seen == Seen::Covered {
+            return;
+        }
+        let place = self.sources.place(scope, fetch);
         (place.tries, place.again) = (0, i64::MIN);
         let source = self.sources.with(fetch).expect("a source that is there");
         self.sources.look_at(Touch {
@@ -275,11 +297,7 @@ impl<I: Interpreter> Live<I> {
             old: false,
         });
         self.uses(scope, source);
-        if !shown {
-            self.sources.crowded = true;
-        } else if self.is_many(scope) {
-            self.scopes.keep(scope, Stay::Shown);
-        }
+        self.sources.crowded |= seen == Seen::Not;
     }
 }
 
@@ -507,7 +525,7 @@ impl<I: Interpreter> Live<I> {
         if expired && run.is_some() {
             place.expired = said;
         }
-        let wants = place.shown && (held.updated.is_none() || held.old);
+        let wants = place.seen == Seen::Now && (held.updated.is_none() || held.old);
         let waits = now < place.again;
         let again = place.again;
         if run.is_some() {

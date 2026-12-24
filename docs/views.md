@@ -16,7 +16,11 @@ only the views that read something that changed.
 | A new theme or palette runs no script | Parts name their look. Looks and themes are tables in the engine, which works out the values again | The tables stay in memory, some kilobytes |
 | A tap is answered in the same frame | Everything between the tap and the next pause runs at once, then what it changed is drawn, all in one call | What the handler does. Its steps are limited |
 | Scrolling and motion never run a script | Rows are made ahead, half a view on each side. Motion is data for the renderer | Twice the rows that can be seen. A jump further than that draws new rows |
-| A warm redraw of one row asks for no memory | Told parts go into buffers that stay, and nodes, cells and rows of the tables are used again | The buffers are as large as the largest view so far |
+| A warm redraw of one row asks for no memory | Told parts go into buffers that stay, and nodes, cells and rows of the tables are used again | The buffers are as large as the largest view so far. A cleanup may still ask |
+
+**Measured** with 1,000 courses, each a card with two texts and a button: from a tap on "Pin" until the bytes for the renderer are ready
+takes 7 µs, and 1 of 100 taps over 12 to 17 µs. That's on a cloud machine with an AMD processor, not on a phone. 9 of 20,000 warm taps asked
+for memory, each time because of a cleanup. `drip-vm/tests/redraw.rs` checks this.
 
 ## A part is told, not returned
 
@@ -57,6 +61,8 @@ new one would change the interpreter, the model and the format.
   that drawing makes, and only the compiler can write it.
 - **Which state belongs to which view:** the engine goes through the new parts and the old ones side by side. The same site is the same part. A part
   of the old ones that was passed over is gone, with its state. In a `for`, that goes by place. In a `list`, by item.
+- **A row and a loop have no `state` themselves**, and the check says to move it into a view. That view has a name, so its state is found again after
+  the list or the source changed. State by place in a loop would go to the wrong item as soon as one is gone.
 - A view that is gone is closed as [events.md](events.md) says: its events run to their end, and its state stays until then.
 - `body: view` is a function, and `body()` draws right where it's called. What it reads counts for whoever calls it.
 - A bug in a view shows an empty place there, and the rest of the screen works. Tests fail.
@@ -64,13 +70,49 @@ new one would change the interpreter, the model and the format.
   doesn't hang.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
-the open screens in a row and draws only the last one, and the one below while a finger drags back. `ask(Sure())` tells `open` and then
-waits for an effect without inputs. `back(true)` tells the answer.
+the open screens in a row and draws only the last one, and the one below while a finger drags back.
+
+**`ask(Sure())`** tells the engine to open the screen, and then waits for the effect `screen.answer`. `back(true)` tells the answer: a record with
+the slots of a `bool?`, which the engine keeps for a moment and gives on as it is. So any type can be an answer.
+
+- Leaving without an answer gives the record that reads as `nil`. So does a new version in which the screen or the type of its answer is another one,
+  and `ask` when no screen is open.
+- When nobody waits any more, because the account closed or the other part of a `together` failed, the question closes too.
+- **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
+  dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
+
+**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds. A new one takes the place of the last, because a row of them
+would tell about things that are long over. Its look is `row.toast`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
+
+**A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
+the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
+it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.
+
+## Parts made from others
+
+`toggle`, `tabs`, `dialog` and the like are views in the [language's own file](../crates/drip-compiler/src/language.drip), made from `box`, `row` and
+`text`. The engine knows none of them, so another version of one needs no new engine. Four small parts do what a box alone can't:
+
+| Part | What it does |
+|---|---|
+| `says(.Switch, on: value)` | What the part around it is to a screen reader. With `on` or `disabled`, the looks for `selected` and `disabled` count for that part and all inside. A disabled one takes no taps |
+| `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
+| `slide(value, from, to)` | A finger that moves across the part around it changes the number. How far it went counts and not where it began, so a touch alone changes nothing |
+| `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
+
+- **`says` is for everyone**, because an app has switches of its own too. `above` and `slide` stay in the language until behaviours do that.
+- **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
+  one's own views as for `badge`. The box is outside of the view, so a `says` at the top of the view
+  tells the screen reader but changes no look.
+- **The smaller parts have names**: a theme changes `look toggle.track` and `look toggle.knob`.
+- **A label belongs to its switch.** `toggle(on, "Alarms") { .. }` shows it and takes taps on it, which is easier to hit than the switch alone.
+- `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
+- `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
 
 ## Lists and pages
 
@@ -102,7 +144,8 @@ It reads only what it needs for that. So a refresh in the background draws nothi
 each drawing it tells its [sources](sources.md#what-the-engine-does) which these are. A fetch that begins then is on the screen in the same
 frame.
 
-- **A screen under another one still counts**, because it's open. Its fetch goes on, and `back` finds the answer.
+- **A screen under another one starts no fetch.** Nobody sees it, so that would only cost battery and data. One that runs already goes on,
+  and what the screen has stays. When `back` shows it again, what got old by then is fetched.
 - A row that is far away doesn't count, also in a screen under another one. Each row can have a source of its own, such as `seats(bus.id)`,
   and 1,000 rows then fetch only for those near what can be seen.
 - **A field that gets what it had is no change.** Merging writes all fields again, so 1,000 courses with one other number draw one row.
@@ -151,6 +194,41 @@ palette, `dark` or `pressed`.
 
 ## Motion
 
+### Coming, going and changing
+
+This works, in any look:
+
+```
+look card.note { enter: .fade  exit: .grow  transition: 300ms }
+
+view Notes(count: int) {
+  if count > 0 { card(.note) { text("{count} notes") } }
+}
+```
+
+| | What it does |
+|---|---|
+| `transition` | When the look or the place of the part changes, it takes this long. A row that moves up does so too |
+| `enter` | How a new part comes: `.fade`, `.grow` or `.slide`, which is from below by its own height |
+| `exit` | The same, for a part that is gone |
+
+- **Without `transition`, `enter` and `exit` take 200 ms.** Otherwise a look with only `enter: .fade` would do nothing, and nobody would see why.
+- **Only what is new on a screen that is already there comes in.** Not the parts of a screen that opens, or a hundred of them would move at once,
+  and not a row that is scrolled into view. The same for going: a row that is scrolled away and a screen that closes just go.
+- **The outermost part that is gone decides how long all of it stays.** Those inside it go their own way meanwhile, so a sheet slides down while
+  the shade around it fades. A part inside of one that has no `exit` goes at once.
+- **A part that is gone stays with the renderer, not in the layout.** The others take its room right away. Its view is closed, it hears nothing, and
+  what is behind it can be tapped. When a part with the same site comes back before the end, it's a new one.
+- **The engine's own clock says when it has ended**, as for a toast. The plan was an event from the renderer. This needs no new bytes and no work on
+  each platform, and a late clock can't be seen, because the part has faded or moved by then.
+- `less_motion` leaves out both, and a test runs with it. So it sees at once what is there at the end.
+- **Only a box can fade or grow.** The renderer has no opacity for a `text`, `icon`, `list` or `scroll`. They can slide, or go into a `box`.
+- `dialog`, `menu`, `sheet` and a toast have their own, which a theme can change.
+
+### Tracks
+
+Not built yet. An app that uses one, or `move`, `move_down` or `rotate`, is told so when it's built, because it would do nothing.
+
 [What was decided](later.md#motion) is that motion is data, written with normal functions. They give a `Moving`, and `opacity`, `scale`, `move`,
 `move_down` and `rotate` in a look take one. A number still stands for itself, as `width: 8` does.
 
@@ -185,16 +263,13 @@ pub behavior Sheet(closed: () -> nil) {
 | `over(time, f)` | The same. `f` is worked out at 64 places while drawing, and only the points go out |
 | `drag.follow(points)`, `scroll.follow(points)` | A track over how far the finger went or the list is scrolled |
 | `rest: [0, 320, 640]` | Goes along with the drag. The renderer takes the nearest one in the way of the finger, moves there with a spring and tells which |
-| `enter`, `exit`, `transition` | As now, in looks. A row that moves uses the `transition` of its look |
 
 - **A track is a list of points** for an input. Tracks are a table for the renderer, as motions are, so the same one is there once.
-- **A part that goes stays in the tree** until the renderer says that `exit` has ended. It hears nothing, and its view is closed at once. When a part
-  with the same site comes back before that, it's a new one.
 - The points are drawn with straight lines between them, so nothing runs in a frame. `less_motion` leaves out all but what follows a finger.
 - `move` is across and `move_down` is down, because a card can do both. `rotate` is in degrees around the middle.
 
 These need new bytes in [screen.md](screen.md): a table of tracks, for a node which value follows which track, for a drag its places
-to rest, and an event for the end of `exit`. Shaders and parts that two screens share come [later](later.md#motion).
+to rest. Shaders and parts that two screens share come [later](later.md#motion).
 
 ## Tests
 
@@ -218,7 +293,9 @@ test "a tap adds one" {
 
 - **`press("Pin")`** taps what shows this text or says it to a screen reader. `press("Pin", by: "Compilers")` takes the closest one to that text: first
   by what holds both, such as the row, then by distance. When there is none, the test stops and says so. It isn't called `tap`, because that is a part already.
-- **`open`, `press` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
+- **`write("Ada", by: "Your name")`** types into the field that shows this text, such as its hint, or else into the one closest to it. Without
+  `by`, it's the first one. It replaces what is there, and a field that is `disabled` stops the test.
+- **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
   screen in the next line.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
 
@@ -234,9 +311,14 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `input`, `icon`, `grid`, `scroll` and the others that the check knows but the build refuses.
-- **Views:** `state` in a row, in a loop or in a view with a type to fill in, and `saved` in a view. `state` in a view that a row uses works.
-- **Screens:** `ask` and `back(answer)`, `toast`, and the screen below while a finger drags back.
-- **Looks:** for views of one's own, `gradient`, `glass`, `selected`, `focused`, `disabled` and `wide`. A `view` in a theme, and `Base.with`.
-- **[Motion](#motion):** all of it, and `list(scroll:)`.
-- **Not checked yet:** that a warm redraw asks for no memory.
+- **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet. `pager`, which needs places to rest.
+  `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
+  make a `date` from numbers yet. `loading` stands still until there is motion.
+- **Screen readers** can't move a slider, and still find what is behind a dialog.
+- **Views:** `state` in a view with a type to fill in, and `saved` in a view.
+- **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
+- **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what
+  a field is for and for the name of the enter key come in step 9.
+- **Looks:** `gradient`, `glass` and `wide`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
+- **[Motion](#tracks):** `steps`, `over` and `follow`, `move`, `move_down` and `rotate`, and `list(scroll:)`. They need new bytes, and the renderer on
+  the phone has to follow them. A row that goes to another place in its list is made again there, so it doesn't move yet.

@@ -122,6 +122,8 @@ pub struct Vm {
     /// The last number for `Heap::epoch`.
     epoch: u32,
     failures: Vec<(u64, Failure)>,
+    /// The types of what a new task gets, only for its room.
+    types: Vec<u16>,
 }
 
 // SAFETY: the only parts that can't go to another thread by themselves are the `Rc`s in the heap and the blocks that they
@@ -139,6 +141,7 @@ impl Vm {
             spare: Vec::new(),
             epoch: 0,
             failures: Vec::new(),
+            types: Vec::new(),
         }
     }
 

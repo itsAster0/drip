@@ -8,11 +8,13 @@ mod show;
 mod solve;
 #[cfg(test)]
 mod tests;
+mod ways;
 mod wire;
 mod write;
 
 pub use list::List;
 pub use screen::{Screen, Shown, read_questions, write_answers};
+pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
     Color, DragState, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
     Pressed, Role, Says, Shape, Step, Style, TextAlign, Window,
@@ -228,11 +230,26 @@ pub enum Refused {
 struct Field<T> {
     now: T,
     sent: Option<T>,
+    /// What was sent before, only for its room.
+    spare: T,
 }
 
-impl<T: PartialEq> Field<T> {
+impl<T: PartialEq + Default> Field<T> {
     fn new(now: T) -> Self {
-        Field { now, sent: None }
+        Field {
+            now,
+            sent: None,
+            spare: T::default(),
+        }
+    }
+
+    /// For something else than now. `write` gets an old value and changes all of it, so that this needs no new memory.
+    fn write(&mut self, write: impl FnOnce(&mut T)) {
+        if self.sent.is_none() {
+            let spare = std::mem::take(&mut self.spare);
+            self.sent = Some(std::mem::replace(&mut self.now, spare));
+        }
+        write(&mut self.now);
     }
 
     fn set(&mut self, new: T) -> bool {
@@ -246,7 +263,12 @@ impl<T: PartialEq> Field<T> {
 
     /// Whether it has to be sent, which then counts as done.
     fn take_changed(&mut self) -> bool {
-        self.sent.take().is_some_and(|sent| sent != self.now)
+        let Some(sent) = self.sent.take() else {
+            return false;
+        };
+        let differs = sent != self.now;
+        self.spare = sent;
+        differs
     }
 }
 
@@ -288,6 +310,12 @@ struct Paint {
     hears: Field<u8>,
     says: Field<Option<Box<Says>>>,
     motion: u16,
+    ways: Ways,
+    /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
+    comes: bool,
+    goes: bool,
+    /// It was removed, and the renderer still shows how it goes.
+    leaving: bool,
     /// The renderer has it.
     made: bool,
     /// It was made just now and only has its default values.
@@ -324,12 +352,91 @@ pub struct Tree {
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
     focus: Option<Id>,
+    /// The field that has the keyboard, as the renderer said.
+    typing: Option<Id>,
+    now: i64,
+    /// What the renderer keeps until its way out has ended, and when that is.
+    leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], bool)>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 2]>,
     older_answers: HashMap<Vec<u8>, [i32; 2]>,
     visited: usize,
+    room: Room,
+}
+
+/// Lists that are empty between two calls and only keep their room, so that a frame asks the system for no memory.
+#[derive(Default)]
+struct Room {
+    out: Vec<u8>,
+    left_over: Vec<Id>,
+    question: Vec<u8>,
+    /// Start and length of the children of each node that is being arranged, the innermost last.
+    spots: Vec<(f64, f64)>,
+    lengths: Vec<f64>,
+    line: solve::Line,
+}
+
+/// What a part is to a screen reader, as in [`Says`].
+#[derive(Clone, Copy)]
+pub struct Saying<'a> {
+    pub role: Role,
+    pub state: u8,
+    pub label: &'a str,
+    pub value: &'a str,
+}
+
+/// A text with one style.
+pub struct Plain<'a> {
+    pub text: &'a str,
+    pub font: &'a str,
+    pub size: f32,
+    pub weight: u16,
+    pub color: Color,
+    pub align: TextAlign,
+    pub lines: u16,
+}
+
+impl Plain<'_> {
+    fn is(&self, old: &Paragraph) -> bool {
+        let same = |style: &Style| {
+            let rest = Style::default();
+            (&*style.font, style.size, style.weight, style.color)
+                == (self.font, self.size, self.weight, self.color)
+                && (style.slanted, style.line_height, style.spacing, style.lines)
+                    == (rest.slanted, rest.line_height, rest.spacing, rest.lines)
+        };
+        let [piece] = &*old.pieces else { return false };
+        (old.align, old.lines, &*piece.text) == (self.align, self.lines, self.text)
+            && same(&old.style)
+            && same(&piece.style)
+    }
+
+    fn write(&self, now: &mut Paragraph) {
+        let dress = |style: &mut Style| {
+            let mut font = std::mem::take(&mut style.font);
+            put_text(&mut font, self.font);
+            *style = Style {
+                font,
+                size: self.size,
+                weight: self.weight,
+                color: self.color,
+                ..Style::default()
+            };
+        };
+        (now.align, now.lines) = (self.align, self.lines);
+        dress(&mut now.style);
+        now.pieces.resize_with(1, Piece::default);
+        put_text(&mut now.pieces[0].text, self.text);
+        dress(&mut now.pieces[0].style);
+    }
+}
+
+/// Takes over a text into the room of another one.
+fn put_text(to: &mut String, text: &str) {
+    to.clear();
+    to.push_str(text);
 }
 
 /// The phone's half of `measure` in docs/screen.md. Gets the bytes of the questions and gives those of the answers. When it
@@ -366,11 +473,15 @@ impl Tree {
             colors_sent: 0,
             motions: Field::new(Vec::new()),
             focus: None,
+            typing: None,
+            now: 0,
+            leaving: Vec::new(),
             scroll_to: Vec::new(),
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
             visited: 0,
+            room: Room::default(),
         };
         tree.new_node(Some(Kind::Stack), None);
         // Everybody has it from the start.
@@ -407,6 +518,10 @@ impl Tree {
             hears: Field::new(0),
             says: Field::new(None),
             motion: 0,
+            ways: Ways::default(),
+            comes: false,
+            goes: false,
+            leaving: false,
             made: false,
             fresh: false,
             host: NOBODY,
@@ -508,6 +623,11 @@ impl Tree {
         }
     }
 
+    /// Whether the renderer has this node.
+    pub fn is_made(&self, id: Id) -> bool {
+        self.known(id).is_ok_and(|n| self.paint[n].made)
+    }
+
     /// Removes a node and everything in it.
     pub fn remove(&mut self, id: Id) -> Result<(), Refused> {
         self.known(id)?;
@@ -583,6 +703,7 @@ impl Tree {
             || paint.look.now.is_some()
             || paint.hears.now != 0
             || paint.says.now.is_some()
+            || paint.ways.any()
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll.
@@ -624,6 +745,29 @@ impl Tree {
             self.nodes[n].values = values;
             self.mark_dirty(id);
         }
+        Ok(())
+    }
+
+    /// The same as `set_content` for a text with one style, without new memory when there is room.
+    pub fn set_plain(&mut self, id: Id, plain: &Plain) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let content = &mut self.paint[n].content;
+        let Some(Content::Text(old)) = &content.now else {
+            return Err(Refused::OtherPart);
+        };
+        if plain.is(old) {
+            return Ok(());
+        }
+        content.write(|now| {
+            let Content::Text(now) = now.get_or_insert_with(|| Content::Text(Paragraph::default()))
+            else {
+                unreachable!("a text stays one");
+            };
+            plain.write(now);
+        });
+        self.nodes[n].own = None;
+        self.mark_stale(id);
+        self.mark_dirty(id);
         Ok(())
     }
 
@@ -705,7 +849,11 @@ impl Tree {
         if matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
             return Err(Refused::OtherPart);
         }
-        if self.paint[n].look.set(look.map(Box::new)) {
+        if self.paint[n].look.now.as_deref() != look.as_ref() {
+            self.paint[n].look.write(|now| match (now, look) {
+                (Some(now), Some(look)) => **now = look,
+                (now, look) => *now = look.map(Box::new),
+            });
             self.shown_or_not(id);
         }
         Ok(())
@@ -744,6 +892,33 @@ impl Tree {
         Ok(())
     }
 
+    /// The same as `set_says`, without new memory when there is room.
+    pub fn say(&mut self, id: Id, says: Saying) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW {
+            return Err(Refused::OtherPart);
+        }
+        let Saying {
+            role,
+            state,
+            label,
+            value,
+        } = says;
+        let same = |now: &Says| {
+            (now.role, now.state, &*now.label, &*now.value) == (role, state, label, value)
+        };
+        if !self.paint[n].says.now.as_deref().is_some_and(same) {
+            self.paint[n].says.write(|now| {
+                let now = now.get_or_insert_default();
+                (now.role, now.state) = (role, state);
+                put_text(&mut now.label, label);
+                put_text(&mut now.value, value);
+            });
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
     /// How changes of its place and look are shown from now on. 0 is at once.
     pub fn set_motion(&mut self, id: Id, motion: u16) -> Result<(), Refused> {
         let n = self.known(id)?;
@@ -764,8 +939,19 @@ impl Tree {
         }
     }
 
-    pub fn set_colors(&mut self, colors: Vec<u32>) {
-        self.colors.set(colors);
+    pub fn set_colors<C: IntoIterator<Item = u32, IntoIter: Clone>>(&mut self, colors: C) {
+        let colors = colors.into_iter();
+        if !self.colors.now.iter().copied().eq(colors.clone()) {
+            self.colors.write(|now| {
+                now.clear();
+                now.extend(colors);
+            });
+        }
+    }
+
+    /// The next block that `present` gives can have the room of this one.
+    pub fn reuse(&mut self, block: Vec<u8>) {
+        self.room.out = block;
     }
 
     pub fn set_motions(&mut self, motions: Vec<Motion>) {
@@ -883,12 +1069,15 @@ impl Tree {
 
     /// Answers `asks`, all of them with at most one call. The same text at the same width is only asked once.
     fn ask(&mut self, measure: &mut dyn Measure) -> Result<(), Mistake> {
-        let asks = std::mem::take(&mut self.asks);
-        let mut block = vec![0; 4];
+        if self.asks.is_empty() {
+            return Ok(());
+        }
+        let mut asks = std::mem::take(&mut self.asks);
+        let mut block = Vec::new();
         let mut new: HashMap<Vec<u8>, usize> = HashMap::new();
         let mut waiting = Vec::new();
-        let mut question = Vec::new();
-        for (id, width) in asks {
+        let mut question = std::mem::take(&mut self.room.question);
+        for (id, width) in asks.drain(..) {
             question.clear();
             width.min(FAR).put(&mut question);
             match &self.paint[slot(id)].content.now {
@@ -904,11 +1093,16 @@ impl Tree {
             } else if let Some(&number) = new.get(&question) {
                 waiting.push((id, width, number));
             } else {
+                if block.is_empty() {
+                    // The count, which is known at the end.
+                    block.extend([0; 4]);
+                }
                 block.extend(&question);
                 waiting.push((id, width, new.len()));
                 new.insert(question.clone(), new.len());
             }
         }
+        (self.asks, self.room.question) = (asks, question);
         if new.is_empty() {
             return Ok(());
         }

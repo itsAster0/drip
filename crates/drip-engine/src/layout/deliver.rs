@@ -66,6 +66,13 @@ impl Tree {
             Event::Pictured {
                 size: Some(size), ..
             } => self.set_own_size(id, *size).expect("it is an image"),
+            Event::Focus { on, .. } => {
+                if *on {
+                    self.typing = Some(id);
+                } else if self.typing == Some(id) {
+                    self.typing = None;
+                }
+            }
             _ => {}
         }
         Ok(Some(event))

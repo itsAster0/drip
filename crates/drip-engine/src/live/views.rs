@@ -5,6 +5,7 @@ mod list;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks};
+use super::sources::Seen;
 use super::told::Tale;
 use crate::layout::{self, Id, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter};
@@ -13,9 +14,16 @@ use list::Rows;
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
+/// The one for the block of a field.
+const TYPED: &str = "call (text) -> nil";
+/// The one for what a finger changes.
+const SLID: &str = "call (num) -> nil";
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
+
+/// How many milliseconds a toast stays.
+const TOAST: i64 = 4_000;
 
 /// The most views at once, and the most inside each other. One that draws itself would never end.
 const MOST_VIEWS: usize = 20_000;
@@ -30,13 +38,23 @@ enum Means {
     /// Holds what comes until the next `End` that is left over.
     Holder(layout::Kind),
     Card,
+    /// The box around a view that has a look.
+    Dressed,
     /// Another theme counts inside.
     Themed,
+    /// Lies over the whole screen, wherever it was told.
+    Above,
     End,
     Text,
     Space,
     Button,
+    Input,
+    Icon,
     Tap,
+    /// What the part around it is.
+    Says,
+    /// A finger on the part around it changes a number.
+    Slide,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -44,29 +62,40 @@ enum Means {
     Theme,
     Go,
     Open,
+    Ask,
     Back,
+    Toast,
     Nothing,
 }
 
 impl Means {
     fn holds(self) -> bool {
-        matches!(self, Means::Holder(_) | Means::Card | Means::Themed)
+        use Means::*;
+        matches!(self, Holder(_) | Card | Dressed | Themed | Above)
     }
 }
 
 fn means(name: &str) -> Means {
-    use layout::Kind;
+    use layout::{Columns, Kind};
     match name {
         "draw.end" => Means::End,
         "draw.box" => Means::Holder(Kind::Box),
         "draw.column" => Means::Holder(Kind::Column),
         "draw.row" => Means::Holder(Kind::Row),
         "draw.stack" => Means::Holder(Kind::Stack),
+        "draw.scroll" => Means::Holder(Kind::Scroll { across: false }),
+        "draw.grid" => Means::Holder(Kind::Grid(Columns::Count(1))),
         "draw.card" => Means::Card,
+        "draw.dressed" => Means::Dressed,
+        "draw.above" => Means::Above,
         "draw.text" => Means::Text,
         "draw.space" => Means::Space,
         "draw.button" => Means::Button,
+        "draw.input" => Means::Input,
+        "draw.icon" => Means::Icon,
         "draw.tap" => Means::Tap,
+        "draw.says" => Means::Says,
+        "draw.slide" => Means::Slide,
         "draw.list" => Means::List,
         "theme" => Means::Look(LookKind::Theme),
         "theme.color" => Means::Look(LookKind::Color),
@@ -79,7 +108,9 @@ fn means(name: &str) -> Means {
         "draw.themed" => Means::Themed,
         "screen.go" => Means::Go,
         "screen.open" => Means::Open,
+        "screen.ask" => Means::Ask,
         "screen.back" => Means::Back,
+        "screen.toast" => Means::Toast,
         _ if name.starts_with("view ") => Means::View,
         _ => Means::Nothing,
     }
@@ -107,11 +138,14 @@ struct Worn {
     theme: i64,
     ink: i64,
     font: Option<super::looks::Got>,
+    /// Which of `WHENS` hold because of a part around it, such as `selected`.
+    when: i64,
 }
 
 impl Worn {
     fn of(theme: i64) -> Worn {
         Worn {
+            when: 0,
             theme,
             ink: drip_code::views::named("ink"),
             font: None,
@@ -141,8 +175,12 @@ struct View {
 
 #[derive(Clone, Copy)]
 struct Screen {
+    /// No other one ever has it.
+    number: u64,
     view: u32,
     is: Is,
+    /// The call that waits for its answer.
+    call: Option<u64>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,6 +198,12 @@ pub struct Views {
     lists: Vec<Option<Rows>>,
     /// The open screens. Only the last one is drawn.
     screens: Vec<Screen>,
+    /// The number of the last screen.
+    last: u64,
+    /// The screen that a task just asked, which waits for its answer next. 0 when none could open.
+    pub(super) asked: Option<u64>,
+    /// What lies over the screen for a moment, and when it goes.
+    toast: Option<(Screen, i64)>,
     /// Without one, everything has to be drawn for the first time.
     tree: Option<Tree>,
     /// What the run told so far.
@@ -178,12 +222,22 @@ pub struct Views {
     font_scale: f32,
     /// By the number of an effect, once it was asked for.
     meanings: Vec<Option<Means>>,
-    /// Which nodes hear a tap: the view and its line.
-    taps: Vec<(Id, u32, u32)>,
+    /// Which nodes hear something: the view and its line.
+    hears: Vec<(Id, u32, u32)>,
+    /// Nodes that a view said something about.
+    says: Vec<(Id, u32)>,
+    /// What a finger moves, and the value when it began.
+    slid: Option<(Id, f64)>,
+    /// Fields that someone typed into, and the task that hears of it.
+    typing: Vec<(Id, u64)>,
+    /// The field with the keyboard.
+    focused: Id,
     /// A button and the task that it began.
     busy: Vec<(Id, u64)>,
     /// Views that are gone have left their scopes.
     left: bool,
+    /// The screen can be seen already, so a new part in it comes in the way that its look says.
+    coming: bool,
     /// How often a view was drawn.
     pub drawn: usize,
     /// The nodes of views that are gone.
@@ -192,7 +246,9 @@ pub struct Views {
     fresh: Vec<Part>,
     kids: Vec<Id>,
     passed: Vec<Held>,
-    shown: Vec<(u64, u32)>,
+    was: Vec<Id>,
+    said: Vec<Id>,
+    shown: Vec<(u64, u32, Seen)>,
     /// The new holders that are open, and which of the old parts are still to come in each.
     open: Vec<(u32, u32, u32)>,
     gone: Vec<(u32, u32)>,
@@ -205,6 +261,9 @@ impl Views {
             free: Vec::new(),
             lists: Vec::new(),
             screens: Vec::new(),
+            last: 0,
+            asked: None,
+            toast: None,
             tree: Some(Tree::new()),
             told: Tale::default(),
             reads: Vec::new(),
@@ -215,14 +274,21 @@ impl Views {
             dress: false,
             font_scale: 1.0,
             meanings: Vec::new(),
-            taps: Vec::new(),
+            hears: Vec::new(),
+            says: Vec::new(),
+            slid: None,
+            typing: Vec::new(),
+            focused: NONE,
             busy: Vec::new(),
             left: false,
+            coming: false,
             drawn: 0,
             dead: Vec::new(),
             fresh: Vec::new(),
             kids: Vec::new(),
             passed: Vec::new(),
+            was: Vec::new(),
+            said: Vec::new(),
             shown: Vec::new(),
             open: Vec::new(),
             gone: Vec::new(),
@@ -251,6 +317,7 @@ impl Views {
     fn bury_in(&mut self, tree: &mut Tree) {
         for node in self.dead.drain(..) {
             // One that was inside another one went with it.
+            let _ = tree.goes(node);
             let _ = tree.remove(node);
         }
     }
@@ -264,7 +331,7 @@ impl Views {
                 self.each_read(part.of, each);
             } else if part.means == Means::List {
                 let rows = self.rows(part.of);
-                for row in (0..rows.len()).filter(|&row| rows.is_made(row)) {
+                for row in (0..rows.len()).filter(|&row| rows.is_near(row)) {
                     self.each_read(rows.view(row), each);
                 }
             }
@@ -288,7 +355,22 @@ impl Views {
 
     /// Whether a screen that was asked for still needs this version.
     pub(super) fn waits_for(&self, version: u64) -> bool {
-        self.screens.iter().any(|it| it.is == Is::Asked(version))
+        let toast = self.toast.iter().map(|it| &it.0);
+        let mut all = self.screens.iter().chain(toast);
+        all.any(|it| it.is == Is::Asked(version))
+    }
+
+    /// Whether a screen gives the answer to this call.
+    pub(super) fn answers(&self, call: u64) -> bool {
+        self.screens.iter().any(|it| it.call == Some(call))
+    }
+
+    pub(super) fn toast_ends(&self) -> Option<i64> {
+        self.toast.map(|it| it.1)
+    }
+
+    pub(super) fn next_end(&self) -> Option<i64> {
+        self.tree.as_ref()?.next_end()
     }
 
     pub(super) fn forget_told(&mut self) {

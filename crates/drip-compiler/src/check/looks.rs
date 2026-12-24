@@ -16,8 +16,6 @@ pub(crate) struct NamedLook {
     part: Id,
     name: String,
     span: Span,
-    /// The language's own looks without values name the smaller parts that a part is made of.
-    is_part: bool,
 }
 
 /// The groups of a theme and the type of what they hold.
@@ -42,14 +40,12 @@ impl<'a> Checker<'a> {
             for look in looks {
                 let Some(path) = &look.of else { continue };
                 if let Some((part, Some(name))) = self.within(id, |c| c.look_part(path)) {
-                    let is_part = file == self.language && look.entries.is_empty();
                     self.looks.push(NamedLook {
                         file,
                         public,
                         part,
                         name,
                         span: path.span,
-                        is_part,
                     });
                 }
             }
@@ -100,12 +96,24 @@ impl<'a> Checker<'a> {
         names
     }
 
+    fn has_part(&self, of: Id, name: &str) -> bool {
+        let mut looks = self.looks.iter();
+        looks.any(|look| look.file == self.language && look.part == of && look.name == name)
+    }
+
     /// `.title` after the inputs of a `text`.
     pub fn look_name(&mut self, part: Id, name: &str, span: Span) -> Expr {
+        // A part that the language makes from smaller ones gives them looks of its own, such as `toggle.knob`.
+        let wanted = part;
+        let part = match self.ctx.owner {
+            Some(own) if self.ctx.file == self.language && self.has_part(own, name) => own,
+            _ => part,
+        };
         let of_part = |look: &&NamedLook| look.part == part;
         if self.looks_of(part).iter().any(|look| look == name) {
             self.used_looks.insert((part, name.to_string()));
-            return expr(ExprKind::Look(name.to_string()), Type::Look(part), span);
+            let kind = ExprKind::Look(part, name.to_string());
+            return expr(kind, Type::Look(wanted), span);
         }
         let shown = self.path_of(part);
         let hidden = self
@@ -236,7 +244,7 @@ impl<'a> Checker<'a> {
             Some(close) => format!("write `{close}`"),
             None => {
                 let names: Vec<String> =
-                    names.iter().take(8).map(|name| name.to_string()).collect();
+                    names.iter().take(12).map(|name| name.to_string()).collect();
                 format!(
                     "there is {}. A new name goes in the theme without `from`",
                     all_of(&names)
@@ -605,10 +613,7 @@ impl<'a> Checker<'a> {
         let looks = std::mem::take(&mut self.looks);
         for look in &looks {
             let used = self.used_looks.contains(&(look.part, look.name.clone()));
-            let is_part = looks
-                .iter()
-                .any(|other| other.is_part && other.part == look.part && other.name == look.name);
-            if used || is_part || self.files[look.file].from != From::App {
+            if used || self.files[look.file].from != From::App {
                 continue;
             }
             let shown = format!("{}.{}", self.decls[look.part].name, look.name);

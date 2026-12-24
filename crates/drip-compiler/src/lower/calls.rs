@@ -69,10 +69,16 @@ impl<'t> Lower<'t> {
             }
             Target::Calls => return (self.calls(call, span), Type::Int),
             Target::Back => {
-                self.back(call, span);
+                self.back(call);
                 return (vec![], Type::Nil);
             }
         };
+        // No renderer follows a track yet.
+        for name in ["steps", "over"] {
+            if self.is_language(id, name) {
+                return not_yet(self, format!("`{name}`"));
+            }
+        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }
@@ -88,7 +94,7 @@ impl<'t> Lower<'t> {
         if let Some(given) = self.screen_effect(id, call) {
             return given;
         }
-        if let Some(given) = self.language_effect(id, call, span) {
+        if let Some(given) = self.language_effect(id, call) {
             return given;
         }
         if let Some(given) = self.source_call(id, call) {
