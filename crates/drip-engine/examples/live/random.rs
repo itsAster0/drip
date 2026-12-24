@@ -523,7 +523,13 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
             }
             37..=70 => {
                 let call = if waiting.is_empty() || rng.percent(10) {
-                    let any = 1 + rng.below(1 + calls.last().map_or(5, |&c| c as usize));
+                    // With screens only one that was there, because drawing takes numbers too.
+                    let last = calls.last().map_or(5, |&call| call as usize);
+                    let any = 1 + rng.below(if pages {
+                        last.min(app.last())
+                    } else {
+                        last + 1
+                    });
                     app.other_than_drawing(any as u64)
                 } else {
                     rng.pick(&waiting)
@@ -581,10 +587,11 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
         };
         // While two versions are there, a screen that wasn't drawn yet could need the old one, which the model doesn't know.
         drawn = pages && (name == "draw" || app.live.versions().count() > 1 || rng.percent(50));
-        if drawn {
-            app.draw();
-        }
         steps.push(format!("{} {step}", u8::from(drawn)));
+        if drawn && !app.draw() {
+            writeln!(lines, "{name}: draws on")?;
+            break;
+        }
         let line = hear(&mut app, &mut calls, &mut waiting);
         waiting.retain(|&call| Some(call) != answered);
         writeln!(lines, "{name}: {line}")?;
@@ -593,7 +600,7 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
     for module in &modules {
         write_module(module, apps)?;
     }
-    writeln!(apps, " {STEPS} {}", steps.join(" "))
+    writeln!(apps, " {} {}", steps.len(), steps.join(" "))
 }
 
 /// Numbers only: how many there are of something, then each of them. An instruction starts with its place in the model's list.

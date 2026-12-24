@@ -1045,18 +1045,19 @@ impl App {
         }
     }
 
-    /// Draws until nothing more happens because of it.
-    pub fn draw(&mut self) {
+    /// Draws until nothing more happens because of it, and says whether that came. It never does for an `after` that asks something again
+    /// each time that its question closes.
+    pub fn draw(&mut self) -> bool {
         for _ in 0..100 {
             let said = self.phone.said.len();
             let bytes = self.live.present(&mut self.phone, &mut Letters);
             let shown = bytes.and_then(|bytes| self.window.apply(&bytes));
             shown.expect("a window can show it");
             if self.phone.said.len() == said {
-                return;
+                return true;
             }
         }
-        panic!("drawing has no end");
+        false
     }
 
     /// The window that this app is in. Without it, nothing can be drawn.
@@ -1219,6 +1220,13 @@ impl App {
             or_dash(tasks, " "),
             state.join(" ")
         )
+    }
+
+    /// A number that was used already, close to the last one
+    pub fn last(&self) -> usize {
+        let tasks = self.live.tasks().map(|it| it.0);
+        let all = tasks.chain(self.live.scopes().map(|it| it.0));
+        all.max().unwrap_or(APP) as usize
     }
 
     /// This number, or the next one that isn't one of drawing

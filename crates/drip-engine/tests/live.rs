@@ -1088,15 +1088,15 @@ fn a_bug_opens_no_screen() {
     let mut app = App::new(module);
     app.opens();
     app.event(APP, 1, 0);
-    app.draw();
+    assert!(app.draw());
     let account = app.live.scopes().last().unwrap().0;
     for (scope, func) in [(APP, 2), (account, 3)] {
         app.event(scope, func, 0);
-        app.draw();
+        assert!(app.draw());
         assert_eq!(app.page(), "1", "after event {func}");
         app.holds(APP, LIKES, 1);
     }
     app.event(APP, 4, 0);
-    app.draw();
+    assert!(app.draw());
     assert_eq!(app.page(), "2");
 }

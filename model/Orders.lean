@@ -556,18 +556,25 @@ partial def Drip.Live.Staged.settle (a : Staged) (outs : List Out) : Staged × L
   | some (a, more) => a.settle (outs ++ more)
   | none => (a, outs)
 
-/-- Closes pages until no answer comes from that. -/
-partial def Drip.Live.Staged.closes (a : Staged) (outs : List Out) : Staged × List Out :=
-  let (b, more) := a.find
-  if b.replies.length = a.replies.length then (b, outs ++ more)
-  else let (b, outs) := b.settle (outs ++ more); b.closes outs
+/-- Closes pages until no answer comes from that, or never. -/
+def Drip.Live.Staged.closes (a : Staged) (outs : List Out) : Nat → Option (Staged × List Out)
+  | 0 => none
+  | left + 1 =>
+    let (b, more) := a.find
+    if b.replies.length = a.replies.length then some (b, outs ++ more)
+    else let (b, outs) := b.settle (outs ++ more); b.closes outs left
 
-/-- Draws until nothing more happens because of it. -/
-partial def Drip.Live.Staged.draw (a : Staged) : Staged × List Out :=
-  let (b, outs) := a.closes []
-  let (b, more) := b.paint.shows
-  let (b, outs) := b.settle (outs ++ more)
-  if outs.isEmpty then (b, outs) else let (b, more) := b.draw; (b, outs ++ more)
+/-- Draws until nothing more happens because of it. That never comes for an `after` that asks something again each time that its question closes. -/
+def Drip.Live.Staged.draws (a : Staged) (outs : List Out) : Nat → Option (Staged × List Out)
+  | 0 => none
+  | left + 1 => do
+    let (b, new) ← a.closes [] 100
+    let (b, more) := b.paint.shows
+    let (b, new) := b.settle (new ++ more)
+    if new.isEmpty then return (b, outs) else b.draws (outs ++ new) left
+
+/-- The same where it comes to an end. Otherwise nothing is drawn, which is wrong in every order. -/
+def Drip.Live.Staged.draw (a : Staged) : Staged × List Out := (a.draws [] 100).getD (a, [])
 
 /-- With the view of the page that the window shows -/
 def Drip.Live.Staged.text (a : Staged) (outs : List Out) : String :=
@@ -780,13 +787,13 @@ def readModule : Read Module :=
 
 def nothing : Module := { slots := [], funs := [], firsts := [], afters := [] }
 
-/-- A step with its name. A 1 before it says that everything is drawn after it. -/
-def readStep (modules : List Module) : Read (String × (Staged → Staged × List Out)) := do
+/-- A step with its name. A 1 before it says that everything is drawn after it, and it gives nothing when that has no end. -/
+def readStep (modules : List Module) : Read (String × (Staged → Option (Staged × List Out))) := do
   let draws ← yes
-  let one (name : String) (f : Staged → Staged × List Out) : String × (Staged → Staged × List Out) := (name, fun a =>
+  let one (name : String) (f : Staged → Staged × List Out) : String × (Staged → Option (Staged × List Out)) := (name, fun a =>
     let (a, outs) := f a
     let (a, outs) := a.settle outs
-    if draws then let (a, more) := a.draw; (a, outs ++ more) else (a, outs))
+    if draws then a.draws outs 100 else some (a, outs))
   let step (name : String) (s : Step) := one name (·.does (·.step s))
   match ← nat with
   | 0 => return step "event" (.event (← nat) (← nat) (← next))
@@ -816,7 +823,7 @@ def runLine (line : String) : String := Id.run do
   let mut a := begun
   let mut text := s!"run {name}\nbegin: {a.text outs}\n"
   for (name, step) in steps do
-    let (after, outs) := step a
+    let some (after, outs) := step a | return text ++ s!"{name}: draws on\n"
     a := after
     text := text ++ s!"{name}: {a.text outs}\n"
   return text

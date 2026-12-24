@@ -414,7 +414,7 @@ fn order_ask(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> 
     app.opens();
     app.event(1, 1, 0);
     app.event(1, 3, 0);
-    app.draw();
+    assert!(app.draw());
     app.said();
     let mut scopes = app.live.scopes();
     let account = scopes.find(|it| it.1 == 1).expect("it just opened").0;
@@ -428,11 +428,11 @@ fn order_ask(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> 
             "late" if call > 0 => app.answer(call, Some(0)),
             "back" => app.back(),
             "close" => app.event(1, 2, 0),
-            "draw" => app.draw(),
+            "draw" => assert!(app.draw()),
             _ => {}
         }
         if how == "each" {
-            app.draw();
+            assert!(app.draw());
         }
         let said = app.said();
         for heard in &said {
@@ -445,7 +445,7 @@ fn order_ask(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> 
     if call > 0 {
         app.answer(call, Some(0));
     }
-    app.draw();
+    assert!(app.draw());
     let said = app.said();
     writeln!(out, "rest: {}", app.after_drawing(&said))
 }

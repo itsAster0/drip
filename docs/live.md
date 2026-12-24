@@ -96,6 +96,9 @@ a `single fn` of a scope that is closed.
 - Whoever asked a page waits for a call like any other. The page that closes gives the answer, and the task goes on in its turn.
 - `back` closes the page that its event came from. When that one is gone, nothing closes (`back_late`).
 - A question whose asker was stopped stays until the next drawing, which closes it (`question_has_asker`).
+- An `after` can ask again each time that its question closes, if that also makes what it reads change. Each frame still ends, because the engine draws
+  only a few rounds for one, and the app hears taps in between. So this is a mistake in the app that the engine survives. The random apps say `draws on`
+  for it on both sides, and end there.
 
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
