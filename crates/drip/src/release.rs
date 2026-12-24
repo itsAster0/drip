@@ -9,7 +9,7 @@ use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{
-    Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan, swapped,
+    Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan, stays, swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -27,8 +27,14 @@ pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
 }
 
-pub fn release(file: &str, manifest: &str, second: Option<&String>) -> bool {
-    say(make(file, Path::new(manifest), second.map(Path::new)))
+/// `tries` only says what would happen.
+pub fn release(file: &str, manifest: &str, second: Option<&String>, tries: bool) -> bool {
+    say(make(
+        file,
+        Path::new(manifest),
+        second.map(Path::new),
+        tries,
+    ))
 }
 
 fn say(result: Result<String>) -> bool {
@@ -49,7 +55,7 @@ fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
-fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<String> {
+fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) -> Result<String> {
     let (apps, problems) = load(&[&file.to_string()]);
     let Some(app) = apps.first().filter(|_| problems.is_empty()) else {
         return Err(problems);
@@ -63,12 +69,19 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     let kept = Kept::read(&project.join("release"))?;
 
     let keys = Keys::new(project);
-    if !project.join(".keys/release.pem").exists() {
-        return Err(one(format!(
-            "There is no key to sign with. `drip keys {file}` makes it"
-        )));
-    }
-    let key = kept.key(keys.first_public().map_err(one)?, second.is_some())?;
+    let no_key = format!("There is no key to sign with. `drip keys {file}` makes it");
+    let has_key = project.join(".keys/release.pem").exists();
+    let key = if has_key {
+        kept.key(keys.first_public().map_err(one)?, second.is_some())?
+    } else if tries {
+        // As if it was still the one of the last release. Before the first, any will do, because no phone ever sees it.
+        kept.last_key().cloned().unwrap_or(Key {
+            turn: 0,
+            public: vec![0],
+        })
+    } else {
+        return Err(one(no_key));
+    };
     let now = scripts.build(&manifest, key)?;
     let warnings = scripts.permissions(&now.list, &manifest)?;
 
@@ -92,7 +105,8 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
     let mut may_go = kept.gone.clone();
     may_go.extend(all_sources(&typed));
-    let mut lost = lost(&in_source, old(), &may_go, &kept.moved());
+    let moved = kept.moved();
+    let mut lost = lost(&in_source, old(), &may_go, &moved);
     let names = all_saved.iter();
     let names: Vec<_> = names.map(|(id, _)| saved_names(&typed, *id)).collect();
     lost.extend(swapped(names.iter(), old()));
@@ -100,6 +114,14 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
         return Err(lost);
     }
     let mut said = plan.to_string() + &warnings;
+    said += &stays(names.iter(), old(), &moved, plan.number);
+    if tries {
+        said += "This was only a try: nothing is signed or written\n";
+        if !has_key {
+            said += &no_key;
+        }
+        return Ok(said);
+    }
     let air = plan.groups.iter().filter_map(|group| match &group.way {
         Way::Air(release) => Some(&**release),
         _ => None,
@@ -609,11 +631,16 @@ impl Kept {
         all
     }
 
-    /// The first key with its turn, which goes up when the key isn't the one of the last release.
-    fn key(&self, public: Vec<u8>, second: bool) -> Result<Key> {
+    /// The first key of the last release.
+    fn last_key(&self) -> Option<&Key> {
         let builds = self.builds.iter().map(|build| &build.app.list);
         let all = builds.chain(&self.sent).map(|list| &list.key);
-        let Some(last) = all.max_by_key(|key| key.turn) else {
+        all.max_by_key(|key| key.turn)
+    }
+
+    /// The first key with its turn, which goes up when the key isn't the one of the last release.
+    fn key(&self, public: Vec<u8>, second: bool) -> Result<Key> {
+        let Some(last) = self.last_key() else {
             return Ok(Key { turn: 0, public });
         };
         match (last.public == public, second) {

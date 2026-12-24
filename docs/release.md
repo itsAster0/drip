@@ -160,6 +160,10 @@ new". The turn is in the name, so that a plain server still has the release with
 `drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded. `drip keys app.drip` makes the
 keys before the first time. The manifest is the finished one, which the build of the app leaves as a text after merging all libraries.
 
+**With `--try` it says the same, needs no key and writes nothing.** So whoever changes a `saved` can see what people would lose, also without
+the right to release. It's a flag and not a part of `drip check`, because only the whole decision, with the manifest and all builds in use, says what a
+release says, and `check` runs after every edit and stays quick.
+
 | In the folder `release` | |
 |---|---|
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
@@ -213,7 +217,7 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
   - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
     word in the language either.
   - **A new name** is `saved per_week = false was weekly`, and [the value goes along](saved.md#a-new-name). The `was` can go once nobody has an older
-    release any more. When it goes too early, the message says since which release the value has its new name, and after that `release/gone`
+    release any more, and each release that passes says which one that is. When it goes too early, the message says since which release the value has its new name, and after that `release/gone`
     takes the old one. It finds this in the modules in `release/server` and `release/app`. Without them it says only that the value is gone. It's the
     same for an old line that another value starts with.
   - A phone can have missed a name: `was b, a`. In the wrong order it doesn't pass, because a phone with both would take the older value.

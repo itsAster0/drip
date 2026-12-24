@@ -27,7 +27,8 @@ drip texts <app.drip> [languages]          Adds what isn't translated yet to the
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
-drip release <app.drip> <manifest>         Makes an update for each app build in use, or says why the store is needed.
+drip release <app.drip> <manifest> [--try] Makes an update for each app build in use, or says why the store is needed.
+                                           With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
 drip keys <app.drip>                       Makes the keys that sign releases
 drip explain <code>                        Explains a mistake, such as E013, with an example
@@ -45,6 +46,7 @@ fn main() -> ExitCode {
         "fmt" => &["--check"],
         "check" => &["--json", "--texts"],
         "at" | "docs" => &["--json"],
+        "release" => &["--try"],
         _ => &[],
     };
     let (flags, rest): (Vec<&String>, Vec<&String>) =
@@ -62,9 +64,9 @@ fn main() -> ExitCode {
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
         ("fix", [_, ..]) => Some(fix(&rest)),
-        ("release", [file, manifest]) => Some(release::release(file, manifest, None)),
+        ("release", [file, manifest]) => Some(release::release(file, manifest, None, has("--try"))),
         ("release", [file, manifest, second]) => {
-            Some(release::release(file, manifest, Some(second)))
+            Some(release::release(file, manifest, Some(second), has("--try")))
         }
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
