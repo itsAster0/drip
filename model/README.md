@@ -26,7 +26,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
-`./compare` runs random modules and random apps in Rust and here. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 30,240 orders, and 100,000 random apps that
+`./compare` runs random modules and random apps in Rust and here. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 40,320 orders, and 100,000 random apps that
 `drip-live run` reads from standard input.
 
 ## Proved, for every instruction
@@ -75,7 +75,7 @@ At the end of `Share`, one small module for each of five rules shows what goes w
 ## Not proved
 
 - What the engine does with values on the phone. [Live swap](../docs/live.md) lists all that `Live` lacks.
-- What an engine with screens does: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
+- What an engine with screens does, but for the order of `go`, `ask` and `back`: which cells a run reads, which values it keeps, and which of them are alike. A value that it keeps
   and gives to a new task is any input of the right type for the proof, so `never_wrong_tasks` holds for it.
 - Anything about shapes: the check has them, but not what the engine reads and writes by them.
 - That each run ends. The steps make sure of it, but there is no theorem.

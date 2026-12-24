@@ -73,13 +73,16 @@ theorem hear_goes (k : Control) (a : Timed) (o : Out) : Goes a (hear k a o) := b
     · exact .rfl
   · exact .rfl
 
-theorem step_goes (a : Timed) (s : Step) : Goes a (a.step s).1 := by
+/-- What this layer makes of a step comes after it. -/
+theorem step_later (a : Timed) (s : Step) : Goes { a with engine := (a.engine.step s).1 } (a.step s).1 := by
   unfold step
-  refine Goes.trans (b := { a with engine := (a.engine.step s).1 }) ⟨[s], rfl⟩ ?_
   refine Goes.trans ?_ (Goes.same rfl)
   refine Goes.trans ?_ (Goes.fold (hear_goes _) _ _)
   refine Goes.trans (Goes.same (touchAll_engine _ _)) (Goes.fold (fun b x => ?_) _ _)
   exact .same (touch_engine _ _)
+
+theorem step_goes (a : Timed) (s : Step) : Goes a (a.step s).1 :=
+  Goes.trans (b := { a with engine := (a.engine.step s).1 }) ⟨[s], rfl⟩ (step_later a s)
 
 /-- What the outside hears comes from the engine alone. -/
 theorem step_outs (a : Timed) (s : Step) : (a.step s).2 = (a.engine.step s).2 := rfl

@@ -91,6 +91,12 @@ what a state starts with, also when it gives none.
 - An `every` that waits for its next turn needs no old version. A swap stops it, and it begins again in the new code (`every_rests`).
 - `forget` closes the place for some inputs, as if it had left long ago, whatever shows it (`forget_one`).
 
+**Screens.** `go`, `ask` and `back` count when the task comes to a pause or its end. After a bug or `else undo` they never happened, also when the bug is
+a `single fn` of a scope that is closed.
+- Whoever asked a page waits for a call like any other. The page that closes gives the answer, and the task goes on in its turn.
+- `back` closes the page that its event came from. When that one is gone, nothing closes (`back_late`).
+- A question whose asker was stopped stays until the next drawing, which closes it (`question_has_asker`).
+
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
@@ -117,6 +123,10 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
 | All of this is true with the time too, whatever comes from outside. An `after` or `every` never runs twice at once in a scope | `alive_reached` `one_on` |
 | The engine fetches by itself only what a screen shows right now, that has nothing or something old, and that has waited after a failure. Only a fetch that a new version stopped begins again without that | `look_begins` |
+| All of this is true with pages too | `lives_reached` |
+| When everything waits, the page is open for each task that waits for one. So no asker is forgotten | `asker_has_page` |
+| After drawing, somebody waits for each question that is open | `question_has_asker` |
+| `back` from a page that is gone closes nothing | `back_late` |
 
 ## Not proved, or not in the model
 
@@ -125,6 +135,8 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 - That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
 - That `loading` always says whether a source is fetched, and that what is shown is fetched in the end. The orders below test both.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
+- What is on a page besides its buttons and the sources of the app that it shows: toasts, fields, lists, and views inside others.
+- That a page under another one fetches nothing. The random apps test it.
 - Merging lists by `key`, `saved`, `on x.changed`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
 - How long an `every` waits. In the model it asks for something first, and the answer comes at any time. [Time](events.md#time) has the rules.
@@ -150,6 +162,10 @@ And it runs all 5,040 orders of seven steps for a source that is old after a min
 comes, `expire()`, a minute passes, a new version comes, and the `every` has its turn. All answers are good (`good`), or the first one fails (`fails`).
 All 10,080 are right.
 
+And it runs all 5,040 orders of seven steps for a page that is a question: an event of the account asks it, one button answers, another one answers after a
+request, that request gets its answer, the phone goes back, the account closes, and all is drawn. Every step is drawn (`each`), or only the last one named
+(`rare`), so that taps and answers come before the window knows. All 10,080 are right.
+
 Each trace is a line with its order, then one for each step:
 
 `switch: began 8 7, cancel 6, ended 5 stopped, closed 4 | code 7 | tasks - | 1.12=(9 0) 9.10=0`
@@ -157,8 +173,9 @@ Each trace is a line with its order, then one for each step:
 After the name come the outputs in order, the loaded versions, newest first, the waiting tasks as `task@version`, and state as
 `scope.name=value`. A record is its fields 20 and 21, and `-` is nothing. Outputs: `began task version`, `start call effect input`,
 `cancel call`, `dropped call`, `ended task how`, `opened scope`, `closed scope`, `loaded version`, `later`, `joined task`. With a
-source or an `every`, the line has all state, how many rows and notes there are, and `next` with the time at which something gets old. The app
-is at the top of [Orders.lean](../model/Orders.lean). `drip-live rules` finds the shortest order that breaks each simpler undo.
+source or an `every`, the line has all state, how many rows and notes there are, and `next` with the time at which something gets old. With pages, `page` says which view the
+window shows, and `leave` that the app was left. Drawing takes numbers in the engine that the model doesn't have, so the traces leave them out. Each app
+stands above its orders in [Orders.lean](../model/Orders.lean). `drip-live rules` finds the shortest order that breaks each simpler undo.
 
 ## Questions for the owner
 

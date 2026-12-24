@@ -561,6 +561,7 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
     · exact stopped_ops _ _ _ t
     · exact stop_ops _ _ _ t
   | undo => exact backs_ops hid h hr
+  | tell => simp [exec]
   | quit =>
     simp only [exec]
     split

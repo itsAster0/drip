@@ -454,6 +454,7 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
     · exact stopped_nest h t
     · exact go_nest (k := (k.shut _).control) (shut_nested h _) (shut_runs hr _) .rfl
   | undo => exact go .rfl
+  | tell what a => exact go .rfl
   | quit =>
     simp only [exec]
     split

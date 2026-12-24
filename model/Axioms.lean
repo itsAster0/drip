@@ -55,6 +55,10 @@ import Drip
 #print axioms Drip.Live.Timed.alive_reached
 #print axioms Drip.Live.Timed.one_on
 #print axioms Drip.Live.Timed.look_begins
+#print axioms Drip.Live.Staged.lives_reached
+#print axioms Drip.Live.Staged.asker_has_page
+#print axioms Drip.Live.Staged.question_has_asker
+#print axioms Drip.Live.Staged.back_late
 #print axioms Drip.Live.Cases.all_loses
 #print axioms Drip.Live.Cases.mine_leaves
 #print axioms Drip.Live.Cases.same_forgets

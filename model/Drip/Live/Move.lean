@@ -1218,6 +1218,9 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     refine ⟨?_, .inl ⟨⟨run_below hk (task_below.mpr hs), backs_below k t⟩, backs_noMake k t⟩⟩
     simp only [exec, backs_move]
     rfl
+  | tell what a =>
+    simp only [exec, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg, move_shown]
+    exact ⟨rfl, .inl ⟨⟨run_below hk (task_below.mpr hs), by simp⟩, by simp⟩⟩
   | quit =>
     simp only [exec, show (k.move p).justUndid (t.move p) = k.justUndid t from rfl]
     split

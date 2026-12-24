@@ -788,6 +788,7 @@ theorem exec_good (h : Good (k.with t)) (m : Mem) (i : Ins) :
         (k := (k.shut fun s => s.isIn (t.scopes.drop up) kind && s.key = key).control) h1.1 ⟨.rfl, fun _ h => h⟩
       exact ⟨h2.1, h1.2.trans h2.2⟩
   | undo => exact go .rfl rfl
+  | tell what a => exact go .rfl rfl
   | quit =>
     simp only [exec]
     split

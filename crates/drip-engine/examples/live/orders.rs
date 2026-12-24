@@ -1,7 +1,7 @@
 //! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, a source with
 //! inputs, and a source with its times. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
-use crate::toy::{App, Ins, Managed, Module, number};
+use crate::toy::{ANSWERS, App, Ins, Managed, Module, Tells, View, number};
 use drip_code::border::Value;
 use drip_engine::live::Out;
 use std::io::{self, Write};
@@ -371,6 +371,85 @@ fn order_life(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()>
     writeln!(out, "rest: {}", app.after(&said))
 }
 
+/// The home page is always there. An event of the account asks page 2, whose answer comes at once (5) or after a call (6).
+fn asking() -> Module {
+    use Ins::*;
+    let ask = vec![
+        Num(1, 2),
+        Tell(Tells::Ask, 1),
+        Call(1, ANSWERS, 0, false),
+        Add(1, 1, 1),
+        Write(1, 12, 1),
+        Done(0),
+    ];
+    let slow = vec![
+        Call(1, 6, 0, false),
+        Num(1, 8),
+        Tell(Tells::Back, 1),
+        Done(0),
+    ];
+    let view = |name, buttons| View {
+        name,
+        shows: vec![],
+        buttons,
+    };
+    Module {
+        states: vec![(0, 12, 0)],
+        funcs: vec![
+            (1, vec![Enter(0, 1, 1), Done(0)]),
+            (2, vec![Exit(0, 1), Done(0)]),
+            (3, vec![Num(1, 1), Tell(Tells::Go, 1), Done(0)]),
+            (4, ask),
+            (5, vec![Num(1, 7), Tell(Tells::Back, 1), Done(0)]),
+            (6, slow),
+        ],
+        views: vec![view(1, vec![]), view(2, vec![5, 6])],
+        ..Module::default()
+    }
+}
+
+fn order_ask(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> {
+    writeln!(out, "{how}: {}", steps.join(" "))?;
+    let mut app = App::new(asking());
+    app.opens();
+    app.event(1, 1, 0);
+    app.event(1, 3, 0);
+    app.draw();
+    app.said();
+    let mut scopes = app.live.scopes();
+    let account = scopes.find(|it| it.1 == 1).expect("it just opened").0;
+    drop(scopes);
+    let mut call = 0;
+    for &step in steps {
+        match step {
+            "ask" => app.event(account, 4, 0),
+            "yes" => app.tap(5),
+            "slow" => app.tap(6),
+            "late" if call > 0 => app.answer(call, Some(0)),
+            "back" => app.back(),
+            "close" => app.event(1, 2, 0),
+            "draw" => app.draw(),
+            _ => {}
+        }
+        if how == "each" {
+            app.draw();
+        }
+        let said = app.said();
+        for heard in &said {
+            if let Out::Start { call: new, .. } = *heard {
+                call = new;
+            }
+        }
+        writeln!(out, "{step}: {}", app.after_drawing(&said))?;
+    }
+    if call > 0 {
+        app.answer(call, Some(0));
+    }
+    app.draw();
+    let said = app.said();
+    writeln!(out, "rest: {}", app.after_drawing(&said))
+}
+
 fn line(out: &mut impl Write, step: &str, said: &[Out], app: &impl Runs) -> io::Result<()> {
     writeln!(out, "{step}: {}", app.line(said))
 }
@@ -394,6 +473,12 @@ fn orders<'a>(
 }
 
 pub fn print(out: &mut impl Write) -> io::Result<()> {
+    let steps = ["ask", "yes", "slow", "late", "back", "close", "draw"];
+    for how in ["each", "rare"] {
+        orders(&mut Vec::new(), &steps, &mut |steps| {
+            order_ask(out, how, steps)
+        })?;
+    }
     let steps = ["show", "hide", "answer", "expire", "later", "load", "beat"];
     for how in ["good", "fails"] {
         orders(&mut Vec::new(), &steps, &mut |steps| {

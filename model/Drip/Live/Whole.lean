@@ -616,6 +616,7 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
         (fun s => s.isIn (t.scopes.drop up) kind && s.key = key) t.root hl
       exact go_owned (k := (k.shut fun s => s.isIn (t.scopes.drop up) kind && s.key = key).control) this .rfl
   | undo => exact go_owned (backs_owned hl) .rfl
+  | tell what a => exact go_owned hl .rfl
   | quit =>
     simp only [exec]
     split

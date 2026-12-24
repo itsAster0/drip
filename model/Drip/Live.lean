@@ -9,6 +9,21 @@ namespace Drip.Live
 
 /-! ## Code -/
 
+/-- What a function says about the screens. It counts when the task comes to a pause or its end: see `Drip/Live/Screens.lean`. -/
+inductive Tells where
+  /-- One more page on top. The number says which. -/
+  | go
+  /-- The only page from now on -/
+  | open_
+  /-- As `go`, and then the task waits for the answer with a `call` of `answers` -/
+  | ask
+  /-- Closes the page that this event came from, with an answer for whoever waits for it -/
+  | back
+  deriving DecidableEq, Repr
+
+/-- The effect that waits until a page gives its answer. No phone hears of it. -/
+def answers : Nat := 100
+
 /-- One step of a function. `r` and `a` are registers. `up` counts outwards: 0 is the task's own scope, 1 the one around it. -/
 inductive Ins where
   | num (r : Nat) (n : Int)
@@ -37,6 +52,7 @@ inductive Ins where
   | undo
   /-- Ends the whole event from any depth. What it changed stays, so `else undo` is `undo` and then this. -/
   | quit
+  | tell (what : Tells) (a : Nat)
   /-- The end, with an answer -/
   | done (a : Nat)
   | fail
@@ -63,6 +79,13 @@ structure Source where
   keep : Option Nat
   deriving DecidableEq, Repr
 
+/-- What a page shows: sources of the app, and buttons, each with the function of the app that it starts -/
+structure View where
+  name : Nat
+  shows : List Nat
+  buttons : List Nat
+  deriving DecidableEq, Repr
+
 /-- Names are the same in each version: a source is fetched by the function with its name. -/
 structure Module where
   slots : List Slot
@@ -75,6 +98,7 @@ structure Module where
   everys : List (Nat × Nat) := []
   /-- Those that the engine looks after -/
   sources : List Source := []
+  views : List View := []
   deriving DecidableEq, Repr
 
 /-- No state has one type in the first and another in the second. -/
@@ -204,6 +228,10 @@ inductive Out where
   | refused
   /-- The code of a task isn't there. Proved never to happen -/
   | lost
+  /-- For the screens. No phone hears of it -/
+  | told (what : Tells) (n : Option Int)
+  /-- `back` without a page to go back to -/
+  | leave
   deriving DecidableEq, Repr
 
 def Val.shown : Val → Option Int
@@ -557,6 +585,7 @@ def exec (k : Control) (m : Mem) (t : Task) (i : Ins) : Plan :=
       let p := k.shut fun s => s.isIn around kind && s.key = key
       { p with control := { p.control with running := some next } }
   | .undo => go next (k.backs t)
+  | .tell what a => { control := { k with running := some next }, outs := [.told what (reg a).shown] }
   | .quit => if k.justUndid t then endUndone k t else endStopped k t
   | .done a => endDone k t (reg a)
   | .fail => endFailed k t
