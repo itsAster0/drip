@@ -21,7 +21,7 @@ const LIMITS: Limits = Limits {
 
 const HELPERS: [(&str, &str); 4] = [
     ("shown", include_str!("plugins/shown.drip")),
-    ("form", include_str!("plugins/form.drip")),
+    ("pane", include_str!("plugins/pane.drip")),
     ("links", include_str!("plugins/links.drip")),
     ("sample", include_str!("plugins/sample.drip")),
 ];
@@ -176,7 +176,7 @@ fn main() -> private text { \"{a()}{b([])}{both(1)}{both(2)}{both(Mark { name: \
 fn names_are_the_same_each_time_whatever_the_order_of_the_files() {
     let app = Source {
         name: "app",
-        text: "use form.of(Outing) as outing\nuse sample.of(outing.Draft) as drafts\nuse other\ntype Outing { place: text }\nfn main() -> text { \"{drafts.one(1).place}{other.name()}\" }",
+        text: "use pane.of(Outing) as outing\nuse sample.of(outing.Draft) as drafts\nuse other\ntype Outing { place: text }\nfn main() -> text { \"{drafts.one(1).place}{other.name()}\" }",
         plugin: false,
     };
     let other = Source {

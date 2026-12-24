@@ -428,3 +428,13 @@ test "a job that comes too often" {
   check(looked_at(.Duration(1m)) == 1)
   check(looked_at(.Duration(15m)) == 0 && looked_at(.Unknown) == 0)
 }
+=== forms.md: use form.of(Outing) as outing
+HERE
+fn send(outing: Outing) { planned.push(outing) }
+state planned: [Outing] = []
+fn main() { open(Plan()) }
+=== editing.md: use edit
+HERE
+type Place { city: text }
+type Profile { key id: int, name: text, home: Place }
+fn main() { open(Change()) }

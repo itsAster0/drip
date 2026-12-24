@@ -1317,6 +1317,7 @@ fn header(app: &App, id: Id, types: &[Of], shapes: &mut Shapes) -> String {
         private |= inside.any(|ty| matches!(ty, Type::Private(_)));
         inputs.push(format!("{}: {}", input.name, shapes.name(&ty)));
     }
+    private &= !function.tells_private();
     let hide = |ty: Type| if private { Type::private(ty) } else { ty };
     let result = match function.result.fill(id, &types) {
         Type::Nil => Type::Nil,

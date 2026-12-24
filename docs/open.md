@@ -61,7 +61,7 @@ Decided while it was built:
 | `Shape` has a map with each type once, `types`, and a field says its type by the name there | A type can contain itself, so a shape inside a shape would never end |
 | A `T` for each `Shape`: `made by copier` with two gets two | So one record can be turned into another |
 | What was made sees the names of the plugin's file, and the types it is for, also without `pub` | It stands for code of the plugin. The app gave it these types by calling it |
-| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
+| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is, unless the same `T` is in the result: its fields say it themselves | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
 | The function that writes can give a `text!`, and `fail` says why a type doesn't fit | "a `Socket` has no JSON" at the call is better than a mistake in made code |
 | Each one that is made can pause and needs an effect only as its code says | It's the rule for any function, so there was nothing to add |
 
@@ -125,10 +125,12 @@ use form.of(Outing) as outing          // `outing.Form`, `outing.Draft` ..
 use links.to(Course) as course_link    // `course_link.write(id)`, `course_link.read(link)`
 use sample.of(Outing) as samples       // `samples.one(3)`, `samples.many(20)`
 
-screen Plan() { outing.Form(Outing { place: "", days: 1 }) { new => save(new) } }
+saved draft = outing.draft()
+
+screen Plan() { outing.Form(draft) { new => save(new) } }
 ```
 
-**`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
+This one is a real plugin, see [forms](forms.md). **`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
 
 | Decision | Reason |
 |---|---|

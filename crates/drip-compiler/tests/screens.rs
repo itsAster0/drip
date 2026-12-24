@@ -4,7 +4,7 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::improve::{Improvement, without};
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, build_to_run, check};
+use drip_compiler::{Source, build_to_run, check_and_make};
 use drip_engine::layout::{
     Along, Changes, Color, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
 };
@@ -15,6 +15,8 @@ use live::{MadeUp, Outcome};
 
 #[path = "../../drip/src/live.rs"]
 mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
 
 const LIMITS: Limits = Limits {
     steps: 10_000_000,
@@ -41,7 +43,7 @@ fn app_with(text: &str, plugin: Option<(&str, &str)>) -> App {
         text,
         plugin: true,
     }));
-    let checked = check(&sources);
+    let checked = check_and_make(&sources, &maker::run);
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
     let errors = checked.errors.iter();
     let shown: String = errors.map(|it| it.show_in(&files)).collect();
@@ -186,6 +188,15 @@ impl Phone {
         let tap = tap.expect(what);
         self.live.deliver(&mut self.said, &tap).unwrap();
         self.draw()
+    }
+
+    /// Types into the field that is closest to `by`, which has the focus then.
+    fn write(&mut self, what: &str, by: &str) {
+        let parent = |node| self.live.views.parent(node);
+        for event in self.window.write(what, by, parent).expect(by) {
+            self.live.deliver(&mut self.said, &event).unwrap();
+        }
+        self.draw();
     }
 
     /// The same for a view that a bug can leave empty.
@@ -932,12 +943,82 @@ fn main() { go(Search()) }
     phone.draw();
     assert!(phone.window.screen.to_string().contains("border=3"));
 
-    let typed = phone.window.write("ab", "", |_| None).unwrap();
-    phone.live.deliver(&mut phone.said, &typed).unwrap();
-    phone.draw();
+    phone.write("ab", "");
     assert!(phone.window.shows("ab") && phone.has("query "));
     phone.answer();
     assert!(phone.window.shows("ab") && phone.has("query ab"));
+}
+
+/// `leave` runs when the focus goes, `autofocus` that becomes true later brings it, and a screen reader says `about`.
+#[test]
+fn a_field_knows_when_the_user_goes_on() {
+    let text = r#"
+state left = ""
+state first = false
+screen Names() {
+  column {
+    input(value: "a", about: "First name", autofocus: first, leave: () => { left = "{left}a" }) { _ => }
+    input(value: "b", about: "Last name", hint: "as in the passport", leave: () => { left = "{left}b" }) { _ => }
+    text("left {left}")
+    button("First") { first = !first }
+    button("Remove", about: "Remove the last name") { }
+  }
+}
+fn main() { open(Names()) }
+"#;
+    let mut phone = Phone::new(text);
+    assert_eq!(phone.window.screen.focus, 0, "nobody asked for the focus");
+    phone.write("x", "a");
+    assert!(phone.has("left "), "{}", phone.window.screen);
+    phone.write("y", "a");
+    assert!(phone.has("left "), "it's still there");
+    phone.write("z", "b");
+    assert!(phone.has("left a"), "{}", phone.window.screen);
+    let last = phone.window.screen.focus;
+    phone.press("First", "");
+    let now = phone.window.screen.focus;
+    assert!(now != last && now != 0, "{}", phone.window.screen);
+    // It stays where the user goes, also when the view is drawn again.
+    phone.write("z", "b");
+    phone.press("First", "");
+    assert_eq!(phone.window.screen.focus, last);
+    phone.press("First", "");
+    assert_eq!(phone.window.screen.focus, now);
+
+    let said: Vec<String> = phone.window.parts().into_iter().map(|it| it.says).collect();
+    for name in ["First name", "Last name", "Remove the last name"] {
+        assert!(said.iter().any(|it| it == name), "{said:?}");
+    }
+}
+
+/// The form of `plugins/form.drip` in a language that is written from right to left: the engine turns each row around.
+#[test]
+fn a_form_can_go_from_right_to_left() {
+    let text = r#"
+use form.of(Trip) as trip
+type Trip { place: text, begins: time, rule place != "", "Where to?" }
+state draft = trip.draft()
+screen Plan() { trip.Form(draft) { _ => } }
+fn main() { open(Plan()) }
+"#;
+    let form = include_str!("../../../plugins/form.drip");
+    let mut phone = Phone::of(app_with(text, Some(("form", form))));
+    phone.press("Save", "");
+    assert!(phone.has("Where to?"), "{}", phone.window.screen);
+    let left = |phone: &Phone, what: &str| {
+        let part = phone.window.parts().into_iter().rev();
+        let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+        around.next().expect(what).place[0]
+    };
+    let places = |phone: &Phone| ["Choose a day", "Choose a time"].map(|it| left(phone, it));
+    let [day, time] = places(&phone);
+    assert!(day == 0 && day < time, "{}", phone.window.screen);
+    let mut event = Window::begins();
+    event[39] = 1;
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+    let [day, time] = places(&phone);
+    assert!(day == 400 - 120 && time < day, "{}", phone.window.screen);
 }
 
 #[test]

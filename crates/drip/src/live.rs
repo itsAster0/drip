@@ -577,14 +577,15 @@ fn once(
                         };
                         meter.begin(&live, call, format!("{name}({}{near})", quoted(what)));
                         let parent = |node| live.views.parent(node);
-                        let event = if types {
+                        let events = if types {
                             window.write(what, by, parent)
                         } else {
-                            window.press(what, by, parent)
+                            window.press(what, by, parent).map(|event| vec![event])
                         };
-                        if let Some(event) = &event {
+                        for event in events.iter().flatten() {
                             live.deliver(&mut said, event).expect("it's there");
-                        } else {
+                        }
+                        if events.is_none() {
                             seen.missed = Some(Missed {
                                 types,
                                 what: what.clone(),
@@ -592,7 +593,7 @@ fn once(
                                 among: vec![],
                             });
                         }
-                        asked.insert(call, Asked::Found(event.is_some()));
+                        asked.insert(call, Asked::Found(events.is_some()));
                         timers.quiet(call, *now);
                     }
                     (EVENT, _) => {

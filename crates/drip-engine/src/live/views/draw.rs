@@ -1,16 +1,17 @@
 //! Runs the views that have to be drawn, and compares what they tell with what they told before.
 
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
-use super::tree::SUBMITS;
+use super::tree::{LEAVES, SUBMITS};
 use super::*;
 use crate::layout::{Along, Changes, Event, Look, Measure, Mistake};
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::views::{Draws, Hears, Told, named};
 use std::borrow::Cow;
 
-/// Which of its functions a field has for the enter key, and which for each change.
+/// Which of its functions a field has for the enter key, which for when the user goes on, and which for each change.
 const SUBMIT: usize = 0;
-const TYPE: usize = 1;
+const LEAVE: usize = 1;
+const TYPE: usize = 2;
 
 /// From how many units across a window is wide.
 const WIDE_FROM: f32 = 600.0;
@@ -337,7 +338,7 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.submit(out, node),
-            Some(Event::Focus { node, on }) => self.focus(node, on),
+            Some(Event::Focus { node, on }) => self.focus(out, node, on),
             Some(Event::Scrolled { node, to }) => {
                 let tree = self.views.tree.as_ref().expect("it's there between frames");
                 let mut lists = self.views.lists.iter_mut().flatten();
@@ -474,7 +475,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
-    fn focus(&mut self, node: Id, on: bool) {
+    fn focus(&mut self, out: &mut impl Outside, node: Id, on: bool) {
         if on {
             self.views.focused = node;
         } else if self.views.focused == node {
@@ -493,6 +494,14 @@ impl<I: Interpreter + Draws> Live<I> {
             }
         }
         self.views.tree = Some(tree);
+        let heard = self.views.heard_by(node);
+        let Some((v, line, _)) = heard.filter(|it| !on && it.2 == Means::Input) else {
+            return;
+        };
+        if self.views.view(v).tale.is_true(line as usize, LEAVES) {
+            self.call_at(out, (v, line), LEAVE, CALL, Vec::new(), false);
+            self.settle(out);
+        }
     }
 
     /// Starts an event with a function that this line of a view told, and gives its task. With `quiet`, what it changes starts no
@@ -1195,9 +1204,10 @@ impl<I: Interpreter + Draws> Live<I> {
                     let _ = tree.comes(part.node);
                 }
             }
+            let focuses = |tale: &Tale, line: u32| tale.is_true(line as usize, tree::AUTOFOCUS);
             if means == Means::Input
-                && before.is_none()
-                && self.views.told.is_true(line as usize, tree::AUTOFOCUS)
+                && focuses(&self.views.told, line)
+                && !before.is_some_and(|it| focuses(tale, it.line))
             {
                 let field = tree.kids(part.node)[0];
                 tree.set_focus(field).expect("it was just made");

@@ -1,15 +1,15 @@
-// A small form for any record, for tests of names that are made from a type.
+// A small form for any record, for tests of names that are made from a type. The real one is `plugins/form.drip`.
 
-/// `use form.of(Outing) as outing` gives `outing.Draft` with what was typed so far, `outing.start(..)`, `outing.read(draft)` and the
+/// `use pane.of(Outing) as outing` gives `outing.Draft` with what was typed so far, `outing.start(..)`, `outing.read(draft)` and the
 /// view `outing.Form(..) { new => .. }`.
 pub fn of(shape: Shape) -> text! {
   if let .Record(fields) = shape.kind { return whole(shape, fields) }
-  fail("only a record has a form")
+  fail("only a record has a pane")
 }
 
 fn whole(shape: Shape, fields: [ShapeField]) -> text! {
   for field in fields {
-    if !["text", "int", "bool"].has(field.type) { fail("a form can't show `{field.name}`, which is `{field.type}`") }
+    if !["text", "int", "bool"].has(field.type) { fail("a pane can't show `{field.name}`, which is `{field.type}`") }
   }
   let parts = [draft(fields), start(shape, fields), read(shape, fields), view_of(shape, fields)]
   return parts.join("\n")

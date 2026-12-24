@@ -19,7 +19,7 @@ fn ask(code: &str) -> Option<Place> {
         source("app", app.as_str(), false),
         source("bus", bus, false),
         source("http", http, true),
-        source("form", include_str!("plugins/form.drip"), true),
+        source("pane", include_str!("plugins/pane.drip"), true),
     ];
     at(&sources, 0, place, &maker::run)
 }
@@ -73,7 +73,7 @@ fn it_offers_the_names_that_fit() {
 
 #[test]
 fn it_offers_names_that_a_plugin_added() {
-    let before = "use form.of(Outing) as outing\ntype Outing { place: text }\n";
+    let before = "use pane.of(Outing) as outing\ntype Outing { place: text }\n";
     let wants_draft = format!("{before}fn f() -> outing.Draft {{ @ }}\n");
     assert_eq!(wants(&wants_draft).as_deref(), Some("outing.Draft"));
     assert!(fits(&wants_draft).contains(&"outing.start(..): outing.Draft".into()));

@@ -1,7 +1,7 @@
-Programs with names that a plugin adds: `use form.of(Outing) as outing`. Each has its name after `===`, then the files, and after `--- gives`
+Programs with names that a plugin adds: `use pane.of(Outing) as outing`. Each has its name after `===`, then the files, and after `--- gives`
 what `main` gives or what is wrong with it. DRIP_WRITE=1 writes these again.
 === A record: several names from one line
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text, days: int, sure: bool = false }
 fn main() -> text {
   let draft = outing.start(Outing { place: "Ooty", days: 2 })
@@ -42,17 +42,17 @@ pub type Course { name: text, day: Day }
 
 === The same line in two files gives the same types
 use other
-use form.of(other.Outing) as outing
+use pane.of(other.Outing) as outing
 fn main() -> text { other.show(outing.start(other.Outing { place: "Ooty", days: 2 })) }
 >>> other
-use form.of(Outing) as mine
+use pane.of(Outing) as mine
 pub type Outing { place: text, days: int }
 pub fn show(draft: mine.Draft) -> text { "{draft.place}, {draft.days}" }
 --- gives
 "Ooty, 2"
 
 === Names made from what other names have
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 use sample.of(outing.Draft) as drafts
 type Outing { place: text, days: int }
 fn main() -> text { drafts.many(2).map(draft => "{draft.place} {draft.days}").join(", ") }
@@ -60,7 +60,7 @@ fn main() -> text { drafts.many(2).map(draft => "{draft.place} {draft.days}").jo
 "place 0 days 0, place 1 days 1"
 
 === A record that holds what was made
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 use sample.of(Page) as pages
 type Outing { place: text, days: int }
 type Page { title: text, draft: outing.Draft }
@@ -69,29 +69,29 @@ fn main() -> text { pages.one(4).draft.place }
 "place 4"
 
 === In a circle
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text, draft: outing.Draft }
 fn main() -> text { "" }
 --- gives
 app:1:5: E058: `outing` is made from something that needs `outing` already
-  1 | use form.of(Outing) as outing
+  1 | use pane.of(Outing) as outing
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: take out of these types what this line makes
 
 === The plugin says why it can't
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text, since: time }
 fn main() -> text { "" }
 --- gives
-app:1:5: E058: `form.of<app.Outing>` can't be made: a form can't show `since`, which is `time`
-  1 | use form.of(Outing) as outing
+app:1:5: E058: `pane.of<app.Outing>` can't be made: a pane can't show `since`, which is `time`
+  1 | use pane.of(Outing) as outing
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-  form:5:8: this function writes the names
+  pane:5:8: this function writes the names
   5 | pub fn of(shape: Shape) -> text! {
     |        ^^
 
 === A name that isn't there
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text }
 fn main() -> text { outing.starts(Outing { place: "" }).place }
 --- gives
@@ -101,7 +101,7 @@ app:3:28: E006: There is no `starts` in `outing`
   Fix: write `outing.start`
 
 === A wrong value for what was made
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text }
 fn main() -> text { outing.start("a").place }
 --- gives
@@ -122,23 +122,23 @@ app:3:27: E004: `marks.made_0` is private to its file
     |    ^^^^^^
 
 === The line brings no other names of the plugin
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text }
-fn main() -> text { form.of(1) }
+fn main() -> text { pane.of(1) }
 --- gives
-app:3:21: E006: There is no name called `form`
-  3 | fn main() -> text { form.of(1) }
+app:3:21: E006: There is no name called `pane`
+  3 | fn main() -> text { pane.of(1) }
     |                     ^^^^
-  Fix: add `use form` at the top of the file
+  Fix: add `use pane` at the top of the file
 
 === A name that is there already
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text }
 fn outing() -> int { 1 }
 fn main() -> text { "" }
 --- gives
 app:1:24: E005: There are two things called `outing`
-  1 | use form.of(Outing) as outing
+  1 | use pane.of(Outing) as outing
     |                        ^^^^^^
   app:3:4: the first one is here
   3 | fn outing() -> int { 1 }
@@ -146,24 +146,24 @@ app:1:24: E005: There are two things called `outing`
   Fix: give one of them another name
 
 === A type that isn't there gives one message
-use form.of(Outin) as outing
+use pane.of(Outin) as outing
 type Outing { place: text }
 fn main() -> text { outing.start(Outing { place: "" }).place }
 --- gives
 app:1:13: E006: There is no type called `Outin`
-  1 | use form.of(Outin) as outing
+  1 | use pane.of(Outin) as outing
     |             ^^^^^
   Fix: write `Outing`
 
 === A plugin that isn't there
-use forms.of(Outing) as outing
+use panes.of(Outing) as outing
 type Outing { place: text }
 fn main() -> text { outing.start(Outing { place: "" }).place }
 --- gives
-app:1:5: E002: There is no file or plugin called `forms`
-  1 | use forms.of(Outing) as outing
+app:1:5: E002: There is no file or plugin called `panes`
+  1 | use panes.of(Outing) as outing
     |     ^^^^^
-  Fix: make the file `forms.drip`, or add the plugin `forms`
+  Fix: make the file `panes.drip`, or add the plugin `panes`
 
 === A function that can't make names
 use some.of(Outing) as outing
@@ -287,7 +287,7 @@ pub fn of(shape: Shape) -> text { "pub fn as_text(it: {shape.name}) -> text \{ s
 "app.Outing(place='Ooty')"
 
 === A call with a dot finds what was made
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { place: text }
 fn main() -> text {
   let draft = outing.start(Outing { place: "Ooty" })
@@ -298,32 +298,32 @@ fn main() -> text {
 "Ooty"
 
 === Written without a name for it
-use form.of(Outing)
+use pane.of(Outing)
 type Outing { place: text }
 fn main() -> text { "" }
 --- gives
 app:1:20: E001: Expected `as` and a name for what is made, but found the end of the line
-  1 | use form.of(Outing)
+  1 | use pane.of(Outing)
     |                    ^
-  Fix: write `use form.of(..) as name`
+  Fix: write `use pane.of(..) as name`
 
 === Written without a type
-use form.of() as outing
+use pane.of() as outing
 fn main() -> text { "" }
 --- gives
 app:1:12: E001: There is no type or screen here to make something from
-  1 | use form.of() as outing
+  1 | use pane.of() as outing
     |            ^^
-  Fix: write it in the brackets of `use form.of(..) as name`
+  Fix: write it in the brackets of `use pane.of(..) as name`
 
 === Only one name of a file
-use form.of
+use pane.of
 fn main() -> text { "" }
 --- gives
 app:1:10: E001: `use` brings a whole file, and not only `of`
-  1 | use form.of
+  1 | use pane.of
     |          ^^
-  Fix: write `use form` and then `form.of`
+  Fix: write `use pane` and then `pane.of`
 
 === A type that holds another type each time
 use some.of(Outing) as outing
@@ -336,7 +336,7 @@ pub fn of(shape: Shape) -> text { "pub fn count() -> int \{ {shape.types.len} }"
 "it has an end"
 
 === A mistake in the app beside a name that can't be made gives both
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 type Outing { since: time }
 fn main() -> text { outing.start(1).place + 1 }
 fn other() -> int { "a" }
@@ -344,15 +344,15 @@ fn other() -> int { "a" }
 app:4:21: E010: `"a"` is a `text`, but this function gives an `int`
   4 | fn other() -> int { "a" }
     |                     ^^^
-app:1:5: E058: `form.of<app.Outing>` can't be made: a form can't show `since`, which is `time`
-  1 | use form.of(Outing) as outing
+app:1:5: E058: `pane.of<app.Outing>` can't be made: a pane can't show `since`, which is `time`
+  1 | use pane.of(Outing) as outing
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^
-  form:5:8: this function writes the names
+  pane:5:8: this function writes the names
   5 | pub fn of(shape: Shape) -> text! {
     |        ^^
 
 === Two lines with the same name
-use form.of(Outing) as outing
+use pane.of(Outing) as outing
 use sample.of(Outing) as outing
 type Outing { place: text }
 fn main() -> text { "" }
@@ -361,6 +361,6 @@ app:2:26: E005: There are two things called `outing`
   2 | use sample.of(Outing) as outing
     |                          ^^^^^^
   app:1:24: the first one is here
-  1 | use form.of(Outing) as outing
+  1 | use pane.of(Outing) as outing
     |                        ^^^^^^
   Fix: give one of them another name

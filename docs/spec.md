@@ -714,7 +714,8 @@ as in the first value of a state.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
 - `tap { }` makes the part around it react to a tap.
 - `list(items) { item => .. }` builds only the rows that can be seen.
-- `input(value: name) { new => name = new }` shows a text field.
+- `input(value: name) { new => name = new }` shows a text field. `leave` is a function for when the user goes on to something else, and `about` what a screen reader calls
+  it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
 
 ## Built-in parts
@@ -991,7 +992,8 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.
-- The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
+- The result is private when something in an input can be, such as a field, and in a function for any type always. Only a result with the same `T` in it, such as `-> T` or
+  `-> Draft<T>`, isn't: there the fields say it themselves.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
 - `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
 
