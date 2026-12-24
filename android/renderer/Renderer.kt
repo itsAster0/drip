@@ -1,5 +1,6 @@
 package drip.renderer
 
+import android.annotation.TargetApi
 import android.app.Activity
 import android.graphics.Color
 import android.os.Build
@@ -7,6 +8,8 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.nio.ByteBuffer
@@ -64,10 +67,19 @@ class Renderer(
             event.actionMasked == MotionEvent.ACTION_SCROLL && view.dispatchGenericMotionEvent(event)
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            val back = OnBackInvokedCallback(::back)
+            val back = if (Build.VERSION.SDK_INT >= 34) gesture() else OnBackInvokedCallback(::back)
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
             forget = { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
         }
+    }
+
+    /** From Android 14 on the page can follow the finger. A back without a finger only goes through. */
+    @TargetApi(34)
+    internal fun gesture() = object : OnBackAnimationCallback {
+        override fun onBackStarted(event: BackEvent) = screen.back.begin(event.swipeEdge == BackEvent.EDGE_RIGHT)
+        override fun onBackProgressed(event: BackEvent) = screen.back.go(event.progress)
+        override fun onBackCancelled() = screen.back.giveUp()
+        override fun onBackInvoked() = screen.back.goThrough()
     }
 
     /** Dark letters in Android's bars on a light page. */

@@ -50,6 +50,7 @@ internal class Screen(
     val scrolled = ArrayList<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
     val movers = Movers()
+    val back = BackGesture(movers, events)
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false

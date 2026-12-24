@@ -307,6 +307,11 @@ impl Window {
         }
         let mut bytes = vec![1];
         bytes.extend(node.to_le_bytes());
+        // In the middle, as someone does who can't aim.
+        let [_, _, width, height] = self.screen.nodes[&node].place;
+        for size in [width, height] {
+            bytes.extend((size as f32 / 2.0).to_le_bytes());
+        }
         Some(bytes)
     }
 

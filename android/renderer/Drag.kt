@@ -31,8 +31,18 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
     private var fromX = 0f
     private var fromY = 0f
     private val across = axes == DRAG_ACROSS
-    private val backX = Spring(screen.movers) { put(it, y) }
-    private val backY = Spring(screen.movers) { put(x, it) }
+    private val backX = Spring(screen.movers, ::arrive) { put(it, y) }
+    private val backY = Spring(screen.movers, ::arrive) { put(x, it) }
+
+    /** A finger let go of it, and it isn't in its place yet. */
+    private var goes = false
+
+    private fun arrive() {
+        if (!goes || backX.on || backY.on) return
+        goes = false
+        box.node?.let(screen.events::arrives)
+    }
+
     private var places = FloatArray(0)
     private var at = 0
 
@@ -67,9 +77,10 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
         val toX = if (across) place else 0f
         val toY = if (across) 0f else place
         // Nobody sees it without anything that follows.
-        if (box.followers.isEmpty() || !ValueAnimator.areAnimatorsEnabled()) return put(toX, toY)
+        if (box.followers.isEmpty() || !ValueAnimator.areAnimatorsEnabled()) put(toX, toY)
         if (x != toX) backX.go(x, toX, speedX)
         if (y != toY) backY.go(y, toY, speedY)
+        arrive()
     }
 
     /** The finger is gone, or never moved it. */
@@ -78,12 +89,14 @@ internal class Drag(private val box: BoxPart, private val screen: Screen, val ax
             at = places.next(if (across) x else y, if (across) speedX else speedY, slowest)
             box.node?.let { screen.events.rests(it, at) }
         }
+        goes = true
         glide(speedX, speedY)
     }
 
     private fun limited(place: Float) = if (places.isEmpty()) place else place.coerceIn(places.first(), places.last())
 
     fun stop() {
+        goes = false
         backX.stop()
         backY.stop()
         put(0f, 0f)

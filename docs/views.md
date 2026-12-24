@@ -70,7 +70,7 @@ new one would change the interpreter, the model and the format.
   doesn't hang.
 
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
-the open screens in a row and draws only the last one, and the one below while a finger drags back.
+the open screens in a row and draws only the last one, and the one below while [a finger drags back](screen.md#the-back-gesture).
 
 **`ask(Sure())`** tells the engine to open the screen, and then waits for the effect `screen.answer`. `back(true)` tells the answer: a record with
 the slots of a `bool?`, which the engine keeps for a moment and gives on as it is. So any type can be an answer.
@@ -197,6 +197,7 @@ state, updates and closing work as for any view, and there is little that is new
 | `tap { }` | The part around it takes taps, as with a `tap` in the view itself |
 | `look { }` | One line for each value. It counts after what the view writes at the part, and before the look of the part. The behaviour written last comes first |
 | `drag(.Sideways)` | The part around it hears a finger that goes this way |
+| `tap_at { spot => .. }` | As `tap`, for a block that needs the place: `spot.x` and `spot.y`, and how large the part is. For five stars or a colour to pick. It works in any view |
 | `action("Remove") { }` | [Another way](screen.md#another-way-than-a-swipe) to do the same, by name: in the menu of a long press, and in that of a screen reader. It works in any view |
 | `on ..` | Its block as a function, and when to call it. Any view can have one |
 
@@ -424,6 +425,7 @@ pub behavior Sheet(closed: () -> nil) {
 | `drag.follow(points)`, `move: drag.x`, `move_down: drag.y` | A track over how far the finger went, and the way of the finger itself |
 | `at: if busy { 1 } else { 0 }` | For a `drag` with `rest`: at which of these places the script wants it. Another number goes there. After a finger, it goes back there when the block of `on drag.end` is over, as a field shows its `value` again |
 | `rest: [0, 320, 640]` | The renderer takes the next place in the way of the finger, moves there with a spring and tells which |
+| `on drag.rested { place => }` | The part has come all the way to its place. `on drag.end` runs before that, when the finger lets go, so most need only that one |
 | `pager(items, at) { at => .. } { item => .. }` | Pages next to each other. The block hears where a finger brought it, and another `at` goes there |
 
 - **[The renderer does the rest](screen.md#what-moves-without-the-engine)**, so nothing runs in a frame, and a test on the emulator counts that. `less_motion` leaves out
@@ -488,6 +490,6 @@ the last one, the app is left.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
-- **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
+- **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.

@@ -19,7 +19,7 @@ impl Tree {
             speed[0] = -speed[0];
         }
         let id = match event {
-            Event::Back => return Ok(Some(event)),
+            Event::Back | Event::Backs { .. } => return Ok(Some(event)),
             Event::Window(ref window) => {
                 self.set_window(
                     window.width,
@@ -31,8 +31,9 @@ impl Tree {
                 self.set_covered([left, top, right, bottom.max(window.keyboard)]);
                 return Ok(Some(event));
             }
-            Event::Tap(node) | Event::Long(node) | Event::Submit(node) => node,
-            Event::Drag { node, .. }
+            Event::Long(node) | Event::Submit(node) | Event::Arrives(node) => node,
+            Event::Tap { node, .. }
+            | Event::Drag { node, .. }
             | Event::Scrolled { node, .. }
             | Event::Typed { node, .. }
             | Event::Focus { node, .. }
@@ -50,10 +51,12 @@ impl Tree {
         }
         let scrolls = matches!(kind, Some(Kind::Scroll { .. }));
         let bits = match event {
-            Event::Tap(_) => hears::TAP,
+            Event::Tap { .. } => hears::TAP,
             Event::Long(_) => hears::LONG,
             Event::Drag { .. } => hears::DRAG_ACROSS | hears::DRAG_DOWN,
-            Event::Rests { .. } if !scrolls => hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Event::Rests { .. } | Event::Arrives(_) if !scrolls => {
+                hears::DRAG_ACROSS | hears::DRAG_DOWN
+            }
             Event::Scrolled { .. } => hears::SCROLLING,
             _ => 0,
         };
@@ -80,6 +83,10 @@ impl Tree {
             return Ok(None);
         }
         match &mut event {
+            // From where reading begins, as for everything that the tree places.
+            Event::Tap { at, .. } if self.right_to_left => {
+                at[0] = self.nodes[n].size[0] as f32 - at[0];
+            }
             Event::Rests { place, .. } => match self.rests(n, *place) {
                 Some(at) => *place = at as u16,
                 None => return Ok(None),

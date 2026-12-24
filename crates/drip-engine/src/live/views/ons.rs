@@ -21,7 +21,7 @@ pub(super) enum When {
     Change,
     /// When an effect sends something.
     Sent,
-    /// When a finger does something: 0 begins, 1 moves, 2 ends.
+    /// When a finger does something: 0 begins, 1 moves, 2 ends, 3 the part has come to rest.
     Drag,
 }
 
@@ -44,6 +44,7 @@ const PLACE: usize = 4;
 /// Which `on drag.moved` it is.
 const MOVED: i64 = 1;
 const ENDED: i64 = 2;
+const RESTED: i64 = 3;
 
 impl When {
     /// Where the name of the start that calls its block is.
@@ -367,6 +368,22 @@ impl<I: Interpreter + Draws> Live<I> {
             false
         });
         self.views.let_go = let_go;
+    }
+
+    /// The renderer has moved the part all the way to its place.
+    pub(super) fn arrived(&mut self, out: &mut impl Outside, node: Id) {
+        let tree = self.views.tree.as_ref().expect("it's there between frames");
+        let unit = f64::from(tree.unit()).max(f64::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or_default();
+        let [width, height] = size.map(|it| f64::from(it.max(1)) / unit);
+        let place = tree.rest(node).map_or(0, |it| it.at);
+        for drag in self.views.dragged(node) {
+            // One without places is back where it began.
+            let at = drag.rests.get(place).copied().unwrap_or(0.0);
+            let [x, y] = if drag.upright { [0.0, at] } else { [at, 0.0] };
+            let record = Value::Record([x, y, width, height].map(Value::Num).to_vec());
+            self.tell_drag(out, &drag, RESTED, &[record, Value::Num(at)]);
+        }
     }
 
     fn tell_drag(&mut self, out: &mut impl Outside, drag: &Dragged, which: i64, value: &[Value]) {

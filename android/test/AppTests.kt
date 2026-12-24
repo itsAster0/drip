@@ -644,6 +644,39 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
+    "attendance: the page follows the back gesture, and the one below can be seen" to {
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            shows("Can skip 2")
+            press("Operating Systems")
+            until("the detail") { renderer.view.words() == listOf("Operating Systems") }
+            fun page() = (renderer.view as android.view.ViewGroup).run { getChildAt(childCount - 1) }
+            // What Android calls while a finger comes in from the edge.
+            val gesture = renderer.gesture()
+            fun at(part: Float) = android.window.BackEvent(40f, 900f, part, android.window.BackEvent.EDGE_LEFT)
+            main { gesture.onBackStarted(at(0f)) }
+            shows("Can skip 2")
+            val blocks = AtomicInteger()
+            DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+            main { gesture.onBackProgressed(at(0.5f)) }
+            same(true, main { page().scaleX } in 0.94f..0.96f, "half of the way")
+            same(true, main { page().translationX } > 0f, "aside")
+            same(0, blocks.get(), "events and blocks")
+            shot("attendance-back")
+            DemoActivity.watch = null
+            main { gesture.onBackCancelled() }
+            until("the page alone") { renderer.view.words() == listOf("Operating Systems") && page().scaleX == 1f }
+            main {
+                gesture.onBackStarted(at(0f))
+                gesture.onBackProgressed(at(0.8f))
+            }
+            shows("Can skip 2")
+            main { gesture.onBackInvoked() }
+            until("the end of the detail") { renderer.view.words().let { "Can skip 2" in it } && (renderer.view as android.view.ViewGroup).childCount == 1 }
+            same(false, finishing)
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+        }
+    },
+
     "views: a native view gets its text, tells of a tap, and goes away" to {
         // On the main thread, as `until` calls it.
         fun note() = renderer.view.parts().filterIsInstance<TextView>().firstOrNull { it.text.startsWith("note ") }

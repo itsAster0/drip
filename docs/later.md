@@ -261,7 +261,7 @@ always has a target, so no frame waits for the engine. Given up on purpose: any 
 | 2 | Several steps, and rows one after another | A badge that grows from 0 to 1.2, then back to 1 | Version 1, as a track |
 | 3 | What follows a finger or scrolling | A header fades while the list scrolls from 0 to 120 | Version 1, as a track. Sheets, pull to refresh and headers that shrink need it |
 | 4 | A function of your own | `fn wobble(t: num) -> num { sin(t * 12) * (1 - t) * 8 }` | Version 1, as a track |
-| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. It needs `go` and the back gesture first |
+| 5 | A part that two screens share, found by its key | The picture in a row grows into the one on the next screen | Later. `go` and the [back gesture](screen.md#the-back-gesture) are there |
 | 6 | Shapes in a `canvas` that change | A ring that fills, a line that is drawn | Later, the length of a line first. It's a track too |
 | 7 | Views of plugins with their own motion | Lottie, Rive, shaders, video | Step 10, as any native view |
 

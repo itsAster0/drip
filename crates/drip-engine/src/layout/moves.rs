@@ -30,12 +30,14 @@ pub enum Along {
     FingerDown(Id),
     /// How far this scroll is from its left or its top, in pixels.
     Scroll(Id),
+    /// How far the phone's back gesture is, from 0 to 1.
+    Back,
 }
 
 impl Along {
     fn source(self) -> Option<Id> {
         match self {
-            Along::Time(_) => None,
+            Along::Time(_) | Along::Back => None,
             Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => Some(id),
         }
     }
@@ -72,6 +74,7 @@ impl Wire for Follow {
             Along::FingerAcross(id) => (1, id),
             Along::FingerDown(id) => (2, id),
             Along::Scroll(id) => (3, id),
+            Along::Back => (4, 0),
         };
         kind.put(out);
         source.put(out);
@@ -96,6 +99,7 @@ impl Wire for Follow {
             1 => Along::FingerAcross(source),
             2 => Along::FingerDown(source),
             3 => Along::Scroll(source),
+            4 => Along::Back,
             _ => return r.wrong(at, "an unknown way of a track"),
         };
         let again = bool::get(r)?;

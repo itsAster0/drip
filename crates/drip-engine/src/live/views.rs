@@ -79,6 +79,8 @@ enum Means {
     /// A native view of a plugin.
     Phone,
     Tap,
+    /// The same, for a block that gets the place.
+    TapAt,
     /// What the part around it is.
     Says,
     /// A look for the part around it.
@@ -118,7 +120,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 48] = {
+const MEANS: [(&str, Means); 49] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -142,6 +144,7 @@ const MEANS: [(&str, Means); 48] = {
         ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
         ("draw.tap", Means::Tap),
+        ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
@@ -361,6 +364,10 @@ pub struct Views {
     trails: Vec<Trails>,
     /// The page that each pager was told last, and the place of a drag. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
+    /// The back gesture that goes on, and whether it came from the right. The screen below can be seen then.
+    peeks: Option<bool>,
+    /// Where the last tap was, and how large its part is.
+    spot: [f64; 4],
     /// Parts that a finger has let go of, until every block that hears of it is over.
     let_go: Vec<Id>,
     /// Fields that someone typed into, and the task that hears of it.
@@ -421,6 +428,8 @@ impl Views {
             slid: None,
             trails: Vec::new(),
             paged: Vec::new(),
+            peeks: None,
+            spot: [0.0; 4],
             let_go: Vec::new(),
             typing: Vec::new(),
             focused: NONE,

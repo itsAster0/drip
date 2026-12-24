@@ -112,7 +112,7 @@ One block for each event. It starts with a `u8`:
 
 | Nr | Event | Values |
 |---|---|---|
-| 1 | `tap` | node |
+| 1 | `tap` | node, x, y `f32` from the left and the top of the box. The middle when it came from a keyboard or a screen reader |
 | 2 | `long` | node |
 | 3 | `drag` | node, state `u8` (0 begins, 1 moves, 2 ends, 3 taken away), x, y `f32` since it began, speed x, y `f32` in pixels a second |
 | 4 | `scrolled` | node, x, y `i32`. At most once for each frame |
@@ -125,6 +125,8 @@ One block for each event. It starts with a `u8`:
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
 | 12 | `link` | node, link `u16`. A tap on a link in a text |
 | 13 | `offer` | node, which `u8`. One of the names of `offers`, where the first is 0 |
+| 14 | `backs` | on `bool`, from the right `bool`. The phone's back gesture begins, or was given up and the page is in its place again. `back` comes when the user goes through with it |
+| 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
 
 ## Lists
 
@@ -148,7 +150,7 @@ the place on the way `f32` and the value there `f32`.
 | 1 | Scale | 1 | How far a finger has moved a `box` to the right, and where that box rests | Node |
 | 2 | Pixels to the right | 2 | The same down | Node |
 | 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
-| 4 | Degrees, clockwise | | | |
+| 4 | Degrees, clockwise | 4 | How far the back gesture is, from 0 to 1 | 0 |
 
 - Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
   point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
@@ -170,6 +172,23 @@ finger can't pull it past the first or the last one.
   isn't all the way open goes there first.
 
 A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
+
+## The back gesture
+
+From Android 14 on the page follows the finger that comes in from the edge, and the one below can be seen.
+
+1. The renderer sends `backs`. The engine draws the page below, under the other one, and lets that one follow the gesture: to nine tenths of its size and a little
+   aside. That is a `follow` along 4, so no frame waits for the engine.
+2. When the user gives up, the renderer brings the page back by a spring, and then sends `backs` again. The page below goes, and keeps its state.
+3. When the user goes through with it, `back` comes as ever. The page fades from where it is, and the one below is there already.
+
+- **A page that is only seen this way starts no fetch**, because it's still under another one.
+- What lies over a page, such as a dialog, just closes. On the last page nothing follows: Android shows its home below only
+  for an app that never hears of a back.
+- Before Android 14, and for a back by a key, there is only `back`.
+
+**`arrives` is the only end of a motion that is sent.** How long all others take is known to the [engine's own clock](views.md#coming-going-and-changing). Only a part that a
+finger let go of moves by a spring that begins with the speed of that finger.
 
 ## Links in a text
 

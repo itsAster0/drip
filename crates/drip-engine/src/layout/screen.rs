@@ -197,7 +197,7 @@ impl Screen {
                 let nodes: Vec<Id> = self.nodes.keys().copied().collect();
                 for node in self.nodes.values_mut() {
                     node.follows.retain(|it| match it.along {
-                        Along::Time(_) => true,
+                        Along::Time(_) | Along::Back => true,
                         Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => {
                             nodes.binary_search(&id).is_ok()
                         }
@@ -274,7 +274,7 @@ impl Screen {
                     let at = r.at;
                     let follow = Follow::get(r)?;
                     let (source, part) = match follow.along {
-                        Along::Time(_) => (id, 1),
+                        Along::Time(_) | Along::Back => (id, 1),
                         Along::FingerAcross(id) | Along::FingerDown(id) => (id, 1),
                         Along::Scroll(id) => (id, 6),
                     };

@@ -635,7 +635,11 @@ impl Wire for Motion {
 /// What the user or the phone did: one block of `deliver`.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Event {
-    Tap(u32),
+    /// Where it was, from the left and the top of the box. Without a finger it's the middle.
+    Tap {
+        node: u32,
+        at: [f32; 2],
+    },
     Long(u32),
     /// How far since it began, and the speed in pixels a second.
     Drag {
@@ -680,13 +684,23 @@ pub enum Event {
         node: u32,
         which: u8,
     },
+    /// The phone's back gesture begins, or was given up. When the user goes through with it, `Back` comes.
+    Backs {
+        on: bool,
+        from_right: bool,
+    },
+    /// A part that a finger let go of has come to its place.
+    Arrives(u32),
 }
 
 impl Event {
     pub fn read(bytes: &[u8]) -> Result<Event, Mistake> {
         let r = &mut Reader::new(bytes);
         let event = match u8::get(r)? {
-            1 => Event::Tap(Wire::get(r)?),
+            1 => Event::Tap {
+                node: Wire::get(r)?,
+                at: Wire::get(r)?,
+            },
             2 => Event::Long(Wire::get(r)?),
             3 => Event::Drag {
                 node: Wire::get(r)?,
@@ -743,6 +757,11 @@ impl Event {
                 node: Wire::get(r)?,
                 which: Wire::get(r)?,
             },
+            14 => Event::Backs {
+                on: Wire::get(r)?,
+                from_right: Wire::get(r)?,
+            },
+            15 => Event::Arrives(Wire::get(r)?),
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

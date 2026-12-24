@@ -1368,7 +1368,7 @@ impl Checker<'_> {
                     && let Target::Decl(to) = call.to
                     && matches!(self.decls[to].kind, DeclKind::View(_))
                     && !(self.decls[to].file == self.language
-                        && ["tap", "says", "action"].contains(&&*self.decls[to].name))
+                        && ["tap", "tap_at", "says", "action"].contains(&&*self.decls[to].name))
                 {
                     found.push((decl.file, value.span, self.decls[to].name.clone()));
                 }

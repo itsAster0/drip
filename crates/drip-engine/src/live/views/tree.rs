@@ -37,6 +37,9 @@ const IS_OFF: usize = 3;
 
 /// The words of a text and a link, and the name of an action.
 const WORDS: usize = 2;
+/// The start for the block of a `tap_at`, after the block.
+pub(super) const SPOT: usize = 3;
+
 /// Whether a text is bold.
 const BOLD: usize = 3;
 
@@ -280,6 +283,53 @@ impl Views {
                 self.dress(tree, v);
             }
         }
+    }
+
+    /// While the phone's back gesture goes on, the page moves a little aside and gets smaller, and the one below can be seen. The renderer
+    /// moves it alone.
+    pub(super) fn follow_back(&mut self, tree: &mut Tree, top: u32, below: Option<u32>) {
+        let root = self.view(top).root;
+        let mut look = Look {
+            fill: self.looks.color_of(0, named("page")),
+            ..Look::default()
+        };
+        let mut follows = Vec::new();
+        let mut ways = Ways::default();
+        if let (Some(below), Some(from_right)) = (below, self.peeks) {
+            let own = self.view(below).root;
+            let place = |tree: &Tree, node| tree.kids(WINDOW).iter().position(|it| *it == node);
+            if place(tree, own) > place(tree, root) {
+                let at = place(tree, root).expect("the page is in the window");
+                tree.insert(WINDOW, at, own).expect("the window has room");
+            }
+            look.corners = [28.0 * tree.unit(); 4];
+            look.cut_off = true;
+            // The page below often has the same colour, and nobody would see where this one ends.
+            look.shadow = 32.0 * tree.unit();
+            look.shadow_color = Color::Is(0x5900_0000);
+            let width = tree.size(root).map_or(0, |it| it[0]) as f32;
+            let aside = (width * 0.05 - 8.0 * tree.unit()).max(0.0);
+            let aside = if from_right { -aside } else { aside };
+            let follow = |what, from, to| Follow {
+                what,
+                along: Along::Back,
+                again: false,
+                points: vec![[0.0, from], [1.0, to]],
+            };
+            follows = vec![
+                follow(Changes::Scale, 1.0, 0.9),
+                follow(Changes::Across, 0.0, aside),
+            ];
+            // When the user goes through with it, it fades from there.
+            ways = Ways {
+                enter: Way::None,
+                exit: Way::Fade,
+                motion: motion(tree, USUAL),
+            };
+        }
+        tree.set_look(root, Some(look)).expect("it holds others");
+        tree.set_follows(root, follows).expect("it holds others");
+        tree.set_ways(root, ways).expect("it's there");
     }
 
     /// The page that all parts of a screen are on.

@@ -6,7 +6,7 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{WHENS, number_of};
 
 /// What an `on drag.end` and the like hear, in the order in which the engine counts them.
-const DRAGS: [&str; 3] = ["began", "moved", "end"];
+const DRAGS: [&str; 4] = ["began", "moved", "end", "rested"];
 
 impl<'t> Lower<'t> {
     /// A number that this line has in every version, as the site of a part.

@@ -1447,6 +1447,11 @@ view toast_shown(message: text) {
 
 /// Makes the part around it react to a tap.
 pub view tap(run: () -> nil) { }
+/// Where a tap was, from where reading begins and from the top, and how large the part is.
+pub type Spot { x: num, y: num, width: num, height: num }
+/// The same as `tap`, for a block that needs the place: `tap_at { spot => stars = ceil(5 * spot.x / spot.width) }`. A screen reader and a keyboard tap
+/// in the middle, so say with `says` what it is, or give them another way.
+pub view tap_at(run: (Spot) -> nil) { }
 /// Another way to what a finger does to the part around it, such as `action("Remove") { away() }` next to a swipe. A screen reader and a
 /// long press offer all of them by their names.
 pub view action(name: text, run: () -> nil) { }
@@ -1462,6 +1467,8 @@ pub fn began(self: Drag) -> Event<nil> { }
 pub fn moved(self: Drag) -> Event<nil> { }
 /// Where it came to rest, or how far it was when there are no such places.
 pub fn end(self: Drag) -> Event<num> { }
+/// The part has moved all the way to where `end` said that it comes to rest.
+pub fn rested(self: Drag) -> Event<num> { }
 /// A value for each of these places of the finger. Between two of them it's mixed, and outside it stays.
 pub fn follow(self: Drag, points: [int: num]) -> Moving { }
 // The compiler calls this one, with the number that the engine finds the drag by.

@@ -1534,7 +1534,7 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
             dropped.extend(before.iter().filter(|&&id| tree.known(id).is_err()));
             for id in &dropped {
                 assert!(!screen.nodes.contains_key(id), "a number came back");
-                let tap = [&[1], &id.to_le_bytes()[..]].concat();
+                let tap = tap(*id);
                 assert_eq!(tree.deliver(&tap), Ok(None));
             }
             let (mut new, pairs) = copy(&tree);
@@ -2200,7 +2200,21 @@ fn events() -> Vec<(Vec<u8>, Event)> {
         right_to_left: true,
     };
     vec![
-        ([&[1][..], &five].concat(), Event::Tap(5)),
+        (
+            [&[1][..], &five, &one, &half].concat(),
+            Event::Tap {
+                node: 5,
+                at: [1.0, 0.5],
+            },
+        ),
+        (
+            vec![14, 1, 0],
+            Event::Backs {
+                on: true,
+                from_right: false,
+            },
+        ),
+        ([&[15][..], &five].concat(), Event::Arrives(5)),
         ([&[2][..], &five].concat(), Event::Long(5)),
         (
             [&[3][..], &five, &[1], &one, &half, &half, &one].concat(),
@@ -2417,7 +2431,7 @@ fn speed() {
 }
 
 fn tap(id: Id) -> Vec<u8> {
-    [&[1], &id.to_le_bytes()[..]].concat()
+    [&[1], &id.to_le_bytes()[..], &[0; 8]].concat()
 }
 
 #[test]
@@ -2433,7 +2447,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
     // The renderer doesn't have it yet, so this can't be about it.
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
     tree.present(ruler).unwrap();
-    assert_eq!(tree.deliver(&tap(first)), Ok(Some(Event::Tap(first))));
+    assert_eq!(
+        tree.deliver(&tap(first)),
+        Ok(Some(Event::Tap {
+            node: first,
+            at: [0.0; 2]
+        }))
+    );
     // It is gone, and the next one is in its slot.
     tree.remove(first).unwrap();
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
@@ -2442,7 +2462,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
     assert_eq!(slot(first), slot(second));
     tree.present(ruler).unwrap();
     assert_eq!(tree.deliver(&tap(first)), Ok(None));
-    assert_eq!(tree.deliver(&tap(second)), Ok(Some(Event::Tap(second))));
+    assert_eq!(
+        tree.deliver(&tap(second)),
+        Ok(Some(Event::Tap {
+            node: second,
+            at: [0.0; 2]
+        }))
+    );
     assert_eq!(tree.set_hears(first, 0), Err(Refused::NoNode));
     // The numbers come round without touching the slot of another node.
     let mut last = second;
@@ -2453,7 +2479,13 @@ fn an_event_reaches_only_the_node_it_was_for() {
         tree.present(ruler).unwrap();
         assert_eq!(slot(last), slot(first));
     }
-    assert_eq!(tree.deliver(&tap(last)), Ok(Some(Event::Tap(last))));
+    assert_eq!(
+        tree.deliver(&tap(last)),
+        Ok(Some(Event::Tap {
+            node: last,
+            at: [0.0; 2]
+        }))
+    );
 
     tree.set_hears(last, hears::LONG).unwrap();
     assert_eq!(tree.deliver(&tap(last)), Ok(None));

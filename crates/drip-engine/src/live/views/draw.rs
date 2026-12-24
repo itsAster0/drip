@@ -6,6 +6,7 @@ use super::*;
 use crate::layout::{Along, Changes, Event, Look, Measure, Mistake};
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::views::{Draws, Hears, Told, named};
+use std::borrow::Cow;
 
 /// Which of its functions a field has for the enter key, and which for each change.
 const SUBMIT: usize = 0;
@@ -143,6 +144,9 @@ impl<I: Interpreter> Live<I> {
     /// Closes one of the open screens, and gives its answer to whoever waits for that.
     fn close_screen(&mut self, out: &mut impl Outside, at: usize, answer: Option<Held>) {
         let screen = self.views.screens.remove(at);
+        if at == self.views.screens.len() {
+            self.views.peeks = None;
+        }
         self.drop_view(out, screen.view);
         self.views.bury();
         if let Some(call) = screen.call {
@@ -293,7 +297,13 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn deliver(&mut self, out: &mut impl Outside, bytes: &[u8]) -> Result<(), Mistake> {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         match tree.deliver(bytes)? {
-            Some(Event::Tap(node)) => self.tap(out, node),
+            Some(Event::Tap { node, at }) => self.tap(out, node, at),
+            Some(Event::Backs { on, from_right }) => {
+                // What lies over a screen just closes.
+                let shows = on && self.views.screens.len() > 1 && self.views.on_top().is_none();
+                self.views.peeks = shows.then_some(from_right);
+            }
+            Some(Event::Arrives(node)) => self.arrived(out, node),
             Some(Event::Back) => match self.views.on_top() {
                 Some(node) => self.call_part(out, node, 0),
                 None => {
@@ -341,7 +351,7 @@ impl<I: Interpreter + Draws> Live<I> {
         Ok(())
     }
 
-    fn tap(&mut self, out: &mut impl Outside, node: Id) {
+    fn tap(&mut self, out: &mut impl Outside, node: Id, at: [f32; 2]) {
         if self
             .views
             .heard_by(node)
@@ -353,6 +363,11 @@ impl<I: Interpreter + Draws> Live<I> {
             field.map(|field| tree.set_focus(field));
             return;
         }
+        let tree = self.views.tree.as_ref().expect("it's there between frames");
+        let unit = tree.unit().max(f32::MIN_POSITIVE);
+        let size = tree.size(node).unwrap_or_default().map(|it| it as f32);
+        let spot = [at[0], at[1], size[0], size[1]].map(|it| f64::from(it / unit));
+        self.views.spot = spot;
         // The only function that it was told.
         self.call_part(out, node, 0);
     }
@@ -384,7 +399,18 @@ impl<I: Interpreter + Draws> Live<I> {
             // One of them can close the screen that the others are on.
             let place = self.views.all_heard_by(node).nth(at);
             let Some(place) = place else { break };
-            if let Some(task) = self.call_at(out, place, which, CALL, Vec::new(), false) {
+            let (start, inputs) = if self.views.means_of(place.0, place.1) == Means::TapAt {
+                let tale = &self.views.view(place.0).tale;
+                let spot = self.views.spot.map(Value::Num).to_vec();
+                (
+                    Cow::Owned(tale.text(place.1 as usize, tree::SPOT).to_owned()),
+                    vec![Value::Record(spot)],
+                )
+            } else {
+                // Without a copy, because a tap that is warm asks for no memory.
+                (Cow::Borrowed(CALL), Vec::new())
+            };
+            if let Some(task) = self.call_at(out, place, which, &start, inputs, false) {
                 self.views.busy.push((node, task));
             }
         }
@@ -554,14 +580,26 @@ impl<I: Interpreter + Draws> Live<I> {
             return Ok(());
         };
         let (top, others) = (top.view, others.len());
+        if others == 0 {
+            self.views.peeks = None;
+        }
+        let below = self
+            .views
+            .peeks
+            .map(|_| self.views.screens[others - 1].view);
         for at in 0..others {
             let screen = self.views.screens[at].view;
-            self.views.sleep(tree, screen);
+            if Some(screen) != below {
+                self.views.sleep(tree, screen);
+            }
         }
-        if self.views.view(top).root == NONE {
-            let page = self.views.page(tree);
-            self.views.view_mut(top).root = page;
+        for screen in below.into_iter().chain([top]) {
+            if self.views.view(screen).root == NONE {
+                let page = self.views.page(tree);
+                self.views.view_mut(screen).root = page;
+            }
         }
+        self.views.follow_back(tree, top, below);
         self.views.coming = tree.is_made(self.views.view(top).root);
         let toast = self.views.toast.map(|it| it.0.view);
         if let Some(toast) = toast {
@@ -569,7 +607,7 @@ impl<I: Interpreter + Draws> Live<I> {
         }
         for _ in 0..ROUNDS {
             self.mark();
-            for v in [Some(top), toast].into_iter().flatten() {
+            for v in [Some(top), below, toast].into_iter().flatten() {
                 self.redraw(out, tree, v, false);
             }
             self.views.dress_those_again(tree);
@@ -818,7 +856,10 @@ impl<I: Interpreter + Draws> Live<I> {
             let mut inside = 0;
             let parts = &self.views.view(part.of).parts;
             while let Some(one) = parts.get(inside) {
-                if matches!(one.means, Means::Tap | Means::Drag | Means::Action) {
+                if matches!(
+                    one.means,
+                    Means::Tap | Means::TapAt | Means::Drag | Means::Action
+                ) {
                     self.hear_parts(tree, part.of);
                     break;
                 }
@@ -843,9 +884,12 @@ impl<I: Interpreter + Draws> Live<I> {
             let part = views.view(v).parts[at];
             let node = match part.means {
                 Means::Button | Means::Input | Means::Above => part.node,
-                Means::Tap | Means::Drag | Means::Swipe | Means::Says | Means::Action => {
-                    views.tapped(v, at)
-                }
+                Means::Tap
+                | Means::TapAt
+                | Means::Drag
+                | Means::Swipe
+                | Means::Says
+                | Means::Action => views.tapped(v, at),
                 Means::Link => {
                     let node = if part.node == NONE {
                         views.tapped(v, at)
@@ -873,7 +917,7 @@ impl<I: Interpreter + Draws> Live<I> {
             }
             if matches!(
                 part.means,
-                Means::Button | Means::Tap | Means::Drag | Means::Action
+                Means::Button | Means::Tap | Means::TapAt | Means::Drag | Means::Action
             ) && views.is_off(v, at)
             {
                 continue;

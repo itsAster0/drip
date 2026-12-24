@@ -137,26 +137,28 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
 
     override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
 
+    private fun source(of: Follow): Source? = if (of.along == Follow.BACK) screen.back else of.source?.view as Source?
+
     fun follow(new: List<Follow>) {
-        for (it in follows) (it.source?.view as Source?)?.followers?.remove(this)
+        for (it in follows) source(it)?.followers?.remove(this)
         // What is the same goes on from where it is.
         began = LongArray(new.size) { i -> follows.indexOfFirst(new[i]::same).let { if (it < 0) NOT_YET else began[it] } }
         follows = new
         followed = 0
         for (it in new) {
             followed = followed or (1 shl it.what)
-            (it.source?.view as Source?)?.followers?.let { all -> if (this !in all) all += this }
+            source(it)?.followers?.let { all -> if (this !in all) all += this }
         }
         // A header that stays in a list has to be over the rows that pass. Android draws and touches by this, and there is no shadow.
         translationZ = if (new.any { it.source?.part == SCROLL && it.source.view === parent }) 1f else 0f
-        if (new.any { it.source == null } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
+        if (new.any { it.along == Follow.TIME } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
         moved()
     }
 
     override fun step(now: Long): Boolean {
         var goesOn = false
         for (i in follows.indices) {
-            if (follows[i].source != null) continue
+            if (follows[i].along != Follow.TIME) continue
             if (began[i] == NOT_YET) began[i] = now
             if (now - began[i] < follows[i].end) goesOn = true
             followedTo[follows[i].what] = follows[i].at((now - began[i]).toFloat())
@@ -169,10 +171,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     fun moved() {
         for (i in follows.indices) {
             val it = follows[i]
-            val source = it.source
             followedTo[it.what] = when {
                 // Whatever is gone can't be followed, and the engine says so in the same block.
-                source != null -> it.at((source.view as Source?)?.way(it.along) ?: continue)
+                it.along != Follow.TIME -> it.at(source(it)?.way(it.along) ?: continue)
                 !ValueAnimator.areAnimatorsEnabled() -> it.still
                 began[i] == NOT_YET -> it.at(0f)
                 else -> continue
@@ -405,9 +406,17 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         super.performClick()
         // Android does this only for a listener.
         playSoundEffect(SoundEffectConstants.CLICK)
-        node?.let(screen.events::tap)
+        // A keyboard and a screen reader tap in the middle.
+        val (x, y) = if (tapped) tapX to tapY else width / 2f to height / 2f
+        tapped = false
+        node?.let { screen.events.tap(it, x, y) }
         return true
     }
+
+    /** Where the finger was that taps now. */
+    private var tapped = false
+    private var tapX = 0f
+    private var tapY = 0f
 
     override fun performLongClick(): Boolean {
         sendAccessibilityEvent(AccessibilityEvent.TYPE_VIEW_LONG_CLICKED)
@@ -429,6 +438,9 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     override fun onInterceptTouchEvent(event: MotionEvent) = drag?.follow(event) ?: false
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        tapped = event.actionMasked == MotionEvent.ACTION_UP
+        tapX = event.x
+        tapY = event.y
         val drag = drag ?: return super.onTouchEvent(event)
         val before = drag.on
         if (drag.follow(event) || before) {

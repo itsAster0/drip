@@ -19,7 +19,10 @@ import java.util.concurrent.FutureTask
 
 /** An event as text, such as `tap 7`. */
 private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt()) {
-    1 -> "tap ${event.getInt()}"
+    1 -> "tap ${event.getInt()}".also {
+        event.getFloat()
+        event.getFloat()
+    }
     2 -> "long ${event.getInt()}"
     3 -> "drag ${event.getInt()} ${event.get()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()} ${event.getFloat()}"
     4 -> "scrolled ${event.getInt()} ${event.getInt()} ${event.getInt()}"
@@ -32,6 +35,8 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     11 -> "rests ${event.getInt()} ${event.getShort()}"
     12 -> "link ${event.getInt()} ${event.getShort()}"
     13 -> "offer ${event.getInt()} ${event.get()}"
+    14 -> "backs ${event.get()} ${event.get()}"
+    15 -> "arrives ${event.getInt()}"
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 

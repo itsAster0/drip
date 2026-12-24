@@ -1264,6 +1264,7 @@ fn a_dialog_lies_over_the_screen() {
         .parent(phone.live.views.parent(node_of(&phone, "Really?")).unwrap());
     let mut bytes = vec![1];
     bytes.extend(over.unwrap().to_le_bytes());
+    bytes.extend([0; 8]);
     phone.live.deliver(&mut phone.said, &bytes).unwrap();
     phone.draw();
     assert!(!phone.has("Really?"));
@@ -2551,4 +2552,119 @@ fn an_exclusive_lets_go_when_its_event_ends_in_the_middle() {
     phone.said.0.clear();
     phone.draw();
     assert!(phone.has("busy false false"));
+}
+
+const GESTURES: &str = r#"
+state said = ""
+state stars = 0
+behavior Swipe() {
+  let drag = drag(.Sideways, rest: [0, 100])
+  action("Aside") { said = "aside" }
+  look { move: drag.x }
+  on drag.end { place => said = "{said}goes to {place} " }
+  on drag.rested { place => said = "{said}is at {place} " }
+}
+screen Home() {
+  state n = 0
+  button("More") { n += 1 }
+  text("n {n}")
+  card {
+    Swipe()
+    text("Pull me")
+  }
+  box(width: 200) {
+    says(.None, "Stars")
+    tap_at { spot => stars = ceil(5 * spot.x / spot.width) }
+    text("five stars")
+  }
+  text("stars {stars} {said}")
+  button("Next") { go(Second()) }
+}
+screen Second() {
+  text("Second page")
+  button("Third") { go(Third()) }
+}
+screen Third() { text("Third page") }
+fn main() { open(Home()) }
+"#;
+
+/// The box around this text that hears something.
+fn hearing(phone: &Phone, what: &str) -> u32 {
+    let mut at = node_of(phone, what);
+    while phone.window.screen.nodes[&at].hears == 0 {
+        at = phone.window.screen.nodes[&at].parent.unwrap();
+    }
+    at
+}
+
+#[test]
+fn a_tap_says_where_it_was() {
+    let mut phone = Phone::new(GESTURES);
+    let stars = hearing(&phone, "five stars");
+    for (x, want) in [(130.0f32, "stars 4 "), (10.0, "stars 1 ")] {
+        let mut bytes = vec![1];
+        bytes.extend(stars.to_le_bytes());
+        bytes.extend(x.to_le_bytes());
+        bytes.extend(3f32.to_le_bytes());
+        phone.live.deliver(&mut phone.said, &bytes).unwrap();
+        phone.draw();
+        assert!(phone.has(want), "{}", phone.window.screen);
+    }
+    // In the middle.
+    phone.press("Stars", "");
+    assert!(phone.has("stars 3 "));
+}
+
+#[test]
+fn a_part_says_when_it_has_come_to_rest() {
+    let mut phone = Phone::new(GESTURES);
+    let card = hearing(&phone, "Pull me");
+    let mut bytes = vec![11];
+    bytes.extend(card.to_le_bytes());
+    bytes.extend([1, 0]);
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+    assert!(phone.has("stars 0 goes to 100 "));
+    let mut bytes = vec![15];
+    bytes.extend(card.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &bytes).unwrap();
+    phone.draw();
+    assert!(phone.has("stars 0 goes to 100 is at 100 "));
+}
+
+#[test]
+fn the_back_gesture_shows_the_page_below() {
+    let mut phone = Phone::new(GESTURES);
+    let send = |phone: &mut Phone, bytes: &[u8]| {
+        phone.live.deliver(&mut phone.said, bytes).unwrap();
+        phone.draw()
+    };
+    // The first page has none below it.
+    send(&mut phone, &[14, 1, 0]);
+    assert_eq!(phone.window.screen.nodes[&WINDOW].kids.len(), 1);
+    phone.press("More", "");
+    phone.press("Next", "");
+    assert!(!phone.has("n 1"));
+    let pages = |phone: &Phone| phone.window.screen.nodes[&WINDOW].kids.clone();
+    let top = pages(&phone)[0];
+
+    // Given up, everything is as before.
+    assert!(send(&mut phone, &[14, 1, 0]) > 0);
+    assert!(phone.has("n 1") && phone.has("Second page"));
+    assert_eq!((pages(&phone).len(), pages(&phone)[1]), (2, top));
+    let page = &phone.window.screen.nodes[&top];
+    assert!(page.follows.len() == 2 && page.follows.iter().all(|it| it.along == Along::Back));
+    assert!(page.look.cut_off);
+    send(&mut phone, &[14, 0, 0]);
+    assert!(!phone.has("n 1") && pages(&phone) == [top]);
+    let page = &phone.window.screen.nodes[&top];
+    assert!(page.follows.is_empty() && !page.look.cut_off);
+
+    // From the right it goes to the left. When the user goes through with it, the page below is there already.
+    send(&mut phone, &[14, 1, 1]);
+    let aside = &phone.window.screen.nodes[&top].follows[1];
+    assert!(aside.points[1][1] < 0.0);
+    let below = pages(&phone)[0];
+    assert_eq!(send(&mut phone, &[8]), 0);
+    assert!(phone.has("n 1") && pages(&phone)[0] == below);
 }

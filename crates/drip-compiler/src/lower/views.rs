@@ -6,7 +6,7 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 24] = [
+const PARTS: [&str; 25] = [
     "paragraph",
     "link",
     "action",
@@ -22,6 +22,7 @@ const PARTS: [&str; 24] = [
     "input",
     "list",
     "tap",
+    "tap_at",
     "scroll",
     "grid",
     "icon",
@@ -301,6 +302,11 @@ impl<'t> Lower<'t> {
                     None => self.zeros(ty),
                 },
             });
+        }
+        if name == "tap_at" {
+            let ty = self.types.means(&types[0], &mut vec![]);
+            let start = self.text_of(&format!("call {ty}"));
+            values.push(vec![start]);
         }
         if name == "phone" {
             // Two plugins can have a class with the same name.
