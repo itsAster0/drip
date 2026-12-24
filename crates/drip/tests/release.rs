@@ -795,6 +795,44 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     );
 }
 
+/// It's the same for what views and screens keep: by the names of the view and of the value, and by what tells two views apart.
+#[test]
+fn a_view_with_another_name_stops_the_release_too() {
+    let project = Project::new("gone-in-views");
+    let script = "type Stop { key id: text, name: text }\n\
+                  view Row(stop: Stop) {\n  saved open = false\n  button(stop.name) { open = !open }\n}\n\
+                  screen Stops(day: int) {\n  saved filter = \"all\"\n  button(filter) { filter = \"few\" }\n  \
+                  Row(Stop { id: \"a\", name: \"Ada\" })\n}\n\
+                  fn main() { go(Stops(1)) }\n";
+    project.write("app.drip", script);
+    project.release();
+    // Another place on the screen, and another input of a view that isn't its key.
+    let moved = script.replace("  Row(", "  text(\"new\")\n  Row(");
+    let moved = moved.replace("Row(stop: Stop", "Row(stop: Stop, count: int = 1");
+    project.write("app.drip", &moved);
+    project.release();
+    let text = script
+        .replace("day: int", "day: text")
+        .replace("Stops(1)", "Stops(\"1\")");
+    let row = "app.Row.open in app.Row saved(text)";
+    for (script, whole, said) in [
+        (script.replace("Row(", "Line("), row, ""),
+        (script.replace("open", "shown"), row, "write `was open`"),
+        (text, "app.Stops.filter in app.Stops saved(int)", ""),
+    ] {
+        project.write("app.drip", &script);
+        let why = project.refused();
+        let line = format!("`release/gone`: {whole}\n");
+        assert!(why.ends_with(&line) && why.contains(said), "{why}");
+    }
+    let renamed = script.replace("saved open = false", "saved shown = false was open");
+    project.write(
+        "app.drip",
+        &renamed.replace("open = !open", "shown = !shown"),
+    );
+    project.release();
+}
+
 /// `--try` says what a release would, also on a computer without the key.
 #[test]
 fn a_try_says_the_same_and_writes_nothing() {

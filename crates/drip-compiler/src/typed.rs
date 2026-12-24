@@ -95,6 +95,24 @@ pub struct App {
     pub(crate) exact: HashSet<Id>,
     /// What the build found out about each `let` of a file. Filled in by [`crate::check_and_make`].
     pub(crate) lets: HashMap<Id, Worked>,
+    /// Where each screen and view keeps what is `saved` in it.
+    pub(crate) in_views: HashMap<Id, InView>,
+}
+
+/// A `saved` in a view is one of the file, in a scope whose key is what tells this view apart.
+pub(crate) struct InView {
+    /// That scope. Many of its kind are open at once.
+    pub place: Id,
+    pub keys: Vec<KeyPart>,
+    /// The declaration of each, by its name in the view.
+    pub states: HashMap<LocalId, Id>,
+}
+
+/// An input that tells a view apart, or the `key` of the record in it.
+pub(crate) struct KeyPart {
+    pub input: usize,
+    pub field: Option<usize>,
+    pub ty: Type,
 }
 
 /// A `let` of a file that the build has worked out.
@@ -255,8 +273,8 @@ pub enum DeclKind {
         from: Option<Id>,
         values: Vec<ThemeValue>,
         looks: Vec<Look>,
-        /// A view, and how this theme builds it.
-        views: Vec<(Id, Function)>,
+        /// A view, and the one that this theme builds instead of it
+        views: Vec<(Id, Id)>,
     },
     Look(Look),
     On(On),
@@ -303,6 +321,8 @@ pub struct Input {
     pub name: String,
     pub span: Span,
     pub ty: Type,
+    /// `key` stands before it.
+    pub key: bool,
     /// What stands after `as` at a field of a type.
     pub outside: Option<String>,
     pub has_default: bool,

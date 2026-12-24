@@ -11,13 +11,16 @@ type Prefs {
   over: Over = .None
 }
 
-enum Over { None, Dialog, Sheet, Menu }
+enum Over { None, Dialog, Sheet, Menu, More }
 
 state prefs = Prefs { }
+state exam = Clock.epoch() + 20811d + 18h + 45m
 
 let people = ["Ada Lovelace", "Alan Turing", "Grace Hopper", "Mahatma Gandhi", "Rosalind Franklin", "Srinivasa Ramanujan"]
 
 look column.page { pad: .large  gap: .medium  width: .fill }
+look card.sky { fill: .accent  gradient: #7A3CFF  gradient_angle: 90  ink: .on_accent }
+look toggle { corners: 8  focused { border: 2 } }
 
 fn size_name(size: int) -> text {
   if size == 0 { "Small" } else if size == 1 { "Medium" } else { "Large" }
@@ -38,6 +41,10 @@ view Controls() {
       input(value: prefs.name, hint: "Your name") { new => prefs.name = new }
       input(value: "Closed", hint: "Closed", disabled: true) { new => prefs.name = new }
       select(prefs.size, [0, 1, 2], size_name) { size => prefs.size = size }
+      row(gap: .small) {
+        pick_date(exam.date(in: Clock.zone())) { day => toast("On {day.show(.Long)}") }
+        pick_time(exam) { at => exam = at }
+      }
       button("Save", .main) { toast("Saved") }
       button("Not now") { prefs.name = "" }
       button("Off", .main, disabled: true) { prefs.name = "" }
@@ -56,9 +63,9 @@ view Shapes() {
       }
       divider()
       grid(2, gap: .medium) {
-        card {
+        card(.sky) {
           text("One", .title)
-          text("Good news", .good)
+          text("Good news")
         }
         card {
           text("Two", .title)
@@ -98,6 +105,19 @@ view People() {
       button("Dialog") { prefs.over = .Dialog }
       button("Sheet") { prefs.over = .Sheet }
       button("Menu") { prefs.over = .Menu }
+    }
+    row(justify: .between, width: .fill) {
+      tooltip("Alarms") {
+        box(pad: .medium) {
+          tap { toast("No alarms") }
+          icon("bell")
+        }
+      }
+      button("More") { prefs.over = .More }
+      popover(prefs.over == .More, close) {
+        text("{people.len} people")
+        button("Print them") { close() }
+      }
     }
     list(people, gap: .small) { name =>
       card {

@@ -49,6 +49,9 @@ impl Hears for Drawing<'_> {
 impl Engine for Drawing<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
         self.0.changes(cell, old);
+        if let Some(store) = &mut self.0.store {
+            store.begins(cell);
+        }
     }
 
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
@@ -95,7 +98,7 @@ impl<I: Interpreter> Live<I> {
                     self.views.toast = new.map(|new| (new, self.sources.now + TOAST));
                 }
                 Means::Theme => {
-                    self.views.looks.theme = told.int(line, 0);
+                    self.views.looks.ask(told.text(line, 0));
                     self.views.dress = true;
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
@@ -192,6 +195,7 @@ impl<I: Interpreter> Live<I> {
         self.views.was.extend(heard.map(|it| it.0));
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
+        self.views.tips.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         self.views.dead.extend(nodes);
         for part in view.parts {
@@ -476,14 +480,19 @@ impl<I: Interpreter + Draws> Live<I> {
         } else if self.views.focused == node {
             self.views.focused = NONE;
         }
-        // Its look can depend on that.
-        if let Some((v, ..)) = self.views.heard_by(node)
-            && !self.views.view(v).stale
-        {
-            let mut tree = self.views.tree.take().expect("it's there between frames");
-            self.views.dress(&mut tree, v);
-            self.views.tree = Some(tree);
+        // Looks can depend on that.
+        let mut tree = self.views.tree.take().expect("it's there between frames");
+        let mut others = self.views.lit.clone();
+        self.views.light(&tree);
+        others.extend(&self.views.lit);
+        for v in 0..self.views.all.len() {
+            let lit = |view: &View| view.parts.iter().any(|it| others.contains(&it.node));
+            let view = self.views.all[v].as_ref();
+            if view.is_some_and(|view| !view.stale && lit(view)) {
+                self.views.dress(&mut tree, v as u32);
+            }
         }
+        self.views.tree = Some(tree);
     }
 
     /// Starts an event with a function that this line of a view told, and gives its task. With `quiet`, what it changes starts no
@@ -581,6 +590,7 @@ impl<I: Interpreter + Draws> Live<I> {
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
         self.learn_looks(out);
+        self.views.keep_themes();
         if std::mem::take(&mut self.views.dress) {
             self.views.dress_all(tree);
         }
@@ -629,7 +639,13 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
+        if self.views.focused != NONE {
+            // It can be gone, or around something else.
+            self.views.light(tree);
+        }
         self.views.send_trails(tree);
+        self.views.send_tips(tree);
+        self.views.place_beside(tree, measure)?;
         self.views.lift_toast(tree, measure)
     }
 
@@ -725,8 +741,52 @@ impl<I: Interpreter + Draws> Live<I> {
             self.views.told = told;
         }
         self.views.told.clear();
+        self.find_built();
         self.views.looks.choose();
         self.views.dress = true;
+    }
+
+    /// Finds the starts of the views that a theme builds. A view for any type has one for each.
+    fn find_built(&mut self) {
+        for (theme, view, own) in std::mem::take(&mut self.views.looks.told) {
+            self.views.built = true;
+            let (view, own) = (format!("view {view}"), format!("view {own}"));
+            for start in &self.versions[0].starts {
+                let types = self.vm.text(start.name).strip_prefix(&*view);
+                let types = types.filter(|it| it.is_empty() || it.starts_with('<'));
+                let own = types.map(|types| format!("{own}{types}"));
+                if let Some(own) = own {
+                    let built = (theme, start.name, self.vm.name(&own));
+                    self.views.looks.built.push(built);
+                }
+            }
+        }
+    }
+
+    /// Whether the theme that counts for the view in this part builds it in another way than the last one. Then it begins again.
+    fn begins_again(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, at: usize) -> bool {
+        let view = self.views.view(v);
+        let part = view.parts[at];
+        let told = view.tale.effect(part.line as usize);
+        let child = self.views.view(part.of);
+        let start = self.views.looks.builds(child.worn.theme, told);
+        let start = start.unwrap_or(told);
+        if child.start == start {
+            return false;
+        }
+        if child.version == u64::MAX {
+            self.views.view_mut(part.of).start = start;
+            return false;
+        }
+        let (inputs, worn) = (child.inputs.clone(), child.worn);
+        self.drop_view(out, part.of);
+        self.views.bury_in(tree);
+        let new = self.views.add(start, inputs, v, NONE).unwrap_or(NONE);
+        if new != NONE {
+            self.views.view_mut(new).worn = worn;
+        }
+        self.views.view_mut(v).parts[at].of = new;
+        new != NONE
     }
 
     /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
@@ -771,6 +831,9 @@ impl<I: Interpreter + Draws> Live<I> {
         if rest == Left::Done {
             self.notes.settle(task.notes);
             self.vm.free(number);
+            if let Some(store) = &mut self.store {
+                store.begin(&self.vm);
+            }
             return true;
         }
         self.views.told.clear();
@@ -829,7 +892,15 @@ impl<I: Interpreter + Draws> Live<I> {
                 continue;
             }
             if part.means == Means::View {
-                self.redraw(out, tree, part.of, stale);
+                let again = self.views.built && self.begins_again(out, tree, v, at);
+                let of = self.views.view(v).parts[at].of;
+                if of != NONE {
+                    // It was there before, so it doesn't come in.
+                    let coming = self.views.coming;
+                    self.views.coming &= !again;
+                    self.redraw(out, tree, of, stale);
+                    self.views.coming = coming;
+                }
             } else if part.means == Means::List {
                 for row in 0..self.views.rows(part.of).len() {
                     if self.views.rows(part.of).is_made(row) {
@@ -888,6 +959,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut said = std::mem::take(&mut views.said);
         said.extend(of_view.map(|it| it.0));
         views.says.retain(|it| it.1 != v);
+        views.tips.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
             let node = match part.means {
@@ -907,6 +979,11 @@ impl<I: Interpreter + Draws> Live<I> {
                     if !views.is_off(v, at) {
                         views.hears.push((node, v, part.line));
                     }
+                    continue;
+                }
+                Means::Tip => {
+                    let node = views.tapped(v, at);
+                    views.tips.push((node, v, part.line));
                     continue;
                 }
                 Means::Pages => {
@@ -1223,7 +1300,7 @@ impl<I: Interpreter + Draws> Live<I> {
         if other {
             rows.function = function;
         }
-        let (mut gone, mut moved) = (Vec::new(), Vec::new());
+        let (mut gone, mut asleep) = (Vec::new(), Vec::new());
         if new || rows.told != told {
             rows.told = told;
             let (mut items, mut keys) = (Vec::new(), Vec::new());
@@ -1231,7 +1308,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 items.push(item);
                 keys.push(key);
             });
-            rows.change(tree, items, keys, &mut gone, &mut moved);
+            rows.change(tree, items, keys, &mut gone, &mut asleep);
             if !self.views.coming {
                 rows.came.clear();
             }
@@ -1240,7 +1317,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.drop_view(out, view);
             self.views.bury_in(tree);
         }
-        for view in moved {
+        for view in asleep {
             self.views.sleep(tree, view);
         }
         for row in 0..self.views.rows(of).len() {

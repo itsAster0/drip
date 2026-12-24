@@ -7,6 +7,7 @@
 mod answers;
 mod calls;
 mod does;
+mod kept;
 mod looks;
 mod names;
 mod old;
@@ -118,6 +119,8 @@ pub(crate) enum Node<'a> {
     Effect(&'a tree::Effect),
     Screen(&'a tree::Screen),
     View(&'a tree::View),
+    /// How the theme builds a view
+    Built(&'a tree::View, Id),
     Behavior(&'a tree::Behavior),
     Look(&'a tree::Look),
     Theme(&'a tree::Theme),
@@ -225,6 +228,8 @@ pub(crate) struct Checker<'a> {
     pub errors: Vec<Error>,
     /// Where a `has` asks for a view: the file, the place and the view.
     pub views_asked: Vec<(usize, Span, Id)>,
+    /// A theme, a view, and the one that the theme builds instead of it
+    pub built: Vec<(Id, Id, Id)>,
     /// Names that were already reported, for each file.
     pub missing: HashSet<(usize, String)>,
     pub looks: Vec<looks::NamedLook>,
@@ -237,8 +242,11 @@ pub(crate) struct Checker<'a> {
     pub checked_by: HashMap<Id, Id>,
     /// Functions that a test answers: they have to be able to pause.
     pub answered: Vec<(Id, usize, Span)>,
-    /// Views that keep `saved` values in a row without a key.
+    /// Views in the rows of a list.
     pub rows: Vec<(Id, usize, Span)>,
+    pub local_saved: kept::AllSaved,
+    /// What tells each view with a `saved` apart.
+    pub view_keys: HashMap<Id, Vec<KeyPart>>,
     pub words: Vec<Words>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
@@ -304,7 +312,8 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     asks.retain(missing);
     // The translators get them in this order, with those of the language at the end.
     checker.words.sort_by_key(|it| (it.file, it.span.start));
-    let app = App {
+    let language = checker.language;
+    let mut app = App {
         files: checker.files,
         decls: checker.decls,
         words: checker.words,
@@ -317,6 +326,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         made: HashMap::new(),
         exact: HashSet::new(),
         lets: HashMap::new(),
+        in_views: HashMap::new(),
     };
     if !asks.is_empty() {
         return Checked {
@@ -327,6 +337,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         };
     }
     if good {
+        kept::add_places(&mut app, language, checker.local_saved, checker.view_keys);
         let native = crate::native::mistakes(&app, &checker.views_asked);
         good = native.is_empty();
         errors.extend(native);
@@ -433,12 +444,15 @@ impl<'a> Checker<'a> {
             ctx: Ctx::default(),
             errors: vec![],
             views_asked: vec![],
+            built: vec![],
             missing: HashSet::new(),
             looks: vec![],
             used_looks: HashSet::new(),
             needed: HashSet::new(),
             answered: vec![],
             rows: vec![],
+            local_saved: Default::default(),
+            view_keys: HashMap::new(),
             words: vec![],
             picks: vec![],
             checked: vec![],
@@ -470,6 +484,7 @@ impl<'a> Checker<'a> {
         for id in 0..self.decls.len() {
             self.body(id);
         }
+        self.saved_in_views();
         self.who_answers();
         self.unused_looks();
         self.hard_to_read();

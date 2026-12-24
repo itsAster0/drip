@@ -90,7 +90,11 @@ fn was(old: &str, new: &str) -> Option<String> {
         return None;
     }
     let file = |name: &str| name.split('.').next().map(str::to_string);
-    let shown = if file(old_name) == file(new_name) {
+    // What a screen or a view keeps has a scope of its own around it, and there its own name is enough.
+    let is_in_view = new.get(1).is_some_and(|scope| scope.0.ends_with(" saved"));
+    let shown = if is_source && is_in_view {
+        old_name.rsplit('.').next().unwrap_or(old_name)
+    } else if file(old_name) == file(new_name) {
         old_name.split_once('.').map_or(&**old_name, |it| it.1)
     } else {
         old_name

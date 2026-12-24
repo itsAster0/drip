@@ -88,6 +88,9 @@ pub struct Types<'t> {
     pub names: Vec<String>,
     /// The kinds of scopes that are used, each after the one around it. The number of the first is 1.
     pub scopes: Vec<Id>,
+    /// Each view for any type that keeps something, with the types it's used for. As a kind of scope, their numbers come after those of
+    /// the declarations.
+    views: Vec<Key>,
     /// The types of the key of each. There after `finish`.
     pub keys: Vec<Vec<u16>>,
     tuples: HashMap<Rc<[u16]>, u16>,
@@ -119,6 +122,7 @@ impl<'t> Types<'t> {
             records: vec![],
             names: vec![],
             scopes: vec![],
+            views: vec![],
             keys: vec![],
             tuples: HashMap::new(),
             named: HashMap::new(),
@@ -251,6 +255,10 @@ impl<'t> Types<'t> {
                 let record = self.functions[at].record;
                 [self.number(Raw::Record(record))].into()
             }
+            Type::Named(id, _) if *id >= self.app.decls.len() => {
+                let kind = self.scope(*id);
+                [self.number(Raw::Scope(kind))].into()
+            }
             Type::Named(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::Record { .. } => {
                     let record = self.record(*id, of);
@@ -311,8 +319,30 @@ impl<'t> Types<'t> {
         at.expect("it has a number") as u16 + 1
     }
 
+    /// The kind of scope that a view keeps its state in. One for any type has a kind for each, because the state has another type too.
+    pub fn view(&mut self, id: Id, of: &Rc<[Type]>) -> Id {
+        if of.is_empty() {
+            return id;
+        }
+        let known = self.views.iter().position(|it| it.0 == id && it.1 == *of);
+        let at = known.unwrap_or_else(|| {
+            self.views.push((id, of.clone()));
+            self.views.len() - 1
+        });
+        self.app.decls.len() + at
+    }
+
+    /// What a kind of scope was declared as, and the types that are filled in there.
+    pub fn declared(&self, id: Id) -> (Id, &[Type]) {
+        match id.checked_sub(self.app.decls.len()) {
+            Some(at) => (self.views[at].0, &self.views[at].1),
+            None => (id, &[]),
+        }
+    }
+
     /// The scope around a scope. Nothing for one that is right inside the app.
     pub fn outer(&self, id: Id) -> Option<Id> {
+        let (id, _) = self.declared(id);
         match self.app.decls[id].kind {
             DeclKind::Scope { within, .. } => within,
             // The scope of one set of inputs is inside the one of the source, and that of a view inside the one that it's `in`.
@@ -320,9 +350,12 @@ impl<'t> Types<'t> {
         }
     }
 
-    /// A source has one for each set of its inputs.
+    /// A source has one for each set of its inputs, and a view with a `saved` in it for each of its keys.
     pub fn is_many(&self, id: Id) -> bool {
-        matches!(self.app.decls[id].kind, DeclKind::Source { .. })
+        matches!(
+            self.app.decls[self.declared(id).0].kind,
+            DeclKind::Source { .. }
+        ) || self.app.in_views.values().any(|it| it.place == id)
     }
 
     pub fn is_image(&self, id: Id) -> bool {
@@ -333,7 +366,7 @@ impl<'t> Types<'t> {
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
-        self.app.files[decl.file].from != From::Language || decl.name == "Theme"
+        self.app.files[decl.file].from != From::Language
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still
@@ -376,7 +409,13 @@ impl<'t> Types<'t> {
 
     /// A name that no other file has.
     pub fn path(&self, id: Id) -> String {
-        self.app.path(id)
+        let (id, of) = self.declared(id);
+        let name = self.app.path(id);
+        if of.is_empty() {
+            return name;
+        }
+        let of = of.iter().map(|ty| self.means(ty, &mut vec![]));
+        format!("{name}<{}>", of.collect::<Vec<_>>().join(", "))
     }
 
     /// Whether a value of this type can be told to someone outside: no function, no scope, and `records` or none. What is private stays here.
@@ -725,7 +764,7 @@ impl<'t> Types<'t> {
         for scope in self.scopes.clone() {
             let app = self.app;
             let (DeclKind::Scope { inputs, .. } | DeclKind::Source { inputs, .. }) =
-                &app.decls[scope].kind
+                &app.decls[self.declared(scope).0].kind
             else {
                 // That of a view has no key.
                 self.keys.push(vec![]);

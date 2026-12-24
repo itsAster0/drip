@@ -104,6 +104,40 @@ test "state begins again for another one" {
   check(shows("Note for Networks"))
 }
 
+type Otp { sent: int, to: text }
+state otp = Otp { sent: 1, to: "ada@example.com" }
+state left = 30
+
+view OtpField(otp: Otp) {
+  state code = "" for otp
+  state problem: text? = nil for otp
+  input(value: code, hint: "Code") { new => code = new }
+  text("typed {code}")
+  if let why = problem { text(why) }
+  button("Check") { problem = "{code} is wrong" }
+}
+
+screen SignIn() {
+  text("To {otp.to}, {left} s left")
+  OtpField(otp)
+  button("Wait") { left -= 1 }
+  button("Send again") { otp = Otp { sent: otp.sent + 1, to: otp.to } }
+}
+
+test "a new code begins with an empty field, and nothing else empties it" {
+  open(SignIn())
+  write("12", by: "Code")
+  press("Check")
+  press("Wait")
+  check(shows("29 s left"))
+  check(shows("typed 12"))
+  check(shows("12 is wrong"))
+  press("Send again")
+  check(!shows("12"))
+  write("34", by: "Code")
+  check(shows("typed 34"))
+}
+
 view Card(title: text, body: view) {
   column {
     text(title)
@@ -253,20 +287,20 @@ screen Pick(question: text) -> Room {
 screen Number() -> int { button("Seven") { back(7) } }
 screen Maybe() -> text? { button("Nothing") { back(nil) }  button("Word") { back("word") } }
 
-state answer = "none yet"
+state picked = "none yet"
 screen Asks() {
-  text("answer: {answer}")
+  text("answer: {picked}")
   button("Pick") {
     let room = ask(Pick("Which room?")) else {
-      answer = "left"
+      picked = "left"
       return
     }
-    answer = "{room.name} {room.seats}"
+    picked = "{room.name} {room.seats}"
   }
-  button("Number") { answer = "{ask(Number()) ?? 0}" }
+  button("Number") { picked = "{ask(Number()) ?? 0}" }
   button("Maybe") {
     let word = ask(Maybe()) else { return }
-    answer = word
+    picked = word
   }
   button("Say") { toast("Saved") }
   button("Say more") { toast("Saved again") }
@@ -304,9 +338,67 @@ test "an answer that comes too late closes no other screen" {
   check(shows("answer: left"))
 }
 
+test "a test can answer for a screen" {
+  answer(Pick, Room { name: "Attic", seats: 3 })
+  answer(Maybe, nil)
+  answer(Number, 5, after: 2s)
+  open(Asks())
+  press("Pick")
+  // It wasn't there at all, so nothing has to be pressed on it.
+  check(shows("answer: Attic 3"))
+  press("Maybe")
+  check(shows("answer: Attic 3"))
+  press("Number")
+  check(shows("answer: Attic 3"))
+  Clock.move(2s)
+  check(shows("answer: 5"))
+  answer(Pick, question => if question.has("Which") { Room { name: question, seats: 0 } } else { nil })
+  press("Pick")
+  check(shows("answer: Which room? 0"))
+  check(calls(Pick) == 2)
+  answer(Pick, nil)
+  press("Pick")
+  check(shows("answer: left"))
+}
+
+fn is_sure() -> bool { (ask(Pick("Sure?")) ?? Room { name: "", seats: 0 }).seats > 0 }
+
+test "a function that asks can be tested without a screen" {
+  answer(Pick, Room { name: "", seats: 1 })
+  check(is_sure())
+  answer(Pick, nil)
+  check(!is_sure())
+}
+
 test "without a screen nobody answers" {
   let room = ask(Pick("Which room?"))
   check(room == nil)
+}
+
+state went = "not yet"
+
+view Waits() {
+  state open = false
+  button("Wait") {
+    wait(1s)
+    open = true
+    went = "went on {open}"
+  }
+}
+
+screen Leaves() {
+  state there = true
+  text(went)
+  if there { Waits() }
+  button("Hide") { there = false }
+}
+
+test "a tap runs to its end, also when its view is gone" {
+  open(Leaves())
+  press("Wait")
+  press("Hide")
+  Clock.move(2s)
+  check(shows("went on true"))
 }
 
 test "a toast goes by itself" {
@@ -446,4 +538,85 @@ test "a part of a text is enough, also of a toast" {
   check(!shows("Saved"))
   press("Save")
   check(shows("for good"))
+}
+
+screen Exam(first: date, from: date?, to: date?) {
+  state day = first
+  pick_date(day, from: from, to: to) { new => day = new }
+  text("On {day}")
+}
+
+test "a day is picked from its month" {
+  let first = "2026-12-24".date() else { return }
+  open(Exam(first, nil, nil))
+  press("24 Dec 2026")
+  check(shows("December 2026"))
+  press("7 December 2026")
+  check(shows("On 2026-12-07"))
+  // The next month is in the next year.
+  press("7 Dec 2026")
+  press("Later")
+  check(shows("January 2027"))
+  press("Earlier")
+  press("Earlier")
+  check(shows("November 2026"))
+  press("30 November 2026")
+  check(shows("On 2026-11-30"))
+  // Leaving changes nothing.
+  press("30 Nov 2026")
+  back()
+  check(shows("On 2026-11-30"))
+}
+
+test "another year is a tap on the title away" {
+  let first = "2026-02-28".date() else { return }
+  open(Exam(first, nil, nil))
+  press("28 Feb 2026")
+  check(!shows("29 February"))
+  press("February 2026")
+  check(shows("2016") && shows("2027") && !shows("2028"))
+  press("Later")
+  press("2028")
+  check(shows("February 2028"))
+  press("29 February 2028")
+  check(shows("On 2028-02-29"))
+}
+
+test "a day outside of what is possible isn't picked" {
+  let first = "2026-12-24".date() else { return }
+  let from = "2026-12-20".date() else { return }
+  let to = "2027-01-03".date() else { return }
+  open(Exam(first, from, to))
+  press("24 Dec 2026")
+  press("Later")
+  press("January 2027")
+  // The month stays where it can, or goes to the closest one with a day that is possible.
+  press("2026")
+  check(shows("December 2026"))
+  press("20 December 2026")
+  check(shows("On 2026-12-20"))
+}
+
+screen Class(first: time) {
+  state at = first
+  pick_time(at) { new => at = new }
+  text("At {at}")
+}
+
+test "a time is picked on a clock" {
+  let first = "2026-12-24T18:45:30Z".time() else { return }
+  open(Class(first))
+  press("18:45")
+  press("09")
+  press("50", by: "Minute")
+  check(shows("09:50"))
+  press("Later")
+  press("Later")
+  press("Done")
+  check(shows("At 2026-12-24T09:52:00Z"))
+  press("09:52")
+  press("00")
+  press("Earlier")
+  back()
+  check(shows("At 2026-12-24T09:52:00Z"))
 }

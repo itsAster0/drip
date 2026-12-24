@@ -108,7 +108,8 @@ The module has the old names in a list of its own, so an app without `was` has 4
 A test tries it with [`earlier { older("weekly", true) }`](spec.md#tests-and-tracing). `take_older` gives such a value its old name between two starts.
 
 Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
-`was` for a `saved` in a view waits until views can keep one at all.
+A `saved` in a view has the name of the view too: `saved memo = "" was note` in `Row` was `home.Row.note`. A view has no `was` itself, so
+`drip release` stops when a view with a `saved` in it gets another name.
 
 **A value that is worked out from the old one** starts with it instead, and the old line stays: `saved view = if weekly { View.Week } else { View.Day }`.
 When the phone has a value under the old name and none under the new one, the first start writes it there. So the old line can go in a later

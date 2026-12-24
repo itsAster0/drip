@@ -30,6 +30,9 @@ impl<'t> Lower<'t> {
             ExprKind::Local(local) if let Some(state) = self.local_state(*local) => {
                 Spot::State(state, self.f.code.scope.map(|(_, slot)| slot))
             }
+            ExprKind::Local(local) if let Some((record, fields)) = self.saved_record(*local) => {
+                Spot::Field { record, fields }
+            }
             ExprKind::Local(local) => Spot::Var(self.f.code.slots.get(local)?.clone()),
             ExprKind::Field(of, field) => {
                 let ty = self.ty(&of.ty);

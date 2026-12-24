@@ -144,8 +144,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 ## 6. State and events
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
-- [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing is what needs a screen
+- [x] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
+      else is drawn again
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [x] `scope`
@@ -169,13 +169,22 @@ saving leaves either all of an event's changes or none.
 - [x] What a screen becomes in a module, and how the engine finds what to run again: [views.md](views.md)
 - [x] `screen`, `view`, `list`, `go`, `back`, and tests that open a screen, tap and read it
 - [x] `page`, and fetching what the open screens show
-- [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
+- [x] `ask`
+- [x] `saved` in a [screen or a view](views.md#saved-in-a-view), and `state` in a view with a type to fill in
+- [ ] [What else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
 - [x] [Behaviours](views.md#behaviours), and `on` in a view
 - [x] Motion when a part comes and goes
-- [ ] What of [the proposal for motion](later.md#motion) is in version 1,
-      and how it's written, is in [views.md](views.md#motion)
+- [x] What of [the proposal for motion](later.md#motion) is in version 1. How it's written is in [views.md](views.md#motion). By the numbers there:
+  - 1, coming, going and changing: yes, with a time. A row that moves does it by itself, also to another place in its list. The language has no way
+    to write a curve or a spring for it, though the bytes have both. What a finger lets go of moves by a spring
+  - 2, several steps: yes, as `steps`. Rows one after another have no word of their own. Each row can wait in its first steps
+  - 3, a finger or scrolling: yes, with `follow`, places to rest, a pager, a sheet and pull to refresh
+  - 4, a function of one's own: yes, as `over`
+  - 5, a part that two screens share: not in version 1
+  - 6, shapes that change: with `canvas`, in [step 12](#12-open-for-plugins)
+  - 7, views of plugins: they move by themselves, as any native view
 - [x] [Texts of different sizes](layout.md) in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [x] `drip show`, a screen as text, at the end of a test. A test already says what is answered and what is tapped, so there is no

@@ -69,6 +69,9 @@ new one would change the interpreter, the model and the format.
 - **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
   doesn't hang.
 
+**A view with a type to fill in**, such as `Picker<T>`, has a kind of scope for each type it's used with, because its state has another type in
+each: `home.Picker<text>`. The start has the same name.
+
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
 the open screens in a row and draws only the last one, and the one below while [a finger drags back](screen.md#the-back-gesture).
 
@@ -113,6 +116,21 @@ next field when there is one below, and otherwise ends the typing. `enter: .send
 typed, and the keyboard learns nothing. It's apart from `secret`, which only hides what is typed: a button can show the password by changing that. `most: 6` keeps
 more letters out before they are shown, which a block can only do afterwards.
 
+### `saved` in a view
+
+`view CourseRow(course: Course) { saved open = false .. }` becomes a scope of its own, `home.CourseRow saved`, with the key of the course. In it is a
+`saved` as in any other scope. So files, releases, `was` and `Account.forget` need nothing new. The view's own scope holds that one, in a
+state that the engine finds by its name.
+
+| Question | Decided | Why |
+|---|---|---|
+| What tells two of them apart? | The name of the view and its keys: records with a `key`, and inputs with `key` in front | Not the place in the source, as for `state`. Moving a line on the screen would lose what people saved, and nobody would hear of it. A name that changes stops the release |
+| An input with `key` | The same word as in a type and a scope | A `Section(title, body)` has no record. By itself a text says nothing: it could be the count beside the name |
+| A view without a key that is drawn twice | One value for both | It's the same as a `saved` in the file, only closer to where it's used. In a `list` that is never meant, so there it's E073 |
+| A screen | All its inputs | They are what the screen is about. Nobody has to think of it |
+| The first value | It's in no file until an event sets it | A list of 1,000 rows would write 1,000 values that nobody chose, and a later release couldn't begin with another one |
+| How long is it in memory? | As long as a view shows it. Of the others, the last 32 stay, together with sources that have inputs | Scrolling back finds it without reading |
+
 ## Parts made from others
 
 `toggle`, `tabs`, `dialog` and the like are views in the [language's own file](../crates/drip-compiler/src/language.drip), made from `box`, `row` and
@@ -142,6 +160,68 @@ more letters out before they are shown, which a block can only do afterwards.
 - **A label belongs to its switch.** `toggle(on, "Alarms") { .. }` shows it and takes taps on it, which is easier to hit than the switch alone.
 - `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
 - `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
+
+### Next to a part
+
+```
+view Tools(sort: (bool) -> nil, remove: () -> nil) {
+  state sorting = false
+
+  row {
+    button("Sort") { sorting = true }
+    popover(sorting, () => { sorting = false }) {
+      button("By name") { sort(false) }
+      button("By date") { sort(true) }
+    }
+    tooltip("Remove") {
+      box {
+        tap { remove() }
+        icon("bin")
+      }
+    }
+  }
+}
+```
+
+- **A `popover` lies next to the part before it**, which is its button in nearly every app. Without a part before it, it lies next to what is around it.
+  To name the part would take one more word each time. And to always take what is around it would put it next to the whole row here, which looks like a
+  mistake of the engine.
+- **The engine finds its place, after everything else has one.** It begins where the button begins, 4 units below. Without room below it goes above.
+  Near the other edge it ends where the button ends. It stays 8 units away from the edges, the bars and the keyboard, and moves when they do.
+  With room on neither side it covers its button, because all of it can be seen then. A test without a phone sees the same places.
+- **The page behind it stays bright**, because the popover belongs to one part of it. Otherwise it is like a `dialog`: a tap next to it and back call `close`,
+  and a screen reader finds only what is in it.
+- Where a button in a `zoom` is, or one that a finger moved, the engine doesn't follow. The popover is next to its place without that.
+- **A `tooltip` is [Android's own](screen.md#a-tooltip)**: the user knows it, and the long press, the mouse, the place and the screen reader come with it. So
+  it takes only words, and no theme. It belongs to the first part inside that takes taps, because that gets the finger. A test presses a button without
+  words by its tooltip.
+
+### Which day, and which time
+
+```
+view When(at: time, set: (time) -> nil) {
+  pick_date(at.date(in: Clock.zone()), from: Clock.epoch().date(in: Clock.zone())) { day => log("{day}") }
+  pick_time(at) { new => set(new) }
+}
+```
+
+- **Both are a button that shows the value**, and a tap opens a screen, as with `select`. So back leaves without a change.
+- **`pick_date` shows a month.** The arrows go to the one before and after it, and a tap on the title shows twelve years at a time, so a year of birth is a few
+  taps away. Days before `from` and after `to` take no tap. Today is bold.
+- **`pick_time` shows all hours, and every fifth minute.** The arrows go minute by minute. It keeps the day, in the phone's time zone, and leaves out the seconds.
+  When the clocks go forward, a time that isn't there becomes one an hour later. When they go back, it's the first of the two. A time that nobody changed isn't set.
+- **The phone says how**: the first day of the week, 12 or 24 hours, the names, the digits and where the year stands. "Earlier", "Later", "Hour", "Minute"
+  and "Done" are texts to translate, as "Loading" is.
+
+| | Android's own | Ours |
+|---|---|---|
+| What the user knows | The same as in other apps | A month as a grid is the same everywhere. A clock face with hands is Android's alone |
+| Size | Nothing for the plain ones. The ones of Material need a library | 10 KB for one and 16 KB for both in an app that uses them, a third of that when zipped, and none otherwise |
+| Themes | Colours of the whole app only, and set in XML | `calendar.day`, `calendar.week`, `calendar_step.step` and `clock_face.number`, as any other part |
+| A test without a phone | Can't open them | `press("24 December 2026")` |
+| An iPhone, later | Another one | The same |
+
+So they are ours. Whoever wants Android's can bring it [in a plugin](native.md).
 
 ## Links in a text
 
@@ -235,6 +315,9 @@ with the function and its item.
 - After a change of the list, the engine compares both from the front and from the back. What is between is looked up. So one row that
   comes or goes in 1,000 costs a comparison of 1,000 numbers, about 1 µs, and draws one row.
 - The rows stay as they are when their item and what the function took along are the same.
+- **A row that goes to another place moves there.** It's the same row, so its state, its field with the keyboard and the finger on it stay, and nothing in
+  it is drawn again. With a `transition` in its look it's seen on its way. As many rows as possible stay where they are, and the others are put between
+  them. One that goes where nobody can see it leaves the tree, as if it had been scrolled away. A list where rows only come and go doesn't pay for this.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
 
@@ -352,7 +435,24 @@ palette, `dark` or `pressed`.
 - **The first theme** is the last one in the app that isn't made from another one. The app's own come after those of the libraries, so it
   has only to write one. `Paper.use()` changes it.
 - **A plain `button` has a pad**, so that it's large enough for a finger without a look.
-- `Base.with(..)` gives a value with the changes, so it can be saved. The engine makes a table from it.
+- **`gradient` is a second colour that `fill` runs into**, down or by `gradient_angle` in degrees as in CSS. Not a list of colours: two of the
+  theme are what apps use, a new palette changes them like any colour, and the build can warn about text on both. For more there is an `image`.
+- **`focused` counts for the part that has the focus and what is around it**, up to the next part that takes taps itself. So the row around a
+  field and its label gets the border, as people expect, but not a card with a button in it, where nobody would know which of them a key
+  presses. The part is a field with the keyboard, or anything that takes taps and that the Tab key of a keyboard reached. A finger gives a button no focus.
+- **A `view` in a theme is a view of its own for the build**, with the path `home.Paper.TabBar`. The theme tells its name, and a view for any type
+  has one for each. When a view is reached and the theme there builds another one than before, the engine drops it with its state and begins the
+  other. All else keeps its nodes and its state, also when another theme comes from the same one. Without such a view in the app, nothing is looked up.
+  In a theme's view, its own name means the same as everywhere: what the theme builds. So a comment can hold comments. To put a frame around the
+  usual one, its parts have to be in a view with a name of their own. What the engine draws, such as `button`, a theme can only give a look.
+- **A theme as a value is a text**: its path, such as `main.Paper`, and after `Base.with(..)` each change on a line of its own. So `mine == Paper`
+  compares by value, `saved` needs nothing more, and `mine.raw` can be sent and read again with `Theme(text)`. A record would be another one each
+  time. `with` on top of `with` puts the changes together. What was made larger and smaller again is the same theme as before.
+- **The engine makes a table from such a text** when it sees it for the first time, with the theme at that path below it. When there is none any
+  more, that's the first theme of the app. What it can't read does nothing, because the text can come from anywhere, and scales are kept from 0
+  (letters: from 0.1) to 10. When there are many, it throws away those that no view uses, so a slider for a colour leaves nothing behind.
+- **`with` changes only what has a name in the theme**: `pad: .small` grows and `pad: 12` doesn't. Without `dark:`, a dark colour of the theme stays,
+  as in a theme with `from`. A name that is written there has to exist.
 
 ## Motion
 
@@ -476,6 +576,9 @@ test "a tap adds one" {
 - **`open`, `press`, `write` and `shows` wait until nothing else is due now**, as `event { }` does. So an `answer(..)` without `after:` is on the
   screen in the next line.
 - **`shows("..")`** looks for a text that has this in it, among what is really there. A row far down isn't.
+- **`answer(Confirm, true)`** says what comes back from `ask(Confirm(..))`, as for an effect: also `after: 2s`, `nil` for someone who goes back, or
+  a function with the inputs of the screen. Then it doesn't open, and `calls(Confirm)` counts. So a test of what happens after a yes doesn't
+  depend on the words of a button. It counts where the screen is written in `ask( )`. One that comes as a value, as in `ask(which)`, opens.
 
 ## Updates
 
@@ -490,9 +593,4 @@ the last one, the app is left.
 ## What is still missing
 
 - **Parts:** `canvas`, which has no shapes to write yet.
-  `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
-  make a `date` from numbers yet.
-- **Views:** `state` in a view with a type to fill in, and `saved` in a view.
-- **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
-- **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
-- **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.
+- **Views:** `saved` in a view with a type to fill in, and `saved .. for`.

@@ -28,6 +28,7 @@ view Settings() {
 - What an event changes is saved together, or not at all: at its end, and before that at each pause. So what is set before `Http.post(url)` stays, also when the app closes before the answer.
 - A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
+- In a view, it goes by the records among its inputs that have a `key`: `view Row(stop: Stop) { saved open = false }` keeps one for each stop. Any other input counts with `key` in front: `view Section(key title: text, body: view) { body() }`. A view in a `list` needs one of the two. Without a key, there is one value for all.
 - The phone may clear what is `in: .cache`, and then it has its first value again. `in: .device` stays out of backups. A later release can change this.
 - To rename one without losing what people chose, say the old name: `saved compact = false was small_rows`.
 - A new field with a default is fine, and so is a field that is gone. For any other change of a saved type see `drip guide release`.

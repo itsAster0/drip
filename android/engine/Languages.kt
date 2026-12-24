@@ -132,7 +132,7 @@ internal class Languages(private val context: Context, private val keeps: Boolea
 
             val words = DateFormatSymbols(locale)
             fun months(width: Int) = words.getMonths(DateFormatSymbols.FORMAT, width).take(12)
-            val days = words.getWeekdays(DateFormatSymbols.STANDALONE, DateFormatSymbols.WIDE)
+            fun days(width: Int) = words.getWeekdays(DateFormatSymbols.STANDALONE, width).let { of -> (2..7).map { of[it] } + of[1] }
             // Android 14 has a setting for it. Otherwise Android counts from Sunday, which is 1, and Drip from Monday, which is 1.
             val first = (DAYS.indexOf(phone.getUnicodeLocaleType("fw") ?: "") + 1).takeIf { it > 0 }
                 ?: ((Calendar.getInstance(locale).firstDayOfWeek + 5) % 7 + 1)
@@ -140,7 +140,8 @@ internal class Languages(private val context: Context, private val keeps: Boolea
                 language, signs.digits.joinToString(""), signs.decimalSeparator.toString(), signs.groupingSeparator.toString(), groups,
                 numbers.negativePrefix, percent, pattern(if (hours24) "Hm" else "hm"), pattern("yMMMd"), pattern("yMMMMd"),
             ) + words.amPmStrings.take(2) + first.toString() +
-                months(DateFormatSymbols.ABBREVIATED) + months(DateFormatSymbols.WIDE) + (2..7).map { days[it] } + days[1]
+                months(DateFormatSymbols.ABBREVIATED) + months(DateFormatSymbols.WIDE) + days(DateFormatSymbols.WIDE) +
+                pattern("yMMMM") + days(DateFormatSymbols.NARROW)
         }
 
         private val DAYS = listOf("mon", "tue", "wed", "thu", "fri", "sat", "sun")

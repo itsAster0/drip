@@ -127,6 +127,16 @@ private fun World.kit(name: String) {
         same(!dark, letters != 0, "dark letters in the phone's bar")
     }
     shot("$name-2")
+    // As the phone writes them. The day is the 24th of December 2026.
+    for ((part, sign) in listOf("day" to "2026", "time" to ":")) {
+        press(main { renderer.view.words().first { sign in it }.toString() })
+        shows(if (part == "day") "24" else "Minute")
+        shot("$name-$part")
+        named(said("$name-$part"))
+        whole()
+        key(KeyEvent.KEYCODE_BACK)
+        shows("The kit")
+    }
     press("Shapes")
     shows("Good news")
     shot("$name-3")
@@ -136,17 +146,23 @@ private fun World.kit(name: String) {
     whole()
     press("People")
     shows("Alan Turing")
-    for (over in listOf("Dialog", "Sheet", "Menu")) {
-        val inside = mapOf("Dialog" to "Delete it?", "Sheet" to "A sheet", "Menu" to "Rename").getValue(over)
+    for (over in listOf("Dialog", "Sheet", "Menu", "More")) {
+        val inside = mapOf("Dialog" to "Delete it?", "Sheet" to "A sheet", "Menu" to "Rename", "More" to "Print them").getValue(over)
         press(over)
         shows(inside)
         shot("$name-$over".lowercase())
         val lines = said("$name-$over".lowercase())
         check(lines.none { "\"The kit\"" in it || "Turing" in it }) { "what is behind is read:\n${lines.joinToString("\n")}" }
         named(lines)
+        if (over == "More") main {
+            // Its button is at the end of the line, so it can't begin where the button does.
+            fun place(text: String) = Rect().also { showing(text)!!.getGlobalVisibleRect(it) }
+            check(place(inside).top > place(over).bottom && place(inside).run { left >= 0 && right <= renderer.view.width }) { "${place(inside)} ${place(over)}" }
+        }
         key(KeyEvent.KEYCODE_BACK)
         until("the end of the $over") { renderer.view.words().none { inside in it } }
     }
+    check(said("$name-people").any { "\"Alarms\" clickable" in it }) { "no name for the bell" }
     press("Alan Turing")
     shows("Close")
     press("Close")

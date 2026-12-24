@@ -799,7 +799,7 @@ impl Reader<'_> {
             let head = (
                 r.name("the name of a view")?,
                 r.generics()?,
-                r.inputs(false)?,
+                r.inputs(true)?,
                 match r.kind() {
                     Kind::Arrow => {
                         return Err(r.error(
