@@ -112,7 +112,26 @@ impl<'t> Lower<'t> {
             }
         }
         funcs.extend(self.words());
+        // Nothing in the app calls it. The engine does, when it finds a bug.
+        let bugs = self.names["Bugs"][0];
+        if !self.test
+            && let Some(answer) = app.answer_of(bugs, 0)
+        {
+            let func = self.function(Key::Decl(answer, [].into()));
+            self.start_of(func, self.told_start(bugs, 0, answer));
+            funcs.push(func);
+        }
         funcs
+    }
+
+    /// The start of an answer in Drip to what is only told. One for the language has the same name in every app.
+    fn told_start(&self, effect: Id, at: usize, answer: Id) -> String {
+        let name = if self.app.decls[effect].file == self.language {
+            self.effect_name(effect, at)
+        } else {
+            self.types.path(answer)
+        };
+        drip_code::needs::ANSWER.to_string() + &name
     }
 
     pub(super) fn run_body(&mut self, id: FuncId, decl: Id, part: usize) {
@@ -901,7 +920,7 @@ impl<'t> Lower<'t> {
         if self.is_told(id, at) {
             let (name, starts) = match answer {
                 Some((decl, function)) => {
-                    let name = drip_code::needs::ANSWER.to_string() + &self.types.path(decl);
+                    let name = self.told_start(id, at, decl);
                     self.start_of(function, name.clone());
                     (name, vec![function])
                 }

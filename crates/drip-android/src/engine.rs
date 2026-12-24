@@ -168,7 +168,8 @@ pub fn run<P: Plugins + 'static>(
         plugins: Box::new(plugins(own.clone())),
         app: own,
     };
-    let mut app = App::new(module, Some(saved), now(), Some(rust), phone);
+    let name = release.as_ref().map(Running::name).unwrap_or_default();
+    let mut app = App::new(module, Some(saved), now(), Some(rust), name, phone);
     let mut most = None;
     loop {
         let (mut all, closed) = inbox.take(most);

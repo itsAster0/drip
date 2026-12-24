@@ -353,6 +353,5 @@ stops.drip:12:9: There is no item at this place of a list
 
 ## Still open
 
-- How the text of a bug reaches the developer. Now that is up to the app.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Taking a release into use while the app runs. Now it's always at the next start.

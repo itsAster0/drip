@@ -7,7 +7,7 @@ use drip_code::needs::without_hosts;
 use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
 use drip_engine::live::{End, Live, Out, Outside, Watch, Why, take_older};
 use drip_engine::saved::{Memory, Saved, ToyVault};
-use drip_engine::timers::Timers;
+use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
 };
@@ -59,18 +59,11 @@ impl Time for MadeUp {
     }
 }
 
-/// A `span` that is still open.
-struct Span {
-    task: u64,
-    name: String,
-    began: Instant,
-    made_up: Duration,
-}
-
 #[derive(Default)]
 struct Said {
     outs: Vec<Out>,
-    spans: Vec<Span>,
+    /// With the time and `made_up` when each began.
+    spans: Spans<(Instant, Duration)>,
     /// How much time that nothing waited for went by so far.
     made_up: Duration,
 }
@@ -80,22 +73,18 @@ impl Outside for Said {
     fn say(&mut self, out: Out) {
         match out {
             Out::Log { text } => eprintln!("log: {text}"),
-            Out::SpanBegan { task, name } => self.spans.push(Span {
-                task,
-                name,
-                began: Instant::now(),
-                made_up: self.made_up,
-            }),
+            Out::SpanBegan { task, name } => {
+                (self.spans).began(task, name, (Instant::now(), self.made_up));
+            }
             Out::SpanEnded { task } => {
-                if let Some(at) = self.spans.iter().rposition(|it| it.task == task) {
-                    let span = self.spans.remove(at);
-                    let time = span.began.elapsed() + (self.made_up - span.made_up);
-                    eprintln!("span: {} took {}", span.name, shown(time));
+                if let Some((name, (began, made_up))) = self.spans.ended(task) {
+                    let time = began.elapsed() + (self.made_up - made_up);
+                    eprintln!("span: {name} took {}", shown(time));
                 }
             }
             out => {
                 if let Out::Ended { task, .. } = out {
-                    self.spans.retain(|it| it.task != task);
+                    self.spans.gone(task);
                 }
                 self.outs.push(out);
             }

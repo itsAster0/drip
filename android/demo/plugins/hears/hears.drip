@@ -1,0 +1,3 @@
+// Hears what the app says to the one who builds it, for the tests. A real one would send it to a server.
+answer Bugs
+answer Log

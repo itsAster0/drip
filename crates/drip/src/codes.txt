@@ -827,7 +827,7 @@ let sizes = [8, 12]
 let largest = sizes[sizes.len - 1]
 === E087 An answer that doesn't fit its effect
 A plugin can do the work of an effect in Drip. Then `answer Track { }` has every function of the effect, with the same inputs and the
-same result. What the web needs, what sends something and what opens something for a block needs native code.
+same result. What the web needs, what sends something, what opens something for a block and what hears of `log` needs native code.
 --- wrong
 use track
 fn f() { Track.event("opened") }

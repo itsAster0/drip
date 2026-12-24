@@ -10,6 +10,33 @@ use std::time::Duration;
 /// The least between two turns of `every`, or one that waits for nothing would keep the phone busy.
 const LEAST: Duration = Duration::from_millis(1);
 
+/// The `span`s that are open. Whoever runs the engine keeps with each what it needs to say how long it took.
+pub struct Spans<B>(Vec<(u64, String, B)>);
+
+impl<B> Default for Spans<B> {
+    fn default() -> Self {
+        Spans(Vec::new())
+    }
+}
+
+impl<B> Spans<B> {
+    pub fn began(&mut self, task: u64, name: String, at: B) {
+        self.0.push((task, name, at));
+    }
+
+    /// The last one of this task.
+    pub fn ended(&mut self, task: u64) -> Option<(String, B)> {
+        let at = self.0.iter().rposition(|it| it.0 == task)?;
+        let (_, name, began) = self.0.remove(at);
+        Some((name, began))
+    }
+
+    /// The task is over, and so are its spans.
+    pub fn gone(&mut self, task: u64) {
+        self.0.retain(|it| it.0 != task);
+    }
+}
+
 struct Wait {
     due: Duration,
     /// It ends after everything else that is due then.

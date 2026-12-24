@@ -237,7 +237,7 @@ is measured from the first build on, so that a jump is seen.
 - [ ] Design systems from plugins
 - [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
-- [ ] The effects `Log` and `Bugs`
+- [x] [The effects `Log` and `Bugs`](native.md#the-log-and-bugs)
 - [ ] The engine without a screen, for a job
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
 - [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
