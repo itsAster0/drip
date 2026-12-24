@@ -174,6 +174,9 @@ keys before the first time. The manifest is the finished one, which the build of
   feature, permission or address.
 - **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
   is left out in silence, because it can never happen there, and nobody could write `has` around it.
+- **An app starts at its `fn main()`**, which opens the first screen.
+- **What the engine itself does is in the lists too**, such as `every` and each part that can be drawn. So a build with an older engine never
+  gets a screen that it can't draw.
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
 
@@ -277,8 +280,7 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- Screens in `drip release`. Until they run, an app starts at `fn main()`, and one with a screen is refused. `needs` on a screen and
-  parts from plugins belong to that too.
+- Native views from plugins in `drip release`.
 - The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.
 - The requests of the download in the app's native code.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.

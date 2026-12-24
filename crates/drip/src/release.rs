@@ -7,6 +7,7 @@ use crate::run::checked;
 use drip_code::encode;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
+use drip_engine::live::own_effects;
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan};
 use std::cell::RefCell;
@@ -14,9 +15,6 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
-
-/// What the engine does by itself, without an effect that a script could name.
-const OWN: [&str; 1] = ["wait"];
 
 type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
@@ -210,18 +208,6 @@ struct Use {
 impl<'a> Scripts<'a> {
     fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
         let decls = || typed.decls.iter().enumerate();
-        let screen = decls().find(|(_, it)| {
-            matches!(it.kind, DeclKind::Screen(_)) && typed.files[it.file].from != From::Language
-        });
-        if let Some((_, screen)) = screen {
-            let shown = show_place(
-                &app.shown(),
-                screen.file,
-                screen.span,
-                "A screen can't be released yet",
-            );
-            return Err(one(shown));
-        }
         let main = decls().find(|(_, it)| {
             let plain = matches!(&it.kind, DeclKind::Fn(it) if it.inputs.is_empty() && it.generics.is_empty());
             it.file == 0 && it.name == "main" && plain
@@ -354,7 +340,7 @@ impl<'a> Scripts<'a> {
             ..List::default()
         };
         add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
-        for name in OWN {
+        for name in own_effects() {
             add_own(&mut list, Kind::Effect, name.into());
         }
         for (id, decl) in self.typed.decls.iter().enumerate() {

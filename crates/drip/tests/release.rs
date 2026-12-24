@@ -396,9 +396,29 @@ fn a_plugin_that_is_not_right_says_why() {
             .refused()
             .starts_with("AndroidManifest.xml: line 1: ")
     );
-    project.write("app.drip", "screen Home() { text(\"a\") }\n");
-    project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
-    assert!(project.refused().contains("A screen can't be released yet"));
+}
+
+#[test]
+fn an_app_with_screens_is_released() {
+    let project = Project::new("screens");
+    let app = |text: &str| {
+        format!(
+            "use http\nneeds Http(\"a.com\")\nfn main() {{ open(Home()) }}\n\
+             screen Home() {{\n  state found = \"\"\n  on every(1m) {{ found = Http.get(\"/\") else {{ return }} }}\n  \
+             card {{ Row(found) }}\n  button(\"{text}\") {{ go(Home()) }}\n}}\n\
+             view Row(name: text) {{ text(name) }}\non every(5m) {{ toast(\"still here\") }}\n"
+        )
+    };
+    project.write("app.drip", &app("More"));
+    let text = project.release();
+    assert!(text.contains("The store needs build 1"), "{text}");
+    project.write("app.drip", &app("Next"));
+    let text = project.release();
+    assert!(!text.contains("The store needs"), "{text}");
+    // An older engine that can't draw a card gets no release with one.
+    let list = project.build(1);
+    let own = |name: &str| list.features.keys().any(|it| it.name == name);
+    assert!(own("draw.card") && own("every") && !own("view app.Row"));
 }
 
 #[test]

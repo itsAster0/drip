@@ -369,6 +369,10 @@ impl Built<'_> {
             for (ins, &place) in func.code.iter().zip(places) {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
+                    // A view of the app is in the module itself.
+                    if name.starts_with("view ") {
+                        continue;
+                    }
                     let (name, hosts) = without_hosts(name);
                     asks.push(Ask {
                         name: name.into(),

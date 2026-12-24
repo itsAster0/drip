@@ -78,51 +78,71 @@ impl Means {
     }
 }
 
-fn means(name: &str) -> Means {
+/// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
+const MEANS: [(&str, Means); 39] = {
     use layout::{Columns, Kind};
-    match name {
-        "draw.end" => Means::End,
-        "draw.box" => Means::Holder(Kind::Box),
-        "draw.column" => Means::Holder(Kind::Column),
-        "draw.row" => Means::Holder(Kind::Row),
-        "draw.stack" => Means::Holder(Kind::Stack),
-        "draw.scroll" => Means::Holder(Kind::Scroll { across: false }),
-        "draw.grid" => Means::Holder(Kind::Grid(Columns::Count(1))),
-        "draw.card" => Means::Card,
-        "draw.dressed" => Means::Dressed,
-        "draw.above" => Means::Above,
-        "draw.text" => Means::Text,
-        "draw.space" => Means::Space,
-        "draw.button" => Means::Button,
-        "draw.input" => Means::Input,
-        "draw.icon" => Means::Icon,
-        "draw.tap" => Means::Tap,
-        "draw.says" => Means::Says,
-        "draw.wears" => Means::Wears,
-        "draw.drag" => Means::Drag,
-        "on.open" => Means::On(When::Open),
-        "on.every" => Means::On(When::Every),
-        "on.change" => Means::On(When::Change),
-        "on.sent" => Means::On(When::Sent),
-        "on.drag" => Means::On(When::Drag),
-        "draw.list" => Means::List,
-        "theme" => Means::Look(LookKind::Theme),
-        "theme.color" => Means::Look(LookKind::Color),
-        "theme.space" => Means::Look(LookKind::Space),
-        "theme.corner" => Means::Look(LookKind::Corner),
-        "theme.font" => Means::Look(LookKind::Font),
-        "look" => Means::Look(LookKind::Look),
-        "look.set" => Means::Look(LookKind::Set),
-        "theme.use" => Means::Theme,
-        "draw.themed" => Means::Themed,
-        "screen.go" => Means::Go,
-        "screen.open" => Means::Open,
-        "screen.ask" => Means::Ask,
-        "screen.back" => Means::Back,
-        "screen.toast" => Means::Toast,
-        _ if name.starts_with("view ") => Means::View,
-        _ => Means::Nothing,
+    [
+        ("draw.end", Means::End),
+        ("draw.box", Means::Holder(Kind::Box)),
+        ("draw.column", Means::Holder(Kind::Column)),
+        ("draw.row", Means::Holder(Kind::Row)),
+        ("draw.stack", Means::Holder(Kind::Stack)),
+        ("draw.scroll", Means::Holder(Kind::Scroll { across: false })),
+        ("draw.grid", Means::Holder(Kind::Grid(Columns::Count(1)))),
+        ("draw.card", Means::Card),
+        ("draw.dressed", Means::Dressed),
+        ("draw.above", Means::Above),
+        ("draw.text", Means::Text),
+        ("draw.space", Means::Space),
+        ("draw.button", Means::Button),
+        ("draw.input", Means::Input),
+        ("draw.icon", Means::Icon),
+        ("draw.tap", Means::Tap),
+        ("draw.says", Means::Says),
+        ("draw.wears", Means::Wears),
+        ("draw.drag", Means::Drag),
+        ("on.open", Means::On(When::Open)),
+        ("on.every", Means::On(When::Every)),
+        ("on.change", Means::On(When::Change)),
+        ("on.sent", Means::On(When::Sent)),
+        ("on.drag", Means::On(When::Drag)),
+        ("draw.list", Means::List),
+        ("theme", Means::Look(LookKind::Theme)),
+        ("theme.color", Means::Look(LookKind::Color)),
+        ("theme.space", Means::Look(LookKind::Space)),
+        ("theme.corner", Means::Look(LookKind::Corner)),
+        ("theme.font", Means::Look(LookKind::Font)),
+        ("look", Means::Look(LookKind::Look)),
+        ("look.set", Means::Look(LookKind::Set)),
+        ("theme.use", Means::Theme),
+        ("draw.themed", Means::Themed),
+        ("screen.go", Means::Go),
+        ("screen.open", Means::Open),
+        ("screen.ask", Means::Ask),
+        ("screen.back", Means::Back),
+        ("screen.toast", Means::Toast),
+    ]
+};
+
+fn means(name: &str) -> Means {
+    if name.starts_with("view ") {
+        return Means::View;
     }
+    let known = MEANS.iter().find(|it| it.0 == name);
+    known.map_or(Means::Nothing, |it| it.1)
+}
+
+/// What a module may ask for or tell without an effect in the source, because the engine itself does it.
+pub fn own_effects() -> impl Iterator<Item = &'static str> {
+    let others = [
+        "wait",
+        "every",
+        "word",
+        "word.field",
+        "word.done",
+        "word.failed",
+    ];
+    MEANS.iter().map(|it| it.0).chain(others)
 }
 
 /// One line of what a view told, and what became of it. Those inside it come right after it.
