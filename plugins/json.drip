@@ -3,6 +3,8 @@
 /// The value that `from` holds. A mistake says where it is, such as `marks[3].grade isn't a number`.
 ///
 /// - A field that is missing gets its default, and one that can be `nil` needs none. What the type has no field for is skipped.
+/// - A `date` is `"2026-12-24"`. A `time` is `"2026-12-24T18:45:00Z"`, and one with an offset or a number of milliseconds since 1970 is
+///   read too. For a server that counts seconds, take an `int` and write `Clock.epoch() + it.at * 1s`.
 /// - A `duration` is a number of milliseconds. A case is a text such as `"Fine"`, and one with values is `{"AtRisk":[2,"late"]}`.
 /// - `first_name: text as "firstName"` is `firstName` there, and `AtRisk as "at_risk"` is `"at_risk"`.
 /// - Half of a pair such as `\ud83d\ude42`, which no text can hold, becomes `\u{fffd}`.
@@ -41,6 +43,8 @@ fn reader(shape: Shape) -> text! {
     .Num => "let it = number(r) else fail\nreturn it"
     .Text => "let it = string(r) else fail\nreturn it"
     .Bool => "let it = truth(r) else fail\nreturn it"
+    .Time => "let it = moment(r) else fail\nreturn it"
+    .Date => "let it = day(r) else fail\nreturn it"
     _ => { fail(has_none(shape)) }
   }
 }
@@ -55,6 +59,8 @@ fn reads(shape: Shape, type: text) -> text {
     .Num => "number(r)"
     .Text => "string(r)"
     .Bool => "truth(r)"
+    .Time => "moment(r)"
+    .Date => "day(r)"
     _ => "read(r)"
   }
 }
@@ -211,6 +217,8 @@ fn putter(shape: Shape) -> text! {
     .Text => "return \"\\\"\{quoted(of)}\\\"\""
     .Num => "return if of - of == 0 \{ \"\{of}\" } else \{ \"null\" }"
     .Duration => "return \"\{round(of / 1ms)}\""
+    .Time => "return \"\\\"\{of}\\\"\""
+    .Date => "return \"\\\"\{of}\\\"\""
     .New(of) => "return put(of.raw)"
     .Maybe(of) => "return if let it = of \{ put(it) } else \{ \"null\" }"
     .List(of) => "return \"[\{of.map(it => put(it)).join(\",\")}]\""
@@ -517,6 +525,26 @@ fn truth(r: Reader) -> bool! {
   if sign == 102 && word(r, "false") { return false }
   fail(wrong(r, " isn't `true` or `false`"))
 }
+
+fn day(r: Reader) -> date! {
+  if peek(r) != quote { fail(wrong(r, " isn't a date such as `2026-12-24`")) }
+  let raw = string(r) else fail
+  let it = raw.date() else err { fail(err, without_this(err.message)) }
+  return it
+}
+
+fn moment(r: Reader) -> time! {
+  if peek(r) != quote {
+    let ms = whole(r) else { fail(wrong(r, " isn't a time such as `2026-12-24T18:45:00Z`")) }
+    return Clock.epoch() + ms * 1ms
+  }
+  let raw = string(r) else fail
+  let it = raw.time() else err { fail(err, without_this(err.message)) }
+  return it
+}
+
+// The messages of the language begin with "This", and here the name of the field stands there.
+fn without_this(message: text) -> text { message.slice(4, message.len) }
 
 fn word(r: Reader, all: text) -> bool {
   if r.at + all.len > r.signs.len || r.signs.slice(r.at, r.at + all.len) != all.codes() { return false }

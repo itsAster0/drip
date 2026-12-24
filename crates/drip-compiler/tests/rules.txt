@@ -2903,6 +2903,22 @@ app:2:7: E090: `"got {password}"` is private, but the input `message` of `log` t
   2 |   log("got {password}")
     |       ^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: a time from a private text is private, and whether it failed isn't
+--- good
+fn born(from: private text) -> private date! {
+  let day = from.date() else err { fail(err, err.message) }
+  return day
+}
+--- bad
+fn born(from: private text) -> date! {
+  let day = from.date() else fail
+  return day
+}
+--- says
+app:3:10: E090: `day` is private, but this function gives a plain `date`
+  3 |   return day
+    |          ^^^
+  Fix: use something that isn't private, or make what takes it a `private date`
 === Private: texts in a list can be joined, and stay private
 --- good
 fn one(p: private text) -> private text { [p, p].join(" ") }

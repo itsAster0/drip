@@ -96,8 +96,18 @@ What the language misses, in the order of what it would bring:
 
 | What | What it costs now |
 |---|---|
-| A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
 | A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
+
+A `date` and a `time` [from a text or a number, and back](spec.md#types-of-your-own-from-others):
+
+| Decision | Reason |
+|---|---|
+| `"..".date()` and `"..".time()`, as `t.date(in: zone)` is there already | One word to look for, and a dot after the text finds it |
+| `"{t}"` is `2026-12-24T18:45:00Z`, and `t.show()` stays for people | It's the same for a number: `"{n}"` is for servers. No third way to write a time is needed |
+| A number becomes a time with `Clock.epoch() + n * 1ms` | The unit stands there. With `time(n)` one of seconds would be in January 1970, and nothing would say so |
+| A time without `Z` or an offset is an error | Nobody can tell which moment it is, and a guess is right on the phone of the developer only. An app that knows better writes `"{it}Z".time()` |
+| `json` writes a time as a text, and reads a number as milliseconds | The text says what it is. For a server that wants a number, take a `duration` since `Clock.epoch()` |
+| A `date` in JSON with a time in it is an error | Which day it is depends on the zone, which the app has to say. It takes a `time` and then `t.date(in: zone)` |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.

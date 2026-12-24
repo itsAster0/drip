@@ -463,6 +463,8 @@ state phone_table = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|J
 state here = Zone { ahead: [0] }
 /// The time zone of the phone.
 fn clock_zone() -> Zone { here }
+/// The beginning of 1970 in UTC, which other systems count from: `Clock.epoch() + 1766600000 * 1s`, and back `(t - Clock.epoch()) / 1ms`.
+fn clock_epoch() -> time { time_at(0) }
 /// The first day of a week, where 0 is Monday and 6 is Sunday.
 fn language_week() -> int { digit(phone_table[12], 0) - 1 }
 
@@ -512,6 +514,7 @@ pub fn show(self: time, in: Zone = clock_zone()) -> text { }
 // What the engine has as a number.
 fn raw<T>(of: T) -> int { }
 fn day_at(days: int) -> date { }
+fn time_at(ms: int) -> time { }
 // The milliseconds that a clock in this zone shows, since the beginning of 1970.
 fn local(at: time, zone: Zone) -> int {
   let all = zone.ahead
@@ -545,16 +548,138 @@ fn grouped(plain: text) -> text {
   }
   return parts.reverse().join(phone_table[3])
 }
-fn two(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
-// A pattern of Unicode, where letters stand for the parts of a date or a time and all else for itself. Words are between `'`.
-fn patterned(pattern: text, days: int, minutes: int) -> text {
+type DayParts { year: int, month: int, day: int }
+fn parts_of(days: int) -> DayParts {
   // The year begins in March here, so that a day more in February is at its end.
   let since = days + 719468
   let era = div(since, 146097)
   let day = since - era * 146097
   let year = div(day - div(day, 1460) + div(day, 36524) - div(day, 146096), 365)
   let rest = day - (365 * year + div(year, 4) - div(year, 100))
-  let month = (div(5 * rest + 2, 153) + 2) % 12
+  let month = div(5 * rest + 2, 153)
+  return DayParts {
+    year: era * 400 + year + if month < 10 { 0 } else { 1 },
+    month: (month + 2) % 12 + 1,
+    day: rest - div(153 * month + 2, 5) + 1
+  }
+}
+// The other way.
+fn days_of(year: int, month: int, day: int) -> int {
+  let from_march = if month < 3 { year - 1 } else { year }
+  let rest = div(153 * ((month + 9) % 12) + 2, 5) + day - 1
+  return 365 * from_march + div(from_march, 4) - div(from_march, 100) + div(from_march, 400) + rest - 719468
+}
+
+// Dates and times as other systems write them, by ISO 8601.
+
+let no_date = "This isn't a date such as `2026-12-24`"
+let no_time = "This isn't a time such as `2026-12-24T18:45:00Z`"
+/// The day in a text such as `2026-12-24`. One with a time in it has none before you say in which zone: `it.time()` and then `.date(in: zone)`.
+pub fn date(self: text) -> date! {
+  let signs = self.codes()
+  let days = days_in(signs) else { fail(no_date) }
+  if signs.len != end_of_day(signs) { fail(no_date) }
+  return day_at(days)
+}
+/// The time in a text such as `2026-12-24T18:45:00Z` or `2026-12-24 18:45:00.123+05:30`. Without a `Z` or an offset it's an error, because
+/// nobody can tell which moment it is. What is less than a millisecond is left out.
+pub fn time(self: text) -> time! {
+  let signs = self.codes()
+  let days = days_in(signs) else { fail(no_time) }
+  var at = end_of_day(signs)
+  let hour = number_at(signs, at + 1, 2)
+  let minute = number_at(signs, at + 4, 2)
+  if hour < 0 || hour > 23 || minute < 0 || minute > 59 || signs[at + 3] != 58 { fail(no_time) }
+  // `T`, `t` or a space.
+  if signs[at] != 84 && signs[at] != 116 && signs[at] != 32 { fail(no_time) }
+  at += 6
+  var ms = (days * 1440 + hour * 60 + minute) * 60000
+  if signs.get(at) == 58 {
+    let second = number_at(signs, at + 1, 2)
+    if second < 0 || second > 59 { fail(no_time) }
+    ms += second * 1000
+    at += 3
+    if signs.get(at) == 46 {
+      at += 1
+      if number_at(signs, at, 1) < 0 { fail(no_time) }
+      var size = 100
+      while number_at(signs, at, 1) >= 0 {
+        ms += number_at(signs, at, 1) * size
+        size = div(size, 10)
+        at += 1
+      }
+    }
+  }
+  if at == signs.len { fail("This needs a `Z` or an offset such as `+05:30` at its end") }
+  let sign = signs[at]
+  at += 1
+  if sign == 43 || sign == 45 {
+    let hours = number_at(signs, at, 2)
+    at += 2
+    var minutes = 0
+    if at < signs.len {
+      if signs[at] == 58 { at += 1 }
+      minutes = number_at(signs, at, 2)
+      at += 2
+    }
+    if hours < 0 || hours > 23 || minutes < 0 || minutes > 59 { fail(no_time) }
+    let ahead = (hours * 60 + minutes) * 60000
+    ms -= if sign == 43 { ahead } else { -ahead }
+  } else if sign != 90 && sign != 122 {
+    fail(no_time)
+  }
+  if at != signs.len { fail(no_time) }
+  return time_at(ms)
+}
+// What `"{day}"` and `"{at}"` are.
+fn date_plain(day: date) -> text { plain_day(raw(day)) }
+fn time_plain(at: time) -> text {
+  let ms = raw(at) % 86400000
+  let minutes = div(ms, 60000)
+  let rest = if ms % 1000 == 0 { "" } else { ".{padded(ms % 1000, 3)}" }
+  return "{plain_day(div(raw(at), 86400000))}T{two(div(minutes, 60))}:{two(minutes % 60)}:{two(div(ms, 1000) % 60)}{rest}Z"
+}
+// Other years than 0 to 9999 have a sign and 6 digits, as in JavaScript.
+fn plain_day(days: int) -> text {
+  let of = parts_of(days)
+  let year = if of.year < 0 { "-{padded(-of.year, 6)}" }
+    else if of.year > 9999 { "+{padded(of.year, 6)}" }
+    else { padded(of.year, 4) }
+  return "{year}-{two(of.month)}-{two(of.day)}"
+}
+fn padded(n: int, size: int) -> text {
+  let all = "{n}"
+  return "{"000000".slice(0, max(size - all.len, 0))}{all}"
+}
+fn has_sign(signs: [int]) -> bool { signs.get(0) == 43 || signs.get(0) == 45 }
+fn end_of_day(signs: [int]) -> int { if has_sign(signs) { 13 } else { 10 } }
+// The day that a text begins with.
+fn days_in(signs: [int]) -> int? {
+  let end = end_of_day(signs)
+  let year = if has_sign(signs) { number_at(signs, 1, 6) } else { number_at(signs, 0, 4) }
+  let month = number_at(signs, end - 5, 2)
+  let day = number_at(signs, end - 2, 2)
+  if year < 0 || month < 1 || month > 12 || day < 1 || signs[end - 6] != 45 || signs[end - 3] != 45 { return nil }
+  let days = days_of(if signs[0] == 45 { -year } else { year }, month, day)
+  // One such as the 30th of February is a day of the next month.
+  return if parts_of(days).month == month && day < 32 { days } else { nil }
+}
+// The number in this many digits, or -1.
+fn number_at(signs: [int], at: int, count: int) -> int {
+  if at + count > signs.len { return -1 }
+  var all = 0
+  for i in at..at + count {
+    let digit = signs[i] - 48
+    if digit < 0 || digit > 9 { return -1 }
+    all = all * 10 + digit
+  }
+  return all
+}
+fn two(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
+// A pattern of Unicode, where letters stand for the parts of a date or a time and all else for itself. Words are between `'`.
+fn patterned(pattern: text, days: int, minutes: int) -> text {
+  let of = parts_of(days)
+  let month = of.month - 1
   let hour = div(minutes, 60)
   let parts = pattern.split("")
   var out: [text] = []
@@ -577,12 +702,11 @@ fn patterned(pattern: text, days: int, minutes: int) -> text {
       let short = count == 1
       let number: (int) -> text = n => in_digits(if short { "{n}" } else { two(n) })
       if part == "y" || part == "u" {
-        let whole = year + era * 400 + if month < 2 { 1 } else { 0 }
-        out.push(in_digits(if count == 2 { two(whole % 100) } else { "{whole}" }))
+        out.push(in_digits(if count == 2 { two(of.year % 100) } else { "{of.year}" }))
       } else if part == "M" || part == "L" {
         out.push(if count < 3 { number(month + 1) } else { phone_table[month + if count == 3 { 13 } else { 25 }] })
       } else if part == "d" {
-        out.push(number(rest - div(153 * div(5 * rest + 2, 153) + 2, 5) + 1))
+        out.push(number(of.day))
       } else if part == "E" || part == "c" {
         out.push(phone_table[37 + (days + 3) % 7])
       } else if part == "H" {

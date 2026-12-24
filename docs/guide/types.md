@@ -61,7 +61,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 
 ## Time
 
-`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
+`time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`. `"2026-12-24".date()` and `"2026-12-24T18:45:00Z".time()` can fail, and a text such as `"{t}"` is written like that. From a number it's `Clock.epoch() + n * 1ms`, or `* 1s`.
 
 ## For any type
 

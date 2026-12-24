@@ -527,6 +527,46 @@ fn a_mistake_says_where_it_is() {
     assert!(wrong.is_empty(), "\n{wrong}");
 }
 
+#[test]
+fn times_and_dates() {
+    let text = r#"use json
+type Exam { at: time, day: date, end: time? }
+fn back(from: text) -> text {
+  let it: Exam = json.decode(from) else err { return err.message }
+  return json.encode(it)
+}
+fn exam(at: text, day: text) -> text { back("\{\"at\":{at},\"day\":{day}}") }
+fn main() -> text {
+  let day = "\"2026-12-24\""
+  return [
+    exam("\"2026-12-24T18:45:00Z\"", day),
+    exam("\"2026-12-25 00:15:00.25+05:30\"", "\"2026\\u002d12-24\""),
+    exam("1766600000000", day),
+    exam("-1", day),
+    exam("1.5", day),
+    exam("true", day),
+    exam("\"soon\"", day),
+    exam("\"2026-12-24T18:45:00\"", day),
+    exam("0", "\"2026-02-30\""),
+    exam("0", "20260230"),
+    exam("0", "\"2026-12-24T00:00:00Z\"")
+  ].join("\n")
+}
+"#;
+    let want = r#"{"at":"2026-12-24T18:45:00Z","day":"2026-12-24","end":null}
+{"at":"2026-12-24T18:45:00.250Z","day":"2026-12-24","end":null}
+{"at":"2025-12-24T18:13:20Z","day":"2026-12-24","end":null}
+{"at":"1969-12-31T23:59:59.999Z","day":"2026-12-24","end":null}
+at isn't a time such as `2026-12-24T18:45:00Z`
+at isn't a time such as `2026-12-24T18:45:00Z`
+at isn't a time such as `2026-12-24T18:45:00Z`
+at needs a `Z` or an offset such as `+05:30` at its end
+day isn't a date such as `2026-12-24`
+day isn't a date such as `2026-12-24`
+day isn't a date such as `2026-12-24`"#;
+    assert_eq!(with(text, gave), want);
+}
+
 /// What is wrong in a private value isn't quoted.
 #[test]
 fn a_mistake_keeps_private_values_private() {

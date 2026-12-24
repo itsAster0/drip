@@ -477,8 +477,13 @@ impl<'t> Lower<'t> {
             (Type::Text, [slot]) => *slot,
             (Type::Int, [slot]) => self.act(Op::IntT, Raw::Text, &[*slot]),
             (Type::Num, [slot]) => self.act(Op::NumT, Raw::Text, &[*slot]),
-            (Type::Duration, _) => {
-                self.call_language("duration_text", &[], slots.to_vec(), &Type::Text)[0]
+            (ty @ (Type::Duration | Type::Time | Type::Date), _) => {
+                let how = match ty {
+                    Type::Duration => "duration_text",
+                    Type::Time => "time_plain",
+                    _ => "date_plain",
+                };
+                self.call_language(how, &[], slots.to_vec(), &Type::Text)[0]
             }
             (Type::Bool, [slot]) => self.joined(&Type::Text, |lower, out, done| {
                 let (yes, no) = (lower.block(), lower.block());

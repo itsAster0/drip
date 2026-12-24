@@ -972,6 +972,187 @@ fn a_time_is_shown_in_its_zone() {
     );
 }
 
+/// Each text as a `time` and as a `date`, written again. `!` stands before a mistake.
+fn read_times(texts: &[String]) -> Vec<[String; 2]> {
+    let texts: Vec<String> = texts.iter().map(|it| format!("{it:?}")).collect();
+    let source = format!(
+        "fn main() -> text {{ [{}].map(it => \"{{at(it)}}~{{day(it)}}\").join(\"|\") }}
+fn at(from: text) -> text {{
+  let at = from.time() else err {{ return \"!{{err.message}}\" }}
+  return \"{{at}}\"
+}}
+fn day(from: text) -> text {{
+  let day = from.date() else err {{ return \"!{{err.message}}\" }}
+  return \"{{day}}\"
+}}",
+        texts.join(", ")
+    );
+    let gave = run(&source, &[]);
+    let gave = gave.trim_matches('"').split('|');
+    gave.map(|it| {
+        let (at, day) = it.split_once('~').expect(it);
+        [at.into(), day.into()]
+    })
+    .collect()
+}
+
+fn is_leap(year: i64) -> bool {
+    year % 4 == 0 && year % 100 != 0 || year % 400 == 0
+}
+
+fn length(year: i64, month: i64) -> i64 {
+    match month {
+        2 if is_leap(year) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
+/// The milliseconds since the beginning of the year 0, from what a text in UTC says.
+fn since_year_0(text: &str) -> i64 {
+    let (day, clock) = text.strip_suffix('Z').unwrap().split_once('T').unwrap();
+    let (rest, date) = day.rsplit_once('-').unwrap();
+    let (year, month) = rest.rsplit_once('-').unwrap();
+    assert!(year.len() == if year.starts_with(['+', '-']) { 7 } else { 4 });
+    assert_eq!([month.len(), date.len()], [2, 2]);
+    let [year, month, date] = [year, month, date].map(|it| it.parse::<i64>().unwrap());
+    // All years that are divided by 4 and came before, without those of a century that have no such day.
+    let before = |by: i64| (year + by - 1).div_euclid(by);
+    let leaps = before(4) - before(100) + before(400);
+    let days = year * 365 + leaps + (1..month).map(|it| length(year, it)).sum::<i64>() + date - 1;
+    let (clock, part) = clock.split_once('.').unwrap_or((clock, "000"));
+    assert!(clock.len() == 8 && part.len() == 3 && text.contains('.') == (part != "000"));
+    let clock: Vec<i64> = clock.split(':').map(|it| it.parse().unwrap()).collect();
+    let seconds = (clock[0] * 60 + clock[1]) * 60 + clock[2];
+    (days * 86_400 + seconds) * 1000 + part.parse::<i64>().unwrap()
+}
+
+#[test]
+fn a_time_from_a_text_and_back() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut below = |count: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as i64 % count
+    };
+    let (mut texts, mut want) = (vec![], vec![]);
+    for at in 0..1200 {
+        let year = match at % 4 {
+            0 => below(1_999_990) - 999_995,
+            1 => below(10_000),
+            2 => [0, 400, 1900, 2000, 2100, 9999, -1, -4, -100][below(9) as usize],
+            _ => 1950 + below(150),
+        };
+        let month = 1 + below(12);
+        let last = length(year, month);
+        let date = if below(4) == 0 { last } else { 1 + below(last) };
+        let day = match year {
+            0..=9999 => format!("{year:04}-{month:02}-{date:02}"),
+            _ => format!("{year:+07}-{month:02}-{date:02}"),
+        };
+        let [hour, minute, second, ms] = [24, 60, 60, 1000].map(&mut below);
+        let [off_hour, off_minute] = [15, 60].map(&mut below);
+        let (part, ms) = match below(4) {
+            0 => (String::new(), 0),
+            1 => (format!(".{}", ms / 100), ms / 100 * 100),
+            2 => (format!(".{ms:03}"), ms),
+            _ => (format!(".{ms:03}{}", below(1_000_000)), ms),
+        };
+        let short = below(5) == 0;
+        let clock = if short {
+            format!("{hour:02}:{minute:02}")
+        } else {
+            format!("{hour:02}:{minute:02}:{second:02}{part}")
+        };
+        let ahead = (off_hour * 60 + off_minute) * 60_000;
+        let (zone, ahead) = match below(7) {
+            0 => ("Z".into(), 0),
+            1 => ("z".into(), 0),
+            2 => (format!("+{off_hour:02}"), off_hour * 3_600_000),
+            3 => (format!("+{off_hour:02}{off_minute:02}"), ahead),
+            4 => (format!("-{off_hour:02}{off_minute:02}"), -ahead),
+            5 => (format!("+{off_hour:02}:{off_minute:02}"), ahead),
+            _ => (format!("-{off_hour:02}:{off_minute:02}"), -ahead),
+        };
+        let between = ["T", "t", " "][below(3) as usize];
+        texts.push(format!("{day}{between}{clock}{zone}"));
+        texts.push(day.clone());
+        let rest = if short { 0 } else { second * 1000 + ms };
+        let midnight = since_year_0(&format!("{day}T00:00:00Z"));
+        want.push(midnight + (hour * 60 + minute) * 60_000 + rest - ahead);
+    }
+    let gave = read_times(&texts);
+    assert_eq!(gave.len(), texts.len());
+    for ((texts, gave), want) in texts.chunks(2).zip(gave.chunks(2)).zip(want) {
+        assert_eq!(since_year_0(&gave[0][0]), want, "{texts:?} {gave:?}");
+        assert_eq!(gave[1][1], texts[1]);
+        assert!(gave[0][1].starts_with("!This isn't a date"), "{gave:?}");
+        assert!(gave[1][0].starts_with("!This isn't a time"), "{gave:?}");
+    }
+    // What a failed test shows is worked out in Rust, and has to be the same.
+    let all = |of: usize| {
+        gave.iter()
+            .map(move |it| &*it[of])
+            .filter(|it| !it.starts_with('!'))
+    };
+    for (of, what) in ["time", "date"].into_iter().enumerate() {
+        let texts: Vec<String> = all(of).map(|it| format!("{it:?}")).collect();
+        let source = format!(
+            "fn main() -> [{what}]! {{\n  var all: [{what}] = []\n  for it in [{}] {{\n    let one = it.{what}() else fail\n    all.push(one)\n  }}\n  return all\n}}",
+            texts.join(", ")
+        );
+        let want: Vec<&str> = all(of).collect();
+        assert_eq!(run(&source, &[]), format!("[{}]", want.join(", ")));
+    }
+}
+
+/// None of these stops the app.
+#[test]
+fn what_is_no_time_is_refused() {
+    let days = "|2026|2026-1-2|2026-12-24x|2026-00-10|2026-13-01|2026-02-29|2026-04-31|2100-02-29|2026-12-00|2026-12-32\
+        |2026-12-99|2026/12/24|2026-12-2a|20261224|+2026-12-24|+02026-12-24|0-0-0|-|+|24.12.2026|today|क026-12-24";
+    let texts: Vec<String> = days.split('|').map(str::to_string).collect();
+    let times = texts.iter().map(|it| format!("{it}T10:00:00Z")).chain(
+        "2026-12-24T|2026-12-24T1|2026-12-24T10|2026-12-24T10Z|2026-12-24T10:0Z|2026-12-24T24:00Z|2026-12-24T10:60Z\
+        |2026-12-24T10:00:60Z|2026-12-24T10:00:0Z|2026-12-24T10:00:|2026-12-24T10:00:00.Z|2026-12-24T10:00:00.\
+        |2026-12-24T10:00:00.5x|2026-12-24T10-00Z|2026-12-24x10:00Z|2026-12-24T10:00ZZ|2026-12-24T10:00+\
+        |2026-12-24T10:00+5|2026-12-24T10:00+05:|2026-12-24T10:00+05:3|2026-12-24T10:00+05:60|2026-12-24T10:00+24\
+        |2026-12-24T10:00+05:300|2026-12-24T10:00 Z|2026-12-24T10:00 UTC|1766600000000"
+            .split('|')
+            .map(str::to_string),
+    );
+    for (text, [at, _]) in times.clone().zip(read_times(&times.collect::<Vec<_>>())) {
+        assert_eq!(
+            at, "!This isn't a time such as `2026-12-24T18:45:00Z`",
+            "{text}"
+        );
+    }
+    for (text, [_, day]) in texts.iter().zip(read_times(&texts)) {
+        assert_eq!(day, "!This isn't a date such as `2026-12-24`", "{text}");
+    }
+    let without = [
+        "2026-12-24T18:45",
+        "2026-12-24T18:45:00",
+        "2026-12-24 18:45:00.123",
+    ];
+    for [at, _] in read_times(&without.map(str::to_string)) {
+        assert_eq!(
+            at,
+            "!This needs a `Z` or an offset such as `+05:30` at its end"
+        );
+    }
+}
+
+#[test]
+fn a_time_from_a_number_and_back() {
+    let source = "fn main() -> [text] {\n  let ms = Clock.epoch() + 1766600000123 * 1ms\n  let s = Clock.epoch() - 1 * 1s\n  \
+         return [\"{ms}\", \"{s}\", \"{(ms - Clock.epoch()) / 1ms}\", \"{ms.date(in: Zone { ahead: [0] })}\", \"{Clock.epoch()}\"]\n}";
+    let want = "[\"2025-12-24T18:13:20.123Z\", \"1969-12-31T23:59:59Z\", \"1766600000123\", \"2025-12-24\", \"1970-01-01T00:00:00Z\"]";
+    assert_eq!(run(source, &[]), want);
+}
+
 /// The 3rd of June 2026, 19:51:40 in UTC
 const NOW: i64 = 1_780_516_300_000;
 

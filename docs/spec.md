@@ -109,6 +109,13 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 `time - time` gives a `duration`. A `time` becomes a `date` only with a time zone: `t.date(in: zone)`.
 
+- `"2026-12-24".date()` is a `date!`, and `"2026-12-24T18:45:00Z".time()` a `time!`, so a text that is none is an error and no bug. A time ends with
+  `Z` or an offset such as `+05:30`, `+0530` or `+05`, the seconds and what is after them can be left out, and a space can stand for the `T`.
+- `"{day}"` and `"{t}"` are written like that, a time always in UTC, and with three digits after the seconds when it isn't a whole one:
+  `2026-12-24T18:45:00.250Z`. A year outside of 0 to 9999 has a sign and six digits.
+- `Clock.epoch()` is the beginning of 1970 in UTC. So a number of milliseconds becomes a time with `Clock.epoch() + n * 1ms`, one of seconds
+  with `n * 1s`, and `(t - Clock.epoch()) / 1ms` is the way back.
+
 ### Numbers
 
 - An `int` becomes a `num` by itself. The other way needs `round`, `floor` or `ceil`.

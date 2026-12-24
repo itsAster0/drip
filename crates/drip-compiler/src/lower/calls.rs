@@ -316,7 +316,7 @@ impl<'t> Lower<'t> {
         let slots = inputs.concat();
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
-            ("raw" | "day_at", _) => slots,
+            ("raw" | "day_at" | "time_at", _) => slots,
             ("log" | "span_begins" | "span_ends", _) => {
                 self.tell(name.replace('_', "."), slots, vec![]);
                 vec![]

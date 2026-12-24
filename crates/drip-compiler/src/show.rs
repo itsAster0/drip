@@ -218,8 +218,8 @@ impl Built<'_> {
             }
             (Type::Num, [Value::Num(value)]) => value.to_string(),
             (Type::Duration, [value]) => duration(number(value)),
-            (Type::Time, [value]) => format!("a time ({})", number(value)),
-            (Type::Date, [value]) => format!("a date ({})", number(value)),
+            (Type::Time, [value]) => time(number(value)),
+            (Type::Date, [value]) => day(number(value)),
             (Type::Text, [Value::Text(text)]) => quoted(text),
             (Type::Fn(..), _) => "a function".into(),
             (Type::List(of), [Value::List(items)]) => {
@@ -293,6 +293,34 @@ impl Built<'_> {
             (_, [Value::Bool(value)]) => value.to_string(),
             _ => "..".into(),
         }
+    }
+}
+
+/// As `"{t}"` writes it.
+fn time(ms: i64) -> String {
+    let (days, ms) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let (minutes, seconds) = (ms / 60_000, ms / 1000 % 60);
+    let part = match ms % 1000 {
+        0 => String::new(),
+        part => format!(".{part:03}"),
+    };
+    let (hour, minute) = (minutes / 60, minutes % 60);
+    format!("{}T{hour:02}:{minute:02}:{seconds:02}{part}Z", day(days))
+}
+
+/// As `"{day}"` writes it. `parts_of` in `language.drip` counts the same way.
+fn day(days: i64) -> String {
+    let since = i128::from(days) + 719_468;
+    let (era, day) = (since.div_euclid(146_097), since.rem_euclid(146_097));
+    let year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+    let rest = day - (365 * year + year / 4 - year / 100);
+    let month = (5 * rest + 2) / 153;
+    let date = rest - (153 * month + 2) / 5 + 1;
+    let year = era * 400 + year + i128::from(month > 9);
+    let month = (month + 2) % 12 + 1;
+    match year {
+        0..=9999 => format!("{year:04}-{month:02}-{date:02}"),
+        _ => format!("{year:+07}-{month:02}-{date:02}"),
     }
 }
 
