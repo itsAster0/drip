@@ -122,6 +122,29 @@ fn an_unknown_topic_names_the_closest() {
 }
 
 #[test]
+fn a_word_shows_where_the_guide_has_it() {
+    let (code, text, _) = drip(&["guide", "rename"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.starts_with("The guide has `rename` here:\n\ndrip guide "),
+        "{text}"
+    );
+    assert!(
+        text.contains("\ndrip guide state\n  - To rename one "),
+        "{text}"
+    );
+    // A point that goes on in a second line is whole, and a list has an end.
+    let (_, text, _) = drip(&["guide", "saved"]);
+    assert!(text.lines().count() < 30, "{text}");
+    let (code, _, text) = drip(&["guide", "xylophone"]);
+    assert_eq!(code, 2);
+    assert!(
+        text.starts_with("There is no topic `xylophone`. "),
+        "{text}"
+    );
+}
+
+#[test]
 fn pages_are_short() {
     // With the list of topics.
     let lines = drip(&["guide"]).1.lines().count();

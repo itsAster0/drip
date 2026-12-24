@@ -2,10 +2,13 @@
 
 const GUIDE: &str = include_str!("../../../docs/guide/guide.md");
 
+/// It has a bit of everything, so any other page says more about a word.
+const HABITS: &str = "habits";
+
 /// Name, what it is about, and the page.
 const TOPICS: [(&str, &str, &str); 10] = [
     (
-        "habits",
+        HABITS,
         "What people write from other languages, and what to write here",
         include_str!("../../../docs/guide/habits.md"),
     ),
@@ -69,10 +72,124 @@ pub fn page(topic: Option<&str>) -> Result<String, String> {
         .into_iter()
         .min_by_key(|name| distance(topic, name))
         .unwrap_or_default();
+    if distance(topic, closest) > 1
+        && let Some(found) = find(topic)
+    {
+        return Ok(found);
+    }
     Err(format!(
         "There is no topic `{topic}`. The closest is `drip guide {closest}`\n\n{}",
         topics()
     ))
+}
+
+/// So many places say enough about a word.
+const PLACES: usize = 8;
+
+/// Where the guide has this word: the lines that say something of it, those of the page with the most first. Nothing when no page has it.
+pub fn find(word: &str) -> Option<String> {
+    let mut pages: Vec<(&str, usize, Vec<String>)> = TOPICS
+        .iter()
+        .map(|&(name, _, page)| (name, page))
+        .chain([("", GUIDE)])
+        .map(|(name, page)| (name, count(page, word), parts(page, word)))
+        .filter(|(_, count, _)| *count > 0)
+        .collect();
+    pages.sort_by_key(|(name, count, _)| (*name == HABITS, std::cmp::Reverse(*count)));
+    if pages.is_empty() {
+        return None;
+    }
+    let mut out = format!("The guide has `{word}` here:\n");
+    let mut left = PLACES;
+    for (name, _, parts) in pages {
+        // Every page gets a place before one has all of them.
+        let shown = parts.len().min(3).min(left);
+        left -= shown;
+        if shown == 0 && !parts.is_empty() {
+            continue;
+        }
+        let gap = if name.is_empty() { "" } else { " " };
+        out += &format!("\ndrip guide{gap}{name}\n");
+        if parts.is_empty() {
+            out += "  only in an example\n";
+        }
+        for part in &parts[..shown] {
+            out += &format!("  {part}\n");
+        }
+    }
+    Some(out)
+}
+
+/// The topic for what the language has under a name. `view` says that it's one.
+pub fn topic_of(name: &str, view: bool) -> Option<&'static str> {
+    let topic = match name {
+        "Text" | "Num" | "List" | "Map" | "Zone" | "NumberStyle" | "DateStyle" | "Random" => {
+            "types"
+        }
+        "Color" | "Space" | "Corner" | "Font" | "Size" | "Shadow" | "Align" | "Justify"
+        | "Motion" | "Moving" | "Track" | "Along" | "Theme" | "Look" | "Whens" | "steps"
+        | "over" => "looks",
+        "go" | "open" | "ask" | "toast" | "drag" | "Drag" | "scrolled" | "Scrolled" | "Role"
+        | "Keyboard" => "screens",
+        "Source" | "Change" => "sources",
+        "Error" => "errors",
+        "App" | "Event" | "change" | "every" => "state",
+        "earlier" | "older" => "release",
+        _ if view => "screens",
+        _ => {
+            let all = TOPICS.iter().filter(|(topic, _, _)| *topic != HABITS);
+            return all
+                .map(|(topic, _, page)| (words(page).filter(|it| *it == name).count(), *topic))
+                .filter(|(count, _)| *count > 0)
+                .max_by_key(|(count, _)| *count)
+                .map(|(_, topic)| topic);
+        }
+    };
+    Some(topic)
+}
+
+fn has(text: &str, word: &str) -> bool {
+    count(text, word) > 0
+}
+
+/// How often a text has a word, also with an `s` at the end or without it.
+fn count(text: &str, word: &str) -> usize {
+    let plain = |it: &str| {
+        let it = it.to_lowercase();
+        it.strip_suffix('s').map(String::from).unwrap_or(it)
+    };
+    let word = plain(word);
+    words(text).filter(|it| plain(it) == word).count()
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    let all = text.split(|c: char| !c.is_alphanumeric() && c != '_');
+    all.filter(|it| !it.is_empty())
+}
+
+/// The points, rows and paragraphs of a page with this word, each on one line, without the examples.
+fn parts(page: &str, word: &str) -> Vec<String> {
+    let mut parts: Vec<String> = vec![];
+    let (mut code, mut new) = (false, true);
+    for line in page.lines() {
+        if line.starts_with("```") {
+            code = !code;
+        }
+        let numbered = line
+            .split_once(". ")
+            .is_some_and(|it| it.0.parse::<u8>().is_ok());
+        new |= line.starts_with(['-', '|', '#']) || numbered;
+        if code || line.is_empty() || line.starts_with("```") {
+            new = true;
+        } else if new {
+            parts.push(line.into());
+            new = false;
+        } else if let Some(last) = parts.last_mut() {
+            *last += &format!(" {}", line.trim());
+        }
+    }
+    parts.retain(|part| !part.starts_with('#') && has(part, word));
+    parts
 }
 
 fn topics() -> String {

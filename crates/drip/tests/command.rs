@@ -700,12 +700,12 @@ fn docs_need_a_file_that_can_be_read() {
     ];
     let (_, code, text) = drip("docs-bad", &files, &["docs", "bad"]);
     assert!(code == 1 && text.starts_with("bad.drip:1:5: "), "{text}");
-    let (_, code, text) = drip("docs-bad", &files, &["docs", "nothing"]);
+    let (_, code, text) = drip("docs-bad", &files, &["docs", "nowhere"]);
     assert_eq!(
         (code, text.as_str()),
         (
             1,
-            "There is no `nothing.drip` here, and none in `plugins`\n"
+            "There is no `nowhere.drip` here, and none in `plugins`\n"
         )
     );
     // A mistake in a body says nothing about what the file offers.
@@ -1202,4 +1202,68 @@ test "it is undone" {
     for want in wants {
         assert!(text.contains(want), "{want}\n{text}");
     }
+}
+
+#[test]
+fn docs_shows_what_the_language_has() {
+    let docs = |name| drip("docs-built-in", &[], &["docs", name]);
+    let want = r#"`Error` is part of the language. No file needs a `use` for it.
+
+/// Why something failed.
+enum Error {
+  Offline "There is no connection"
+  TimedOut "It took too long"
+  Denied "It isn't allowed"
+  Full "There is no space left"
+  Failed(message: text)
+}
+
+`drip guide errors` says more
+"#;
+    let (_, code, text) = docs("Error");
+    assert_eq!((code, text.as_str()), (0, want));
+    let has = [
+        ("App", "\neffect App { on active: nil  on background: nil }"),
+        ("App", "\n`drip guide state` says more\n"),
+        ("Clock.now", "\n  now() -> time\n"),
+        (
+            "Source",
+            "\nfn refresh<T>(self: Source<T>)  // may change state\n",
+        ),
+        (
+            "List",
+            "\nfn filter<T>(self: [T], by: (T) -> bool) -> [T]  // does what `by` does\n",
+        ),
+        ("Map", "\nfn has<K: Key, V>(self: [K: V], key: K) -> bool\n"),
+        ("wait", "\nfn wait(time: duration)  // may pause\n"),
+        (
+            "toggle",
+            "\n/// With a label, a tap on that counts too.\nview toggle(",
+        ),
+    ];
+    for (name, part) in has {
+        let (_, code, text) = docs(name);
+        assert!(code == 0 && text.contains(part), "{name}\n{text}");
+    }
+    // The language has these for itself.
+    for name in ["Engine", "Merged", "touched"] {
+        let (_, code, text) = docs(name);
+        assert!(
+            code == 1 && !text.contains("part of the language"),
+            "{text}"
+        );
+    }
+    // One that is no declaration, but a word of the language.
+    let (_, code, text) = docs("undo");
+    assert_eq!(code, 1);
+    let start = "There is no `undo.drip` here, and none in `plugins`\n\nThe guide has `undo` here:\n\ndrip guide ";
+    assert!(text.starts_with(start), "{text}");
+    let json = drip("docs-built-in", &[], &["docs", "Error", "--json"]).2;
+    assert!(
+        json.contains(r#""name":"Error","plugin":false,"built_in":true"#),
+        "{json}"
+    );
+    // A file with this name comes first.
+    let (_, _, text) = drip("docs-own", &[("Error.drip", GOOD)], &["docs", "Error"]);
+    assert!(!text.contains("part of the language"), "{text}");
 }

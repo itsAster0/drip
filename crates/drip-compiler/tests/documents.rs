@@ -149,6 +149,9 @@ fn placed(block: &str, around: &str) -> String {
     out
 }
 
+/// A block is a file with this name, because the keys of saved values have the name of a file, which has no spaces.
+const FILE: &str = "page";
+
 /// The files in `code`, where `>>> name` starts another one. They come before the stand-ins with the same name.
 fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
     let mut sources: Vec<Source> = vec![];
@@ -266,9 +269,9 @@ fn blocks_are_right() {
         let around = around.map_or("", |(_, around)| around);
         let place = block.place();
         // A block is whole with what is around it, or goes on where the ones before it on the page ended.
-        let mut result = checked(&sources(&place, &placed(&code, around)));
+        let mut result = checked(&sources(FILE, &placed(&code, around)));
         if result.app.is_none() && !around.contains("HERE\n") {
-            result = checked(&sources(&place, &placed(&before, around)));
+            result = checked(&sources(FILE, &placed(&before, around)));
         }
         if result.codes != block.refused.as_deref().into_iter().collect() {
             let expected = block.refused.as_deref().unwrap_or("nothing");

@@ -7,7 +7,7 @@ A new release finds what an older one saved, by the name of each `saved`. So a n
 | A new `saved`, or a first value | Nothing |
 | A field with a default comes, or a field goes | Nothing |
 | Its place, such as `in: .cache` | Nothing |
-| Its name, file or scope's name | Say the old name with `was` |
+| You rename it, its file or its scope | Say the old name with `was` |
 | Its type, in any other way | Give the new value a new name, and start it with the old one |
 | It goes, and people may lose it | Write its name into the file `release/gone` |
 

@@ -26,13 +26,13 @@ drip build <file> <module>                 Makes the module of an app, to try it
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
-drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
+drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip release <app.drip> <manifest> [--try] Makes an update for each app build in use, or says why the store is needed.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
 drip keys <app.drip>                       Makes the keys that sign releases
 drip explain <code>                        Explains a mistake, such as E013, with an example
-drip guide [topic]                         Explains the language";
+drip guide [topic or word]                 Explains the language, or shows where the guide has a word";
 
 /// More errors than this at once help nobody.
 const SHOWN: usize = 20;
@@ -245,6 +245,29 @@ fn count(number: usize, what: &str) -> String {
     format!("{number} {what}{}", if number == 1 { "" } else { "s" })
 }
 
+/// `drip docs Error`: what the language has under this name, or where the guide has it.
+fn built_in(name: &str, as_json: bool) -> bool {
+    // `Clock.now` is in what `Clock` shows.
+    let first = name.split('.').next().unwrap_or(name);
+    if let Some(docs) = drip_compiler::built_in(first) {
+        if as_json {
+            println!("{}", json::docs(&docs));
+        } else {
+            print!("{}", docs.show());
+            let view = docs.offers.iter().any(|it| it.kind == "view");
+            if let Some(topic) = guide::topic_of(first, view) {
+                println!("\n`drip guide {topic}` says more");
+            }
+        }
+        return true;
+    }
+    eprintln!("There is no `{name}.drip` here, and none in `plugins`");
+    if let Some(found) = guide::find(name) {
+        eprint!("\n{found}");
+    }
+    false
+}
+
 /// `drip docs stops.drip`, or `drip docs http` for `http.drip` here or in `plugins`.
 fn docs(name: &str, as_json: bool) -> bool {
     let file = if name.ends_with(".drip") {
@@ -257,8 +280,7 @@ fn docs(name: &str, as_json: bool) -> bool {
             .into_iter()
             .find(|path| std::path::Path::new(path).is_file());
         let Some(found) = found else {
-            eprintln!("There is no `{name}.drip` here, and none in `plugins`");
-            return false;
+            return built_in(name, as_json);
         };
         found
     };
