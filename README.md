@@ -28,6 +28,7 @@ Three rules decide the rest:
 | [docs/examples](docs/examples) | Two real screens |
 | [docs/plan.md](docs/plan.md) | The steps, and when each is done |
 | [docs/design.md](docs/design.md) | How it works inside, and why |
+| [docs/open.md](docs/open.md) | What plugins can extend, decided and mostly not built yet |
 | [docs/later.md](docs/later.md) | What waits for version 2 |
 | [android](android/README.md) | The Android renderer and its demo |
 | [trials](trials) | The speed trials behind the design |

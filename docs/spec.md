@@ -470,7 +470,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 - `after: 300ms` runs once the value stayed the same for that long.
 - One `on` never runs twice at the same time. What comes in meanwhile waits in order. `every` and `change`
   keep only the newest.
-- An event may pause by itself, so there is no word for starting work without waiting for it.
+- An event may pause by itself, so there is no word for starting work without waiting for it. For work that is nobody's event there are
+  [effects that are only told](open.md#work-that-nobody-waits-for).
 - A plugin says what it sends: `effect Push { on opened: Note }`.
 - Work without a screen is a `job`, from a plugin. See [Words that make a name](#words-that-make-a-name).
 
