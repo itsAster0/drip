@@ -132,6 +132,9 @@ impl<'t> Lower<'t> {
                 value,
                 handler,
             } => {
+                if let Some(call) = self.drag_call(value) {
+                    return self.drag(*local, call, value.span);
+                }
                 let ty = self.ty(&self.f.code.locals[*local].ty);
                 let slots = match handler {
                     Some(handler) => {
@@ -209,16 +212,13 @@ impl<'t> Lower<'t> {
                 restart.as_ref(),
                 statement.span,
             ),
-            StmtKind::Source { .. } | StmtKind::On { .. } => {
-                self.cannot(
-                    statement.span,
-                    "Sources and events in a view can't run yet",
-                    "",
-                );
+            StmtKind::Source { .. } => {
+                self.cannot(statement.span, "Sources in a view can't run yet", "");
             }
-            StmtKind::Look(_) => {
-                self.cannot(statement.span, "A `look` in a behavior can't run yet", "")
+            StmtKind::On { event, names, body } => {
+                self.view_on(event, names, body, statement.span);
             }
+            StmtKind::Look(look) => self.wears(&look.entries, 0),
         }
     }
 

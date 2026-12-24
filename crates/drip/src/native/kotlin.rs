@@ -1,0 +1,373 @@
+//! The files in Kotlin. `android/plugin` has what they use.
+
+use super::*;
+
+const TAKEN: [&str; 32] = [
+    "as",
+    "break",
+    "class",
+    "continue",
+    "do",
+    "else",
+    "false",
+    "for",
+    "fun",
+    "if",
+    "in",
+    "interface",
+    "is",
+    "null",
+    "object",
+    "package",
+    "return",
+    "super",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typealias",
+    "typeof",
+    "val",
+    "var",
+    "when",
+    "while",
+    // What the interfaces themselves use.
+    "call",
+    "app",
+    "plugin",
+    "drip",
+];
+
+struct Names<'n> {
+    typed: &'n App,
+    native: &'n Native,
+    taken: BTreeSet<String>,
+}
+
+impl Names<'_> {
+    /// `String`, or `kotlin.String` where a plugin has a `String` of its own.
+    fn own(&self, name: &str, package: &str) -> String {
+        if self.taken.contains(name) {
+            format!("{package}.{name}")
+        } else {
+            name.into()
+        }
+    }
+
+    fn named(&self, at: usize) -> String {
+        let decl = &self.typed.decls[self.native.types[at].decl];
+        format!(
+            "plugin.{}.{}",
+            free(&self.typed.files[decl.file].name, &TAKEN),
+            decl.name
+        )
+    }
+
+    fn ty(&self, ty: &Ty) -> String {
+        match ty {
+            Ty::Nil => self.own("Unit", "kotlin"),
+            Ty::Int => self.own("Long", "kotlin"),
+            Ty::Num => self.own("Double", "kotlin"),
+            Ty::Bool => self.own("Boolean", "kotlin"),
+            Ty::Text => self.own("String", "kotlin"),
+            Ty::List(of) => format!(
+                "{}<{}>",
+                self.own("List", "kotlin.collections"),
+                self.ty(of)
+            ),
+            Ty::Map(key, of) => {
+                format!(
+                    "{}<{}, {}>",
+                    self.own("Map", "kotlin.collections"),
+                    self.ty(key),
+                    self.ty(of)
+                )
+            }
+            Ty::Maybe(of) => format!("{}?", self.ty(of)),
+            Ty::Error => self.own("Error", "drip.plugin"),
+            Ty::Named(at) => self.named(*at),
+        }
+    }
+
+    fn kind(&self, ty: &Ty) -> String {
+        let kinds = "drip.plugin.Kinds";
+        match ty {
+            Ty::Nil => format!("{kinds}.nil"),
+            Ty::Int => format!("{kinds}.int"),
+            Ty::Num => format!("{kinds}.num"),
+            Ty::Bool => format!("{kinds}.bool"),
+            Ty::Text => format!("{kinds}.text"),
+            Ty::Error => format!("{kinds}.error"),
+            Ty::List(of) => format!("{kinds}.list({})", self.kind(of)),
+            Ty::Map(key, of) => format!("{kinds}.map({}, {})", self.kind(key), self.kind(of)),
+            Ty::Maybe(of) => format!("{kinds}.maybe({})", self.kind(of)),
+            Ty::Named(at) => format!("{}Kind", self.named(*at)),
+        }
+    }
+}
+
+/// A file for each plugin that has a type or an effect.
+pub fn types(typed: &App, native: &Native, code: &Code) -> Vec<(String, String)> {
+    let mut files = vec![];
+    for (file, group) in groups(typed, native) {
+        let names = Names {
+            typed,
+            native,
+            taken: taken(typed, file, code),
+        };
+        let name = &typed.files[file].name;
+        let mut out = format!(
+            "{FIRST}package plugin.{}\n\nimport drip.plugin.*\n",
+            free(name, &TAKEN)
+        );
+        for at in group.types {
+            named(&mut out, &names, at);
+        }
+        for effect in group.effects {
+            interface(&mut out, &names, effect);
+        }
+        files.push((free(name, &TAKEN), out));
+    }
+    files
+}
+
+fn named(out: &mut String, names: &Names, at: usize) {
+    let of = &names.native.types[at];
+    let name = &names.typed.decls[of.decl].name;
+    match &of.is {
+        Is::Handle => {
+            *out += &format!(
+                "\n/** Something that a plugin keeps open. */\ndata class {name}(val number: Long)\n\n\
+                 object {name}Kind : Kind<{name}>(1, false) {{\n    \
+                 override fun read(from: Slots) = {name}(from.next() as Long)\n    \
+                 override fun write(value: {name}, to: Slots) = to.add(value.number)\n    \
+                 override fun zeros(to: Slots) = to.add(0L)\n}}\n"
+            );
+        }
+        Is::Record(fields) => {
+            let all: Vec<String> = fields
+                .iter()
+                .map(|(field, ty)| format!("val {}: {}", free(field, &TAKEN), names.ty(ty)))
+                .collect();
+            let read: Vec<String> = fields
+                .iter()
+                .map(|(_, ty)| format!("it.get({})", names.kind(ty)))
+                .collect();
+            let write: String = fields
+                .iter()
+                .map(|(field, ty)| {
+                    format!(
+                        "        it.put({}, value.{})\n",
+                        names.kind(ty),
+                        free(field, &TAKEN)
+                    )
+                })
+                .collect();
+            *out += &format!(
+                "\ndata class {name}({})\n\nobject {name}Kind : Kind<{name}>(1, true) {{\n    \
+                 override fun read(from: Slots) = from.record().let {{ {name}({}) }}\n    \
+                 override fun write(value: {name}, to: Slots) = to.record {{\n{write}    }}\n    \
+                 override fun zeros(to: Slots) = to.add(null)\n}}\n",
+                all.join(", "),
+                read.join(", ")
+            );
+        }
+        Is::Enum {
+            boxed,
+            slots,
+            cases,
+        } => {
+            *out += &format!("\nsealed interface {name} {{\n");
+            for case in cases {
+                let values: Vec<String> = names_of(case)
+                    .iter()
+                    .zip(&case.1)
+                    .map(|(value, it)| {
+                        format!("val {}: {}", free(value, &TAKEN), full(names, &it.1))
+                    })
+                    .collect();
+                *out += &if values.is_empty() {
+                    format!("    data object {} : {name}\n", case.0)
+                } else {
+                    format!(
+                        "    data class {}({}) : {name}\n",
+                        case.0,
+                        values.join(", ")
+                    )
+                };
+            }
+            let zeros: Vec<&str> = slots.iter().map(|it| zero(*it)).collect();
+            *out += &format!(
+                "}}\n\nobject {name}Kind : CasesKind<{name}>({boxed}, listOf({})) {{\n",
+                zeros.join(", ")
+            );
+            *out += "    override fun read(case: Int, from: Shared) = when (case) {\n";
+            for (at, case) in cases.iter().enumerate() {
+                let values: Vec<String> = case
+                    .1
+                    .iter()
+                    .map(|(_, ty, at)| format!("from.get({}{})", names.kind(ty), places(at)))
+                    .collect();
+                let values = if values.is_empty() {
+                    String::new()
+                } else {
+                    format!("({})", values.join(", "))
+                };
+                *out += &format!("        {at} -> {name}.{}{values}\n", case.0);
+            }
+            *out += &format!(
+                "        else -> wrong()\n    }}\n\n    override fun write(value: {name}, to: Shared) = when (value) {{\n"
+            );
+            for (at, case) in cases.iter().enumerate() {
+                let values: String = names_of(case)
+                    .iter()
+                    .zip(&case.1)
+                    .map(|(value, (_, ty, at))| {
+                        format!(
+                            "            to.put({}, value.{}{})\n",
+                            names.kind(ty),
+                            free(value, &TAKEN),
+                            places(at)
+                        )
+                    })
+                    .collect();
+                *out += &format!(
+                    "        is {name}.{} -> {{\n            to.case({at})\n{values}        }}\n",
+                    case.0
+                );
+            }
+            *out += "    }\n}\n";
+        }
+    }
+}
+
+/// Inside of an `enum`, a case can be called like any type.
+fn full(names: &Names, ty: &Ty) -> String {
+    let all = [
+        "Unit", "Long", "Double", "Boolean", "String", "List", "Map", "Error",
+    ];
+    let taken = all.iter().map(|it| it.to_string()).collect();
+    Names { taken, ..*names }.ty(ty)
+}
+
+fn zero(of: Zero) -> &'static str {
+    match of {
+        Zero::Int => "0L",
+        Zero::Num => "0.0",
+        Zero::Bool => "false",
+        Zero::Text => "\"\"",
+        Zero::List => "emptyList<Any?>()",
+        Zero::Map => "emptyMap<Any?, Any?>()",
+        Zero::Nil => "null",
+    }
+}
+
+fn interface(out: &mut String, names: &Names, effect: &Effect) {
+    let name = &names.typed.decls[effect.id].name;
+    *out += &format!(
+        "\n/** The class that does it is called `{name}Answer`. */\ninterface {name} {{\n"
+    );
+    for call in &effect.calls {
+        let kind = match call.how {
+            How::Told => None,
+            How::Waits => Some(names.own("Call", "drip.plugin")),
+            How::Fails => Some(names.own("Tries", "drip.plugin")),
+        };
+        let first = kind.map(|kind| format!("call: {kind}<{}>", names.ty(&call.result)));
+        let inputs = call
+            .inputs
+            .iter()
+            .map(|(name, ty)| format!("{}: {}", free(name, &TAKEN), names.ty(ty)));
+        let all: Vec<String> = first.into_iter().chain(inputs).collect();
+        *out += &format!("    fun {}({})\n", free(&call.name, &TAKEN), all.join(", "));
+    }
+    *out += "}\n";
+    if effect.events.is_empty() {
+        return;
+    }
+    let path = names.typed.path(effect.id);
+    let app = names.own("App", "drip.plugin");
+    *out += &format!(
+        "\n/** What an `on {name}` in a script waits for. */\nclass {name}Events(private val app: {app}) {{\n"
+    );
+    for (event, ty) in &effect.events {
+        let called = free(event, &TAKEN);
+        *out += &match ty {
+            Ty::Nil => format!(
+                "    fun {called}() = app.happened(\"{path}.{event}\", drip.plugin.Kinds.nil, Unit)\n"
+            ),
+            _ => format!(
+                "    fun {called}(value: {}) = app.happened(\"{path}.{event}\", {}, value)\n",
+                names.ty(ty),
+                names.kind(ty)
+            ),
+        };
+    }
+    *out += "}\n";
+}
+
+/// Who does which effect, and which class is which view.
+pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
+    let names = Names {
+        typed,
+        native,
+        taken: BTreeSet::new(),
+    };
+    let package = |file: usize| format!("plugin.{}", free(&typed.files[file].name, &TAKEN));
+    let mut out = format!(
+        "{FIRST}package drip.app\n\nimport drip.plugin.*\n\n/** The plugins in Kotlin of this app. */\n\
+         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n"
+    );
+    for (at, effect) in native.effects.iter().enumerate() {
+        let name = &typed.decls[effect.id].name;
+        out += &format!(
+            "    private val answer{at} by lazy {{ {}.{name}Answer(app) }}\n",
+            package(code.kotlin[&effect.id])
+        );
+    }
+    out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect) {\n";
+    for (at, effect) in native.effects.iter().enumerate() {
+        for call in &effect.calls {
+            let path = format!("{}.{}", typed.path(effect.id), call.name);
+            let mut inputs: Vec<String> = call
+                .inputs
+                .iter()
+                .map(|(_, ty)| format!("inputs.get({})", names.kind(ty)))
+                .collect();
+            let (start, end) = match call.how {
+                How::Told => ("told(effect) {".to_string(), "}"),
+                How::Waits | How::Fails => {
+                    inputs.insert(0, "it".into());
+                    let how = if call.how == How::Fails {
+                        "tries"
+                    } else {
+                        "waits"
+                    };
+                    (
+                        format!(
+                            "{how}(call, effect, {}, {}) {{",
+                            call.opens,
+                            names.kind(&call.result)
+                        ),
+                        "}",
+                    )
+                }
+            };
+            out += &format!(
+                "            \"{path}\" -> {start} answer{at}.{}({}) {end}\n",
+                free(&call.name, &TAKEN),
+                inputs.join(", ")
+            );
+        }
+    }
+    out += "            else -> return false\n        }\n        return true\n    }\n\n";
+    out += "    override val views: Map<String, (App) -> PhoneView> = mapOf(\n";
+    for (view, &file) in &code.views {
+        let class = view.split('.').next_back().unwrap_or_default();
+        out += &format!(
+            "        \"{view}\" to {{ {}.{class}(it) }},\n",
+            package(file)
+        );
+    }
+    out + "    )\n}\n"
+}

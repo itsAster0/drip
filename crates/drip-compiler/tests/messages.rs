@@ -362,7 +362,7 @@ const MISTAKES: [(&str, &str, &str); 83] = [
     (
         "effect A { get() { } }",
         "1:18 An effect only says what it looks like",
-        "leave out the block. The plugin's native code does the work",
+        "leave out the block, and write it in `answer Name { }`",
     ),
     (
         "fn f() { else { } }",

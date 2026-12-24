@@ -289,7 +289,8 @@ fn uses(text: &str, there: &[&str]) -> (Vec<String>, Vec<String>) {
     asks.sort();
     asks.dedup();
     let events = built.events().into_iter();
-    let events = events.map(|(id, part)| app.effect_name(id, part)).collect();
+    let events = events.map(|((id, part), _)| app.effect_name(id, part));
+    let events = events.collect();
     (asks, events)
 }
 
@@ -316,6 +317,10 @@ fn a_build_gets_only_the_branch_that_it_can_run() {
     assert_eq!(asks, ["main.Camera.scan", "main.Clipboard.copy"]);
     assert!(events.is_empty());
     assert_eq!(uses(SCANNER, &[]), (vec![], vec![]));
+    // Also one that only a view waits for.
+    let shown = "effect Push { on opened: text }\nscreen Home() { on Push.opened { text => } }\nfn main() { go(Home()) }";
+    assert_eq!(uses(shown, &["main.Push.opened"]).1, ["main.Push.opened"]);
+    assert!(uses(shown, &[]).1.is_empty());
     // Used without asking first, so it's still there, and whoever wants the module sees that.
     let bare = "effect Camera { scan() -> text! }\nfn main() { Camera.scan() else { return } }";
     assert_eq!(uses(bare, &[]).0, ["main.Camera.scan"]);

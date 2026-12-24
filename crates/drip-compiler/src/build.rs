@@ -1,13 +1,13 @@
 //! From an app without mistakes to a module that the interpreter runs.
 
 use crate::emit;
-use crate::error::Error;
+use crate::error::{Error, Span};
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
 use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
-use drip_code::needs::without_hosts;
+use drip_code::needs::{ANSWER, without_hosts};
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -403,6 +403,10 @@ impl Built<'_> {
             for (ins, &place) in func.code.iter().zip(places) {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
+                    // A view of the app and an answer in Drip are in the module itself.
+                    if name.starts_with("view ") || name.starts_with(ANSWER) {
+                        continue;
+                    }
                     let (name, hosts) = without_hosts(name);
                     asks.push(Ask {
                         name: name.into(),
@@ -416,11 +420,43 @@ impl Built<'_> {
         asks
     }
 
-    /// The events that something in the module waits for: each effect with its part.
-    pub fn events(&self) -> Vec<(Id, usize)> {
+    /// The events that something in the module waits for: each effect with its part, and where the `on` is.
+    pub fn events(&self) -> Vec<((Id, usize), Place)> {
         let runs = self.runs.iter();
-        runs.filter_map(|run| event_of(&self.app.decls[run.decl]))
-            .collect()
+        let of_files = runs.filter_map(|run| {
+            let decl = &self.app.decls[run.decl];
+            let place = Place {
+                file: decl.file,
+                span: decl.span,
+                ..Place::default()
+            };
+            Some((event_of(decl)?, place))
+        });
+        let told = self.told("on.sent");
+        let of_views = self.made.heard.iter();
+        let of_views = of_views.filter(|(_, _, step)| told.contains(&(step.file, step.span)));
+        of_files.chain(of_views.map(|it| (it.0, it.1))).collect()
+    }
+
+    /// The native views that something in the module shows, such as `maps.Map`, and where.
+    pub fn phones(&self) -> Vec<(&str, Place)> {
+        let told = self.told("draw.phone");
+        let all = self.made.phones.iter();
+        let all = all.filter(|(_, _, step)| told.contains(&(step.file, step.span)));
+        all.map(|it| (&*it.0, it.1)).collect()
+    }
+
+    /// Where the module tells the engine something with this name.
+    fn told(&self, name: &str) -> Vec<(usize, Span)> {
+        let mut all = vec![];
+        for (func, places) in self.module.funcs.iter().zip(&self.places) {
+            for (ins, place) in func.code.iter().zip(places) {
+                if ins.op == Op::Ask && self.module.effects[ins.k as usize].name == name {
+                    all.push((place.file, place.span));
+                }
+            }
+        }
+        all
     }
 
     /// Those of [`saved`] that are in the module.

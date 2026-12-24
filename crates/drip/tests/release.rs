@@ -45,7 +45,10 @@ impl Project {
         project.write("plugins/http.drip", HTTP);
         project.write("plugins/http_android/http_android.drip", HTTP_ANDROID);
         project.write("plugins/http_android/plugin.drip", NEEDS_INTERNET);
-        project.write("plugins/http_android/native/Http.kt", "class Http");
+        project.write(
+            "plugins/http_android/native/HttpAnswer.kt",
+            "class HttpAnswer",
+        );
         project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
         assert!(project.drip(&["keys", "app.drip"]).0);
         project
@@ -54,7 +57,7 @@ impl Project {
     fn with_camera(&self) {
         self.write("plugins/camera/camera.drip", CAMERA);
         self.write("plugins/camera/plugin.drip", NEEDS_CAMERA);
-        self.write("plugins/camera/native/src/lib.rs", "fn scan() {}");
+        self.write("plugins/camera/native/lib.rs", "pub struct CameraAnswer;");
         self.write("AndroidManifest.xml", &manifest(&["INTERNET", "CAMERA"]));
     }
 
@@ -189,8 +192,8 @@ fn only_what_needs_the_store_goes_there() {
 
     // A native half.
     project.write(
-        "plugins/http_android/native/Http.kt",
-        "class Http // repaired",
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // repaired",
     );
     assert_eq!(
         decided(&project.release()),
@@ -208,7 +211,10 @@ fn only_what_needs_the_store_goes_there() {
     let warning = "Warning: the app has the permission android.permission.VIBRATE, and nothing in its scripts uses it";
     assert!(text.contains(warning) && text.contains(line), "{text}");
     // Both ways at once: a repair of the scripts goes to everyone.
-    project.write("plugins/http_android/native/Http.kt", "class Http // again");
+    project.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // again",
+    );
     project.write("app.drip", SCRIPT);
     let text = decided(&project.release());
     assert!(
@@ -396,9 +402,178 @@ fn a_plugin_that_is_not_right_says_why() {
             .refused()
             .starts_with("AndroidManifest.xml: line 1: ")
     );
-    project.write("app.drip", "screen Home() { text(\"a\") }\n");
-    project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
-    assert!(project.refused().contains("A screen can't be released yet"));
+}
+
+/// Only the plugin that `app.drip` picks counts, with its code and its permissions.
+#[test]
+fn the_plugin_that_was_picked_does_the_work() {
+    let project = Project::new("picked");
+    project.write("plugins/http_other/http_other.drip", HTTP_ANDROID);
+    let nfc = NEEDS_INTERNET.replace("INTERNET", "NFC");
+    project.write("plugins/http_other/plugin.drip", &nfc);
+    project.write(
+        "plugins/http_other/native/HttpAnswer.kt",
+        "class HttpAnswer",
+    );
+    assert!(project.refused().contains("Two plugins do `Http`"));
+    project.write(
+        "app.drip",
+        &format!("answer Http with http_android\n{SCRIPT}"),
+    );
+    project.release();
+    assert!(
+        project
+            .build(1)
+            .permissions
+            .contains("android.permission.INTERNET")
+    );
+    project.write(
+        "app.drip",
+        &format!("answer Http with http_other\n{SCRIPT}"),
+    );
+    assert!(project.refused().contains("android.permission.NFC"));
+}
+
+/// A native view is in the app from the store, with the permissions that its plugin asks for it.
+#[test]
+fn a_native_view_needs_the_store() {
+    let project = Project::new("view");
+    project.release();
+    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
+    let needs = "android {\n  permission: \"android.permission.NFC\" for Map\n}\n";
+    project.write("plugins/maps/maps.drip", map);
+    project.write("plugins/maps/plugin.drip", needs);
+    let shows = |more: &str| {
+        let app = SCRIPT.replace("fn main() {", "fn main() {\n  open(Home())\n ");
+        let map = "if has maps.Map { maps.Map(\"Vellore\") } else { text(\"Vellore\") }";
+        project.write(
+            "app.drip",
+            &format!("use maps\nscreen Home() {{ {map}  {more} }}\n{app}"),
+        );
+    };
+    shows("");
+    assert!(
+        project
+            .refused()
+            .contains("there is no `plugins/maps/native` with its code")
+    );
+    project.write("plugins/maps/native/Map.kt", "class Map");
+    let refused = project.refused();
+    let why = "`maps.Map` needs the permission android.permission.NFC";
+    assert!(refused.contains(why), "{refused}");
+    project.write("AndroidManifest.xml", &manifest(&["INTERNET", "NFC"]));
+    // Where the view isn't there yet, the app shows the text.
+    let text = decided(&project.release());
+    assert!(
+        text.contains("Over the air to build 1: ") && text.contains("The store needs build 2:"),
+        "{text}"
+    );
+    // Without a `has`, it would be missing in build 1.
+    shows("maps.Map(\"Chennai\")");
+    let refused = project.refused();
+    assert!(
+        refused.contains("The native view `maps.Map` isn't in build 1"),
+        "{refused}"
+    );
+}
+
+/// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,
+/// because the build has to know it.
+#[test]
+fn an_answer_in_drip_comes_over_the_air() {
+    let project = Project::new("in-drip");
+    project.release();
+    let track = "pub effect Track { event(name: text) }\n";
+    let app = SCRIPT.replace("fn main() {", "fn main() {\n  Track.event(\"opened\")\n ");
+    project.write("app.drip", &format!("use track\n{app}"));
+    project.write("plugins/track.drip", track);
+    let refused = project.refused();
+    assert!(
+        refused.contains("No plugin does the work of `Track.event`"),
+        "{refused}"
+    );
+    let send = "answer Track { event(name: text) { Http.get(\"/{name}\") else { return } } }\n";
+    let needs = "use http\nneeds Http(\"a.com\")\n";
+    project.write("plugins/track.drip", &format!("{needs}{track}{send}"));
+    let said = project.release();
+    assert!(!said.contains("versionCode"), "{said}");
+    // The app picks native code instead, and that needs the store.
+    project.write(
+        "plugins/track_android/track_android.drip",
+        "use track\nanswer Track\n",
+    );
+    project.write(
+        "plugins/track_android/native/TrackAnswer.kt",
+        "class TrackAnswer",
+    );
+    let refused = project.refused();
+    assert!(
+        refused.contains("`Track.event` isn't in build 1"),
+        "{refused}"
+    );
+    let app = app.replace(
+        "Track.event(\"opened\")",
+        "if has Track.event { Track.event(\"opened\") }",
+    );
+    project.write("app.drip", &format!("use track\n{app}"));
+    let said = project.release();
+    assert!(said.contains("versionCode"), "{said}");
+    let list = project.build(2);
+    let told = |it: &&_| *it == "track.Track.event";
+    assert!(
+        list.features
+            .keys()
+            .map(|it| &*it.name)
+            .find(told)
+            .is_some()
+    );
+}
+
+/// The list says what native code has to do for a call with a block.
+#[test]
+fn what_is_opened_for_a_block_is_in_the_list() {
+    let project = Project::new("opened");
+    let camera = "pub type Session { }\npub effect Camera {\n  open<T>(light: bool, run: (Session) -> T!) -> T!\n  \
+                  scan(from: Session) -> text!\n}\nanswer Camera\n";
+    project.with_camera();
+    project.write("plugins/camera/camera.drip", camera);
+    let app = "use camera\nsaved found = \"\"\nfn main() {\n  \
+               found = Camera.open(true) { it => Camera.scan(it) } else { return }\n}\n";
+    project.write("app.drip", app);
+    project.release();
+    let list = project.build(1);
+    let open = list
+        .features
+        .iter()
+        .find(|it| it.0.name.ends_with("Camera.open"));
+    let look = open.expect("the app opens it").1;
+    assert_eq!(look.inputs.len(), 1);
+    let opened = Type::Named("camera.Session".into()).into();
+    let error = Type::Named("Error".into()).into();
+    assert_eq!(look.result, Type::Fail(opened, error));
+}
+
+#[test]
+fn an_app_with_screens_is_released() {
+    let project = Project::new("screens");
+    let app = |text: &str| {
+        format!(
+            "use http\nneeds Http(\"a.com\")\nfn main() {{ open(Home()) }}\n\
+             screen Home() {{\n  state found = \"\"\n  on every(1m) {{ found = Http.get(\"/\") else {{ return }} }}\n  \
+             card {{ Row(found) }}\n  button(\"{text}\") {{ go(Home()) }}\n}}\n\
+             view Row(name: text) {{ text(name) }}\non every(5m) {{ toast(\"still here\") }}\n"
+        )
+    };
+    project.write("app.drip", &app("More"));
+    let text = project.release();
+    assert!(text.contains("The store needs build 1"), "{text}");
+    project.write("app.drip", &app("Next"));
+    let text = project.release();
+    assert!(!text.contains("The store needs"), "{text}");
+    // An older engine that can't draw a card gets no release with one.
+    let list = project.build(1);
+    let own = |name: &str| list.features.keys().any(|it| it.name == name);
+    assert!(own("draw.card") && own("every") && !own("view app.Row"));
 }
 
 #[test]
@@ -793,7 +968,10 @@ fn what_is_gone_leaves_the_phone_when_nothing_can_need_it() {
     assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
 
     // With a new app from the store, nothing can go back to it.
-    project.write("plugins/http_android/native/Http.kt", "class Http2");
+    project.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // 2",
+    );
     project.release();
     assert_eq!(project.use_app(2, names), [0, 1, 0, 0, 1]);
 }

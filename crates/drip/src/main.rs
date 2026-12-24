@@ -6,6 +6,7 @@ mod guide;
 mod json;
 mod lists;
 mod live;
+mod native;
 mod release;
 mod run;
 mod seen;
@@ -23,6 +24,7 @@ drip fix <files>                           Makes the changes that have only one 
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
+drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
@@ -69,6 +71,7 @@ fn main() -> ExitCode {
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
         ("build", [file, to]) => Some(run::build(file, to)),
+        ("native", [file, to]) => Some(native::write(file, to)),
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
         ("bug", [file, report]) => Some(run::bug(file, report)),
         ("test", [_, ..]) => Some(run::test(&rest)),

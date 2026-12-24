@@ -58,8 +58,6 @@ private inline fun <reified T : Throwable> thrown(work: () -> Unit): T {
 private object Nothing : Phone {
     override fun present(changes: ByteBuffer) {}
     override fun measure(questions: ByteBuffer): ByteBuffer = throw Wrong("nothing has to be measured")
-    override fun asked(call: Long, effect: String, inputs: List<Any?>) {}
-    override fun cancelled(call: Long) {}
     override fun trouble(what: String) {}
     override fun ended() {}
 }

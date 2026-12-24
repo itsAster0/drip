@@ -23,7 +23,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Date | When it was made, in seconds since 1970, as `u64` |
 | First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
-| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3), name, a list of inputs (name, type), and the type of the result |
+| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3, effect that is only told 4), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
 | Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
@@ -178,6 +178,9 @@ keys before the first time. The manifest is the finished one, which the build of
   feature, permission or address.
 - **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
   is left out in silence, because it can never happen there, and nobody could write `has` around it.
+- **An app starts at its `fn main()`**, which opens the first screen.
+- **What the engine itself does is in the lists too**, such as `every` and each part that can be drawn. So a build with an older engine never
+  gets a screen that it can't draw.
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
 
@@ -286,9 +289,6 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- Screens in `drip release`. Until they run, an app starts at `fn main()`, and one with a screen is refused. `needs` on a screen and
-  parts from plugins belong to that too.
-- The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.
 - The requests of the download in the app's native code.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.

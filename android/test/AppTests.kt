@@ -5,13 +5,13 @@ import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
+import android.widget.TextView
 import drip.demo.DemoActivity
-import drip.engine.Engine
-import drip.engine.Record
 import drip.renderer.BoxPart
 import drip.renderer.TextPart
 import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.roundToInt
+import plugin.stand_in.Vtop
 
 /** Writes what the app shows into the folder that `tools/android-test` copies from. */
 internal fun World.shot(name: String) {
@@ -66,50 +66,6 @@ internal fun World.write(text: String, into: String) {
     press(into)
     until("the focus") { renderer.view.parts().any { it is EditText && it.hasFocus() } }
     type(text)
-}
-
-/** What a `T!` gives: it went well, the zeros of an error, and the value. */
-private fun good(value: Any?) = listOf(false, 0, null, "", value)
-private val offline = listOf(true, 0, null, "", null)
-private fun page(body: String, status: Int = 200) = good(Record(listOf(body, status)))
-
-/** Answers as VTOP does, and notes what was asked. */
-class Vtop {
-    val asked = CopyOnWriteArrayList<String>()
-
-    @Volatile
-    var online = true
-
-    @Volatile
-    var code = "123456"
-
-    fun answer(engine: Engine, call: Long, effect: String, inputs: List<Any?>) {
-        val path = (inputs.firstOrNull() as? String)?.removePrefix("https://vtop.vitap.ac.in") ?: ""
-        asked += "$effect $path"
-        // As a plugin does: on a thread of its own, and later.
-        Thread {
-            Thread.sleep(50)
-            engine.answer(call, if (online) results(effect, path, inputs) else offline)
-        }.start()
-    }
-
-    private fun results(effect: String, path: String, inputs: List<Any?>): List<Any?> = when {
-        effect == "captcha.Captcha.read" -> good("ABCDEF")
-        path == "/vtop/login" -> page("code")
-        path == "/vtop/otp" -> if ((inputs[1] as Map<*, *>)["otpCode"] == code) page("in") else page("That code is wrong", 403)
-        path == "/attendance" -> page(COURSES)
-        else -> page("a picture", 401)
-    }
-
-    private companion object {
-        val COURSES = """
-            Compilers|Dr. Rao|9|10|90|theory
-            Operating Systems|Dr. Sen|5|10|50|theory
-            Physics Lab|Dr. Iyer|11|14|79|lab
-            Discrete Mathematics|Dr. Khan|30|40|75|theory
-            Computer Networks|Dr. Bose|0|0||theory
-        """.trimIndent()
-    }
 }
 
 /** Whatever a tap does something to has a name. */
@@ -169,14 +125,13 @@ private fun World.kit(name: String) {
     same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
 }
 
-/** The examples of the docs, as a person uses them. Test code does the effects that have no plugin yet. */
+/** The examples of the docs, as a person uses them. The plugin `stand_in` does their effects. */
 val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit: every part, as a person sees it" to { kit("kit") },
     "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
     "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
 
     "signin: a person signs in with a code" to {
-        val vtop = runner.vtop
         shows("Sign in to VTOP")
         // `autofocus` opens the keyboard for the first field.
         until("the focus") { renderer.view.parts().any { it is EditText && it.hasFocus() } }
@@ -191,11 +146,11 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Sign in")
         shows("That code is wrong")
         shot("signin-code")
-        vtop.code = "111111"
+        Vtop.code = "111111"
         press("Sign in")
         shows("Signed in as 23BCE0001")
         shot("signin-home")
-        same("http.Http.get /vtop/open/page", vtop.asked.first())
+        same("get /vtop/open/page", Vtop.asked.first())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
@@ -253,5 +208,29 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the wide window") { renderer.view.width > renderer.view.height && renderer.view.parts().any { it is BoxPart && it.width > renderer.view.height } }
         shot("attendance-wide")
         turn(false)
+    },
+
+    "views: a native view gets its text, tells of a tap, and goes away" to {
+        // On the main thread, as `until` calls it.
+        fun note() = renderer.view.parts().filterIsInstance<TextView>().firstOrNull { it.text.startsWith("note ") }
+        until("the note") { note()?.text == "note 1" }
+        val place = IntArray(2)
+        val note = main { note()!! }
+        main { note.getLocationInWindow(place) }
+        same((100 * activity.resources.displayMetrics.density).roundToInt(), note.height, "the height that Drip gave it")
+        tap(place[0] + 40, place[1] + 40)
+        shows("pressed: note 1")
+        press("Another")
+        until("another text in the same view") { note.text == "note 2" }
+        press("Away")
+        until("no note") { note() == null }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "native: every type and every end of a call, with a plugin in Kotlin" to {
+        until("the end", 10) { renderer.view.words().any { it == "over" } }
+        check("all good" in texts()) { "${texts()}" }
+        // The script only hears that something went wrong. The developer hears what threw, without its message.
+        same(listOf("the plugin for `all.All.breaks` threw java.lang.IllegalStateException"), DemoActivity.troubles.toList(), "troubles")
     },
 )

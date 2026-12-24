@@ -4,12 +4,14 @@ use crate::engine::Phone;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::{allow, without_hosts};
-use drip_code::{Checked, Refused};
+use drip_code::{Checked, Refused, Type};
 use drip_engine::layout::Mistake;
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::saved::Saved;
 use drip_engine::timers::Timers;
+use drip_plugin::Plugins;
 use drip_vm::{Limits, Vm};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::time::Duration;
 
@@ -54,14 +56,54 @@ pub struct App {
     /// The starts of each `on App.active` and `on App.background`.
     active: Vec<u32>,
     background: Vec<u32>,
-    /// The calls that Kotlin has to answer.
+    /// The calls that a plugin has to answer.
     calls: Vec<u64>,
+    plugins: Option<Rust>,
+    /// Each start of an `on` for an effect, by the effect's event.
+    hears: HashMap<String, Vec<u32>>,
+    /// What a call gets that its `needs` don't allow.
+    denied: HashMap<String, Vec<Value>>,
     random: u64,
     has_window: bool,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
     pub done: bool,
+}
+
+/// The plugins in Rust, and what they are called through.
+pub struct Rust {
+    pub app: drip_plugin::App,
+    pub plugins: Box<dyn Plugins>,
+}
+
+/// The results of a `T!` that says `.Denied`, for effects that ask the web. Nothing for any other.
+fn denied(module: &Checked, results: &[u16]) -> Option<Vec<Value>> {
+    let zero = |ty: &u16| match module.types[usize::from(*ty)] {
+        Type::Int => Value::Int(0),
+        Type::Num => Value::Num(0.0),
+        Type::Bool => Value::Bool(false),
+        Type::Text => Value::Text(String::new()),
+        Type::List(_) => Value::List(Vec::new()),
+        Type::Map(..) => Value::Map(Vec::new()),
+        _ => Value::Nil,
+    };
+    let mut all: Vec<Value> = results.iter().map(zero).collect();
+    let is_error = matches!(
+        all[..],
+        [
+            Value::Bool(_),
+            Value::Int(_),
+            Value::Nil,
+            Value::Text(_),
+            ..
+        ]
+    );
+    is_error.then(|| {
+        all[0] = Value::Bool(true);
+        all[1] = Value::Int(drip_plugin::Error::Denied.case());
+        all
+    })
 }
 
 pub fn load(module: &[u8]) -> Result<Checked, String> {
@@ -71,7 +113,28 @@ pub fn load(module: &[u8]) -> Result<Checked, String> {
 
 impl App {
     /// Starts it at `main`, which is the first start of a module.
-    pub fn new(module: Checked, saved: Option<Saved>, now: Now, phone: &mut dyn Phone) -> Self {
+    pub fn new(
+        module: Checked,
+        saved: Option<Saved>,
+        now: Now,
+        plugins: Option<Rust>,
+        phone: &mut dyn Phone,
+    ) -> Self {
+        // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
+        let events = module.starts.iter().filter_map(|it| {
+            let mut words = it.name.splitn(3, ' ');
+            words.next().filter(|first| first.ends_with(".on"))?;
+            let event = words.nth(1)?.split('(').next()?;
+            Some((event.to_owned(), it.name.clone()))
+        });
+        let events: Vec<(String, String)> = events.collect();
+        let effects = module
+            .effects
+            .iter()
+            .filter(|it| !without_hosts(&it.name).1.is_empty());
+        let denied =
+            effects.filter_map(|it| Some((it.name.clone(), denied(&module, &it.results)?)));
+        let denied = denied.collect();
         let named = |part: &str| -> Vec<String> {
             let starts = module.starts.iter().map(|it| &it.name);
             starts.filter(|it| it.contains(part)).cloned().collect()
@@ -89,7 +152,14 @@ impl App {
         };
         let (active, background) = (numbers(active), numbers(background));
         let main = main.map(|main| live.vm.name(&main));
+        let mut hears: HashMap<String, Vec<u32>> = HashMap::new();
+        for (event, start) in events {
+            hears.entry(event).or_default().push(live.vm.name(&start));
+        }
         let mut app = App {
+            plugins,
+            hears,
+            denied,
             live,
             said,
             timers: Timers::default(),
@@ -155,6 +225,18 @@ impl App {
             News::Active => self.begin(&self.active.clone()),
             News::Background => self.begin(&self.background.clone()),
             News::Online => self.live.online(&mut self.said),
+            News::Happened { event, mut inputs } => {
+                for start in self.hears.get(&event).cloned().unwrap_or_default() {
+                    self.live.on(&mut self.said, APP, start, inputs.clone());
+                }
+                // A view gets it as one value, as from a list.
+                let value = match inputs.len() {
+                    0 | 1 => inputs.pop(),
+                    _ => Some(Value::Record(inputs)),
+                };
+                self.live.sent(&mut self.said, &event, value);
+            }
+            News::Trouble(why) => phone.say(&Say::Trouble(&why)),
         }
         self.settle(phone);
     }
@@ -180,8 +262,15 @@ impl App {
                     } => self.start(call, effect, inputs, phone),
                     Out::Cancel { call } => {
                         self.calls.retain(|it| *it != call);
-                        phone.say(&Say::Cancel { call });
+                        let own = self
+                            .plugins
+                            .as_ref()
+                            .is_some_and(|it| it.app.cancelled(call));
+                        if !own {
+                            phone.say(&Say::Cancel { call });
+                        }
                     }
+                    Out::Tell { effect, inputs } => self.tell(effect, inputs, phone),
                     Out::Leave => self.done = true,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
                         for (_, failure) in self.live.vm.failures() {
@@ -212,6 +301,10 @@ impl App {
                 match allow(&name, &mut inputs) {
                     Ok(effect) => {
                         self.calls.push(call);
+                        let own = self.plugins.as_mut();
+                        if own.is_some_and(|it| it.plugins.asked(call, effect, &inputs)) {
+                            return;
+                        }
                         let inputs = &inputs;
                         phone.say(&Say::Call {
                             call,
@@ -219,16 +312,37 @@ impl App {
                             inputs,
                         });
                     }
-                    // The task waits for ever, which is safer than an answer of the wrong type.
                     Err(why) => {
                         let effect = without_hosts(&name).0;
                         phone.say(&Say::Trouble(&format!("`{effect}` isn't allowed: {why}")));
+                        // Without a `T!` the task waits for ever, which is safer than an answer that is made up.
+                        if let Some(results) = self.denied.get(&name).cloned() {
+                            self.live.answer(&mut self.said, call, results);
+                        }
                     }
                 }
                 return;
             }
         };
         self.live.answer(&mut self.said, call, vec![own]);
+    }
+
+    /// An effect that nobody waits for.
+    fn tell(&mut self, effect: u32, mut inputs: Vec<Value>, phone: &mut dyn Phone) {
+        let name = self.live.vm.text(effect).to_string();
+        match allow(&name, &mut inputs) {
+            Ok(effect) => {
+                let own = self.plugins.as_mut();
+                if !own.is_some_and(|it| it.plugins.asked(0, effect, &inputs)) {
+                    let inputs = &inputs;
+                    phone.say(&Say::Tell { effect, inputs });
+                }
+            }
+            Err(why) => {
+                let effect = without_hosts(&name).0;
+                phone.say(&Say::Trouble(&format!("`{effect}` isn't allowed: {why}")));
+            }
+        }
     }
 
     /// SplitMix64. Games and lists need nothing better, and what has to be secret comes from a plugin.
@@ -354,6 +468,7 @@ pub mod tests {
         pub window: Window,
         pub blocks: usize,
         pub calls: Vec<(u64, String, Vec<Value>)>,
+        pub told: Vec<(String, Vec<Value>)>,
         pub cancelled: Vec<u64>,
         pub troubles: Vec<String>,
     }
@@ -379,6 +494,7 @@ pub mod tests {
                     effect,
                     inputs,
                 } => self.calls.push((call, effect.into(), inputs.to_vec())),
+                Say::Tell { effect, inputs } => self.told.push((effect.into(), inputs.to_vec())),
                 Say::Cancel { call } => self.cancelled.push(call),
                 Say::Trouble(why) => self.troubles.push(why.into()),
             }
@@ -398,7 +514,7 @@ pub mod tests {
                 clock: 1_780_000_000_000,
                 run: Duration::from_secs(5),
             };
-            let app = App::new(load(&module(text)).unwrap(), None, now, &mut phone);
+            let app = App::new(load(&module(text)).unwrap(), None, now, None, &mut phone);
             let mut runs = Runs { app, phone, now };
             // Nothing is drawn before the size of the window is known.
             runs.app.present(&mut runs.phone).unwrap();

@@ -707,7 +707,8 @@ account.balance = left                   // warning: worked out before the pause
   `"*.example.com"` stands for everything that ends with `.example.com`. `Http.get("/marks")` goes to the only address of the file.
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
-  supported engine lacks the feature.
+  supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
+  [native one](native.md#native-views).
 - The language brings only `App`, `Clock` and `Random`. `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
@@ -748,16 +749,35 @@ answer Http
   needs `Http` works with any of them, and an app can bring its own.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
+- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
+  what couldn't be sent. `-> nil` waits until it's done. The plugin gets copies, and nothing after a bug or `else undo`: an event is told whole or not at all.
+- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air. It has every function of the effect, one that is told gets one call after the
+  other, and each call is a run of its own. What sends events, asks for web addresses or opens something for a block needs native code.
+- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+- **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
+  engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
+  state, a field, a list, a screen or a `single fn`, so nothing can use it later.
+- Native code gets only plain values, records and enums. An `enum` that can be an error stays in Drip. [native.md](native.md) says the rest.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
   `(host: text)`, and `url: text` as the first input of its functions.
-- Tests answer effects without the native code.
+- Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.
 
-These are decided, and [not built yet](later.md#one-feature-many-backends):
+```
+let code = Camera.open() { camera =>
+  Camera.focus(camera, on: .Middle) else fail
+  return Camera.scan(camera)
+} else { return }
+```
 
-- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
-  what couldn't be sent. `-> nil` waits until it's done.
-- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air.
-- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+```
+// The plugin `track`, with a default answer
+use http
+needs Http("track.example.com")
+pub effect Track { event(name: text) }
+answer Track {
+  event(name: text) { Http.post("/event", form: ["name": name]) else { return } }
+}
+```
 
 ### Words that make a name
 
@@ -778,8 +798,8 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 - A new variable always starts with `let` or `var`. So `job Something` can't be one, and `let job = 1` still
   works.
 - Inputs, body and result are checked like any other call. No plugin code changes the app's code.
-- Words work only at the top of a file or in a scope. They run at build time and can't use effects. The
-  result goes into the release, so the phone knows its jobs before a script starts.
+- Words work only at the top of a file or in a scope. They can't use effects or read state, so what they make is the same each
+  time. It goes into the release, so the phone finds its jobs before any script of the app runs.
 - A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
@@ -801,7 +821,9 @@ card {
 }
 ```
 
-- It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part.
+- It can use `state`, `on`, `tap` and `drag`, and set what a `look` can set for that part. Something that draws doesn't build.
+- `on drag.began`, `on drag.moved` and `on drag.end` say what the finger does, and `drag.width` and `drag.height` how large
+  the part is.
 - **A value that follows a finger, such as `move: drag.x`, is moved by the renderer.** The script hears of the end.
 - Several on one part work in the order they are written. Two that want the same drag don't build.
 

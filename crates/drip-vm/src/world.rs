@@ -72,6 +72,8 @@ pub struct Version {
     pub effects: Vec<u32>,
     /// Whether a start has the name of the effect.
     pub starts_too: Vec<bool>,
+    /// Which effects only tell a plugin something.
+    pub outside: Vec<bool>,
     pub starts: Vec<u32>,
     /// The places of its texts.
     pub texts: Vec<u64>,

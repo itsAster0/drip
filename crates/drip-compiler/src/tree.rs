@@ -40,6 +40,8 @@ pub enum ItemKind {
     Answer {
         effect: Path,
         with: Option<Path>,
+        /// The functions of the effect, when the plugin does them in Drip and not in native code.
+        parts: Vec<Fn>,
     },
     Let(Let),
     State(State),
@@ -196,6 +198,7 @@ pub struct Effect {
 pub struct EffectPart {
     pub doc: Option<String>,
     pub name: Name,
+    pub generics: Vec<Generic>,
     pub kind: EffectKind,
     pub span: Span,
 }

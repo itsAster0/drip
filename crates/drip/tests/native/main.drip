@@ -1,0 +1,158 @@
+// Asks for every kind of effect, and shows what didn't come back as it went.
+use all
+
+state wrong: [text] = []
+state heard: [text] = []
+state over = false
+// Where it is, for whoever has to find out why it stopped.
+state step = ""
+
+on All.heard { said => heard.push(said) }
+on All.shaped { shape => heard.push(show(shape)) }
+on All.done { heard.push("done") }
+
+fn same(name: text, one: text, other: text) { if one != other { wrong.push("{name}: {one} and {other}") } }
+
+fn show(shape: all.Shape) -> text {
+  match shape {
+    .Empty => "empty"
+    .Round(size) => "round {size}"
+    .Named(name, count) => "named {name} {count}"
+    .Both(name, numbers) => "both {name} {numbers.len} {numbers.sum()}"
+    .Tagged(tag, sure) => "tagged {tag.name} {sure}"
+    _ => "a new one"
+  }
+}
+
+fn show_wide(wide: all.Wide) -> text {
+  match wide {
+    .None => "none"
+    .Many(a, b, c, d, e, f, g, h) => "{a} {b} {c} {d} {e} {f} {g} {h}"
+    .Again(inside) => "again {show_wide(inside)}"
+    _ => "a new one"
+  }
+}
+
+fn show_way(way: all.Way) -> text {
+  let first = if let shape = way.first { show(shape) } else { "nothing" }
+  return "{first} {way.tag.name} {way.at == 90s} {way.type}"
+}
+
+fn length(tree: all.Tree) -> int {
+  var sum = tree.value
+  if let next = tree.next { sum += length(next) }
+  for it in tree.all { sum += length(it) }
+  return sum
+}
+
+fn why(error: Error) -> text { error.message }
+
+fn values() {
+  same("plain", All.plain(-3, 1.5, true, "Grüße").join(" "), "-3 1.5 true Grüße")
+  let tag = all.Tag { name: "one", id: all.Id("1") }
+  same(name: "tag", one: All.tag(tag).name, other: "one")
+  same("maybe", "{All.maybe(nil, nil, nil, nil) ?? -1}", "-1")
+  same("maybe all", "{All.maybe(1, "ab", tag, all.Maybe(4)) ?? -1}", "10")
+  let leaf = all.Tree { value: 5, next: nil, all: [] }
+  let tree = All.tree(all.Tree { value: 1, next: leaf, all: [leaf, leaf] }) else { return wrong.push("tree") }
+  same("tree", "{length(tree)}", "16")
+  let shapes: [all.Shape] = [.Empty, .Round(2.5), .Named("a", 7), .Both("b", [1, 2, 3]), .Tagged(tag, true)]
+  for shape in shapes {
+    let back = All.shape(shape) else { return wrong.push("shape") }
+    same("shape", show(back), show(shape))
+    let way = all.Way { first: shape, tag, at: 90s, day: Clock.now().date(in: Zone { ahead: [0] }), type: true }
+    let there = All.way(way, [way, way]) else { return wrong.push("way") }
+    same("way", show_way(there), show_way(way))
+  }
+  let way = all.Way { first: nil, tag, at: 90s, day: Clock.now().date(in: Zone { ahead: [0] }), type: false }
+  let there = All.way(way, []) else { return wrong.push("way") }
+  same("way", show_way(there), "nothing one true false")
+  let some = All.shapes([.Named("x", 1), .Empty])
+  same("shapes", some.map(show).join(", "), "named x 1, empty")
+  let many: all.Wide = .Many(1, 2, 3, 4, 5, 6, 7.5, "eight")
+  for wide in [all.Wide.None, many, all.Wide.Again(many)] {
+    let back = All.wide(wide) else { return wrong.push("wide") }
+    same("wide", show_wide(back), show_wide(wide))
+  }
+  let marks = All.marks([.Two: 1, .Three: 2], ["a": .Empty])
+  same("marks", "{marks[.Two] ?? 0} {marks[.Three] ?? 0} {marks.len}", "2 3 2")
+  let names = All.names(["a": .Round(1.5), "b": .Empty]) else { return wrong.push("names") }
+  if let shape = names["a"] { same("names", show(shape), "round 1.5") } else { wrong.push("names") }
+  let secret: private text = "secret"
+  if All.secret(secret) != secret { wrong.push("secret") }
+}
+
+fn fails(error: Error) {
+  All.fails(error) else err { return same("fails", why(err), why(error)) }
+  wrong.push("fails")
+}
+fn fails_wide(error: Error) {
+  let shape = All.fails_wide(error) else err { return same("fails wide", why(err), why(error)) }
+  wrong.push("fails wide gave {show(shape)}")
+}
+
+fn failures() {
+  for error in [Error.Offline, Error.TimedOut, Error.Denied, Error.Full, Error.Failed("why")] {
+    fails(error)
+    fails_wide(error)
+  }
+  let number = All.breaks() else err {
+    same("breaks", why(err), "Something went wrong")
+    return
+  }
+  wrong.push("breaks gave {number}")
+}
+
+fn opens() {
+  let said = All.open("door") { it => All.use(it, for: "in") } else { return wrong.push("open") }
+  same("open", said, "in true")
+  let not = All.open("") { it => All.use(it, for: "in") } else err {
+    same("denied", why(err), why(.Denied))
+    return not_in()
+  }
+  wrong.push("open {not}")
+}
+
+fn not_in() {
+  let said: text = All.open("window") { it => fail("no") } else { return }
+  wrong.push("window {said}")
+}
+
+// The one that fails stops the other, which nobody would answer.
+fn cancels() {
+  let never, late = together(All.never(), fails_late()) else { return }
+  wrong.push("cancels {never == late}")
+}
+fn fails_late() -> nil! {
+  wait(10ms)
+  fail("late")
+}
+
+fn everything() {
+  step = "values"
+  values()
+  step = "failures"
+  failures()
+  step = "opens"
+  opens()
+  step = "cancels"
+  cancels()
+  step = "the log"
+  All.told("hello")
+  wait(50ms)
+  same("log", All.log().join(", "), "open door, close door, open window, close window, cancel, told hello")
+  same("heard", heard.join(", "), "empty, round 2.5, named a 7, both b 3 6, tagged one true, hello, done")
+  over = true
+}
+
+screen Home() {
+  text(step)
+  for it in wrong { text(it) }
+  if over && wrong.len == 0 { text("all good") }
+  if over { text("over") }
+}
+
+fn main() {
+  open(Home())
+  everything()
+}

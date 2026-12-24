@@ -2,6 +2,7 @@
 //!
 //! What comes first in the source runs first, and each input once.
 
+mod behaviors;
 mod blocks;
 mod calls;
 mod changes;
@@ -13,6 +14,7 @@ mod texts;
 pub(crate) mod types;
 mod values;
 mod views;
+mod words;
 
 pub(crate) use made::apply;
 pub(crate) use sources::saved;
@@ -109,6 +111,10 @@ enum Key {
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
     Again(Id),
+    /// Tells what a word made.
+    Word(Id),
+    /// Runs the function that a word got.
+    Runs(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -131,6 +137,8 @@ pub(crate) enum Hidden {
     Event,
     /// Of a `state` in a view.
     View(Id, LocalId, views::Keeps),
+    /// Of an `on change` in a view: the last value, which has this type, or else how often it was another one.
+    Watched(Id, usize, Option<Type>),
 }
 
 /// Something that a test can answer.
@@ -220,7 +228,7 @@ impl Tables {
 enum Job<'t> {
     Key(Key),
     Small {
-        inputs: &'t [Option<LocalId>],
+        inputs: Vec<Option<LocalId>>,
         body: &'t Block,
         ty: Type,
         code: Code<'t>,
@@ -268,6 +276,8 @@ struct Frame<'t> {
     single: bool,
     /// It is the body of a screen or a view.
     view: bool,
+    /// How many lines of `look`, `on` and `drag` it has told so far.
+    told: usize,
     /// It gives a state its first value.
     first: bool,
     /// Slots that have a name or are used by others, so nothing else may set them.
@@ -333,6 +343,10 @@ pub struct Made<'t> {
     pub drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     pub(crate) others: Vec<FuncId>,
+    /// The events of effects that a view waits for, and where.
+    pub(crate) heard: Vec<Heard>,
+    /// The native views, such as `maps.Map`, and where.
+    pub(crate) phones: Vec<Shown>,
 }
 
 /// A call that draws something.
@@ -341,6 +355,12 @@ pub struct Drawn {
     /// It gets something private, which no message may show.
     pub private: bool,
 }
+
+/// An `on` in a view: the event, where it is, and the place of the step that tells it. A step in a branch that `has` takes out
+/// isn't in the module.
+type Heard = ((Id, usize), Place, Place);
+/// The same for a native view.
+type Shown = (String, Place, Place);
 
 pub(crate) struct Lower<'t> {
     app: &'t App,
@@ -378,6 +398,8 @@ pub(crate) struct Lower<'t> {
     drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     others: Vec<FuncId>,
+    heard: Vec<Heard>,
+    phones: Vec<Shown>,
     f: Frame<'t>,
 }
 
@@ -442,6 +464,8 @@ pub(crate) fn lower<'t>(
         tables: lower.tables,
         drawn: lower.drawn,
         others: lower.others,
+        heard: lower.heard,
+        phones: lower.phones,
     };
     (made, ids)
 }
@@ -516,6 +540,8 @@ impl<'t> Lower<'t> {
             sites: HashMap::new(),
             drawn: HashMap::new(),
             others: vec![],
+            heard: vec![],
+            phones: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -665,6 +691,8 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Hears(decl)) => self.hears(id, decl),
             Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
+            Job::Key(Key::Word(decl)) => self.word_body(id, decl),
+            Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
@@ -672,11 +700,9 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
             Job::Key(Key::View(decl, of)) => {
-                let body = match &app.decls[decl].kind {
-                    DeclKind::View(function) | DeclKind::Screen(function) => &function.body,
-                    _ => &None,
-                };
-                let locals = body.as_ref().map_or(&[][..], |body| &body.locals);
+                let function = views::drawn(app, decl);
+                let body = function.and_then(|it| it.body.as_ref());
+                let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.view_body(decl);
             }
@@ -1069,6 +1095,7 @@ impl<'t> Frame<'t> {
             test: None,
             single: false,
             view: false,
+            told: 0,
             first: false,
             taken: HashSet::new(),
             changing: HashSet::new(),

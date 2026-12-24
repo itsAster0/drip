@@ -23,15 +23,18 @@ pub(crate) enum Act {
     Save,
     /// Ends the whole event with `else undo`.
     Undo,
+    /// Tells a plugin something, and waits for nothing.
+    Tell,
 }
 
-const ACTS: [Act; 6] = [
+const ACTS: [Act; 7] = [
     Act::Pause,
     Act::Wait,
     Act::Change,
     Act::Read,
     Act::Save,
     Act::Undo,
+    Act::Tell,
 ];
 
 /// Where something happens, which decides what is allowed.
@@ -80,7 +83,7 @@ impl Place {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
             (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
-            (_, act) => matches!(act, Act::Pause | Act::Change),
+            (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
 
@@ -145,6 +148,8 @@ struct ScopeNeed {
 struct Unit {
     file: usize,
     steps: Vec<Step>,
+    /// The parts of effects that it calls.
+    asks: Vec<(Id, usize, Span)>,
     /// How many of them, from the start, belong to the first value of a state.
     first: usize,
     needs: Vec<ScopeNeed>,
@@ -166,6 +171,27 @@ pub(crate) fn each_call<'t>(block: &'t Block, f: &mut dyn FnMut(&'t Call, Span))
             f(call, value.span);
         }
     });
+}
+
+/// Where an effect is called, and the function that answers it.
+pub(super) type Asks = (usize, Span, Id);
+
+impl Acts {
+    /// Every part of an effect that this function calls, also through others: the effect, the part, the file and the place.
+    pub(super) fn asked_by(&self, id: Id) -> Vec<(Id, usize, usize, Span)> {
+        let (mut seen, mut now, mut all) = (HashSet::from([id]), vec![id], vec![]);
+        while let Some(id) = now.pop() {
+            let unit = &self.units[id];
+            all.extend(unit.asks.iter().map(|it| (it.0, it.1, unit.file, it.2)));
+            now.extend(
+                unit.steps
+                    .iter()
+                    .filter_map(|step| step.to)
+                    .filter(|&to| seen.insert(to)),
+            );
+        }
+        all
+    }
 }
 
 fn address(call: &Call) -> usize {
@@ -466,12 +492,7 @@ impl<'t> Scan<'_, '_, 't> {
                 self.small = small;
             }
             ExprKind::Fn(Target::Decl(id)) => self.reach(*id, value.span, place),
-            ExprKind::Fn(Target::Effect(id, _)) => {
-                if self.c.is_waiting(*id) {
-                    self.step(Some(Act::Wait), None, value.span, place);
-                }
-                self.step(Some(Act::Pause), None, value.span, place)
-            }
+            ExprKind::Fn(Target::Effect(id, at)) => self.asks(*id, *at, value.span, place),
             ExprKind::Local(id) => {
                 if let Some(bound) = self.bound.get(id).copied() {
                     return self.function(bound, place);
@@ -521,6 +542,18 @@ impl<'t> Scan<'_, '_, 't> {
         }
     }
 
+    /// A call of an effect.
+    fn asks(&mut self, id: Id, at: usize, span: Span, place: Place) {
+        self.unit.asks.push((id, at, span));
+        if self.c.is_told(id, at) {
+            return self.step(Some(Act::Tell), None, span, place);
+        }
+        if self.c.is_waiting(id) {
+            self.step(Some(Act::Wait), None, span, place);
+        }
+        self.step(Some(Act::Pause), None, span, place);
+    }
+
     fn reach(&mut self, id: Id, span: Span, place: Place) {
         self.step(None, Some(id), span, place);
         if !matches!(self.c.nodes[id], Node::Screen(_)) {
@@ -536,12 +569,9 @@ impl<'t> Scan<'_, '_, 't> {
         }
         match &call.to {
             Target::Decl(id) => self.call_decl(*id, call, span, place),
-            Target::Effect(id, _) => {
+            Target::Effect(id, at) => {
                 self.values(call, place);
-                if self.c.is_waiting(*id) {
-                    self.step(Some(Act::Wait), None, span, place);
-                }
-                self.step(Some(Act::Pause), None, span, place);
+                self.asks(*id, *at, span, place);
             }
             Target::Value(value) => {
                 self.values(call, place);
@@ -823,6 +853,7 @@ impl Checker<'_> {
         self.answered_can_pause();
         self.saved_in_rows();
         self.same_drag();
+        self.drawn_by_behaviors();
         for id in 0..self.decls.len() {
             let own = Does {
                 pauses: self.does(id, Act::Pause),
@@ -918,6 +949,7 @@ impl Checker<'_> {
                 (Act::Pause | Act::Wait, _) => "may pause",
                 (Act::Change, Some(_)) => "changes state",
                 (Act::Change, None) => "is state that changes here",
+                (Act::Tell, _) => "tells a plugin something",
                 _ if to.is_some() => "uses state",
                 _ => "is state",
             };
@@ -969,6 +1001,9 @@ impl Checker<'_> {
                     format!("`{name}` pauses here, at `{}`", step.name)
                 }
                 (Act::Change, true) => format!("`{name}` changes state here, at `{}`", step.name),
+                (Act::Tell, true) => {
+                    format!("`{name}` tells a plugin something here, at `{}`", step.name)
+                }
                 (Act::Read, true) => format!("`{name}` uses the state `{}` here", step.name),
                 (Act::Save, true) => format!("`{name}` keeps a `saved` value here"),
                 (Act::Undo, true) => format!("`{name}` ends the whole event here"),
@@ -1282,6 +1317,36 @@ impl Checker<'_> {
         }
     }
 
+    /// A behaviour adds to the part around it. A part of its own would lie next to what is in there, or anywhere.
+    fn drawn_by_behaviors(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let DeclKind::Behavior(function) = &decl.kind else {
+                continue;
+            };
+            let Some(body) = &function.body else { continue };
+            each_expr(Part::Block(&body.block), &mut |value| {
+                if let ExprKind::Call(call) = &value.kind
+                    && let Target::Decl(to) = call.to
+                    && matches!(self.decls[to].kind, DeclKind::View(_))
+                    && !(self.decls[to].file == self.language
+                        && ["tap", "says"].contains(&&*self.decls[to].name))
+                {
+                    found.push((decl.file, value.span, self.decls[to].name.clone()));
+                }
+            });
+        }
+        for (file, span, name) in found {
+            self.error_in(
+                file,
+                "E071",
+                span,
+                format!("`{name}` draws something, and a behaviour draws nothing"),
+                "make it a `view`, or draw this in the part that the behaviour is in",
+            );
+        }
+    }
+
     /// Two behaviours on one part can't both follow the finger the same way.
     fn same_drag(&mut self) {
         let mut ways: HashMap<Id, Vec<usize>> = HashMap::new();
@@ -1408,7 +1473,7 @@ fn distances(units: &[Unit]) -> HashMap<(Id, Act), usize> {
 }
 
 /// Every body of a declaration. Defaults can't call anything that pauses or changes state, so they are left out.
-fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
+pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
     let mut one = |body: &mut Option<Body>| {
         if let Some(body) = body {
             f(&mut body.block);

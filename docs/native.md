@@ -1,0 +1,154 @@
+# Native halves of plugins
+
+A plugin does what only the phone can do in Kotlin, in Rust or in both. This page says how such code is called. Everything here works
+from types that the build writes from the Drip side, so code that doesn't fit an effect doesn't compile. **Our own plugins use the
+same interface.** There is no other way in.
+
+- What an effect looks like, and who does its work: [spec.md](spec.md#effects)
+- What a plugin needs from the phone, such as permissions: [design.md](design.md#what-a-plugin-needs-from-the-phone)
+
+## A plugin with a native half
+
+```
+plugins/http_android/
+  http_android.drip          use http  answer Http
+  plugin.drip                What it needs from Android
+  native/HttpAnswer.kt       In Kotlin, one file for each effect
+  native/lib.rs              Or in Rust: one file for all its effects, with what it needs beside it
+```
+
+`drip native main.drip out/native` looks at an app and its plugins, and writes:
+
+| File | Holds |
+|---|---|
+| `kotlin/http.kt` | For each plugin with effects: its types and an interface for each effect, in the package `plugin.http` |
+| `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
+| `rust/plugins.rs` | The same for the plugins in Rust |
+| `kotlin/files` | The files in Kotlin to compile, one on each line |
+
+- **It stops when `http_android` says `answer Http` and has no code for it**, or when both languages have some. The types and interfaces
+  are written before that, because whoever writes the code needs them.
+- `drip build` and `drip release` stop when the app uses an effect that nobody answers, or waits for its event, and show the line. What a
+  test does isn't looked at, because tests answer effects themselves.
+- It begins each file with a line that says where it comes from, and only takes away files with that line.
+- The library in Rust is built with `DRIP_PLUGINS=out/native/rust/plugins.rs`. Without it, there are no plugins in Rust.
+
+## In Kotlin
+
+```
+package plugin.http_android
+
+class HttpAnswer(private val app: App) : Http {
+    override fun get(call: Tries<Page>, url: String) = call.work {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        call.onCancel { connection.disconnect() }
+        ..
+        call.done(Page(body, status))
+    }
+}
+```
+
+- The class is called like the effect with `Answer` after it, in the package of the plugin that answers. It gets the `App`.
+- It imports the interface and the types from `plugin.http`, and `App`, `Call` and the others from `drip.plugin`.
+- `Engine(context, Plugins(App(context)))` runs an app with the plugins in Kotlin. [android/README.md](../android/README.md) says the rest.
+- There is one object, made when the app first uses the effect. It ends with the engine, so it can keep what is open in fields.
+- Rust has the same: `pub struct HttpAnswer` with `fn new(app: App) -> Self`, which implements the trait
+  `crate::plugin::http::Http`.
+
+| In the effect | In Kotlin | In Rust |
+|---|---|---|
+| `get(url: text) -> Page!` | `fun get(call: Tries<Page>, url: String)` | `fn get(&mut self, call: Tries<Page>, url: String)` |
+| `name() -> text`, `flush() -> nil` | `fun name(call: Call<String>)`, `Call<Unit>` | `Call<String>`, `Call<()>` |
+| `event(name: text)`, which is only told | `fun event(name: String)` | `fn event(&mut self, name: String)` |
+| `open<T>(run: (Session) -> T!) -> T!` | `fun open(call: Tries<Unit>)` | `Tries<()>` |
+| `on code: text` | `CameraEvents(app).code("..")` | `CameraEvents(app).code(..)` |
+
+| Type | In Kotlin | In Rust |
+|---|---|---|
+| `int`, `num`, `bool`, `text` | `Long`, `Double`, `Boolean`, `String` | `i64`, `f64`, `bool`, `String` |
+| `duration` and `time`, `date` | `Long`: milliseconds, days since 1970 | `i64` |
+| `[T]`, `[K: V]`, `T?` | `List<T>`, `Map<K, V>`, `T?` | `Vec<T>`, `drip_plugin::Map<K, V>`, `Option<T>` |
+| A `type` with fields | A `data class` | A `struct` |
+| An `enum` | A `sealed interface`, with an object or a class for each case | An `enum` |
+| A `type` without fields, which is a handle | A class with its `number` | A `struct` with its `number` |
+
+- A name that means something else in the other language gets `_`: an input `for` is `for_`, and a function `use` is `use_`.
+- `private` is only a rule for scripts: the plugin gets the value, and must not log it.
+- **`drip check` refuses what native code can't get**: functions, views, scopes, a `type` with `<T>`, what the language keeps open, such as an
+  `Image`, and an `enum` that can be an error. Its messages take room in the value, and the list of a release doesn't have them. So an
+  update could change that room while the native code still has the old one.
+
+## A call
+
+| Call | From | Does |
+|---|---|---|
+| `call.done(value)` | Any thread, at any time | The script goes on |
+| `call.fail(Error.Offline)` | The same | Only in `Tries`, for `T!`. `Error.Failed("..")` has a text for the user |
+| `call.onCancel { }` | Any thread | Runs once, on the engine's thread, when nobody waits any more. At once if that already happened |
+| `call.work { }` | Any thread | Kotlin only: runs the block on a thread for slow work |
+
+- **The functions of an answer run on the engine's thread and must return at once.** While one runs, the screen can't change. Slow
+  work goes to `work`, and Android's views to `app.main { }`.
+- The first answer counts. A second one, or one after a cancel, does nothing, so nobody has to check.
+- **An exception in the function or in `work` is a failure:** the script gets `.Failed`, and the developer hears the plugin and the kind of
+  exception. Its message may hold something private, so it isn't told. Without a `T!` there is no failure to give: the task waits, and the
+  developer hears why.
+- A plugin only fails with the `Error` of the language, because a script that has another plugin tomorrow should still know the reasons.
+  An effect with an `enum` of its own for failures can only be answered in Drip.
+- What is told has no `call`. It happens in the order of the script, after the event is over without a bug. Whoever answers keeps what
+  can't be sent yet.
+- When the engine ends, everything that is still open is closed, and every call that waits is cancelled.
+- **The engine asks before the plugin:** an address outside `needs` never reaches the plugin. The script gets `.Denied`, and the developer
+  the address and the reason. Without a `T!` the task waits.
+
+## Handles
+
+- **A function with a block opens something.** `call.done(Unit)` says that it's open. The script gets a handle, `Session`, and its `number` is
+  `call.number`. The plugin keeps what is behind it, such as in a map by that number.
+- `call.onCancel { }` closes it. The engine calls that once: when the block is over, also after a failure or a bug, when the
+  user leaves, or when nobody waits for the opening any more.
+- Other functions get the handle as an input: `fun scan(call: Tries<String>, camera: Session)`. One that is closed can't come, because it
+  can't leave its block.
+
+## Native views
+
+```
+// plugins/maps/maps.drip
+pub view map(place: text) { phone("Map", data: place) }
+
+// plugins/maps/native/Map.kt
+package plugin.maps
+class Map(app: App) : PhoneView {
+    override val view = ..
+    override fun data(data: String) { }
+}
+```
+
+- `phone(name, data:)` works only in a plugin. The name is written out, so that the build finds the class.
+- The object is made on the main thread when the part comes on the screen, and `data` is called there with the first text and each time that
+  it's another one. The part has the size that Drip gives it.
+- `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it. Until everybody has a build with the view,
+  `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
+- `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
+
+## What comes later fits in here
+
+- **`log`, and reports of bugs:** both are only told. Their plugins in Kotlin are made before the first event, so a report can be sent
+  when no script runs. That is the one thing they need that isn't here yet.
+- **`timeout`** ends a call like any other cancel, so plugins have nothing to do for it.
+- **`Language.fill`** gives a list of texts for a list of texts, which is an ordinary function with `T!`.
+- **An engine without a screen**, for jobs: `app.activity` is `null` there. A plugin that needs a screen fails with `.Denied`.
+
+## Decisions
+
+| Decision | Reason |
+|---|---|
+| Written types and interfaces instead of lists of values | A wrong answer was a bug on the phone, and now it doesn't compile |
+| Two classes, `Call` and `Tries` | Only what can fail has `fail` |
+| `onCancel` at the call, and no function `cancel` | The code that stops something is next to the code that began it, and there's no list of calls to keep |
+| A handle is the number of its call | It needs no counting, and it closes with the call |
+| No `enum` that can be an error, and nothing that the language keeps open | The room that they take isn't in the list of a release, so an update could change it unseen |
+| How values lie next to each other belongs to the version of the code | An app with older native code refuses a newer module. So a change of the layout needs a new version |
+| `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
+| Failures only with `Error` | Every plugin for an effect then fails for the same reasons |
+| `drip native` is a command of its own | A build of an app without native plugins doesn't need it |

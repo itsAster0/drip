@@ -4,11 +4,13 @@
 //! comes out is the tree in [`crate::typed`]. After a mistake the type is [`Type::Wrong`], which fits everywhere, so nothing
 //! that follows from it is reported too.
 
+mod answers;
 mod calls;
 mod does;
 mod looks;
 mod names;
 mod old;
+mod open;
 mod signs;
 mod statements;
 mod texts;
@@ -65,7 +67,7 @@ pub(crate) enum Node<'a> {
     Test(&'a tree::Test),
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
-    Answer(&'a tree::Path, Option<&'a tree::Path>),
+    Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
 }
 
 /// The declarations of the language that the compiler has to know about.
@@ -118,6 +120,8 @@ pub(crate) struct Ctx {
     pub on_change: bool,
     /// Inside the block of `Account.open`, where sources can be filled in.
     pub filling: bool,
+    /// Right in `answer(..)` or `calls(..)`, where a function is only named.
+    pub asked: bool,
     /// The `err` of the `else err { }` that this is in.
     pub caught: Option<LocalId>,
 }
@@ -152,6 +156,8 @@ pub(crate) struct Checker<'a> {
     pub opens: Vec<Option<Type>>,
     pub ctx: Ctx,
     pub errors: Vec<Error>,
+    /// Where a `has` asks for a view: the file, the place and the view.
+    pub views_asked: Vec<(usize, Span, Id)>,
     /// Names that were already reported, for each file.
     pub missing: HashSet<(usize, String)>,
     pub looks: Vec<looks::NamedLook>,
@@ -200,7 +206,7 @@ pub fn check(sources: &[Source]) -> Checked {
     errors.dedup_by(|a, b| {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
-    let good = errors.iter().all(|error| error.warning);
+    let mut good = errors.iter().all(|error| error.warning);
     // The translators get them in this order, with those of the language at the end.
     checker.words.sort_by_key(|it| (it.file, it.span.start));
     let app = App {
@@ -212,6 +218,11 @@ pub fn check(sources: &[Source]) -> Checked {
         plain: checker.plain,
         languages: vec![],
     };
+    if good {
+        let native = crate::native::mistakes(&app, &checker.views_asked);
+        good = native.is_empty();
+        errors.extend(native);
+    }
     Checked {
         errors,
         app: good.then_some(app),
@@ -297,6 +308,7 @@ impl<'a> Checker<'a> {
             opens: vec![],
             ctx: Ctx::default(),
             errors: vec![],
+            views_asked: vec![],
             missing: HashSet::new(),
             looks: vec![],
             used_looks: HashSet::new(),
@@ -334,8 +346,10 @@ impl<'a> Checker<'a> {
         self.unused_looks();
         self.hard_to_read();
         self.what_it_does();
+        self.answer_circles();
         self.old_values();
         self.messages();
+        self.what_is_open();
     }
 
     // Errors.

@@ -481,7 +481,8 @@ use bus
 state boarding = false
 source stops: [bus.Stop] = bus.fetch_stops() fresh for if boarding { 10s } else { 5m }
 === E052 Drawing can't change state
-What is drawn follows from state. If drawing changed it, the screen would be drawn again and again.
+What is drawn follows from state. If drawing changed it, the screen would be drawn again and again. It can't tell a plugin something
+either, because nobody knows how often it's drawn.
 --- wrong
 state seen = 0
 screen Home() {
@@ -680,6 +681,29 @@ fn f() { Http.get("/") else { return } }
 use http
 needs Http("a.com")
 fn f() { Http.get("/") else { return } }
+=== E085 An effect can't open this
+Native code can't take a function or a view. Only the last input can be a function: the block for which something is open. It gets one
+thing, whose type has no fields, and gives what the function gives. So it's called as `Camera.open() { camera => .. }`.
+--- wrong
+pub type Session { }
+pub effect Camera { open(run: (Session) -> nil) -> nil! }
+--- right
+pub type Session { }
+pub effect Camera { open<T>(run: (Session) -> T!) -> T! }
+=== E086 This is closed after its block
+What `Camera.open() { camera => .. }` opens is closed when the block is over, also after a failure or when the user leaves. So `camera`
+can be given to a function, but nothing can keep it: no state, no field, no list, and no function that runs later.
+--- wrong
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> text! {
+  let session = Camera.open() { camera => camera } else fail
+  return Camera.photo(session)
+}
+--- right
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> text! { Camera.open() { camera => Camera.photo(camera) } }
 === E090 A private value would get out
 What is `private` goes only to places that say so. That holds for everything made from it as well.
 --- wrong
@@ -720,6 +744,20 @@ fn pick() { Language.use("hi") }
 >>> hi texts
 Save
   = सेव करें
+=== E094 Native code can't do this
+Native code gets plain values, `type`s with fields and `enum`s, and it fails only with `Error`. A function, a view or a type with `<T>` stays
+in the scripts. An `enum` that can be an error stays there too, because its messages are only for scripts. A native view belongs to a plugin
+that writes the name of its class as a plain text, so that the build can find it.
+--- wrong
+use maps
+screen Home() { maps.map("Vellore", "Map") }
+>>> maps plugin
+pub view map(place: text, class: text) { phone(class, place) }
+--- right
+use maps
+screen Home() { maps.map("Vellore") }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
 === E100 This can't run yet
 The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
 that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
@@ -739,6 +777,35 @@ fn flat<T>(x: T, n: int) -> int { if n == 0 { 0 } else { flat(x, n - 1) } }
 fn main() -> int { flat(1, 3) }
 === E102 A mistake of the compiler
 The code may be right. The compiler noticed that it was about to make something wrong of it, and stopped. Please report it.
+=== E087 An answer that doesn't fit its effect
+A plugin can do the work of an effect in Drip. Then `answer Track { }` has every function of the effect, with the same inputs and the
+same result. What the web needs, what sends something and what opens something for a block needs native code.
+--- wrong
+use track
+fn f() { Track.event("opened") }
+>>> track plugin
+pub effect Track { event(name: text)  flush() -> nil }
+answer Track { event(name: text) { } }
+--- right
+use track
+fn f() { Track.event("opened") }
+>>> track plugin
+pub effect Track { event(name: text)  flush() -> nil }
+answer Track { event(name: text) { }  flush() -> nil { } }
+=== E088 An answer that needs itself
+The answer to an effect uses the same effect, perhaps through other plugins. So it would never end.
+--- wrong
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) { Track.event(name) } }
+--- right
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) { } }
 === W01 An old value is written back after a pause
 While a function waits, other events run and can change the same field. Writing the old value back loses what they did. Read the field
 again after the pause. Pick another name for a copy that is meant to be old.

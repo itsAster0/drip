@@ -1,0 +1,11 @@
+// Stands in for VTOP and for what a phone has, in the demo and its tests. No test talks to the web.
+use http
+use captcha
+answer Http
+answer Captcha
+
+/// What a person does in a native view comes back as an event.
+pub effect Notes { on pressed: text }
+answer Notes
+
+pub view note(words: text) { phone("Note", data: words) }

@@ -291,7 +291,8 @@ impl Vm {
                 let effect = of.effects[k];
                 for (at, &ty) in row.takes.iter().enumerate() {
                     let value = task.stack[row.inputs + at];
-                    self.measure(value, ty, Records::Copied, 0, &mut task.copies)?;
+                    self.heap
+                        .measure(value, ty, Records::Copied, 0, &mut task.copies)?;
                 }
                 Rest::Ask { effect }
             }
@@ -628,7 +629,7 @@ impl Interpreter for Vm {
         let key = self.world.keys.iter().find(|it| it.number == key);
         let parts = key.expect("an unknown key").parts.iter();
         parts
-            .map(|part| self.value(part.value, part.ty, Records::Copied))
+            .map(|part| self.heap.value(part.value, part.ty, Records::Copied))
             .collect()
     }
 
@@ -642,7 +643,7 @@ impl Interpreter for Vm {
     }
 
     fn row_values(&self, row: Place) -> Option<Vec<Value>> {
-        self.look(self.fields(row.record as u16, row.row as usize))
+        self.look(self.heap.fields(row.record as u16, row.row as usize))
     }
 
     fn record(&self, column: u32) -> u32 {
@@ -662,9 +663,10 @@ impl Interpreter for Vm {
         let results: Vec<u16> = results.map(|&ty| of.types[usize::from(ty)]).collect();
         let values = task.stack[FIRST - results.len()..].iter().zip(results);
         let values = values.map(|(&value, ty)| {
-            self.measure(value, ty, Records::Copied, 0, &mut u64::MAX.clone())
+            self.heap
+                .measure(value, ty, Records::Copied, 0, &mut u64::MAX.clone())
                 .ok()?;
-            Some(self.value(value, ty, Records::Copied))
+            Some(self.heap.value(value, ty, Records::Copied))
         });
         // After a bug there are no results to look at.
         let values = if good { values.collect() } else { None };
@@ -787,7 +789,7 @@ impl Interpreter for Vm {
         let row = self.row(task);
         let inputs = row.takes.iter().zip(&task.stack[row.inputs..]);
         inputs
-            .map(|(&ty, &value)| self.value(value, ty, Records::Copied))
+            .map(|(&ty, &value)| self.heap.value(value, ty, Records::Copied))
             .collect()
     }
 

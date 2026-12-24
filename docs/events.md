@@ -60,6 +60,7 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 | `on change(v) { }` | A hidden state with the last `v`, and a start with `after` that compares, sets it, and runs the block |
 | `on change(v, after: t) { }` | The same start, with a loop before the block: it sets the last `v`, asks `wait`, and does so again while `v` is another one by then |
 | `on every(t) { }` | A start with `every`. It asks the effect `every` with the time, its name and its scope, and then runs the block |
+| `job CheckForChanges(every: 2h) { }` | A hidden state with what the word made, worked out once. A start `word 0`, which tells the word, the name and each field that is one plain value. And a start `word main.CheckForChanges`, which runs the block and then asks for `word.done`, or for `word.failed` with a message |
 | `answer(..)`, `calls(..)` in a test | Only the compiler: in a test build an effect is a function that reads and counts in hidden states of the app, and pauses before it gives the answer. Without an answer it is `Stop` |
 | `event { }` in a test | A hidden state with the block, and the effect `event`. Whoever runs the test starts `event`, which runs the block, and answers |
 | `Clock.now`, `Clock.move`, `wait` in a test | Effects. The time belongs to whoever runs the test |
@@ -71,6 +72,45 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
   and `sign_in` goes on because it isn't in it.
 - `sign_in_again` is a start in `Account`. Two pages that call it wait at one run. When the account closes, all three stop.
 - `session == used` is `EqR`: another sign-in makes another record.
+
+### What is open
+
+`Camera.open() { camera => .. }` is one call that stays there after its answer. The engine notes whose block it is.
+
+| What happens | What the phone hears |
+|---|---|
+| The block is over, also with `return` or a failure | `Cancel` of the call, before anything that comes after the block |
+| The task ends while the block runs: a bug, or its screen, scope or `together` is gone | `Cancel` of what it waits for, then of all that it opened, the last one first |
+| The task ends before the answer | `Cancel` once. An answer that still comes is `Dropped` |
+| The answer is a failure | Nothing. There is nothing to close |
+
+- **So each call has one end, and native code needs no word for closing.** `cancel` means "not needed any more", before and after the answer.
+- The script names what is open by the number of its call, and so does the native half. Nobody has to make up numbers.
+- A function that is kept can't pause, so it can't use what is open. The check only has to see to the values themselves.
+
+**Words.** `Live::words` runs the starts `word 0`, `word 1` and so on, and gives what they told: no block of the app runs for that, and nothing
+changes. So the native half of `background` knows all jobs of the newest version as soon as the module is loaded, and compares them with
+those that Android has already. One in a scope is there for each such scope that is open.
+
+- **In the module and not in a list next to it**, because the module is what an update brings. So nothing has to be kept the same in two places.
+- A private field isn't told. A list or a record isn't either, until a word needs that.
+- `let check = background.job("Check", every: 2h) { }` is only a value. It isn't among the words, because nobody gave it a name for the phone.
+
+### What is only told
+
+`Track.event("opened")` pauses nothing. The engine keeps it with its copies until the task pauses or ends:
+
+| What happens | What becomes of it |
+|---|---|
+| A pause or the end | `Out::Tell` goes to the phone, before what the task waits for. An answer in Drip gets it as an event of the app |
+| A bug or `else undo` | It never happened. What was told before an earlier pause stays told |
+| The answer in Drip still works on the one before | It waits for its turn, as an event does for an `on` |
+| The new version of the app has no such answer | `Refused` |
+
+- **It's no call, so there is no answer, no failure and no cancelling.** What has to be sent for sure is for whoever answers to keep.
+- An answer in Drip belongs to the app. So it goes on when the screen or the account that told it is gone.
+- In a test nobody has to answer it. `calls(Track.event)` counts, and `answer(Track.event, name => ..)` sees what it got. The answer in Drip doesn't run there, because a
+  test says itself what the world does. It's tested through a function that it calls.
 
 ## What was wrong in the first plan
 

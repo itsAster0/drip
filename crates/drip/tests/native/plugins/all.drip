@@ -1,0 +1,42 @@
+// Every type that native code can get. A plugin gives back what it got, so a script sees what became of it on the way.
+pub type Id = new text
+pub type Maybe = new int?
+pub type Tag { name: text, id: Id }
+pub type Tree { value: int, next: Tree?, all: [Tree] }
+pub type Way { first: Shape?, tag: Tag, at: duration, day: date, type: bool }
+pub enum Mark { One, Two, Three }
+pub enum Shape {
+  Empty
+  Round(size: num)
+  Named(object: text, count: int)
+  Both(text, [int])
+  Tagged(tag: Tag, sure: bool)
+}
+// More slots than an `enum` has on its own, so it's in a record.
+pub enum Wide { None, Many(a: int, b: int, c: int, d: int, e: int, f: int, g: num, h: text), Again(wide: Wide) }
+pub type Session { }
+
+pub effect All {
+  plain(a: int, b: num, c: bool, d: text) -> [text]
+  tag(tag: Tag) -> Tag
+  maybe(a: int?, b: text?, c: Tag?, d: Maybe?) -> int?
+  tree(tree: Tree) -> Tree!
+  way(way: Way, many: [Way]) -> Way!
+  shape(shape: Shape) -> Shape!
+  shapes(shapes: [Shape]) -> [Shape]
+  wide(wide: Wide) -> Wide!
+  marks(marks: [Mark: int], names: [text: Shape]) -> [Mark: int]
+  names(names: [text: Shape]) -> [text: Shape]!
+  secret(of: private text) -> private text
+  fails(why: Error) -> nil!
+  fails_wide(why: Error) -> Shape!
+  breaks() -> int!
+  open<T>(name: text, run: (Session) -> T!) -> T!
+  use(session: Session, for: text) -> text!
+  told(text: text)
+  log() -> [text]
+  never() -> nil!
+  on heard: text
+  on shaped: Shape
+  on done: nil
+}

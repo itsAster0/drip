@@ -4,6 +4,7 @@ use crate::task::FIRST;
 use crate::world::{Known, ScopeKind, StateAt, ValueAt, Version, World};
 use crate::{Limits, Slot, Vm};
 use drip_code::border::{self, Code};
+use drip_code::needs::is_for_a_plugin;
 use drip_code::{Checked, Func as Accepted, Ins, Op, Type};
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -265,6 +266,9 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
     let starts: Vec<u32> = (module.starts.iter())
         .map(|start| names.name(&start.name))
         .collect();
+    let outside = module.effects.iter();
+    let outside = outside.map(|it| it.tells && is_for_a_plugin(&it.name));
+    let outside = outside.collect();
     let starts_too = effects.iter().map(|name| starts.contains(name)).collect();
     let told = Code {
         kinds: (scopes[1..].iter().zip(&module.scopes))
@@ -335,6 +339,7 @@ pub fn load(vm: &mut Vm, number: u64, module: Checked) -> Code {
         states,
         effects,
         starts_too,
+        outside,
         starts,
         texts,
         text_bytes,

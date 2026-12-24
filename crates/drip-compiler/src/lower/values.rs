@@ -176,6 +176,14 @@ impl<'t> Lower<'t> {
             }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
+                None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {
+                    self.cannot(
+                        value.span,
+                        "What a finger does can't be drawn yet",
+                        "set a `state` in `on drag.moved`, and draw that",
+                    );
+                    self.zeros(&ty)
+                }
                 None => {
                     // Something that can't run yet should have set it, and that has its own error.
                     if !self.errors.contains_key(&self.f.id) {
@@ -268,7 +276,7 @@ impl<'t> Lower<'t> {
                 }
             }
             ExprKind::Binary(with, left, right) => self.binary(value, *with, left, right, &ty),
-            ExprKind::Small { inputs, body } => vec![self.small(inputs, body, &ty)],
+            ExprKind::Small { inputs, body } => vec![self.small(inputs.to_vec(), body, &ty)],
             ExprKind::If {
                 branches,
                 otherwise,
@@ -318,14 +326,14 @@ impl<'t> Lower<'t> {
     /// A `let` outside of functions, or a state.
     fn decl(&mut self, id: Id, scope: Option<&'t Expr>, span: Span, ty: &Type) -> Vec<Slot> {
         let decl = &self.app.decls[id];
-        if matches!(decl.kind, DeclKind::State { .. }) {
+        if matches!(decl.kind, DeclKind::State { .. } | DeclKind::Word(_)) {
             return self.read_state(&Hidden::Own(id), scope);
         }
         if matches!(decl.kind, DeclKind::Theme { .. }) {
             return vec![self.theme_number(id)];
         }
         let DeclKind::Let(value) = &decl.kind else {
-            return self.later("Words that make something", span, ty);
+            return self.later("This", span, ty);
         };
         if self.holds_record(ty, &mut vec![]) {
             self.cannot(

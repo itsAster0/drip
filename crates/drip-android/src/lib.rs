@@ -19,6 +19,9 @@ mod jni;
 #[forbid(unsafe_code)]
 mod values;
 
+// The plugins of the app, or none.
+include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
+
 use drip_engine::saved::Folders;
 use engine::{Came, Inbox};
 use jni::{Env, Object};
@@ -109,7 +112,14 @@ extern "system" fn Java_drip_engine_Engine_run(
             cache: &cache,
         };
         let vault = env.vault(this)?;
-        engine::run(&inbox, &module, &folders, vault, &mut env.phone(this)?)
+        engine::run(
+            &inbox,
+            &module,
+            &folders,
+            vault,
+            Plugins::new,
+            &mut env.phone(this)?,
+        )
     });
 }
 

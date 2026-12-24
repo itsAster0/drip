@@ -12,6 +12,7 @@ mod inline;
 mod ir;
 mod lines;
 mod lower;
+pub mod native;
 mod read;
 mod show;
 #[cfg(test)]

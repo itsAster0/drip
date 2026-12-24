@@ -170,7 +170,9 @@ saving leaves either all of an event's changes or none.
 - [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
-- [ ] Behaviours. Motion when a part comes and goes. What of [the proposal for motion](later.md#motion) is in version 1,
+- [x] [Behaviours](views.md#behaviours), and `on` in a view
+- [x] Motion when a part comes and goes
+- [ ] What of [the proposal for motion](later.md#motion) is in version 1,
       and how it's written, is in [views.md](views.md#motion)
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
@@ -221,17 +223,19 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 10. Plugins and updates
 
-- [ ] The interface for native halves, and `app.drip` that picks who answers an effect
-- [ ] Words, behaviours and design systems from plugins
-- [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
+- [x] `app.drip` picks who answers an effect
+- [x] [The interface for native halves](native.md), and native views
+- [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
+- [ ] Design systems from plugins
+- [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
 - [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
 - [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
 - [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
 - [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
-- [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
-      and `camera` can't leave the block
+- [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
+      or cancelling, and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
 - [x] The list of what an app build can do, `has` and `needs`, for effects. Parts and `needs` on a screen come with the screens
 - [x] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
