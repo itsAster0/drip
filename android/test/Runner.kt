@@ -65,7 +65,7 @@ class Runner : Instrumentation() {
             Vtop.reset()
             // An app asks as soon as it's open, and would keep for a day what the test before it had set.
             Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
-            val result = try {
+            var result = try {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 for (name in listOf("releases", "releases.looked", "refused")) File(targetContext.noBackupFilesDir, name).deleteRecursively()
@@ -83,8 +83,13 @@ class Runner : Instrumentation() {
                 failed++
                 Log.e("drip", name, error)
                 "FAILED: $error at " + error.stackTrace.filter { "drip" in it.className }.take(4).joinToString { "${it.fileName}:${it.lineNumber}" }
-            } finally {
+            }
+            try {
                 world?.close()
+            } catch (error: Throwable) {
+                // The other tests still run.
+                if (result == "ok") failed++
+                result = "FAILED: $error, $result"
             }
             sendStatus(0, Bundle().apply { putString("stream", "$name: $result, ${SystemClock.uptimeMillis() - began} ms\n") })
         }

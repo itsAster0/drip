@@ -613,11 +613,17 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("1 taps")
         // Two quick taps make it as it was.
         fun twice() {
-            repeat(2) {
+            // On a busy machine two taps can be too far apart. Alone they do nothing here, so then it's done again.
+            do {
                 down(x, y)
                 up(x, y)
+                val first = SystemClock.uptimeMillis()
                 Thread.sleep(60)
-            }
+                down(x, y)
+                val apart = SystemClock.uptimeMillis() - first
+                up(x, y)
+                Thread.sleep(400)
+            } while (apart > 250)
         }
         twice()
         until("its own size") { map().scaleX == 1f && map().translationX == 0f && map().translationY == 0f }

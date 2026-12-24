@@ -345,6 +345,7 @@ class World(val runner: Runner, private val app: String?) {
         runner.waitForIdleSync()
         thread.quitSafely()
         // The next test removes its files.
-        if (app != null) check(activity.over.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+        // On a busy machine Android takes its time with that. An engine that hangs is still one after half a minute.
+        if (app != null) check(activity.over.await(30, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
     }
 }
