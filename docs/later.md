@@ -53,6 +53,7 @@ them stays as it is, and nothing in version 1 or in step 12 of the plan waits fo
 - **Build targets** and [`--target`](#targets), since they only matter with a second renderer.
 - **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 - **[Compiled modules](#compiled-modules)** in the app from the store, with updates that replace single ones. The owner's idea. To be discussed first.
+- **[Updates that a script starts or sets up](#updates-from-a-script).** The owner's idea too.
 
 ### Compiled modules
 
@@ -84,6 +85,25 @@ between them. The rule that [updates hold only instructions](design.md#updates) 
 **Measure first,** in a trial with a few functions compiled by hand: what the look into the table and the registers of a task cost, how much of a real tap is
 script at all ([the profiler](design.md#the-profiler) says that), and how many modules a usual update changes. The steps of [step 8](plan.md#8-speed) come before it, because they
 also help the modules that came with an update.
+
+### Updates from a script
+
+Today native code [looks for updates](release.md#the-download) by itself, and the next start shows the new release. A script has no part in it.
+
+**What a script could do:**
+
+- **Look now**, for a button "Check for updates", and hear what came of it: nothing new, one that is ready, or why it failed.
+- **Start the ready one now**, for a bar "Restart to update". `saved` values stay, `state` begins anew. Never by itself while the user does something.
+- **Set it up** in one place of the app: how early to look, how often, and whether a ready release starts when the user leaves the app.
+
+**What has to stay:**
+
+- The look from native code goes on. A script can add looks and make them earlier. It can't stop, delay or hide one, because a broken release or one from
+  a thief would then hold back its own repair.
+- A release that a script starts goes through the same trial as every other, and is undone in the same way.
+- A loop in a script can't ask the server all the time.
+
+**Measure first** what an early look costs the first screen. If a user can feel it, that choice stays out.
 
 ## Rules for these
 
