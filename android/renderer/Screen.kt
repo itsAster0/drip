@@ -240,7 +240,23 @@ internal class Screen(
         if (focus != null) giveFocus()
     }
 
+    private val waiting = java.util.ArrayDeque<List<Change>>()
+    private val showAll = Runnable(::showWaiting)
+
+    /** On the engine's thread. */
+    fun come(changes: List<Change>) {
+        synchronized(waiting) { waiting += changes }
+        main.post(showAll)
+    }
+
+    private fun showWaiting() {
+        while (true) show(synchronized(waiting) { waiting.poll() } ?: return)
+    }
+
     fun beforeFrame() {
+        // On a busy phone a frame that is late goes before messages that came earlier. Without this it would show a list without the rows that
+        // are there already.
+        showWaiting()
         for (i in flying.indices.reversed()) if (!flying[i].fly()) flying.removeAt(i)
         for (i in scrolled.indices) scrolled[i].tell()
         scrolled.clear()

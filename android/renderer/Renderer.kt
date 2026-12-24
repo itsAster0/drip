@@ -83,7 +83,7 @@ class Renderer(
     fun present(changes: ByteBuffer) {
         var mistake: BadBytes? = null
         val good = tree.read(changes) { mistake = it }
-        if (good.isNotEmpty()) screen.main.post { screen.show(good) }
+        if (good.isNotEmpty()) screen.come(good)
         mistake?.let { throw it }
     }
 
