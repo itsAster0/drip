@@ -70,3 +70,6 @@ theme Dark from kit.Base {
 
 background.job Sync(every: 2h) { sync() }
 // the end
+
+saved(in: .cache) searches: [text] = []
+saved(in: .device) last_sync: time? = nil

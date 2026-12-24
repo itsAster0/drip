@@ -529,10 +529,13 @@ fn another_place_is_no_new_name() {
         project.release();
     }
     let text = script.replace("saved", "saved(in: .cache)");
-    project.write("app.drip", &text.replace("1", "\"a\"").replace("2", "\"b\""));
+    project.write(
+        "app.drip",
+        &text.replace("1", "\"a\"").replace("2", "\"b\""),
+    );
     let why = project.refused();
     assert!(
-        why.contains("saved app.recent: it has another type, unlike in release 1"),
+        why.contains("saved app.recent: it has another type, unlike in release 4"),
         "{why}"
     );
     project.write("app.drip", &text.replace("recent", "last"));

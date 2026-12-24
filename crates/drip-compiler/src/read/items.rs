@@ -253,6 +253,7 @@ impl Reader<'_> {
     /// `(in: .cache)`
     fn saved_in(&mut self) -> Res<SavedIn> {
         const FIX: &str = "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`";
+        self.tighten();
         self.bump();
         if self.kind() != Kind::In || self.ahead(1) != Kind::Colon {
             let found = self.found();
@@ -272,6 +273,7 @@ impl Reader<'_> {
             }
         };
         self.bump();
+        self.tighten();
         self.bump();
         self.expect(Kind::ParenClose, "`)`")?;
         Ok(place)
