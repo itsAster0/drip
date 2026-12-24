@@ -177,6 +177,8 @@ saving leaves either all of an event's changes or none.
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
+- [ ] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
+- [ ] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -204,7 +206,7 @@ real script is taken out again.
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
 - [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
-      Then links, zoom and the rest
+      Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest
 - [x] Late events for a node whose number was used again are dropped
 - [ ] Flings on a real graphics chip. On the emulator most frames were late, but that one draws with the processor
 - [ ] An edit shows on the emulator with its state kept

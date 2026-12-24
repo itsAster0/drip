@@ -23,6 +23,7 @@ later breaks no code.
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
 | iPhone | A renderer for UIKit, with the same three calls | The Android app working |
+| The web, build targets, tablets, a mouse, desktop | [Other screens](#other-screens) | The same |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
 
@@ -202,6 +203,40 @@ uses it. The names are examples.
 
 **In the bytes:** a table of shaders, and one more kind of colour that is a place in it. Kinds 3 and up are free, so nothing has to be
 kept for it now. Its inputs are tracks.
+
+## Other screens
+
+Decided on 24 December 2026, from the owner's third list. Its first point, texts in several languages, is [in version 1](languages.md).
+
+| What | Decision | Why |
+|---|---|---|
+| The web | After version 1, once the Android app works | It's a third renderer. What it needs from the language is there |
+| `--target` | Together with the second renderer | With one target there is nothing to choose |
+| Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
+| Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
+| Mouse and keyboard | [The basics](screen.md#still-missing-for-version-1) in version 1 | People who can't use a finger need them too |
+| `hovered` in looks, and shortcuts such as `keys("ctrl+s")` | With the web | Nothing on a phone uses them. The renderer changes the look alone, as for `pressed` |
+| Desktop | No renderer of its own | The web version in a window does it. Look again when an app needs more |
+
+### The web
+
+- **Everything runs on the page's main thread**, the engine too. Then `measure` can answer at once, with a `canvas` that is never shown, and the server
+  needs no special headers for threads. Events are short, and the limits on steps hold there as well.
+- **The renderer is JavaScript** and gets the same bytes of [screen.md](screen.md): `div`, `span`, `img`, `canvas`, `input` and a `div` that scrolls. The
+  engine still does the layout, so a screen looks the same everywhere.
+- **Try first:** whether a line measured in a `canvas` always breaks in the same place as in a `span`. If not, each line becomes a `span` of its own.
+- **Browsers refuse many requests to other sites.** An app that reads someone else's site, as Mate does with VTOP, needs a server in between.
+  No renderer can change that.
+- Each plugin with a native half needs one for the web. Without it, `has` is false there.
+- It's for apps, and not for pages that a search engine should read.
+
+### Targets
+
+- **`app.drip` lists what the app is for**, and `drip build` builds all of them. `--target web` builds only one.
+- **`needs` and `has` are checked for every target in that list**, from the same [list of what a build can do](release.md) that already
+  tells two Android builds apart. So `screen Scanner() needs Camera.scan` needs an `else` when one target has no camera.
+- **The modules stay the same for all targets.** Each target gets its own signed release, because "Made for" names the builds, and what is the same is stored once.
+- Nothing has to be kept free for this now.
 
 ## A release manager
 

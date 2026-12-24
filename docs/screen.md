@@ -135,7 +135,8 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 | Saying that something changed | `says`: one more state bit. The text is read when it changes | A toast is made of a box and a text, so nothing else tells |
 | Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
 | Icons of the status bar | One change: light or dark | The engine works it out from the colour of the page, so no app has to think of it |
-| How the phone writes the time | `window`: 12 or 24 hours | Mate had to guess |
+| How the phone writes numbers, dates and times | A new event with a table: 12 or 24 hours, signs, names, orders | Mate had to guess. See [languages](languages.md#numbers-dates-and-times) |
+| A mouse and a keyboard | None. The wheel scrolls, a right click is `long`, Tab goes to the next part that can be tapped, and Enter taps it | Some people can't use a finger, and a tablet has a keyboard. The renderer does it alone |
 
 **Needs nothing new here**
 
