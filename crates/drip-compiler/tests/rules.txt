@@ -833,6 +833,66 @@ app:3:3: E023: This `match` doesn't cover `.Waiting` and `.Failed`
   3 |   match load {
     |   ^^^^^
   Fix: add `.Waiting => ..`, or `_ => ..` for every other case
+=== Choices: a case with an `if` or a value may not fit, so it doesn't count as covered
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Page(_) => "near", .Failed => "" } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+--- says
+app:2:28: E023: This `match` doesn't cover `.Page`
+  2 | fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+    |                            ^^^^^
+  app:2:41: this one takes `.Page` only sometimes
+  2 | fn f(load: Load) -> text { match load { .Page(0) => "first", .Page(n) if n > 9 => "far", .Failed => "" } }
+    |                                         ^^^^^^^^^^^^^^^^^^^
+  Fix: add `.Page => ..`, or `_ => ..` for every other case
+=== Choices: what a case asks has the type of its value
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(1) = load { 1 } else { 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page("a") = load { 1 } else { 0 } }
+--- says
+app:2:40: E010: An `int` and a `text` are never equal
+  2 | fn f(load: Load) -> int { if let .Page("a") = load { 1 } else { 0 } }
+    |                                        ^^^
+=== Choices: `if let` with a case needs an `enum`
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { at } else { 0 } }
+--- bad
+fn f(at: int) -> int { if let .Page(it) = at { it } else { 0 } }
+--- says
+app:1:43: E010: `if let` with a case asks for one of the cases of an `enum`, but `at` is an `int`
+  1 | fn f(at: int) -> int { if let .Page(it) = at { it } else { 0 } }
+    |                                           ^^
+  Fix: use `if`
+=== Choices: the names of a case are only in its branch
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { at } else { 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { if let .Page(at) = load { 1 } else { at } }
+--- says
+app:2:64: E006: There is no name called `at`
+  2 | fn f(load: Load) -> int { if let .Page(at) = load { 1 } else { at } }
+    |                                                                ^^
+=== Choices: the `if` of a case is a `bool`
+--- good
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { match load { .Page(at) if at > 0 => at, _ => 0 } }
+--- bad
+enum Load { Page(at: int), Failed }
+fn f(load: Load) -> int { match load { .Page(at) if at => at, _ => 0 } }
+--- says
+app:2:53: E010: A condition is a `bool`, but `at` is an `int`
+  2 | fn f(load: Load) -> int { match load { .Page(at) if at => at, _ => 0 } }
+    |                                                     ^^
+  Fix: write `at != 0`
 === Choices: a case names its values
 --- good
 enum Load { Done(count: int), Failed }

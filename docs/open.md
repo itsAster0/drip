@@ -16,7 +16,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
 | | [Calls with a dot](#calls-with-a-dot) | Yes | **Version 1** |
-| | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Version 1** |
+| | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Built**, with `.Page(0)` and `if let .AtRisk(n) = ..` |
 | | Abilities of one's own | No, until a real case needs them | |
 
 ## What stays true for all of them

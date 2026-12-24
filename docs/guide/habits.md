@@ -38,6 +38,7 @@ Left is what people write out of habit, right is what to write here.
 | `type Name = text` | `type Name = new text` | A type of its own. There are no second names |
 | `enum Step { done }` | `enum Step { Done }` | |
 | `match step { Step.Done => 1 }` | `match step { .Done => 1 }` | The type is known already |
+| `match load { .Done(n) && n > 9 => 1 }` | `match load { .Done(n) if n > 9 => 1, _ => 0 }` | It may not fit, so `_` or `.Done(n)` has to follow |
 
 ## Reads fine, but is wrong
 

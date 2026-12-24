@@ -97,8 +97,7 @@ test "a failed fetch says so" {
 ## Writing it
 
 - One file is one module: `use stops` gives `stops.star(s)`. Everything is private without `pub`. No circles.
-- `lower_case` for values and functions, `Capital` for types, views, screens and effects. `//` is a comment, `///` describes
-  what is below it.
+- `lower_case` for values and functions, `Capital` for types, views, screens and effects. `//` is a comment, `///` describes what follows.
 - A line goes on after an operator, a comma or an open bracket, and when the next one starts with a dot or `else`.
 - `let` can't be set again, but the fields of a record in it can. `var` can be set again and is only for functions. A `let` at
   the top of a file is worked out at build time.
@@ -122,6 +121,7 @@ fn area(w: num, h: num = 1.0) -> num { w * h }
 
 fn tell(load: Load) -> text {
   match load {
+    .Done(count) if count > 99 => "Many stops"
     .Done(count) => "{count} stops"
     .Failed(why) => why
     .Waiting => "Loading"
@@ -134,7 +134,7 @@ fn tell(load: Load) -> text {
   changes a list gives the new one back.
 - A small function is `s => s.minutes < 3`. `stops.sum(.minutes)` is short for `stops.sum(s => s.minutes)`.
 - Loops: `for item in items { }`, `for item, i in items { }`, `for i in 0..3 { }` for 0, 1 and 2, and `while waiting { }`.
-- `match` covers every case. An `enum` from the engine or a plugin, such as `Error`, also needs `_`.
+- `match` covers every case, and one with an `if` doesn't count. An `enum` from the engine or a plugin, such as `Error`, also needs `_`.
 
 ## Nothing and errors
 

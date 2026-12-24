@@ -35,6 +35,20 @@ fn show(why: text) { }
 fn example(a: bool, b: bool, c: bool, load: Load, items: [int], waiting: bool) {
 HERE
 }
+=== spec.md: let advice = match standing {
+enum Standing { AtRisk(n: int), Safe(n: int) }
+state warned = 0
+fn warn(n: int) { warned = n }
+fn advise(standing: Standing) -> text {
+HERE
+HERE
+  return advice
+}
+test "each case" {
+  check(advise(.AtRisk(11)) == "Attend all of them" && warned == 11)
+  check(advise(.AtRisk(2)) == "Attend 2" && warned == 2)
+  check(advise(.Safe(0)) == "Just enough" && advise(.Safe(3)) == "Can skip 3" && warned == 2)
+}
 === spec.md: let advice = if must > 0 { "Attend {must}" } else { "Can skip {spare}" }
 fn advise(must: int, spare: int) -> text {
 HERE

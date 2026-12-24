@@ -621,11 +621,20 @@ pub struct Branch {
 pub enum Condition {
     Is(Expr),
     Let(LocalId, Expr),
+    /// `if let .AtRisk(n) = value`
+    Case(Pattern, Expr),
 }
 
 pub struct Arm {
+    pub pattern: Pattern,
+    pub body: Block,
+}
+
+/// What a value of an `enum` has to be.
+pub struct Pattern {
     /// Nothing for `_`.
     pub case: Option<usize>,
     pub names: Vec<Option<LocalId>>,
-    pub body: Block,
+    /// What also has to be true. For `.Page(0)` the value has a local without a name, which is compared here.
+    pub test: Option<Expr>,
 }

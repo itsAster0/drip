@@ -340,6 +340,16 @@ impl<'t> Follow<'_, '_, 't> {
         }
     }
 
+    /// What a case holds comes from the value itself.
+    fn pattern(&mut self, pattern: &'t Pattern, reads: &[Read]) {
+        for name in pattern.names.iter().flatten() {
+            self.env.reads.insert(*name, reads.to_vec());
+        }
+        if let Some(test) = &pattern.test {
+            self.value(test);
+        }
+    }
+
     /// Another name for the same record, when neither can change.
     fn same_as(&mut self, local: LocalId, value: &Expr) {
         if !matches!(value.ty.open().0, Type::Named(id, _) if matches!(self.c.nodes[*id], Node::Record(_) | Node::Scope(_)))
@@ -442,6 +452,10 @@ impl<'t> Follow<'_, '_, 't> {
                         Condition::Let(local, value) => {
                             names = Some((*local, self.value(value), value))
                         }
+                        Condition::Case(pattern, value) => {
+                            let reads = self.value(value);
+                            self.pattern(pattern, &reads);
+                        }
                     }
                     let not_taken = self.env.clone();
                     if let Some((local, reads, value)) = names {
@@ -466,11 +480,13 @@ impl<'t> Follow<'_, '_, 't> {
                     },
                     vec![],
                 );
-                let before = self.env.clone();
+                let mut before = self.env.clone();
                 for arm in arms {
                     self.env = before.clone();
-                    for name in arm.names.iter().flatten() {
-                        self.env.reads.insert(*name, reads.clone());
+                    self.pattern(&arm.pattern, &reads);
+                    // The next one may come after the test of this one.
+                    if arm.pattern.test.is_some() {
+                        before = self.env.clone();
                     }
                     add(&mut result, self.block(&arm.body));
                     out.join(std::mem::take(&mut self.env));

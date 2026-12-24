@@ -275,6 +275,22 @@ while waiting { }
 
 A condition has to be a `bool`. A `match` has to cover every case.
 
+```
+let advice = match standing {
+  .AtRisk(n) if n > 10 => "Attend all of them"
+  .AtRisk(n) => "Attend {n}"
+  .Safe(0) => "Just enough"
+  .Safe(n) => "Can skip {n}"
+}
+
+if let .AtRisk(n) = standing { warn(n) }
+```
+
+- The first case that fits counts. With an `if`, it fits only when that is true.
+- `.Safe(0)` fits only this value. A number, a text, `true`, `false`, `nil`, a length of time or a case can stand there.
+- **A case with an `if` or such a value doesn't count as covered,** because it may not fit. So `.Safe(n)` or `_` has to follow.
+- `if let .AtRisk(n) = standing` asks for one case. `else` takes all others.
+
 After `if`, `while`, `for` or `match`, the first `{` always starts the branch. A call there that takes a block needs
 brackets: `if (ready { load() }) { }`.
 

@@ -479,21 +479,34 @@ pub enum Condition {
     Is(Expr),
     /// `if let name = value`
     Let(Name, Expr),
+    /// `if let .AtRisk(n) = value`
+    Case(Pattern, Expr),
 }
 
 #[derive(Clone, Debug)]
 pub struct Arm {
     pub pattern: Pattern,
+    /// `.AtRisk(n) if n > 10`
+    pub test: Option<Expr>,
     pub body: SmallBody,
     pub span: Span,
 }
 
 #[derive(Clone, Debug)]
 pub enum Pattern {
-    /// `.Failed(why)`. A name can be `_`.
-    Case { name: Name, values: Vec<Name> },
+    /// `.Failed(why)`
+    Case { name: Name, values: Vec<Held> },
     /// `_`
     Any,
+}
+
+/// What stands for a value of a case.
+#[derive(Clone, Debug)]
+pub enum Held {
+    /// It can be `_`.
+    Name(Name),
+    /// `.Page(0)`: it has to be this one.
+    Value(Expr),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -192,6 +192,8 @@ type Item { id: int, name: text, count: int = 1 }
 fn f() -> Item { Item { id: 1, name: "Milk" } }
 === E023 Not every case is covered
 A `match` has an answer for each case. When a case is added later, the build shows every place that has to think about it.
+A case with an `if`, as in `.Done(n) if n > 9`, or with a value, as in `.Done(0)`, may not fit. So it doesn't count, and `.Done(n)` or `_`
+has to follow.
 --- wrong
 enum Load { Waiting, Done(count: int), Failed(why: text) }
 fn f(load: Load) -> text {

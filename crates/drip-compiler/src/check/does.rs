@@ -494,6 +494,12 @@ impl<'t> Scan<'_, '_, 't> {
                 for branch in branches {
                     match &branch.condition {
                         Condition::Is(value) | Condition::Let(_, value) => self.value(value, place),
+                        Condition::Case(pattern, value) => {
+                            self.value(value, place);
+                            if let Some(test) = &pattern.test {
+                                self.value(test, place);
+                            }
+                        }
                     }
                     self.function_block(&branch.body, place);
                 }
@@ -504,6 +510,9 @@ impl<'t> Scan<'_, '_, 't> {
             ExprKind::Match { value, arms } => {
                 self.value(value, place);
                 for arm in arms {
+                    if let Some(test) = &arm.pattern.test {
+                        self.value(test, place);
+                    }
                     self.function_block(&arm.body, place);
                 }
             }
