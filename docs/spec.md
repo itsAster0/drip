@@ -137,6 +137,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
   `100000000000000000000`. A whole one has no point: `"{2.0}"` is `2`. Zero can be `-0`, and
   what isn't a usual number is `NaN`, `inf` or `-inf`.
 - A `duration` in a text looks as in the source, with the largest unit that leaves nothing over: `90s`, `1500ms`, `0ms`.
+- `sort` keeps equal items in their order. A `num` that isn't a number comes last.
 - `<` and `sort` compare texts by the numbers of their Unicode characters. So `Z` is before `a`, and `é` after `z`. The order of a
   language is for a plugin.
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.

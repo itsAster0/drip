@@ -107,3 +107,26 @@ Now all of it is one loop with 4 instructions. All columns come from one machine
 | "Pick" next to 10,000 rows | 62 | 37 |
 
 The attendance example has 1,899 instructions with both and 1,910 without. 1,000 lines have 5,711 and 5,690. Building them takes as long as before.
+
+### Sorting in one instruction
+
+`sort` was a loop in Drip, 150,000 turns for 10,000 rows. Now `SortL` gives the places of the values in their order, and `sort` takes the rows from there.
+
+- Each value becomes a whole number that comes in the same order, with its place after it. So no two are the same, and any sort keeps equal ones in their
+  order. Of a text these are its first 8 bytes. Only when those are the same, the whole texts are compared.
+- It takes steps by the length of the list and of its texts, so a script that sorts too much still runs out of them.
+- The [model](../model/README.md) says what comes out, not how. All proofs hold with it.
+
+Each number is the average of two runs, which took turns on one machine:
+
+| 10,000 rows | In Drip µs | `SortL` µs | Rust µs |
+|---|---|---|---|
+| By a whole number | 4,692 | 230 | 123 |
+| By a decimal | 5,284 | 312 | 208 |
+| By a text | 9,760 | 1,229 | 1,307 |
+
+| Until the bytes for the renderer, in µs | In Drip | `SortL` |
+|---|---|---|
+| Sort by amount | 8,511 | 3,586 |
+| Sort by name | 12,236 | 6,294 |
+| Emptying the search, which sorts all rows again | 10,224 | 3,410 |

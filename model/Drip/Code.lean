@@ -26,7 +26,7 @@ inductive Op where
   | Some | Nil | JumpNil
   | Call | Ret | Stop
   | New | NoRow | GetF | SetF
-  | NewL | LenL | GetL | TryL | GetLF | Each | SumF | SetL | Push | Insert | Append | RemoveL
+  | NewL | LenL | GetL | TryL | GetLF | Each | SumF | SetL | Push | Insert | Append | RemoveL | SortL
   | NewM | LenM | TryM | SetM | RemoveM | KeyM
   | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT | CharT | CodesT | ReadN
   | GetS | SetS | KeyS | Outer | Current | Open | Close
@@ -44,7 +44,7 @@ def Op.all : Array Op := #[
   .Some, .Nil, .JumpNil,
   .Call, .Ret, .Stop,
   .New, .NoRow, .GetF, .SetF,
-  .NewL, .LenL, .GetL, .TryL, .GetLF, .Each, .SumF, .SetL, .Push, .Insert, .Append, .RemoveL,
+  .NewL, .LenL, .GetL, .TryL, .GetLF, .Each, .SumF, .SetL, .Push, .Insert, .Append, .RemoveL, .SortL,
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
   .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT, .CharT, .CodesT, .ReadN,
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,

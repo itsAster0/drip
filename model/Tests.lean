@@ -56,7 +56,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 6 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 7 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
       ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
@@ -91,7 +91,8 @@ def types : Array Ty := #[
   .opt 4,       -- 14
   .list 3,      -- 15
   .record 2,    -- 16: a decimal
-  .list 16]     -- 17
+  .list 16,     -- 17
+  .list 1]      -- 18
 
 def base : Module := {
   types
@@ -375,6 +376,17 @@ def tests : Array (String × ByteArray) := #[
   ("0x0000000000000000", one #[1] #[1, 17, 16, 1] #[i .Num 3 (k := 5), i .New 2 3, i .Push 1 2, i .SumF 0 1, ret]),
   ("bug Overflow", one #[0] #[0, 13, 6, 0, 3] #[
     i .IntK 3 (k := 0), i .New 2 3, i .Push 1 2, i .Push 1 2, i .IntK 3 (k := 1), i .New 2 3, i .Push 1 2, i .SumF 0 1, ret]),
+  -- 0 and -0 are equal, and what isn't a number comes last.
+  ("[2 3 4 5 1 0]", one #[4] #[4, 18, 1, 1] #[
+    i .DivN 2 2 2, i .Push 1 2, i .Num 2 (k := 3), i .Push 1 2, i .Num 2 (k := 1), i .Push 1 2, i .Num 2 (k := 2), i .Push 1 2,
+    i .Num 2 (k := 5), i .Push 1 2, i .Num 2 (k := 0), i .Push 1 2, i .SortL 0 1, ret]),
+  ("[1 2 0 3]", one #[4] #[4, 4, 0] #[
+    i .IntK 2 (k := 0), i .Push 1 2, i .IntK 2 (k := 1), i .Push 1 2, i .Int 2 (k := -1), i .Push 1 2, i .IntK 2 (k := 0),
+    i .Push 1 2, i .SortL 0 1, ret]),
+  ("[1 0 3 2]", one #[4] #[4, 15, 3] #[
+    i .Text 2 (k := 5), i .Push 1 2, i .Text 2, i .Push 1 2, i .Text 2 (k := 2), i .Push 1 2, i .Text 2 (k := 7), i .Push 1 2,
+    i .SortL 0 1, ret]),
+  ("[]", one #[4] #[4, 15] #[i .SortL 0 1, ret]),
   ("5", one #[0] #[0, 13, 6, 0, 3, 0] #[i .Int 3 (k := 5), i .New 2 3, i .Push 1 2, i .GetLF 0 1 5 (k := 0), ret]),
   ("\"\"", one #[3] #[3, 13, 6, 0] #[i .Push 1 2, i .GetLF 0 1 3 (k := 1), ret]),
   ("bug Range", one #[3] #[3, 13, 6, 0] #[i .GetLF 0 1 3 (k := 1), ret]),
@@ -548,6 +560,8 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one #[] #[6, 0] #[i .GetF 1 0 (k := 2), ret]),
   ("refused", one #[] #[6, 0] #[i .GetLF 1 0 1, ret]),
   ("refused", one #[] #[13, 3, 0] #[i .SumF 1 0 (k := 1), ret]),
+  ("refused", one #[] #[4, 13] #[i .SortL 0 1, ret]),
+  ("refused", one #[] #[18, 4] #[i .SortL 0 1, ret]),
   ("refused", one #[] #[0, 3, 0] #[i .CutT 1 1 2, ret]),
   ("refused", one #[] #[0, 3] #[i .CharT 0 1, ret]),
   ("refused", one #[] #[15, 3] #[i .CodesT 0 1, ret]),
@@ -764,7 +778,7 @@ def asking : List (String × ByteArray) := [
     scopes := #[{ name := "Account", parent := 0, key := #[0], many := true }]
     funcs := app.funcs.modify 0 fun f => { f with sets := false, code := #[i .Int 5, i .Open 4 (k := 1), ret] } }.bytes),
   ("asks", app.bytes),
-  ("refused", "DRIP".toUTF8 ++ number 4 5 ++ app.bytes.extract 8 app.bytes.size),
+  ("refused", "DRIP".toUTF8 ++ number 4 6 ++ app.bytes.extract 8 app.bytes.size),
   -- States: the register, its type, the scope, the table and the flag
   ("asks", does #[i .GetS 0, i .SetS 0]),
   ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),
