@@ -511,7 +511,13 @@ fn main() { go(Home()) }
             _ => None,
         });
         let photo = Value::Text("/data/photos/1".into());
-        let good = [Value::Bool(false), Value::Int(0), Value::Nil, Value::Text("".into()), photo];
+        let good = [
+            Value::Bool(false),
+            Value::Int(0),
+            Value::Nil,
+            Value::Text("".into()),
+            photo,
+        ];
         let call = asked.expect("the camera was asked");
         phone.live.answer(&mut phone.said, call, good.into());
         phone.draw();
