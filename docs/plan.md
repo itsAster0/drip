@@ -252,6 +252,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 11. A real screen
 
+**Put off by the owner.** After step 10 comes [what was kept for later](later.md#the-order), and this step when the owner asks for it.
+
 VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
 compared with the one on Perigee.
 
