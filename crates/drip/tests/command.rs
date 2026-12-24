@@ -1209,12 +1209,17 @@ fn docs_shows_what_the_language_has() {
     let docs = |name| drip("docs-built-in", &[], &["docs", name]);
     let want = r#"`Error` is part of the language. No file needs a `use` for it.
 
-/// Why something failed.
+/// Why something failed. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 enum Error {
+  /// No connection could be made, so nothing was sent.
   Offline "There is no connection"
+  /// No answer came in time.
   TimedOut "It took too long"
+  /// The phone or the user said no before it began.
   Denied "It isn't allowed"
+  /// There is no space, and nothing of it was kept.
   Full "There is no space left"
+  /// Anything else, such as a connection that broke off, and `fail("why")`.
   Failed(message: text)
 }
 
@@ -1266,4 +1271,21 @@ enum Error {
     // A file with this name comes first.
     let (_, _, text) = drip("docs-own", &[("Error.drip", GOOD)], &["docs", "Error"]);
     assert!(!text.contains("part of the language"), "{text}");
+}
+
+#[test]
+fn check_says_all_in_one_place() {
+    let files = [("a.drip", "look card.big { pad: 4 }\n")];
+    let (folder, ..) = drip("check-stream", &files, &["check", "a.drip"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(["check", "a.drip"])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert!(
+        text.contains("warning W03") && text.contains("1 warning"),
+        "{text}"
+    );
 }

@@ -19,7 +19,8 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
-drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`
+drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`.
+                                           Ends with 0 when there are only warnings
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
@@ -193,11 +194,12 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
         println!("{}", json::messages(good, &messages));
         return good;
     }
+    // All of it goes to one place, so nobody sees "1 warning" without the warning.
     for message in messages.iter().take(SHOWN) {
-        eprintln!("{message}");
+        println!("{message}");
     }
     if messages.len() > SHOWN {
-        eprintln!("And {} more", messages.len() - SHOWN);
+        println!("And {} more", messages.len() - SHOWN);
     }
     if good {
         let files = count(apps.iter().map(|app| app.files.len()).sum(), "file");
