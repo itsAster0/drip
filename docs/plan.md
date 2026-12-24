@@ -179,8 +179,8 @@ saving leaves either all of an event's changes or none.
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
-- [ ] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
-- [ ] `wide`, in looks and in views
+- [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
+- [x] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 

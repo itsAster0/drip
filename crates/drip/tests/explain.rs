@@ -1,6 +1,6 @@
 //! Everything that `drip explain` shows is true: the wrong example gives this code and no other, the right one builds.
 
-use drip_compiler::{Source, build, check};
+use drip_compiler::{Source, Texts, build, check, translate, untranslated};
 use std::collections::BTreeSet;
 
 const CODES: &str = include_str!("../src/codes.txt");
@@ -39,16 +39,29 @@ fn codes(example: &str) -> BTreeSet<&'static str> {
         .iter()
         .map(|&(name, text, plugin)| Source { name, text, plugin })
         .collect();
-    for part in format!("app\n{example}").split(">>> ") {
+    let example = format!("app\n{example}");
+    let mut texts = vec![];
+    for part in example.split(">>> ") {
         let (name, text) = part.split_once('\n').unwrap();
+        if let Some(language) = name.strip_suffix(" texts") {
+            texts.push(Texts { language, text });
+            continue;
+        }
         let (name, plugin) = name
             .strip_suffix(" plugin")
             .map_or((name, false), |name| (name, true));
         let (name, text) = (name.to_string().leak(), text.to_string().leak());
         sources.push(Source { name, text, plugin });
     }
-    let checked = check(&sources);
+    let mut checked = check(&sources);
     let mut codes: BTreeSet<&str> = checked.errors.iter().map(|it| it.code).collect();
+    if let Some(app) = &mut checked.app {
+        codes.extend(translate(app, &texts).iter().map(|it| it.code));
+        // Nobody else has to mark a text.
+        if example.contains("Save(run") {
+            codes.extend(untranslated(app).iter().map(|it| it.code));
+        }
+    }
     // Some mistakes only show when it has to run.
     if let Some(app) = &checked.app
         && let Some(main) = app.decls.iter().position(|decl| decl.name == "main")

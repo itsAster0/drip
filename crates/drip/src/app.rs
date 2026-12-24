@@ -1,6 +1,6 @@
 //! Finds the files of an app: the ones that were given, and the ones they use.
 
-use drip_compiler::{Source, read, tree::ItemKind};
+use drip_compiler::{Error, IN_TEXTS, Source, Texts, read, translate, tree::ItemKind, typed};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -18,6 +18,8 @@ pub struct App {
     pub files: Vec<File>,
     /// So many of them, at the start, were asked for. The others are only used by those.
     pub given: usize,
+    /// The files `texts/hi.txt`, sorted by their names.
+    pub texts: Vec<File>,
 }
 
 impl App {
@@ -34,10 +36,52 @@ impl App {
 
     /// Paths and texts, to show errors with.
     pub fn shown(&self) -> Vec<(&str, &str)> {
-        self.files
+        let files = self.files.iter();
+        files.map(|file| (&*file.path, &*file.text)).collect()
+    }
+
+    /// The same for this error. A mistake of a translator counts the files of the texts after the sources.
+    pub fn shown_for(&self, error: &Error) -> Vec<(&str, &str)> {
+        let mut all = self.shown();
+        if error.code == IN_TEXTS {
+            all.extend(self.texts.iter().map(|file| (&*file.path, &*file.text)));
+        }
+        all
+    }
+
+    /// The app with its types and translations when nothing is wrong, and what is.
+    pub fn check(&self) -> (Option<typed::App>, Vec<Error>) {
+        let mut checked = drip_compiler::check(&self.sources());
+        let Some(mut app) = checked.app else {
+            return (None, checked.errors);
+        };
+        let texts: Vec<Texts> = self
+            .texts
             .iter()
-            .map(|file| (file.path.as_str(), file.text.as_str()))
-            .collect()
+            .map(|file| Texts {
+                language: &file.name,
+                text: &file.text,
+            })
+            .collect();
+        let errors = translate(&mut app, &texts);
+        let good = errors.is_empty();
+        checked.errors.extend(errors);
+        (good.then_some(app), checked.errors)
+    }
+
+    fn add_texts(&mut self, folder: &Path) -> Result<(), String> {
+        let Ok(files) = std::fs::read_dir(folder.join("texts")) else {
+            return Ok(());
+        };
+        let paths = files.filter_map(|entry| Some(entry.ok()?.path()));
+        let mut paths: Vec<PathBuf> = paths
+            .filter(|path| path.extension().is_some_and(|it| it == "txt"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            self.texts.push(file(&path, false)?);
+        }
+        Ok(())
     }
 
     fn add(&mut self, path: &Path, plugin: bool) -> Result<(), String> {
@@ -45,15 +89,7 @@ impl App {
         if self.files.iter().any(|file| file.name == name) {
             return Ok(());
         }
-        let path_shown = path.display().to_string();
-        let text =
-            std::fs::read_to_string(path).map_err(|error| format!("{path_shown}: {error}"))?;
-        self.files.push(File {
-            path: path_shown,
-            name: name.into_owned(),
-            text,
-            plugin,
-        });
+        self.files.push(file(path, plugin)?);
         Ok(())
     }
 
@@ -114,6 +150,18 @@ impl App {
     }
 }
 
+fn file(path: &Path, plugin: bool) -> Result<File, String> {
+    let name = path.file_stem().unwrap_or_default();
+    let shown = path.display().to_string();
+    let text = std::fs::read_to_string(path).map_err(|error| format!("{shown}: {error}"))?;
+    Ok(File {
+        path: shown,
+        name: name.to_string_lossy().into_owned(),
+        text,
+        plugin,
+    })
+}
+
 /// A plugin is one file, or a folder with a file of its name and its native half.
 fn plugin_file(path: PathBuf) -> PathBuf {
     match path.file_name() {
@@ -149,6 +197,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         app.given = app.files.len();
         problems.extend(app.add_doers(folder).err());
         problems.extend(app.add_used(folder).err());
+        problems.extend(app.add_texts(folder).err());
     }
     let apps = apps.into_values().filter(|app| !app.files.is_empty());
     (apps.collect(), problems)
