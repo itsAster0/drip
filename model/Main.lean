@@ -1,7 +1,7 @@
 import Drip.Replay
 
 /-! `drip-model` reads the stream in `docs/module.md` from standard input and prints one line for each module.
-`drip-model apps` reads the calls of many apps, and prints what they give. -/
+`drip-model apps` reads the calls of many apps, and prints what they give. `drip-model saved` reads what a release saved as another one does. -/
 
 /-- Exactly `size` bytes, or fewer when the input ends. -/
 partial def readExactly (input : IO.FS.Stream) (size : Nat) : IO ByteArray := do
@@ -35,7 +35,8 @@ def nextPart (input : IO.FS.Stream) (size : Nat) (each : ByteArray → String) :
   return (Task.spawn fun _ => part.foldl (fun out bytes => out ++ each bytes) "", ended)
 
 partial def main (args : List String) : IO Unit := do
-  let (size, each) := if args = ["apps"] then (4, Drip.appLines) else (200, fun bytes => (Drip.line bytes).push '\n')
+  let (size, each) := if args = ["apps"] then (4, Drip.appLines)
+    else (200, fun bytes => ((if args = ["saved"] then Drip.Saved.line else Drip.line) bytes).push '\n')
   let input ← IO.getStdin
   let output ← IO.getStdout
   -- A few parts at a time, which keeps memory low.

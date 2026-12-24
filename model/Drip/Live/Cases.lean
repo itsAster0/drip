@@ -111,7 +111,7 @@ def seen (m : Module) (steps : List Step) : List Out := (Engine.begin m).shown (
 def state (e : Engine) (scope name : Nat) : Val := look (.slot scope name) e.mem.cells
 
 /-- State 5 of the app. Function 1 asks twice, one after the other, and adds up nothing: it keeps the second answer. -/
-def asks : Module := ⟨[⟨0, 5, 0⟩], [(1, [.call 1 0 0 false, .call 2 0 0 false, .write 0 5 2, .done 0])], [], []⟩
+def asks : Module := ⟨[⟨0, 5, 0⟩], [(1, [.call 1 0 0 false, .call 2 0 0 false, .write 0 5 2, .done 0])], [], [], [], [], []⟩
 
 /-- The first answer comes twice. Scope and run are the same for both calls, so only the call's own number tells that
 the second one is old. -/
@@ -119,7 +119,7 @@ theorem answer_twice : seen asks [.event 1 1 0, .answer 3 (some 7), .answer 3 (s
     = [.began 2 0, .start 3 0 (some 0), .start 4 0 (some 0), .dropped 3] := by decide
 
 /-- The same module, where state 5 has another type -/
-def asksText : Module := ⟨[⟨0, 5, 1⟩], asks.funs, [], []⟩
+def asksText : Module := ⟨[⟨0, 5, 1⟩], asks.funs, [], [], [], [], []⟩
 
 /-- State changes its type while a task waits that would write the old one. A released app keeps the old version. -/
 theorem type_waits : seen asks [.event 1 1 0, .load asksText false] = [.began 2 0, .start 3 0 (some 0), .later] := by decide
@@ -129,7 +129,7 @@ theorem type_now : seen asks [.event 1 1 0, .load asksText true, .answer 3 (some
     = [.began 2 0, .start 3 0 (some 0), .cancel 3, .ended 2 .stopped none, .loaded 4, .dropped 3] := by decide
 
 /-- Accounts are scopes of kind 1 with state 6. Function 1 waits, then opens one and writes there. -/
-def opens (ty : Nat) : Module := ⟨[⟨1, 6, ty⟩], [(1, [.call 1 0 0 false, .enter 0 1 1, .done 0])], [], []⟩
+def opens (ty : Nat) : Module := ⟨[⟨1, 6, ty⟩], [(1, [.call 1 0 0 false, .enter 0 1 1, .done 0])], [], [], [], [], []⟩
 
 /-- No account is open when the type changes, so comparing with open scopes finds nothing. But the old code is about to
 open one. So the code is compared, not the state that is there. -/
@@ -144,7 +144,7 @@ theorem third_version :
         .start 8 0 (some 0), .ended 2 .done (some 0), .loaded 9] := by decide
 
 /-- State 5 is a source, fetched by the function with its name. -/
-def source : Module := ⟨[⟨0, 5, 0⟩], [(5, [.call 1 0 0 false, .done 1])], [], []⟩
+def source : Module := ⟨[⟨0, 5, 0⟩], [(5, [.call 1 0 0 false, .done 1])], [], [], [], [], []⟩
 
 /-- Its screen goes away and comes back. The answer to the first fetch comes last, and changes nothing. -/
 theorem old_fetch : let steps := [.refresh 1 5, .leave 1 5, .refresh 1 5, .answer 5 (some 8), .answer 3 (some 7)]
@@ -157,18 +157,18 @@ theorem fetch_again : seen source [.refresh 1 5, .refresh 1 5, .load source fals
       .start 6 0 (some 0)] := by decide
 
 /-- The new version has no state 5 any more. The old task still writes it, and it goes with the old code. -/
-theorem removed_state : let steps := [.event 1 1 0, .load ⟨[], [], [], []⟩ false, .answer 3 (some 7)]
+theorem removed_state : let steps := [.event 1 1 0, .load ⟨[], [], [], [], [], [], []⟩ false, .answer 3 (some 7)]
     let e := after asks steps
     e.control.declared 1 5 = true ∧ (after asks (steps ++ [.answer 5 (some 8)])).control.declared 1 5 = false := by decide
 
 /-- An event of an account changes state of the app and waits. The account closes. The change stays, though nobody will
 ever know whether the request went through. -/
 def likes : Module := ⟨[⟨0, 5, 0⟩],
-  [(1, [.enter 0 1 1, .done 0]), (2, [.num 1 1, .write 1 5 1, .call 2 0 0 true, .done 0]), (3, [.exit 0 1, .done 0])], [], []⟩
+  [(1, [.enter 0 1 1, .done 0]), (2, [.num 1 1, .write 1 5 1, .call 2 0 0 true, .done 0]), (3, [.exit 0 1, .done 0])], [], [], [], [], []⟩
 theorem stopped_stays : state (after likes [.event 1 1 0, .event 3 2 0, .event 1 3 0]) 1 5 = .num 1 := by decide
 
 /-- Function 1 calls `single fn` 2, which asks for something. -/
-def shares : Module := ⟨[], [(1, [.single 1 2 0 0 false, .done 1]), (2, [.call 1 0 0 false, .done 1])], [], []⟩
+def shares : Module := ⟨[], [(1, [.single 1 2 0 0 false, .done 1]), (2, [.call 1 0 0 false, .done 1])], [], [], [], [], []⟩
 
 /-- Two callers in one version share a run. -/
 theorem single_joins : seen shares [.event 1 1 0, .event 1 1 0, .answer 4 (some 7)]
@@ -185,7 +185,7 @@ theorem single_waits : seen shares [.event 1 1 0, .load shares false, .event 1 1
 State 5 is changed around the parts, and 6 and 7 in them. Function 1 has parts 2 and 3, and each asks for something. -/
 
 def splits (undo : Bool) (two three : List Ins) : Module := ⟨[⟨0, 5, 0⟩, ⟨0, 6, 0⟩, ⟨0, 7, 0⟩],
-  [(1, [.num 1 1, .write 0 5 1, .together 2 [(2, 0), (3, 0)] undo, .write 0 5 2, .done 3]), (2, two), (3, three), (4, single)], [], []⟩
+  [(1, [.num 1 1, .write 0 5 1, .together 2 [(2, 0), (3, 0)] undo, .write 0 5 2, .done 3]), (2, two), (3, three), (4, single)], [], [], [], [], []⟩
 where single : List Ins := [.call 1 4 0 false, .done 1]
 
 /-- It sets its state to 1, asks, sets it to the answer, and ends. -/
@@ -243,7 +243,7 @@ theorem parts_join : let call := [.single 1 4 0 0 false, .done 1]
 /-- Parts inside a part: function 1 has parts 2 and 3, and 2 has 4 and 5. When 5 fails, only 4 is cancelled. The answer of 2
 says so, and 3 goes on. -/
 def nests : Module := ⟨[], [(1, [.together 2 [(2, 0), (3, 0)] false, .done 3]), (2, [.together 2 [(4, 0), (5, 0)] false, .done 2]),
-  (3, [.call 1 3 0 false, .done 1]), (4, [.call 1 4 0 false, .done 1]), (5, [.call 1 5 0 false, .fail])], [], []⟩
+  (3, [.call 1 3 0 false, .done 1]), (4, [.call 1 4 0 false, .done 1]), (5, [.call 1 5 0 false, .fail])], [], [], [], [], []⟩
 theorem parts_inside : seen nests [.event 1 1 0, .answer 9 none, .answer 7 (some 7)]
     = [.began 2 0, .began 3 0, .began 4 0, .began 5 0, .began 6 0, .start 7 3 (some 0), .start 8 4 (some 0),
       .start 9 5 (some 0), .ended 6 .failed none, .cancel 8, .ended 5 .stopped none, .ended 3 .done (some 0),
@@ -251,7 +251,7 @@ theorem parts_inside : seen nests [.event 1 1 0, .answer 9 none, .answer 7 (some
 
 /-- Function 1 closes an account in the middle. All parts there stop with the event, and what they asked for is cancelled. -/
 def splitsIn : Module := ⟨[⟨0, 5, 0⟩, ⟨1, 6, 0⟩], [(1, [.enter 0 1 1, .done 0]), (2, [.exit 0 1, .done 0]),
-  (3, [.together 2 [(4, 0), (5, 0)] true, .done 3]), (4, [.num 1 1, .write 1 5 1, .call 1 4 0 true]), (5, [.call 1 5 0 false])], [], []⟩
+  (3, [.together 2 [(4, 0), (5, 0)] true, .done 3]), (4, [.num 1 1, .write 1 5 1, .call 1 4 0 true]), (5, [.call 1 5 0 false])], [], [], [], [], []⟩
 theorem parts_close : let steps := [.event 1 1 0, .event 3 3 0, .event 1 2 0, .answer 7 none]
     seen splitsIn steps = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .began 5 0, .began 6 0,
       .start 7 4 (some 0), .start 8 5 (some 0), .began 9 0, .ended 4 .stopped none, .cancel 7, .ended 5 .stopped none,
@@ -269,7 +269,7 @@ theorem parts_load : let old := splits false (part 6 false) (part 7 false)
 Source 7 with one input, such as `seats(bus)`. Each set of inputs has a scope of kind 2, whose key is the input. -/
 
 def seats : Module := ⟨[⟨0, 5, 0⟩, ⟨2, 7, 0⟩], [(7, [.call 1 7 0 false, .done 1]),
-  (1, [.peek 1 0 2 5 7, .peek 2 0 2 6 7, .write 0 5 1, .done 2])], [], []⟩
+  (1, [.peek 1 0 2 5 7, .peek 2 0 2 6 7, .write 0 5 1, .done 2])], [], [], [], [], []⟩
 
 /-- Two buses are on the screen, and the answers come in the other order. Each goes to its own. -/
 theorem inputs_apart : let steps := [.entry 1 2 5 true, .refresh 2 7, .entry 1 2 6 true, .refresh 5 7, .answer 7 (some 60), .answer 4 (some 50)]
@@ -279,14 +279,14 @@ theorem inputs_apart : let steps := [.entry 1 2 5 true, .refresh 2 7, .entry 1 2
 
 /-- The simpler rule: one value for the source, and state 8 says which bus it's for. The second refresh joins the fetch for bus 5,
 so bus 6 shows the seats of bus 5. -/
-def seatsOnce : Module := ⟨[⟨0, 7, 0⟩, ⟨0, 8, 0⟩], [(1, [.write 0 8 0, .done 0]), (7, [.read 1 0 8, .call 1 7 1 false, .done 1])], [], []⟩
+def seatsOnce : Module := ⟨[⟨0, 7, 0⟩, ⟨0, 8, 0⟩], [(1, [.write 0 8 0, .done 0]), (7, [.read 1 0 8, .call 1 7 1 false, .done 1])], [], [], [], [], []⟩
 theorem input_shared : let steps := [.event 1 1 5, .refresh 1 7, .event 1 1 6, .refresh 1 7, .answer 4 (some 50)]
     seen seatsOnce steps = [.began 2 0, .ended 2 .done (some 5), .began 3 0, .start 4 7 (some 5), .began 5 0,
       .ended 5 .done (some 6), .joined 3, .ended 3 .done (some 50)] ∧
     state (after seatsOnce steps) 1 8 = .num 6 ∧ state (after seatsOnce steps) 1 7 = .num 50 := by decide
 
 /-- Another simpler rule: as with other scopes, the next key closes the one before. Two rows of a list would cancel each other. -/
-def seatsTurns : Module := ⟨[⟨2, 7, 0⟩], [(1, [.enter 0 2 5, .done 0]), (2, [.enter 0 2 6, .done 0]), (7, [.call 1 7 0 false, .done 1])], [], []⟩
+def seatsTurns : Module := ⟨[⟨2, 7, 0⟩], [(1, [.enter 0 2 5, .done 0]), (2, [.enter 0 2 6, .done 0]), (7, [.call 1 7 0 false, .done 1])], [], [], [], [], []⟩
 theorem input_closes : seen seatsTurns [.event 1 1 0, .refresh 3 7, .event 1 2 0]
     = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .start 5 7 (some 0), .began 6 0, .cancel 5,
       .ended 4 .stopped none, .closed 3, .opened 7, .ended 6 .done (some 0)] := by decide
@@ -320,7 +320,7 @@ theorem input_read : let steps := [.entry 1 2 5 true, .refresh 2 7, .answer 4 (s
     state (after seats steps) 1 5 = .num 50 ∧ (after seats steps).control.scopes.map (·.num) = [1, 2] := by decide
 
 /-- A `single fn` that calls itself waits for itself. Nothing but closing its scope ends that. -/
-def itself : Module := ⟨[], [(2, [.single 1 2 0 0 false, .done 1]), (1, [.single 1 2 0 0 false, .done 1])], [], []⟩
+def itself : Module := ⟨[], [(2, [.single 1 2 0 0 false, .done 1]), (1, [.single 1 2 0 0 false, .done 1])], [], [], [], [], []⟩
 theorem waits_for_itself : ((after itself [.event 1 1 0]).control.tasks.map fun t => (t.id, t.wait)) = [(2, .run 3), (3, .run 3)]
     := by decide
 
@@ -328,7 +328,7 @@ theorem waits_for_itself : ((after itself [.event 1 1 0]).control.tasks.map fun 
 it waits, it's stopped, and its call isn't made. -/
 def leaves : Module := ⟨[⟨0, 5, 0⟩, ⟨1, 6, 0⟩],
   [(1, [.enter 0 1 1, .done 0]),
-   (2, [.num 1 8, .write 0 6 1, .exit 1 1, .read 2 0 6, .write 1 5 2, .call 1 0 0 false, .write 1 5 0, .done 0])], [], []⟩
+   (2, [.num 1 8, .write 0 6 1, .exit 1 1, .read 2 0 6, .write 1 5 2, .call 1 0 0 false, .write 1 5 0, .done 0])], [], [], [], [], []⟩
 theorem close_own : let steps := [.event 1 1 0, .event 3 2 0]
     seen leaves steps = [.began 2 0, .opened 3, .ended 2 .done (some 0), .began 4 0, .closed 3, .ended 4 .stopped none] ∧
     state (after leaves steps) 1 5 = .num 8 ∧ (after leaves steps).control.scopes.map (·.num) = [1] := by decide
@@ -338,14 +338,14 @@ Code has to write that down itself, but nothing stops it. -/
 def keeps : Module := ⟨[⟨0, 5, 2⟩, ⟨1, 6, 0⟩],
   [(1, [.enter 0 1 1, .done 0]), (2, [.enter 0 1 2, .done 0]),
    (3, [.make 1, .num 2 8, .set 1 0 2, .write 1 5 1, .done 0]),
-   (4, [.read 1 1 5, .get 2 1 0, .write 0 6 2, .done 2])], [], []⟩
+   (4, [.read 1 1 5, .get 2 1 0, .write 0 6 2, .done 2])], [], [], [], [], []⟩
 theorem record_outlives : state (after keeps [.event 1 1 0, .event 3 3 0, .event 1 2 0, .event 6 4 0]) 6 6 = .num 8 := by decide
 
 /-! ## Undo that goes on, and quit -/
 
 /-- `undo` takes back what was changed before it, also before a pause. What comes after it stays. -/
 def undoes : Module := ⟨[⟨0, 5, 0⟩, ⟨0, 6, 0⟩],
-  [(1, [.num 1 1, .write 0 5 1, .call 2 0 0 false, .write 0 5 1, .undo, .write 0 6 1, .done 0])], [], []⟩
+  [(1, [.num 1 1, .write 0 5 1, .call 2 0 0 false, .write 0 5 1, .undo, .write 0 6 1, .done 0])], [], [], [], [], []⟩
 theorem undo_and_on : let steps := [.event 1 1 0, .answer 3 (some 7)]
     let e := after undoes steps
     (state e 1 5, state e 1 6) = (.num 0, .num 1) ∧ seen undoes steps = [.began 2 0, .start 3 0 (some 0), .ended 2 .done (some 0)]
@@ -372,7 +372,7 @@ theorem quit_stays : let steps := [.event 1 1 0, .answer 6 none]
 a bug. -/
 def begins : Module := ⟨[⟨0, 5, 0⟩, ⟨1, 6, 0⟩, ⟨3, 8, 0⟩],
   [(1, [.enter 0 1 1, .done 0]), (2, [.enter 0 3 1, .done 0]), (3, [.num 1 9, .write 0 6 1, .done 0]), (4, [.enter 0 1 2, .done 0])],
-  [(0, 5, some 3), (1, 6, some 7), (3, 8, none)], []⟩
+  [(0, 5, some 3), (1, 6, some 7), (3, 8, none)], [], [], [], []⟩
 
 /-- Each account starts with the first value, whatever the one before it held. -/
 theorem first_each : let steps := [.event 1 1 0, .event 3 3 0, .event 1 4 0]
@@ -399,7 +399,7 @@ Function 9 copies state 5 to state 6. Function 1 sets 5 to 1, asks, and sets it 
 
 def watches (undo : Bool) : Module := ⟨[⟨0, 5, 0⟩, ⟨0, 6, 0⟩],
   [(1, [.num 1 1, .write 0 5 1, .call 2 0 0 undo, .num 1 2, .write 0 5 1, .done 0]), (2, [.num 1 1, .done 0]),
-   (9, [.read 1 0 5, .write 0 6 1, .done 0])], [], [(0, 9)]⟩
+   (9, [.read 1 0 5, .write 0 6 1, .done 0])], [], [(0, 9)], [], [], []⟩
 
 /-- It runs at the pause and at the end, and what it changes itself doesn't start it again. The answer comes after it. -/
 theorem after_changes : let steps := [.event 1 1 0, .answer 3 (some 7)]
@@ -425,10 +425,34 @@ theorem after_undo_part : let app : Module := { splits false (part 6 false) (par
 
 /-- Function 9 waits here, for as long as its request runs. Two more changes come. It never runs twice at once, and once it's over, it
 runs one more time for both. -/
-def slowly : Module := ⟨[⟨0, 5, 0⟩], [(1, [.write 0 5 0, .done 0]), (9, [.call 1 9 0 false, .done 0])], [], [(0, 9)]⟩
+def slowly : Module := ⟨[⟨0, 5, 0⟩], [(1, [.write 0 5 0, .done 0]), (9, [.call 1 9 0 false, .done 0])], [], [(0, 9)], [], [], []⟩
 theorem after_once : seen slowly [.event 1 1 1, .event 1 1 2, .event 1 1 3, .answer 4 (some 0), .answer 8 (some 0)]
     = [.began 2 0, .ended 2 .done (some 1), .began 3 0, .start 4 9 (some 0), .began 5 0, .ended 5 .done (some 2),
       .began 6 0, .ended 6 .done (some 3), .ended 3 .done (some 0), .began 7 0, .start 8 9 (some 0),
       .ended 7 .done (some 0)] := by decide
+
+/-! ## What the engine does by itself, and `Forget` -/
+
+/-- `forget seats(5)` closes the place for bus 5 with its fetch, and leaves bus 6 alone. -/
+theorem forget_one : let app : Module := { seats with funs := seats.funs ++ [(2, [.forget 0 2 5, .done 0])] }
+    seen app [.entry 1 2 5 true, .refresh 2 7, .entry 1 2 6 true, .refresh 5 7, .event 1 2 0, .answer 7 (some 60)]
+    = [.opened 2, .began 3 0, .start 4 7 (some 5), .opened 5, .began 6 0, .start 7 7 (some 6), .began 8 0, .cancel 4,
+      .ended 3 .stopped none, .closed 2, .ended 8 .done (some 0), .ended 6 .done (some 60)] := by decide
+
+/-- Function 9 is an `every` and waits for its next turn. That needs no old code, or a third version would have to wait for it. -/
+theorem every_rests : let app : Module := ⟨[], [(9, [.call 1 9 0 false, .done 0])], [], [], [(0, 9)], [], []⟩
+    let steps := [.on 1 9, .on 1 9, .load app false, .on 1 9, .load app false]
+    seen app steps = [.began 2 0, .start 3 9 (some 0), .refused, .cancel 3, .ended 2 .stopped none, .loaded 4, .began 5 4,
+      .start 6 9 (some 0), .cancel 6, .ended 5 .stopped none, .loaded 7] ∧ (after app steps).control.code.length = 1 := by decide
+
+/-- The engine sets state 5 while an event waits that has set it too. When the event fails, only what it wrote goes back. -/
+theorem set_stays : let steps := [.event 1 1 0, .put 1 5 8, .answer 3 none]
+    state (after (watches true) (steps.take 2)) 1 5 = .num 8 ∧ state (after (watches true) steps) 1 5 = .num 8 := by decide
+
+/-- Function 1 waits for source 7 with `get()`. So it's fetched to its end, although no screen shows it any more. -/
+theorem get_waits : let app : Module := ⟨[⟨0, 7, 0⟩], [(1, [.single 1 7 0 0 false, .done 1]), (7, [.call 1 7 0 false, .done 1])], [], [], [],
+      [⟨0, 7, 71, 72, 73, none, none⟩], []⟩
+    seen app [.fetch 1 7 none, .event 1 1 0, .leave 1 7, .cancel 1 7, .answer 3 (some 9)]
+    = [.began 2 0, .start 3 7 (some 0), .began 4 0, .joined 2, .ended 2 .done (some 9), .ended 4 .done (some 9)] := by decide
 
 end Drip.Live.Cases
