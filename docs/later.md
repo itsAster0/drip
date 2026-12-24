@@ -23,8 +23,9 @@ later breaks no code.
 | Taking a record apart | `let { attended, total } = course` | The same |
 | `undo` for single changes | Two quick likes, where the first fails, leave one | An app where the simple `undo` gives a wrong result |
 | JIT on Android | | Measurements on a phone that show the interpreter is too slow |
-| iPhone | A renderer for UIKit, with the same three calls | The Android app working |
-| The web, build targets, tablets, a mouse, desktop | [Other screens](#other-screens) | The same |
+| iPhone | A renderer for UIKit, with the same three calls | The owner, see the [backlog](#backlog) |
+| The web, build targets, desktop | [Other screens](#other-screens) | The same |
+| More for tablets, foldables and a mouse | [Other screens](#other-screens) | An app that needs it |
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
 
@@ -37,12 +38,19 @@ needs something else comes after it:
 2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
 3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
 4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-5. **The web, and build targets with it.** It's the second renderer, so it also shows what in the first one is only true for Android.
-6. **Calls that have to arrive, workers, and sources that stay connected.**
-7. **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner has to decide where.
+5. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
+
+## Backlog
+
+**Nobody works on these until the owner brings them back** (decided on 24 December 2026). Android stays the only renderer. What is decided about
+them stays as it is, and nothing in version 1 or in step 12 of the plan waits for them or gets another shape because of them.
+
+- **The web**, with all that is decided [about it](#the-web). A desktop version would be the web version in a window, so it waits too.
+- **Build targets** and [`--target`](#targets), since they only matter with a second renderer.
+- **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner also has to decide where.
 
 ## Rules for these
 
@@ -133,7 +141,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Effects that nobody waits for, in version 1 |
-| 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with the web. What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
+| 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with number 4 of [the order](#the-order). What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
 | 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` is in the library. A plugin with an own one needs an error that carries a value |
 
 **A policy is a function** that takes the fetch. This runs today:
@@ -285,8 +293,8 @@ Decided on 24 December 2026, from the owner's third list. Its first point, texts
 
 | What | Decision | Why |
 |---|---|---|
-| The web | After version 1, once the Android app works | It's a third renderer. What it needs from the language is there |
-| `--target` | Together with the second renderer | With one target there is nothing to choose |
+| The web | In the [backlog](#backlog) | It's a third renderer. What it needs from the language is there |
+| `--target` | In the [backlog](#backlog), together with the second renderer | With one target there is nothing to choose |
 | Tablets and foldables | `wide` in version 1. The rest later | [One condition](spec.md#themes-and-looks) covers a list next to its detail |
 | Several windows of one app, and where the fold is | After version 1 | Each window needs open screens of its own. The fold is one more field of `window` |
 | Mouse and keyboard | [The basics](screen.md#still-missing-for-version-1) in version 1 | People who can't use a finger need them too |
