@@ -323,14 +323,14 @@ impl<'t> Lower<'t> {
     /// A `let` outside of functions, or a state.
     fn decl(&mut self, id: Id, scope: Option<&'t Expr>, span: Span, ty: &Type) -> Vec<Slot> {
         let decl = &self.app.decls[id];
-        if matches!(decl.kind, DeclKind::State { .. }) {
+        if matches!(decl.kind, DeclKind::State { .. } | DeclKind::Word(_)) {
             return self.read_state(&Hidden::Own(id), scope);
         }
         if matches!(decl.kind, DeclKind::Theme { .. }) {
             return vec![self.theme_number(id)];
         }
         let DeclKind::Let(value) = &decl.kind else {
-            return self.later("Words that make something", span, ty);
+            return self.later("This", span, ty);
         };
         if self.holds_record(ty, &mut vec![]) {
             self.cannot(

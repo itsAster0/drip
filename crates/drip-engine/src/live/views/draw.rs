@@ -566,7 +566,7 @@ impl<I: Interpreter + Draws> Live<I> {
     }
 
     /// Runs a start that only tells. What it told is in `told` after this. It takes no part in anything else that goes on.
-    fn run_told(
+    pub(in super::super) fn run_told(
         &mut self,
         out: &mut impl Outside,
         version: u64,

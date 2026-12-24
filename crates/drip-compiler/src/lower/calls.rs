@@ -100,9 +100,6 @@ impl<'t> Lower<'t> {
         if let Some(given) = self.source_call(id, call) {
             return given;
         }
-        if function.kind == FnKind::Word {
-            return not_yet(self, "A `word fn`".into());
-        }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
                 self.check(good, span);

@@ -91,6 +91,11 @@ impl<'t> Lower<'t> {
                 if !self.has(*effect, Some(*at)) {
                     return;
                 }
+                let place = Place {
+                    span,
+                    ..self.f.place
+                };
+                self.heard.push(((*effect, *at), place));
                 let ty = self.sent(*effect, *at).clone();
                 let ty = self.ty(&ty);
                 let site = self.own_site("sent");

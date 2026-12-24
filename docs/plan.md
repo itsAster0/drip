@@ -219,7 +219,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 ## 10. Plugins and updates
 
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
-- [ ] Words, behaviours and design systems from plugins
+- [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
+- [ ] Design systems from plugins
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`

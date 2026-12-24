@@ -13,6 +13,7 @@ mod state;
 pub(crate) mod types;
 mod values;
 mod views;
+mod words;
 
 pub(crate) use made::apply;
 pub(crate) use sources::saved;
@@ -109,6 +110,10 @@ enum Key {
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
     Again(Id),
+    /// Tells what a word made.
+    Word(Id),
+    /// Runs the function that a word got.
+    Runs(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -311,6 +316,8 @@ pub struct Made<'t> {
     pub(crate) tables: Tables,
     /// What the engine starts by itself.
     pub(crate) others: Vec<FuncId>,
+    /// The events of effects that a view waits for, and where.
+    pub(crate) heard: Vec<((Id, usize), Place)>,
 }
 
 pub(crate) struct Lower<'t> {
@@ -348,6 +355,7 @@ pub(crate) struct Lower<'t> {
     sites: HashMap<Id, HashMap<Span, i64>>,
     /// What the engine starts by itself.
     others: Vec<FuncId>,
+    heard: Vec<((Id, usize), Place)>,
     f: Frame<'t>,
 }
 
@@ -411,6 +419,7 @@ pub(crate) fn lower<'t>(
         stops: lower.stops,
         tables: lower.tables,
         others: lower.others,
+        heard: lower.heard,
     };
     (made, ids)
 }
@@ -484,6 +493,7 @@ impl<'t> Lower<'t> {
             answered: HashSet::new(),
             sites: HashMap::new(),
             others: vec![],
+            heard: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -627,6 +637,8 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Hears(decl)) => self.hears(id, decl),
             Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
+            Job::Key(Key::Word(decl)) => self.word_body(id, decl),
+            Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),

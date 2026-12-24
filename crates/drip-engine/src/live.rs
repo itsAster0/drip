@@ -15,6 +15,7 @@ mod store;
 mod tests;
 mod told;
 mod views;
+mod words;
 
 use crate::saved::{self, Saved};
 use drip_code::Checked;
@@ -30,6 +31,7 @@ use sources::Sources;
 use std::collections::BTreeSet;
 use store::Store;
 use views::Views;
+pub use words::Word;
 
 /// What the engine tells the app.
 pub trait Outside {

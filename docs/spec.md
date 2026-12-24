@@ -750,8 +750,8 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 - A new variable always starts with `let` or `var`. So `job Something` can't be one, and `let job = 1` still
   works.
 - Inputs, body and result are checked like any other call. No plugin code changes the app's code.
-- Words work only at the top of a file or in a scope. They run at build time and can't use effects. The
-  result goes into the release, so the phone knows its jobs before a script starts.
+- Words work only at the top of a file or in a scope. They can't use effects or read state, so what they make is the same each
+  time. It goes into the release, so the phone finds its jobs before any script of the app runs.
 - A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.

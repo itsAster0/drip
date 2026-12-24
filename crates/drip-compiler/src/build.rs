@@ -382,11 +382,20 @@ impl Built<'_> {
         asks
     }
 
-    /// The events that something in the module waits for: each effect with its part.
-    pub fn events(&self) -> Vec<(Id, usize)> {
+    /// The events that something in the module waits for: each effect with its part, and where the `on` is.
+    pub fn events(&self) -> Vec<((Id, usize), Place)> {
         let runs = self.runs.iter();
-        runs.filter_map(|run| event_of(&self.app.decls[run.decl]))
-            .collect()
+        let of_files = runs.filter_map(|run| {
+            let decl = &self.app.decls[run.decl];
+            let place = Place {
+                file: decl.file,
+                span: decl.span,
+                ..Place::default()
+            };
+            Some((event_of(decl)?, place))
+        });
+        let of_views = self.made.heard.iter().copied();
+        of_files.chain(of_views).collect()
     }
 
     /// Those of [`saved`] that are in the module.

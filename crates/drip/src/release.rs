@@ -406,21 +406,7 @@ impl<'a> Scripts<'a> {
             lost.dedup();
             return Err(lost.join("\n"));
         }
-        for event in built.events() {
-            let on = built.runs.iter().map(|run| &self.typed.decls[run.decl]);
-            let on = on.filter(|it| match &it.kind {
-                DeclKind::On(on) => matches!(on.event, drip_compiler::typed::Event::Effect(id, at) if (id, at) == event),
-                _ => false,
-            });
-            uses.extend(on.map(|decl| {
-                let place = Spot {
-                    file: decl.file,
-                    span: decl.span,
-                    ..Spot::default()
-                };
-                (event, place)
-            }));
-        }
+        uses.extend(built.events());
         let mut needs = vec![];
         for ((effect, part), place) in uses {
             add_part(&mut list, self.typed, effect, part);

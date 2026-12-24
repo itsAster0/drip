@@ -65,7 +65,7 @@ impl<'t> Lower<'t> {
         Some((func, name))
     }
 
-    /// Every `on change` and `on every` of the app, which nothing from outside starts.
+    /// Every `on change`, `on every` and word of the app, which nothing in it starts.
     pub(super) fn by_itself(&mut self) -> Vec<FuncId> {
         let app = self.app;
         let mut funcs = vec![];
@@ -83,6 +83,7 @@ impl<'t> Lower<'t> {
                 funcs.push(self.every_start(id));
             }
         }
+        funcs.extend(self.words());
         funcs
     }
 
@@ -368,7 +369,7 @@ impl<'t> Lower<'t> {
         };
         match state {
             Hidden::Own(id) => match &self.app.decls[*id].kind {
-                DeclKind::State { value, .. } => value.ty.clone(),
+                DeclKind::State { value, .. } | DeclKind::Word(value) => value.ty.clone(),
                 _ => Type::Nil,
             },
             Hidden::Last(id) => match &self.app.decls[*id].kind {
@@ -490,7 +491,9 @@ impl<'t> Lower<'t> {
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)
                 }
-                _ => unreachable!("only a `state` is one"),
+                // Worked out once, so that it's the same record everywhere.
+                DeclKind::Word(value) => self.default(&value.body, *decl, &[].into(), &ty),
+                _ => unreachable!("only a `state` or a word is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),
             _ => self.zeros(&ty),

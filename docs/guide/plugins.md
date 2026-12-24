@@ -72,7 +72,8 @@ pub behavior Swipe(away: () -> nil) {
 ```
 
 - An effect only says what it looks like. Its native half is apart, so an app can bring its own and tests can answer it.
-- A word works at the top of a file or in a scope. It runs at build time and can't use effects.
+- A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made:
+  `CheckForChanges.name`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. Until parts can
   [follow a finger](../views.md#tracks), `move: drag.x` doesn't build yet. Set a `state` in `on drag.moved` instead.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.
