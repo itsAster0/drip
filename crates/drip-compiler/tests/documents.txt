@@ -240,6 +240,15 @@ HERE
 HERE
 fn sync() -> nil! { fail("Not yet") }
 HERE
+=== spec.md: // In the plugin `table`
+>>> table plugin
+HERE
+HERE
+>>> app
+use table
+type Mark { name: text, grade: int }
+HERE
+test "a line of a table" { check(line(Mark { name: "Ada", grade: 9 }) == "Ada | 9") }
 === spec.md: pub behavior Swipe(away: () -> nil) {
 type Course { name: text }
 HERE

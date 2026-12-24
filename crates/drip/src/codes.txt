@@ -543,6 +543,33 @@ fn free() -> int { 40 - taken }
 --- right
 state seats = 40
 state taken = 40 - seats
+=== E057 This can't make a function
+After `made by` stands a function of the same file, which writes the body for each type. It takes a `Shape` for each `<T>` and gives
+a `text`, or a `text!` when a type may not fit.
+--- wrong
+fn names<T>(of: T) -> int made by count
+fn count(fields: int) -> text { "return {fields}" }
+--- right
+fn names<T>(of: T) -> int made by count
+fn count(shape: Shape) -> text { "return {shape.types.len}" }
+=== E058 A function couldn't be made for this type
+The function after `made by` runs in the build. It refused the type, had a bug, took too long, or wrote something that isn't a body.
+Its message says which. `drip expand` shows what was made.
+--- wrong
+fn main() -> text { names(1) }
+fn names<T>(of: T) -> text made by fields
+fn fields(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind { return "return \"{fields.map(it => it.name).join(" ")}\"" }
+  fail("an `{shape.name}` has no fields")
+}
+--- right
+type Mark { name: text, grade: int }
+fn main() -> text { names(Mark { name: "", grade: 1 }) }
+fn names<T>(of: T) -> text made by fields
+fn fields(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind { return "return \"{fields.map(it => it.name).join(" ")}\"" }
+  fail("an `{shape.name}` has no fields")
+}
 === E060 Only inside its scope
 A scope, such as an account, is open or closed. Its values exist only while it's open, so what uses them says `in Account`.
 --- wrong

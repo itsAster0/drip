@@ -117,6 +117,12 @@ impl<'a> Checker<'a> {
                     wrong(span)
                 }
             },
+            Tree::Member { of: left, name }
+                if let Tree::Name(file) = &left.kind
+                    && let Some(id) = self.seen_type(file, &name.text) =>
+            {
+                self.call_decl(id, None, None, args, block, hint, span, of.span)
+            }
             Tree::Member { of: left, name } => match self.head(left) {
                 Some(Head::File(file)) => match self.find_in(file, &name.text, name.span) {
                     Some(id) => self.call_decl(id, None, None, args, block, hint, span, of.span),
@@ -199,6 +205,15 @@ impl<'a> Checker<'a> {
                     self.rows_need_keys(&given);
                 }
                 let mut given = given;
+                if self.maker_of(id).is_some() && self.takes_private(id, &given.of) {
+                    given.result = match given.result {
+                        Type::OrError(of, kind) => {
+                            Type::OrError(Rc::new(Type::private((*of).clone())), kind)
+                        }
+                        Type::Nil => Type::Nil,
+                        ty => Type::private(ty),
+                    };
+                }
                 if id == self.known.tr {
                     self.tr(&given.inputs, span);
                     // What is private stays so.
@@ -347,6 +362,42 @@ impl<'a> Checker<'a> {
                 wrong(span)
             }
         }
+    }
+
+    /// What writes the body of a function that is `made by` it.
+    pub fn maker_of(&self, id: Id) -> Option<&'a tree::Name> {
+        match self.nodes[id] {
+            Node::Fn(it) => it.maker.as_ref(),
+            _ => None,
+        }
+    }
+
+    /// The functions that were made for this one, each for other types.
+    pub fn made_from(&self, id: Id) -> Vec<Id> {
+        let decl = &self.decls[id];
+        if self.maker_of(id).is_none() {
+            return vec![];
+        }
+        let before = self.language - self.written.len();
+        let own = self
+            .written
+            .iter()
+            .enumerate()
+            .filter(|(_, it)| it.home == Some(decl.file) && it.of == decl.name);
+        own.filter_map(|(at, _)| self.own[before + at].get(&*decl.name).copied())
+            .collect()
+    }
+
+    /// Whether something in the inputs of a function that is made can be private. Then what it gives is private too: its result
+    /// says nothing about the type that it gets. Of a `T` nobody knows it.
+    fn takes_private(&self, id: Id, of: &[Type]) -> bool {
+        let DeclKind::Fn(function) = &self.decls[id].kind else {
+            return false;
+        };
+        function.inputs.iter().any(|input| {
+            let ty = input.ty.fill(id, of);
+            ty.any(&mut |ty| matches!(ty, Type::Generic(..))) || self.private_part(&ty).is_some()
+        })
     }
 
     fn not_called(&mut self, shown: &str, what: &str, brackets: Span) {
@@ -538,7 +589,7 @@ impl<'a> Checker<'a> {
 
     /// Reports an effect that takes inputs, such as an address, when the file doesn't say which.
     pub fn effect_needed(&mut self, id: Id, span: Span) {
-        let file = self.ctx.file;
+        let file = self.home();
         let DeclKind::Effect { inputs, .. } = &self.decls[id].kind else {
             return;
         };
@@ -716,6 +767,13 @@ impl<'a> Checker<'a> {
             self.look_at(args, block);
             return wrong(span);
         }
+        // One text of all of them, which is private when they are.
+        let join = name.text == "join";
+        let joined = match inner {
+            Type::List(item) if join && item.open().1 => Some(Type::list(item.open().0.clone())),
+            _ => None,
+        };
+        let (inner, private) = joined.as_ref().map_or((inner, private), |ty| (ty, true));
         let here = self.after_dot(&name.text, inner);
         // A function in an open scope: `account.page(path)`.
         let in_scope = match inner {
@@ -724,7 +782,7 @@ impl<'a> Checker<'a> {
                     self.decls[id].scope == Some(*scope)
                         && self.decls[id].name == name.text
                         && matches!(self.nodes[id], Node::Fn(_))
-                        && (self.decls[id].public || self.decls[id].file == self.ctx.file)
+                        && (self.decls[id].public || self.decls[id].file == self.home())
                 })
             }
             _ => None,
@@ -870,7 +928,7 @@ impl<'a> Checker<'a> {
         let mut value = value;
         value.ty = match inner {
             // What comes out of a private list is private as well.
-            Type::List(item) if private => Type::list(Type::private((**item).clone())),
+            Type::List(item) if private && !join => Type::list(Type::private((**item).clone())),
             Type::Map(key, item) if private => {
                 Type::Map(key.clone(), Rc::new(Type::private((**item).clone())))
             }
@@ -890,7 +948,7 @@ impl<'a> Checker<'a> {
         if self.ctx.file == self.language {
             return vec![];
         }
-        let own = self.own[self.ctx.file].get(name).copied();
+        let own = self.own[self.home()].get(name).copied();
         let theirs = self.home_of(ty).and_then(|file| {
             let id = self.own[file].get(name).copied()?;
             self.decls[id].public.then_some(id)
@@ -905,7 +963,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let file = self.decls[*id].file;
-        (file != self.ctx.file && file != self.language).then_some(file)
+        (file != self.home() && file != self.language).then_some(file)
     }
 
     /// Whether `value.f()` can mean this function: its first input takes such a value.

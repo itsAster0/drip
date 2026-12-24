@@ -7,7 +7,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 
 | Nr | What | Decision | When |
 |---|---|---|---|
-| A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Version 1** |
+| A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
 | B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
@@ -50,8 +50,20 @@ let marks: [Mark] = json.decode(page) else fail
 | The type comes from where the result goes | It's how functions for any type work already, so there's no new way to call one |
 | A field with `private` in it makes the text of `encode` private | The rule for [private values](spec.md#private-values) says it already, and the body is checked by it |
 
-- `drip expand json.decode<Mark>` shows what was made. A mistake in it shows that code, and says that the plugin wrote it.
+- `drip expand app.drip 'json.decode<Mark>'` shows what was made. A mistake in it shows that code, and says that the plugin wrote it. The app is
+  named because the types are in it, and the quotes keep the shell away from the `<`.
 - `decode` gives a `T!`. What came from outside is checked once, there.
+
+Decided while it was built:
+
+| Decision | Reason |
+|---|---|
+| `Shape` has a map with each type once, `types`, and a field says its type by the name there | A type can contain itself, so a shape inside a shape would never end |
+| A `T` for each `Shape`: `made by copier` with two gets two | So one record can be turned into another |
+| What was made sees the names of the plugin's file, and the types it is for, also without `pub` | It stands for code of the plugin. The app gave it these types by calling it |
+| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
+| The function that writes can give a `text!`, and `fail` says why a type doesn't fit | "a `Socket` has no JSON" at the call is better than a mistake in made code |
+| Each one that is made can pause and needs an effect only as its code says | It's the rule for any function, so there was nothing to add |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.

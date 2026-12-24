@@ -709,6 +709,18 @@ impl<'t> Scan<'_, '_, 't> {
                     &function.body,
                     if word { Place::Word } else { Place::Here },
                 );
+                if let Some(maker) = function.maker {
+                    self.step(
+                        None,
+                        Some(maker),
+                        self.c.maker_of(self.id).map_or(decl.span, |it| it.span),
+                        Place::Build,
+                    );
+                }
+                // It does what each one that was made for a type does.
+                for made in self.c.made_from(self.id) {
+                    self.step(None, Some(made), decl.span, Place::Here);
+                }
                 // Whoever calls it waits for its run, also when that waits for nothing.
                 if self.single {
                     self.step(Some(Act::Pause), None, decl.span, Place::Here);
@@ -971,6 +983,12 @@ impl Checker<'_> {
                 .to
                 .is_none_or(|to| self.acts.units[to].file == self.language);
             let message = match (act, ends) {
+                _ if self.maker_of(id).is_some() => {
+                    let file = step
+                        .to
+                        .map_or(self.decls[id].file, |to| self.decls[to].file);
+                    format!("`{}` was made for it", self.files[file].name)
+                }
                 (Act::Pause, _) if step.span == self.decls[id].span => {
                     format!("`{name}` is a `single fn`, so whoever calls it waits for its run")
                 }

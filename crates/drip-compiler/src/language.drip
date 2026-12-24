@@ -23,6 +23,39 @@ pub enum Error {
   Failed(message: text)
 }
 
+// Functions made from a type.
+
+/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it.
+pub type Shape {
+  /// As the made code writes it, such as `trial.Mark` or `[trial.Mark]`
+  name: text
+  kind: ShapeKind
+  /// The same for all types inside, also those inside these, by their names. This one is among them.
+  types: [text: ShapeKind]
+}
+pub enum ShapeKind {
+  Nil, Bool, Int, Num, Text, Duration, Time, Date
+  Record(fields: [ShapeField])
+  Enum(cases: [ShapeCase])
+  /// `= new text`
+  New(of: text)
+  List(of: text)
+  Map(key: text, of: text)
+  Maybe(of: text)
+  Private(of: text)
+  /// A function, a view or something that the engine owns
+  Other
+}
+pub type ShapeField {
+  name: text
+  type: text
+  /// As it's written in the source
+  default: text?
+  key: bool
+}
+/// The name of a value is empty when it has none.
+pub type ShapeCase { name: text, values: [ShapeField] }
+
 // Members.
 
 type Text { len: int }

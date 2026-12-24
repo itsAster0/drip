@@ -12,6 +12,7 @@ mod inline;
 mod ir;
 mod lines;
 mod lower;
+mod made;
 mod read;
 mod show;
 #[cfg(test)]
@@ -30,6 +31,7 @@ pub use fix::fix;
 pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
+pub use made::{MadeCode, Runs, Stopped, check_and_make};
 pub use show::Why;
 pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 

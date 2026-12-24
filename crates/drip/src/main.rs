@@ -6,6 +6,7 @@ mod guide;
 mod json;
 mod lists;
 mod live;
+mod maker;
 mod release;
 mod run;
 mod texts;
@@ -26,6 +27,7 @@ drip texts <app.drip> [languages]          Adds what isn't translated yet to the
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
+drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
 drip release <app.drip> <manifest>         Makes an update for each app build in use, or says why the store is needed.
                                            After a change of the first key, the file of the second one follows
 drip keys <app.drip>                       Makes the keys that sign releases
@@ -58,6 +60,8 @@ fn main() -> ExitCode {
         ("explain", [code]) => print(explain::explain(code)),
         ("at", [place]) => question(place, flag),
         ("docs", [name]) => Some(docs(name, flag)),
+        ("expand", [file]) => Some(expand(file, "")),
+        ("expand", [file, function]) => Some(expand(file, function)),
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
         ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
         ("fix", [_, ..]) => Some(fix(&rest)),
@@ -265,6 +269,46 @@ fn docs(name: &str, as_json: bool) -> bool {
         print!("{}", docs.show());
     }
     true
+}
+
+/// `drip expand app.drip 'json.decode<Mark>'`: the code that was made for this type. Without the type it's all that was made for
+/// `json.decode`, and without a name everything. It's there also when it has a mistake.
+fn expand(file: &String, name: &str) -> bool {
+    let (apps, good) = read_apps(&[file]);
+    let Some(app) = apps.first().filter(|_| good) else {
+        return false;
+    };
+    let good = run::checked(app).is_some();
+    let made = app.made.get().map_or(&[][..], |all| all);
+    // `Mark` is enough for `trial.Mark`.
+    let short = |name: &str| {
+        let words = name.split_inclusive(|c: char| !c.is_alphanumeric() && !"_.".contains(c));
+        words
+            .map(|word| word.rsplit_once('.').map_or(word, |it| it.1))
+            .collect::<String>()
+    };
+    let is_it = |it: &&drip_compiler::MadeCode| {
+        let of = it.name.split('<').next().unwrap_or("");
+        let given = name.split('<').next().unwrap_or("");
+        name.is_empty()
+            || it.name == name
+            || of == name
+            || of == given && short(&it.name[of.len()..]) == name[given.len()..]
+    };
+    let found: Vec<_> = made.iter().filter(is_it).collect();
+    for (at, it) in found.iter().enumerate() {
+        let line = if at > 0 { "\n" } else { "" };
+        print!("{line}// {}\n{}", it.name, it.text);
+    }
+    if found.is_empty() && good {
+        let all: Vec<String> = made.iter().map(|it| format!("  {}\n", it.name)).collect();
+        match (name, all.is_empty()) {
+            (_, true) => eprintln!("Nothing in this app is made from a type"),
+            _ => eprint!("Nothing was made for `{name}`. There is\n{}", all.concat()),
+        }
+        return false;
+    }
+    good
 }
 
 /// `drip at stops.drip:12:7`

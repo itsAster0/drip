@@ -783,7 +783,9 @@ impl<'a> Checker<'a> {
             end: span.start + 5,
         };
         let outside = self.files[self.decls[id].file].from != From::App
-            && self.decls[id].file != self.ctx.file;
+            && self.decls[id].file != self.home()
+            // What was made knows all cases that there are in this build.
+            && self.written_at(self.ctx.file).is_none();
         if rest.is_none() && good {
             if !missing.is_empty() {
                 let some = &missing[..missing.len().min(6)];

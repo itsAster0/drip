@@ -1068,6 +1068,9 @@ impl<'a> Checker<'a> {
                 let Tree::Name(first) = &of.kind else {
                     return None;
                 };
+                if let Some(id) = self.seen_type(first, &name.text) {
+                    return Some(Head::Decl(id));
+                }
                 let Some(Found::File(file)) = self.find(first, of.span) else {
                     return None;
                 };
@@ -1308,7 +1311,7 @@ impl<'a> Checker<'a> {
             self.no_member(&of, name);
             return None;
         };
-        if self.decls[id].file != self.ctx.file && !self.decls[id].public {
+        if self.decls[id].file != self.home() && !self.decls[id].public {
             let (file, place) = (self.decls[id].file, self.decls[id].span);
             let shown = self.path_of(scope);
             self.error(
@@ -1363,7 +1366,7 @@ impl<'a> Checker<'a> {
                     });
                     let all: Vec<Id> = inside.into_iter().chain(functions).collect();
                     for id in all {
-                        if self.decls[id].file == self.ctx.file || self.decls[id].public {
+                        if self.decls[id].file == self.home() || self.decls[id].public {
                             let ty = self.gives(id).unwrap_or(Type::Nil);
                             names.push((self.decls[id].name.clone(), ty, "member"));
                         }
@@ -1380,12 +1383,12 @@ impl<'a> Checker<'a> {
         methods.sort();
         // Those of this file and of the type's own file, which can be called with a dot too.
         let home = self.home_of(inner);
-        let mut own: Vec<(&str, Vec<Id>)> = [Some(self.ctx.file), home]
+        let mut own: Vec<(&str, Vec<Id>)> = [Some(self.home()), home]
             .into_iter()
             .flatten()
             .flat_map(|file| &self.own[file])
             .filter(|&(_, &id)| {
-                let theirs = self.decls[id].file != self.ctx.file;
+                let theirs = self.decls[id].file != self.home();
                 (!theirs || self.decls[id].public) && self.goes_before(id, inner)
             })
             .map(|(name, &id)| (*name, vec![id]))
@@ -1433,7 +1436,7 @@ impl<'a> Checker<'a> {
             return;
         }
         // A function of another file keeps its name in front.
-        let elsewhere = self.uses[self.ctx.file].iter().find_map(|&file| {
+        let elsewhere = self.uses[self.home()].iter().find_map(|&file| {
             let id = *self.own[file].get(&*name.text)?;
             (self.decls[id].public && self.goes_before(id, &of.ty)).then_some(id)
         });

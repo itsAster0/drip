@@ -225,7 +225,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
 - [ ] The engine without a screen, for a job
-- [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
+- [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
+- [ ] `json`, the first plugin that uses them
 - [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
 - [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,

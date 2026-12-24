@@ -83,7 +83,7 @@ impl<'a> Checker<'a> {
 
     /// The names of the looks of a part that this file sees.
     pub fn looks_of(&self, part: Id) -> Vec<String> {
-        let here = self.ctx.file;
+        let here = self.home();
         let sees = |look: &&NamedLook| {
             look.file == here
                 || look.file == self.language
@@ -460,6 +460,7 @@ impl<'a> Checker<'a> {
             Some((
                 view,
                 Function {
+                    maker: None,
                     kind: tree::FnKind::Plain,
                     generics: c.generics(view),
                     inputs,

@@ -30,6 +30,7 @@
 
 use crate::error::Span;
 use crate::tree::{Binary, FnKind, Unary};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// Index in [`App::decls`].
@@ -79,6 +80,11 @@ pub struct App {
     pub(crate) picks: Vec<(usize, Span, String)>,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
+    /// The function that was made for a function and its types. Filled in by [`crate::check_and_make`].
+    pub(crate) made: HashMap<(Id, Vec<Type>), Id>,
+    /// Functions for any type that call one that is made with a `T` of theirs. So it makes a difference for them whether that is a
+    /// `duration` or an `int`.
+    pub(crate) exact: HashSet<Id>,
 }
 
 /// A text that has translations: a `tr(..)`, or the message of an error.
@@ -289,6 +295,8 @@ pub enum EffectKind {
 pub struct Function {
     pub kind: FnKind,
     pub generics: Rc<[Generic]>,
+    /// The function that writes the body for each type. There is no body then.
+    pub maker: Option<Id>,
     pub inputs: Rc<[Input]>,
     /// [`Type::View`] for a view. What a screen answers with, for a screen.
     pub result: Type,

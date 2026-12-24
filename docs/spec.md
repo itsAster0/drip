@@ -813,6 +813,39 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
 
+### Functions made from a type
+
+A function for any type can only pass a `T` on. One that has to look into it, as for JSON or a table, is `made by` another function:
+
+```
+// In the plugin `table`
+pub fn row<T>(of: T) -> [text] made by cells
+
+fn cells(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    let parts = fields.map(field => "\"\{of.{field.name}}\"")
+    return "return [{parts.join(", ")}]"
+  }
+  fail("only a record has cells")
+}
+
+// In the app
+fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
+```
+
+- **`cells` runs while the app is built, once for each type that `row` is used with, and writes its body.** For a `Mark` with a `name` and a `grade` that is
+  `return ["{of.name}", "{of.grade}"]`. The phone gets only the finished function.
+- The name, the inputs and the result stand in the file, so everybody sees each function that exists.
+- A `Shape` has the `name` of the type, its `kind`, and `types` with the kind of every type inside, by its name. A `kind` is `.Record` with fields, `.Enum`
+  with cases, `.New`, `.List`, `.Map`, `.Maybe`, `.Private`, one such as `.Int`, or `.Other` for what nobody can look into. A field
+  has its `name`, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
+- With `<A, B>` the function gets two shapes.
+- **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
+  also one without `pub`. It can call `row` for the types inside, also for its own.
+- The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
+- `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
+- `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
+
 ### Behaviours
 
 A behaviour adds something to the part around it, as `tap { }` does. It draws nothing itself.

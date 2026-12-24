@@ -2340,6 +2340,22 @@ app:2:36: E090: `password` is private, but the input `what` of `log` takes a pla
   2 | fn f(password: private text) { log(password) }
     |                                    ^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: texts in a list can be joined, and stay private
+--- good
+fn one(p: private text) -> private text { [p, p].join(" ") }
+fn all(p: private [text]) -> private text { p.map(x => x).join(" ") }
+fn grown(p: private text) -> private text {
+  var all: private [text] = []
+  all.push(p)
+  return all.join(" ")
+}
+--- bad
+fn bad(p: private text) -> text { [p, "a"].join(" ") }
+--- says
+app:1:35: E090: `[p, "a"].join(" ")` is private, but this function gives a plain `text`
+  1 | fn bad(p: private text) -> text { [p, "a"].join(" ") }
+    |                                   ^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
 === Private: what is made from it is private too
 --- good
 fn f(password: private text) -> private text { "{password}!" }

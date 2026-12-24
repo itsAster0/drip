@@ -139,6 +139,8 @@ pub struct Fn {
     pub inputs: Vec<Field>,
     pub result: Option<Ty>,
     pub within: Option<Path>,
+    /// The function that writes the body, as in `made by decoder`. The block is empty then.
+    pub maker: Option<Name>,
     pub body: Block,
 }
 

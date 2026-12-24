@@ -1,6 +1,8 @@
 //! Finds the files of an app: the ones that were given, and the ones they use.
 
+use drip_compiler::MadeCode;
 use drip_compiler::{Error, IN_TEXTS, Source, Texts, read, translate, tree::ItemKind, typed};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -20,6 +22,8 @@ pub struct App {
     pub given: usize,
     /// The files `texts/hi.txt`, sorted by their names.
     pub texts: Vec<File>,
+    /// What the check had made for types, which counts as files after the others.
+    pub made: OnceCell<Vec<MadeCode>>,
 }
 
 impl App {
@@ -36,8 +40,9 @@ impl App {
 
     /// Paths and texts, to show errors with.
     pub fn shown(&self) -> Vec<(&str, &str)> {
-        let files = self.files.iter();
-        files.map(|file| (&*file.path, &*file.text)).collect()
+        let files = self.files.iter().map(|file| (&*file.path, &*file.text));
+        let made = self.made.get().into_iter().flatten();
+        files.chain(made.map(|it| (&*it.name, &*it.text))).collect()
     }
 
     /// The same for this error. A mistake of a translator counts the files of the texts after the sources.
@@ -51,7 +56,8 @@ impl App {
 
     /// The app with its types and translations when nothing is wrong, and what is.
     pub fn check(&self) -> (Option<typed::App>, Vec<Error>) {
-        let mut checked = drip_compiler::check(&self.sources());
+        let mut checked = drip_compiler::check_and_make(&self.sources(), &crate::maker::run);
+        let _ = self.made.set(checked.made);
         let Some(mut app) = checked.app else {
             return (None, checked.errors);
         };
