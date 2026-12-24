@@ -1063,7 +1063,8 @@ impl Views {
         tree: &mut Tree,
         measure: &mut dyn Measure,
     ) -> Result<(), Mistake> {
-        for node in tree.kids(WINDOW).to_vec() {
+        for at in 0..tree.kids(WINDOW).len() {
+            let node = tree.kids(WINDOW)[at];
             let Some((v, line, Means::Above)) = self.heard_by(node) else {
                 continue;
             };
