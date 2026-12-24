@@ -1,0 +1,45 @@
+{
+  "name": "drip",
+  "displayName": "Drip",
+  "description": "Mistakes, names and colours for Drip, from `drip lsp`",
+  "version": "0.1.0",
+  "publisher": "drip",
+  "private": true,
+  "license": "UNLICENSED",
+  "engines": { "vscode": "^1.90.0" },
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["workspaceContains:**/*.drip"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "The command `drip` starts only in a folder that you trust, because the folder can say which program that is.",
+      "restrictedConfigurations": ["drip.path"]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "drip",
+        "aliases": ["Drip"],
+        "extensions": [".drip"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "drip", "scopeName": "source.drip", "path": "./syntaxes/drip.tmLanguage.json" }
+    ],
+    "commands": [{ "command": "drip.restart", "title": "Drip: Restart the Server" }],
+    "configuration": {
+      "title": "Drip",
+      "properties": {
+        "drip.path": {
+          "type": "string",
+          "default": "drip",
+          "scope": "machine-overridable",
+          "description": "The command `drip`, or the whole path to it"
+        }
+      }
+    }
+  }
+}
