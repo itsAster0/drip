@@ -126,10 +126,16 @@ const ENTERS: [Enter; 6] = [
     Enter::Send,
 ];
 
+/// What is in the slots of a native view that come after this: a line for each, with the start that calls it when it's a function.
+pub(super) const STARTS: usize = 3;
+
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
-fn inputs(means: Means) -> usize {
+fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
     match means {
-        Means::Text | Means::Link | Means::Icon | Means::Image | Means::Phone => 4,
+        Means::Phone | Means::PhoneHolder => {
+            STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
+        }
+        Means::Text | Means::Link | Means::Icon | Means::Image => 4,
         Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
         Means::Above => BESIDE + 1,
         Means::Holder(Kind::Grid(_)) => 3,
@@ -160,7 +166,7 @@ fn part_name(means: Means) -> &'static str {
         Means::List => "list",
         Means::Icon => "icon",
         Means::Image => "image",
-        Means::Phone => "phone",
+        Means::Phone | Means::PhoneHolder => "phone",
         Means::Above => "above",
         _ => "",
     }
@@ -196,6 +202,7 @@ impl Views {
                 name: String::new(),
                 data: vec![],
             }),
+            Means::PhoneHolder => tree.add_holder(),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
@@ -384,7 +391,10 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        looks.read(&mut tale.inputs(line).skip(inputs(part.means)), &mut own);
+        looks.read(
+            &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
+            &mut own,
+        );
         let kind = match part.means {
             Means::Dressed => tale.int(line, 2),
             means => number_of(part_name(means)),
@@ -555,7 +565,10 @@ impl Views {
                 }
                 let line = piece.line as usize;
                 let mut set = Set::NOTHING;
-                looks.read(&mut tale.inputs(line).skip(inputs(piece.means)), &mut set);
+                looks.read(
+                    &mut tale.inputs(line).skip(inputs(tale, line, piece.means)),
+                    &mut set,
+                );
                 let kind = number_of(part_name(piece.means));
                 looks.fill(&mut set, inside.theme, kind, tale.int(line, 1), now);
                 let worn = Worn {
@@ -676,14 +689,6 @@ impl Views {
                 tree.say(part.node, says)
             };
             good.expect("it's a picture");
-        }
-        if part.means == Means::Phone {
-            let view = Content::Phone {
-                name: tale.text(line, 2).to_owned(),
-                data: tale.text(line, 3).as_bytes().to_vec(),
-            };
-            let good = tree.set_content(part.node, view);
-            good.expect("it's a native view");
         }
         if part.means == Means::Above {
             let says = Saying {

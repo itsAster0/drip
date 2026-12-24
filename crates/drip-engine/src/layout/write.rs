@@ -379,6 +379,7 @@ impl Tree {
             Some(Content::Image { .. }) => 3,
             Some(Content::Canvas(_)) => 4,
             Some(Content::Input(_)) => 5,
+            Some(Content::Phone { .. }) if self.nodes[n].kind.is_some() => 8,
             Some(Content::Phone { .. }) => 7,
         }
     }

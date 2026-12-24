@@ -163,7 +163,7 @@ impl Default for Values {
     }
 }
 
-/// What a node without children shows.
+/// What a node without children shows. A native view can also be around some.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Content {
     Text(Paragraph),
@@ -314,7 +314,7 @@ struct Node {
 
 /// What only the renderer needs, and what it has.
 struct Paint {
-    /// `None` for a node that holds others.
+    /// `None` for a node that holds others, unless a native view is around them.
     content: Field<Option<Content>>,
     look: Field<Option<Box<Look>>>,
     hears: Field<u8>,
@@ -603,6 +603,15 @@ impl Tree {
         self.new_node(None, Some(content))
     }
 
+    /// A new node like a box, whose children are inside a native view.
+    pub fn add_holder(&mut self) -> Id {
+        let content = Content::Phone {
+            name: String::new(),
+            data: vec![],
+        };
+        self.new_node(Some(Kind::Box), Some(content))
+    }
+
     fn known(&self, id: Id) -> Result<usize, Refused> {
         let n = slot(id);
         if self
@@ -826,14 +835,15 @@ impl Tree {
             || paint.moves.is_some()
     }
 
-    /// Turns a row into a column, for example. A scroll stays a scroll.
+    /// Turns a row into a column, for example. A scroll stays a scroll, and a holder a box.
     pub fn set_kind(&mut self, id: Id, kind: Kind) -> Result<(), Refused> {
         let n = self.known(id)?;
         let Some(old) = self.nodes[n].kind else {
             return Err(Refused::OtherPart);
         };
         let scrolls = |kind| matches!(kind, Kind::Scroll { .. });
-        if scrolls(old) != scrolls(kind) || id == WINDOW {
+        let holder = self.paint[n].content.now.is_some();
+        if scrolls(old) != scrolls(kind) || id == WINDOW || holder {
             return Err(Refused::OtherPart);
         }
         if kind == Kind::Space && !self.nodes[n].kids.is_empty() {
@@ -1042,7 +1052,9 @@ impl Tree {
     /// Lets two fingers make the only child of a box so much larger. It stays as large as they made it.
     pub fn set_zoom(&mut self, id: Id, most: f32) -> Result<(), Refused> {
         let n = self.known(id)?;
-        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+        let holder = self.paint[n].content.now.is_some();
+        if id == WINDOW || holder || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. }))
+        {
             return Err(Refused::OtherPart);
         }
         // Also what isn't a number becomes 1.

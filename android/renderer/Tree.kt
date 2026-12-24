@@ -11,12 +11,14 @@ internal const val CANVAS = 4
 internal const val INPUT = 5
 internal const val SCROLL = 6
 internal const val PHONE = 7
+internal const val HOLDER = 8
 
 /** One node. The engine's thread owns the first half and the main thread the second. */
 internal class Node(val id: Int, val part: Int) {
     var parent: Node? = null
     val children = ArrayList<Node>(0)
     var paragraph: Paragraph? = null
+    val isBox get() = part == BOX || part == HOLDER
 
     /** Without a place there is no limit. */
     var width = -1
@@ -121,7 +123,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             MAKE -> {
                 val id = i32()
                 val part = u8()
-                if (part !in BOX..PHONE) fail("there is no part $part", at - 1)
+                if (part !in BOX..HOLDER) fail("there is no part $part", at - 1)
                 if (id in nodes) fail("node ${id.toUInt()} exists already", start + 1)
                 val node = Node(id, part)
                 nodes[id] = node
@@ -134,7 +136,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val index = i32()
                 val old = node.parent
                 val count = parent.children.size - if (old === parent) 1 else 0
-                if (parent.part != BOX && parent.part != SCROLL) fail("a part ${parent.part} has no children", start + 1)
+                if (!parent.isBox && parent.part != SCROLL) fail("a part ${parent.part} has no children", start + 1)
                 checkPlace(parent, node, nodeAt)
                 if (index !in 0..count) fail("the index is ${index.toUInt()}, but there are $count others", at - 4)
                 old?.children?.remove(node)
@@ -160,7 +162,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 node.width = width
                 changes += Change(kind, node, null, x, y, width, height, motion = motion)
             }
-            LOOK -> changes += Change(kind, node(BOX), look(), motion = motionAt())
+            LOOK -> changes += Change(kind, node(BOX, HOLDER), look(), motion = motionAt())
             SHOW_TEXT -> {
                 val node = node(TEXT)
                 node.paragraph = paragraph()
@@ -192,11 +194,11 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val node = node()
                 val bits = u8(63, "what a node hears")
                 val able = when (node.part) {
-                    BOX -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS
+                    BOX, HOLDER -> TAP or LONG or DRAG_ACROSS or DRAG_DOWN or AFTER_SCROLLS
                     SCROLL -> SCROLLING
                     else -> 0
                 }
-                if (bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", at - 1)
+                if (able == 0 || bits and able.inv() != 0) fail("a part ${node.part} can't hear ${bits and able.inv()}", at - 1)
                 changes += Change(kind, node, a = bits)
             }
             SAYS -> changes += Change(kind, child(), Says(u8(10, "a role"), u8(127, "a state"), text(), text()))
@@ -209,7 +211,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             MOTIONS -> motions = List(u16()) { motion() }
             FOCUS -> changes += Change(kind, node().takeIf { it !== window })
             SHOW_PHONE -> {
-                val node = node(PHONE)
+                val node = node(PHONE, HOLDER)
                 val nameAt = at
                 val name = text()
                 if (name !in phones) fail("this app has no view \"$name\"", nameAt)
@@ -224,17 +226,17 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             }
             OFFERS -> {
                 val node = child()
-                if (node.part != BOX) fail("a part ${node.part} offers nothing", start + 1)
+                if (!node.isBox) fail("a part ${node.part} offers nothing", start + 1)
                 changes += Change(kind, node, List(u8()) { text() })
             }
             TIP -> {
                 val node = child()
-                if (node.part != BOX) fail("a part ${node.part} has no tooltip", start + 1)
+                if (!node.isBox) fail("a part ${node.part} has no tooltip", start + 1)
                 changes += Change(kind, node, text())
             }
             FOLLOW -> {
                 val node = child()
-                if (node.part != BOX) fail("a part ${node.part} can't follow anything", start + 1)
+                if (!node.isBox) fail("a part ${node.part} can't follow anything", start + 1)
                 val count = u8()
                 val follows = ArrayList<Follow>(count)
                 repeat(count) {
@@ -244,7 +246,7 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
             }
             REST -> {
                 val node = child()
-                if (node.part != BOX && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
+                if (!node.isBox && node.part != SCROLL) fail("a part ${node.part} rests nowhere", start + 1)
                 changes += Change(kind, node, rest())
             }
             SCROLL_BY -> changes += Change(kind, node(SCROLL), a = pixels(), b = pixels())
@@ -257,9 +259,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
         return nodes[id] ?: fail("there is no node ${id.toUInt()}", at - 4)
     }
 
-    private fun Reader.node(part: Int): Node {
+    private fun Reader.node(part: Int, orElse: Int = part): Node {
         val node = node()
-        if (node.part != part) fail("node ${node.id.toUInt()} is a part ${node.part}, not $part", at - 4)
+        if (node.part != part && node.part != orElse) fail("node ${node.id.toUInt()} is a part ${node.part}, not $part", at - 4)
         return node
     }
 

@@ -1,5 +1,8 @@
 //! The bytes of docs/screen.md: every value that crosses, written and read by one description of it.
 
+use crate::values;
+use drip_code::border::Value;
+
 /// Bytes that break a rule of docs/screen.md, and where.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Mistake {
@@ -696,6 +699,12 @@ pub enum Event {
         node: u32,
         scale: f32,
     },
+    /// The view of a plugin calls one of the functions that it was given.
+    Called {
+        node: u32,
+        function: i64,
+        inputs: Vec<Value>,
+    },
 }
 
 impl Event {
@@ -771,6 +780,23 @@ impl Event {
                 node: Wire::get(r)?,
                 scale: Limited::get_within(r, 1.0, 100.0)?,
             },
+            17 => {
+                let node = Wire::get(r)?;
+                let mut left = values::Reader::new(r.bytes, r.at);
+                let mut read = || Ok((i64::from_le_bytes(left.take()?), left.all(0)?));
+                let read: Result<_, usize> = read();
+                let wrong = |at| Mistake {
+                    at,
+                    what: "a value that nobody can read",
+                };
+                let (function, inputs) = read.map_err(wrong)?;
+                r.at = left.at;
+                Event::Called {
+                    node,
+                    function,
+                    inputs,
+                }
+            }
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

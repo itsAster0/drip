@@ -404,7 +404,7 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         fun ends(name: String): String? {
             val plugins = object : drip.plugin.Plugins(app) {
                 override val made = name
-                override val views = emptyMap<String, (drip.plugin.App) -> drip.plugin.PhoneView>()
+                override val views = emptyMap<String, (drip.plugin.App, drip.plugin.Caller) -> drip.plugin.Shown>()
                 override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = false
             }
             val notes = Notes()

@@ -920,14 +920,15 @@ impl<'a> Checker<'a> {
                 case.map(|(case, _)| Pattern {
                     case: Some(case),
                     names,
-                    test,
+                    test: test.map(Box::new),
                 })
             }
         };
         if let Some(test) = test {
             let test = self.condition(test);
             if let Some(done) = &mut done {
-                done.test = Some(self.both(done.test.take(), test));
+                let first = done.test.take().map(|first| *first);
+                done.test = Some(Box::new(self.both(first, test)));
             }
         }
         if let Some(test) = done.as_ref().and_then(|done| done.test.as_ref()) {

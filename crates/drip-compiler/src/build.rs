@@ -553,7 +553,8 @@ impl Built<'_> {
 
     /// The native views that something in the module shows, such as `maps.Map`, and where.
     pub fn phones(&self) -> Vec<(&str, Place)> {
-        let told = self.told("draw.phone");
+        let mut told = self.told("draw.phone");
+        told.extend(self.told("draw.holder"));
         let all = self.made.phones.iter();
         let all = all.filter(|(_, _, step)| told.contains(&(step.file, step.span)));
         all.map(|it| (&*it.0, it.1)).collect()

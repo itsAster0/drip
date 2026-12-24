@@ -29,17 +29,19 @@ internal class Glass(private val box: BoxPart) {
         }
         var x = 0f
         var y = 0f
-        var step: android.view.View = box
-        while (step !== window) {
-            val parent = step.parent as Group
+        // Inside a view of a plugin only the plugin knows what is behind it, so it begins at what that holds.
+        var from: Group = box
+        while (from !== window) {
+            val step = from
+            val parent = step.parent as? Group ?: break
             x += step.left + step.translationX - parent.scrollX
             y += step.top + step.translationY - parent.scrollY
-            step = parent
+            from = parent
         }
         val canvas = node.beginRecording()
         try {
             canvas.translate(-x, -y)
-            window.drawBehind(canvas, box)
+            from.drawBehind(canvas, box)
         } finally {
             node.endRecording()
         }

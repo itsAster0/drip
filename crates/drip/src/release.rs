@@ -2,7 +2,9 @@
 //! build can do, and keeps the files: `docs/release.md` says which.
 
 use crate::app::{self, load};
-use crate::lists::{add_own, add_part, add_saved, all_names, all_sources, saved_names};
+use crate::lists::{
+    add_own, add_part, add_phone, add_saved, all_names, all_sources, phone_name, saved_names,
+};
 use crate::native;
 use crate::needs::{self, Needs, parts_of};
 use crate::run::{checked, main_of};
@@ -11,7 +13,7 @@ use drip_compiler::native::phones;
 use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
-use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
+use drip_engine::release::{Key, Kind, Lack, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{
     Build, Keys, Made, Manifest, Release, Way, gone, line_for, lost, plan, stays, swapped,
 };
@@ -316,8 +318,9 @@ impl<'a> Scripts<'a> {
         for name in own_effects() {
             add_own(&mut list, Kind::Effect, name.into());
         }
-        for name in self.views.keys() {
-            add_own(&mut list, Kind::Part, name.clone());
+        let views = phones(self.typed).0.into_iter();
+        for view in views.filter(|it| self.views.contains_key(&phone_name(self.typed, it))) {
+            add_phone(&mut list, self.typed, &view);
         }
         for (id, decl) in self.typed.decls.iter().enumerate() {
             let language = self.typed.files[decl.file].from == From::Language;
@@ -339,8 +342,7 @@ impl<'a> Scripts<'a> {
         let has = |of: Id, part: usize| {
             let mut one = List::default();
             for phone in phones.iter().filter(|it| it.decl == of) {
-                let plugin = &self.typed.files[phone.file].name;
-                add_own(&mut one, Kind::Part, format!("{plugin}.{}", phone.name));
+                add_phone(&mut one, self.typed, phone);
             }
             add_part(&mut one, self.typed, of, part);
             self.typed.answer_of(of, part).is_some()
@@ -378,15 +380,22 @@ impl<'a> Scripts<'a> {
         let mut all = vec![];
         for (view, place) in built.phones() {
             let mut one = List::default();
-            add_own(&mut one, Kind::Part, view.into());
-            if !lacks(can, &one).is_empty() {
-                let why = format!("The native view `{view}` isn't in {who} of the app");
+            let shown = phones.iter().find(|it| phone_name(self.typed, it) == view);
+            let shown = shown.expect("the build found it there");
+            add_phone(&mut one, self.typed, shown);
+            if let Some(lack) = lacks(can, &one).first() {
+                let why = match lack {
+                    Lack::Changed(_) => {
+                        format!("The native view `{view}` in {who} of the app gets other inputs")
+                    }
+                    _ => format!("The native view `{view}` isn't in {who} of the app"),
+                };
                 let fix = format!(
                     "write `if has` with the view that shows it around that view. When nobody uses {who} any more, take it out of `release/builds`"
                 );
                 lost.push(self.with_fix(place, &why, &fix));
             }
-            add_own(&mut list, Kind::Part, view.into());
+            add_phone(&mut list, self.typed, shown);
             all.push((Needs::View(view.into()), view.into(), place));
         }
         if !lost.is_empty() {

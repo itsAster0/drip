@@ -1,17 +1,18 @@
-// A view of Android's own inside a screen of Drip. The tests use it.
+// Views of Android's own inside a screen of Drip. The tests use it, and `tools/apk` makes their interfaces from it.
 use stand_in
 
 state turn = 1
 state pressed = ""
 state shown = true
 
-on Notes.pressed { words => pressed = words }
-
 screen Home() {
   if shown {
-    box(height: 100) { stand_in.note("note {turn}") }
+    box(height: 100) { stand_in.note("note {turn}") { words => pressed = words } }
   }
   text("pressed: {pressed}")
+  box(height: 100) {
+    stand_in.pull(0, false, true, () => { pressed = "pulled" }) { text("held") }
+  }
   button("Another") { turn += 1 }
   button("Away") { shown = !shown }
 }

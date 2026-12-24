@@ -161,6 +161,7 @@ class Writer {
         const val INPUT = 5
         const val SCROLL = 6
         const val PHONE = 7
+        const val HOLDER = 8
 
         fun block() = Writer().u8(1)
         fun questions(count: Int) = Writer().i32(count)

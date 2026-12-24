@@ -33,11 +33,13 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
 
     fun scrolled(node: Node, x: Int, y: Int) = start(4).putInt(node.id).putInt(x).putInt(y).send()
 
+    private fun room(size: Int) {
+        if (bytes.capacity() < size) bytes = ByteBuffer.allocateDirect(size * 2).order(ByteOrder.LITTLE_ENDIAN)
+    }
+
     fun typed(node: Node, run: Int, text: CharSequence) {
         val value = text.toString().toByteArray()
-        if (bytes.capacity() < value.size + 13) {
-            bytes = ByteBuffer.allocateDirect(value.size * 2 + 13).order(ByteOrder.LITTLE_ENDIAN)
-        }
+        room(value.size + 13)
         start(5).putInt(node.id).putInt(run).putInt(value.size).put(value).send()
         // It can have been a password.
         for (i in 0 until value.size + 13) bytes.put(i, 0)
@@ -60,6 +62,13 @@ internal class Events(private val deliver: (ByteBuffer) -> Unit) {
     fun backs(on: Boolean, fromRight: Boolean) = start(14).bool(on).bool(fromRight).send()
     fun arrives(node: Node) = start(15).putInt(node.id).send()
     fun offer(node: Node, which: Int) = start(13).putInt(node.id).put(which.toByte()).send()
+
+    fun called(node: Node, function: Long, values: ByteBuffer) {
+        room(values.remaining() + 13)
+        start(17).putInt(node.id).putLong(function).put(values).send()
+        // As in a field.
+        for (i in 0 until bytes.limit()) bytes.put(i, 0)
+    }
 
     fun pictured(node: Node, width: Int, height: Int) = start(10).putInt(node.id).putInt(width).putInt(height).send()
 }

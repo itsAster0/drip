@@ -231,8 +231,12 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     private fun position(event: MotionEvent) = if (across) event.screenX(finger) else event.screenY(finger)
 
+    /** Something inside wants this direction. With nothing to scroll, this box takes no part in that, but leaves the finger to it. */
+    private var asked = false
+
     private fun down(event: MotionEvent) {
         letGo = false
+        asked = false
         finger = event.getPointerId(0)
         last = position(event)
         startX = event.screenX(finger)
@@ -277,7 +281,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
             MotionEvent.ACTION_MOVE -> {
                 speed?.addOnScreen(event)
                 // Something inside that wants the same direction has said so.
-                if (!dragging && !letGo && nestedScrollAxes and axis == 0 && passed(event)) begin(event)
+                if (!dragging && !letGo && !asked && passed(event)) begin(event)
             }
             MotionEvent.ACTION_POINTER_UP -> otherFinger(event)
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> end()
@@ -410,7 +414,11 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
 
     // What a scroll box inside this one passes on
 
-    override fun onStartNestedScroll(child: View, target: View, axes: Int) = axes and axis != 0 && range > 0
+    override fun onStartNestedScroll(child: View, target: View, axes: Int): Boolean {
+        if (axes and axis == 0) return false
+        asked = true
+        return range > 0
+    }
 
     override fun onNestedScrollAccepted(child: View, target: View, axes: Int) {
         super.onNestedScrollAccepted(child, target, axes)

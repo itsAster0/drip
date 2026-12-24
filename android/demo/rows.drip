@@ -1,0 +1,43 @@
+// Rows that each hold something in a view of a plugin, and a job that goes on when the user leaves. The tests use it.
+use stand_in
+use work
+
+type Stop { key id: int, name: text }
+
+state stops = [Stop { id: 1, name: "One" }, Stop { id: 2, name: "Two" }, Stop { id: 3, name: "Three" }]
+state words = ""
+state pulls = 0
+state slow = "not yet"
+state enough = false
+
+job Slow(every: 1h) {
+  slow = "begins"
+  enough = false
+  while !enough { wait(100ms) }
+  slow = "over"
+}
+
+look box.stop { height: 130 }
+
+view Row(stop: Stop) {
+  state taps = 0
+  box(.stop) {
+    stand_in.pull(0, false, true, () => { pulls += stop.id }) {
+      button("{stop.name} has {taps}") { taps += 1 }
+      if stop.id == 1 { input(value: words, hint: "Words") { new => words = new } }
+    }
+  }
+}
+
+screen Home() {
+  column(height: .fill) {
+    text("slow: {slow}, {pulls} pulls, {words}")
+    row {
+      button("Turn") { stops = stops.reverse() }
+      button("Enough") { enough = true }
+    }
+    list(stops) { stop => Row(stop) }
+  }
+}
+
+fn main() { open(Home()) }

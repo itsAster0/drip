@@ -9,6 +9,7 @@ import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.renderer.BoxPart
+import drip.renderer.Content
 import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
@@ -825,8 +826,161 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("pressed: note 1")
         press("Another")
         until("another text in the same view") { note.text == "note 2" }
+        tap(place[0] + 40, place[1] + 40)
+        shows("pressed: note 2")
         press("Away")
         until("no note") { note() == null }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "holds: a field, 1,000 rows and a button inside a view from a plugin" to {
+        fun list() = renderer.view.parts().filterIsInstance<ScrollPart>().firstOrNull()
+        fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
+        fun keyboard() = android.os.Build.VERSION.SDK_INT < 30 || renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
+        fun pulled(text: String) = shows("$text pulls")
+        /** A button without a finger, because one is down already. */
+        fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
+
+        press("Count")
+        shows("1 times")
+        val names = said("holds")
+        for (line in listOf("Button \"Count\" clickable", "EditText \"Your name\" clickable hint=Your name", "TextView \"Row 1\"")) {
+            check(names.any { it.startsWith(line) }) { "no $line in\n${names.joinToString("\n")}" }
+        }
+
+        // What is inside goes first. The plugin gets what that leaves.
+        val (x, y) = main { IntArray(2).also(list()!!::getLocationInWindow).let { it[0] + list()!!.width / 2 to it[1] + 200 } }
+        drag(x, y + 500, x, y)
+        until("the list") { list()!!.scrollY > 300 }
+        drag(x, y, x, y + 200)
+        shows("0 pulls")
+        main { list()!!.goTo(0, 0, false) }
+        settle()
+        drag(x, y, x, y + 400)
+        pulled("1")
+        until("its place") { (list()!!.parent as View).translationY == 0f }
+        // On a button, nothing else wants to go down.
+        val (atX, atY) = main { showing("Count")!!.let { view -> IntArray(2).also(view::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } } }
+        drag(atX, atY, atX, atY + 300)
+        pulled("2")
+        shows("1 times")
+
+        // Moved while someone types.
+        write("Ada", "Your name")
+        shows("times, Ada")
+        until("the keyboard") { keyboard() }
+        click("Low")
+        until("its new place") { (list()!!.parent as View).translationY == 150f }
+        type(" L")
+        shows("times, Ada L")
+        press("Count")
+        shows("2 times")
+        key(KeyEvent.KEYCODE_TAB)
+
+        // Taken out under a finger and the keyboard, and put back.
+        press("Ada L")
+        until("the field") { field()!!.isFocused }
+        val then = main { list()!!.goTo(0, 700, false); list()!! }
+        settle()
+        val low = main { IntArray(2).also(then::getLocationInWindow)[1] + 60 }
+        down(x, low)
+        move(x, low, x, low - 30, rest = false)
+        click("Out")
+        until("nothing inside") { list() == null }
+        move(x, low - 30, x, low - 100, rest = false)
+        up(x, low - 100)
+        until("the end of the keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+        val left = main { then.scrollY }
+        click("Out")
+        until("the list again") { list() === then }
+        settle()
+        same(left, main { list()!!.scrollY }, "where it was")
+        pulled("2")
+        press("Ada L")
+        type("!")
+        shows("times, Ada L!")
+        key(KeyEvent.KEYCODE_BACK)
+        until("no keyboard") { android.os.Build.VERSION.SDK_INT < 30 || !keyboard() }
+
+        // Low and not clipped, it covers what is below it.
+        fun below(): Boolean {
+            val at = main { (list()!!.parent.parent as View).let { IntArray(2).also(it::getLocationInWindow)[1] + it.height } }
+            val image = pixels()
+            return image.getPixel(x, at + 50) == image.getPixel(x, at - 50)
+        }
+        shot("holds")
+        same(true, below(), "rows below")
+        click("Clip")
+        settle()
+        same(false, below(), "rows below, with its edges cut")
+
+        // Another activity makes another object of the plugin, and what was inside goes on.
+        val before = main { list()!!.scrollY }
+        recreate()
+        shows("times, Ada L!")
+        until("the list") { list().let { it != null && it !== then && it.scrollY == before } }
+        press("Count")
+        shows("3 times")
+        press("Away")
+        until("nothing left") { list() == null && field() == null }
+        press("Away")
+        shows("Row 1")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "rows: what a plugin holds moves with its row, and is there again after a job without the app" to {
+        fun field() = renderer.view.parts().filterIsInstance<EditText>().firstOrNull()
+        /** The one view that the plugin got, for the row with this text. */
+        fun held(text: String): View? = generateSequence(showing(text) as View?) { it.parent as? View }.firstOrNull { it is Content }
+        fun top(text: String) = main { IntArray(2).also(showing(text)!!::getLocationInWindow)[1] }
+        fun click(text: String) = main { (showing(text)!!.parent as View).performClick() }
+        fun pull(text: String) {
+            val (x, y) = main { IntArray(2).also(showing(text)!!::getLocationInWindow).let { it[0] + 10 to it[1] + 10 } }
+            drag(x, y, x, y + 200)
+        }
+
+        press("One has 0")
+        shows("One has 1")
+        write("Ad", "Words")
+        shows("pulls, Ad")
+        val before = main { held("One has 1")!! }
+        val typed = main { field()!! }
+        check(top("One has 1") < top("Two has 0")) { "the first row isn't the first" }
+        // With the keyboard open. Neither the view of the plugin nor what is inside is made again.
+        click("Turn")
+        until("the new order") { showing("One has 1") != null && showing("Three has 0") != null }
+        settle()
+        check(top("One has 1") > top("Two has 0")) { "the row didn't move" }
+        check(main { held("One has 1") === before && field() === typed && typed.isFocused }) { "it was made again" }
+        type("a")
+        shows("pulls, Ada")
+        key(KeyEvent.KEYCODE_BACK)
+        press("One has 1")
+        shows("One has 2")
+        // The functions of the plugin still belong to the same item.
+        pull("Two has 0")
+        shows("2 pulls")
+        pull("One has 2")
+        shows("3 pulls")
+
+        // The user leaves while a job runs, and comes back to the same screen.
+        val app = DemoActivity.engine(runner.targetContext, "rows")
+        val ends = java.util.concurrent.LinkedBlockingQueue<String>()
+        app.job("rows.Slow", 60_000) { ends += "$it" }
+        shows("slow: begins")
+        restart { same(null, ends.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS), "the job without the app") }
+        shows("slow: begins, 3 pulls, Ada")
+        shows("One has 2")
+        same(false, main { held("One has 2") === before }, "the view of the activity before")
+        same("Ada", main { field()!!.text.toString() })
+        check(top("One has 2") > top("Two has 0")) { "the order is another one" }
+        press("Two has 0")
+        shows("Two has 1")
+        pull("Three has 0")
+        shows("6 pulls")
+        press("Enough")
+        shows("slow: over")
+        same("null", ends.poll(20, java.util.concurrent.TimeUnit.SECONDS))
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
