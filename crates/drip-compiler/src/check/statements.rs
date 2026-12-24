@@ -283,6 +283,13 @@ impl<'a> Checker<'a> {
                     self.defaults(id, &it.inputs, &inputs, &name);
                 }
             }
+            // The field has said what is wrong with its default, and has the texts for the translators.
+            Node::Fn(it) if name.starts_with("default ") => {
+                let (errors, words) = (self.errors.len(), self.words.len());
+                self.function_decl(id, &it.inputs, &it.body, &name);
+                self.errors.truncate(errors);
+                self.words.truncate(words);
+            }
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Turn(it, saved) => self.turn(id, it, saved, &name),
             Node::Screen(it) => {
@@ -968,7 +975,13 @@ impl<'a> Checker<'a> {
     pub fn result_value(&mut self, tree: &'a tree::Expr, result: &Type) -> Expr {
         let result = self.known(result);
         let Type::OrError(of, kind) = &result else {
-            return self.value(tree, &result, Role::Result);
+            let rule =
+                |id: Id| matches!(self.nodes[id], Node::Fn(it) if it.kind == tree::FnKind::Rule);
+            let role = match self.ctx.owner {
+                Some(id) if rule(id) => Role::Rule,
+                _ => Role::Result,
+            };
+            return self.value(tree, &result, role);
         };
         if let Tree::If { .. } | Tree::Match { .. } = &tree.kind {
             let value = self.infer(tree, Some(&result));
@@ -2111,6 +2124,17 @@ impl<'a> Checker<'a> {
                 fix,
             )
             .note(file, place, format!("`{name}` is declared here"));
+            return false;
+        }
+        if self.rules.contains_key(&id) {
+            self.error(
+                "E036",
+                span,
+                format!("`{shown}` has rules, so its fields can't be set"),
+                format!(
+                    "make another record, which looks at them: `{shown} {{ ..old, {name}: .. }}`"
+                ),
+            );
             return false;
         }
         if key {

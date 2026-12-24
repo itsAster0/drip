@@ -1091,6 +1091,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// In a function of a type with rules for a `let` of a file, where `fail` is a bug.
+    fn is_sure(&self) -> bool {
+        let node = self.ctx.owner.map(|id| self.nodes[id]);
+        matches!(node, Some(Node::Fn(it)) if it.kind == tree::FnKind::Sure)
+    }
+
     pub fn fail(
         &mut self,
         why: &'a tree::Expr,
@@ -1104,6 +1110,7 @@ impl<'a> Checker<'a> {
         };
         let kind = match &self.ctx.result {
             Some(Type::OrError(_, kind)) => *kind,
+            _ if self.is_sure() => self.known.error,
             Some(Type::Wrong) => {
                 self.plain(why, Some(&Type::Wrong));
                 return never(ExprKind::Wrong);

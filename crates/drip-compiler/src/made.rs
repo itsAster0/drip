@@ -578,9 +578,14 @@ impl<'a> Shapes<'a> {
             Type::Map(key, of) => format!(".Map({}, {})", one(self, key), one(self, of)),
             Type::Named(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::New(of) => format!(".New({})", one(self, of)),
-                DeclKind::Record { fields, key, .. } if self.app.path(*id) != "Source" => {
+                DeclKind::Record {
+                    fields,
+                    key,
+                    defaults,
+                    ..
+                } if self.app.path(*id) != "Source" => {
                     let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(*id, of)).collect();
-                    before += &self.fields(*id, fields, &types, *key);
+                    before += &self.fields(*id, fields, &types, *key, defaults);
                     inside.extend(types);
                     ".Record(fields)".into()
                 }
@@ -621,21 +626,63 @@ impl<'a> Shapes<'a> {
     }
 
     /// The fields of a record, or the inputs of a screen, with their types.
-    fn fields(&self, of: Id, fields: &[Input], types: &[Type], key: Option<usize>) -> String {
+    fn fields(
+        &self,
+        of: Id,
+        fields: &[Input],
+        types: &[Type],
+        key: Option<usize>,
+        defaults: &[(usize, Id)],
+    ) -> String {
+        let otherwise = |at: usize| {
+            let mut all = defaults.iter();
+            Some(all.find(|it| it.0 == at)?.1)
+        };
         let mut out = "  var fields: [ShapeField] = []\n".to_string();
         for (at, (field, ty)) in fields.iter().zip(types).enumerate() {
             let default = field.default.get();
             let default = default.map(|body| self.source(of, body.block.span));
             out += &format!(
-                "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {} }})\n",
+                "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {}, otherwise: {} }})\n",
                 quoted(&field.name),
                 quoted(field.outside.as_ref().unwrap_or(&field.name)),
                 quoted(self.name(ty)),
                 default.map_or("nil".into(), quoted),
                 key == Some(at),
+                otherwise(at).map_or("nil".into(), |id| quoted(self.hidden(of, id) + "()")),
             );
         }
         out
+    }
+
+    /// The name of a function that the compiler wrote for a type.
+    fn hidden(&self, of: Id, id: Id) -> String {
+        let file = module(self.app, self.app.decls[of].file);
+        format!("{file}.{}", made_name(&self.app.decls[id].name))
+    }
+
+    /// The rules of a type, as they stand in its shape.
+    fn rules(&self, of: &Type) -> Option<String> {
+        let Type::Named(id, _) = of else { return None };
+        let DeclKind::Record {
+            fields,
+            rules: Some(rules),
+            ..
+        } = &self.app.decls[*id].kind
+        else {
+            return None;
+        };
+        let each = rules.each.iter().map(
+            |RuleOf {
+                 fields: at, broken, ..
+             }| {
+                let names = at.iter().map(|&at| quoted(&fields[at].name));
+                let names = names.collect::<Vec<_>>().join(", ");
+                let broken = quoted(self.hidden(*id, *broken));
+                format!("ShapeRule {{ fields: [{names}], broken: {broken} }}")
+            },
+        );
+        Some(each.collect::<Vec<_>>().join(", "))
     }
 
     fn source(&self, id: Id, span: Span) -> &str {
@@ -655,7 +702,7 @@ impl<'a> Shapes<'a> {
                     && let DeclKind::Screen(it) = &self.app.decls[*id].kind
                 {
                     let answer = types.pop().map_or(String::new(), |it| self.name(&it));
-                    let fields = self.fields(*id, &it.inputs, &types, None);
+                    let fields = self.fields(*id, &it.inputs, &types, None, &[]);
                     let kind = format!(".Screen(fields, {})", quoted(answer));
                     self.add_kind(name.clone(), vec![], &fields, &kind);
                 }
@@ -663,15 +710,23 @@ impl<'a> Shapes<'a> {
             }
         };
         let mut body = "  var types: [text: ShapeKind] = [:]\n".to_string();
+        let mut ruled = String::new();
         for ty in all {
             let name = self.name(&ty);
             let kind = self.numbers[&name].0;
             body += &format!("  types[{}] = kind_{kind}()\n", quoted(&name));
+            if let Some(rules) = self.rules(&ty) {
+                ruled += &format!("  rules[{}] = [{rules}]\n", quoted(&name));
+            }
+        }
+        let rules = if ruled.is_empty() { "[:]" } else { "rules" };
+        if !ruled.is_empty() {
+            body += &format!("  var rules: [text: [ShapeRule]] = [:]\n{ruled}");
         }
         let kind = self.numbers[&name].0;
         self.out += &format!(
-            "fn shape_{number}() -> Shape {{\n{body}  return Shape {{ name: {}, kind: kind_{kind}(), types }}\n}}\n",
-            quoted(&name)
+            "fn shape_{number}() -> Shape {{\n{body}  return Shape {{ name: {}, kind: kind_{kind}(), types, rules: {rules} }}\n}}\n",
+            quoted(&name),
         );
     }
 
@@ -710,8 +765,27 @@ impl<'a> Shapes<'a> {
             name: decl.name.clone(),
             file: decl.file,
         };
-        if decl.file != self.home && decl.file < self.texts.len() && !sees.contains(&one) {
+        let own = decl.file == self.home;
+        if !own && decl.file < self.texts.len() && !sees.contains(&one) {
             sees.push(one);
+        }
+        if let DeclKind::Record {
+            rules, defaults, ..
+        } = &decl.kind
+        {
+            let each = rules.iter().flat_map(|it| &it.each);
+            // The second one calls the first.
+            let each = each.flat_map(|it| [it.test, it.broken]);
+            for id in each.chain(defaults.iter().map(|it| it.1)) {
+                let one = Seen {
+                    module: module(self.app, decl.file),
+                    name: made_name(&self.app.decls[id].name),
+                    file: decl.file,
+                };
+                if !sees.contains(&one) {
+                    sees.push(one);
+                }
+            }
         }
     }
 }

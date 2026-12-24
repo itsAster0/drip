@@ -6,7 +6,7 @@ use crate::error::{Error, Span};
 use crate::lower::types::Types;
 use crate::typed::*;
 use drip_code::Type as Raw;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The types and effects that native code needs, those of the plugins first.
 #[derive(Default)]
@@ -265,7 +265,10 @@ impl Reads<'_> {
         for call in all {
             self.at = (decl.file, call.span);
             match &call.kind {
-                EffectKind::Event(ty) => events.push((call.name.clone(), self.ty(ty))),
+                EffectKind::Event(ty) => {
+                    self.makes(ty, &mut HashSet::new());
+                    events.push((call.name.clone(), self.ty(ty)));
+                }
                 EffectKind::Call {
                     inputs,
                     result,
@@ -280,6 +283,7 @@ impl Reads<'_> {
                     let inputs = inputs
                         .map(|it| (it.name.clone(), self.ty(&it.ty)))
                         .collect();
+                    self.makes(result, &mut HashSet::new());
                     let (how, result) = match result {
                         Type::OrError(_, kind) if *kind != self.error => {
                             self.refuse(
@@ -304,6 +308,40 @@ impl Reads<'_> {
             }
         }
         self.native.effects.push(Effect { id, calls, events });
+    }
+
+    /// The rules of a type are looked at where a script makes a record of it.
+    fn makes(&mut self, ty: &Type, seen: &mut HashSet<Id>) {
+        let mut named = vec![];
+        ty.any(&mut |ty| {
+            if let Type::Named(id, _) = ty {
+                named.push(*id);
+            }
+            false
+        });
+        for id in named {
+            if !seen.insert(id) {
+                continue;
+            }
+            match &self.app.decls[id].kind {
+                DeclKind::Record { rules: Some(_), .. } => self.refuse(
+                    "Native code can't make a record with rules, because only scripts look at them",
+                    "let it give a `type` without the rules, and make this one from it",
+                ),
+                DeclKind::Record { fields, .. } => {
+                    for field in fields.iter() {
+                        self.makes(&field.ty, seen);
+                    }
+                }
+                DeclKind::Enum { cases, .. } => {
+                    let values = cases.iter().flat_map(|case| &case.values);
+                    for (_, ty) in values {
+                        self.makes(ty, seen);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     fn refuse(&mut self, why: &str, fix: &str) {

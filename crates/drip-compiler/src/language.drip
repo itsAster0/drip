@@ -38,6 +38,8 @@ pub type Shape {
   kind: ShapeKind
   /// The same for all types inside, also those inside these, by their names. This one is among them.
   types: [text: ShapeKind]
+  /// By the name of each type in `types` that has rules, in their order. Making one of its records gives a `T!`.
+  rules: [text: [ShapeRule]]
 }
 pub enum ShapeKind {
   Nil, Bool, Int, Num, Text, Duration, Time, Date
@@ -62,6 +64,17 @@ pub type ShapeField {
   /// As it's written in the source
   default: text?
   key: bool
+  /// The call that gives the default, such as `trial.default_note_of_Outing()`. The default itself can use what only its own file sees.
+  /// It's `nil` for a field without one, and for one whose default is `nil`.
+  otherwise: text? = nil
+}
+/// `rule back > leave, "Come back after you leave"`
+pub type ShapeRule {
+  /// The names of the fields that it names. Its text belongs to the first one.
+  fields: [text]
+  /// A function that takes these fields, and gives the text when the rule is broken, or `nil`. Made code calls it by this name, such as
+  /// `trial.rule_1_of_Outing(back, leave)`.
+  broken: text
 }
 /// The name of a value is empty when it has none.
 pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
