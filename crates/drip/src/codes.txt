@@ -792,3 +792,9 @@ fn f(from: text, to: text) { move_to(to, from) }
 --- right
 fn move_to(from: text, to: text) { }
 fn f(from: text, to: text) { move_to(from, to) }
+=== W06 This text has no translations
+Only `drip check --texts` says this. The texts in a part, a screen or a toast are for people, so an app in several languages has a `tr` around each.
+--- wrong
+view Save(run: () -> nil) { button("Save") { run() } }
+--- right
+view Save(run: () -> nil) { button(tr("Save")) { run() } }

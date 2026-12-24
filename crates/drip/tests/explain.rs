@@ -1,6 +1,6 @@
 //! Everything that `drip explain` shows is true: the wrong example gives this code and no other, the right one builds.
 
-use drip_compiler::{Source, Texts, build, check, translate};
+use drip_compiler::{Source, Texts, build, check, translate, untranslated};
 use std::collections::BTreeSet;
 
 const CODES: &str = include_str!("../src/codes.txt");
@@ -57,6 +57,10 @@ fn codes(example: &str) -> BTreeSet<&'static str> {
     let mut codes: BTreeSet<&str> = checked.errors.iter().map(|it| it.code).collect();
     if let Some(app) = &mut checked.app {
         codes.extend(translate(app, &texts).iter().map(|it| it.code));
+        // Nobody else has to mark a text.
+        if example.contains("Save(run") {
+            codes.extend(untranslated(app).iter().map(|it| it.code));
+        }
     }
     // Some mistakes only show when it has to run.
     if let Some(app) = &checked.app

@@ -31,7 +31,7 @@ pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use show::Why;
-pub use texts::{IN_TEXTS, Texts, translate};
+pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 
 /// The effect by which a function that was built to run tells what it gave.
 pub const GAVE: &str = "gave";

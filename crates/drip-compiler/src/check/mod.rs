@@ -195,6 +195,8 @@ pub fn check(sources: &[Source]) -> Checked {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
     let good = errors.iter().all(|error| error.warning);
+    // The translators get them in this order, with those of the language at the end.
+    checker.words.sort_by_key(|it| (it.file, it.span.start));
     let app = App {
         files: checker.files,
         decls: checker.decls,

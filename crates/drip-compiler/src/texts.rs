@@ -1,9 +1,11 @@
 //! Texts in several languages: the files `texts/hi.txt`, and which form of a text goes with a number. `docs/languages.md` says
 //! what they look like and why.
 
+use crate::check::walk::{Part as Inside, each_expr, in_block, in_expr};
 use crate::check::{all_of, closest};
 use crate::error::{Error, Span};
-use crate::typed::{App, Language, Part, Words};
+use crate::tree::Binary;
+use crate::typed::*;
 use std::collections::{HashMap, HashSet};
 
 /// One file of the folder `texts`.
@@ -551,6 +553,190 @@ pub fn translate(app: &mut App, files: &[Texts]) -> Vec<Error> {
         });
     }
     errors
+}
+
+/// What a file of a translator lacks.
+pub struct Missing {
+    /// What belongs at the end of the file.
+    pub add: String,
+    /// How many texts that adds, and how many were there without a translation.
+    pub count: usize,
+    pub empty: usize,
+    /// The line of each one that nothing uses any more, and the text.
+    pub unused: Vec<(usize, String)>,
+}
+
+/// Compares a file with the texts of the app. An error is a file with a name that is no language.
+pub fn missing(app: &App, file: Texts) -> Result<Missing, String> {
+    let rule = rule(file.language).filter(|_| file.language != ORIGINAL);
+    let Some((_, forms)) = rule else {
+        return Err(format!("There is no other language `{}`", file.language));
+    };
+    let mut reader = Reader {
+        file: 0,
+        errors: vec![],
+    };
+    let entries = reader.entries(file.text);
+    let there: HashSet<Key> = entries.iter().filter_map(Entry::key).collect();
+    let mut wanted = HashSet::new();
+    let mut out = Missing {
+        add: String::new(),
+        count: 0,
+        empty: 0,
+        unused: vec![],
+    };
+    for of in &app.words {
+        if !wanted.insert(of.key()) || there.contains(&of.key()) {
+            continue;
+        }
+        if !(file.text.is_empty() && out.add.is_empty()) {
+            // One empty line before it, however the file ends.
+            let all = if out.add.is_empty() {
+                file.text
+            } else {
+                &out.add
+            };
+            let ends = all.chars().rev().take_while(|c| *c == '\n').count();
+            out.add += &"\n".repeat(2_usize.saturating_sub(ends));
+        }
+        out.count += 1;
+        out.add += &of.words;
+        if !of.about.is_empty() {
+            out.add += &format!("\n  about {}", of.about);
+        }
+        let names = forms
+            .iter()
+            .map(|it| format!("\n  {} =", it.trim_end_matches('!')));
+        match of.count {
+            Some(_) => out.add.extend(names),
+            None => out.add += "\n  =",
+        }
+        out.add += "\n";
+    }
+    for entry in &entries {
+        if entry.key().is_some_and(|key| !wanted.contains(&key)) {
+            let line = file.text[..entry.original.start].matches('\n').count() + 1;
+            out.unused.push((line, entry.original.text.into()));
+        } else if entry.forms.iter().all(|(_, says)| says.text.is_empty()) {
+            out.empty += 1;
+        }
+    }
+    Ok(out)
+}
+
+/// The plain texts that a view, a screen or a toast of the app gets, as warnings. Those in plugins and tests don't count.
+pub fn untranslated(app: &App) -> Vec<Error> {
+    let mut found: Vec<Error> = vec![];
+    for decl in &app.decls {
+        let from = &app.files[decl.file].from;
+        if *from != From::App {
+            continue;
+        }
+        let body = match &decl.kind {
+            DeclKind::Fn(it) | DeclKind::Screen(it) | DeclKind::View(it) => it.body.as_ref(),
+            DeclKind::On(on) => Some(&on.body),
+            _ => None,
+        };
+        let Some(body) = body else { continue };
+        let mut lets: HashMap<LocalId, &Expr> = HashMap::new();
+        lets_in(Inside::Block(&body.block), &mut lets);
+        each_expr(Inside::Block(&body.block), &mut |value| {
+            let ExprKind::Call(call) = &value.kind else {
+                return;
+            };
+            let Target::Decl(id) = call.to else { return };
+            for (at, input) in call.inputs.iter().enumerate() {
+                if let Some(input) = input
+                    && shows(app, id, at)
+                {
+                    plain_texts(input, &lets, &mut |span| {
+                        if !found
+                            .iter()
+                            .any(|it| (it.file, it.span) == (decl.file, span))
+                        {
+                            found.push(Error {
+                                code: "W06",
+                                warning: true,
+                                file: decl.file,
+                                span,
+                                message: "This text has no translations".into(),
+                                fix: Some("write `tr(..)` around it when people read it".into()),
+                                ..Error::default()
+                            });
+                        }
+                    });
+                }
+            }
+        });
+    }
+    found.sort_by_key(|error| (error.file, error.span.start));
+    found
+}
+
+/// What each `let` stands for.
+fn lets_in<'t>(part: Inside<'t>, lets: &mut HashMap<LocalId, &'t Expr>) {
+    match part {
+        Inside::Expr(value) => in_expr(value, &mut |part| lets_in(part, lets)),
+        Inside::Block(block) => {
+            for statement in &block.statements {
+                if let StmtKind::Let { local, value, .. } = &statement.kind {
+                    lets.insert(*local, value);
+                }
+            }
+            in_block(block, &mut |part| lets_in(part, lets));
+        }
+    }
+}
+
+/// Whether people see this input. The names of an icon and of a person aren't texts to translate.
+fn shows(app: &App, id: Id, input: usize) -> bool {
+    let decl = &app.decls[id];
+    let language = app.files[decl.file].from == From::Language;
+    match &decl.kind {
+        DeclKind::View(it) | DeclKind::Screen(it) => {
+            !language || it.inputs.get(input).is_none_or(|it| it.name != "name")
+        }
+        DeclKind::Fn(_) => language && decl.name == "toast",
+        _ => false,
+    }
+}
+
+/// The places of the texts with letters that this value can be.
+fn plain_texts(value: &Expr, lets: &HashMap<LocalId, &Expr>, found: &mut dyn FnMut(Span)) {
+    let last = |block: &Block, found: &mut dyn FnMut(Span)| {
+        if let Some(value) = &block.value {
+            plain_texts(value, lets, found);
+        }
+    };
+    match &value.kind {
+        ExprKind::Text(pieces) => {
+            let letters =
+                |it: &Piece| matches!(it, Piece::Text(text) if text.contains(char::is_alphabetic));
+            if pieces.iter().any(letters) {
+                found(value.span);
+            }
+        }
+        ExprKind::Local(id) => {
+            if let Some(value) = lets.get(id) {
+                plain_texts(value, lets, found);
+            }
+        }
+        ExprKind::List(all) => all.iter().for_each(|it| plain_texts(it, lets, found)),
+        ExprKind::If {
+            branches,
+            otherwise,
+        } => {
+            let bodies = branches.iter().map(|it| &it.body).chain(otherwise);
+            bodies.for_each(|it| last(it, found));
+        }
+        ExprKind::Match { arms, .. } => arms.iter().for_each(|it| last(&it.body, found)),
+        ExprKind::Some(value) => plain_texts(value, lets, found),
+        ExprKind::Binary(Binary::OrElse, a, b) => {
+            plain_texts(a, lets, found);
+            plain_texts(b, lets, found);
+        }
+        _ => {}
+    }
 }
 
 #[cfg(test)]

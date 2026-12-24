@@ -13,8 +13,8 @@ text(tr("{left} classes left", one: "One class left"))
   a new word. Its input has to be a plain text, as for `needs`, because the build looks for all of them. So `let title = tr("Home")` outside
   of a function is refused too: the build works it out, but the language can change later. Write a function.
 - **The original is English**, `en`. An app that is written in another language works, but `one:` is then only for exactly one.
-- **What isn't marked stays as it is**, such as a name from the server. `drip check --texts` will list the plain texts in parts that
-  `tr` is missing for. An app with one language never sees this.
+- **What isn't marked stays as it is**, such as a name from the server. `drip check --texts` lists the plain texts
+  that parts, screens and toasts get without a `tr`, as W06. It leaves out plugins, tests, and what has no letters. An app with one language never sees this.
 - Two equal texts that mean something else get `about:`, as in `tr("Leave", about: "a day off")`. The translator sees it too.
 - **`one:` is for a single one of the first `int` in the text.** It may leave that number out. The sign doesn't count, so `-1` is a single one too.
 - **The messages of errors need no `tr`**, because an `enum` has no place for one. They are looked up like the others. So are the
@@ -44,7 +44,8 @@ Leave
 - **The build checks** that each translation has the same values in braces, and the forms that its language needs: 2 for English, 6 for
   Arabic. A mistake stops it, and says which lines to add. A form for a single number, such as Arabic's `two`, can leave the number out.
 - A missing translation stops nothing and shows the original. So does an empty one, `=`. One that nothing uses any more does no harm.
-- **`drip texts`** will write the missing ones into each file and name those that nothing uses any more. It deletes none.
+- **`drip texts app.drip`** adds the missing ones at the end of each file, with an empty line for every form of the language, and names those that
+  nothing uses any more. It changes and deletes nothing that is there. `drip texts app.drip hi` begins a new file.
 - **Forms go by the rules of Unicode (CLDR 46)**, for whole numbers. French, Spanish, Italian, Portuguese and Catalan have a form of
   their own for exactly a million, "1 million de fichiers". Nobody is asked for that one, and it gets `other`.
 - **Translations come over the air**, because they are part of the release. A change of one is a change of code, signed and undone in the same way.

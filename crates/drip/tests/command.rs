@@ -665,3 +665,38 @@ fn the_texts_of_the_translators_belong_to_the_app() {
         assert!(text.starts_with(want), "{command}: {text}");
     }
 }
+
+#[test]
+fn texts_writes_what_is_missing() {
+    let app = "fn main() -> text { tr(\"{2} files\", one: \"One file\") }\nview A() { text(\"Hello\") }\n";
+    let old = "Old\n  = Alt\n{2} files\n  one = Eine Datei\n  other = {2} Dateien\n";
+    let files = [("app.drip", app), ("texts/de.txt", old)];
+    let (folder, code, text) = drip("texts-writes", &files, &["texts", "app.drip", "pl"]);
+    assert_eq!(code, 0, "{text}");
+    let read = |name| std::fs::read_to_string(folder.join("texts").join(name)).unwrap();
+    assert!(read("de.txt").starts_with(old));
+    let polish = read("pl.txt");
+    assert!(
+        polish.starts_with("{2} files\n  one =\n  few =\n  many =\n\n"),
+        "{polish}"
+    );
+    assert!(text.starts_with("texts/de.txt:1: nothing uses \"Old\" any more\ntexts/de.txt: "));
+    // The second time there is nothing left to do.
+    let (_, _, text) = drip("texts-writes", &[], &["texts", "app.drip"]);
+    assert!(text.contains("texts/pl.txt: 0 added, "), "{text}");
+    assert_eq!(read("pl.txt"), polish);
+    let (_, code, text) = drip("texts-writes", &[], &["check", "app.drip", "--texts"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.contains("app.drip:2:17: warning W06: This text has no translations"),
+        "{text}"
+    );
+    let (_, code, text) = drip("texts-writes", &[], &["texts", "app.drip", "xx"]);
+    assert_eq!(code, 1);
+    assert!(
+        text.contains("texts/xx.txt: There is no other language `xx`"),
+        "{text}"
+    );
+    let (_, code, _) = drip("texts-none", &files[..1], &["texts", "app.drip"]);
+    assert_eq!(code, 1);
+}

@@ -2,7 +2,9 @@
 
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, Texts, build, build_for, build_to_run, check, translate};
+use drip_compiler::{
+    Source, Texts, build, build_for, build_to_run, check, missing, translate, untranslated,
+};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -798,6 +800,77 @@ fn hindi() -> String {
 fn shown(values: &str) -> String {
     let source = format!("fn main() -> text {{ [{values}].join(\" \") }}");
     run(&source, &[]).trim_matches('"').to_string()
+}
+
+#[test]
+fn missing_translations_are_added_to_the_file() {
+    let (app, _) = app(
+        "enum No { Money \"There is no money left\" }\nfn main(n: int) -> text {\n  let off = tr(\"Off\", about: \"a day off\")\n  \
+         let again = tr(\"Off\", about: \"a day off\")\n  return \"{off}{again}{tr(\"{n} days\", one: \"One day\")}{tr(\"Save \\{x}\\n\\\"now\\\"\")}\"\n}",
+        &[],
+    );
+    let file = |text| {
+        missing(
+            &app,
+            Texts {
+                language: "ru",
+                text,
+            },
+        )
+    };
+    let all = file("").unwrap();
+    let own = "There is no money left\n  =\n\nOff\n  about a day off\n  =\n\n{n} days\n  one =\n  few =\n  many =\n\nSave \\{x}\\n\"now\"\n  =\n";
+    assert!(all.add.starts_with(own), "{}", all.add);
+    assert!(all.add.contains("Try again\n  =\n"));
+    // Everything is there now, but nothing says anything yet.
+    let again = file(&all.add).unwrap();
+    assert_eq!((again.add.as_str(), again.empty), ("", all.count));
+    let old =
+        file("Off\n  about a switch\n  = Выкл\n\nOff\n  about a day off\n  = Выходной").unwrap();
+    assert_eq!(old.unused, [(1, "Off".to_string())]);
+    assert_eq!((old.empty, old.count), (0, all.count - 1));
+    assert!(
+        old.add.starts_with("\n\nThere is no money left\n"),
+        "{:?}",
+        old.add
+    );
+    assert!(
+        missing(
+            &app,
+            Texts {
+                language: "xx",
+                text: ""
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn plain_texts_on_the_screen_are_found() {
+    let text = "screen A(name: text) {\n  let label = if name == \"b\" { \"Yes\" } else { tr(\"No\") }\n  text(\"Hello {name}\")\n  text(\"{name}: 3\")\n  \
+        button(label) { toast(\"Saved\") }\n  icon(\"bell\", about: \"News\")\n  B(title: name ?? \"None\")\n  text(tr(\"Good\"))\n}\n\
+        view B(title: text) { tabs([\"One\", title], 0) { _ => } }\nfn main() { go(A(\"x\")) }\n\
+        test \"a\" { open(A(\"y\")) }";
+    let text = text
+        .replace("name ?? ", "if name == \"\" { name } else { ")
+        .replace("\"None\")", "\"None\" })");
+    let (app, _) = app(&text, &[]);
+    let found = untranslated(&app);
+    let found: Vec<&str> = found
+        .iter()
+        .map(|it| &text[it.span.start..it.span.end])
+        .collect();
+    let want = [
+        "\"Yes\"",
+        "\"Hello {name}\"",
+        "\"Saved\"",
+        "\"News\"",
+        "\"None\"",
+        "\"One\"",
+        "\"x\"",
+    ];
+    assert_eq!(found, want);
 }
 
 #[test]
