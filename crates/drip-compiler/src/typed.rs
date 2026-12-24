@@ -433,6 +433,23 @@ pub struct Function {
     pub does: Does,
 }
 
+impl Function {
+    /// Whether the type of the result says what is private in it, for a function that is made: each `T` that it takes is in there too, and
+    /// a field that is private is so on both sides. The code that was made is checked against that type.
+    pub fn tells_private(&self) -> bool {
+        let given = |it: &Type| self.result.any(&mut |ty| ty == it);
+        let hides = |input: &Input| {
+            input.ty.any(&mut |ty| match ty {
+                Type::Private(_) => true,
+                Type::Named(_, of) => of.is_empty(),
+                Type::Generic(..) => !given(ty),
+                _ => false,
+            })
+        };
+        !self.inputs.iter().any(hides)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub struct Does {
     pub fails: bool,

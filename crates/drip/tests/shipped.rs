@@ -41,3 +41,8 @@ fn passes(app: &str, files: &[&str], plugin: &str, count: usize) {
 fn a_form_does_what_a_person_expects() {
     passes("forms", &["app.drip", "texts/de.txt"], "form", 11);
 }
+
+#[test]
+fn a_copy_is_edited_and_put_back() {
+    passes("editing", &["app.drip"], "edit", 8);
+}

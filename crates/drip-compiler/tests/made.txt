@@ -101,6 +101,34 @@ app:2:27: E090: `shown.show(x)` is private, but this function gives a plain `tex
     |                           ^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
 
+=== Private: a result with the same type in it says itself what is private
+use tools
+type Login { user: text, password: private text }
+fn main() -> text { tools.twice(Login { user: "a", password: "b" }).it.user }
+>>> tools plugin
+pub type Twice<T> { it: T, other: T }
+pub fn twice<T>(of: T) -> Twice<T> made by maker
+fn maker(shape: Shape) -> text { "return Twice \{ it: of, other: of }" }
+--- gives
+"a"
+
+=== Private: such a result can't have it in a field for anything
+use tools
+type Login { user: text, password: private text }
+fn main() -> text { tools.told(Login { user: "a", password: "b" }).said }
+>>> tools plugin
+pub type Told<T> { it: T, said: text }
+pub fn told<T>(of: T) -> Told<T> made by maker
+fn maker(shape: Shape) -> text { "return Told \{ it: of, said: of.password }" }
+--- gives
+tools.told<app.Login>:2:31: E090: `of.password` is private, but the field `said` of `Told` takes a plain `text`
+  2 |   return Told { it: of, said: of.password }
+    |                               ^^^^^^^^^^^
+  app:3:21: `tools` made `tools.told<app.Login>` for this. `drip expand` shows it
+  3 | fn main() -> text { tools.told(Login { user: "a", password: "b" }).said }
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+
 === A name in the way changes nothing
 use shown
 use value

@@ -395,6 +395,9 @@ impl<'a> Checker<'a> {
         let DeclKind::Fn(function) = &self.decls[id].kind else {
             return false;
         };
+        if function.tells_private() {
+            return false;
+        }
         function.inputs.iter().any(|input| {
             let ty = input.ty.fill(id, of);
             ty.any(&mut |ty| matches!(ty, Type::Generic(..))) || self.private_part(&ty).is_some()

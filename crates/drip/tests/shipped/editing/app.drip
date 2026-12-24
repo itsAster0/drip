@@ -1,0 +1,164 @@
+// An app that edits a copy of a record, for tests of `plugins/edit.drip`.
+
+use edit
+
+type Friend { key id: int, name: text }
+type Place { street: text, city: text }
+enum Kind { Plain, With(place: Place, count: int) }
+type Profile {
+  key id: int
+  name: text
+  born: date? = nil
+  home: Place
+  work: Place? = nil
+  kind: Kind = .Plain
+  best: Friend? = nil
+  tags: [text] = []
+  places: [Place] = []
+  by_name: [text: Place] = [:]
+}
+type Login { name: text, pin: private text }
+
+type Span {
+  from: int
+  to: int
+  rule to > from, "Too early"
+}
+
+let ADA = Friend { id: 1, name: "Ada" }
+
+fn profile() -> Profile {
+  return Profile {
+    id: 7
+    name: "Bo"
+    home: Place { street: "First", city: "Goa" }
+    kind: .With(Place { street: "Third", city: "Ooty" }, 2)
+    best: ADA
+    places: [Place { street: "Second", city: "Goa" }]
+    by_name: ["a": Place { street: "Fourth", city: "Goa" }]
+  }
+}
+
+state shown = profile()
+
+screen Change() {
+  state draft = edit.draft_of(shown)
+  column {
+    input(value: draft.now.name, about: "Name") { new => draft.now.name = new }
+    input(value: draft.now.home.city, about: "City") { new => draft.now.home.city = new }
+    button("Save", disabled: !draft.changed()) { shown = draft.commit(shown) else { return } }
+    button("Reset") { draft.reset() }
+    text(if draft.changed() { "Not saved yet" } else { "Saved" })
+    for name in draft.clashes(shown) { text("Somebody else changed {name}") }
+  }
+}
+
+state login = Login { name: "Ada", pin: "1" }
+
+screen Pin() {
+  state draft = edit.draft_of(login)
+  column {
+    text(draft.now.name)
+    input(value: draft.now.pin, secret: true, about: "Pin") { new => draft.now.pin = new }
+    button("Keep", disabled: !draft.changed()) { login = draft.commit(login) else { return } }
+  }
+}
+
+saved kept = edit.draft_of(profile())
+
+fn main() { open(Change()) }
+
+test "a copy is edited, and the record stays" {
+  open(Change())
+  let old = shown
+  write("Cy", by: "Name")
+  write("Agra", by: "City")
+  check(old.name == "Bo" && old.home.city == "Goa")
+  press("Save")
+  check(shown.name == "Cy" && shown.home.city == "Agra" && shown.home.street == "First")
+  check(old.name == "Bo" && shown.id == 7)
+}
+
+test "all that is inside is copied, but not what has a key" {
+  let old = profile()
+  let draft = edit.draft_of(old)
+  check(!draft.changed())
+  draft.now.places[0].city = "Agra"
+  check(old.places[0].city == "Goa" && draft.changed())
+  draft.reset()
+  check(!draft.changed() && draft.now.places[0].city == "Goa")
+  if let place = draft.now.by_name["a"] { place.city = "Agra" }
+  check(draft.changed())
+  draft.reset()
+  if let .With(place, count) = draft.now.kind { place.city = "Agra" }
+  check(draft.changed())
+  check(draft.now.best == old.best)
+}
+
+test "what the other one changed stays" {
+  let old = profile()
+  let draft = edit.draft_of(old)
+  draft.now.name = "Cy"
+  draft.now.home.street = "Fifth"
+  old.name = "Di"
+  old.tags.push("new")
+  old.home.city = "Pune"
+  check(draft.clashes(old) == ["name", "home"])
+  let new = draft.commit(old) else fail
+  check(new.name == "Cy" && new.tags == ["new"])
+  check(new.home.street == "Fifth" && new.home.city == "Pune")
+}
+
+test "both together can break a rule" {
+  let old = Span { from: 1, to: 9 } else fail
+  let draft = edit.draft_of(old)
+  let later = Span { ..old, from: 7 } else fail
+  draft.put(later)
+  let other = Span { ..old, to: 5 } else fail
+  draft.commit(other) else err {
+    check(err.message == "Too early")
+    return
+  }
+  check(false)
+}
+
+test "a private field is edited too" {
+  open(Pin())
+  check(shows("Ada"))
+  write("23", by: "Pin")
+  press("Keep")
+  let is_new = if login.pin == "23" { true } else { false }
+  check(is_new && login.name == "Ada")
+}
+
+test "a draft stays over a restart, and the changes still fit" {
+  earlier {
+    kept.now.name = "Cy"
+    kept.now.home.city = "Agra"
+  }
+  check(kept.changed() && kept.was.name == "Bo")
+  let other = profile()
+  other.tags = ["new"]
+  let new = kept.commit(other) else fail
+  check(new.name == "Cy" && new.home.city == "Agra" && new.tags == ["new"])
+}
+
+test "typing something and taking it back is no change" {
+  open(Change())
+  write("Cy", by: "Name")
+  check(shows("Not saved yet"))
+  write("Bo", by: "Name")
+  check(shows("Saved"))
+}
+
+test "the screen says what somebody else changed" {
+  open(Change())
+  write("Cy", by: "Name")
+  let other = profile()
+  other.name = "Di"
+  other.tags = ["new"]
+  shown = other
+  check(shows("Somebody else changed name") && !shows("Somebody else changed tags"))
+  press("Reset")
+  check(!shows("Somebody else changed name"))
+}

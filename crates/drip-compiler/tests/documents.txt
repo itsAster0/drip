@@ -433,3 +433,8 @@ HERE
 fn send(outing: Outing) { planned.push(outing) }
 state planned: [Outing] = []
 fn main() { open(Plan()) }
+=== editing.md: use edit
+HERE
+type Place { city: text }
+type Profile { key id: int, name: text, home: Place }
+fn main() { open(Change()) }

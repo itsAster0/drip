@@ -11,7 +11,6 @@ later breaks no code.
 | Workers with their own thread | `worker Search { fn find(words: text) -> [int] }` | A script that holds up the screen. Plugins can already use threads |
 | Plugin words in front of a function | `cached(5m) fn rates() -> [Rate]! { }` | Someone who needs it. `cached(5m) { }` as a block works already |
 | Asking whether a field changed during a pause | `let seen = watch(account.balance)`, then `seen.changed`. It counts changes, so going back to the old value counts too | A case that the warning and `source` don't solve. It costs memory and time while running |
-| Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
 | Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
@@ -34,9 +33,8 @@ The owner wants these after steps 5 to 10 and 12 of the [plan](plan.md), before 
 needs something else comes after it:
 
 1. **Tools:** a language server, and replaying events. They help with everything that is written after them.
-2. **Editing a copy**, which a [form](forms.md) needs for something that is saved.
-3. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
-4. **Calls that have to arrive, workers, and sources that stay connected.**
+2. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+3. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
 one makes the language bigger for everybody.
