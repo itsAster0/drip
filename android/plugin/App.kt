@@ -30,6 +30,31 @@ interface Outlet {
     fun trouble(why: String)
 }
 
+/**
+ * Something that the app made with a word of a plugin, such as `job Sync(every: 2h) { }`. [word] is `background.job`, [name] is `main.Sync`, and
+ * [fields] has what is one plain value in its record. One that is `nil` isn't there. A release can bring other fields, so nothing is sure to be.
+ */
+data class Word(val word: String, val name: String, val fields: Map<String, Any?>)
+
+/** The app as something that Android can wake without a screen. The `AppEngine` is one. */
+interface Wakes {
+    /**
+     * Runs what the app made with a word, by the name of the [Word]. It may take [most] milliseconds. [done] hears of it once, on any thread, when
+     * what it saved is on the disk: with null, or with the reason why it didn't work, which can be a text of the app and belongs in no log.
+     */
+    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit)
+
+    companion object {
+        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
+        const val LONGEST = 9 * 60_000L
+    }
+}
+
+/** The `Application` of an app with a plugin that wakes it. Android makes that one first, also when it only starts a service. */
+interface Home {
+    val wakes: Wakes
+}
+
 /** The app that a plugin is in. There is one for each engine. */
 class App(val context: Context) {
     /** The screen of the app while there is one. An engine that works for a job has none. */
@@ -180,6 +205,9 @@ abstract class Plugins(val app: App) {
 
     /** Gives `false` when none of them does this effect. [call] is 0 for one that is only told. It's called on the engine's thread. */
     abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
+
+    /** What the app made with words, once its `main` is over, and again when there are others. */
+    open fun words(words: List<Word>) {}
 
     /** The native views, by their plugin and class, such as `maps.Map`. */
     abstract val views: Map<String, (App) -> PhoneView>

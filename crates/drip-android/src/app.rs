@@ -357,6 +357,7 @@ impl App {
         let hears = Hears::new(&module);
         self.live.load(&mut self.said, module, true);
         self.hears = hears.numbers(&mut self.live.vm);
+        (self.jobs.same, self.jobs.known) = (false, None);
         // They were in code that is gone.
         self.bug = None;
         self.told.clear();
@@ -405,6 +406,7 @@ impl App {
                     Out::Tell { effect, inputs } => self.tell(effect, inputs, phone),
                     Out::Log { text } => self.tell_native(SAID, &[Value::Text(text)], phone),
                     Out::Leave => self.done = true,
+                    Out::Opened { .. } | Out::Closed { .. } => self.jobs.same = false,
                     Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
                         for (_, failure) in self.live.vm.failures() {
                             let bug = failure.to_string();
@@ -662,6 +664,8 @@ pub mod tests {
         pub lefts: usize,
         /// The number of each job that is over, and why it didn't work.
         pub worked: Vec<(u64, Option<String>)>,
+        /// The names of the words, each time that there were others.
+        pub words: Vec<Vec<String>>,
     }
 
     impl Measure for Test {
@@ -692,6 +696,9 @@ pub mod tests {
                 Say::First => self.firsts += 1,
                 Say::Left => self.lefts += 1,
                 Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
+                Say::Words(words) => {
+                    (self.words).push(words.iter().map(|it| it.name.clone()).collect())
+                }
                 Say::Renderer => {
                     self.window = Window::default();
                     self.swaps += 1;

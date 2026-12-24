@@ -283,6 +283,14 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
         let all: Vec<String> = first.into_iter().chain(inputs).collect();
         *out += &format!("    fun {}({})\n", free(&call.name, &TAKEN), all.join(", "));
     }
+    if has_words(names.typed, effect.id) {
+        let list = names.own("List", "kotlin.collections");
+        let word = names.own("Word", "drip.plugin");
+        *out += &format!(
+            "\n    /** What the app made with the words of this plugin: at the start, and whenever there are others. On the engine's thread. */\n    \
+             fun words(words: {list}<{word}>) {{}}\n"
+        );
+    }
     *out += "}\n";
     if effect.events.is_empty() {
         return;
@@ -337,6 +345,18 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
         .collect();
     if !early.is_empty() {
         out += &format!("\n    override fun begins() {{\n{early}    }}\n");
+    }
+    let words = native.effects.iter().enumerate();
+    let words = words.filter(|(_, effect)| has_words(typed, effect.id));
+    let words: String = words
+        .map(|(at, effect)| {
+            let decl = &typed.decls[effect.id];
+            let (name, plugin) = (&decl.name, &typed.files[decl.file].name);
+            format!("        told(\"{name}\") {{ answer{at}.words(words.filter {{ it.word.startsWith(\"{plugin}.\") }}) }}\n")
+        })
+        .collect();
+    if !words.is_empty() {
+        out += &format!("\n    override fun words(words: List<Word>) {{\n{words}    }}\n");
     }
     out += "\n    override fun asked(call: Long, effect: String, inputs: Slots): Boolean {\n        when (effect) {\n";
     for (at, effect) in native.effects.iter().enumerate() {

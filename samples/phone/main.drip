@@ -1,4 +1,6 @@
-// An app that uses the plugins of this folder: it reads a table out of a web page, shows a picture from the web, and shares a line.
+// An app that uses the plugins of this folder: it reads a table out of a web page, also while it's closed, shows a picture from the web, and
+// shares a line.
+use background
 use html
 use http
 use pictures
@@ -17,6 +19,9 @@ fn fetch_marks() -> [Mark]! {
   if answer.status != 200 { fail("The server says {answer.status}") }
   return marks_in(answer.body)
 }
+
+// So the marks are there when somebody opens the app without a network.
+job Refresh(every: 6h, network: true) { marks.get() else fail }
 
 fn marks_in(body: text) -> [Mark] {
   let rows = html.rows(html.read(body), "#marks").filter(row => row.len == 2 && row[0] != "Course")
@@ -66,6 +71,12 @@ test "the marks of a page, one shared, and its picture" {
   check(shows("Physics & more") && shows("7 / 10") && !shows("Points") && photo.value != nil)
   press("Share", by: "Compilers")
   check(calls(Share.send) == 1 && problem == "")
+}
+
+test "the marks come while the app is closed" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  Clock.move(6h)
+  check(calls(Http.get) == 1 && marks.value.len == 2)
 }
 
 test "without a screen to share from, it says so" {

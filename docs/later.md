@@ -38,7 +38,7 @@ needs something else comes after it:
 1. **Saved values that change their type**, because `was` for a new name is there already.
 2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
 3. **Rules on records, and forms**, with the `derive` of [open.md](open.md). Then editing a copy, which a form needs for something that is saved.
-4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background. [Being built](phone.md)
 5. **Calls that have to arrive, workers, and sources that stay connected.**
 
 The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
@@ -139,7 +139,7 @@ wrong. The code here is only an example of how it could look.
 | Nr | Idea | In Mate | Already there | Still needs |
 |---|---|---|---|---|
 | 1 | Another semester on one screen | Grades shows last semester, and the reminders stay on the active one | [Sources](spec.md#sources) with inputs, in a [scope](spec.md#scopes) for the account | Nothing new: a pattern and a test |
-| 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | A plugin that wakes the app at a moment |
+| 2 | One clock for the campus | Countdowns to the next class, exam and meal | `Clock`, `on`, [jobs](spec.md#words-that-make-a-name) | Nothing: [`background`](phone.md#jobs-at-a-moment) wakes the app at a moment |
 | 3 | Downloads that go on in the background | Course files, a few at a time, with one progress for all screens | [Effects](spec.md#effects), `saved` | A native plugin. Files as handles |
 | 4 | Sources that stay connected | Community: posts arrive by themselves and are there offline | `saved source`, the end of a fetch when nobody shows it | A source whose effect answers more than once |
 | 5 | Changes to single fields | One entry and one notification for a new room, mark or attendance | `on courses.changed` with the old and new record | An inbox plugin. A notification plugin |
@@ -205,7 +205,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
-| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. The plugin that wakes the app is missing |
+| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. [Done](phone.md#jobs-at-a-moment) |
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Nothing any more: [effects that nobody waits for](spec.md#effects) work |

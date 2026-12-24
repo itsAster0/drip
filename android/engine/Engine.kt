@@ -9,6 +9,8 @@ import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Slots
+import drip.plugin.Wakes
+import drip.plugin.Word
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -187,7 +189,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      * time, and each may take [most] milliseconds. [done] hears of it once, on any thread, when what the job saved is on the disk: with
      * null, or with the reason why it didn't work. That can be a text of the app, so it's for no log. `false` when the engine is over.
      */
-    fun job(name: String, most: Long = LONGEST, done: (why: String?) -> Unit): Boolean {
+    fun job(name: String, most: Long = Wakes.LONGEST, done: (why: String?) -> Unit): Boolean {
         val number = synchronized(jobs) { (++lastJob).also { jobs[it] = done } }
         // When it's gone from the list, it has heard of the end.
         return tell(Bytes().byte(10).long(number).long(most).text(name)) || synchronized(jobs) { jobs.remove(number) } == null
@@ -312,6 +314,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 left(synchronized(this) { leaving ?: phone.takeIf { it === newest } })
                 phone = nobody
             }
+            10 -> plugins?.words(List(bytes.getInt()) { Word(bytes.text(), bytes.text(), bytes.fields()) })
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
@@ -355,9 +358,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private external fun close(engine: Long)
 
     internal companion object {
-        /** Android gives a job ten minutes, and the engine needs some time to write everything. */
-        const val LONGEST = 9 * 60_000L
-
         init {
             System.loadLibrary("drip")
         }

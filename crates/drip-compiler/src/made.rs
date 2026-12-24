@@ -333,7 +333,8 @@ pub(crate) fn each_value<'t>(decl: &'t Decl, f: &mut dyn FnMut(&'t Expr)) {
         | DeclKind::New(_)
         | DeclKind::Handle(_)
         | DeclKind::Enum { .. }
-        | DeclKind::Answer { .. } => {}
+        | DeclKind::Answer { .. }
+        | DeclKind::StandIn { .. } => {}
     }
     for body in bodies {
         each_expr(Part::Block(&body.block), f);

@@ -47,6 +47,8 @@ pub enum ItemKind {
         with: Option<Path>,
         /// The functions of the effect, when the plugin does them in Drip and not in native code.
         parts: Vec<Fn>,
+        /// `test answer Http { .. }`: only what tests get that don't answer themselves.
+        test: bool,
     },
     Let(Let),
     State(State),

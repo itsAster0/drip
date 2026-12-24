@@ -284,6 +284,8 @@ Android has merged all the libraries into it.
 | A permission that nothing uses | A warning, because the store asks about it |
 | The app supports older Android versions than the plugin | The build fails. `has` can't help, because it's worked out for an app build and not for a phone |
 
+- **What else belongs into the manifest stands in the plugin's own `native/AndroidManifest.xml`**: a service, a receiver, and permissions that go with them. It's the manifest of an ordinary Android
+  library, so Gradle can merge it. `drip native main.drip out AndroidManifest.xml` [merges it without Gradle](native.md#what-android-has-to-know), and `drip release` refuses a manifest in which it's missing.
 - A plugin that only needs what others offer, such as a scanner on top of `camera`, gets their permissions without saying so.
 - The same will hold for `Info.plist` on iPhone.
 

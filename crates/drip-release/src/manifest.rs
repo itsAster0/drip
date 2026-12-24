@@ -14,7 +14,11 @@ pub struct Manifest {
     pub permissions: BTreeSet<String>,
     /// Permissions that the app itself brings, so that others can ask for them. Libraries do this for their own use.
     pub own: BTreeSet<String>,
+    /// The classes that Android itself starts, such as those of a `service`.
+    pub parts: BTreeSet<String>,
 }
+
+const PARTS: &[&str] = &["activity", "service", "receiver", "provider"];
 
 /// The line that asks for a permission.
 pub fn line_for(permission: &str) -> String {
@@ -23,6 +27,15 @@ pub fn line_for(permission: &str) -> String {
 
 impl Manifest {
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_as(bytes, false)
+    }
+
+    /// The one of a plugin, which goes into that of the app, so it has no `package`.
+    pub fn read_library(bytes: &[u8]) -> Result<Self, String> {
+        Self::read_as(bytes, true)
+    }
+
+    fn read_as(bytes: &[u8], library: bool) -> Result<Self, String> {
         // The start of the form that Android packs into an app.
         if bytes.starts_with(&[3, 0, 8, 0]) {
             return Err(
@@ -34,6 +47,7 @@ impl Manifest {
         let mut reader = Reader {
             all: text,
             rest: text.strip_prefix('\u{feff}').unwrap_or(text),
+            library,
         };
         let mut manifest = Manifest {
             oldest: 1,
@@ -46,11 +60,22 @@ impl Manifest {
         Ok(manifest)
     }
 
-    fn take(&mut self, tag: &str, value: &BTreeMap<String, String>) -> Result<(), String> {
+    fn take(
+        &mut self,
+        tag: &str,
+        depth: usize,
+        value: &BTreeMap<String, String>,
+    ) -> Result<(), String> {
         let name = || {
             let name = value.get("android:name").cloned();
             name.ok_or(format!("`{tag}` has no `android:name`"))
         };
+        if depth == 2 {
+            if PARTS.contains(&tag) {
+                self.parts.insert(name()?);
+            }
+            return Ok(());
+        }
         match tag {
             "uses-permission" | "uses-permission-sdk-23" => _ = self.permissions.insert(name()?),
             "permission" => _ = self.own.insert(name()?),
@@ -69,6 +94,7 @@ impl Manifest {
 struct Reader<'a> {
     all: &'a str,
     rest: &'a str,
+    library: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -115,9 +141,10 @@ impl<'a> Reader<'a> {
                         let prefix = prefix.and_then(|(name, _)| name.strip_prefix("xmlns:"));
                         short = prefix.unwrap_or("android").into();
                         let app = values.get("package").cloned();
+                        let app = app.or(self.library.then(String::new));
                         manifest.app = app.ok_or("`manifest` has no `package`")?;
                     }
-                    [_] => {
+                    [_] | [_, "application"] => {
                         // Nearly always it's `android` already.
                         let values = values.into_iter().map(|(name, value)| {
                             let name = match name.split_once(':') {
@@ -129,7 +156,7 @@ impl<'a> Reader<'a> {
                             };
                             (name, value)
                         });
-                        manifest.take(tag, &values.collect())?;
+                        manifest.take(tag, open.len(), &values.collect())?;
                     }
                     _ => {}
                 }
@@ -260,6 +287,9 @@ mod tests {
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application android:label="Mate &lt;3">
         <meta-data android:name="x" android:value=">" />
+        <receiver android:name="plugin.background_android.Moments" android:exported="false">
+            <meta-data android:name="too.DEEP" />
+        </receiver>
         <!-- Not a permission of the app. -->
         <uses-permission android:name="too.DEEP" />
         <![CDATA[ <uses-permission android:name="only.TEXT" /> ]]>
@@ -282,6 +312,7 @@ mod tests {
                 "a.BC&",
             ]),
             own: set(&["in.vitap.mate.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"]),
+            parts: set(&["plugin.background_android.Moments"]),
         };
         assert_eq!(Manifest::read(MERGED.as_bytes()), Ok(want.clone()));
         let windows = format!("\u{feff}{}", MERGED.replace('\n', "\r\n"));
@@ -293,6 +324,11 @@ mod tests {
         assert_eq!(Manifest::read(other.as_bytes()), Ok(want));
         let foreign = MERGED.replace("android:minSdkVersion", "tools:minSdkVersion");
         assert_eq!(Manifest::read(foreign.as_bytes()).unwrap().oldest, 1);
+        let library =
+            "<manifest><application><service android:name='a.B' /></application></manifest>";
+        assert!(Manifest::read(library.as_bytes()).is_err());
+        let library = Manifest::read_library(library.as_bytes()).unwrap();
+        assert_eq!(library.parts, set(&["a.B"]));
         let demo = include_bytes!("../../../android/demo/AndroidManifest.xml");
         assert_eq!(Manifest::read(demo).unwrap().app, "drip.demo");
     }

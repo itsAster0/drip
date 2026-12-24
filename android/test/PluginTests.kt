@@ -4,6 +4,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
+import android.app.job.JobInfo
+import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -19,6 +21,7 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import plugin.background_android.Plans
 import plugin.http.Page
 import plugin.http.PageKind
 import plugin.http_android.HttpAnswer
@@ -62,6 +65,18 @@ private fun World.system(button: String) {
     fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
     until("Android's $button") { found() != null }
     check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+}
+
+private val World.scheduler get() = activity.getSystemService(JobScheduler::class.java)
+
+/** What Android has planned for this job. */
+private fun World.planned(name: String) = scheduler.allPendingJobs.filter { it.extras.getString("job") == "wakes.$name" }
+
+/** Lets Android begin a job now, without waiting for its time or for the network. */
+private fun World.begins(job: JobInfo) {
+    val said = runner.uiAutomation.executeShellCommand("cmd jobscheduler run -f drip.demo ${job.id}")
+    val words = android.os.ParcelFileDescriptor.AutoCloseInputStream(said).use { it.readBytes().decodeToString() }
+    check("Running job" in words) { words }
 }
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
@@ -259,5 +274,79 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         press("Look")
         shows("I can see")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "background_android knows the next time of a day, whatever the clock did" to {
+        fun time(text: String) = java.time.ZonedDateTime.parse(text).toInstant().toEpochMilli()
+        /** When a job at eight in the morning is next, in the zone of [now]. */
+        fun next(ran: String, now: String, at: Long = 8 * 60): String {
+            val zone = java.time.ZonedDateTime.parse(now).zone
+            return java.time.Instant.ofEpochMilli(Plans.daily(at * 60_000, time(ran), time(now), zone)).atZone(zone).toLocalDateTime().toString()
+        }
+        val delhi = "+05:30[Asia/Kolkata]"
+        val berlin = "+01:00[Europe/Berlin]"
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T08:00:01$delhi"), "it just ran")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-25T08:20:00$delhi"), "a late alarm")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T07:00:00$delhi"), "after days without power")
+        same("2026-12-25T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T09:00:00$delhi"), "after days without power, an hour late")
+        same("2026-12-26T08:00", next("2026-12-20T08:00:01$delhi", "2026-12-25T21:00:00$delhi"), "the next is closer than the one that was missed")
+        same("2026-12-25T23:50", next("2026-12-25T00:30:00$delhi", "2026-12-25T00:30:00$delhi", 23 * 60 + 50), "it ran after midnight for the day before")
+        // The same moment is half past three in the morning there.
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2026-12-24T03:30:02$berlin"), "a flight to the west")
+        same("2026-12-25T08:00", next("2026-12-24T08:00:01$berlin", "2026-12-25T10:00:00$delhi"), "a flight to the east, over the time")
+        same("2025-12-25T08:00", next("2026-12-24T08:00:01$delhi", "2025-12-24T09:00:00$delhi"), "a clock that was a year ahead")
+        // In the night to the 29th of March, there is no half past two.
+        same("2027-03-28T03:30", java.time.Instant.ofEpochMilli(Plans.daily(9_000_000, time("2027-03-27T02:30:01$berlin"), time("2027-03-27T12:00:00$berlin"), java.time.ZoneId.of("Europe/Berlin"))).atZone(java.time.ZoneId.of("Europe/Berlin")).toLocalDateTime().toString())
+    },
+
+    "wakes: a job runs at its moment, also while the app is closed" to {
+        until("the plan") { planned("Often").size == 1 }
+        val often = planned("Often").single()
+        same(listOf<Any>(true, 900_000L, true, JobInfo.NETWORK_TYPE_ANY), often.run {
+            @Suppress("DEPRECATION")
+            listOf<Any>(isPeriodic, intervalMillis, isPersisted, networkType)
+        }, "every 15 minutes")
+        press("Never")
+        press("Later")
+        shows("done later")
+        restart {
+            begins(often)
+            until("the job without the app") { "often" in java.io.File(activity.filesDir, "saved").walk().filter { it.isFile }.joinToString { it.readBytes().decodeToString() } }
+        }
+        shows("done later often")
+        // Opening the app again doesn't begin its time anew.
+        same(1, planned("Often").size)
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: one that fails comes again, and one that runs isn't started twice" to {
+        press("Stubborn")
+        until("the first try") { planned("Stubborn").singleOrNull()?.let { it.backoffPolicy == JobInfo.BACKOFF_POLICY_EXPONENTIAL } == true }
+        // Android would wait for half a minute.
+        android.os.SystemClock.sleep(1000)
+        begins(planned("Stubborn").single())
+        shows("done stubborn")
+        until("the end") { planned("Stubborn").isEmpty() }
+        press("Slow")
+        until("the slow one") { planned("Slow").size == 1 }
+        android.os.SystemClock.sleep(500)
+        begins(planned("Slow").single())
+        shows("done stubborn slow")
+        android.os.SystemClock.sleep(4000)
+        same(true, main { renderer.view.words() }.contains("done stubborn slow"), "it ran once")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "wakes: to the minute only when the user allows it" to {
+        fun allow(how: String) = runner.uiAutomation.executeShellCommand("appops set drip.demo SCHEDULE_EXACT_ALARM $how").close()
+        val alarms = activity.getSystemService(android.app.AlarmManager::class.java)
+        allow("deny")
+        until("the no") { !alarms.canScheduleExactAlarms() }
+        press("Exactly")
+        until("the reason") { renderer.view.words().any { it.startsWith("problem ") && it.length > 10 } }
+        allow("allow")
+        until("the yes") { alarms.canScheduleExactAlarms() }
+        press("Exactly")
+        shows("done later")
     },
 )

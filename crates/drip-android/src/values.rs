@@ -2,6 +2,7 @@
 //! `android/README.md` has the table.
 
 use drip_code::border::Value;
+use drip_engine::live::Word;
 use drip_engine::release::Want;
 use std::time::Duration;
 
@@ -74,6 +75,9 @@ pub enum Say<'a> {
     First,
     /// A job is over, and what it saved is on the disk. `why` it didn't work can be a text of the app, so it's for no log.
     Worked { number: u64, why: Option<&'a str> },
+    /// What the app made with words, for the plugins that brought them. First when `main` is over, and again when others are there. One in
+    /// several scopes is there once.
+    Words(&'a [Word]),
     /// The user has left, and everything is on the disk. The engine goes on for its jobs, and shows nothing until the next [`Say::Renderer`].
     Left,
 }
@@ -133,6 +137,19 @@ pub fn write(say: &Say) -> Vec<u8> {
             put_text(&mut out, why.unwrap_or_default());
         }
         Say::Left => out.push(9),
+        Say::Words(words) => {
+            out.push(10);
+            put_count(&mut out, words.len());
+            for word in *words {
+                put_text(&mut out, &word.word);
+                put_text(&mut out, &word.name);
+                put_count(&mut out, word.fields.len());
+                for (name, value) in &word.fields {
+                    put_text(&mut out, name);
+                    put(&mut out, value);
+                }
+            }
+        }
     }
     out
 }

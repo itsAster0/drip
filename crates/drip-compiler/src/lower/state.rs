@@ -906,14 +906,20 @@ impl<'t> Lower<'t> {
         if self.test && self.is_language(id, "Phone") {
             return (self.zeros(&result), result);
         }
+        if self.test && self.effect_name(id, at) == "Clock.wake" {
+            // Only whoever runs the test does it.
+            let name = drip_code::needs::TELL.to_string() + "Clock.wake";
+            self.tell(name, given.concat(), vec![]);
+            return (vec![], result);
+        }
         if self.test {
             let function = self.function(Key::Asked(Asked::Effect(id, at)));
             let slots = self.call_function(function, given.concat(), &result);
             return (slots, result);
         }
         let name = self.effect_name(id, at);
-        if name == "Clock.move" {
-            self.cannot(span, "`Clock.move` works only in a test", "");
+        if matches!(&*name, "Clock.move" | "Clock.wake") {
+            self.cannot(span, format!("`{name}` works only in a test"), "");
         }
         let answer = self.app.answer_of(id, at);
         let answer = answer.map(|it| (it, self.function(Key::Decl(it, [].into()))));
@@ -1409,8 +1415,8 @@ impl<'t> Lower<'t> {
         if !told {
             // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
             let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
-            with.extend(shown);
-            self.ask(name, with, &Type::Nil);
+            with.extend(shown.clone());
+            self.ask(name.clone(), with, &Type::Nil);
         }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
@@ -1419,6 +1425,17 @@ impl<'t> Lower<'t> {
 
         self.begin(missing);
         match asked {
+            Asked::Effect(id, at) if self.app.stand_in(*id, *at).is_some() => {
+                let part = self.app.stand_in(*id, *at).expect("it's there");
+                if !told {
+                    let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
+                    with.extend(shown);
+                    self.ask(name, with, &Type::Nil);
+                }
+                let function = self.function(Key::Decl(part, [].into()));
+                let slots = self.call_function(function, inputs, result);
+                self.give(slots);
+            }
             Asked::Effect(..) => match &*self.asked_name(asked) {
                 // The time belongs to whoever runs the test.
                 name @ ("Clock.now" | "Clock.move") => {

@@ -1,0 +1,116 @@
+#!/bin/sh
+# Jobs on a phone that restarts, gets a new version of the app, and has its clock and its time zone changed, on the emulator. Nobody opens the
+# app in between, so what runs was woken by Android. It reads what the app saved, for which the emulator has to allow `adb root`. Run tools/apk
+# before. Takes about four minutes, most of it the restart and waiting for moments. `restart`, `update` or `clock` runs one part.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+seen=$(mktemp)
+part=${1:-all}
+so_far=
+zone=$($adb shell getprop persist.sys.timezone)
+auto=$($adb shell settings get global auto_time)
+trap 'back; rm -f "$seen"' EXIT
+
+# The clock and the zone as they were.
+back() {
+  $adb shell "cmd alarm set-timezone ${zone:-GMT}; cmd alarm set-time $(date +%s)000; settings put global auto_time $auto" > /dev/null 2>&1 || true
+}
+wrong() {
+  echo "WRONG: $1"
+  $adb logcat -d -s drip AndroidRuntime:E | tail -20
+  $adb shell dumpsys alarm | grep -A3 "drip.demo" | head -20
+  exit 1
+}
+ready() {
+  for _ in $(seq 180); do
+    [ "$($adb shell getprop sys.boot_completed 2> /dev/null)" = 1 ] && return
+    sleep 1
+  done
+  wrong "the phone doesn't start"
+}
+# Right after a start, the connection can break off.
+root() {
+  for _ in $(seq 20); do
+    $adb wait-for-device
+    [ "$($adb shell id -u 2> /dev/null)" = 0 ] && return
+    $adb root > /dev/null 2>&1 || true
+    sleep 1
+  done
+  wrong "this phone allows no \`adb root\`"
+}
+starts() { $adb shell am start -W -n drip.demo/.DemoActivity --es app wakes > /dev/null; }
+taps() {
+  for _ in $(seq 20); do
+    $adb shell 'uiautomator dump /data/local/tmp/seen.xml > /dev/null 2>&1; cat /data/local/tmp/seen.xml; rm -f /data/local/tmp/seen.xml' > "$seen"
+    place=$(tr '>' '\n' < "$seen" | sed -n "s/.*text=\"$1\".*bounds=\"\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]\".*/\1 \2 \3 \4/p" | head -1)
+    if [ "$place" ]; then
+      set -- $place
+      $adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
+      return
+    fi
+  done
+  wrong "there is no button \"$1\""
+}
+# As a user leaves it, and then Android needs the memory.
+closes() {
+  $adb shell input keyevent KEYCODE_HOME
+  sleep 2
+  $adb shell 'kill -9 $(pidof drip.demo)'
+  sleep 1
+  [ -z "$($adb shell pidof drip.demo)" ] || wrong "the app is still there"
+}
+# All that ran so far. A job is over when that is on the disk.
+done_so_far() { $adb shell 'strings /data/data/drip.demo/files/saved/saved' | tr -d '\r' | grep '^ ' | tail -1; }
+runs() { # seconds to wait until all of $so_far ran
+  for _ in $(seq "$1"); do
+    if [ "$(done_so_far)" = "$so_far" ]; then
+      # A second time would come right after the first.
+      sleep 3
+      break
+    fi
+    sleep 1
+  done
+  rests
+}
+rests() { [ "$(done_so_far)" = "$so_far" ] || wrong "\"$(done_so_far)\" ran, and not \"$so_far\""; echo "  so far:$so_far"; }
+clock() { $adb shell cmd alarm set-time "$1"000 > /dev/null; }
+
+root
+$adb shell settings put global auto_time 0
+$adb shell cmd alarm set-timezone Asia/Kolkata
+$adb shell pm clear drip.demo > /dev/null
+
+if [ "$part" != update ] && [ "$part" != clock ]; then
+  echo "The phone restarts, and is off when the moment comes"
+  starts; taps "In 30 seconds"; closes
+  $adb reboot; sleep 5; $adb wait-for-device; ready
+  root
+  so_far=" later"; runs 90
+fi
+
+if [ "$part" != restart ] && [ "$part" != clock ]; then
+  echo "A new version of the app comes before the moment"
+  starts; taps "In 30 seconds"; closes
+  $adb install -r out/demo.apk > /dev/null
+  so_far="$so_far later"; runs 75
+fi
+
+if [ "$part" != restart ] && [ "$part" != update ]; then
+  echo "The clock goes to half a minute before eight, two days later"
+  starts; closes
+  # 02:30 in London is eight in the morning in Kolkata.
+  eight=$((($(date +%s) / 86400 + 2) * 86400 + 9000))
+  clock $((eight - 30))
+  so_far="$so_far digest"; runs 75
+  echo "A flight to where it's eight once more"
+  $adb shell cmd alarm set-timezone Asia/Dubai; clock $((eight + 5405))
+  sleep 8; rests
+  echo "The clock is set back by a day, to eight there"
+  clock $((eight + 5405 - 86400))
+  sleep 8; rests
+  echo "Three days later, at nine"
+  clock $((eight + 5400 + 3 * 86400 + 3600))
+  so_far="$so_far digest"; runs 45
+fi
+echo "All of it worked"

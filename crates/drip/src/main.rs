@@ -32,7 +32,7 @@ drip show <file> [test]                    Shows the screen of an app as text: w
                                            A part of the test's name is enough
 drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
-drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
+drip native <file> <folder> [manifest]     Writes the types and interfaces for the native code of an app's plugins, and its manifest with theirs
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
@@ -92,7 +92,9 @@ fn main() -> ExitCode {
         ("profile", [file]) => Some(run::profile(file, None)),
         ("profile", [file, test]) => Some(run::profile(file, Some(test))),
         ("build", [file, to]) => Some(run::build(file, to)),
-        ("native", [file, to]) => Some(native::write(file, to)),
+        ("native", [file, to, own @ ..]) if own.len() < 2 => {
+            Some(native::write(file, to, own.first().copied()))
+        }
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
         ("bug", [file, report]) => Some(run::bug(file, report)),
         ("test", [_, ..]) => Some(run::test(&rest)),

@@ -232,6 +232,8 @@ struct Scripts<'a> {
     views: BTreeMap<String, usize>,
     /// The permissions that a part of an effect needs, or a native view.
     permissions: HashMap<Needs, Vec<String>>,
+    /// The permissions that the plugins themselves bring.
+    brought: BTreeSet<String>,
     native: BTreeMap<String, Name>,
     /// Which line each instruction comes from, for each module that was made.
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
@@ -261,6 +263,7 @@ impl<'a> Scripts<'a> {
             doers,
             views: code.views,
             permissions: HashMap::new(),
+            brought: BTreeSet::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
             lines: RefCell::default(),
         };
@@ -286,6 +289,27 @@ impl<'a> Scripts<'a> {
                 "The plugin `{name}` needs Android {oldest}, and the app also runs on {}\n  Fix: write `android:minSdkVersion=\"{oldest}\"` in AndroidManifest.xml, or take the plugin out",
                 manifest.oldest
             )));
+        }
+        if let Some((at, part)) = native::manifest_of(native).map_err(one)? {
+            let missing = |all: &BTreeSet<String>, of: &BTreeSet<String>| {
+                all.difference(of).cloned().collect::<Vec<_>>()
+            };
+            let mut missing = [
+                missing(&part.permissions, &manifest.permissions),
+                missing(&part.parts, &manifest.parts),
+            ]
+            .concat();
+            // `drip native` has no manifest to look at yet.
+            if !missing.is_empty() && !manifest.app.is_empty() {
+                missing.sort();
+                return Err(one(format!(
+                    "The plugin `{name}` needs what is in {}, and AndroidManifest.xml has no {}\n  \
+                     Fix: let the build of the app merge the `AndroidManifest.xml` that `drip native` writes",
+                    at.display(),
+                    missing.join(", ")
+                )));
+            }
+            self.brought.extend(part.permissions);
         }
         for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
             let all = self.permissions.entry(part).or_default();
@@ -465,8 +489,10 @@ impl<'a> Scripts<'a> {
         }
         let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
         let idle = manifest.permissions.iter();
-        let idle = idle
-            .filter(|it| !used.contains(it) && !manifest.own.contains(*it) && *it != FOR_UPDATES);
+        let idle = idle.filter(|it| {
+            let known = used.contains(it) || manifest.own.contains(*it);
+            !known && !self.brought.contains(*it) && *it != FOR_UPDATES
+        });
         let idle = idle.map(|it| {
             format!(
                 "Warning: the app has the permission {it}, and nothing in its scripts uses it. The store will ask why\n  \

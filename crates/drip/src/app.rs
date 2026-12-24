@@ -145,7 +145,7 @@ impl App {
             let items = read(&text).file.items;
             if items
                 .iter()
-                .any(|item| matches!(item.kind, ItemKind::Answer { .. }))
+                .any(|item| matches!(item.kind, ItemKind::Answer { test: false, .. }))
             {
                 self.add(&path, true)?;
                 let picks = folder.join("app.drip");

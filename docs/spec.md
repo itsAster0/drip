@@ -871,6 +871,7 @@ answer Http
 - **What was told starts when the event that told it pauses or ends**, so never after a bug or `else undo` before that. Work in Drip belongs to
   the `scope` that told it, such as `Account`, and ends when that one closes. A screen isn't one: what a tap told goes on when its screen closes.
 - **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+- **[`test answer`](#a-stand-in-for-tests) stands in for the native code in tests.** It's no answer in the app.
 - **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
   engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
@@ -896,6 +897,28 @@ answer Track {
 }
 ```
 
+### A stand-in for tests
+
+```
+// In the plugin `background`, beside the effect
+pub effect Jobs { plan(name: text, at: time?) }
+test answer Jobs { plan(name: text, at: time?) { Clock.wake(name, at) } }
+```
+
+- **It answers each function of the effect in every test of an app** that says no other `answer(..)` for it. So whoever uses the plugin tests what comes of a call, and not only that there
+  was one. The plugin can have functions for tests to ask it, such as which notifications are there.
+- It stands in the file of the effect, has every function, and may use state. Each test begins with new state.
+- **Only `drip test` and the other commands of the computer have it.** It's in no module for a phone, and neither is a state that nothing else uses.
+- What the language waits for inside of it, such as `wait`, isn't possible where nobody waits for the function.
+- **`Clock.wake(name, at)` is the alarm of a test:** when `Clock.move` gets there, the word with this name runs. Another moment takes the place of the last, and `nil` takes it away. It works only in
+  tests and in a stand-in.
+
+| Decision | Reason |
+|---|---|
+| Written by the plugin, and not by each app | The plugin knows what the phone would do. Apps would each write their own idea of it |
+| `test` in front of `answer`, and no plugin of its own for tests | It has to match the effect, so it stands next to it. Nobody has to install or pick anything |
+| `answer(Jobs.plan, ..)` in a test still counts first | A test of what happens when the phone says no needs only that line |
+
 ### Words that make a name
 
 ```
@@ -909,6 +932,8 @@ job CheckForChanges(every: 2h) { sync() }
 // The same thing without the word
 let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
 ```
+
+- **The name that the word gets is the whole one**, with the file: `main.CheckForChanges`. So `CheckForChanges.name` is what the phone knows it by, and two files can have the same.
 
 - **Every new word has this one shape:** `word Name(inputs) { body }`. A plugin can't change how code is
   read, so the editor, the formatter and the build understand it without running the plugin.
@@ -1099,7 +1124,8 @@ test "a like without network goes back" {
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
   [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
-  `every`. One that fails is tried again when it's due the next time.
+  `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
+  An `at` is a time of day, and the days of a test are in UTC.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing

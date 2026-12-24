@@ -24,6 +24,18 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn words(&mut self, out: &mut impl Outside) -> Vec<Word> {
         let mut words = Vec::new();
         let version = self.versions[0].number;
+        for (name, scope) in self.word_places() {
+            if self.run_told(out, version, name, scope, &[]) {
+                words.extend(self.told_word(scope));
+            }
+        }
+        self.views.forget_told();
+        words
+    }
+
+    /// The start that tells each word, and the scope it's in. While these stay the same, so do the words, because they read no state.
+    pub fn word_places(&mut self) -> Vec<(u32, u64)> {
+        let mut places = Vec::new();
         for at in 0.. {
             let name = self.vm.name(&format!("word {at}"));
             let Some(kind) = self.versions[0].start(name).map(|it| it.kind) else {
@@ -35,14 +47,9 @@ impl<I: Interpreter + Draws> Live<I> {
                 let open = self.scopes().filter(|it| it.1 == kind);
                 open.map(|it| it.0).collect()
             };
-            for scope in scopes {
-                if self.run_told(out, version, name, scope, &[]) {
-                    words.extend(self.told_word(scope));
-                }
-            }
+            places.extend(scopes.into_iter().map(|scope| (name, scope)));
         }
-        self.views.forget_told();
-        words
+        places
     }
 
     /// The word that a start just told.

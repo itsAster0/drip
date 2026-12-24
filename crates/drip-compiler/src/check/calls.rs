@@ -732,7 +732,9 @@ impl<'a> Checker<'a> {
             // It's reported where the word is declared.
             return wrong(span);
         }
-        let text = ExprKind::Text(vec![Piece::Text(name.text.clone())]);
+        // The one that the engine tells the plugin, so that no other file has the same.
+        let whole = format!("{}.{}", self.files[self.ctx.file].name, name.text);
+        let text = ExprKind::Text(vec![Piece::Text(whole)]);
         let me = expr(text, Type::Text, name.span);
         let given = self.apply(&sig, Some(me), &it.inputs, Some(&it.body), None, span);
         call(Target::Decl(id), given, None, span)

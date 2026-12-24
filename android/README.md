@@ -35,7 +35,7 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
 - **An app keeps one [`AppEngine`](engine/AppEngine.kt).** `open` gives an activity its engine, `leave` takes it back when the user is gone, and `job` runs a job [without a screen](../docs/native.md#an-engine-without-a-screen)
-  or next to it.
+  or next to it. An app with a plugin that wakes it keeps that in its `Application`, which is then a [`Home`](../docs/native.md#a-plugin-that-wakes-the-app), as [DemoApp](demo/DemoApp.kt) is.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
   the app without a word.
 - A bug of a script stops only its task. `trouble` tells it as `bug Range 1:2 ..`, and names no value of the user.
@@ -79,6 +79,7 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
 | `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
+| `tools/android-wakes` | Jobs over a restart of the phone, an update of the app, another clock and another time zone. Run `tools/apk` before |
 | `tools/android-edit app.drip` | Shows an app on the emulator, and [each edit of it](../docs/live.md#an-edit-on-the-phone) while it runs. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 

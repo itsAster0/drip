@@ -6,7 +6,7 @@ use crate::engine::Phone;
 use crate::values::{Job, Say};
 use drip_code::border::Value;
 use drip_engine::live::{End, Out};
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::time::Duration;
 
 #[derive(Default)]
@@ -15,6 +15,10 @@ pub struct Jobs {
     now: Option<Works>,
     /// The task of `main` until it's over. Before that, the scope of a job may not be open yet.
     pub main: Option<u64>,
+    /// Whether no other scope is open and no other version is here since the phone heard of the words.
+    pub same: bool,
+    /// Where the words are that the phone knows. `None` before it heard of them.
+    pub known: Option<Vec<(u32, u64)>>,
 }
 
 /// The one that runs.
@@ -78,8 +82,26 @@ impl App {
         }
     }
 
+    /// A plugin plans what the app has now. One that is gone from the app would wake it for nothing.
+    fn tell_words(&mut self, phone: &mut dyn Phone) {
+        if self.jobs.main.is_some() || std::mem::replace(&mut self.jobs.same, true) {
+            return;
+        }
+        let places = self.live.word_places();
+        if self.jobs.known.as_ref() == Some(&places) {
+            return;
+        }
+        let mut words = self.live.words(&mut self.said);
+        self.settle(phone);
+        self.jobs.known = Some(places);
+        let mut names = BTreeSet::new();
+        words.retain(|it| names.insert(it.name.clone()));
+        phone.say(&Say::Words(&words));
+    }
+
     /// Begins the job that is next, and ends one that takes too long. Comes after all that happened.
     pub fn work(&mut self, phone: &mut dyn Phone) {
+        self.tell_words(phone);
         loop {
             if self.jobs.now.is_none() {
                 let Some(job) = self.jobs.waiting.pop_front() else {
@@ -243,6 +265,28 @@ pub mod tests {
         assert!(runs.shows("log begins "));
         asks(&mut runs, 2, "Quick");
         assert_eq!(worked(&mut runs), [(2, None)]);
+    }
+
+    #[test]
+    fn the_phone_hears_which_words_there_are() {
+        let mut runs = Runs::of(&module_with(JOBS, MORE));
+        assert_eq!(runs.phone.words, [[""; 0]; 0], "`main` isn't over");
+        runs.wait(1_000);
+        let top = ["main.Slow", "main.Quick", "main.Fails", "main.Bug"];
+        let all = [&top[..], &["main.Sync"]].concat();
+        assert_eq!(runs.phone.words, std::slice::from_ref(&all));
+        // Two accounts have the same job, and the phone plans it once.
+        runs.press("In");
+        asks(&mut runs, 1, "Quick");
+        runs.phone.words.clear();
+        runs.press("Out");
+        runs.wait(0);
+        assert_eq!(runs.phone.words, [top]);
+        runs.press("In");
+        runs.wait(0);
+        assert_eq!(runs.phone.words[1], all);
+        asks(&mut runs, 2, "Quick");
+        assert_eq!(runs.phone.words.len(), 2, "nothing is told twice");
     }
 
     #[test]

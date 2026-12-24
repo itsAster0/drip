@@ -801,7 +801,8 @@ impl<'t> Scan<'_, '_, 't> {
             DeclKind::New(_)
             | DeclKind::Handle(_)
             | DeclKind::Enum { .. }
-            | DeclKind::Answer { .. } => {}
+            | DeclKind::Answer { .. }
+            | DeclKind::StandIn { .. } => {}
         }
     }
 
@@ -879,6 +880,7 @@ impl Checker<'_> {
             }
         }
         self.answered_can_pause();
+        self.stand_ins_wait();
         self.saved_in_rows();
         self.same_drag();
         self.drawn_by_behaviors();
@@ -1336,6 +1338,34 @@ impl Checker<'_> {
                 format!("`{name}` never pauses, so a test can't answer for it"),
                 "call it as it is, or answer the effect that it depends on",
             );
+        }
+    }
+
+    /// Nobody waits for what is only told, also not in a test.
+    fn stand_ins_wait(&mut self) {
+        let mut found = vec![];
+        for decl in &self.decls {
+            let DeclKind::StandIn { effect, parts } = &decl.kind else {
+                continue;
+            };
+            let DeclKind::Effect { calls, .. } = &self.decls[*effect].kind else {
+                continue;
+            };
+            for (call, part) in calls.iter().zip(parts) {
+                let told = matches!(call.kind, EffectKind::Call { told: true, .. });
+                if let (true, &Some(part)) = (told, part)
+                    && self.does(part, Act::Pause)
+                {
+                    found.push(part);
+                }
+            }
+        }
+        for id in found {
+            let (decl, notes) = (&self.decls[id], self.way_to(id, Act::Pause));
+            let (file, span) = (decl.file, decl.span);
+            let message = format!("Nobody waits for `{}`, so it can't pause", decl.name);
+            let fix = "do what takes no time here, or give the function of the effect a result";
+            self.error_in(file, "E087", span, message, fix).notes = notes;
         }
     }
 

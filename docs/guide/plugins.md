@@ -39,4 +39,7 @@ view ScanButton() {
   says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
   `permission: "android.permission.CAMERA" for Camera.scan`.
 
+- Work without a screen is a `job` of the plugin `background`: `job Sync(every: 6h, network: true) { }`, `job Digest(at: 8h) { }`, or `Jobs.plan(Remind.name, at: time)` for once.
+  Times are about, unless it's `Jobs.plan_exactly`. See [phone.md](../phone.md).
+
 `drip guide extend` says what a plugin can add, and how to write one.

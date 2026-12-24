@@ -1038,6 +1038,9 @@ pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.
   move(by: duration) -> nil
+  /// Only for the stand-in of a plugin that wakes the app: at this moment the test runs what a word made, such as `Sync.name`. A new moment
+  /// takes the place of the one before, and `nil` takes it away. One that fails is tried again after 30 seconds, then after twice as long.
+  wake(word: text, at: time?)
 }
 pub effect Random {
   /// From `from` to before `to`, as in `for i in from..to`.

@@ -129,6 +129,8 @@ pub(crate) enum Node<'a> {
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
     Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
+    /// `test answer Jobs { .. }`
+    StandIn(&'a tree::Path, &'a [tree::Fn]),
 }
 
 /// The declarations of the language that the compiler has to know about.
