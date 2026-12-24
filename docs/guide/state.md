@@ -27,7 +27,8 @@ view Settings() {
 - A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
 - To rename one without losing what people chose, leave the old line there and start the new one with it: `saved compact = small_rows`.
-  Then only the new one is set. `drip release` stops when a name is gone.
+  Then only the new one is set. The first start writes the value under the new name, so the old line can go in a later release.
+  `drip release` stops when a name is gone, and says who would still lose something.
 - A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the
   new value a new name.
 - Functions and handles, such as an `Image`, can't be saved. What is `private` can, and the phone's secure store seals it.

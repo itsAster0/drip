@@ -517,6 +517,41 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     );
 }
 
+/// The old line of a renamed value may go once everybody has opened a release with both.
+#[test]
+fn a_saved_value_with_a_new_name_says_when_the_old_one_can_go() {
+    let project = Project::new("moved");
+    let script = "saved weekly = false\nscope Account(key id: text) { saved pins: [int] = [] }\n\
+                  fn main() -> bool {\n  Account.open(\"a\").pins = [1]\n  return weekly\n}\n";
+    project.write("app.drip", script);
+    project.release();
+    let both = "saved show_week = weekly\nsaved weekly = false\n\
+                scope Account(key id: text) {\n  saved marks = pins\n  saved pins: [int] = []\n}\n\
+                fn main() -> bool {\n  Account.open(\"a\").marks = [1]\n  return show_week\n}\n";
+    project.write("app.drip", both);
+    project.release();
+    project.write("app.drip", &both.replace("[1]", "[2]"));
+    project.release();
+    let new = both
+        .replace("saved weekly = false\n", "")
+        .replace("  saved pins: [int] = []\n", "")
+        .replace("= weekly", "= false")
+        .replace("= pins", ": [int] = []");
+    project.write("app.drip", &new);
+    let why = "\
+saved `app.pins in app.Account(text)` is gone. `app.marks in app.Account(text)` starts with it since release 2, so who has opened that release or a later one, with this scope open, has the value there. Who comes from an older one loses it
+  Fix: write it again for as long as people may have a release before 2. After that, add this line to `release/gone`: app.pins in app.Account(text)
+saved `app.weekly` is gone. `app.show_week` starts with it since release 2, so who has opened that release or a later one has the value there. Who comes from an older one loses it
+  Fix: write it again for as long as people may have a release before 2. After that, add this line to `release/gone`: app.weekly
+";
+    assert_eq!(project.refused(), why);
+    project.write(
+        "release/gone",
+        "app.pins in app.Account(text)\napp.weekly\n",
+    );
+    project.release();
+}
+
 const COURSES: &str = "use http
 needs Http(\"a.com\")
 type Course { key id: int, name: text, pinned: bool = false }

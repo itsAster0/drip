@@ -28,7 +28,7 @@ use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::Store;
+use store::{Marked, Store};
 use views::Views;
 
 /// What the engine tells the app.
@@ -604,7 +604,7 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<(u16, bool)>], shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<Marked>], shapes: Shapes) {
         if let Some(store) = &mut self.store {
             store.learn(version, code, saved, shapes, &self.vm);
         }
@@ -636,11 +636,16 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-/// The shape of each state, when it's a `saved`, and whether something in it is private.
-fn saved_states(module: &Checked) -> Vec<Option<(u16, bool)>> {
-    let states = module.states.iter();
+fn saved_states(module: &Checked) -> Vec<Option<Marked>> {
+    let states = module.states.iter().enumerate();
     states
-        .map(|state| Some((state.saved?, state.private)))
+        .map(|(at, state)| {
+            Some(Marked {
+                shape: state.saved?,
+                private: state.private,
+                from: module.starts_with(at).into_iter().collect(),
+            })
+        })
         .collect()
 }
 

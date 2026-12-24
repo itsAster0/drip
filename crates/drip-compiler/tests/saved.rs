@@ -372,6 +372,83 @@ fn an_update_adds_and_removes_fields() {
     }
 }
 
+/// The value is under its new name after one start, though nobody set it. So a later release needs the old name no more.
+#[test]
+fn a_new_name_takes_the_value_along() {
+    let old = "\
+saved weekly = false
+saved names: [text] = []
+saved size = 1
+fn set() { weekly = true  names = [\"a\", \"b\"] }
+fn small() { size = 1 }
+";
+    let both = "\
+enum View { Day, Week }
+type Row { name: text }
+state shown = if weekly { View.Week } else { View.Day }
+saved view = shown
+saved again = view
+saved weekly = false
+saved names: [text] = []
+saved size = 1
+saved width = size
+scope Account(key id: int) { saved rows: [Row] = names.map(it => Row { name: it }) }
+fn it() -> text { \"{match view { .Day => 1, .Week => 7 }} {match again { .Day => 1, .Week => 7 }} {width}\" }
+fn day() { view = .Day }
+fn rows() -> text { Account.open(1).rows.map(it => it.name).join(\",\") }
+";
+    let new = "\
+enum View { Day, Week }
+type Row { name: text }
+saved view = View.Day
+saved again = View.Day
+saved width = 5
+scope Account(key id: int) { saved rows: [Row] = [] }
+fn it() -> text { \"{match view { .Day => 1, .Week => 7 }} {match again { .Day => 1, .Week => 7 }} {width}\" }
+fn rows() -> text { Account.open(1).rows.map(it => it.name).join(\",\") }
+fn others() -> text { Account.open(2).rows.map(it => it.name).join(\",\") }
+";
+    for running in [false, true] {
+        let disk = Disk::new();
+        let mut app = App::start(old, &disk);
+        app.does("set");
+        if running {
+            app.update(both);
+        } else {
+            app.stop();
+            app = App::start(both, &disk);
+        }
+        app.does("rows");
+        app.stop();
+        let mut app = App::start(new, &disk);
+        // Nobody ever set `size`, so `width` isn't bound to what that began with.
+        assert_eq!(app.does("it"), "\"7 7 5\"");
+        assert_eq!(app.does("rows"), "\"a,b\"");
+        // This one wasn't open while the old name was there.
+        assert_eq!(app.does("others"), "\"\"");
+        app.stop();
+    }
+
+    // What was set under the new name stays, whatever the old one holds.
+    let disk = Disk::new();
+    let mut app = App::start(old, &disk);
+    app.does("set");
+    app.stop();
+    let mut app = App::start(both, &disk);
+    app.does("day");
+    app.stop();
+    let mut app = App::start(both, &disk);
+    assert_eq!(app.does("it"), "\"1 7 1\"");
+    app.stop();
+    // One that doesn't fit any more is left for the older release.
+    let other = "saved view = weekly\nsaved weekly = false\nfn it() -> bool { view }\n";
+    let app = App::start(other, &disk);
+    assert_eq!(app.lost, ["main.view"]);
+    app.stop();
+    let mut app = App::start(both, &disk);
+    assert_eq!(app.does("it"), "\"1 7 1\"");
+}
+
 /// Such a release doesn't build: see `docs/release.md`. If one comes anyway, the value starts anew, and nothing else does.
 #[test]
 fn another_type_is_never_read() {

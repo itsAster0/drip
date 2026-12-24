@@ -68,6 +68,18 @@ A record that nothing in the value leads to any more loses its entry in the same
 
 Each `saved` has entries of its own. So a record that is in two of them is one record until the app closes, and two after that.
 
+## A new name
+
+`saved per_week = weekly` gives `weekly` a new name. **When the phone has a value under the old name and none under the new one, it's written
+under the new one at once**, in the same start or when the scope opens. After that the old name isn't needed, and a later release can leave
+it out. `drip release` says [when](release.md#on-the-computer).
+
+- It counts for each `saved` whose first values come from another `saved`, also through functions, another `state` or another type:
+  `saved view = if weekly { View.Week } else { View.Day }`. `Module::starts_with` finds that in the instructions, so the module needs nothing new.
+- When nobody ever set the old one, nothing is written. So a release can still change what a value begins with.
+- One in a scope is written when that scope opens. An account that wasn't open meanwhile still has only the old name.
+- A value under the new name that no longer fits stays where it is, as always.
+
 ## What is private
 
 A `saved` with something `private` anywhere in it is sealed as a whole, one entry at a time. The phone brings the secure store as a

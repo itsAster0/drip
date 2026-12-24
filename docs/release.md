@@ -207,8 +207,10 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     scope, or giving that another key, counts as well.
   - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
     word in the language either.
-  - `was weekly`, which would take the old value along, isn't there yet. Until then the old line stays, and the new one starts with it:
-    `saved per_week = weekly`. When nobody has set the new one, it reads the old one at each start.
+  - **A new name:** the old line stays, and the new one starts with it, as in `saved per_week = weekly`. The first start of that release
+    [writes the value under the new name](saved.md#a-new-name). So the old line can go once nobody has an older release any more, and the
+    message says which one that is. It finds this in the modules in `release/server` and `release/app`. Without them it says only that the
+    value is gone. `was weekly`, a word for all of this, is still open.
 - New web addresses go over the air, and the message always names them.
 - `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
 - `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.

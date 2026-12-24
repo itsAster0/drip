@@ -137,6 +137,8 @@ pub use bytes::{OPS, VERSION, decode, encode};
 pub use check::{Checked, Refused, check};
 pub use states::State;
 
+use std::collections::BTreeSet;
+
 /// What a register, field, item or key holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Type {
@@ -658,6 +660,32 @@ impl Module {
     /// The types of the values of a state.
     pub fn holds(&self, state: &ScopeState) -> &[u16] {
         &self.funcs[state.first as usize].results
+    }
+
+    /// Every state marked `saved` that the first values of this one come from, also through others. That is how one gets another name:
+    /// `saved compact = small_rows`.
+    pub fn starts_with(&self, state: usize) -> BTreeSet<usize> {
+        let mut funcs = vec![self.states[state].first as usize];
+        let (mut seen, mut from) = (BTreeSet::from([funcs[0]]), BTreeSet::new());
+        while let Some(func) = funcs.pop() {
+            for ins in &self.funcs[func].code {
+                let next = match ins.op {
+                    Op::Call => ins.k as usize,
+                    Op::GetS => {
+                        let other = ins.k as usize;
+                        if self.states[other].saved.is_some() && other != state {
+                            from.insert(other);
+                        }
+                        self.states[other].first as usize
+                    }
+                    _ => continue,
+                };
+                if seen.insert(next) {
+                    funcs.push(next);
+                }
+            }
+        }
+        from
     }
 
     /// Whether this type can be in an `Opt`. Any other `T?` has a `Bool` before it.

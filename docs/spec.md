@@ -301,7 +301,8 @@ if let note = item.note { text(note) }        // in a view
   with `return`, `break`, `continue` or `fail`.
 - `fail("why")` ends a function that gives a `T!`. When its errors have a kind, that is `Other(.Failed("why"))`.
 - `let page = Http.get(url) else fail` hands the error to the caller as it is. After `else err { }`, `fail(err)` does the
-  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message.
+  same, so being offline stays `.Offline`. `fail(err, "Couldn't load your marks")` keeps the kind and changes the message. A new text alone, as in
+  `fail("Couldn't load your marks")`, builds with a warning there, because it loses the kind.
 - **An error is expected**, such as no network, and has to be handled.
 - **A bug is a mistake in the code**, such as `xs[99]`. It stops that event, undoes the state it changed
   since its last pause and reports the line.

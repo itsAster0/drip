@@ -4,7 +4,7 @@
 use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved, all_sources};
 use crate::run::checked;
-use drip_code::encode;
+use drip_code::{Checked, ScopeState, Type, check, decode, encode};
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
@@ -87,7 +87,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>) -> Result<Strin
     // A source that is still there, but holds nothing of the app any more, lost only a field. That needs no word for any `saved`.
     let mut may_go = kept.gone.clone();
     may_go.extend(all_sources(&typed));
-    let lost = lost(&in_source, old(), &may_go);
+    let lost = lost(&in_source, old(), &may_go, &kept.moved());
     if !lost.is_empty() {
         return Err(lost);
     }
@@ -569,6 +569,35 @@ impl Kept {
         })
     }
 
+    /// The names of `saved` values that others started with: each of those with its first release. A module that isn't here any more says
+    /// nothing.
+    fn moved(&self) -> BTreeMap<String, BTreeMap<String, u64>> {
+        let mut all = BTreeMap::<String, BTreeMap<String, u64>>::new();
+        let builds = self.builds.iter().map(|build| &build.app.list);
+        for list in builds.chain(&self.sent) {
+            for file in &list.files {
+                let read = |of| fs::read(self.folder.join(of).join(file_path(file.name)));
+                let bytes = read("server").or_else(|_| read("app"));
+                let module = bytes.ok().and_then(|it| check(decode(&it).ok()?).ok());
+                let Some(module) = module else {
+                    continue;
+                };
+                for (at, state) in module.states.iter().enumerate() {
+                    if state.saved.is_none() {
+                        continue;
+                    }
+                    for old in module.starts_with(at) {
+                        let old = all.entry(name_in(&module, &module.states[old]));
+                        let since = old.or_default().entry(name_in(&module, state));
+                        let since = since.or_insert(list.number);
+                        *since = list.number.min(*since);
+                    }
+                }
+            }
+        }
+        all
+    }
+
     /// The first key with its turn, which goes up when the key isn't the one of the last release.
     fn key(&self, public: Vec<u8>, second: bool) -> Result<Key> {
         let builds = self.builds.iter().map(|build| &build.app.list);
@@ -592,6 +621,26 @@ impl Kept {
             )),
         }
     }
+}
+
+/// As the list of a release has it.
+fn name_in(module: &Checked, state: &ScopeState) -> String {
+    let mut name = state.name.clone();
+    let mut around = state.scope;
+    while let Some(scope) = module.scope(around) {
+        let keys = scope
+            .key
+            .iter()
+            .map(|&key| match module.types[usize::from(key)] {
+                Type::Text => "text",
+                Type::Bool => "bool",
+                _ => "int",
+            });
+        let keys: Vec<&str> = keys.collect();
+        name += &format!(" in {}({})", scope.name, keys.join(", "));
+        around = scope.parent;
+    }
+    name
 }
 
 fn bytes_of(list: &List) -> Result<Vec<u8>> {

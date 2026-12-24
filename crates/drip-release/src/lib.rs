@@ -265,11 +265,13 @@ impl Release {
 }
 
 /// A message for each `saved` that an older release has and the source hasn't any more, unless it's in `may_go`. `now` has all that is in
-/// the source. What the phone kept under such a name is never read again.
+/// the source. What the phone kept under such a name is never read again. `moved` has other names that started with an old one, each with
+/// its first release.
 pub fn lost<'a>(
     now: &List,
     old: impl Iterator<Item = &'a List>,
     may_go: &BTreeSet<String>,
+    moved: &BTreeMap<String, BTreeMap<String, u64>>,
 ) -> Vec<String> {
     // The newest that has it.
     let mut before: BTreeMap<&String, (u64, &Type)> = BTreeMap::new();
@@ -287,6 +289,11 @@ pub fn lost<'a>(
         .iter()
         .filter(|(name, _)| !now.saved.contains_key(**name) && !may_go.contains(**name));
     gone.map(|(name, (number, ty))| {
+        let new = moved.get(*name).into_iter().flatten();
+        let new = new.filter(|(new, _)| now.saved.contains_key(*new));
+        if let Some((new, since)) = new.min_by_key(|it| it.1) {
+            return message::moved(name, new, *since);
+        }
         let same = fresh.iter().filter(|it| it.1 == *ty).map(|it| it.0);
         message::lost(name, *number, ty, same)
     })

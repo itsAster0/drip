@@ -17,6 +17,15 @@ const ITSELF: u32 = 0;
 
 type Numbers<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
 
+/// A state that is marked `saved`.
+pub struct Marked {
+    pub shape: u16,
+    /// Something in it is private.
+    pub private: bool,
+    /// The places of the states that its first values come from.
+    pub from: Vec<usize>,
+}
+
 struct Known {
     /// Of the version that says this. A newer one says it anew.
     version: u64,
@@ -27,6 +36,8 @@ struct Known {
     private: bool,
     /// `Shapes::describe`
     described: Vec<u8>,
+    /// The `first` of each `saved` that its first values come from.
+    from: Vec<u32>,
     /// For a state of a source: the name of its value, and how many places after that one it is.
     source: Option<(Bytes, u32)>,
 }
@@ -111,12 +122,12 @@ impl Store {
         }
     }
 
-    /// `saved` has the shape of each state that is one, and whether something in it is private.
+    /// `saved` has what the module says of each state that is one.
     pub fn learn(
         &mut self,
         version: u64,
         code: &Code,
-        saved: &[Option<(u16, bool)>],
+        saved: &[Option<Marked>],
         shapes: Shapes,
         vm: &impl Interpreter,
     ) {
@@ -125,13 +136,14 @@ impl Store {
         for kind in &code.kinds {
             self.kinds.insert(kind.kind, bytes(kind.name));
         }
-        for (&state, &shape) in code.states.iter().zip(saved) {
+        for (&state, marked) in code.states.iter().zip(saved) {
             let same = |old: &State| (old.kind, old.name) == (state.kind, state.name);
             self.states.retain(|_, old| !same(&old.state));
-            let Some((shape, private)) = shape else {
+            let Some(marked) = marked else {
                 self.open.retain(|_, open| !same(&open.known.state));
                 continue;
             };
+            let (shape, private) = (marked.shape, marked.private);
             let described = shapes.describe(shape);
             let of = |source: &Source| {
                 let states = [source.value, source.updated, source.old];
@@ -154,6 +166,11 @@ impl Store {
                 described,
                 shapes: shapes.clone(),
                 shape,
+                from: marked
+                    .from
+                    .iter()
+                    .map(|&at| code.states[at].first)
+                    .collect(),
                 source,
                 private,
             };
@@ -288,6 +305,23 @@ impl Store {
         self.fetched.get(&(scope, first)).map(|it| &it.kept)
     }
 
+    /// Whether the phone has a value of this state, in the scope whose keys start with `path` or in one around it.
+    fn has(&self, path: &[u8], first: u32) -> bool {
+        let Some(known) = self.states.get(&first) else {
+            return false;
+        };
+        let mut scopes = self.scopes.iter();
+        let around =
+            scopes.find(|(_, (kind, keys))| *kind == known.state.kind && path.starts_with(keys));
+        around.is_some_and(|(&scope, _)| {
+            let key = self.key(scope, known);
+            match self.changes.get(&*key) {
+                Some(change) => change.is_some(),
+                None => self.saved.get(&key).is_some(),
+            }
+        })
+    }
+
     /// The scope has its values. From here on this knows which records are in them.
     pub fn opened(&mut self, scope: u64, vm: &impl Interpreter) {
         for first in self.wanted(scope) {
@@ -330,6 +364,13 @@ impl Store {
                 open.apart = Some(open.image(scope, vm).unwrap_or_default());
             }
             open.changed.clear();
+            // What the user set under another name belongs to this one from now on. So the old one can go in a later release.
+            let path = &self.scopes[&scope].1;
+            let new = !self.has(path, first);
+            if new && open.known.from.iter().any(|&old| self.has(path, old)) {
+                open.changed.push(ITSELF);
+                open.set = true;
+            }
             // An older release may have written it another way. The bytes stay the same, so that it can still read them.
             for (key, bytes) in self.saved.under(&open.key) {
                 let unsealed = open.known.private && !self.saved.is_private(key);

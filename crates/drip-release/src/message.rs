@@ -65,6 +65,18 @@ pub fn lost<'a>(
     )
 }
 
+/// `new` started with `name` in the release `since`.
+pub fn moved(name: &str, new: &str, since: u64) -> String {
+    let open = if new.contains(" in ") {
+        ", with this scope open,"
+    } else {
+        ""
+    };
+    format!(
+        "saved `{name}` is gone. `{new}` starts with it since release {since}, so who has opened that release or a later one{open} has the value there. Who comes from an older one loses it\n  Fix: write it again for as long as people may have a release before {since}. After that, add this line to `release/gone`: {name}"
+    )
+}
+
 /// A type as the source has it.
 fn shown(ty: &Type) -> String {
     let all = |of: &[Type]| of.iter().map(shown).collect::<Vec<_>>().join(", ");
