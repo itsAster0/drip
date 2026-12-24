@@ -190,7 +190,7 @@ fn f(n: int) -> int {
 }
 --- module
 start main.f(int) = 0
-0: | JumpLtIK Jump JumpNot Jump JumpLtIK Jump JumpNot Ret 1 AddI Ret 1
+0: | JumpLtIK Jump JumpLtIK Ret 1 AddI Ret 1
 === Events
 state active = 0
 scope A(key n: int) { state x = 1  on App.active { x += 1 } }
@@ -230,7 +230,7 @@ state main.a: int? in the app = 1
 state main.on 0 last: int? in the app = 2
 effect http.Http.post a.com 2 -> 5
 after start main.on 0 change = 0
-0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot Jump JumpNot Ret 0 SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0
+0: pauses sets | GetS main.a GetS main.on 0 last JumpNot JumpNot EqI JumpNot Jump Jump Jump JumpNot SetS main.on 0 last NewM Ask http.Http.post a.com JumpNot Ret 0 Ret 0 Ret 0
 1: | Ret 2
 2: | GetS main.a Ret 2
 === What is private is marked for the phone's secure store
@@ -317,7 +317,7 @@ fn f() -> [int] {
 state main.all: [int] in the app = 2
 state main.n: int in the app = 1
 start main.f() = 0
-0: sets | NewL Push New NewL Jump GetF JumpLeI GetS main.n AddIK SetS main.n Jump AddIK Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
+0: sets | NewL Push NewL Jump GetS main.n AddIK SetS main.n Push Each LenL JumpLtIK GetS main.all Ret 1 Ret 1
 1: | Ret 1
 2: | NewL Push NewL Jump AddIK Push Each Ret 1
 === A comparison that goes right to a `return`

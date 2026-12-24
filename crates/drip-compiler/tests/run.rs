@@ -1,5 +1,6 @@
 //! Programs and what they give: from source to a module, through its check, and through the interpreter.
 
+use drip_compiler::improve::{ALL, Improvement, without};
 use drip_compiler::{Lines, Source, build, build_to_run, check, typed::DeclKind};
 use drip_vm::Limits;
 use live::Outcome;
@@ -66,8 +67,7 @@ fn run_with(text: &str, limits: Limits) -> String {
 }
 
 /// Programs, each after a line `// = ` with what it gives.
-#[test]
-fn programs() {
+fn programs_give(run: impl Fn(&str) -> String) {
     let mut wrong = String::new();
     for program in include_str!("programs.drip").split("\n// = ").skip(1) {
         let (want, text) = program.split_once('\n').unwrap();
@@ -77,6 +77,20 @@ fn programs() {
         }
     }
     assert!(wrong.is_empty(), "{wrong}");
+}
+
+#[test]
+fn programs() {
+    programs_give(run);
+}
+
+/// Each improvement has to be right also when no other one was there before it.
+#[test]
+fn programs_with_one_improvement() {
+    for one in ALL {
+        let others: Vec<Improvement> = ALL.into_iter().filter(|it| *it != one).collect();
+        programs_give(|text| without(&others, || run(text)));
+    }
 }
 
 /// A release is known by what its files contain, so the same source has to give the same bytes each time.
@@ -153,7 +167,8 @@ fn only_what_is_used_goes_into_the_module() {
     });
     let app = check(&sources).app.expect("it has no mistakes");
     let main = app.decls.iter().position(|decl| decl.name == "main");
-    let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
+    let built = without(&[], || build(&app, &[main.unwrap()]));
+    let built = built.unwrap_or_else(|_| panic!("there is no module"));
     let module = &built.module;
     // Both small ones are a part of `main`.
     assert_eq!(module.funcs.len(), 1);
@@ -193,7 +208,7 @@ fn what_is_too_large_says_so() {
     }
 }
 
-/// The module for `main`, and how many calls are gone.
+/// The module for `main` with all improvements, and how many calls are gone.
 fn built(text: &str) -> (drip_code::Module, usize) {
     with_built(text, |built| {
         (drip_code::Module::clone(&built.module), built.built_in)
@@ -208,8 +223,8 @@ fn with_built<T>(text: &str, look: impl FnOnce(&drip_compiler::Built) -> T) -> T
     }];
     let app = check(&source).app.expect("it has no mistakes");
     let main = app.decls.iter().position(|decl| decl.name == "main");
-    let built = build(&app, &[main.unwrap()]).unwrap_or_else(|_| panic!("there is no module"));
-    look(&built)
+    let built = without(&[], || build(&app, &[main.unwrap()]));
+    look(&built.unwrap_or_else(|_| panic!("there is no module")))
 }
 
 fn calls(module: &drip_code::Module) -> usize {
@@ -271,6 +286,76 @@ main.drip:11:10: Something was divided by zero
   called at main.drip:3 in `main`
 ";
     assert_eq!(explained(program, "DivZero", drip_code::Op::DivI), want);
+}
+
+/// `count` calls a function that is a value. Built in, it's the test itself: four instructions for each item.
+#[test]
+fn a_small_function_that_is_a_value_makes_no_call() {
+    let program = "\
+type Paid { n: int, done: bool }
+fn main() -> int {
+  let least = 2
+  let all = [Paid { n: 1, done: true }, Paid { n: 5, done: false }, Paid { n: 7, done: true }]
+  let most = all.max(it => it.n)
+  let some = all.filter(it => it.done && it.n > least)
+  let largest = if let it = most { it.n } else { 0 }
+  return all.count(it => !it.done) + some.len * 10 + largest * 100
+}";
+    assert_eq!(run(program), "711");
+    let (module, _) = built(program);
+    assert_eq!((module.funcs.len(), calls(&module)), (1, 0));
+
+    let count = "\
+type Paid { done: bool }
+fn main() -> int { all(3).count(it => !it.done) }
+fn all(n: int) -> [Paid] { if n > 9 { all(n - 1) } else { [Paid { done: n > 5 }] } }";
+    assert_eq!(run(count), "1");
+    let (module, _) = built(count);
+    let main = &module.funcs[0].code;
+    let each = main.iter().position(|it| it.op == drip_code::Op::Each);
+    let first = main.iter().position(|it| it.op == drip_code::Op::GetF);
+    assert_eq!(each.unwrap() - first.unwrap(), 3, "{main:?}");
+}
+
+/// Which function it is can't be known here, and what one takes along is what it was when the function was made.
+#[test]
+fn a_function_that_changes_is_still_the_right_one() {
+    let program = "\
+fn main() -> [int] {
+  var by = 1
+  var all: [int] = []
+  var next: (int) -> int = n => n + 1
+  for round in 0..4 {
+    let take = by
+    let older: (int) -> int = n => n * take
+    by = by * 10
+    all.push(older(round) + next(0))
+    if round == 1 { next = n => n - 5 }
+    if round == 2 { next = older }
+  }
+  return all
+}";
+    let want = "[1, 11, 195, 3000]";
+    assert_eq!(run(program), want);
+    assert_eq!(without(&ALL, || run(program)), want);
+}
+
+#[test]
+fn a_bug_in_a_function_that_is_a_value_keeps_its_line() {
+    let program = "\
+fn main() -> int {
+  let all = [4, 0]
+  return all.count(it =>
+    div(8, it) > 1)
+}";
+    assert_eq!(run(program), "bug DivZero");
+    assert_eq!(calls(&built(program).0), 0);
+    let got = explained(program, "DivZero", drip_code::Op::DivI);
+    assert!(
+        got.starts_with("main.drip:4:5: Something was divided by zero"),
+        "{got}"
+    );
+    assert!(got.ends_with("called at main.drip:3 in `main`\n"), "{got}");
 }
 
 /// Not one item is copied, so nothing here is shared.

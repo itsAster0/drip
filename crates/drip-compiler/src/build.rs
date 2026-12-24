@@ -2,6 +2,7 @@
 
 use crate::emit;
 use crate::error::{Error, Span};
+use crate::improve::{Improvement, branch, is_on, known::Cases};
 use crate::inline::inline;
 use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
@@ -147,7 +148,14 @@ fn build_all<'t>(
     for (id, func) in &mut funcs {
         (func.pauses, func.sets) = may[id];
     }
-    let mut inlined = inline(&mut funcs, &all, &made.types);
+    let values = made.applies.iter();
+    let cases: Cases = values
+        .map(|(&id, &at)| (id, &*made.types.functions[at].cases))
+        .collect();
+    let mut inlined = inline(&mut funcs, &all, &made.types, &cases);
+    if is_on(Improvement::Branch) {
+        funcs.values_mut().for_each(branch::branch);
+    }
 
     let mut consts = emit::Consts::default();
     let mut chosen: HashMap<FuncId, emit::Chosen> = HashMap::new();

@@ -1188,10 +1188,17 @@ fn try_program(seed: u64) -> (bool, usize) {
         let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
         panic!("{text}\n{shown}")
     });
-    let func = built.runs[0].func.clone().unwrap_or_else(|errors| {
-        let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
-        panic!("{text}\n{shown}")
-    });
+    let func = match built.runs[0].func.clone() {
+        Ok(func) => func,
+        // A call needs registers of its own, so without small functions built in, some programs are too large.
+        Err(errors) if !improves() && errors.iter().all(|it| it.code == "E101") => {
+            return (false, 0);
+        }
+        Err(errors) => {
+            let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
+            panic!("{text}\n{shown}")
+        }
+    };
     if want == Err(TOO_LARGE) {
         return (false, 0);
     }
@@ -1232,6 +1239,11 @@ fn try_program(seed: u64) -> (bool, usize) {
     (good, built.built_in)
 }
 
+/// The tests run once more with `DRIP_OFF`, without the improvements.
+fn improves() -> bool {
+    std::env::var_os("DRIP_OFF").is_none()
+}
+
 fn try_many(first: u64) {
     let all: Vec<(bool, usize)> = (0..400).map(|at| try_program(first + at)).collect();
     let good = all.iter().filter(|it| it.0).count();
@@ -1242,8 +1254,9 @@ fn try_many(first: u64) {
     );
     // Most programs should get to their end.
     assert!(good > 150, "only {good} of 400 end without a bug");
+    let often = with > 350 && gone > 10_000;
     assert!(
-        with > 350 && gone > 10_000,
+        often || !improves() && gone == 0,
         "small functions are built in too rarely"
     );
 }
