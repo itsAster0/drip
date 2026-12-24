@@ -52,6 +52,7 @@ the end, each a `u8` and its values:
 | 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 | 22 | `offers` | node, count `u8`, that many names | What else can be done with a `box`, for whoever can't swipe. See [another way](#another-way-than-a-swipe) |
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
+| 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -224,6 +225,16 @@ Some people can't swipe, and a screen reader takes the finger for itself. `offer
 - **The menu is Android's own**, so that it looks as in other apps and works with everything above.
 - They are a change of their own and not in `says`, because few boxes have any, and one can have them without any role.
 
+## A tooltip
+
+`tip` says what a box is, such as a button with only an icon. The renderer gives the words to Android, which shows them after a long press and under
+a mouse that rests, at a place with room. When the box has no text and no label, a screen reader calls it that.
+
+- **It's Android's own**, so it looks and goes away as in other apps. A theme can't change it.
+- **It takes no tap away.** Android gives every touch to a view with a tooltip. So the renderer passes a tap on to the card around it when the box
+  itself takes none.
+- A box that hears a long press or has `offers` keeps those, and shows its tooltip only under a mouse.
+
 ## A mouse and a keyboard
 
 The renderer does all of this alone, without bytes of its own. Some people can't use a finger, and a tablet can have both.
@@ -324,4 +335,5 @@ From a list of the owner's of 23 December 2026, and from [what Mate needed](plan
 - **Stretching at the end of a list** and **a scroll in a scroll** work already.
 - **Text on a chart** is a `text` with `move` over a `canvas`, both in a `stack`. The engine measures it, and a screen reader finds it.
 - **Copying a room number** is a long press and an effect of a small plugin for the clipboard.
-- **A menu next to a button**, `popover` and `tooltip`: the engine knows where the button is.
+- **A menu next to a button** is a [`popover`](views.md#next-to-a-part). The engine knows where the button is. A `scroll` that nobody listens to
+  tells its place just before a tap in it, because the engine can't know how far a finger went.

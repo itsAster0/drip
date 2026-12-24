@@ -195,6 +195,7 @@ impl<I: Interpreter> Live<I> {
         self.views.was.extend(heard.map(|it| it.0));
         self.views.hears.retain(|it| it.1 != v);
         self.views.says.retain(|it| it.1 != v);
+        self.views.tips.retain(|it| it.1 != v);
         let nodes = view.parts.iter().map(|it| it.node).chain([view.root]);
         self.views.dead.extend(nodes);
         for part in view.parts {
@@ -625,6 +626,8 @@ impl<I: Interpreter + Draws> Live<I> {
             }
         }
         self.views.send_trails(tree);
+        self.views.send_tips(tree);
+        self.views.place_beside(tree, measure)?;
         self.views.lift_toast(tree, measure)
     }
 
@@ -886,6 +889,7 @@ impl<I: Interpreter + Draws> Live<I> {
         let mut said = std::mem::take(&mut views.said);
         said.extend(of_view.map(|it| it.0));
         views.says.retain(|it| it.1 != v);
+        views.tips.retain(|it| it.1 != v);
         for at in 0..views.view(v).parts.len() {
             let part = views.view(v).parts[at];
             let node = match part.means {
@@ -905,6 +909,11 @@ impl<I: Interpreter + Draws> Live<I> {
                     if !views.is_off(v, at) {
                         views.hears.push((node, v, part.line));
                     }
+                    continue;
+                }
+                Means::Tip => {
+                    let node = views.tapped(v, at);
+                    views.tips.push((node, v, part.line));
                     continue;
                 }
                 Means::Pages => {

@@ -29,6 +29,7 @@ pub(super) mod change {
     pub const LIGHT: u8 = 21;
     pub const OFFERS: u8 = 22;
     pub const ZOOM: u8 = 23;
+    pub const TIP: u8 = 24;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -270,6 +271,10 @@ impl Tree {
             start(out, change::OFFERS, id);
             (paint.offers.now.len() as u8).put(out);
             paint.offers.now.iter().for_each(|it| it.put(out));
+        }
+        if paint.tip.take_changed() && !fresh || fresh && !paint.tip.now.is_empty() {
+            start(out, change::TIP, id);
+            paint.tip.now.put(out);
         }
         if paint.zoom.take_changed() && !fresh || fresh && paint.zoom.now[0] > 1.0 {
             start(out, change::ZOOM, id);

@@ -32,6 +32,9 @@ const LIST_NUMBER: usize = 5;
 /// Which rows of a list stay at the top, as words.
 pub(super) const STAYS: usize = 6;
 
+/// Whether something that lies over the screen stands next to the part before it.
+const BESIDE: usize = 3;
+
 /// Where a button says that it's off.
 const IS_OFF: usize = 3;
 
@@ -87,6 +90,10 @@ const SYMBOL: f32 = 48.0;
 /// How many milliseconds a part takes to come or go when its look has no `transition`.
 const USUAL: i64 = 200;
 
+/// Units between what stands next to a part and that part, and to the edges of the window.
+const NEXT: f32 = 4.0;
+const EDGE: f32 = 8.0;
+
 /// Between an open dialog and the screen below it.
 const SHADE: Color = Color::Is(0x6600_0000);
 
@@ -120,9 +127,8 @@ const ENTERS: [Enter; 6] = [
 fn inputs(means: Means) -> usize {
     match means {
         Means::Text | Means::Link | Means::Icon | Means::Image | Means::Phone => 4,
-        Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => {
-            3
-        }
+        Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
+        Means::Above => BESIDE + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
@@ -689,7 +695,11 @@ impl Views {
                 };
                 tree.set_zoom(part.node, most).expect("it's a box");
             }
-            if part.means == Means::Above && look.fill == Color::None {
+            // The page stays bright below what belongs to one part of it.
+            if part.means == Means::Above
+                && look.fill == Color::None
+                && !tale.is_true(line, BESIDE)
+            {
                 look.fill = SHADE;
             }
             let look = (look != Look::default()).then_some(look);
@@ -860,6 +870,7 @@ impl Views {
         }
         self.hears.retain(|it| it.1 != v);
         self.says.retain(|it| it.1 != v);
+        self.tips.retain(|it| it.1 != v);
         any
     }
 
@@ -1032,6 +1043,115 @@ impl Views {
         Ok(())
     }
 
+    /// Puts each `popover` next to the part before it, once everything has its place: below it, above it when there is more room, and never over
+    /// an edge or behind the keyboard.
+    pub(super) fn place_beside(
+        &self,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        for node in tree.kids(WINDOW).to_vec() {
+            let Some((v, line, Means::Above)) = self.heard_by(node) else {
+                continue;
+            };
+            let view = self.view(v);
+            let is = |part: &Part| part.means == Means::Above && part.line == line;
+            let Some(at) = view.parts.iter().position(is) else {
+                continue;
+            };
+            let Some(&panel) = tree.kids(node).first() else {
+                continue;
+            };
+            if !view.tale.is_true(line as usize, BESIDE) {
+                continue;
+            }
+            let of = |pad| Values {
+                pad,
+                size: [Size::Fill(1.0); 2],
+                align: Some(Align::Start),
+                justify: Justify::Start,
+                ..Values::default()
+            };
+            // As large as it wants to be, and at most as the window.
+            tree.set_values(node, of([[EDGE; 2]; 2]))
+                .expect("it holds others");
+            tree.layout(measure)?;
+            let unit = tree.unit();
+            let (covered, window) = (tree.covered(), tree.size(WINDOW).unwrap_or_default());
+            let before = self.before(v, at);
+            let part = before.and_then(|it| Some((tree.in_window(it)?, tree.size(it)?)));
+            let (part, size) = part.unwrap_or_default();
+            let own = tree.size(panel).unwrap_or_default();
+            let (edge, next) = ((EDGE * unit) as i32, (NEXT * unit) as i32);
+            // From where reading begins.
+            let start = if tree.right_to_left() {
+                window[0] - part[0] - size[0]
+            } else {
+                part[0]
+            };
+            let sides = if tree.right_to_left() {
+                [covered[2], covered[0]]
+            } else {
+                [covered[0], covered[2]]
+            };
+            let ends = |axis: usize, sides: [i32; 2]| {
+                let first = sides[0] + edge;
+                (first, (window[axis] - sides[1] - edge - own[axis]).max(first))
+            };
+            let (first, last) = ends(0, sides);
+            let x = if start > last { start + size[0] - own[0] } else { start };
+            let x = x.clamp(first, last);
+            let (first, last) = ends(1, [covered[1], covered[3]]);
+            let (below, above) = (part[1] + size[1] + next, part[1] - next - own[1]);
+            // With room on neither side it covers the part, because all of it can be seen then.
+            let y = if below > last && above >= first { above } else { below };
+            let y = y.clamp(first, last);
+            let far = |at: i32, side: i32| (at - side) as f32 / unit;
+            let pad = [[far(x, sides[0]), 0.0], [far(y, covered[1]), EDGE]];
+            tree.set_values(node, of(pad)).expect("it holds others");
+        }
+        Ok(())
+    }
+
+    /// The last node that was drawn before a part in what is around both. Without one, what is around it.
+    fn before(&self, v: u32, at: usize) -> Option<Id> {
+        let view = self.view(v);
+        let holder = around(&view.parts, at);
+        let mut found = vec![];
+        self.nodes(v, holder.map_or(0, |it| it as u32 + 1), at as u32, &mut found);
+        if let Some(last) = found.pop() {
+            return Some(last);
+        }
+        if let Some(holder) = holder {
+            return Some(view.parts[holder].node);
+        }
+        if view.root != NONE || view.parent == NONE {
+            return Some(view.root).filter(|it| *it != NONE);
+        }
+        let mut parts = self.view(view.parent).parts.iter();
+        let own = parts.position(|it| it.means == Means::View && it.of == v)?;
+        self.before(view.parent, own)
+    }
+
+    /// Gives each `tooltip` to the first part inside that takes taps, because that gets the finger. Without one, the box around all has it.
+    pub(super) fn send_tips(&mut self, tree: &mut Tree) {
+        let mut old = std::mem::take(&mut self.tipped);
+        for &(node, v, line) in &self.tips {
+            if tree.parent(node).is_none() {
+                continue;
+            }
+            let node = first_tapped(tree, node).unwrap_or(node);
+            let words = self.view(v).tale.text(line as usize, WORDS);
+            if tree.set_tip(node, words).is_ok() {
+                old.retain(|it| *it != node);
+                self.tipped.push(node);
+            }
+        }
+        for node in old {
+            let _ = tree.set_tip(node, "");
+        }
+    }
+
     /// Gives the renderer what follows a track, once every list is there.
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
@@ -1126,6 +1246,15 @@ impl Views {
 /// The holder around a part in the same view.
 fn around(parts: &[Part], at: usize) -> Option<usize> {
     (0..at).rev().find(|&it| parts[it].end > at as u32)
+}
+
+/// The first box that takes a tap here, in the order of drawing.
+fn first_tapped(tree: &Tree, node: Id) -> Option<Id> {
+    if tree.hears(node) & hears::TAP != 0 {
+        return Some(node);
+    }
+    let mut kids = tree.kids(node).iter();
+    kids.find_map(|&kid| first_tapped(tree, kid))
 }
 
 /// The line with what a view says about one of its parts.

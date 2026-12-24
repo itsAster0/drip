@@ -232,6 +232,7 @@ impl Window {
                 self.hears(id).is_some()
             };
             let label = Some(&node.says.label).filter(|it| !it.is_empty());
+            let label = label.or(Some(&node.tip).filter(|it| !it.is_empty()));
             text(node).or(label.cloned()).filter(|_| is)
         });
         // A button says to a screen reader what it shows.
@@ -361,7 +362,8 @@ impl Window {
     fn showing(&self, what: &str) -> Vec<Id> {
         self.in_order(|id| {
             let node = &self.screen.nodes[id];
-            text(node).is_some_and(|text| text == what) || node.says.label == what
+            let named = node.says.label.is_empty() && node.tip == what;
+            text(node).is_some_and(|text| text == what) || node.says.label == what || named
         })
     }
 
@@ -570,7 +572,11 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
             } else if kind.is_empty() && !says.label.is_empty() {
                 kind = "box".into();
             }
-            if kind.is_empty() && node.hears & !hears::SCROLLING == 0 && node.offers.is_empty() {
+            if kind.is_empty()
+                && node.hears & !hears::SCROLLING == 0
+                && node.offers.is_empty()
+                && node.tip.is_empty()
+            {
                 return None;
             }
         }
@@ -590,6 +596,9 @@ fn part(node: &Shown) -> Option<(String, Vec<String>)> {
         states.extend((node.hears & bit != 0).then(|| name.into()));
     }
     states.extend(node.offers.iter().map(|it| format!("offers {it:?}")));
+    if !node.tip.is_empty() {
+        states.push(format!("tooltip {:?}", node.tip));
+    }
     if kind.is_empty() && node.content.is_none() {
         kind = "box".into();
     }

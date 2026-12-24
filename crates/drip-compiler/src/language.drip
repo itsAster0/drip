@@ -1326,6 +1326,7 @@ pub look avatar { fill: .line  width: 40  height: 40  corners: 20  align: .cente
 look above { enter: .Fade  exit: .Fade }
 pub look dialog.panel { width: .fill  enter: .Grow  exit: .Grow }
 pub look sheet.panel { width: .fill  enter: .Slide  exit: .Slide }
+pub look popover.panel { shadow: 12  enter: .Fade  exit: .Fade }
 pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 // Parts. The engine draws the ones without a body.
@@ -1388,7 +1389,10 @@ pub enum Role { None, Button, Switch, Checkbox, Radio, Heading, Image, Link, Sli
 /// it changes, wherever the reader is.
 pub view says(role: Role, label: text = "", value: text = "", on: bool = false, disabled: bool = false, live: bool = false) { }
 // Its body lies over the whole screen. A tap next to it and the phone's back call `close`.
-view above(close: () -> nil, body: view) { }
+// With `beside` it's next to the part before it, and the page below stays bright.
+view above(close: () -> nil, beside: bool = false, body: view) { }
+// Android's own tooltip for the part around it.
+view tip(about: text) { }
 // A finger that moves across the part around it changes the value. How far it went counts and not where it began, so a touch alone
 // changes nothing.
 behavior Slide(value: num, from: num, to: num, set: (num) -> nil) {
@@ -1593,7 +1597,17 @@ pub view menu(open: bool, close: () -> nil, body: view) {
     }
   }
 }
-pub view popover(open: bool, close: () -> nil, body: view) { }
+/// Lies next to the part before it, such as a button, while `open` says so: below it, or above it where there is more room.
+pub view popover(open: bool, close: () -> nil, body: view) {
+  if open {
+    above(close, beside: true) {
+      card(.panel) {
+        tap { }
+        body()
+      }
+    }
+  }
+}
 /// Like a `dialog`, at the bottom of the screen. A finger can pull it down and away.
 pub view sheet(open: bool, close: () -> nil, body: view) {
   if open {
@@ -1606,7 +1620,14 @@ pub view sheet(open: bool, close: () -> nil, body: view) {
     }
   }
 }
-pub view tooltip(about: text, body: view) { }
+/// Says what the part in it is, after a long press or when a mouse rests there, such as `tooltip("Remove") { .. }` around a button with only an
+/// icon. A screen reader says it when the part has no words.
+pub view tooltip(about: text, body: view) {
+  box {
+    tip(about)
+    body()
+  }
+}
 /// A finger that pulls down what scrolls in it, from its start, calls `run`. It stays down until `loading` is false again. For a source:
 /// `pull_to_refresh(courses.loading, () => courses.refresh()) { list(courses) { .. } }`.
 pub view pull_to_refresh(loading: bool, run: () -> nil, body: view) {

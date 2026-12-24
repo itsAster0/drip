@@ -11,7 +11,7 @@ type Prefs {
   over: Over = .None
 }
 
-enum Over { None, Dialog, Sheet, Menu }
+enum Over { None, Dialog, Sheet, Menu, More }
 
 state prefs = Prefs { }
 
@@ -98,6 +98,19 @@ view People() {
       button("Dialog") { prefs.over = .Dialog }
       button("Sheet") { prefs.over = .Sheet }
       button("Menu") { prefs.over = .Menu }
+    }
+    row(justify: .between, width: .fill) {
+      tooltip("Alarms") {
+        box(pad: .medium) {
+          tap { toast("No alarms") }
+          icon("bell")
+        }
+      }
+      button("More") { prefs.over = .More }
+      popover(prefs.over == .More, close) {
+        text("{people.len} people")
+        button("Print them") { close() }
+      }
     }
     list(people, gap: .small) { name =>
       card {

@@ -161,6 +161,41 @@ state that the engine finds by its name.
 - `select` opens a screen with all options, because that works for 3 and for 300. `choice` shows them next to each other.
 - `dialog(open, close) { .. }` is there while `open` is true. The script says when, so nothing closes by itself and keeps a `true`.
 
+### Next to a part
+
+```
+view Tools(sort: (bool) -> nil, remove: () -> nil) {
+  state sorting = false
+
+  row {
+    button("Sort") { sorting = true }
+    popover(sorting, () => { sorting = false }) {
+      button("By name") { sort(false) }
+      button("By date") { sort(true) }
+    }
+    tooltip("Remove") {
+      box {
+        tap { remove() }
+        icon("bin")
+      }
+    }
+  }
+}
+```
+
+- **A `popover` lies next to the part before it**, which is its button in nearly every app. Without a part before it, it lies next to what is around it.
+  To name the part would take one more word each time. And to always take what is around it would put it next to the whole row here, which looks like a
+  mistake of the engine.
+- **The engine finds its place, after everything else has one.** It begins where the button begins, 4 units below. Without room below it goes above.
+  Near the other edge it ends where the button ends. It stays 8 units away from the edges, the bars and the keyboard, and moves when they do.
+  With room on neither side it covers its button, because all of it can be seen then. A test without a phone sees the same places.
+- **The page behind it stays bright**, because the popover belongs to one part of it. Otherwise it is like a `dialog`: a tap next to it and back call `close`,
+  and a screen reader finds only what is in it.
+- Where a button in a `zoom` is, or one that a finger moved, the engine doesn't follow. The popover is next to its place without that.
+- **A `tooltip` is [Android's own](screen.md#a-tooltip)**: the user knows it, and the long press, the mouse, the place and the screen reader come with it. So
+  it takes only words, and no theme. It belongs to the first part inside that takes taps, because that gets the finger. A test presses a button without
+  words by its tooltip.
+
 ## Links in a text
 
 ```
@@ -507,9 +542,7 @@ the last one, the app is left.
 
 ## What is still missing
 
-- **Parts:** `canvas`, which has no shapes to write yet.
-  `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
-  make a `date` from numbers yet.
+- **Parts:** `canvas`, which has no shapes to write yet. `pick_date` and `pick_time`.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.

@@ -168,7 +168,7 @@ internal class ScrollPart(screen: Screen) : Group(screen, android.R.attr.scrollV
         for (i in followers.indices) followers[i].moved()
     }
 
-    /** Called before a frame is drawn, so at most once for each. */
+    /** Called before a frame is drawn, so at most once for each, and before a tap in it. */
     fun tell() {
         val place = scrollX.toLong() shl 32 or scrollY.toLong()
         if (place == told) return

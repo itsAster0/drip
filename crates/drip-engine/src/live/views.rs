@@ -71,6 +71,8 @@ enum Means {
     Link,
     /// Something else that can be done with the part around it, by name.
     Action,
+    /// What the phone shows about the part around it.
+    Tip,
     Space,
     Button,
     Input,
@@ -122,7 +124,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 50] = {
+const MEANS: [(&str, Means); 51] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -139,6 +141,7 @@ const MEANS: [(&str, Means); 50] = {
         ("draw.paragraph", Means::Paragraph),
         ("draw.link", Means::Link),
         ("draw.action", Means::Action),
+        ("draw.tip", Means::Tip),
         ("draw.space", Means::Space),
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),
@@ -362,6 +365,10 @@ pub struct Views {
     hears: Vec<(Id, u32, u32)>,
     /// Nodes that a view said something about.
     says: Vec<(Id, u32)>,
+    /// The parts that a `tooltip` is about, each with the view that says so and its line
+    tips: Vec<(Id, u32, u32)>,
+    /// The nodes that have one, which can be a button inside of such a part
+    tipped: Vec<Id>,
     /// What a finger moves now.
     slid: Option<Slid>,
     trails: Vec<Trails>,
@@ -428,6 +435,8 @@ impl Views {
             meanings: Vec::new(),
             hears: Vec::new(),
             says: Vec::new(),
+            tips: Vec::new(),
+            tipped: Vec::new(),
             slid: None,
             trails: Vec::new(),
             paged: Vec::new(),

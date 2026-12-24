@@ -1572,6 +1572,144 @@ fn a_toast_stands_above_a_bar() {
     assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
 }
 
+/// Below its button, above it at the bottom, at the other end near an edge, and never behind the keyboard or a bar.
+#[test]
+fn a_popover_lies_next_to_the_part_before_it() {
+    let mut phone = Phone::new(
+        r#"
+        state shown = 0
+        fn close() { shown = 0 }
+        view More(at: int, name: text) {
+          button(name) { shown = at }
+          popover(shown == at, close) {
+            text("About {name}")
+            button("Good {name}") { close() }
+          }
+        }
+        screen Home() {
+          column(height: .fill, width: .fill, justify: .between) {
+            row(width: .fill, justify: .between) {
+              More(1, "a")
+              text("title")
+              More(2, "b")
+            }
+            scroll(height: 200) {
+              space(300)
+              More(3, "c")
+              space(300)
+            }
+            More(4, "d")
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let window = |edges: [i32; 5], right_to_left: bool| {
+        let mut event = Window::begins();
+        for (at, edge) in edges.iter().enumerate() {
+            event[17 + 4 * at..21 + 4 * at].copy_from_slice(&edge.to_le_bytes());
+        }
+        event[39] = right_to_left.into();
+        event
+    };
+    // Left, top, right and bottom of what holds this text and takes taps.
+    let place = |phone: &Phone, what: &str| {
+        let part = phone.window.parts().into_iter().rev();
+        let mut around = part.filter(|it| it.text.as_ref().is_some_and(|it| it.1 == what));
+        let [x, y, width, height] = around.next().expect(what).place;
+        [x, y, x + width, y + height]
+    };
+    let panel = |phone: &Phone| {
+        let screen = &phone.window.screen;
+        let over = *screen.nodes[&0].kids.last().unwrap();
+        let [x, y, width, height] = screen.nodes[&screen.nodes[&over].kids[0]].place;
+        [x, y, x + width, y + height]
+    };
+    for right_to_left in [false, true] {
+        let edges = [0, 30, 0, 24, 0];
+        let event = window(edges, right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        // The first button is at the start, and the second one at the end.
+        let (first, second) = if right_to_left { ("b", "a") } else { ("a", "b") };
+        phone.press(first, "");
+        let (own, button) = (panel(&phone), place(&phone, first));
+        assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+        assert_eq!(own[0], button[0].max(8), "{}", phone.window.screen);
+        phone.press(&format!("Good {first}"), "");
+        phone.press(second, "");
+        let (own, button) = (panel(&phone), place(&phone, second));
+        assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+        assert_eq!(own[2], button[2].min(400 - 8), "{}", phone.window.screen);
+        phone.press(&format!("Good {second}"), "");
+        // There is no room below it.
+        phone.press("d", "");
+        let (own, button) = (panel(&phone), place(&phone, "d"));
+        assert_eq!(own[3], button[1] - 4, "{}", phone.window.screen);
+        // The keyboard comes. The page gets shorter, and the button goes up with it.
+        let event = window([0, 30, 0, 24, 400], right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        let (own, button) = (panel(&phone), place(&phone, "d"));
+        assert!(button[3] <= 400, "{}", phone.window.screen);
+        assert_eq!(own[3], button[1] - 4, "{}", phone.window.screen);
+        // With hardly any room, all of it can still be seen.
+        let event = window([0, 30, 0, 24, 620], right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+        let own = panel(&phone);
+        assert!(own[1] >= 38 && own[3] <= 180 - 8, "{own:?} {}", phone.window.screen);
+        phone.press("Good d", "");
+        let event = window(edges, right_to_left);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw();
+    }
+    // In a scroll, it's where the renderer says that this is.
+    let mut nodes = phone.window.screen.nodes.iter();
+    let scroll = *nodes.find(|it| it.1.scroll.is_some()).unwrap().0;
+    let mut event = vec![4];
+    for number in [scroll as i32, 0, 200] {
+        event.extend(number.to_le_bytes());
+    }
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.window.screen.nodes.get_mut(&scroll).unwrap().scrolled = [0, 200];
+    phone.press("c", "");
+    let (own, button) = (panel(&phone), place(&phone, "c"));
+    assert_eq!(own[1], button[3] + 4, "{}", phone.window.screen);
+}
+
+/// The words go to what gets the finger.
+#[test]
+fn a_tooltip_belongs_to_the_button_inside() {
+    let mut phone = Phone::new(
+        r#"
+        state gone = 0
+        state words = "Remove"
+        screen Home() {
+          tooltip(words) { box { tap { gone += 1 }  icon("bin") } }
+          tooltip("Signal") { icon("bars") }
+          text("{gone} gone")
+          button("Undo") { words = "Remove again" }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let tips = |phone: &Phone| {
+        let nodes = phone.window.screen.nodes.values();
+        let tips = nodes.filter(|it| !it.tip.is_empty());
+        let mut tips: Vec<_> = tips.map(|it| (it.tip.clone(), it.hears)).collect();
+        tips.sort();
+        tips
+    };
+    assert_eq!(tips(&phone), [("Remove".into(), 1), ("Signal".into(), 0)]);
+    // A button with only an icon has no other name.
+    phone.press("Remove", "");
+    phone.press("Undo", "");
+    assert_eq!(tips(&phone)[0], ("Remove again".into(), 1));
+    phone.press("Remove again", "");
+    assert!(phone.window.shows("2 gone"));
+}
+
 /// The node with this text.
 fn node_of(phone: &Phone, what: &str) -> u32 {
     let mut nodes = phone.window.screen.nodes.iter();

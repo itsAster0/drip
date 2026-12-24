@@ -6,10 +6,11 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 26] = [
+const PARTS: [&str; 27] = [
     "paragraph",
     "link",
     "action",
+    "tip",
     "themed",
     "box",
     "text",

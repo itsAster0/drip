@@ -1310,6 +1310,7 @@ fn random_change(tree: &mut Tree, rng: &mut Rng, known: &mut Vec<Id>) {
             let _ = tree.set_zoom(id, rng.pick(&[1.0, 1.0, 4.0, f32::NAN]));
             let offers = (0..rng.below(3)).map(|it| format!("offer {it}"));
             let _ = tree.set_offers(id, offers.collect());
+            let _ = tree.set_tip(id, rng.pick(&["", "", "what it is"]));
         }
         17 => {
             let _ = tree.set_kind(id, random_kind(rng));
@@ -1394,6 +1395,7 @@ fn copy(tree: &Tree) -> (Tree, Vec<(Id, Id)>) {
             if node.kind.is_some() {
                 let _ = new.set_look(id, paint.look.now.as_deref().cloned());
                 let _ = new.set_offers(id, paint.offers.now.clone());
+                let _ = new.set_tip(id, &paint.tip.now);
                 let _ = new.set_zoom(id, paint.zoom.now[0]);
             }
             new.set_hears(id, paint.hears.now).unwrap();
@@ -1420,6 +1422,7 @@ fn noticed(screen: &Screen) -> String {
                 && plain
                 && node.hears == 0
                 && node.offers.is_empty()
+                && node.tip.is_empty()
                 && node.zoom[0] == 1.0
             {
                 add(screen, kid, at, depth, out);
