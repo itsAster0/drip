@@ -1096,6 +1096,11 @@ pub fn span<T>(name: text, run: () -> T) -> T {
 }
 fn span_begins(name: text) { }
 fn span_ends() { }
+/// Hears each `log` and the time of each `span` on a phone. Only native code can answer it, because a line can come while the screen is drawn.
+pub effect Log { said(message: text)  took(name: text, time: duration) }
+/// Hears of a bug on a phone: what it is and where, such as `Range 12:34 7:5`, and in which release. `drip bug` shows the lines. No value of
+/// the app is in it. The same bug is told once until the app starts again.
+pub effect Bugs { found(bug: text, release: text) }
 
 // Tests.
 

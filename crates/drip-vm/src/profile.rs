@@ -92,7 +92,18 @@ pub(crate) fn made(bytes: usize) {
     PROFILE.with_borrow_mut(|it| it.total.made += bytes);
 }
 
+/// After so many times an instruction's own time says something.
+const OFTEN: u64 = 1_000;
+
 impl Profile {
+    /// What to take off for each time. An instruction that took less than the tries at the start shows that they were too slow, and
+    /// taking them off would leave nothing of the lines that run most.
+    fn cost(&self) -> Duration {
+        let often = self.lines.iter().filter(|it| it.times >= OFTEN);
+        let each = often.map(|it| it.time / it.times as u32);
+        each.fold(self.cost, Duration::min)
+    }
+
     fn ends(&mut self, now: Instant) {
         if let Some((at, since)) = self.now {
             if self.lines.len() <= at {
@@ -119,11 +130,12 @@ impl Vm {
         // Before the first function is only what ends a run.
         let first = version.funcs.first().map_or(0, |it| it.start as usize);
         PROFILE.with_borrow(|it| {
+            let cost = it.cost();
             let ran = it.lines.iter().enumerate().skip(first);
             let ran = ran.filter(|(at, line)| line.times > 0 && *at < version.code.len());
             ran.map(|(at, line)| Spent {
                 place: version.place(at),
-                time: line.time.saturating_sub(it.cost * line.times as u32),
+                time: line.time.saturating_sub(cost * line.times as u32),
                 times: line.times,
             })
             .collect()
@@ -149,5 +161,27 @@ impl Vm {
                 name.map(str::to_owned)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_start_hides_no_busy_line() {
+        let ns = Duration::from_nanos;
+        let line = |each, times| Line {
+            time: ns(each * times),
+            times,
+        };
+        let mut all = Profile {
+            cost: ns(40),
+            lines: vec![line(30, 20_000), line(25, 20_000), line(1, 3)],
+            ..Profile::default()
+        };
+        assert_eq!(all.cost(), ns(25), "not that of one that ran three times");
+        all.cost = ns(20);
+        assert_eq!(all.cost(), ns(20));
     }
 }

@@ -2708,6 +2708,21 @@ track:2:8: E087: `Track` sends something, which only native code can answer
   2 | answer Track { event(name: text) { } }
     |        ^^^^^
   Fix: leave out the block, and write the native code in the folder `native` of the plugin
+=== Plugins: only native code hears of the log
+--- good
+fn f() { log("a") }
+>>> crash plugin
+effect Send { it(what: text) }
+answer Bugs { found(bug: text, release: text) { Send.it("{release} {bug}") } }
+--- bad
+fn f() { log("a") }
+>>> crash plugin
+answer Log { said(message: text) { }  took(name: text, time: duration) { } }
+--- says
+crash:1:8: E087: `Log` hears of lines while the screen is drawn, which only native code can answer
+  1 | answer Log { said(message: text) { }  took(name: text, time: duration) { } }
+    |        ^^^
+  Fix: leave out the block, and write the native code in the folder `native` of the plugin
 === Plugins: only a plugin answers
 --- good
 effect Track { event(name: text) }

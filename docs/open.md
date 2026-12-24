@@ -159,11 +159,11 @@ What has to be true, with a test for each:
 - It starts only when the event that told it went well up to there. After a bug or an `else undo` before that, it never starts.
 - It's an event of its own, so it can change state, and an `undo` in it undoes only that.
 - It belongs to the scope that told it, and ends when that scope closes. So nothing goes on for an account that signed out.
-- An error has to be handled in the answer, or it doesn't build. A bug goes to `Bugs`, as any other.
+- An error has to be handled in the answer, or it doesn't build. A bug goes to [`Bugs`](native.md#the-log-and-bugs), as any other.
 
 All four are true, with tests in `crates/drip-compiler/tests/told.rs`. The scope is the one of the last function that runs inside of one, so a helper of the app
 that is called from `Account` tells for `Account`. A screen doesn't count, because a tap runs to its end too. Something that has to go out after signing out, such as
-`Track.event("signed_out")`, is told by the app, and not in `Account`. Still missing is the effect `Bugs`: until then the engine reports a bug itself.
+`Track.event("signed_out")`, is told by the app, and not in `Account`.
 
 **Left out: `background { .. }` around any block.** Its errors would have no place to go, and the block would hold names of an event that is over.
 

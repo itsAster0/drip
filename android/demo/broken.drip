@@ -11,8 +11,9 @@ screen Home() {
 
 fn main() {
   starts += 1
+  log("start {starts}")
   // What came before a wait stays, whatever happens after it.
-  wait(1ms)
+  span("the wait") { wait(1ms) }
   if starts == 1 { starts = none[3] }
   open(Home())
 }
