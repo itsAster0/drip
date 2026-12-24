@@ -1078,7 +1078,8 @@ impl<'a> Checker<'a> {
                 let Some(Found::File(file)) = self.find(first, of.span) else {
                     return None;
                 };
-                let id = *self.own[file].get(&*name.text)?;
+                // There is none yet when it's still to be made.
+                let id = *self.own.get(file)?.get(&*name.text)?;
                 let named = matches!(
                     self.nodes[id],
                     Node::Enum(_)
@@ -1409,12 +1410,12 @@ impl<'a> Checker<'a> {
         methods.sort();
         // Those of this file and of the type's own file, which can be called with a dot too.
         let home = self.home_of(inner);
-        let mut own: Vec<(&str, Vec<Id>)> = [Some(self.home()), home]
-            .into_iter()
-            .flatten()
+        let mut own: Vec<(&str, Vec<Id>)> = self
+            .own_files()
+            .chain(home)
             .flat_map(|file| &self.own[file])
             .filter(|&(_, &id)| {
-                let theirs = self.decls[id].file != self.home();
+                let theirs = !self.is_here(self.decls[id].file);
                 (!theirs || self.decls[id].public) && self.goes_before(id, inner)
             })
             .map(|(name, &id)| (*name, vec![id]))

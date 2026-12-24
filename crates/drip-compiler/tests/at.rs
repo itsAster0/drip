@@ -2,6 +2,13 @@
 
 use drip_compiler::{Place, Source, at};
 
+// Nothing here has time or effects, so only a part of it is used.
+#[allow(dead_code)]
+#[path = "../../drip/src/live.rs"]
+mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
+
 fn ask(code: &str) -> Option<Place> {
     let place = code.find('@').unwrap();
     let app = code.replacen('@', "", 1);
@@ -12,8 +19,9 @@ fn ask(code: &str) -> Option<Place> {
         source("app", app.as_str(), false),
         source("bus", bus, false),
         source("http", http, true),
+        source("form", include_str!("plugins/form.drip"), true),
     ];
-    at(&sources, 0, place)
+    at(&sources, 0, place, &maker::run)
 }
 
 fn wants(code: &str) -> Option<String> {
@@ -61,6 +69,21 @@ fn it_offers_the_names_that_fit() {
         .collect();
     // The function around it takes a stop too.
     assert_eq!(shown, ["id: bus.StopId", "name: text", "f(..): text"]);
+}
+
+#[test]
+fn it_offers_names_that_a_plugin_added() {
+    let before = "use form.of(Outing) as outing\ntype Outing { place: text }\n";
+    let wants_draft = format!("{before}fn f() -> outing.Draft {{ @ }}\n");
+    assert_eq!(wants(&wants_draft).as_deref(), Some("outing.Draft"));
+    assert!(fits(&wants_draft).contains(&"outing.start(..): outing.Draft".into()));
+    let input = format!("{before}fn f(o: Outing) {{ outing.start(@) }}\n");
+    assert_eq!(wants(&input).as_deref(), Some("Outing"));
+    let ty = fits(&format!("{before}fn f(o: @) {{ }}\n"));
+    assert!(
+        ty.contains(&"outing.Draft: { place: text }".into()),
+        "{ty:?}"
+    );
 }
 
 #[test]

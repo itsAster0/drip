@@ -544,17 +544,18 @@ fn free() -> int { 40 - taken }
 --- right
 state seats = 40
 state taken = 40 - seats
-=== E057 This can't make a function
+=== E057 This can't make a function or names
 After `made by` stands a function of the same file, which writes the body for each type. It takes a `Shape` for each `<T>` and gives
-a `text`, or a `text!` when a type may not fit.
+a `text`, or a `text!` when a type may not fit. The same goes for `form.of` in `use form.of(Outing) as outing`, which writes a file with names
+and has to be `pub`.
 --- wrong
 fn names<T>(of: T) -> int made by count
 fn count(fields: int) -> text { "return {fields}" }
 --- right
 fn names<T>(of: T) -> int made by count
 fn count(shape: Shape) -> text { "return {shape.types.len}" }
-=== E058 A function couldn't be made for this type
-The function after `made by` runs in the build. It refused the type, had a bug, took too long, or wrote something that isn't a body.
+=== E058 A function or names couldn't be made for this type
+The function after `made by`, or in `use form.of(Outing) as outing`, runs in the build. It refused the type, had a bug, took too long, or wrote something that can't stand there.
 Its message says which. `drip expand` shows what was made.
 --- wrong
 fn main() -> text { names(1) }

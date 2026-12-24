@@ -383,3 +383,12 @@ test "an error inside" {
   }
   check(false)
 }
+=== spec.md: // In the plugin `sample`
+>>> sample plugin
+HERE
+HERE
+>>> app
+HERE
+HERE
+type Mark { name: text, grade: int }
+test "two samples" { check(two[1].name == "name 2" && two[1].grade == 2) }

@@ -286,7 +286,7 @@ What is decided in [open.md](open.md) for after version 1, in this order:
 - [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
 - [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
 - [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
-- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
+- [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
 - [ ] [Warnings from plugins](open.md#warnings-from-plugins)
 
 **Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test

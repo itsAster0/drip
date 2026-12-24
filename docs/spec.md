@@ -810,6 +810,7 @@ A plugin is a package that others `use`. It can hold Drip code, native code (Rus
 | Blocks that read like keywords | A function whose last input is a block | `retry(3) { sync() }` |
 | Words that make a name | `pub word fn` | `job CheckForChanges(every: 2h) { }` |
 | Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
+| Names for a type or a screen of the app | A function that takes its `Shape` | `use form.of(Outing) as outing` |
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks, themes, a whole design system | `pub look` `pub theme` | `Theme.use(Paper)` |
 
@@ -926,6 +927,37 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
 - `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
+
+### Names made from a type
+
+What a plugin makes can need several names, and which ones depends on the type. Then the app gives it a name, and finds them behind that:
+
+```
+// In the plugin `sample`
+pub fn of(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    let parts = fields.map(field => "{field.name}: {value_of(field)}")
+    return "pub fn one(n: int) -> {shape.name} \{ {shape.name} \{ {parts.join(", ")} } }"
+  }
+  fail("only a record has samples")
+}
+
+fn value_of(field: ShapeField) -> text {
+  if field.type == "int" { "n" } else { "\"{field.name} \{n}\"" }
+}
+
+// In the app
+use sample.of(Mark) as marks
+
+let two = [marks.one(1), marks.one(2)]
+```
+
+- **`of` runs while the app is built and writes a file.** What is `pub` in it is there as `marks.one`. The name after `as` is for this file alone, like that of any `use`.
+- It's a `pub fn` that takes a `Shape` for each type in the brackets and gives a `text` or a `text!`. `use sample.of(..) as ..` doesn't bring the plugin's other names: that is `use sample`.
+- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs and the type of its answer, so what it writes can say `go(app.Course(id))`.
+- The file has only `fn`, `type`, `enum`, `view` and `let`. It sees what the plugin's file sees, and the types and screens that it was made from, also without `pub`.
+- The rest is as for [functions made from a type](#functions-made-from-a-type): it's checked like code by hand, has the same limits, and is the same each time.
+- `drip expand app.drip marks` shows it.
 
 ### Behaviours
 
@@ -1107,12 +1139,12 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-30 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+31 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
-| Files and functions | `use` `pub` `single` |
+| Files and functions | `use` `as` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |

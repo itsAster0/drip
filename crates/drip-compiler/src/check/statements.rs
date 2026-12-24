@@ -454,20 +454,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E057", name.span, message, FIX);
             return None;
         };
-        let shape = |ty: &Type| matches!(ty, Type::Named(of, _) if *of == self.known.shape);
-        let good = match &self.decls[maker].kind {
-            DeclKind::Fn(it) => {
-                let result = match &it.result {
-                    Type::OrError(of, _) => &**of,
-                    ty => ty,
-                };
-                let takes = it.inputs.len() == count && it.inputs.iter().all(|it| shape(&it.ty));
-                let plain = it.kind == tree::FnKind::Plain && it.generics.is_empty();
-                takes && plain && *result == Type::Text && self.maker_of(maker).is_none()
-            }
-            _ => false,
-        };
-        if !good {
+        if !self.writes(maker, count) {
             let shapes = super::count(count, "`Shape`").replace("`Shape`s", "`Shape`");
             let (name, place) = (&name.text, self.decls[maker].span);
             let message =
@@ -1999,7 +1986,7 @@ impl<'a> Checker<'a> {
         };
         let (name, key, place) = (fields[at].name.clone(), *key == Some(at), fields[at].span);
         let (file, shown) = (self.decls[id].file, self.path_of(id));
-        if file != self.home() {
+        if !self.is_here(file) {
             if file == self.language {
                 self.error(
                     "E032",

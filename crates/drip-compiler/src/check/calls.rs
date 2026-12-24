@@ -378,7 +378,7 @@ impl<'a> Checker<'a> {
         if self.maker_of(id).is_none() {
             return vec![];
         }
-        let before = self.language - self.written.len();
+        let before = self.given();
         let own = self
             .written
             .iter()
@@ -954,7 +954,9 @@ impl<'a> Checker<'a> {
         if self.ctx.file == self.language {
             return vec![];
         }
-        let own = self.own[self.home()].get(name).copied();
+        let own = self
+            .own_files()
+            .find_map(|it| self.own[it].get(name).copied());
         let theirs = self.home_of(ty).and_then(|file| {
             let id = self.own[file].get(name).copied()?;
             self.decls[id].public.then_some(id)
@@ -969,7 +971,7 @@ impl<'a> Checker<'a> {
             return None;
         };
         let file = self.decls[*id].file;
-        (file != self.home() && file != self.language).then_some(file)
+        (!self.is_here(file) && file != self.language).then_some(file)
     }
 
     /// Whether `value.f()` can mean this function: its first input takes such a value.
