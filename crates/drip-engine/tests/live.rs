@@ -7,7 +7,7 @@ mod toy;
 use drip_code::border::Value;
 use drip_engine::live::{APP, Out};
 use drip_engine::saved::{Folders, Saved, ToyVault};
-use toy::{App, CARD, Ins, Ins::*, Module};
+use toy::{App, CARD, Ins, Ins::*, Module, Tells, View};
 
 /// The kind of scope that belongs to one account. It's in the app, which is kind 0.
 const ACCOUNT: u32 = 1;
@@ -1052,4 +1052,51 @@ fn saved_records() {
     new.saved = vec![LIKES];
     app.load(new, RELEASED);
     assert_eq!(app.value(app.state(APP, LIKES), 1), "(4 5)");
+}
+
+// Screens
+
+/// A bug takes back all of its event: what it set, and the screens that it opened or closed. A `single fn` of a scope that is closed is one too.
+#[test]
+fn a_bug_opens_no_screen() {
+    let view = |name| View {
+        name,
+        shows: vec![],
+        buttons: vec![],
+    };
+    let go = |view, then: &[Ins]| {
+        let set = [Num(1, view), Write(0, LIKES, 1), Tell(Tells::Go, 1)];
+        [&set, then].concat()
+    };
+    let page = [Call(1, 1, 0, false)];
+    let closed = [
+        Num(1, 2),
+        Write(1, LIKES, 1),
+        Exit(1, ACCOUNT),
+        Tell(Tells::Go, 1),
+        Single(1, 10, 0, 0, false),
+    ];
+    let funcs: [(u32, &[Ins]); 5] = [
+        (1, &go(1, &[Enter(0, ACCOUNT, 1)])),
+        (2, &go(2, &[Bug])),
+        (3, &closed),
+        (4, &go(2, &[])),
+        (10, &page),
+    ];
+    let mut module = module(&[(0, LIKES, INT)], &funcs);
+    module.views = vec![view(1), view(2)];
+    let mut app = App::new(module);
+    app.opens();
+    app.event(APP, 1, 0);
+    assert!(app.draw());
+    let account = app.live.scopes().last().unwrap().0;
+    for (scope, func) in [(APP, 2), (account, 3)] {
+        app.event(scope, func, 0);
+        assert!(app.draw());
+        assert_eq!(app.page(), "1", "after event {func}");
+        app.holds(APP, LIKES, 1);
+    }
+    app.event(APP, 4, 0);
+    assert!(app.draw());
+    assert_eq!(app.page(), "2");
 }

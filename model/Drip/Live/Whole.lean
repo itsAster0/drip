@@ -543,6 +543,7 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
       exact Nat.lt_irrefl _ ((hg.tasks.known x (List.mem_cons_of_mem _ hx)).2.1 _ hxc)
   | single r name up a undo =>
     simp only [exec]
+    generalize hrun : k.called name (t.scopes.drop up) (t.regs.getD a (.num 0)) = run
     split
     · split
       · refine pauses ?_ (same_good hg ⟨?_, ?_⟩).1 _ <;> first | exact .rfl | simp
@@ -551,12 +552,12 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
       · exact bug
       · next hc =>
         let new : Task :=
-          { id := k.next, job := .single name (t.regs.getD a (.num 0)), scopes := t.scopes.drop up, ver := t.ver, fn := name
-            regs := newRegs (t.regs.getD a (.num 0)), wait := .got (.ok (t.regs.getD a (.num 0))) }
+          { id := k.next, job := run.1, scopes := t.scopes.drop up, ver := t.ver, fn := name
+            regs := newRegs run.2, wait := .got (.ok run.2) }
         have hl' := go_owned (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo })
           (more_owned hr h hl [new] (by simp [new, Task.root]) (Nat.le_succ _)) .rfl
         have hg' := (same_good (t' := { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo })
-          (single_adds (v := t.regs.getD a (.num 0)) hg (by assumption) hc).1 ⟨.rfl, by simp⟩).1
+          (single_adds (v := run.2) (job := run.1) hg (by assumption) hc).1 ⟨.rfl, by simp⟩).1
         refine pause_owned (k := { k with next := k.next + 1, tasks := k.tasks ++ [new] }) (n := k.next + 1) hg'.tasks ?_
           (fun _ => h.event rfl rfl) _ _ hl'
         intro x hx
@@ -607,7 +608,15 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
   | exit up kind =>
     have := shut_owned (k := k.with t) hg.tasks ⟨h, fun x hx => by cases hx; exact hr⟩ (·.isIn (t.scopes.drop up) kind) t.root hl
     exact go_owned (k := (k.shut (·.isIn (t.scopes.drop up) kind)).control) this .rfl
+  | forget up kind key =>
+    simp only [exec]
+    split
+    · exact stopped_owned hg.tasks h _ hl
+    · have := shut_owned (k := k.with t) hg.tasks ⟨h, fun x hx => by cases hx; exact hr⟩
+        (fun s => s.isIn (t.scopes.drop up) kind && s.key = key) t.root hl
+      exact go_owned (k := (k.shut fun s => s.isIn (t.scopes.drop up) kind && s.key = key).control) this .rfl
   | undo => exact go_owned (backs_owned hl) .rfl
+  | tell what a => exact go_owned hl .rfl
   | quit =>
     simp only [exec]
     split
@@ -720,7 +729,12 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (first
     show Owned (k.entry ..).control ((k.entry ..).ops.foldl _ log)
     rw [he.2.2.2.2]
     exact hl.scopes he.2.1 he.1 he.2.2.2.1
-  | forget kept => exact tidy_owned (shut_owned hg.tasks hn _ _ hl)
+  | on scope fn =>
+    simp only [Control.outside]
+    split
+    · exact start_owned hr hl ..
+    · exact hl
+  | forget kept held => exact tidy_owned (shut_owned hg.tasks hn _ _ hl)
   | load new now =>
     simp only [Control.outside]
     apply tidy_owned
@@ -736,6 +750,31 @@ theorem outside_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (first
   | go => exact hl
   | move => exact hl
   | cut => exact hl
+  | cancel => exact hl
+  | put => exact hl
+  | fetch => exact hl
+
+theorem put_owned (hl : Owned k log) (scope name : Nat) (n : Int) (ev : Nat) : Owned k ((k.put scope name n).foldl (Op.log ev) log) := by
+  unfold Control.put
+  split
+  · exact firsts_owned (ops := [.first scope name n]) (by simp) (hl.filter _)
+  · exact hl
+
+theorem own_owned (hg : Good k) (hn : Nest k) (hr : k.running = none) (hl : Owned k log) (s : Step) (hs : k.own s = some p) (ev : Nat) :
+    Owned p.control (p.ops.foldl (Op.log ev) log) := by
+  cases s with
+  | cancel => cases hs; exact tidy_owned (stop_owned hg.tasks hn _ _ hl)
+  | put => cases hs; exact put_owned hl ..
+  | fetch scope name loading =>
+    cases hs
+    split
+    · exact hl
+    · simp only [List.foldl_append]
+      refine start_owned hr ?_ ..
+      cases loading with
+      | none => exact hl
+      | some x => exact put_owned hl ..
+  | _ => cases hs
 
 theorem step_owned {e : Engine} (hg : Good e.control) (hn : Nest e.control) (hl : Owned e.control log) (s : Step) :
     Owned (e.step s).1.control (e.log log s) := by
@@ -755,6 +794,8 @@ theorem step_owned {e : Engine} (hg : Good e.control) (hn : Nest e.control) (hl 
         · exact hl
       · exact hl
     · next hr =>
+      split
+      · next ho => exact own_owned hg hn hr hl s ho _
       split
       · next scope fn _ =>
         split

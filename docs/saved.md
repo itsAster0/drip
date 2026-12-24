@@ -75,6 +75,9 @@ After that comes the value. The entry of a record has its fields, one after anot
 
 A record that nothing in the value leads to any more loses its entry in the same write.
 
+**Whatever the bytes are, reading them never gives a value of a wrong type.** It's proved for [the model](../model/README.md#proved-about-saved-values), and
+`model/compare` reads random values of random releases with both. The interpreter looks at the types once more before it takes the value.
+
 Each `saved` has entries of its own. So a record that is in two of them is one record until the app closes, and two after that.
 
 ## A new name

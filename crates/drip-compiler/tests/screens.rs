@@ -326,6 +326,25 @@ fn back_comes_to_the_same_place() {
     assert_eq!(scrolled(&phone), 10_000);
 }
 
+/// It counts on from the time that it is now.
+#[test]
+fn a_clock_that_was_set_back_does_not_keep_a_toast() {
+    let mut phone = Phone::new(
+        r#"
+screen Home() { button("Say") { toast("Saved") } }
+fn main() { go(Home()) }
+"#,
+    );
+    phone.live.tick(&mut phone.said, 3_600_000);
+    phone.press("Say", "");
+    phone.live.tick(&mut phone.said, 2_000);
+    phone.draw();
+    assert!(phone.has("Saved"));
+    phone.live.tick(&mut phone.said, 6_000);
+    phone.draw();
+    assert!(!phone.has("Saved"));
+}
+
 #[test]
 fn a_view_with_a_bug_is_empty() {
     let mut phone = Phone::new(

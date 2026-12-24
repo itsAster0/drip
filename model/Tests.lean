@@ -646,12 +646,28 @@ def saving (change : Module → Module := id) : ByteArray :=
 def shapedAs (k : Nat) (shape : Shape) : ByteArray :=
   saving fun m => { m with states := #[{ name := "card", first := 0 }], shapes := m.shapes.setIfInBounds k shape }
 
+/-- The same with a kind of scope, a state that isn't saved, and these names from before -/
+def named (was : Array (Of × String)) : ByteArray :=
+  saving fun m => { m with
+    scopes := #[{ name := "Account" }], states := m.states.push { name := "count", first := 0 }
+    was := was.map fun (of, name) => { of, name } }
+
 def asking : List (String × ByteArray) := [
   -- What is saved
   ("asks", saving),
   ("asks", saving fun m => { m with states := m.states.modify 0 ({ · with place := 2 }) }),
   ("refused", saving fun m => { m with states := m.states.modify 0 ({ · with place := 3 }) }),
   ("asks", saving fun m => { m with was := #[{ of := .state 0, name := "ticket" }] }),
+  ("asks", named #[(.scope 1, "a"), (.scope 1, "b"), (.state 0, "a")]),
+  ("refused", named #[(.state 0, "a"), (.state 0, "a")]),
+  ("refused", named #[(.scope 1, "a"), (.scope 1, "a")]),
+  ("refused", named #[(.scope 1, "Account")]),
+  ("refused", named #[(.state 0, "card")]),
+  ("refused", named #[(.state 0, "count")]),
+  ("refused", named #[(.state 1, "a")]),
+  ("refused", named #[(.state 2, "a")]),
+  ("refused", named #[(.scope 0, "a")]),
+  ("refused", named #[(.scope 2, "a")]),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 6, first := 0 }] }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 8, first := 0 }] }),
   ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with sets := true }) }),

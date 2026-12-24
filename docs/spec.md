@@ -417,7 +417,8 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
 - **`keep for 1d`: older than that, and it isn't shown at all.** It's removed from the phone too. Use it when an old answer
   is worse than none. Without it, the answer stays until the phone needs the space, and the ones not used for longest go
   first.
-- Both take any `duration`, also one that is worked out from state. It can't pause.
+- Both take any `duration`, also one that is worked out from state. It can't pause. Less than a second counts as one second, or
+  an answer that is over at once would be fetched without an end.
 - After a failure it tries again when the network is back, and otherwise waits longer each time. `refresh()` never waits.
 - Each set of inputs has its own age: `seats(a)` can be old while `seats(b)` is fresh.
 - When the phone's clock was set back, an answer from the future counts as old.
