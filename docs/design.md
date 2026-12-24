@@ -191,7 +191,7 @@ Improvements, in the order they are built, each only after a measurement asks fo
 5. Drop checks that can't fail, and move repeated work out of loops.
 
 What there is so far: 2, also for functions that are values, 3 in the [interpreter](speed.md#many-rows-at-a-time), and of 5 the [tests with a known
-answer](ir.md#tests-with-a-known-answer).
+answer](ir.md#tests-with-a-known-answer). The others [would gain too little](speed.md#what-isnt-built-and-why).
 
 **The tests run with all of them off and on**, and the answers have to match. While developing, only the first two run.
 

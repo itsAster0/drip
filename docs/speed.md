@@ -183,3 +183,23 @@ number a run stops at each new one.
 
 **Searching a text** for a short part, up to 32 bytes, now looks at 8 places at a time for its first and its last byte
 ([find.rs](../crates/drip-vm/src/find.rs)). `str::find` first works something out about the part, which took longer than to look through a name.
+
+## What isn't built, and why
+
+The [design](design.md#from-source-to-instructions) names three more improvements. Before building one, a copy of the interpreter counted what each could save at most, in
+all tests of both examples, of the ten tasks and of [views.drip](../trials/speed/views.drip). These are the 11 tests that draw a screen:
+
+| | Of all instructions, at most |
+|---|---|
+| Work out constants: everything that is worked out has only constants as inputs | 0.3% to 2.4% |
+| Move repeated work out of loops: an instruction gets the same inputs as the last time | 1.3% to 3.6%, and 22% in views.drip |
+| Drop a constant that its register holds already | 1.6% to 13% |
+| Join steps: the most frequent pair, two whole numbers put into registers one after the other | 8% are such a pair, in all tests |
+
+- The script takes 8% to 30% of the time of such a test, and layout takes the rest. Even all of these together would change little that can be
+  felt, and none of them alone gains 10%.
+- views.drip goes over 6,000 classes. Its loops now run for many rows at a time, except in the profiler that counted this, so moving something out of them
+  would save less than the 22%.
+- Tests without a screen run up to 200 instructions. There up to 13% of them have only constants as inputs, which takes less than a millionth of a second.
+
+So they wait until a real script shows that it needs them. What can be felt now is layout, and a new order of many rows.
