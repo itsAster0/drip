@@ -1,6 +1,7 @@
 //! Bodies: statements, what they may change, and what leaves a block.
 
 use super::values::{Role, a, expr, wrong};
+use super::walk::{Part, each_expr};
 use super::{Checker, Node};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
@@ -20,6 +21,15 @@ pub(crate) fn leaves(block: &Block) -> bool {
             StmtKind::Expr { value, .. } => value.ty == Type::Never,
             _ => false,
         })
+}
+
+/// `weekly` or `settings.weekly`.
+fn is_saved_name(name: &str) -> bool {
+    let word = |it: &str| {
+        it.starts_with(|c: char| c.is_ascii_lowercase())
+            && it.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    name.split('.').count() <= 2 && name.split('.').all(word)
 }
 
 /// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
@@ -85,6 +95,46 @@ impl<'a> Checker<'a> {
             c.settle(&mut body);
             body
         })
+    }
+
+    /// `earlier { }` comes first in a test, because there the app wasn't open yet, and `older` is only in one.
+    fn earlier(&mut self, body: &Body) {
+        let (earlier, older) = (self.known.earlier, self.known.older);
+        let first: Vec<Span> = body.earlier(earlier).map(|(call, _)| call).collect();
+        each_expr(Part::Block(&body.block), &mut |value| {
+            let ExprKind::Call(call) = &value.kind else {
+                return;
+            };
+            let Target::Decl(id) = call.to else {
+                return;
+            };
+            let within = |it: &Span| it.start <= value.span.start && value.span.end <= it.end;
+            if id == earlier && !first.contains(&value.span) {
+                self.error(
+                    "E081",
+                    value.span,
+                    "`earlier { }` comes first in a `test`",
+                    "write it on a line of its own at the start of the test, because the app closes after it",
+                );
+            } else if id == older && !first.iter().any(within) {
+                self.error(
+                    "E081",
+                    value.span,
+                    "`older` works only in `earlier { }`",
+                    "write `earlier { older(\"weekly\", true) }` at the start of the test",
+                );
+            } else if id == older
+                && let Some(Some(name)) = call.inputs.first()
+                && !written(name).is_some_and(is_saved_name)
+            {
+                self.error(
+                    "E081",
+                    name.span,
+                    "This isn't the name of a `saved`",
+                    "write it as in the older release: `\"weekly\"`, or `\"settings.weekly\"` when it was in another file",
+                );
+            }
+        });
     }
 
     /// Writes down the types that were still open when a value was checked.
@@ -185,7 +235,7 @@ impl<'a> Checker<'a> {
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Screen(it) => {
                 if let Some(path) = &it.needs {
-                    self.within(id, |c| c.effect_path(path));
+                    self.within(id, |c| c.effect_path(path, false));
                 }
                 self.function_decl(id, &it.inputs, &it.body, &name);
             }
@@ -239,12 +289,13 @@ impl<'a> Checker<'a> {
                     c.ctx.result = Some(result);
                     c.block(&it.body)
                 });
+                self.earlier(&body);
                 self.decls[id].name.clone_from(&it.name);
                 self.decls[id].kind = DeclKind::Test(body);
             }
             Node::Word(it) => self.word(id, it),
             Node::Needs(it) => self.needs(id, it),
-            Node::Answer(effect, with) => self.answer_with(id, effect, with),
+            Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
     }
@@ -730,122 +781,6 @@ impl<'a> Checker<'a> {
             self.error("E080", tree.span, format!("`{source}` isn't an effect"), "");
         }
         None
-    }
-
-    fn answer_with(&mut self, id: Id, effect: &'a tree::Path, with: Option<&'a tree::Path>) {
-        let file = self.decls[id].file;
-        // Which plugin does the work is said in one place, without a `use` for it.
-        let first = &effect.names[0];
-        let known = self.own[..self.language]
-            .iter()
-            .filter_map(|own| own.get(&*first.text).copied())
-            .find(|&id| self.decls[id].public && matches!(self.nodes[id], Node::Effect(_)));
-        let found = known.or_else(|| {
-            self.within(id, |c| {
-                c.path(effect, "effect")
-                    .filter(|&id| matches!(c.nodes[id], Node::Effect(_)))
-            })
-        });
-        let Some(found) = found else { return };
-        let mut plugins = (0..self.language).filter(|&at| self.files[at].from == From::Plugin);
-        let plugin = match with {
-            None if self.files[file].from == From::Plugin => Some(file),
-            None => {
-                self.error_in(
-                    file,
-                    "E083",
-                    effect.span,
-                    format!("This doesn't say which plugin does `{}`", first.text),
-                    format!(
-                        "write `answer {} with` and the name of the plugin",
-                        first.text
-                    ),
-                );
-                None
-            }
-            Some(with) => {
-                let name = &with.names[with.names.len() - 1];
-                let plugin = plugins.find(|&at| self.files[at].name == name.text);
-                if plugin.is_none() {
-                    self.error_in(
-                        file,
-                        "E002",
-                        with.span,
-                        format!("There is no plugin called `{}`", name.text),
-                        "add the plugin that does the work",
-                    );
-                }
-                plugin
-            }
-        };
-        if let Some(with) = plugin {
-            self.decls[id].kind = DeclKind::Answer {
-                effect: found,
-                with,
-            };
-        }
-    }
-
-    /// Each effect is done by one plugin: the only one that says `answer Http`, or the one that the app picks.
-    pub(super) fn who_answers(&mut self) {
-        // The effect, the plugin, and the line that says so.
-        let (mut does, mut picks) = (vec![], vec![]);
-        for (id, decl) in self.decls.iter().enumerate() {
-            if let DeclKind::Answer { effect, with } = decl.kind {
-                let all = if with == decl.file {
-                    &mut does
-                } else {
-                    &mut picks
-                };
-                all.push((effect, with, id));
-            }
-        }
-        for (at, &(effect, with, id)) in picks.iter().enumerate() {
-            let (file, span) = (self.decls[id].file, self.decls[id].span);
-            let (name, plugin) = (
-                self.decls[effect].name.clone(),
-                self.files[with].name.clone(),
-            );
-            if let Some(&(_, _, before)) = picks[..at].iter().find(|pick| pick.0 == effect) {
-                let (first, place) = (self.decls[before].file, self.decls[before].span);
-                self.error_in(
-                    file,
-                    "E083",
-                    span,
-                    format!("`{name}` is answered twice"),
-                    "leave out one of the two lines",
-                )
-                .note(first, place, "the first one is here");
-            } else if !does.iter().any(|it| (it.0, it.1) == (effect, with)) {
-                self.error_in(
-                    file,
-                    "E083",
-                    span,
-                    format!("`{plugin}` doesn't say that it does `{name}`"),
-                    format!("name another plugin, or write `answer {name}` in `{plugin}.drip` if it does"),
-                );
-            }
-        }
-        for (at, &(effect, with, id)) in does.iter().enumerate() {
-            let before = does[..at].iter().find(|it| it.0 == effect);
-            let Some(&(_, first, place)) =
-                before.filter(|_| !picks.iter().any(|it| it.0 == effect))
-            else {
-                continue;
-            };
-            let name = self.decls[effect].name.clone();
-            let [one, two] = [first, with].map(|file| self.files[file].name.clone());
-            let (file, span) = (self.decls[id].file, self.decls[id].span);
-            let (first, place) = (self.decls[place].file, self.decls[place].span);
-            self.error_in(
-                file,
-                "E083",
-                span,
-                format!("Two plugins do `{name}`: `{one}` and `{two}`"),
-                format!("pick one in `app.drip`, as in `answer {name} with {one}`"),
-            )
-            .note(first, place, "the first one is here");
-        }
     }
 
     // Blocks.
@@ -1685,6 +1620,9 @@ impl<'a> Checker<'a> {
                         ),
                         "write `return ..` with the value",
                     );
+                }
+                if result.has_open() {
+                    self.learn_result(&result, None);
                 }
                 StmtKind::Return(None)
             }

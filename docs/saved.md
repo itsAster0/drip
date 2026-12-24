@@ -105,6 +105,8 @@ the engine takes what is there under the old one and writes it under the new one
 
 The module has the old names in a list of its own, so an app without `was` has 4 bytes for it and looks for no other name.
 
+A test tries it with [`earlier { older("weekly", true) }`](spec.md#tests-and-tracing). `take_older` gives such a value its old name between two starts.
+
 Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
 `was` for a `saved` in a view waits until views can keep one at all.
 

@@ -15,21 +15,26 @@ mod store;
 mod tests;
 mod told;
 mod views;
+mod words;
 
 use crate::saved::{self, Saved};
 pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
+use drip_code::needs::{ANSWER, has_block};
 use drip_code::views::{Hears, Held, Told, open_in};
 use drip_code::{Checked, Of};
 use notes::{Last, Notes};
+pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
 use store::{AllKeeps, Keeps, Store};
 use views::Views;
+pub use views::own_effects;
+pub use words::Word;
 
 /// What the engine tells the app.
 pub trait Outside {
@@ -60,6 +65,12 @@ pub enum Out {
         effect: u32,
         inputs: Vec<Value>,
     },
+    /// For an effect that nobody waits for. After a bug in the event it never comes.
+    Tell {
+        effect: u32,
+        inputs: Vec<Value>,
+    },
+    /// The call isn't needed any more. For an effect with a block that was answered, this closes what it opened. It comes once.
     Cancel {
         call: u64,
     },
@@ -208,6 +219,15 @@ impl Task {
     }
 }
 
+/// A call that opens something for a block, as in `Camera.open() { camera => .. }`.
+struct Open {
+    /// Whose block it is. When that task ends, it's closed.
+    task: u64,
+    call: u64,
+    /// The answer came, and it was no failure.
+    there: bool,
+}
+
 /// An event that waits for an `on`.
 struct Event {
     scope: u64,
@@ -310,6 +330,10 @@ impl Hears for Here<'_> {
         }
     }
 
+    fn tells_plugin(&mut self, effect: u32, inputs: Vec<Value>) {
+        self.views.to_plugins.push((effect, inputs));
+    }
+
     fn differs(&mut self, cell: Cell) {
         self.views.change(cell);
     }
@@ -364,6 +388,8 @@ pub struct Live<I> {
     scopes: Scopes,
     /// Those that wait, in the order in which they began to.
     tasks: Vec<Task>,
+    /// In the order in which they were asked for.
+    open: Vec<Open>,
     /// Events that wait for an `on` that still runs, oldest first. Starts with `every` begin from here too.
     queue: Vec<Event>,
     /// The scope and name of each start with `after` that has to run.
@@ -393,6 +419,7 @@ impl<I: Interpreter> Live<I> {
             versions: Vec::new(),
             scopes: Scopes::new(),
             tasks: Vec::new(),
+            open: Vec::new(),
             queue: Vec::new(),
             after: Vec::new(),
             changed: false,
@@ -429,13 +456,22 @@ impl<I: Interpreter> Live<I> {
     }
 
     /// The results of an effect, from the phone or a plugin.
-    pub fn answer(&mut self, out: &mut impl Outside, call: u64, results: Vec<Value>) {
+    pub fn answer(&mut self, out: &mut impl Outside, call: u64, mut results: Vec<Value>) {
         let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
         let Some(at) = self.tasks.iter().position(waits) else {
             out.say(Out::Dropped { call });
             return;
         };
         let task = self.tasks.remove(at);
+        if let Some(at) = self.open.iter().position(|it| it.call == call) {
+            if matches!(results.first(), Some(Value::Bool(true))) {
+                self.open.remove(at);
+            } else {
+                self.open[at].there = true;
+            }
+            // The script names it by the number of its call, and so does the plugin.
+            results.push(Value::Int(call as i64));
+        }
         if self.vm.answer(task.number, results) {
             self.go(out, task);
         } else {
@@ -867,6 +903,9 @@ impl<I: Interpreter> Live<I> {
             if rest == Rest::Bug || undone {
                 self.views.forget_told();
             }
+            for (effect, inputs) in std::mem::take(&mut self.views.to_plugins) {
+                self.tell_plugin(out, effect, inputs);
+            }
             self.heard(out, task.version, task.screen);
         }
         // A bug takes back what this run changed.
@@ -881,6 +920,13 @@ impl<I: Interpreter> Live<I> {
                     self.wait_for_screen(screen, call);
                 } else if self.pause(out, task, Wait::Call(call)) {
                     let inputs = self.vm.asked(number);
+                    if has_block(self.vm.text(effect)) {
+                        self.open.push(Open {
+                            task: number,
+                            call,
+                            there: false,
+                        });
+                    }
                     out.say(Out::Start {
                         call,
                         effect,
@@ -897,6 +943,19 @@ impl<I: Interpreter> Live<I> {
         }
         if quiet {
             self.changed = false;
+        }
+    }
+
+    /// An answer in Drip gets one after the other, as an `on` does.
+    fn tell_plugin(&mut self, out: &mut impl Outside, effect: u32, inputs: Vec<Value>) {
+        if self.vm.text(effect).starts_with(ANSWER) {
+            self.queue.push(Event {
+                scope: APP,
+                start: effect,
+                inputs,
+            });
+        } else {
+            out.say(Out::Tell { effect, inputs });
         }
     }
 
@@ -1148,6 +1207,13 @@ impl<I: Interpreter> Live<I> {
 
     /// The task is in no list any more.
     fn end(&mut self, out: &mut impl Outside, mut task: Task, end: End) {
+        // The last one was opened inside of the others.
+        while let Some(at) = self.open.iter().rposition(|it| it.task == task.number) {
+            let Open { call, there, .. } = self.open.remove(at);
+            if there {
+                out.say(Out::Cancel { call });
+            }
+        }
         let from = match end {
             End::Undone => 0,
             End::Bug => task.part,
@@ -1224,6 +1290,14 @@ impl<I: Interpreter> Live<I> {
         }
         if let Some(at) = outer {
             self.tell(out, self.tasks[at].number, task.number, end);
+        }
+    }
+
+    /// The block for this one is over.
+    fn close_open(&mut self, out: &mut impl Outside, call: u64) {
+        if let Some(at) = self.open.iter().position(|it| it.call == call) {
+            self.open.remove(at);
+            out.say(Out::Cancel { call });
         }
     }
 

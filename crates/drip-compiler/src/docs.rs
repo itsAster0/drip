@@ -2,13 +2,15 @@
 
 use crate::check::{Checker, Source, checker_for, read_all};
 use crate::error::{Error, Span};
-use crate::tree::{self, FnKind, ItemKind, ThemePart, TypeKind};
+use crate::tree::{self, FnKind, ItemKind, ThemePart, TyKind, TypeKind};
 use crate::typed::{DeclKind, Id, Type};
 use drip_code::Place;
 
 pub struct Docs {
     pub name: String,
     pub plugin: bool,
+    /// It isn't a file, but a name that every file has.
+    pub built_in: bool,
     /// The `//` lines at the top of the file.
     pub about: Option<String>,
     /// What it uses of the phone, such as `Http("example.com")`.
@@ -48,6 +50,7 @@ pub fn docs(sources: &[Source], file: usize) -> Result<Docs, Vec<Error>> {
     let mut docs = Docs {
         name: source.name.to_string(),
         plugin: source.plugin,
+        built_in: false,
         about: about(&text),
         needs: vec![],
         offers: vec![],
@@ -60,7 +63,7 @@ pub fn docs(sources: &[Source], file: usize) -> Result<Docs, Vec<Error>> {
             continue;
         }
         let name = name_of(&item.kind);
-        let id = name.and_then(|name| checker.own[file].get(name).copied());
+        let id = name.and_then(|name| checker.own[file].get(&*name.text).copied());
         docs.offers.extend(checker.offer(item, id));
         // What others can use of a scope, once it's open.
         if let (ItemKind::Scope(scope), Some(id)) = (&item.kind, id) {
@@ -69,12 +72,71 @@ pub fn docs(sources: &[Source], file: usize) -> Result<Docs, Vec<Error>> {
                 let members = checker.members.get(&id).into_iter().flatten().copied();
                 let id = members
                     .into_iter()
-                    .find(|&id| name == Some(checker.decls[id].name.as_str()));
+                    .find(|&id| name.is_some_and(|it| it.text == checker.decls[id].name));
                 docs.offers.extend(checker.offer(item, id));
             }
         }
     }
     Ok(docs)
+}
+
+/// Types without `pub` that say which members a type of the language has, or what a look can set.
+const MEMBERS: [&str; 6] = ["Text", "Num", "List", "Map", "Look", "Whens"];
+
+/// What the language itself has under this name, and the functions that are called on such a value. Nothing when it's no name of its own.
+pub fn built_in(name: &str) -> Option<Docs> {
+    let (trees, _) = read_all(&[]);
+    let mut checker = checker_for(&[], &trees);
+    checker.run();
+    let file = trees.len() - 1;
+    checker.ctx.file = file;
+    let mut docs = Docs {
+        name: name.into(),
+        plugin: false,
+        built_in: true,
+        about: None,
+        needs: vec![],
+        offers: vec![],
+    };
+    let own = |item: &&tree::Item| {
+        name_of(&item.kind).is_some_and(|it| it.text == name)
+            && (item.public || MEMBERS.contains(&name))
+    };
+    let with = |item: &&tree::Item| {
+        let ItemKind::Fn(function) = &item.kind else {
+            return false;
+        };
+        let first = function.inputs.first();
+        item.public
+            && first.is_some_and(|it| it.name.text == "self" && called_on(&it.ty) == Some(name))
+    };
+    let items = &trees[file].items;
+    let all = items.iter().filter(own).chain(items.iter().filter(with));
+    for item in all {
+        // Several functions can share a name here, so this one is found by its place.
+        let at = name_of(&item.kind).map(|it| it.span);
+        let id = (0..checker.decls.len())
+            .find(|&id| checker.decls[id].file == file && Some(checker.decls[id].span) == at);
+        docs.offers.extend(checker.offer(item, id));
+    }
+    for offer in &mut docs.offers {
+        offer.path.clone_from(&offer.name);
+    }
+    (!docs.offers.is_empty()).then_some(docs)
+}
+
+/// The name of the type that a function with `self` is for.
+fn called_on(ty: &tree::Ty) -> Option<&str> {
+    Some(match &ty.kind {
+        TyKind::List(_) => "List",
+        TyKind::Map(..) => "Map",
+        TyKind::Named { path, .. } => match path.names[0].text.as_str() {
+            "text" => "Text",
+            "num" | "int" => "Num",
+            name => name,
+        },
+        _ => return None,
+    })
 }
 
 fn about(text: &str) -> Option<String> {
@@ -86,20 +148,20 @@ fn about(text: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-fn name_of(kind: &ItemKind) -> Option<&str> {
+fn name_of(kind: &ItemKind) -> Option<&tree::Name> {
     Some(match kind {
-        ItemKind::Let(it) => &it.names[0].text,
-        ItemKind::State(it) => &it.name.text,
-        ItemKind::Source(it) => &it.name.text,
-        ItemKind::Scope(it) => &it.name.text,
-        ItemKind::Fn(it) => &it.name.text,
-        ItemKind::Type(it) => &it.name.text,
-        ItemKind::Enum(it) => &it.name.text,
-        ItemKind::Effect(it) => &it.name.text,
-        ItemKind::Screen(it) => &it.name.text,
-        ItemKind::View(it) => &it.name.text,
-        ItemKind::Behavior(it) => &it.name.text,
-        ItemKind::Theme(it) => &it.name.text,
+        ItemKind::Let(it) => &it.names[0],
+        ItemKind::State(it) => &it.name,
+        ItemKind::Source(it) => &it.name,
+        ItemKind::Scope(it) => &it.name,
+        ItemKind::Fn(it) => &it.name,
+        ItemKind::Type(it) => &it.name,
+        ItemKind::Enum(it) => &it.name,
+        ItemKind::Effect(it) => &it.name,
+        ItemKind::Screen(it) => &it.name,
+        ItemKind::View(it) => &it.name,
+        ItemKind::Behavior(it) => &it.name,
+        ItemKind::Theme(it) => &it.name,
         _ => return None,
     })
 }
@@ -260,6 +322,12 @@ impl Docs {
     /// Short enough to be read as a whole.
     pub fn show(&self) -> String {
         let name = &self.name;
+        if self.built_in {
+            let mut out =
+                format!("`{name}` is part of the language. No file needs a `use` for it.\n");
+            self.show_offers(&mut out);
+            return out;
+        }
         let what = if self.plugin {
             "a plugin"
         } else {
@@ -292,17 +360,21 @@ impl Docs {
             }
             out += ".\n";
         }
+        self.show_offers(&mut out);
+        out
+    }
+
+    fn show_offers(&self, out: &mut String) {
         for offer in &self.offers {
             out.push('\n');
             for line in offer.doc.iter().flat_map(|doc| doc.lines()) {
-                out += &format!("/// {}\n", line.trim());
+                *out += &format!("/// {}\n", line.trim());
             }
-            out += &offer.text;
+            *out += &offer.text;
             if let Some(may) = offer.may() {
-                out += &format!("  // {may}");
+                *out += &format!("  // {may}");
             }
             out.push('\n');
         }
-        out
     }
 }

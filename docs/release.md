@@ -23,7 +23,7 @@ their names' bytes, and none comes twice. So each list has only one way to be wr
 | Date | When it was made, in seconds since 1970, as `u64` |
 | First key | How often it was replaced (its turn) as `u32`, then the length of the public key as one byte, and the key |
 | Types | A list: name, then `0` for a handle, `1` and a type for a `new` type, `2` and a list of fields (name, type, `1` when it has a default), or `3` and a list of cases (name, list of types) |
-| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3), name, a list of inputs (name, type), and the type of the result |
+| Features | A list: kind (version of the instructions 0, effect 1, part 2, event 3, effect that is only told 4), name, a list of inputs (name, type), and the type of the result |
 | Saved values | A list: name, type |
 | Gone | A list of names of saved values that may leave the phone. One that is among those above too is a name from before |
 | Web addresses | A list of texts from `a-z 0-9 . - : *` |
@@ -160,6 +160,10 @@ new". The turn is in the name, so that a plain server still has the release with
 `drip release app.drip AndroidManifest.xml` decides, says why, signs and writes files. Nothing is uploaded. `drip keys app.drip` makes the
 keys before the first time. The manifest is the finished one, which the build of the app leaves as a text after merging all libraries.
 
+**With `--try` it says the same, needs no key and writes nothing.** So whoever changes a `saved` can see what people would lose, also without
+the right to release. It's a flag and not a part of `drip check`, because only the whole decision, with the manifest and all builds in use, says what a
+release says, and `check` runs after every edit and stays quick.
+
 | In the folder `release` | |
 |---|---|
 | `server/` | What belongs on the web server. Copy `files` first, so that no list names a file that isn't there |
@@ -178,6 +182,9 @@ keys before the first time. The manifest is the finished one, which the build of
   feature, permission or address.
 - **Without `else`, everything stops** and the message names the build and the line. An `on Push.opened` for an effect that a build lacks
   is left out in silence, because it can never happen there, and nobody could write `has` around it.
+- **An app starts at its `fn main()`**, which opens the first screen.
+- **What the engine itself does is in the lists too**, such as `every` and each part that can be drawn. So a build with an older engine never
+  gets a screen that it can't draw.
 - **An effect has no version number.** What it looks like is compared, as for [`has`](design.md#when-a-plugin-adds-native-code).
 - When a build has an effect but not a permission that it needs by now, the build gets no release, and the message says so.
 
@@ -213,7 +220,7 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
   - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
     word in the language either.
   - **A new name** is `saved per_week = false was weekly`, and [the value goes along](saved.md#a-new-name). The `was` can go once nobody has an older
-    release any more. When it goes too early, the message says since which release the value has its new name, and after that `release/gone`
+    release any more, and each release that passes says which one that is. When it goes too early, the message says since which release the value has its new name, and after that `release/gone`
     takes the old one. It finds this in the modules in `release/server` and `release/app`. Without them it says only that the value is gone. It's the
     same for an old line that another value starts with.
   - A phone can have missed a name: `was b, a`. In the wrong order it doesn't pass, because a phone with both would take the older value.
@@ -286,9 +293,6 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- Screens in `drip release`. Until they run, an app starts at `fn main()`, and one with a screen is refused. `needs` on a screen and
-  parts from plugins belong to that too.
-- The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.
 - The requests of the download in the app's native code.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.

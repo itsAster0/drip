@@ -132,6 +132,9 @@ impl<'a> Checker<'a> {
         self.learn(want, &value.ty);
         let (want, got) = (self.known(want), self.known(&value.ty));
         let value = Expr { ty: got, ..value };
+        if matches!(want, Type::Private(_)) && !value.ty.open().1 {
+            self.plain.insert((self.ctx.file, value.span));
+        }
         match self.convert(value, &want) {
             Ok(value) => value,
             Err(value) => {
@@ -1135,7 +1138,21 @@ impl<'a> Checker<'a> {
                     return wrong(span);
                 };
                 match &calls[at].kind {
-                    EffectKind::Call { inputs, result } => {
+                    EffectKind::Call { inputs, .. } if opens(inputs) && !self.ctx.asked => {
+                        self.error(
+                            "E085",
+                            span,
+                            format!(
+                                "`{}` is open while a block runs, so it can only be called",
+                                name.text
+                            ),
+                            format!("write `{}.{}() {{ .. }}`", self.path_of(id), name.text),
+                        );
+                        wrong(span)
+                    }
+                    EffectKind::Call { inputs, result, .. } => {
+                        // A test answers whether it opens, and the block still runs.
+                        let (inputs, result) = plain(inputs, result);
                         let inputs: Vec<Type> = inputs.iter().map(|i| i.ty.clone()).collect();
                         let ty = Type::Fn(inputs.into(), std::rc::Rc::new(result.clone()));
                         self.effect_needed(id, span);
@@ -1900,16 +1917,20 @@ impl<'a> Checker<'a> {
         )
     }
 
-    /// `if has Camera.scan`
+    /// `if has Camera.scan`, or a view that shows a native one. Whether it shows one is seen when its body is checked too.
     fn has(&mut self, path: &'a tree::Path, span: Span) -> Expr {
-        match self.effect_path(path) {
-            Some((effect, part)) => expr(ExprKind::Has(effect, part), Type::Bool, span),
+        match self.effect_path(path, true) {
+            Some((of, part)) => expr(ExprKind::Has(of, part), Type::Bool, span),
             None => wrong(span),
         }
     }
 
     /// `Camera` or `Camera.scan`, also with the plugin's name before it.
-    pub fn effect_path(&mut self, path: &'a tree::Path) -> Option<(Id, Option<usize>)> {
+    pub fn effect_path(
+        &mut self,
+        path: &'a tree::Path,
+        or_view: bool,
+    ) -> Option<(Id, Option<usize>)> {
         let names = path.names.as_slice();
         let (id, rest) = match self.find(&names[0].text, names[0].span) {
             Some(Found::File(file)) if names.len() > 1 => (
@@ -1927,6 +1948,10 @@ impl<'a> Checker<'a> {
                 return None;
             }
         };
+        if or_view && rest.is_empty() && matches!(self.nodes[id], Node::View(_)) {
+            self.views_asked.push((self.ctx.file, path.span, id));
+            return Some((id, None));
+        }
         if !matches!(self.nodes[id], Node::Effect(_)) || rest.len() > 1 {
             let (shown, what) = (self.path_of(id), self.what(id));
             self.error(

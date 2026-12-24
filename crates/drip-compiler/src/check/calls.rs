@@ -101,6 +101,11 @@ impl<'a> Checker<'a> {
                             "call the function as it is. A tap and an `on` are events already",
                         );
                     }
+                    if (id == self.known.earlier || id == self.known.older) && !self.ctx.test {
+                        let message = format!("`{name}` works only in a `test`");
+                        let fix = "to take a value along to a new name, write `saved new = false was old`";
+                        self.error("E081", span, message, fix);
+                    }
                     self.call_decl(id, None, None, args, block, hint, span, of.span)
                 }
                 Some(Found::Local(id)) => {
@@ -526,7 +531,7 @@ impl<'a> Checker<'a> {
                 let DeclKind::Effect { calls, .. } = &self.decls[id].kind else {
                     return wrong(span);
                 };
-                let EffectKind::Call { inputs, result } = &calls[at].kind else {
+                let EffectKind::Call { inputs, result, .. } = &calls[at].kind else {
                     self.error(
                         "E075",
                         span,
@@ -537,7 +542,7 @@ impl<'a> Checker<'a> {
                 };
                 let sig = Sig {
                     shown: format!("{shown}.{}", name.text),
-                    owner: None,
+                    owner: opens(inputs).then_some(id),
                     view: None,
                     inputs: inputs.clone(),
                     result: result.clone(),
@@ -1763,7 +1768,9 @@ impl<'a> Checker<'a> {
             };
             return Some(expr(kind, Type::named(self.known.source, &[ty]), tree.span));
         }
+        self.ctx.asked = true;
         let value = self.infer(tree, None);
+        self.ctx.asked = false;
         if value.ty.is_wrong() {
             return None;
         }

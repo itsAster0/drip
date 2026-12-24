@@ -20,23 +20,18 @@ screen Stops() {
   list(stops.value) { stop => text(stop.name) }
 }
 
-test "an answer is shown" {
+test "an answer is shown, and fetched again when it's old" {
   answer(fetch_stops, [Stop { id: "a", name: "Harbour" }])
   open(Stops())
   check(shows("Harbour"))
+  Clock.move(7h)
+  check(calls(fetch_stops) == 2)
 }
 
 test "a failure is shown" {
   answer(Http.get, fail("No signal"))
   open(Stops())
   check(shows("No signal"))
-}
-
-test "old stops are fetched again" {
-  answer(fetch_stops, [])
-  open(Stops())
-  Clock.move(7h)
-  check(calls(fetch_stops) == 2)
 }
 ```
 
@@ -51,10 +46,11 @@ test "old stops are fetched again" {
 | `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it. Without `by`, into the first one |
 | `shows("text")` | Whether the screen shows it |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
+| `earlier { add("Milk") }` | An earlier start of the app. Then it closed, and the test begins with what is saved. Comes first in a test |
 | `Clock.move(7h)` | Moves the time on, and runs all that is due until then, also an `on every` of the app |
 
-- An effect without an answer fails the test. An answered one pauses, as in the app, and others run meanwhile.
-- Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` and `Clock.move(1h)` take none.
+- A test ends at its first false `check`. The message shows both sides, which half of an `&&` was false, and the texts on the screen with their lines.
+- An effect without an answer fails the test. An answered one pauses, as in the app, and others run meanwhile. Time and random numbers are effects too, so a test always gives the same result. `wait(1h)` and `Clock.move(1h)` take none.
 - `else undo` ends the whole event. Without `event { }` that is the test:
 
 ```
@@ -78,3 +74,4 @@ test "without network a like goes back" {
 - Answers come in the order of their times, and at the same time in the order of the calls. So two events at once can be tested.
 - A test's name has no values in it. A test can end with an error, so `let a = f() else fail` works in it. In `event { }` not.
 - `Account.open("a")` opens a scope. Its functions are then called as `account.page(path)`.
+- Each test begins with nothing saved. `drip guide release` shows how one begins with what an older release saved.

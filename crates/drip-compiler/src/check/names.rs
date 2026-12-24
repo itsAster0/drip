@@ -124,6 +124,30 @@ impl<'a> Checker<'a> {
         self.known = self.find_known();
     }
 
+    fn add_decl(
+        &mut self,
+        file: usize,
+        name: &str,
+        span: Span,
+        scope: Option<Id>,
+        node: Node<'a>,
+    ) -> Id {
+        self.decls.push(Decl {
+            file,
+            name: name.to_string(),
+            span,
+            public: false,
+            doc: None,
+            scope,
+            member: scope.is_some(),
+            was: Vec::new(),
+            // Until its types are known.
+            kind: DeclKind::Test(Body::default()),
+        });
+        self.nodes.push(node);
+        self.decls.len() - 1
+    }
+
     fn declare_item(&mut self, file: usize, item: &'a Item, scope: Option<Id>) {
         let nowhere = Span::default();
         let (name, span, node) = match &item.kind {
@@ -150,8 +174,28 @@ impl<'a> Checker<'a> {
             ItemKind::On(it) => ("", it.event.span, Node::On(it)),
             ItemKind::Test(it) => ("", item.span, Node::Test(it)),
             ItemKind::Needs(it) => ("", it.span, Node::Needs(it)),
-            ItemKind::Answer { effect, with } => {
-                ("", effect.span, Node::Answer(effect, with.as_ref()))
+            ItemKind::Answer {
+                effect,
+                with,
+                parts,
+            } => {
+                self.add_decl(
+                    file,
+                    "",
+                    effect.span,
+                    scope,
+                    Node::Answer(effect, with.as_ref(), parts),
+                );
+                // Nobody can call them by these names.
+                for part in parts {
+                    let name = format!(
+                        "{}.{}",
+                        effect.names[effect.names.len() - 1].text,
+                        part.name.text
+                    );
+                    self.add_decl(file, &name, part.name.span, scope, Node::Fn(part));
+                }
+                return;
             }
             ItemKind::Use(_) | ItemKind::Statement(_) => return,
         };
@@ -170,20 +214,10 @@ impl<'a> Checker<'a> {
             }
         });
         let was = was.collect();
-        let id = self.decls.len();
-        self.decls.push(Decl {
-            file,
-            name: name.to_string(),
-            span,
-            public: item.public,
-            doc: item.doc.clone(),
-            scope,
-            member: scope.is_some(),
-            was,
-            // Until its types are known.
-            kind: DeclKind::Test(Body::default()),
-        });
-        self.nodes.push(node);
+        let id = self.add_decl(file, name, span, scope, node);
+        self.decls[id].public = item.public;
+        self.decls[id].doc.clone_from(&item.doc);
+        self.decls[id].was = was;
         if let Node::Scope(it) = node {
             for inner in &it.items {
                 self.declare_item(file, inner, Some(id));
@@ -391,6 +425,8 @@ impl<'a> Checker<'a> {
             whens: id("Whens"),
             change: id("change"),
             own_event: id("event"),
+            earlier: id("earlier"),
+            older: id("older"),
             list_view: id("list"),
             drag: id("drag"),
             text: id("Text"),
@@ -1018,6 +1054,14 @@ impl<'a> Checker<'a> {
                 Node::Record(it) => &it.generics,
                 Node::Enum(it) => &it.generics,
                 Node::View(it) => &it.generics,
+                // Each call works out its own, so all functions of an effect can share the first one.
+                Node::Effect(it) => {
+                    let mut all = it.parts.iter().map(|part| &part.generics);
+                    match all.find(|it| !it.is_empty()) {
+                        Some(first) => first,
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             if tree.is_empty() {
@@ -1259,6 +1303,7 @@ impl<'a> Checker<'a> {
                                     result: result
                                         .as_ref()
                                         .map_or(Type::Nil, |ty| self.ty_at(ty, true)),
+                                    told: result.is_none(),
                                 },
                                 tree::EffectKind::Event(ty) => EffectKind::Event(self.ty(ty)),
                             },

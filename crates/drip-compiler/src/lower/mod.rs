@@ -2,6 +2,7 @@
 //!
 //! What comes first in the source runs first, and each input once.
 
+mod behaviors;
 mod blocks;
 mod calls;
 mod changes;
@@ -13,6 +14,7 @@ mod texts;
 pub(crate) mod types;
 mod values;
 mod views;
+mod words;
 
 pub(crate) use made::apply;
 pub(crate) use sources::saved;
@@ -58,7 +60,8 @@ enum Key {
     Decl(Id, Rc<[Type]>),
     /// A `let` outside of functions.
     Let(Id),
-    Test(Id),
+    /// A test, or one of its `earlier { }`, counted from 1.
+    Test(Id, usize),
     /// `==` for this type.
     Same(Type),
     /// The message of this kind of error.
@@ -95,8 +98,8 @@ enum Key {
     Add(Hidden),
     /// A value of the second type out of a function with the first one.
     Wrap(Type, Type),
-    /// Runs a function or a test, and tells what it gave with an effect.
-    Run(Id),
+    /// Runs a function or a test, and tells what it gave with an effect. The number is as in `Test`.
+    Run(Id, usize),
     /// A function of this type that always gives the same, which it takes along.
     Always(Type),
     /// Draws a screen or a view.
@@ -109,6 +112,10 @@ enum Key {
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
     Again(Id),
+    /// Tells what a word made.
+    Word(Id),
+    /// Runs the function that a word got.
+    Runs(Id),
 }
 
 /// A state of the module. Only `Own` is one that the source names.
@@ -129,8 +136,12 @@ pub(crate) enum Hidden {
     Late(Asked),
     /// In a test, the function that `event { }` was given.
     Event,
+    /// In a test, what an older release saved under this name.
+    Older(Rc<str>, Type),
     /// Of a `state` in a view.
     View(Id, LocalId, views::Keeps),
+    /// Of an `on change` in a view: the last value, which has this type, or else how often it was another one.
+    Watched(Id, usize, Option<Type>),
 }
 
 /// Something that a test can answer.
@@ -220,7 +231,7 @@ impl Tables {
 enum Job<'t> {
     Key(Key),
     Small {
-        inputs: &'t [Option<LocalId>],
+        inputs: Vec<Option<LocalId>>,
         body: &'t Block,
         ty: Type,
         code: Code<'t>,
@@ -268,6 +279,8 @@ struct Frame<'t> {
     single: bool,
     /// It is the body of a screen or a view.
     view: bool,
+    /// How many lines of `look`, `on` and `drag` it has told so far.
+    told: usize,
     /// It gives a state its first value.
     first: bool,
     /// Slots that have a name or are used by others, so nothing else may set them.
@@ -290,12 +303,26 @@ pub struct Check {
 }
 
 pub enum CheckKind {
-    /// Only that it was false.
-    False,
-    /// The two sides of a comparison: their types and fields. A private one has no fields.
-    Sides([(Type, Vec<u16>); 2]),
+    /// None of these was right, and one of them had to be.
+    Halves(Vec<Failed>),
     /// The test ended with an error. The field has its message.
     Error(u16),
+}
+
+/// A part of a `check` that wasn't right.
+pub struct Failed {
+    pub place: Place,
+    pub was: bool,
+    pub of: Of,
+}
+
+pub enum Of {
+    /// Nothing more is known than that.
+    Nothing,
+    /// The two sides of a comparison: their types and fields. A private one has no fields.
+    Sides([(Type, Vec<u16>); 2]),
+    /// `shows(..)`, and the field with the text that it looked for.
+    Shows(u16),
 }
 
 /// Why a function ends with [`drip_code::Bug::Stop`].
@@ -313,11 +340,32 @@ pub struct Made<'t> {
     pub uses: Vec<Vec<FuncId>>,
     pub applies: HashMap<FuncId, usize>,
     pub reports: HashMap<Id, Report>,
+    /// The starts of each `earlier { }` of a test.
+    pub earlier: HashMap<Id, Vec<String>>,
     pub stops: Vec<Stop>,
     pub(crate) tables: Tables,
+    /// By their sites, for what a test shows of a screen.
+    pub drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     pub(crate) others: Vec<FuncId>,
+    /// The events of effects that a view waits for, and where.
+    pub(crate) heard: Vec<Heard>,
+    /// The native views, such as `maps.Map`, and where.
+    pub(crate) phones: Vec<Shown>,
 }
+
+/// A call that draws something.
+pub struct Drawn {
+    pub place: Place,
+    /// It gets something private, which no message may show.
+    pub private: bool,
+}
+
+/// An `on` in a view: the event, where it is, and the place of the step that tells it. A step in a branch that `has` takes out
+/// isn't in the module.
+type Heard = ((Id, usize), Place, Place);
+/// The same for a native view.
+type Shown = (String, Place, Place);
 
 pub(crate) struct Lower<'t> {
     app: &'t App,
@@ -334,6 +382,7 @@ pub(crate) struct Lower<'t> {
     uses: Vec<Vec<FuncId>>,
     errors: HashMap<FuncId, Vec<Error>>,
     reports: HashMap<Id, Report>,
+    earlier: HashMap<Id, Vec<String>>,
     stops: Vec<Stop>,
     tables: Tables,
     state_at: HashMap<Hidden, usize>,
@@ -352,8 +401,11 @@ pub(crate) struct Lower<'t> {
     answered: HashSet<Id>,
     /// The numbers of what each view draws.
     sites: HashMap<Id, HashMap<Span, i64>>,
+    drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     others: Vec<FuncId>,
+    heard: Vec<Heard>,
+    phones: Vec<Shown>,
     f: Frame<'t>,
 }
 
@@ -379,6 +431,8 @@ pub(crate) fn lower<'t>(
                 lower.others.push(func);
                 ids[at].1 = name;
             }
+            let earlier = lower.earlier_starts(id);
+            lower.earlier.insert(id, earlier);
         }
     }
     if tells != Tells::Nothing {
@@ -414,9 +468,13 @@ pub(crate) fn lower<'t>(
         uses: lower.uses,
         applies,
         reports: lower.reports,
+        earlier: lower.earlier,
         stops: lower.stops,
         tables: lower.tables,
+        drawn: lower.drawn,
         others: lower.others,
+        heard: lower.heard,
+        phones: lower.phones,
     };
     (made, ids)
 }
@@ -477,6 +535,7 @@ impl<'t> Lower<'t> {
             uses: vec![],
             errors: HashMap::new(),
             reports: HashMap::new(),
+            earlier: HashMap::new(),
             stops: vec![],
             tables: Tables::default(),
             state_at: HashMap::new(),
@@ -489,7 +548,10 @@ impl<'t> Lower<'t> {
             smalls: HashMap::new(),
             answered: HashSet::new(),
             sites: HashMap::new(),
+            drawn: HashMap::new(),
             others: vec![],
+            heard: vec![],
+            phones: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }
@@ -582,7 +644,7 @@ impl<'t> Lower<'t> {
                 self.gives(&result);
                 self.body(&value.body.block);
             }
-            Job::Key(Key::Test(decl)) => {
+            Job::Key(Key::Test(decl, part)) => {
                 let DeclKind::Test(body) = &app.decls[decl].kind else {
                     unreachable!("only a test is asked for like this");
                 };
@@ -591,7 +653,7 @@ impl<'t> Lower<'t> {
                     code(decl, [].into(), &body.locals),
                     app.decls[decl].span,
                 );
-                self.test(decl, body);
+                self.test(decl, body, part);
             }
             Job::Small {
                 inputs,
@@ -639,18 +701,18 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Hears(decl)) => self.hears(id, decl),
             Job::Key(Key::Fetch(decl)) => self.fetch(id, decl),
             Job::Key(Key::Age(decl, own)) => self.age(id, decl, own),
+            Job::Key(Key::Word(decl)) => self.word_body(id, decl),
+            Job::Key(Key::Runs(decl)) => self.runs_body(id, decl),
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
-            Job::Key(Key::Run(decl)) => self.run_body(id, decl),
+            Job::Key(Key::Run(decl, part)) => self.run_body(id, decl, part),
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
             Job::Key(Key::View(decl, of)) => {
-                let body = match &app.decls[decl].kind {
-                    DeclKind::View(function) | DeclKind::Screen(function) => &function.body,
-                    _ => &None,
-                };
-                let locals = body.as_ref().map_or(&[][..], |body| &body.locals);
+                let function = views::drawn(app, decl);
+                let body = function.and_then(|it| it.body.as_ref());
+                let locals = body.map_or(&[][..], |body| &body.locals);
                 self.start(id, code(decl, of, locals), app.decls[decl].span);
                 self.view_body(decl);
             }
@@ -1043,6 +1105,7 @@ impl<'t> Frame<'t> {
             test: None,
             single: false,
             view: false,
+            told: 0,
             first: false,
             taken: HashSet::new(),
             changing: HashSet::new(),

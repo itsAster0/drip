@@ -261,6 +261,7 @@ impl<'t> Types<'t> {
                 DeclKind::Scope { .. }
                 | DeclKind::Source { .. }
                 | DeclKind::View(_)
+                | DeclKind::Behavior(_)
                 | DeclKind::Screen(_) => {
                     let kind = self.scope(*id);
                     [self.number(Raw::Scope(kind))].into()

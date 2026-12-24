@@ -1,0 +1,371 @@
+//! `drip native`: finds the native code of an app's plugins, and writes the types and interfaces that it's called through.
+//! `docs/native.md` says what they look like.
+
+mod kotlin;
+mod rust;
+
+use crate::app::{self, load};
+use crate::run::{checked, main_of};
+use drip_compiler::native::{Case, Effect, How, Is, Native, Ty, Zero, answered, native, phones};
+use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
+use drip_compiler::{Built, show_place};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The native code of one app.
+pub struct Code {
+    /// Each effect with the plugin's file.
+    pub kotlin: BTreeMap<Id, usize>,
+    pub rust: BTreeMap<Id, usize>,
+    /// Each native view, such as `maps.Map`, with its plugin's file.
+    pub views: BTreeMap<String, usize>,
+    /// The folder `native` of each plugin that has one of these, by its file.
+    pub folders: BTreeMap<usize, PathBuf>,
+}
+
+/// `drip native main.drip out/native`
+pub fn write(file: &String, to: &str) -> bool {
+    let (apps, problems) = load(&[file]);
+    let all = match apps.first().filter(|_| problems.is_empty()) {
+        // It has shown the mistakes.
+        Some(app) => checked(app)
+            .ok_or(vec![])
+            .and_then(|typed| write_all(app, &typed, Path::new(to))),
+        None => Err(problems),
+    };
+    match &all {
+        Ok(said) => println!("{said}"),
+        Err(problems) => problems
+            .iter()
+            .for_each(|it| eprintln!("{}", it.trim_end())),
+    }
+    all.is_ok()
+}
+
+fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<String>> {
+    // Without the file where the app starts, some of its plugins would be missing in silence.
+    main_of(app, typed).map_err(|it| vec![it])?;
+    let (code, missing) = find(app, typed);
+    let look = |effects: Vec<Id>| {
+        let found = native(typed, &effects);
+        found.unwrap_or_else(|_| unreachable!("the check looks at each of them"))
+    };
+    // Whoever has no code yet needs the interface to write it.
+    let of = |all: &BTreeMap<Id, usize>| all.keys().copied().collect::<Vec<_>>();
+    let mut kotlin = of(&code.kotlin);
+    kotlin.extend(
+        answered(typed)
+            .into_iter()
+            .map(|it| it.0)
+            .filter(|id| !code.rust.contains_key(id) && !code.kotlin.contains_key(id)),
+    );
+    let mut files: Vec<(PathBuf, String)> = vec![];
+    for (name, text) in kotlin::types(typed, &look(kotlin), &code) {
+        files.push((format!("kotlin/{name}.kt").into(), text));
+    }
+    if missing.is_empty() {
+        files.push((
+            "kotlin/Plugins.kt".into(),
+            kotlin::plugins(typed, &look(of(&code.kotlin)), &code),
+        ));
+        files.push((
+            "rust/plugins.rs".into(),
+            rust::plugins(typed, &look(of(&code.rust)), &code).map_err(|it| vec![it])?,
+        ));
+        let mut all = vec![];
+        for folder in code.folders.values() {
+            let found = files_in(folder).map_err(|it| vec![it])?;
+            all.extend(
+                found
+                    .into_iter()
+                    .filter(|it| it.extension().is_some_and(|it| it == "kt")),
+            );
+        }
+        let all: String = all.iter().map(|it| format!("{}\n", it.display())).collect();
+        files.push(("kotlin/files".into(), all));
+    }
+    // What an older run wrote for a plugin that is gone would be compiled too.
+    for folder in ["kotlin", "rust"] {
+        clear(&to.join(folder)).map_err(|it| vec![it])?;
+    }
+    for (name, text) in &files {
+        let path = to.join(name);
+        let folder = path.parent().unwrap_or(Path::new(""));
+        let written = fs::create_dir_all(folder).and_then(|()| fs::write(&path, text));
+        written.map_err(|error| vec![format!("{}: {error}", path.display())])?;
+    }
+    if !missing.is_empty() {
+        return Err(missing);
+    }
+    let effects = code.kotlin.len() + code.rust.len();
+    Ok(format!(
+        "{}: {}, {}",
+        to.display(),
+        crate::count(effects, "effect"),
+        crate::count(code.views.len(), "native view")
+    ))
+}
+
+/// Takes away only files that begin with [`FIRST`], and the list of them.
+fn clear(folder: &Path) -> Result<(), String> {
+    let Ok(all) = fs::read_dir(folder) else {
+        return Ok(());
+    };
+    for path in all.filter_map(|it| Some(it.ok()?.path())) {
+        let own = fs::read_to_string(&path).is_ok_and(|text| text.starts_with(FIRST));
+        if own {
+            fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// How each file that this writes begins.
+const FIRST: &str = "// `drip native` wrote this file. A change here is lost.\n";
+
+/// Finds the code for each effect that a plugin answers and for each native view, and says what is missing.
+pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
+    let mut code = Code {
+        kotlin: BTreeMap::new(),
+        rust: BTreeMap::new(),
+        views: BTreeMap::new(),
+        folders: BTreeMap::new(),
+    };
+    let mut missing = vec![];
+    let mut texts: BTreeMap<usize, Texts> = BTreeMap::new();
+    let mut read = |file: usize, does: &str| -> Result<Texts, String> {
+        if let Some(texts) = texts.get(&file) {
+            return Ok(texts.clone());
+        }
+        let folder = folder(app, file, does)?;
+        let mut found = Texts::default();
+        for path in files_in(&folder)? {
+            let text = fs::read_to_string(&path).unwrap_or_default();
+            if path.extension().is_some_and(|it| it == "kt") {
+                found.kotlin.push(text);
+            } else if path == folder.join("lib.rs") {
+                found.rust = text;
+            }
+        }
+        code.folders.insert(file, folder);
+        texts.insert(file, found.clone());
+        Ok(found)
+    };
+    for (id, file) in answered(typed) {
+        let (name, plugin) = (&typed.decls[id].name, &typed.files[file].name);
+        let texts = match read(file, "it does the work of an effect") {
+            Ok(texts) => texts,
+            Err(why) => {
+                missing.push(why);
+                continue;
+            }
+        };
+        let class = format!("{name}Answer");
+        let kotlin = texts.kotlin.iter().any(|text| has(text, "class", &class));
+        let rust = has(&texts.rust, "struct", &class);
+        match (kotlin, rust) {
+            (true, false) => _ = code.kotlin.insert(id, file),
+            (false, true) => _ = code.rust.insert(id, file),
+            (true, true) => missing.push(format!("The plugin `{plugin}` does the effect `{name}` twice, in Kotlin and in Rust")),
+            (false, false) => missing.push(format!(
+                "The plugin `{plugin}` says `answer {name}`, but there is no code for it in `plugins/{plugin}/native`\n  \
+                 Fix: write `class {class}(private val app: App) : plugin.{}.{name}` in {class}.kt, or `pub struct {class}` in lib.rs",
+                typed.files[typed.decls[id].file].name
+            )),
+        }
+    }
+    for view in phones(typed).0 {
+        let (name, plugin) = (&view.name, &typed.files[view.file].name);
+        let found = read(view.file, "it has a native view").and_then(|texts| {
+            let there = texts.kotlin.iter().any(|text| has(text, "class", name));
+            there.then_some(()).ok_or_else(|| {
+                let why = format!("There is no class `{name}` in `plugins/{plugin}/native`");
+                let shown = show_place(&app.shown(), view.file, view.span, &why);
+                format!(
+                    "{}\n  Fix: write `class {name}(app: App) : PhoneView` in {name}.kt",
+                    shown.trim_end()
+                )
+            })
+        });
+        match found {
+            Ok(()) => _ = code.views.insert(format!("{plugin}.{name}"), view.file),
+            Err(why) => missing.push(why),
+        }
+    }
+    missing.dedup();
+    (code, missing)
+}
+
+/// `Camera.scan`
+pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
+    let decl = &typed.decls[effect];
+    match &decl.kind {
+        DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
+        _ => decl.name.clone(),
+    }
+}
+
+/// Whether somebody does the work of this effect: the engine, or a plugin.
+fn is_answered(typed: &App, effect: Id) -> bool {
+    typed.files[typed.decls[effect].file].from == From::Language || typed.doer(effect).is_some()
+}
+
+/// Whether [`unanswered`] has to see this part, although no build can do it. An `on` that waits for an event goes out of the
+/// module when it can't come, and nobody would hear why it never does.
+pub fn never_comes(typed: &App, effect: Id, part: usize) -> bool {
+    let DeclKind::Effect { calls, .. } = &typed.decls[effect].kind else {
+        return false;
+    };
+    matches!(calls[part].kind, EffectKind::Event(_)) && !is_answered(typed, effect)
+}
+
+/// What a build with all plugins of the app can do.
+pub fn can(typed: &App, of: Id, part: usize) -> bool {
+    let is_view = matches!(typed.decls[of].kind, DeclKind::View(_));
+    is_view || is_answered(typed, of) || never_comes(typed, of, part)
+}
+
+/// The places in an app that use an effect or an event of one that nobody answers.
+pub fn unanswered(app: &app::App, typed: &App, built: &Built) -> Vec<String> {
+    let asks = built
+        .asks()
+        .into_iter()
+        .filter_map(|ask| Some((ask.of?, ask.place)));
+    let mut all = vec![];
+    for ((effect, part), place) in asks.chain(built.events()) {
+        if is_answered(typed, effect) {
+            continue;
+        }
+        let name = &typed.decls[effect].name;
+        let why = format!(
+            "No plugin does the work of `{}`",
+            shown_part(typed, effect, part)
+        );
+        let shown = show_place(&app.shown(), place.file, place.span, &why);
+        let fix = format!("add a plugin that says `answer {name}`");
+        all.push(format!("{}\n  Fix: {fix}", shown.trim_end()));
+    }
+    all.dedup();
+    all
+}
+
+#[derive(Default, Clone)]
+struct Texts {
+    kotlin: Vec<String>,
+    rust: String,
+}
+
+/// Whether these two words stand after each other.
+fn has(text: &str, first: &str, second: &str) -> bool {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let lines = text
+        .lines()
+        .map(|line| line.split("//").next().unwrap_or(""));
+    lines.into_iter().any(|line| {
+        let words: Vec<&str> = line
+            .split(|c| !is_word(c))
+            .filter(|it| !it.is_empty())
+            .collect();
+        words.windows(2).any(|it| it == [first, second])
+    })
+}
+
+/// The folder `native` of a plugin, which it needs because of what it does.
+fn folder(app: &app::App, file: usize, does: &str) -> Result<PathBuf, String> {
+    let (path, name) = (Path::new(&app.files[file].path), &app.files[file].name);
+    let folder = path.parent().unwrap_or(Path::new(""));
+    let native = folder.join("native");
+    if folder.ends_with(name) && native.is_dir() {
+        return Ok(native);
+    }
+    Err(format!(
+        "The plugin `{name}` says that {does}, but there is no `plugins/{name}/native` with its code"
+    ))
+}
+
+/// All files in a folder and in those inside it, in order. What the system adds by itself doesn't count.
+pub fn files_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
+    let wrong = |error| format!("{}: {error}", folder.display());
+    let mut all = vec![];
+    for entry in fs::read_dir(folder).map_err(wrong)? {
+        let path = entry.map_err(wrong)?.path();
+        if path.is_dir() {
+            all.extend(files_in(&path)?);
+        } else if path.file_name().is_some_and(|name| name != ".DS_Store") {
+            all.push(path);
+        }
+    }
+    all.sort();
+    Ok(all)
+}
+
+/// What is written for the types of one plugin, whatever the language.
+struct Group<'n> {
+    types: Vec<usize>,
+    effects: Vec<&'n Effect>,
+}
+
+/// The types and effects of each plugin.
+fn groups<'n>(typed: &App, native: &'n Native) -> BTreeMap<usize, Group<'n>> {
+    let mut all: BTreeMap<usize, Group> = BTreeMap::new();
+    let new = || Group {
+        types: vec![],
+        effects: vec![],
+    };
+    for (at, it) in native.types.iter().enumerate() {
+        all.entry(typed.decls[it.decl].file)
+            .or_insert_with(new)
+            .types
+            .push(at);
+    }
+    for it in &native.effects {
+        all.entry(typed.decls[it.id].file)
+            .or_insert_with(new)
+            .effects
+            .push(it);
+    }
+    all
+}
+
+/// The names of the values of a case. One without a name gets one.
+fn names_of(case: &Case) -> Vec<String> {
+    let many = case.1.len() > 1;
+    let names = case
+        .1
+        .iter()
+        .enumerate()
+        .map(|(at, value)| match (&*value.0, many) {
+            ("", false) => "value".into(),
+            ("", true) => format!("value{}", at + 1),
+            (name, _) => name.to_string(),
+        });
+    names.collect()
+}
+
+/// A name that means something else in the other language, or for the interface itself, gets `_`.
+fn free(name: &str, taken: &[&str]) -> String {
+    if taken.contains(&name) {
+        format!("{name}_")
+    } else {
+        name.into()
+    }
+}
+
+/// The places of a value among the slots of an `enum`, for the code.
+fn places(all: &[u16]) -> String {
+    all.iter().map(|it| format!(", {it}")).collect()
+}
+
+/// Everything that is called something in this plugin, so that nothing of the language has to give way to it.
+fn taken(typed: &App, file: usize, code: &Code) -> BTreeSet<String> {
+    let decls = typed
+        .decls
+        .iter()
+        .filter(|it| it.file == file)
+        .map(|it| it.name.clone());
+    let views = code.views.iter().filter(|it| *it.1 == file);
+    decls
+        .chain(views.filter_map(|it| Some(it.0.split_once('.')?.1.to_string())))
+        .collect()
+}

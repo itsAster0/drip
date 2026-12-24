@@ -9,19 +9,20 @@ import android.util.Log
 import android.view.Window
 import android.view.WindowInsetsController
 import android.view.WindowManager
+import drip.app.Plugins
 import drip.engine.Engine
 import drip.engine.Phone
+import drip.engine.phones
+import drip.plugin.App
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
-
-/** Answers the effects that have no plugin yet, for tests. It's called on the engine's thread. */
-typealias Answers = (engine: Engine, call: Long, effect: String, inputs: List<Any?>) -> Unit
 
 /** Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
     private var engine: Engine? = null
+    private var plugins: Plugins? = null
     private var bench: Bench? = null
 
     /** Reaches 0 when the engine has written everything and is over. */
@@ -39,10 +40,13 @@ class DemoActivity : Activity(), Phone {
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (intent.hasExtra("empty")) return
-        val engine = Engine(this).also { engine = it }
+        // What `drip native` wrote for this app.
+        val plugins = Plugins(App(applicationContext).also { it.activity = this })
+        this.plugins = plugins
+        val engine = Engine(this, plugins).also { engine = it }
         val bench = if (intent.hasExtra("bench")) Bench() else null
         this.bench = bench
-        renderer = Renderer(this) { event ->
+        renderer = Renderer(this, plugins.phones()) { event ->
             bench?.heard(event)
             engine.deliver(event)
         }
@@ -54,13 +58,6 @@ class DemoActivity : Activity(), Phone {
 
     override fun present(changes: ByteBuffer) = bench?.present(renderer, changes) ?: renderer.present(changes)
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
-
-    override fun asked(call: Long, effect: String, inputs: List<Any?>) {
-        val engine = engine ?: return
-        answers?.invoke(engine, call, effect, inputs) ?: trouble("nobody does `$effect`")
-    }
-
-    override fun cancelled(call: Long) {}
 
     override fun trouble(what: String) {
         Log.w("drip", what)
@@ -100,13 +97,11 @@ class DemoActivity : Activity(), Phone {
 
     override fun onDestroy() {
         engine?.close()
+        plugins?.app?.activity = null
         super.onDestroy()
     }
 
     companion object {
-        @Volatile
-        var answers: Answers? = null
-
         /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
         var settings: (Configuration.() -> Unit)? = null
 

@@ -1,0 +1,265 @@
+//! Effects that nobody waits for, and the ones whose work is done in Drip.
+
+use drip_code::border::{APP, Interpreter, Value};
+use drip_code::needs::without_hosts;
+use drip_compiler::typed::DeclKind;
+use drip_compiler::{GAVE, Source, build_for, build_to_run, check};
+use drip_engine::live::{Live, Out, Outside};
+use drip_vm::{Limits, Vm};
+
+const LIMITS: Limits = Limits {
+    steps: 1_000_000,
+    depth: 1000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+const TRACK: &str = r#"
+pub type Item { name: text, count: int = 1 }
+pub fn set(item: Item, count: int) { item.count = count }
+pub effect Track { event(name: text, items: [Item])  flush() -> nil  id() -> text! }
+"#;
+
+/// Keeps what it's told, and sends it with another effect.
+const IN_DRIP: &str = r#"
+use track
+effect Net { send(what: text) -> nil }
+answer Track {
+  event(name: text, items: [track.Item]) {
+    for item in items { track.set(item, item.count + 100) }
+    Net.send("{name} {items.sum(.count)}")
+  }
+  flush() -> nil { Net.send("flush") }
+  id() -> text! { return "from Drip" }
+}
+"#;
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+/// The app of a test, and the calls that nobody answered yet.
+struct App {
+    live: Live<Vm>,
+    said: Said,
+    calls: Vec<u64>,
+}
+
+impl App {
+    /// The files `main` and those plugins.
+    fn new(main: &str, plugins: &[(&str, &str)]) -> App {
+        let mut sources = vec![Source {
+            name: "main",
+            text: main,
+            plugin: false,
+        }];
+        sources.extend(plugins.iter().map(|&(name, text)| Source {
+            name,
+            text,
+            plugin: true,
+        }));
+        let checked = check(&sources);
+        let app = checked
+            .app
+            .unwrap_or_else(|| panic!("{:?}", checked.errors));
+        let is_main = |kind: &DeclKind| matches!(kind, DeclKind::Fn(_));
+        let main = app.decls.iter();
+        let main = main
+            .clone()
+            .position(|it| it.name == "main" && is_main(&it.kind));
+        let built = build_for(&app, &[main.unwrap()], &|_, _| true);
+        let built = built.unwrap_or_else(|all| panic!("{all:?}"));
+        let mut said = Said::default();
+        let mut live = Live::new(Vm::empty(LIMITS), built.module, None, &mut said);
+        let start = live.vm.name("main.main()");
+        live.event(&mut said, APP, start, vec![]);
+        App {
+            live,
+            said,
+            calls: vec![],
+        }
+    }
+
+    /// What it asked and told since the last time.
+    fn said(&mut self) -> Vec<String> {
+        let mut lines = vec![];
+        for out in std::mem::take(&mut self.said.0) {
+            let (word, effect, inputs) = match out {
+                Out::Start {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    self.calls.push(call);
+                    ("ask", effect, inputs)
+                }
+                Out::Tell { effect, inputs } => ("tell", effect, inputs),
+                Out::Refused => panic!("something was refused"),
+                _ => continue,
+            };
+            let inputs: Vec<String> = inputs.iter().map(shown).collect();
+            // Kotlin gets the name without `tell`.
+            let name = without_hosts(self.live.vm.text(effect)).0;
+            lines.push(format!("{word} {name} {}", inputs.join(" ")));
+        }
+        lines
+    }
+
+    /// Answers the oldest call without a value.
+    fn answer(&mut self) -> Vec<String> {
+        let call = self.calls.remove(0);
+        self.live.answer(&mut self.said, call, vec![]);
+        self.said()
+    }
+}
+
+fn shown(value: &Value) -> String {
+    match value {
+        Value::Text(it) => it.clone(),
+        Value::Int(it) => it.to_string(),
+        Value::List(all) | Value::Record(all) => {
+            format!("[{}]", all.iter().map(shown).collect::<Vec<_>>().join(" "))
+        }
+        other => format!("{other:?}"),
+    }
+}
+
+const MAIN: &str = r#"
+use track
+state seen = 0
+fn main() {
+  let item = track.Item { name: "a" }
+  Track.event("one", items: [item])
+  track.set(item, 5)
+  Track.event("two", items: [item, item])
+  seen = item.count
+  Track.flush()
+  Track.event("three {seen}", items: [])
+}
+"#;
+
+#[test]
+fn nobody_waits_for_what_is_told() {
+    let mut app = App::new(MAIN, &[("track", TRACK)]);
+    // Both are out before the first pause, each with what the record held where it was told.
+    assert_eq!(
+        app.said(),
+        [
+            "tell track.Track.event one [[a 1]]",
+            "tell track.Track.event two [[a 5] [a 5]]",
+            "ask track.Track.flush ",
+        ]
+    );
+    assert_eq!(app.answer(), ["tell track.Track.event three 5 []"]);
+}
+
+#[test]
+fn an_answer_in_drip_gets_copies_one_after_the_other() {
+    let mut app = App::new(MAIN, &[("track", TRACK), ("own_track", IN_DRIP)]);
+    // The call of `flush` waits like any other, and the first `event` is on its way meanwhile.
+    assert_eq!(
+        app.said(),
+        [
+            "ask own_track.Net.send flush",
+            "ask own_track.Net.send one 101"
+        ]
+    );
+    // The app goes on. Its record is still what it was, so `seen` is 5.
+    assert!(app.answer().is_empty());
+    // The next one begins when the one before is done.
+    assert_eq!(app.answer(), ["ask own_track.Net.send two 210"]);
+    assert_eq!(app.answer(), ["ask own_track.Net.send three 5 0"]);
+}
+
+#[test]
+fn what_a_bug_took_back_was_never_told() {
+    let main = r#"
+use track
+state all: [int] = []
+fn main() {
+  Track.event("one", items: [])
+  wait(1s)
+  Track.event("two", items: [])
+  all[3] = 1
+}
+"#;
+    let mut app = App::new(main, &[("track", TRACK)]);
+    assert_eq!(
+        app.said(),
+        ["tell track.Track.event one []", "ask wait 1000"]
+    );
+    assert!(app.answer().is_empty());
+}
+
+#[test]
+fn a_default_counts_when_nobody_else_answers() {
+    let with_default = format!(
+        "{TRACK}\neffect Say {{ it(what: text) }}\nanswer Track {{\n  event(name: text, items: [Item]) {{ Say.it(\"default {{name}}\") }}\n  flush() -> nil {{ }}\n  id() -> text! {{ return \"default\" }}\n}}\n"
+    );
+    let main = r#"
+use track
+fn main() {
+  let id = Track.id() else { return }
+  Track.event(id, items: [])
+}
+"#;
+    let mut app = App::new(main, &[("track", &with_default)]);
+    assert_eq!(app.said(), ["tell track.Say.it default default"]);
+    let mut app = App::new(main, &[("track", &with_default), ("own_track", IN_DRIP)]);
+    assert_eq!(app.said(), ["ask own_track.Net.send from Drip 0"]);
+    let picks = format!("{main}answer Track with track\n");
+    let mut app = App::new(&picks, &[("track", &with_default), ("own_track", IN_DRIP)]);
+    assert_eq!(app.said(), ["tell track.Say.it default default"]);
+}
+
+#[test]
+fn a_test_sees_what_was_told() {
+    let text = format!(
+        "{TRACK}\n{}",
+        r#"
+fn f() { Track.event("a", items: [])  Track.event("b", items: []) }
+test "nobody has to answer it" {
+  f()
+  check(calls(Track.event) == 2)
+}
+test "an answer changes nothing" {
+  answer(Track.event, nil)
+  f()
+  check(calls(Track.event) == 2)
+}
+"#
+    );
+    let sources = [Source {
+        name: "main",
+        text: &text,
+        plugin: false,
+    }];
+    let checked = check(&sources);
+    let app = checked
+        .app
+        .unwrap_or_else(|| panic!("{:?}", checked.errors));
+    let tests = app.decls.iter().enumerate();
+    let tests = tests.filter(|(_, it)| matches!(it.kind, DeclKind::Test(_)));
+    let tests: Vec<usize> = tests.map(|(id, _)| id).collect();
+    let mut built = build_to_run(&app, &tests).unwrap_or_else(|all| panic!("{all:?}"));
+    let starts: Vec<String> = built.runs.iter().map(|run| run.start.clone()).collect();
+    for (id, start) in tests.iter().zip(starts) {
+        let mut said = Said::default();
+        let mut live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
+        let start = live.vm.name(&start);
+        live.event(&mut said, APP, start, vec![]);
+        let gave = said.0.iter().find_map(|out| match out {
+            Out::Start { effect, inputs, .. } if live.vm.text(*effect) == GAVE => Some(inputs),
+            _ => None,
+        });
+        // It never paused, so it's over at once.
+        let gave = gave.unwrap_or_else(|| panic!("{:?}", said.0));
+        assert!(built.failed(*id, gave).is_none(), "{gave:?}");
+    }
+}

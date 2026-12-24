@@ -1,7 +1,7 @@
 //! Values that come from outside or go there.
 
 use crate::Vm;
-use crate::heap::SOME_ZERO;
+use crate::heap::{Heap, SOME_ZERO};
 use drip_code::border::{Kept, Row, Value};
 use drip_code::{Bug, Type};
 use std::collections::HashSet;
@@ -164,6 +164,20 @@ impl Vm {
         })
     }
 
+    /// Values as they are in the interpreter, where records stay.
+    pub(crate) fn look(&self, values: impl Iterator<Item = (u64, u16)>) -> Option<Vec<Value>> {
+        let look = |(value, ty)| {
+            let fits = self
+                .heap
+                .measure(value, ty, Records::Stay, 0, &mut u64::MAX.clone());
+            fits.ok()
+                .map(|()| self.heap.value(value, ty, Records::Stay))
+        };
+        values.map(look).collect()
+    }
+}
+
+impl Heap {
     /// Whether a value can go outside: there everything is copied, also what is shared here. A record that leads to itself would never
     /// end, unless records only go out as a `Row`.
     pub(crate) fn measure(
@@ -182,20 +196,20 @@ impl Vm {
             *left = left.checked_sub(items as u64).ok_or(Bug::Time)?;
             Ok(())
         };
-        match self.heap.types[usize::from(ty)] {
+        match self.types[usize::from(ty)] {
             Type::Int | Type::Num | Type::Bool | Type::Scope(_) => {}
-            Type::Text => take(self.heap.texts[at].len() / 8)?,
+            Type::Text => take(self.texts[at].len() / 8)?,
             Type::Opt(_) if value == 0 => {}
             Type::Opt(inner) => self.measure(some(value), inner, records, depth, left)?,
             Type::List(item) => {
-                let items = &self.heap.lists[at].items;
+                let items = &self.lists[at].items;
                 take(items.len())?;
                 for &value in items {
                     self.measure(value, item, records, depth + 1, left)?;
                 }
             }
             Type::Map(key, item) => {
-                let map = &self.heap.maps[at];
+                let map = &self.maps[at];
                 take(map.keys.len())?;
                 for (&k, &v) in map.keys.iter().zip(&map.values) {
                     self.measure(k, key, records, depth + 1, left)?;
@@ -215,9 +229,9 @@ impl Vm {
 
     /// The fields of a record, with their types.
     pub(crate) fn fields(&self, record: u16, row: usize) -> impl Iterator<Item = (u64, u16)> {
-        let table = &self.heap.tables[usize::from(record)];
-        let columns = self.heap.columns[table.first..][..table.width].iter();
-        let types = &self.heap.field_types[table.first..];
+        let table = &self.tables[usize::from(record)];
+        let columns = self.columns[table.first..][..table.width].iter();
+        let types = &self.field_types[table.first..];
         columns
             .map(move |column| column[row])
             .zip(types.iter().copied())
@@ -226,20 +240,20 @@ impl Vm {
     /// A value that went through `measure`.
     pub(crate) fn value(&self, value: u64, ty: u16, records: Records) -> Value {
         let at = value as usize;
-        match self.heap.types[usize::from(ty)] {
+        match self.types[usize::from(ty)] {
             Type::Int => Value::Int(value.cast_signed()),
             Type::Num => Value::Num(f64::from_bits(value)),
             Type::Bool => Value::Bool(value != 0),
             Type::Scope(_) => Value::Scope(value),
-            Type::Text => Value::Text(self.heap.str(value).into()),
+            Type::Text => Value::Text(self.str(value).into()),
             Type::Opt(_) if value == 0 => Value::Nil,
             Type::Opt(inner) => self.value(some(value), inner, records),
             Type::List(item) => {
-                let items = self.heap.lists[at].items.iter();
+                let items = self.lists[at].items.iter();
                 Value::List(items.map(|&it| self.value(it, item, records)).collect())
             }
             Type::Map(key, item) => {
-                let map = &self.heap.maps[at];
+                let map = &self.maps[at];
                 let items = map.keys.iter().zip(&map.values);
                 let items = items.map(|(&k, &v)| {
                     let key = self.value(k, key, records);
@@ -257,15 +271,6 @@ impl Vm {
                 Value::Record(fields.map(|(it, ty)| self.value(it, ty, records)).collect())
             }
         }
-    }
-
-    /// Values as they are in the interpreter, where records stay.
-    pub(crate) fn look(&self, values: impl Iterator<Item = (u64, u16)>) -> Option<Vec<Value>> {
-        let look = |(value, ty)| {
-            let fits = self.measure(value, ty, Records::Stay, 0, &mut u64::MAX.clone());
-            fits.ok().map(|()| self.value(value, ty, Records::Stay))
-        };
-        values.map(look).collect()
     }
 }
 

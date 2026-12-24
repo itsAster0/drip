@@ -561,10 +561,10 @@ impl<'t> Follow<'_, '_, 't> {
         let span = value.span;
         match &call.to {
             Target::Decl(id) => self.call_decl(*id, call, span),
-            Target::Effect(id, _) => {
+            Target::Effect(id, at) => {
                 let args: Vec<&Expr> = call.inputs.iter().flatten().collect();
                 self.values(&args);
-                if self.c.is_waiting(*id) {
+                if self.c.is_waiting(*id) && !self.c.is_told(*id, *at) {
                     self.pause(span, None);
                 }
                 vec![]
@@ -622,8 +622,8 @@ impl<'t> Follow<'_, '_, 't> {
                 }
                 vec![]
             }
-            ExprKind::Fn(Target::Effect(id, _)) => {
-                if self.c.is_waiting(*id) {
+            ExprKind::Fn(Target::Effect(id, at)) => {
+                if self.c.is_waiting(*id) && !self.c.is_told(*id, *at) {
                     self.pause(function.span, None);
                 }
                 vec![]
@@ -810,6 +810,14 @@ fn here(reads: &[Read], paths: &[Option<Path>], args: &[Vec<Read>]) -> Vec<(Read
 
 impl Checker<'_> {
     /// Whether others can run while this effect is asked. The clock and random numbers answer at once.
+    /// It has no `->`, so nobody waits for it.
+    pub(super) fn is_told(&self, effect: Id, part: usize) -> bool {
+        let DeclKind::Effect { calls, .. } = &self.decls[effect].kind else {
+            return false;
+        };
+        matches!(calls[part].kind, EffectKind::Call { told: true, .. })
+    }
+
     pub(super) fn is_waiting(&self, effect: Id) -> bool {
         self.decls[effect].file != self.language || self.decls[effect].name == "Engine"
     }

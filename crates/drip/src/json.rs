@@ -95,9 +95,10 @@ pub fn docs(docs: &Docs) -> String {
         )
     });
     format!(
-        "{{\"name\":{},\"plugin\":{},\"about\":{},\"needs\":{},\"offers\":[\n{}\n]}}",
+        "{{\"name\":{},\"plugin\":{},\"built_in\":{},\"about\":{},\"needs\":{},\"offers\":[\n{}\n]}}",
         text(&docs.name),
         docs.plugin,
+        docs.built_in,
         or_null(docs.about.as_deref()),
         list(docs.needs.iter().map(|it| text(it))),
         offers.collect::<Vec<_>>().join(",\n")

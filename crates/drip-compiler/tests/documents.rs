@@ -5,17 +5,22 @@
 
 use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, Why, build_to_run, check_and_make, format, read, read_fragment};
+use drip_compiler::{
+    Looked, Source, Why, build_to_run, check_and_make, format, read, read_fragment,
+};
+use drip_engine::window::Seen;
 use drip_vm::Limits;
 use live::{MadeUp, Outcome};
 use std::collections::BTreeSet;
 
+// Every test runs with its `earlier { }`, so the shorter `run` isn't used here.
+#[expect(dead_code)]
 #[path = "../../drip/src/live.rs"]
 mod live;
 #[path = "../../drip/src/maker.rs"]
 mod maker;
 
-const DOCUMENTS: [(&str, &str); 13] = [
+const DOCUMENTS: [(&str, &str); 14] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -28,6 +33,7 @@ const DOCUMENTS: [(&str, &str); 13] = [
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
     ("tests.md", include_str!("../../../docs/guide/tests.md")),
+    ("release.md", include_str!("../../../docs/guide/release.md")),
     ("views.md", include_str!("../../../docs/views.md")),
 ];
 const EXAMPLES: [(&str, &str); 2] = [
@@ -147,6 +153,9 @@ fn placed(block: &str, around: &str) -> String {
     out
 }
 
+/// A block is a file with this name, because the keys of saved values have the name of a file, which has no spaces.
+const FILE: &str = "page";
+
 /// The files in `code`, where `>>> name` starts another one. They come before the stand-ins with the same name.
 fn sources<'t>(name: &'t str, code: &'t str) -> Vec<Source<'t>> {
     let mut sources: Vec<Source> = vec![];
@@ -204,11 +213,13 @@ fn run(app: &App) -> (usize, String) {
             }
             continue;
         }
-        let results = match live::run(
-            built.module.clone(),
+        let results = match live::run_test(
+            &built.module,
+            &built.runs[at].earlier,
             &built.runs[at].start,
             LIMITS,
             &mut MadeUp { left: 100_000 },
+            &mut Seen::default(),
         ) {
             Outcome::Gave(results) => results,
             Outcome::Bug(failure) => {
@@ -230,9 +241,13 @@ fn run(app: &App) -> (usize, String) {
         };
         match built.failed(id, &results).map(|(_, why)| why) {
             None => passed += 1,
-            Some(Why::False) => wrong += &format!("{name}: a check is false\n"),
             Some(Why::Error(message)) => wrong += &format!("{name}: {message}\n"),
-            Some(Why::Sides(left, right)) => wrong += &format!("{name}: {left} == {right}\n"),
+            Some(Why::Check(halves)) => {
+                wrong += &match &halves[0].looked {
+                    Looked::Sides(left, right) => format!("{name}: {left} == {right}\n"),
+                    _ => format!("{name}: a check is false\n"),
+                };
+            }
         }
     }
     (passed, wrong)
@@ -258,9 +273,9 @@ fn blocks_are_right() {
         let around = around.map_or("", |(_, around)| around);
         let place = block.place();
         // A block is whole with what is around it, or goes on where the ones before it on the page ended.
-        let mut result = checked(&sources(&place, &placed(&code, around)));
+        let mut result = checked(&sources(FILE, &placed(&code, around)));
         if result.app.is_none() && !around.contains("HERE\n") {
-            result = checked(&sources(&place, &placed(&before, around)));
+            result = checked(&sources(FILE, &placed(&before, around)));
         }
         if result.codes != block.refused.as_deref().into_iter().collect() {
             let expected = block.refused.as_deref().unwrap_or("nothing");

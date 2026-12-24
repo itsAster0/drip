@@ -9,7 +9,7 @@ impl<'t> Lower<'t> {
     /// Something that was asked for by its declaration, and what its start is called.
     pub(super) fn root(&mut self, id: Id) -> (FuncId, String) {
         let func = match &self.app.decls[id].kind {
-            DeclKind::Test(_) => self.function(Key::Test(id)),
+            DeclKind::Test(_) => self.function(Key::Test(id, 0)),
             DeclKind::On(On { event, .. }) => match event {
                 Event::Effect(effect, at) => {
                     let effect_name = self.effect_name(*effect, *at);
@@ -65,12 +65,30 @@ impl<'t> Lower<'t> {
             }
             _ => return None,
         };
-        let func = self.function(Key::Run(id));
+        let func = self.function(Key::Run(id, 0));
         self.start_of(func, name.clone());
         Some((func, name))
     }
 
-    /// Every `on change` and `on every` of the app, which nothing from outside starts.
+    /// The starts of each `earlier { }` of a test.
+    pub(super) fn earlier_starts(&mut self, id: Id) -> Vec<String> {
+        let DeclKind::Test(body) = &self.app.decls[id].kind else {
+            return vec![];
+        };
+        let all = body.earlier(self.names["earlier"][0]).count();
+        let run = self.function(Key::Run(id, 0));
+        let name = self.tables.starts[self.start_at[&run]].name.clone();
+        let start = |part| {
+            let func = self.function(Key::Run(id, part));
+            self.others.push(func);
+            let name = format!("{name} earlier {part}");
+            self.start_of(func, name.clone());
+            name
+        };
+        (1..=all).map(start).collect()
+    }
+
+    /// Every `on change`, `on every` and word of the app, which nothing in it starts.
     pub(super) fn by_itself(&mut self) -> Vec<FuncId> {
         let app = self.app;
         let mut funcs = vec![];
@@ -88,10 +106,11 @@ impl<'t> Lower<'t> {
                 funcs.push(self.every_start(id));
             }
         }
+        funcs.extend(self.words());
         funcs
     }
 
-    pub(super) fn run_body(&mut self, id: FuncId, decl: Id) {
+    pub(super) fn run_body(&mut self, id: FuncId, decl: Id, part: usize) {
         self.start_own(id);
         self.gives(&Type::Nil);
         let given = match &self.app.decls[decl].kind {
@@ -107,7 +126,7 @@ impl<'t> Lower<'t> {
                 self.packed(slots, &result)
             }
             _ => {
-                let func = self.function(Key::Test(decl));
+                let func = self.function(Key::Test(decl, part));
                 // It's made before this one.
                 let report = self.reports[&decl].record;
                 let report = self.raw(Raw::Record(report));
@@ -182,17 +201,17 @@ impl<'t> Lower<'t> {
     }
 
     /// What `on change(value)` looks at.
-    fn changing(&self, event: &'t Expr) -> Option<&'t Expr> {
+    pub(super) fn changing(&self, event: &'t Expr) -> Option<&'t Expr> {
         self.event_input(event, "change", 0)
     }
 
     /// The time of `on every(time)`.
-    fn repeating(&self, event: &'t Expr) -> Option<&'t Expr> {
+    pub(super) fn repeating(&self, event: &'t Expr) -> Option<&'t Expr> {
         self.event_input(event, "every", 0)
     }
 
     /// An input of an event that the language brings.
-    fn event_input(&self, event: &'t Expr, name: &str, at: usize) -> Option<&'t Expr> {
+    pub(super) fn event_input(&self, event: &'t Expr, name: &str, at: usize) -> Option<&'t Expr> {
         let ExprKind::Call(call) = &event.kind else {
             return None;
         };
@@ -267,7 +286,7 @@ impl<'t> Lower<'t> {
     }
 
     /// What an effect sends with one of its events.
-    fn sent(&self, effect: Id, at: usize) -> &'t Type {
+    pub(super) fn sent(&self, effect: Id, at: usize) -> &'t Type {
         match &self.app.decls[effect].kind {
             DeclKind::Effect { calls, .. } => match &calls[at].kind {
                 EffectKind::Event(ty) => ty,
@@ -373,7 +392,7 @@ impl<'t> Lower<'t> {
         };
         match state {
             Hidden::Own(id) => match &self.app.decls[*id].kind {
-                DeclKind::State { value, .. } => value.ty.clone(),
+                DeclKind::State { value, .. } | DeclKind::Word(value) => value.ty.clone(),
                 _ => Type::Nil,
             },
             Hidden::Last(id) => match &self.app.decls[*id].kind {
@@ -393,7 +412,9 @@ impl<'t> Lower<'t> {
             Hidden::Changes(on) => self.changes_type(*on),
             Hidden::Count(_) | Hidden::Late(_) => Type::Int,
             Hidden::Event => Type::Fn([].into(), Type::Nil.into()),
+            Hidden::Older(_, ty) => ty.clone(),
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
+            Hidden::Watched(id, at, last) => self.watched(*id, *at, last.as_ref()).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
         }
     }
@@ -422,7 +443,13 @@ impl<'t> Lower<'t> {
             }
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
+            // Two tests can give one name values of two types.
+            Hidden::Older(name, ty) => {
+                let means = self.types.means(ty, &mut vec![]);
+                (format!("{}{name} {means}", crate::OLDER), None)
+            }
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
+            Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
         };
         let heard = self.heard(state);
         let mut saved = None;
@@ -444,6 +471,9 @@ impl<'t> Lower<'t> {
         {
             saved = *own;
             after = restart.is_some().then(|| self.after_start(*id).0);
+        }
+        if let Hidden::Older(..) = state {
+            saved = Some(drip_code::Place::default());
         }
         if let Some(&at) = self.state_at.get(state) {
             return at;
@@ -493,7 +523,7 @@ impl<'t> Lower<'t> {
             Hidden::Own(decl) | Hidden::Last(decl) | Hidden::Changes(decl) => {
                 self.start_decl(id, *decl, &[]);
             }
-            Hidden::View(view, ..) => {
+            Hidden::View(view, ..) | Hidden::Watched(view, ..) => {
                 self.start_own(id);
                 self.runs_in(Some(*view));
             }
@@ -509,9 +539,16 @@ impl<'t> Lower<'t> {
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)
                 }
-                _ => unreachable!("only a `state` is one"),
+                // Worked out once, so that it's the same record everywhere.
+                DeclKind::Word(value) => self.default(&value.body, *decl, &[].into(), &ty),
+                _ => unreachable!("only a `state` or a word is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),
+            Hidden::Older(_, ty) => {
+                self.keep(self.state_at[state], ty);
+                // Nobody reads it before it's set.
+                self.zeros(ty)
+            }
             _ => self.zeros(&ty),
         };
         self.give(slots);
@@ -571,7 +608,7 @@ impl<'t> Lower<'t> {
         let scope = match state {
             Hidden::Own(id) | Hidden::Last(id) => self.scope_of(*id, given),
             // Only what is in the view itself can name it.
-            Hidden::View(..) => self.f.code.scope.map(|(_, slot)| slot),
+            Hidden::View(..) | Hidden::Watched(..) => self.f.code.scope.map(|(_, slot)| slot),
             _ => None,
         };
         self.gives_all(What::State(at), scope.into_iter().collect(), &ty)
@@ -744,14 +781,14 @@ impl<'t> Lower<'t> {
 
     // Effects.
 
-    fn effect_name(&self, id: Id, at: usize) -> String {
+    pub(super) fn effect_name(&self, id: Id, at: usize) -> String {
         self.app.effect_name(id, at)
     }
 
-    /// The effect with all of its parts, or only this one.
+    /// The effect with all of its parts, or only this one. A view has only itself.
     pub(super) fn has(&self, id: Id, part: Option<usize>) -> bool {
         let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
-            return false;
+            return (self.has)(id, 0);
         };
         let mut parts = part.map_or(0..calls.len(), |at| at..at + 1);
         parts.all(|at| (self.has)(id, at))
@@ -777,11 +814,19 @@ impl<'t> Lower<'t> {
     pub(super) fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
         match &self.app.decls[id].kind {
             DeclKind::Effect { calls, .. } => match &calls[at].kind {
-                EffectKind::Call { inputs, result } => (inputs, result),
+                EffectKind::Call { inputs, result, .. } => (inputs, result),
                 EffectKind::Event(_) => (&[], &Type::Nil),
             },
             _ => (&[], &Type::Nil),
         }
+    }
+
+    /// Nobody waits for it.
+    fn is_told(&self, id: Id, at: usize) -> bool {
+        let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
+            return false;
+        };
+        matches!(calls[at].kind, EffectKind::Call { told: true, .. })
     }
 
     pub(super) fn effect_call(
@@ -792,6 +837,9 @@ impl<'t> Lower<'t> {
         span: Span,
     ) -> (Vec<Slot>, Type) {
         let (inputs, result) = self.effect_parts(id, at);
+        if opens(inputs) {
+            return self.open_call(id, at, call);
+        }
         let types = self.input_types(id, inputs, &[].into());
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
         let result = self.ty(result);
@@ -807,8 +855,84 @@ impl<'t> Lower<'t> {
         if name == "Clock.move" {
             self.cannot(span, "`Clock.move` works only in a test", "");
         }
+        let answer = self.app.answer_of(id, at);
+        let answer = answer.map(|it| (it, self.function(Key::Decl(it, [].into()))));
+        if self.is_told(id, at) {
+            let (name, starts) = match answer {
+                Some((decl, function)) => {
+                    let name = drip_code::needs::ANSWER.to_string() + &self.types.path(decl);
+                    self.start_of(function, name.clone());
+                    (name, vec![function])
+                }
+                None => {
+                    let name = drip_code::needs::TELL.to_string() + &name;
+                    (drip_code::needs::with_hosts(&name, &self.hosts(id)), vec![])
+                }
+            };
+            self.tell(name, given.concat(), starts);
+            return (vec![], result);
+        }
+        if let Some((_, function)) = answer {
+            let slots = self.call_function(function, given.concat(), &result);
+            return (slots, result);
+        }
         let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
         (self.ask(name, given.concat(), &result), result)
+    }
+
+    /// `Camera.open() { camera => .. }`. The engine closes it when it's told `close`, or when the task ends before that.
+    fn open_call(&mut self, id: Id, at: usize, call: &'t Call) -> (Vec<Slot>, Type) {
+        let (inputs, result) = self.effect_parts(id, at);
+        let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
+        let types = self.input_types(id, inputs, &of);
+        let mut given = self.given(id, inputs, &call.inputs, &types, &of);
+        let result = self.types.stored(&result.fill(id, &of));
+        let (Some(block), Some(takes)) = (given.pop(), types.last()) else {
+            unreachable!("the block is its last input");
+        };
+        let (Type::OrError(value, kind), Type::Fn(opened, _)) = (&result, takes) else {
+            unreachable!("the check looked at that");
+        };
+        let block = self.fixed(block);
+        let opened = if self.test {
+            // Nothing is open in a test, so a number stands for it.
+            let asked = Asked::Effect(id, at);
+            let function = self.function(Key::Asked(asked.clone()));
+            let nothing = Type::OrError(Type::Nil.into(), *kind);
+            let mut slots = self.call_function(function, given.concat(), &nothing);
+            slots.extend(self.read_state(&Hidden::Count(asked), None));
+            slots
+        } else {
+            let name = drip_code::needs::with_block(&self.effect_name(id, at));
+            let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+            let opened = Type::OrError(opened[0].clone().into(), *kind);
+            self.ask(name, given.concat(), &opened)
+        };
+        let (failed, error, handle) = self.parts(opened, *kind);
+        let at = self.types.function(takes);
+        self.report_type();
+        let slots = self.joined(&result, |lower, slots, done| {
+            let (yes, no) = (lower.block(), lower.block());
+            lower.end(End::If {
+                test: failed,
+                yes,
+                no,
+            });
+            lower.begin(yes);
+            let mut from = vec![failed];
+            from.extend(error);
+            from.extend(lower.zeros(value));
+            lower.copy_all(&from, slots);
+            lower.jump(done);
+            lower.begin(no);
+            let apply = lower.function(Key::Apply(at));
+            let from = [block, handle.clone()].concat();
+            let given = lower.call_function(apply, from, &result);
+            lower.copy_all(&given, slots);
+            lower.tell("close", handle, vec![]);
+            lower.jump(done);
+        });
+        (slots, result.clone())
     }
 
     /// Asks the engine, and waits for the answer.
@@ -1032,10 +1156,12 @@ impl<'t> Lower<'t> {
 
     /// The type of what can be asked, as a function.
     fn asked_type(&self, asked: &Asked) -> Type {
+        let own;
         let (id, of, inputs, result) = match asked {
             Asked::Effect(id, at) => {
                 let (inputs, result) = self.effect_parts(*id, *at);
-                (*id, &[][..], inputs, result)
+                own = plain(inputs, result);
+                (*id, &[][..], own.0, &own.1)
             }
             Asked::Decl(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::Fn(function) => (*id, &**of, &*function.inputs, &function.result),
@@ -1155,9 +1281,12 @@ impl<'t> Lower<'t> {
         let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
         self.begin(there);
         from.extend(&inputs);
-        // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
-        let time = self.read_state(&Hidden::Late(asked.clone()), None);
-        self.ask("wait".into(), time, &Type::Nil);
+        let told = matches!(asked, Asked::Effect(id, at) if self.is_told(*id, *at));
+        if !told {
+            // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
+            let time = self.read_state(&Hidden::Late(asked.clone()), None);
+            self.ask("wait".into(), time, &Type::Nil);
+        }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
         let slots = self.call_function(apply, from, result);
@@ -1171,6 +1300,8 @@ impl<'t> Lower<'t> {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }
+                // Nobody waits for it, so a test only has to answer it to see what it was told.
+                _ if told => self.give(vec![]),
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
             },
             Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {
@@ -1202,6 +1333,23 @@ impl<'t> Lower<'t> {
         let func = self.function(Key::Event);
         self.start_of(func, crate::EVENT.into());
         self.ask(crate::EVENT.into(), vec![], &Type::Bool)
+    }
+
+    /// `older(name, value)` sets a `saved` whose name says what it's for. Between two starts of the test it gets its real one.
+    pub(super) fn older(&mut self, call: &'t Call, span: Span) {
+        let [Some(name), Some(value)] = &*call.inputs else {
+            return self.own_mistake(span, "an older value without a name");
+        };
+        let name = written(name).unwrap_or_default();
+        let name = if name.contains('.') {
+            name.into()
+        } else {
+            let file = &self.app.files[self.f.code.file].name;
+            format!("{file}.{name}")
+        };
+        let ty = self.ty(&call.of[0]);
+        let slots = self.expr_as(value, &ty);
+        self.write_state(&Hidden::Older(name.into(), ty), None, slots);
     }
 
     pub(super) fn event_body(&mut self, id: FuncId) {

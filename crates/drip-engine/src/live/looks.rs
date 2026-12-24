@@ -44,6 +44,20 @@ impl Set {
         self.0[at.expect("a field of `Look`")]
     }
 
+    /// Adds what these say about anything that is still open. The last one comes first, and one that only counts sometimes before the others.
+    pub fn fill(&mut self, sets: &[(i64, Set)], when: i64) {
+        for only_sometimes in [true, false] {
+            for &(needs, set) in sets.iter().rev() {
+                if (needs != 0) != only_sometimes || needs & when != needs {
+                    continue;
+                }
+                for (field, got) in set.0.into_iter().enumerate() {
+                    self.0[field] = self.0[field].or(got);
+                }
+            }
+        }
+    }
+
     fn num(&self, name: &str) -> Option<f64> {
         match self.got(name)? {
             Got::Num(value) => Some(value),

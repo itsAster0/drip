@@ -7,7 +7,7 @@
 
 use super::sources::Sources;
 use super::store::{Store, put};
-use crate::saved::{Bytes, Changes, Saved};
+use crate::saved::{self, Bytes, Changes, Saved};
 use drip_code::Place;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
@@ -110,6 +110,32 @@ fn parts_of(key: &[u8]) -> Option<Parts<'_>> {
         name,
         end,
     })
+}
+
+/// For tests, between two starts of an app: what is saved as `mark`, a name, a space and more gets only that name, as an older release
+/// would have saved it. It replaces what is there.
+pub fn take_older(saved: &mut Saved, mark: &str) -> Result<(), saved::Error> {
+    let mut changes = Changes::new();
+    for (key, bytes) in saved.under(&[]) {
+        let Some((before, name, end)) = name_in(key) else {
+            continue;
+        };
+        let Some(name) = name.strip_prefix(mark.as_bytes()) else {
+            continue;
+        };
+        let start = key_of(&key[..before], value_of(name));
+        for (old, _) in saved.under(&start) {
+            changes.entry(old.clone()).or_insert(None);
+        }
+        let value = saved::Value {
+            bytes: bytes.clone(),
+            place: Place::Files,
+            private: saved.is_private(key),
+        };
+        changes.insert([&*start, &key[end..]].concat().into(), Some(value));
+        changes.insert(key.clone(), None);
+    }
+    saved.write(changes, false)
 }
 
 /// The name of a `saved` as the list of a release has it, such as `app.pins in app.Account(text)`. All states of a source have the same.

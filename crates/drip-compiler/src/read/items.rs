@@ -71,7 +71,16 @@ impl Reader<'_> {
                 } else {
                     None
                 };
-                Ok(ItemKind::Answer { effect, with })
+                let parts = if self.kind() == Kind::BraceOpen {
+                    self.braces(|r| r.function_of(FnKind::Plain))?
+                } else {
+                    vec![]
+                };
+                Ok(ItemKind::Answer {
+                    effect,
+                    with,
+                    parts,
+                })
             }
             "state" | "saved" | "source" if named => self.state_or_source(),
             "saved" if next == Kind::ParenOpen && (!self.fragment || self.ahead(2) == Kind::In) => {
@@ -432,6 +441,11 @@ impl Reader<'_> {
 
     fn function(&mut self, kind: FnKind) -> Res<ItemKind> {
         self.bump();
+        self.function_of(kind).map(ItemKind::Fn)
+    }
+
+    /// From its name on.
+    fn function_of(&mut self, kind: FnKind) -> Res<Fn> {
         let head = self.attempt(|r| {
             let name = r.lower("a function")?;
             let (generics, inputs) = (r.generics()?, r.inputs(false)?);
@@ -457,7 +471,7 @@ impl Reader<'_> {
                 span: self.span(start),
             },
         };
-        Ok(ItemKind::Fn(Fn {
+        Ok(Fn {
             kind,
             name,
             generics,
@@ -466,7 +480,7 @@ impl Reader<'_> {
             within,
             maker,
             body,
-        }))
+        })
     }
 
     /// `made by decoder`
@@ -600,6 +614,7 @@ impl Reader<'_> {
                 r.bump();
             }
             let name = r.lower(if event { "an event" } else { "a function" })?;
+            let generics = r.generics()?;
             let kind = if event {
                 r.expect(Kind::Colon, "`:` and the type of what it sends")?;
                 r.join();
@@ -611,12 +626,13 @@ impl Reader<'_> {
                 }
             };
             if r.kind() == Kind::BraceOpen {
-                let fix = "leave out the block. The plugin's native code does the work";
+                let fix = "leave out the block, and write it in `answer Name { }`";
                 return Err(r.error("An effect only says what it looks like", fix));
             }
             Ok(EffectPart {
                 doc,
                 name,
+                generics,
                 kind,
                 span: r.span(start),
             })

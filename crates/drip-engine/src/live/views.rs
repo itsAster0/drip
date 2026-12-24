@@ -2,22 +2,22 @@
 
 mod draw;
 mod list;
+mod ons;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks};
 use super::sources::Seen;
 use super::told::Tale;
 use crate::layout::{self, Id, Tree, WINDOW};
-use drip_code::border::{Cell, Interpreter};
+use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use list::Rows;
+use ons::{On, When};
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
 /// The one for the block of a field.
 const TYPED: &str = "call (text) -> nil";
-/// The one for what a finger changes.
-const SLID: &str = "call (num) -> nil";
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
@@ -50,11 +50,16 @@ enum Means {
     Button,
     Input,
     Icon,
+    /// A native view of a plugin.
+    Phone,
     Tap,
     /// What the part around it is.
     Says,
-    /// A finger on the part around it changes a number.
-    Slide,
+    /// A look for the part around it.
+    Wears,
+    On(When),
+    /// A finger moves the part around it.
+    Drag,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -65,6 +70,8 @@ enum Means {
     Ask,
     Back,
     Toast,
+    /// The block of something open is over.
+    Close,
     Nothing,
 }
 
@@ -75,45 +82,73 @@ impl Means {
     }
 }
 
-fn means(name: &str) -> Means {
+/// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
+const MEANS: [(&str, Means); 41] = {
     use layout::{Columns, Kind};
-    match name {
-        "draw.end" => Means::End,
-        "draw.box" => Means::Holder(Kind::Box),
-        "draw.column" => Means::Holder(Kind::Column),
-        "draw.row" => Means::Holder(Kind::Row),
-        "draw.stack" => Means::Holder(Kind::Stack),
-        "draw.scroll" => Means::Holder(Kind::Scroll { across: false }),
-        "draw.grid" => Means::Holder(Kind::Grid(Columns::Count(1))),
-        "draw.card" => Means::Card,
-        "draw.dressed" => Means::Dressed,
-        "draw.above" => Means::Above,
-        "draw.text" => Means::Text,
-        "draw.space" => Means::Space,
-        "draw.button" => Means::Button,
-        "draw.input" => Means::Input,
-        "draw.icon" => Means::Icon,
-        "draw.tap" => Means::Tap,
-        "draw.says" => Means::Says,
-        "draw.slide" => Means::Slide,
-        "draw.list" => Means::List,
-        "theme" => Means::Look(LookKind::Theme),
-        "theme.color" => Means::Look(LookKind::Color),
-        "theme.space" => Means::Look(LookKind::Space),
-        "theme.corner" => Means::Look(LookKind::Corner),
-        "theme.font" => Means::Look(LookKind::Font),
-        "look" => Means::Look(LookKind::Look),
-        "look.set" => Means::Look(LookKind::Set),
-        "theme.use" => Means::Theme,
-        "draw.themed" => Means::Themed,
-        "screen.go" => Means::Go,
-        "screen.open" => Means::Open,
-        "screen.ask" => Means::Ask,
-        "screen.back" => Means::Back,
-        "screen.toast" => Means::Toast,
-        _ if name.starts_with("view ") => Means::View,
-        _ => Means::Nothing,
+    [
+        ("draw.end", Means::End),
+        ("draw.box", Means::Holder(Kind::Box)),
+        ("draw.column", Means::Holder(Kind::Column)),
+        ("draw.row", Means::Holder(Kind::Row)),
+        ("draw.stack", Means::Holder(Kind::Stack)),
+        ("draw.scroll", Means::Holder(Kind::Scroll { across: false })),
+        ("draw.grid", Means::Holder(Kind::Grid(Columns::Count(1)))),
+        ("draw.card", Means::Card),
+        ("draw.dressed", Means::Dressed),
+        ("draw.above", Means::Above),
+        ("draw.text", Means::Text),
+        ("draw.space", Means::Space),
+        ("draw.button", Means::Button),
+        ("draw.input", Means::Input),
+        ("draw.icon", Means::Icon),
+        ("draw.phone", Means::Phone),
+        ("draw.tap", Means::Tap),
+        ("draw.says", Means::Says),
+        ("draw.wears", Means::Wears),
+        ("draw.drag", Means::Drag),
+        ("on.open", Means::On(When::Open)),
+        ("on.every", Means::On(When::Every)),
+        ("on.change", Means::On(When::Change)),
+        ("on.sent", Means::On(When::Sent)),
+        ("on.drag", Means::On(When::Drag)),
+        ("draw.list", Means::List),
+        ("theme", Means::Look(LookKind::Theme)),
+        ("theme.color", Means::Look(LookKind::Color)),
+        ("theme.space", Means::Look(LookKind::Space)),
+        ("theme.corner", Means::Look(LookKind::Corner)),
+        ("theme.font", Means::Look(LookKind::Font)),
+        ("look", Means::Look(LookKind::Look)),
+        ("look.set", Means::Look(LookKind::Set)),
+        ("theme.use", Means::Theme),
+        ("draw.themed", Means::Themed),
+        ("screen.go", Means::Go),
+        ("screen.open", Means::Open),
+        ("screen.ask", Means::Ask),
+        ("screen.back", Means::Back),
+        ("screen.toast", Means::Toast),
+        ("close", Means::Close),
+    ]
+};
+
+fn means(name: &str) -> Means {
+    if name.starts_with("view ") {
+        return Means::View;
     }
+    let known = MEANS.iter().find(|it| it.0 == name);
+    known.map_or(Means::Nothing, |it| it.1)
+}
+
+/// What a module may ask for or tell without an effect in the source, because the engine itself does it.
+pub fn own_effects() -> impl Iterator<Item = &'static str> {
+    let others = [
+        "wait",
+        "every",
+        "word",
+        "word.field",
+        "word.done",
+        "word.failed",
+    ];
+    MEANS.iter().map(|it| it.0).chain(others)
 }
 
 /// One line of what a view told, and what became of it. Those inside it come right after it.
@@ -127,7 +162,7 @@ struct Part {
     end: u32,
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
-    /// The view or the list that it stands for.
+    /// The view, the list or the `on` that it stands for.
     of: u32,
 }
 
@@ -156,6 +191,16 @@ impl Worn {
     }
 }
 
+/// A finger on a part that follows it.
+#[derive(Clone, Copy)]
+struct Slid {
+    node: Id,
+    /// How far it is, across and down.
+    by: [f64; 2],
+    /// Whether it goes up and down. Not known before it moved, when the part can go both ways.
+    upright: Option<bool>,
+}
+
 struct View {
     /// The name of its start, and what that gets. For a row, the function comes first and then the item.
     start: u32,
@@ -172,6 +217,8 @@ struct View {
     /// Sorted, each once. Row 0 stands for the whole column.
     reads: Vec<Cell>,
     worn: Worn,
+    /// The version that drew it last.
+    version: u64,
     /// Has to be drawn again.
     stale: bool,
 }
@@ -199,6 +246,12 @@ pub struct Views {
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
+    ons: Vec<Option<On>>,
+    free_ons: Vec<u32>,
+    /// How many lines of `look { }` in behaviours there are.
+    wearing: usize,
+    /// The views that get their looks again, because a behaviour in them says something else now.
+    dress_again: Vec<u32>,
     /// The open screens. Only the last one is drawn.
     screens: Vec<Screen>,
     /// The number of the last screen.
@@ -211,6 +264,8 @@ pub struct Views {
     tree: Option<Tree>,
     /// What the run told so far.
     pub(super) told: Tale,
+    /// The same for the plugins: an effect and what it gets.
+    pub(super) to_plugins: Vec<(u32, Vec<Value>)>,
     /// What it read, while it draws.
     pub(super) reads: Vec<Cell>,
     /// What changed since the last drawing, and which view did it.
@@ -229,8 +284,8 @@ pub struct Views {
     hears: Vec<(Id, u32, u32)>,
     /// Nodes that a view said something about.
     says: Vec<(Id, u32)>,
-    /// What a finger moves, and the value when it began.
-    slid: Option<(Id, f64)>,
+    /// What a finger moves now.
+    slid: Option<Slid>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -263,12 +318,17 @@ impl Views {
             all: Vec::new(),
             free: Vec::new(),
             lists: Vec::new(),
+            ons: Vec::new(),
+            free_ons: Vec::new(),
+            wearing: 0,
+            dress_again: Vec::new(),
             screens: Vec::new(),
             last: 0,
             asked: None,
             toast: None,
             tree: Some(Tree::new()),
             told: Tale::default(),
+            to_plugins: Vec::new(),
             reads: Vec::new(),
             changed: Vec::new(),
             drawing: NONE,
@@ -301,6 +361,44 @@ impl Views {
     /// The node around this one.
     pub fn parent(&self, node: Id) -> Option<Id> {
         self.tree.as_ref()?.parent(node)
+    }
+
+    /// The sites of the calls that drew a node: of its part, and of each view around that. For messages about a screen.
+    pub fn sites(&self, mut node: Id) -> Vec<i64> {
+        let mut sites = vec![];
+        let views = || {
+            (0..)
+                .zip(&self.all)
+                .filter_map(|(v, it)| Some((v, it.as_ref()?)))
+        };
+        let mut at = loop {
+            let part = views().find_map(|(v, view)| {
+                let part = view.parts.iter().find(|it| it.node == node)?;
+                Some((v, part.site))
+            });
+            match (part, self.parent(node)) {
+                (Some((v, site)), _) => {
+                    sites.push(site);
+                    break v;
+                }
+                (None, Some(parent)) => node = parent,
+                (None, None) => return sites,
+            }
+        };
+        while self.view(at).parent != NONE {
+            let parent = self.view(at).parent;
+            let told = self.view(parent).parts.iter().find(|it| match it.means {
+                Means::View => it.of == at,
+                Means::List if it.of != NONE => {
+                    let rows = self.rows(it.of);
+                    (0..rows.len()).any(|row| rows.view(row) == at)
+                }
+                _ => false,
+            });
+            sites.extend(told.map(|it| it.site));
+            at = parent;
+        }
+        sites
     }
 
     /// Something is about to change, or a scope opens or closes.
@@ -353,7 +451,7 @@ impl Views {
     }
 
     pub(super) fn has_told(&self) -> bool {
-        self.told.len() > 0
+        self.told.len() > 0 || !self.to_plugins.is_empty()
     }
 
     /// Whether a screen that was asked for still needs this version.
@@ -385,6 +483,7 @@ impl Views {
 
     pub(super) fn forget_told(&mut self) {
         self.told.clear();
+        self.to_plugins.clear();
     }
 
     fn view(&self, v: u32) -> &View {
@@ -429,6 +528,7 @@ impl Views {
             parts: Vec::new(),
             reads: Vec::new(),
             worn: Worn::of(0),
+            version: u64::MAX,
             stale: true,
         };
         Some(put(&mut self.all, &mut self.free, view))

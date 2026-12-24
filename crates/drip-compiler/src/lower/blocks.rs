@@ -132,6 +132,9 @@ impl<'t> Lower<'t> {
                 value,
                 handler,
             } => {
+                if let Some(call) = self.drag_call(value) {
+                    return self.drag(*local, call, value.span);
+                }
                 let ty = self.ty(&self.f.code.locals[*local].ty);
                 let slots = match handler {
                     Some(handler) => {
@@ -209,16 +212,13 @@ impl<'t> Lower<'t> {
                 restart.as_ref(),
                 statement.span,
             ),
-            StmtKind::Source { .. } | StmtKind::On { .. } => {
-                self.cannot(
-                    statement.span,
-                    "Sources and events in a view can't run yet",
-                    "",
-                );
+            StmtKind::Source { .. } => {
+                self.cannot(statement.span, "Sources in a view can't run yet", "");
             }
-            StmtKind::Look(_) => {
-                self.cannot(statement.span, "A `look` in a behavior can't run yet", "")
+            StmtKind::On { event, names, body } => {
+                self.view_on(event, names, body, statement.span);
             }
+            StmtKind::Look(look) => self.wears(&look.entries, 0),
         }
     }
 
@@ -911,20 +911,34 @@ impl<'t> Lower<'t> {
 
     // Tests.
 
-    pub(super) fn test(&mut self, decl: Id, body: &'t Body) {
-        let record = self.types.new_record();
-        let number = self.raw(Raw::Int);
-        let report = Report {
-            record,
-            shared: Shared {
-                slots: vec![number],
-            },
-            checks: vec![],
-        };
-        self.reports.insert(decl, report);
+    /// The test, or the `earlier { }` with this number. All give the same report.
+    pub(super) fn test(&mut self, decl: Id, body: &'t Body, part: usize) {
+        if !self.reports.contains_key(&decl) {
+            let record = self.types.new_record();
+            let number = self.raw(Raw::Int);
+            let report = Report {
+                record,
+                shared: Shared {
+                    slots: vec![number],
+                },
+                checks: vec![],
+            };
+            self.reports.insert(decl, report);
+        }
+        let record = self.reports[&decl].record;
         self.f.test = Some(decl);
         let ty = self.raw(Raw::Record(record));
         self.f.func.results = vec![self.raw(Raw::Opt(ty))];
+        let earlier: Vec<&Block> = (body.earlier(self.names["earlier"][0]))
+            .map(|it| it.1)
+            .collect();
+        if part > 0 {
+            return self.body(earlier[part - 1]);
+        }
+        // A test can't run when one of these can't.
+        for part in 1..=earlier.len() {
+            self.function(Key::Test(decl, part));
+        }
         self.body(&body.block);
     }
 
@@ -946,12 +960,21 @@ impl<'t> Lower<'t> {
         }
         let kind = match kind {
             CheckKind::Error(_) => CheckKind::Error(places[0]),
-            CheckKind::Sides([(left, _), (right, _)]) => {
-                let count = self.shown_slots(&left);
-                let (first, second) = places.split_at(count);
-                CheckKind::Sides([(left, first.to_vec()), (right, second.to_vec())])
+            CheckKind::Halves(mut halves) => {
+                let mut left = places.iter().copied();
+                for half in &mut halves {
+                    match &mut half.of {
+                        Of::Nothing => {}
+                        Of::Sides(sides) => {
+                            for (ty, places) in sides {
+                                *places = left.by_ref().take(self.shown_slots(ty)).collect();
+                            }
+                        }
+                        Of::Shows(place) => *place = left.next().unwrap_or(0),
+                    }
+                }
+                CheckKind::Halves(halves)
             }
-            CheckKind::False => CheckKind::False,
         };
         let place = self.f.place;
         let Some(report) = self.report() else {

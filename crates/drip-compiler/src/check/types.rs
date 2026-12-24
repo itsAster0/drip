@@ -207,11 +207,13 @@ impl Checker<'_> {
                 kind: ExprKind::Nil,
                 ..
             }) => {}
-            Some(value) => self.learn_parts(want, &value.ty.clone()),
-            None => match want {
-                Type::OrError(of, _) => self.learn_parts(of, &Type::Nil),
-                _ => self.learn_parts(want, &Type::Nil),
-            },
+            value => {
+                let got = value.map_or(Type::Nil, |value| value.ty.clone());
+                match want {
+                    Type::OrError(of, _) if got == Type::Nil => self.learn_parts(of, &got),
+                    _ => self.learn_parts(want, &got),
+                }
+            }
         }
     }
 
@@ -338,7 +340,7 @@ impl Checker<'_> {
     }
 
     /// The first part that `found` knows, by its name, then the field that it's in and what `found` adds.
-    fn part_where(
+    pub(super) fn part_where(
         &self,
         ty: &Type,
         found: &dyn Fn(&Type) -> Option<(String, &'static str)>,

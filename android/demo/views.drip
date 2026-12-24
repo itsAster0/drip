@@ -1,0 +1,19 @@
+// A view of Android's own inside a screen of Drip. The tests use it.
+use stand_in
+
+state turn = 1
+state pressed = ""
+state shown = true
+
+on Notes.pressed { words => pressed = words }
+
+screen Home() {
+  if shown {
+    box(height: 100) { stand_in.note("note {turn}") }
+  }
+  text("pressed: {pressed}")
+  button("Another") { turn += 1 }
+  button("Away") { shown = !shown }
+}
+
+fn main() { open(Home()) }

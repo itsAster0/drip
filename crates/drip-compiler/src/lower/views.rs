@@ -8,7 +8,7 @@ use drip_code::views::{LOOK, WHENS, named, number_of};
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
 const PARTS: [&str; 18] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "slide",
+    "tap", "scroll", "grid", "icon", "says", "above", "phone",
 ];
 
 /// What a `state` of a view keeps.
@@ -21,10 +21,12 @@ pub(crate) enum Keeps {
     Last(Type),
 }
 
-/// The function of a screen or a view.
-fn drawn(app: &App, id: Id) -> Option<&Function> {
+/// The function of a screen, a view or a behaviour, which is a view that draws nothing.
+pub(super) fn drawn(app: &App, id: Id) -> Option<&Function> {
     match &app.decls[id].kind {
-        DeclKind::View(function) | DeclKind::Screen(function) => Some(function),
+        DeclKind::View(function) | DeclKind::Screen(function) | DeclKind::Behavior(function) => {
+            Some(function)
+        }
         _ => None,
     }
 }
@@ -32,8 +34,11 @@ fn drawn(app: &App, id: Id) -> Option<&Function> {
 impl<'t> Lower<'t> {
     /// What a screen or view needs a kind of scope for.
     fn has_state(&self, id: Id) -> bool {
-        let locals = drawn(self.app, id).and_then(|it| it.body.as_ref());
-        locals.is_some_and(|body| body.locals.iter().any(|it| it.kind == LocalKind::State))
+        let body = drawn(self.app, id).and_then(|it| it.body.as_ref());
+        body.is_some_and(|body| {
+            let states = body.locals.iter().any(|it| it.kind == LocalKind::State);
+            states || self.has_change(&body.block)
+        })
     }
 
     /// The function that draws a screen or a view.
@@ -89,7 +94,7 @@ impl<'t> Lower<'t> {
     }
 
     /// The start that calls a function which the engine kept, with the other inputs of its type.
-    fn call_start(&mut self, ty: &Type) -> FuncId {
+    pub(super) fn call_start(&mut self, ty: &Type) -> FuncId {
         let func = self.function(Key::Calls(ty.clone()));
         let name = format!("call {}", self.types.means(ty, &mut vec![]));
         self.start_of(func, name);
@@ -126,6 +131,8 @@ impl<'t> Lower<'t> {
             let mut counts: HashMap<String, usize> = HashMap::new();
             let mut sites = HashMap::new();
             let path = self.types.path(owner);
+            let file = self.app.decls[owner].file;
+            let mut parts = vec![];
             let body = drawn(self.app, owner).and_then(|it| it.body.as_ref());
             if let Some(body) = body {
                 each_expr(Part::Block(&body.block), &mut |value| {
@@ -144,8 +151,22 @@ impl<'t> Lower<'t> {
                     // Only the parts next to it matter, so it can be a short number, which the module has room for in the code.
                     let site = number_of(&format!("{path} {name} {count}")) & 0x7fff_ffff;
                     sites.insert(value.span, site);
+                    let private = |it: &Expr| {
+                        let plain = self.app.plain.contains(&(file, it.span));
+                        matches!(it.ty, Type::Private(_)) && !plain
+                    };
+                    let drawn = Drawn {
+                        place: Place {
+                            file,
+                            span: value.span,
+                            site: 0,
+                        },
+                        private: call.inputs.iter().flatten().any(private),
+                    };
+                    parts.push((site, drawn));
                 });
             }
+            self.drawn.extend(parts);
             self.sites.insert(owner, sites);
         }
         let site = self.sites[&owner].get(&span).copied();
@@ -162,12 +183,8 @@ impl<'t> Lower<'t> {
             _ => return drop(self.call(call, span)),
         };
         let decl = &self.app.decls[id];
-        let DeclKind::View(function) = &decl.kind else {
-            let what = match decl.kind {
-                DeclKind::Behavior(_) => "A `behavior`",
-                _ => "This",
-            };
-            return self.cannot(span, format!("{what} can't run yet"), "");
+        let (DeclKind::View(function) | DeclKind::Behavior(function)) = &decl.kind else {
+            return self.cannot(span, "This can't run yet", "");
         };
         if decl.file == self.language && function.body.is_none() {
             return self.own_part(id, function, call, span);
@@ -251,6 +268,18 @@ impl<'t> Lower<'t> {
                     None => self.zeros(ty),
                 },
             });
+        }
+        if name == "phone" {
+            // Two plugins can have a class with the same name.
+            let class = call.inputs.first().and_then(Option::as_ref);
+            let class = class.and_then(written).unwrap_or_default();
+            let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
+            values[0] = vec![self.text_of(&class)];
+            let place = Place {
+                span,
+                ..self.f.place
+            };
+            self.phones.push((class, place, self.f.place));
         }
         let mut from = vec![site, look];
         from.extend(values.concat());
@@ -410,7 +439,7 @@ impl<'t> Lower<'t> {
     // Looks.
 
     /// Which field of a look this is, and its value as the engine wants it.
-    fn look_value(&mut self, field: usize, value: &'t Expr) -> Vec<Slot> {
+    pub(super) fn look_value(&mut self, field: usize, value: &'t Expr) -> Vec<Slot> {
         let look = self.names["Look"][0];
         let DeclKind::Record { fields, .. } = &self.app.decls[look].kind else {
             unreachable!("the language says what a look can set");

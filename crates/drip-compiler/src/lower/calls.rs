@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::check::walk::Part;
-use crate::tree::{Binary, FnKind};
+use crate::tree::{Binary, FnKind, Unary};
 
 /// Whether this function of the language does all it says in its body, also when it changes something or pauses.
 fn is_whole(name: &str) -> bool {
@@ -105,9 +105,6 @@ impl<'t> Lower<'t> {
         if let Some(given) = self.source_call(id, call) {
             return given;
         }
-        if function.kind == FnKind::Word {
-            return not_yet(self, "A `word fn`".into());
-        }
         if self.is_language(id, "check") {
             if let Some(Some(good)) = call.inputs.first() {
                 self.check(good, span);
@@ -119,6 +116,14 @@ impl<'t> Lower<'t> {
         }
         if self.is_language(id, "event") {
             return (self.event(call, span), Type::Bool);
+        }
+        if self.is_language(id, "earlier") {
+            // It's over when the rest of the test begins.
+            return (vec![], Type::Nil);
+        }
+        if self.is_language(id, "older") {
+            self.older(call, span);
+            return (vec![], Type::Nil);
         }
         if self.is_change(id) {
             self.change(call, id);
@@ -438,7 +443,7 @@ impl<'t> Lower<'t> {
 
     pub(super) fn small(
         &mut self,
-        inputs: &'t [Option<LocalId>],
+        inputs: Vec<Option<LocalId>>,
         body: &'t Block,
         ty: &Type,
     ) -> Slot {
@@ -537,20 +542,61 @@ impl<'t> Lower<'t> {
 
     fn check(&mut self, good: &'t Expr, span: Span) {
         let place = std::mem::replace(&mut self.f.place.span, span);
-        let (yes, no) = (self.block(), self.block());
-        let compares = |with: Binary| {
-            matches!(
-                with,
-                Binary::Equal
-                    | Binary::NotEqual
-                    | Binary::Less
-                    | Binary::LessEqual
-                    | Binary::More
-                    | Binary::MoreEqual
-            )
-        };
-        match &good.kind {
-            ExprKind::Binary(with, left, right) if self.f.test.is_some() && compares(*with) => {
+        if self.f.test.is_some() {
+            self.check_half(Half {
+                value: good,
+                want: true,
+                span,
+                was: false,
+            });
+        } else {
+            let (yes, no) = (self.block(), self.block());
+            self.test_of(good, yes, no);
+            self.begin(no);
+            self.stop("A `check` was false");
+            self.begin(yes);
+        }
+        self.f.place.span = place;
+    }
+
+    /// Goes on only when this is right. Of `a && b` each half is a check of its own. Of `a || b` the test needs one, so when it ends there it
+    /// tells of all of them.
+    fn check_half(&mut self, half: Half<'t>) {
+        let half = half.plain();
+        if let Some(halves) = half.halves(true) {
+            halves.into_iter().for_each(|half| self.check_half(half));
+            return;
+        }
+        let mut left = vec![half];
+        let (mut failed, mut shown) = (vec![], vec![]);
+        let yes = self.block();
+        while let Some(half) = left.pop() {
+            let half = half.plain();
+            if let Some([first, second]) = half.halves(false) {
+                left.extend([second, first]);
+                continue;
+            }
+            let no = self.block();
+            let more = self.half(&half, yes, no, &mut shown);
+            self.begin(no);
+            failed.push(more);
+        }
+        self.failed_test(CheckKind::Halves(failed), &shown);
+        self.begin(yes);
+    }
+
+    /// Goes on with one of two blocks, and adds what a report shows of this half.
+    fn half(
+        &mut self,
+        half: &Half<'t>,
+        yes: BlockId,
+        no: BlockId,
+        shown: &mut Vec<Slot>,
+    ) -> Failed {
+        let (good, bad) = if half.want { (yes, no) } else { (no, yes) };
+        let mut of = Of::Nothing;
+        match &half.value.kind {
+            ExprKind::Binary(with, left, right) if compares(*with) => {
                 let (l, r) = (self.ty(&left.ty), self.ty(&right.ty));
                 let both = self.operands(&[(left, &l), (right, &r)]);
                 let same = self.sign(
@@ -561,36 +607,48 @@ impl<'t> Lower<'t> {
                 );
                 self.end(End::If {
                     test: same[0],
-                    yes,
-                    no,
+                    yes: good,
+                    no: bad,
                 });
-                self.begin(no);
                 // One side being private makes the answer private, and then neither is shown.
-                let private = matches!(good.ty, Type::Private(_));
+                let private = matches!(half.value.ty, Type::Private(_));
                 let types = [left, right].map(|side| {
                     let ty = self.filled(&side.ty);
                     if private { Type::private(ty) } else { ty }
                 });
-                let mut shown = vec![];
                 for (ty, slots) in types.iter().zip(both) {
                     if !matches!(ty, Type::Private(_)) {
                         shown.extend(slots);
                     }
                 }
-                self.failed_test(CheckKind::Sides(types.map(|ty| (ty, vec![]))), &shown);
+                of = Of::Sides(types.map(|ty| (ty, vec![])));
             }
-            _ => {
-                self.test_of(good, yes, no);
-                self.begin(no);
-                if self.f.test.is_some() {
-                    self.failed_test(CheckKind::False, &[]);
-                } else {
-                    self.stop("A `check` was false");
-                }
+            ExprKind::Call(Call {
+                to: Target::Decl(id),
+                inputs,
+                ..
+            }) if self.is_language(*id, "shows") && matches!(inputs[..], [Some(_)]) => {
+                let what = inputs[0].as_ref().expect("it was just there");
+                let what = self.expr_as(what, &Type::Text);
+                shown.extend(&what);
+                let test = self.ask("screen.shows".into(), what, &Type::Bool)[0];
+                self.end(End::If {
+                    test,
+                    yes: good,
+                    no: bad,
+                });
+                of = Of::Shows(0);
             }
+            _ => self.test_of(half.value, good, bad),
         }
-        self.begin(yes);
-        self.f.place.span = place;
+        Failed {
+            place: Place {
+                span: half.span,
+                ..self.f.place
+            },
+            was: half.was,
+            of,
+        }
     }
 
     /// `fail(why, message)`
@@ -656,5 +714,59 @@ fn learn(types: &Types, id: Id, own: &Type, want: &Type, of: &mut [Type]) {
             }
         }
         _ => {}
+    }
+}
+
+fn compares(with: Binary) -> bool {
+    matches!(
+        with,
+        Binary::Equal
+            | Binary::NotEqual
+            | Binary::Less
+            | Binary::LessEqual
+            | Binary::More
+            | Binary::MoreEqual
+    )
+}
+
+/// A part of what a `check` got.
+struct Half<'t> {
+    value: &'t Expr,
+    /// What it has to be.
+    want: bool,
+    /// What a message shows, and what that was when the test failed. A `!` in front belongs to it.
+    span: Span,
+    was: bool,
+}
+
+impl<'t> Half<'t> {
+    fn of(value: &'t Expr, want: bool) -> Self {
+        Half {
+            value,
+            want,
+            span: value.span,
+            was: !want,
+        }
+    }
+
+    /// Without each `!` in front. The message still has it when there are no halves behind it.
+    fn plain(mut self) -> Self {
+        while let ExprKind::Unary(Unary::Not, of) = &self.value.kind {
+            self.value = of;
+            self.want = !self.want;
+        }
+        self
+    }
+
+    /// The two halves of an `&&` or `||`, when all of them have to be right, or when one of them is enough.
+    fn halves(&self, all: bool) -> Option<[Half<'t>; 2]> {
+        match &self.value.kind {
+            ExprKind::Binary(with @ (Binary::And | Binary::Or), left, right)
+                if ((*with == Binary::And) == self.want) == all =>
+            {
+                Some([left, right].map(|side| Half::of(side, self.want)))
+            }
+            _ => None,
+        }
     }
 }

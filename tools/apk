@@ -33,27 +33,35 @@ pack() { # name, manifest, folder with the dex, assets, folder with lib
 mkdir -p out .keys
 [ -f .keys/debug.jks ] || keytool -genkeypair -keystore .keys/debug.jks -storepass android -keypass android -alias debug \
   -keyalg RSA -validity 10000 -dname CN=drip 2> /dev/null
-tools/android-library > out/library.txt &
+# The apps in Drip with their plugins, which all go into one Android app here. `stand_in` does what the examples ask for.
+rm -rf out/apps out/modules out/native "out/$kind-assets" && mkdir -p out/apps/plugins "out/$kind-assets"
+cp android/demo/*.drip out/apps
+wanted=demo
+if [ "$kind" != release ]; then
+  wanted="demo kit signin attendance keeps views native"
+  given=crates/drip-compiler/tests/plugins
+  cp docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip out/apps
+  cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in out/apps/plugins
+  cp crates/drip/tests/native/main.drip out/apps/native.drip
+  cp -r crates/drip/tests/native/plugins/all.drip crates/drip/tests/native/plugins/all_kotlin out/apps/plugins
+fi
+cargo build --quiet -p drip
+drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+for app in $wanted; do "$drip" build out/apps/$app.drip out/modules/$app; done
+cp -r android/demo/assets/* "out/$kind-assets"
+for app in $wanted; do cp out/modules/$app "out/$kind-assets"; done
+# `views` is the one that uses every plugin with a native view.
+if [ "$kind" = release ]; then all=demo; else all=views; fi
+"$drip" native out/apps/$all.drip out/native
+
+DRIP_PLUGINS="$PWD/out/native/rust/plugins.rs" tools/android-library > out/library.txt &
 library=$!
-# The apps in Drip. The examples get stand-ins for their plugins, as in the tests of the compiler.
-apps() {
-  stand_ins=crates/drip-compiler/tests/plugins
-  rm -rf out/apps out/modules "out/$kind-assets" && mkdir -p out/apps/plugins "out/$kind-assets"
-  cp android/demo/*.drip docs/examples/*.drip $stand_ins/vtop.drip $stand_ins/vtop_pages.drip out/apps
-  cp $stand_ins/http.drip $stand_ins/captcha.drip out/apps/plugins
-  cargo build --quiet -p drip
-  for app in $1; do "${CARGO_TARGET_DIR:-target}/debug/drip" build out/apps/$app.drip out/modules/$app; done
-  cp -r android/demo/assets/* "out/$kind-assets"
-  for app in $1; do cp out/modules/$app "out/$kind-assets"; done
-}
-[ "$kind" = release ] && wanted=demo || wanted="demo kit signin attendance keeps"
-apps "$wanted" > out/apps.txt &
-apps=$!
 rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex
-compile demo "$android/android.jar" android/renderer/*.kt android/engine/*.kt android/demo/*.kt
+# The files of the plugins have no spaces in their names.
+compile demo "$android/android.jar" android/renderer/*.kt android/plugin/*.kt android/engine/*.kt android/demo/*.kt \
+  out/native/kotlin/*.kt $(cat out/native/kotlin/files)
 wait $library
-wait $apps
-cat out/library.txt out/apps.txt
+cat out/library.txt
 
 if [ "$kind" = release ]; then
   java -cp "$tools/lib/d8.jar" com.android.tools.r8.R8 --release --min-api $min --lib "$android/android.jar" \

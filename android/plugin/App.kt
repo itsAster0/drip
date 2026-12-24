@@ -1,0 +1,197 @@
+package drip.plugin
+
+import android.app.Activity
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import java.util.concurrent.Executors
+
+/** Why something failed, as in the language. */
+sealed interface Error {
+    data object Offline : Error
+    data object TimedOut : Error
+    data object Denied : Error
+    data object Full : Error
+
+    /** With a text for the user. */
+    data class Failed(val text: String) : Error
+}
+
+/** The engine, as the plugins see it. All of it can be called on any thread. */
+interface Outlet {
+    fun answer(call: Long, results: List<Any?>)
+    fun happened(event: String, inputs: List<Any?>)
+
+    /** For the developer. No value of the user may be in it. */
+    fun trouble(why: String)
+}
+
+/** The app that a plugin is in. There is one for each engine. */
+class App(val context: Context) {
+    /** The screen of the app while there is one. An engine that works for a job has none. */
+    @Volatile
+    var activity: Activity? = null
+
+    /** The engine puts itself here before it starts. */
+    lateinit var outlet: Outlet
+
+    private val handler = Handler(Looper.getMainLooper())
+    private val calls = HashMap<Long, Waiting>()
+
+    private class Waiting {
+        /** What it opened may still be open. */
+        var answered = false
+        val onCancel = ArrayList<() -> Unit>()
+    }
+
+    /** Runs the block on the main thread, where Android's views belong. */
+    fun main(run: () -> Unit) {
+        handler.post(run)
+    }
+
+    /** For the developer. No value of the user may be in it. */
+    fun trouble(why: String) = outlet.trouble(why)
+
+    /** The interfaces that `drip native` writes call this with the right type. */
+    fun <T> happened(event: String, kind: Kind<T>, value: T) = outlet.happened(event, Slots().also { kind.write(value, it) }.toList())
+
+    internal fun begins(call: Long) = synchronized(calls) { calls[call] = Waiting() }
+
+    internal fun answer(call: Long, stays: Boolean, results: List<Any?>) {
+        synchronized(calls) {
+            val waiting = calls[call] ?: return
+            if (waiting.answered) return
+            waiting.answered = true
+            // What is open can still be closed.
+            if (!stays) calls.remove(call)
+        }
+        outlet.answer(call, results)
+    }
+
+    internal fun onCancel(call: Long, run: () -> Unit) {
+        synchronized(calls) {
+            calls[call]?.let {
+                it.onCancel += run
+                return
+            }
+        }
+        run()
+    }
+
+    internal fun cancelled(call: Long) {
+        val waiting = synchronized(calls) { calls.remove(call) } ?: return
+        for (run in waiting.onCancel) guard("a plugin that closes something", run)
+    }
+
+    /** The engine is over, so everything that is still open is closed. */
+    internal fun ended() = synchronized(calls) { calls.keys.toList() }.forEach(::cancelled)
+
+    /** Says whether it went well. The message of an exception may hold something private, so only its kind is told. */
+    internal fun guard(what: String, run: () -> Unit): Boolean = try {
+        run()
+        true
+    } catch (error: Exception) {
+        trouble("$what threw ${error.javaClass.name}")
+        false
+    }
+
+    internal companion object {
+        /** Threads for slow work. One that has nothing to do for a minute ends. */
+        val threads = Executors.newCachedThreadPool { run -> Thread(run, "plugin").apply { isDaemon = true } }
+    }
+}
+
+/** A script that waits for a `T`. All of it can be called on any thread. */
+open class Call<T> internal constructor(
+    /** Also the number of the handle, for a call that opens something. */
+    val number: Long,
+    protected val app: App,
+    protected val effect: String,
+    protected val opens: Boolean,
+    protected val kind: Kind<T>,
+) {
+    /** The script goes on. Only the first answer counts, and after a cancel none does. */
+    open fun done(value: T) = app.answer(number, opens, together(Slots().also { kind.write(value, it) }.toList()))
+
+    /**
+     * Runs once on the engine's thread when nobody waits any more, or when what the call opened is closed. When the call is over
+     * already, it runs here and now.
+     */
+    fun onCancel(run: () -> Unit) = app.onCancel(number, run)
+
+    /** Runs the block on a thread for slow work. An exception in it is a failure of the effect and not of the app. */
+    fun work(run: () -> Unit) = App.threads.execute { guard(run) }
+
+    internal open fun guard(run: () -> Unit) {
+        app.guard("the plugin for `$effect`", run)
+    }
+
+    internal companion object {
+        /** So many results of an effect come on their own. More go into one record. */
+        const val MOST = 8
+
+        fun together(slots: List<Any?>) = if (slots.size > MOST) listOf(Record(slots)) else slots
+    }
+}
+
+/** A script that waits for a `T!`. */
+class Tries<T> internal constructor(number: Long, app: App, effect: String, opens: Boolean, kind: Kind<T>) :
+    Call<T>(number, app, effect, opens, kind) {
+    /** Whether the value goes into a record, because there would be too many results. */
+    private val packed get() = 1 + Kinds.error.size + kind.size > MOST && kind.size > 1
+
+    override fun done(value: T) = results(false, null) {
+        if (packed) it.record { inside -> kind.write(value, inside) } else kind.write(value, it)
+    }
+
+    fun fail(why: Error) = results(true, why) { if (packed) it.add(null) else kind.zeros(it) }
+
+    private fun results(failed: Boolean, why: Error?, fill: (Slots) -> Unit) {
+        val all = Slots().apply { add(failed) }
+        if (why == null) Kinds.error.zeros(all) else Kinds.error.write(why, all)
+        fill(all)
+        app.answer(number, opens && !failed, all.toList())
+    }
+
+    override fun guard(run: () -> Unit) {
+        if (!app.guard("the plugin for `$effect`", run)) fail(Error.Failed("Something went wrong"))
+    }
+}
+
+/** A view that a plugin brings, for `phone("Map", data: ..)`. All of it is called on the main thread. */
+interface PhoneView {
+    val view: View
+
+    /** What the script gives it, first and each time that it's another text. */
+    fun data(data: String)
+}
+
+/** All plugins in Kotlin of an app. `drip native` writes the class. */
+abstract class Plugins(val app: App) {
+    /** Gives `false` when none of them does this effect. [call] is 0 for one that is only told. It's called on the engine's thread. */
+    abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
+
+    /** The native views, by their plugin and class, such as `maps.Map`. */
+    abstract val views: Map<String, (App) -> PhoneView>
+
+    /** Nobody waits for this call any more. */
+    fun cancelled(call: Long) = app.cancelled(call)
+
+    /** The engine is over. */
+    fun ended() = app.ended()
+
+    protected fun <T> waits(call: Long, effect: String, opens: Boolean, kind: Kind<T>, run: (Call<T>) -> Unit) {
+        app.begins(call)
+        Call(call, app, effect, opens, kind).let { it.guard { run(it) } }
+    }
+
+    protected fun <T> tries(call: Long, effect: String, opens: Boolean, kind: Kind<T>, run: (Tries<T>) -> Unit) {
+        app.begins(call)
+        Tries(call, app, effect, opens, kind).let { it.guard { run(it) } }
+    }
+
+    protected fun told(effect: String, run: () -> Unit) {
+        app.guard("the plugin for `$effect`", run)
+    }
+}

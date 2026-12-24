@@ -3,10 +3,11 @@
 use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_code::needs::without_hosts;
-use drip_compiler::{EVENT, GAVE};
-use drip_engine::live::{End, Live, Out, Outside};
+use drip_compiler::{EVENT, GAVE, OLDER};
+use drip_engine::live::{End, Live, Out, Outside, take_older};
+use drip_engine::saved::{Memory, Saved, ToyVault};
 use drip_engine::timers::Timers;
-use drip_engine::window::{Letters, Window};
+use drip_engine::window::{Letters, Missed, Seen, Text, Window};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -133,18 +134,88 @@ enum Asked {
     Drawn,
 }
 
+/// What the last drawing left on the screen.
+fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
+    let texts = |found: Vec<(u32, String)>| {
+        let with_sites = |(node, text)| Text {
+            text,
+            sites: live.views.sites(node),
+        };
+        found.into_iter().map(with_sites).collect()
+    };
+    // The window itself is always there.
+    if window.screen.nodes.len() > 1 {
+        seen.texts = Some(texts(window.texts()));
+    }
+    if let Some(missed) = &mut seen.missed {
+        missed.among = texts(window.finds(missed.types));
+    }
+}
+
 /// `start` is the name of a start that tells what it gave.
 pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -> Outcome {
-    let mut said = Said::default();
-    let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
+    run_test(&module, &[], start, limits, time, &mut Seen::default())
+}
+
+/// Runs a test, and says what the screen showed at its end. Each `earlier { }` comes first, with an app of its own that finds what the one
+/// before saved. The time goes on through all of them.
+pub fn run_test(
+    module: &Checked,
+    earlier: &[String],
+    start: &str,
+    limits: Limits,
+    time: &mut impl Time,
+    seen: &mut Seen,
+) -> Outcome {
+    let files = Memory::default();
+    let open = || {
+        Saved::in_memory(&files, ToyVault::new(1))
+            .expect("memory has no trouble and the files are whole")
+    };
+    let mut now = Duration::ZERO;
+    for start in earlier {
+        let outcome = once(
+            module.clone(),
+            start,
+            limits,
+            time,
+            &mut now,
+            Some(open()),
+            seen,
+        );
+        // It gives a report only when something was wrong.
+        if !matches!(&outcome, Outcome::Gave(results) if matches!(**results, [Value::Nil])) {
+            return outcome;
+        }
+        *seen = Seen::default();
+        take_older(&mut open(), OLDER).expect("it had room for the same values");
+    }
+    let saved = (!earlier.is_empty()).then(open);
+    once(module.clone(), start, limits, time, &mut now, saved, seen)
+}
+
+/// Runs one start of an app.
+fn once(
+    module: Checked,
+    start: &str,
+    limits: Limits,
+    time: &mut impl Time,
+    now: &mut Duration,
+    saved: Option<Saved>,
+    seen: &mut Seen,
+) -> Outcome {
+    let mut said = Said {
+        made_up: time.made_up(*now),
+        ..Said::default()
+    };
+    let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     let start = live.vm.name(start);
     let mut own = None;
     if !said.outs.contains(&Out::BadFirst) {
-        live.tick(&mut said, time.now(Duration::ZERO));
+        live.tick(&mut said, time.now(*now));
         own = event(&mut live, &mut said, start);
     }
     // Time only goes on while everything waits, so the order never depends on how fast this computer is.
-    let mut now = Duration::ZERO;
     let mut timers = Timers::default();
     // The calls of `event { }` with the task of each, and whether that came to its end.
     let mut events: HashMap<u64, (u64, bool)> = HashMap::new();
@@ -157,6 +228,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
+            see(&live, &window, seen);
             // The first one may have led to the others. There is none when a closed scope is used.
             let mut failures = live.vm.failures().into_iter();
             return failures
@@ -164,7 +236,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                 .map_or(Outcome::Stopped, |it| Outcome::Bug(it.1));
         }
         for out in out {
-            if timers.hear(&live.vm, &out, now) {
+            if timers.hear(&live.vm, &out, *now) {
                 continue;
             }
             match out {
@@ -180,9 +252,17 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                     effect,
                     inputs,
                 } => match (live.vm.text(effect), &*inputs) {
-                    (GAVE, _) => return Outcome::Gave(inputs),
+                    (GAVE, _) => {
+                        see(&live, &window, seen);
+                        // The app may be closed now, and what it did is saved.
+                        live.answer(&mut said, call, vec![]);
+                        if let Some(files) = live.saved() {
+                            files.flush().expect("memory has no trouble");
+                        }
+                        return Outcome::Gave(inputs);
+                    }
                     ("Clock.now", _) => {
-                        let now = Value::Int(time.now(now));
+                        let now = Value::Int(time.now(*now));
                         live.answer(&mut said, call, vec![now]);
                     }
                     // This computer has no language to say.
@@ -192,7 +272,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                     ("screen.drawn", _) => {
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Drawn);
-                        timers.quiet(call, now);
+                        timers.quiet(call, *now);
                     }
                     ("screen.resize", [Value::Int(width)]) => {
                         let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
@@ -200,12 +280,12 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                             .expect("a window has a size");
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Drawn);
-                        timers.quiet(call, now);
+                        timers.quiet(call, *now);
                     }
                     ("screen.shows", [Value::Text(what)]) => {
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Shows(what.clone()));
-                        timers.quiet(call, now);
+                        timers.quiet(call, *now);
                     }
                     (
                         does @ ("screen.press" | "screen.write"),
@@ -221,16 +301,23 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         };
                         if let Some(event) = &event {
                             live.deliver(&mut said, event).expect("it's there");
+                        } else {
+                            seen.missed = Some(Missed {
+                                types,
+                                what: what.clone(),
+                                by: by.clone(),
+                                among: vec![],
+                            });
                         }
                         asked.insert(call, Asked::Found(event.is_some()));
-                        timers.quiet(call, now);
+                        timers.quiet(call, *now);
                     }
                     (EVENT, _) => {
                         let start = live.vm.name(EVENT);
                         if let Some(task) = event(&mut live, &mut said, start) {
                             events.insert(call, (task, false));
                         }
-                        timers.quiet(call, now);
+                        timers.quiet(call, *now);
                     }
                     (name, _) => return Outcome::Needs(without_hosts(name).0.into()),
                 },
@@ -243,18 +330,18 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         let Some(next) = timers.next() else {
             return Outcome::Stopped;
         };
-        if !time.sleep(next.saturating_sub(now)) {
+        if !time.sleep(next.saturating_sub(*now)) {
             return Outcome::TooLong;
         }
-        now = now.max(next);
-        said.made_up = time.made_up(now);
-        live.tick(&mut said, time.now(now));
-        let call = timers.over(now).expect("it was due next");
+        *now = next.max(*now);
+        said.made_up = time.made_up(*now);
+        live.tick(&mut said, time.now(*now));
+        let call = timers.over(*now).expect("it was due next");
         if asked.contains_key(&call) {
             draw(&mut live, &mut said, &mut window);
             // What it shows now may have begun something, such as a fetch.
             if !said.outs.is_empty() {
-                timers.quiet(call, now);
+                timers.quiet(call, *now);
                 continue;
             }
         }
