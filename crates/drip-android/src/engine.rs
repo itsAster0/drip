@@ -215,6 +215,11 @@ pub fn run<P: Plugins + 'static>(
                     Came::News(bytes) => {
                         let news =
                             read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        if release.is_some() && matches!(news, News::Edit(_)) {
+                            // Whoever comes that far in an app with updates must not get around the signature.
+                            phone.say(&Say::Trouble("an app with updates takes no edit"));
+                            continue;
+                        }
                         let leaves = news == News::Background;
                         if let (News::Drawn, Some(release)) = (&news, &mut release) {
                             release.drawn();

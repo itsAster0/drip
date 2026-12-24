@@ -41,6 +41,9 @@ internal class Bytes {
     }
 
     fun byte(value: Int) = apply { more(1).put(value.toByte()) }
+
+    /** Without a length, so nothing can follow. */
+    fun bytes(value: ByteArray) = apply { more(value.size).put(value) }
     fun long(value: Long) = apply { more(8).putLong(value) }
 
     /** With their length before them. */

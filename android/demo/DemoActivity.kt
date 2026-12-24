@@ -22,6 +22,7 @@ import java.util.concurrent.CountDownLatch
 /**
  * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
  * made is a folder there, and gets updates, from the address in the extra `server`.
+ * With the extra `edits`, the app comes from `tools/android-edit` instead, and again after each edit.
  */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
@@ -32,6 +33,8 @@ class DemoActivity : Activity(), Phone {
     @Volatile
     private var left = true
     private var bench: Bench? = null
+    @Volatile
+    private var edits: Edits? = null
 
     /** Reaches 0 when the engine has written everything and is over. */
     @Volatile
@@ -58,7 +61,9 @@ class DemoActivity : Activity(), Phone {
         left = false
         over = CountDownLatch(1)
         intent.getStringExtra("server")?.let { if (server == null) server = it }
-        val engine = old ?: engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
+        // One that is edited gets its app from the computer, and has no jobs.
+        val edited = intent.hasExtra("edits")
+        val engine = old ?: if (edited) Engine(this, Plugins(App(this))) else engine(this, intent.getStringExtra("app") ?: "demo").open(this, this)
         this.engine = engine
         val plugins = engine.plugins!!
         plugins.app.activity = this
@@ -70,7 +75,7 @@ class DemoActivity : Activity(), Phone {
             engine.deliver(event)
         }
         renderer.mirrored = engine.mirrored
-        if (old != null) engine.attach(this)
+        if (old != null) engine.attach(this) else if (edited) Edits(engine, this, intent.getIntExtra("edits", 0)).also { edits = it }.start()
         renderer.open()
         if (started) engine.active()
     }
@@ -86,6 +91,7 @@ class DemoActivity : Activity(), Phone {
     override fun present(changes: ByteBuffer) {
         watch?.invoke("block", changes)
         bench?.present(renderer, changes) ?: renderer.present(changes)
+        edits?.given()
     }
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)

@@ -1,6 +1,7 @@
 //! State, scopes and effects: what docs/events.md says each of them becomes, and what they do when they run.
 
 use drip_code::{Module, Op};
+use drip_compiler::improve::without;
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build, build_for, build_to_run, check};
 use drip_vm::Limits;
@@ -199,7 +200,9 @@ fn the_module_is_what_the_table_says() {
                 decl.file == 0 && (decl.name == "f" || matches!(decl.kind, DeclKind::On(_)))
             })
             .collect();
-        let built = build(&app, &wanted).unwrap_or_else(|errors| panic!("{program}\n{errors:?}"));
+        // The table has them as a release has them.
+        let built = without(&[], || build(&app, &wanted));
+        let built = built.unwrap_or_else(|errors| panic!("{program}\n{errors:?}"));
         for run in &built.runs {
             assert!(run.func.is_ok(), "{program}\n{:?}", run.func);
         }

@@ -222,6 +222,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         tell(Bytes().byte(4))
     }
 
+    /**
+     * While developing: goes on with this [module] of the same app after an edit. State, saved values and open pages stay. Tasks that
+     * are in its way end. One that is refused changes nothing and comes to [Phone.trouble]. An app with [Updates] takes none, because nobody
+     * signed it, and neither does one whose library was built without `EDITS=1`.
+     */
+    fun edit(module: ByteArray) {
+        tell(Bytes().byte(9).bytes(module))
+    }
+
     /** Something that an `on` may wait for, such as `camera.Camera.code`. */
     override fun happened(event: String, inputs: List<Any?>) {
         tell(Bytes().byte(5).text(event).values(inputs))
