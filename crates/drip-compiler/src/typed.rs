@@ -182,7 +182,8 @@ pub struct Decl {
 pub enum DeclKind {
     Let(Value),
     State {
-        saved: bool,
+        /// Where, for a `saved`.
+        saved: Option<drip_code::Place>,
         value: Value,
         /// Starts again when this changes.
         restart: Option<Body>,
@@ -456,7 +457,8 @@ pub enum StmtKind {
     },
     State {
         local: LocalId,
-        saved: bool,
+        /// Where, for a `saved`.
+        saved: Option<drip_code::Place>,
         value: Expr,
         restart: Option<Expr>,
     },

@@ -60,6 +60,10 @@ internal class Screen(
     private var focus: Node? = null
     private var focusAsked = false
 
+    /** To where reading goes. */
+    var direction = context.resources.configuration.layoutDirection
+        private set
+
     val root = WindowPart(this)
 
     init {
@@ -81,6 +85,7 @@ internal class Screen(
             focusAsked = false
             giveFocus()
         }
+        root.named()
     }
 
     private fun show(change: Change) {
@@ -230,6 +235,17 @@ internal class Screen(
 
     fun windowChanged(configuration: Configuration) {
         texts.mirrored = configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+        texts.larger = configuration.fontScale
+        if (direction == configuration.layoutDirection) return
+        direction = configuration.layoutDirection
+        // Screen readers go through the parts in this direction, and fields lean to its start.
+        fun turn(view: View) {
+            if (view !is Group) return
+            view.layoutDirection = direction
+            for (i in 0 until view.childCount) turn(view.getChildAt(i))
+        }
+        turn(root)
+        boxes.forEach(::turn)
     }
 
     private companion object {
@@ -275,6 +291,29 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
 
     override fun requestLayout() {
         parent?.requestLayout()
+    }
+
+    /** The dialog that lies over all the rest. */
+    private var over: View? = null
+
+    /** Lets a screen reader announce a new dialog by the first thing in it. */
+    fun named() {
+        val now = (childCount - 1 downTo 0).map(::getChildAt).firstOrNull { (it as Part).access.over }
+        if (now === over) return
+        over = now
+        (now as Part?)?.access?.announce()
+    }
+
+    /** What is behind a dialog can't be reached by a finger, so a screen reader doesn't find it either. */
+    override fun addChildrenForAccessibility(children: ArrayList<View>) {
+        super.addChildrenForAccessibility(children)
+        val over = over ?: return
+        val first = indexOfChild(over)
+        children.removeAll { part ->
+            var step = part
+            while (step.parent !== this) step = step.parent as? View ?: return@removeAll false
+            indexOfChild(step) < first
+        }
     }
 
     override fun onMeasure(width: Int, height: Int) =

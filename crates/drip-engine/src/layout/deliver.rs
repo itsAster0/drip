@@ -10,7 +10,14 @@ impl Tree {
     /// The renderer doesn't wait for the engine. So the node of an event can be gone, or doesn't hear it any more. That is no
     /// mistake, and there is nothing to do.
     pub fn deliver(&mut self, bytes: &[u8]) -> Result<Option<Event>, Mistake> {
-        let event = Event::read(bytes)?;
+        let mut event = Event::read(bytes)?;
+        // Forwards is where reading goes, as for everything that the tree places.
+        if self.right_to_left
+            && let Event::Drag { by, speed, .. } = &mut event
+        {
+            by[0] = -by[0];
+            speed[0] = -speed[0];
+        }
         let id = match event {
             Event::Back => return Ok(Some(event)),
             Event::Window(ref window) => {

@@ -157,6 +157,7 @@ pub(crate) struct State {
     /// The functions for fields that an older release may not have saved.
     pub defaults: Vec<FuncId>,
     pub private: bool,
+    pub place: drip_code::Place,
     pub first: FuncId,
     /// What starts it again.
     pub after: Option<usize>,

@@ -127,7 +127,10 @@ fn a_native_view_needs_a_class() {
             ("plugins/maps/maps.drip", map),
         ],
     );
-    app.write("plugins/maps/native/Maps.kt", "package plugin.maps\nclass Maps\n");
+    app.write(
+        "plugins/maps/native/Maps.kt",
+        "package plugin.maps\nclass Maps\n",
+    );
     let said = app.mistakes();
     assert!(
         said.contains("There is no class `Map` in `plugins/maps/native`")

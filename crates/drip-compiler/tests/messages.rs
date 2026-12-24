@@ -3,7 +3,7 @@
 use drip_compiler::{format, read};
 
 /// Source with one mistake, where and what the error is, and how to fix it.
-const MISTAKES: [(&str, &str, &str); 79] = [
+const MISTAKES: [(&str, &str, &str); 83] = [
     (
         "fn (a: int) { }",
         "1:4 Expected the name of a function, but found `(`",
@@ -259,6 +259,26 @@ const MISTAKES: [(&str, &str, &str); 79] = [
         "state x: int?",
         "1:14 `x` needs a value to start with, but found the end of the file",
         "write `x = 0`, or whatever it starts with",
+    ),
+    (
+        "saved(in: .disk) x = 0",
+        "1:12 `disk` is no place for a `saved`",
+        "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`",
+    ),
+    (
+        "saved(.cache) x = 0",
+        "1:7 Expected `in:`, but found `.`",
+        "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`",
+    ),
+    (
+        "saved(in: Synced) x = 0",
+        "1:11 `Synced` is no place for a `saved`",
+        "write `saved(in: .cache)` for what the phone may clear, `saved(in: .device)` for what stays out of backups, or only `saved`",
+    ),
+    (
+        "saved(in: .cache) source a: int = f()",
+        "1:6 A `saved source` has no place of its own",
+        "leave this out. What was fetched is in the cache, and what the user set in it stays",
     ),
     (
         "saved source a: int",

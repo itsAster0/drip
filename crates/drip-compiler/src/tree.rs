@@ -1,6 +1,7 @@
 //! The tree of a file, as it was written. Types and names aren't worked out yet.
 
 use crate::error::Span;
+use drip_code::Place;
 
 #[derive(Clone, Debug)]
 pub struct File {
@@ -76,7 +77,8 @@ pub struct Let {
 /// `state` or `saved`.
 #[derive(Clone, Debug)]
 pub struct State {
-    pub saved: bool,
+    /// Where, for a `saved`.
+    pub saved: Option<Place>,
     pub name: Name,
     pub ty: Option<Ty>,
     pub value: Expr,

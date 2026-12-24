@@ -944,6 +944,53 @@ fn a_switch_says_that_it_is_on() {
 }
 
 #[test]
+fn a_slider_grows_to_the_left_where_reading_does() {
+    let mut phone = Phone::new(KIT);
+    let mut window = Window::begins();
+    *window.last_mut().unwrap() = 1;
+    phone.live.deliver(&mut phone.said, &window).unwrap();
+    phone.draw();
+    let mut nodes = phone.window.screen.nodes.iter();
+    let slides = |it: &(&u32, &Shown)| it.1.hears & hears::DRAG_ACROSS != 0;
+    let (&id, node) = nodes.find(slides).expect("a slider");
+    let width = node.place[2] as f32;
+    phone.drag(id, 0, [0.0, 0.0]);
+    phone.drag(id, 1, [-width * 0.25, 0.0]);
+    assert!(phone.has("amount 3"), "{}", phone.window.screen);
+}
+
+#[test]
+fn letters_grow_but_not_in_a_symbol() {
+    let mut phone = Phone::new(
+        r#"
+screen Letters() {
+  checkbox(true, "Agree") { on => close(on) }
+  avatar("Ada Lovelace")
+  box(width: 100, height: 40) { text("Wide") }
+}
+fn close(on: bool) { return }
+fn main() { go(Letters()) }
+"#,
+    );
+    let size = |phone: &Phone, what: &str| {
+        let content = phone.window.screen.nodes[&node_of(phone, what)]
+            .content
+            .as_ref();
+        let Some(Content::Text(text)) = content else {
+            unreachable!("it was found by its text");
+        };
+        text.pieces[0].style.size
+    };
+    let sizes = |phone: &Phone| ["Agree", "Wide", "✓", "AL"].map(|it| size(phone, it));
+    assert_eq!(sizes(&phone), [16.0, 16.0, 13.0, 16.0]);
+    let mut window = Window::begins();
+    window[13..17].copy_from_slice(&2.0f32.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &window).unwrap();
+    phone.draw();
+    assert_eq!(sizes(&phone), [32.0, 32.0, 13.0, 16.0]);
+}
+
+#[test]
 fn a_finger_moves_a_slider() {
     let mut phone = Phone::new(KIT);
     let mut nodes = phone.window.screen.nodes.iter();
@@ -978,6 +1025,9 @@ fn a_dialog_lies_over_the_screen() {
     let place: Vec<_> = top.map(|it| it.1.place).collect();
     assert_eq!(place, [[0, 0, 400, 800]; 2], "{}", phone.window.screen);
     assert!(phone.has("Really?") && phone.has("amount 0.5"));
+    // A screen reader hears that nothing behind it can be reached.
+    let mut nodes = phone.window.screen.nodes.values();
+    assert!(nodes.any(|it| it.says.state == 32));
     // The phone's back closes the dialog and not the screen.
     phone.back();
     assert!(!phone.has("Really?") && phone.has("amount 0.5"));
@@ -994,6 +1044,59 @@ fn a_dialog_lies_over_the_screen() {
     phone.live.deliver(&mut phone.said, &bytes).unwrap();
     phone.draw();
     assert!(!phone.has("Really?"));
+}
+
+/// Otherwise a tap that is meant for a tab would hit the toast.
+#[test]
+fn a_toast_stands_above_a_bar() {
+    let mut phone = Phone::new(
+        r#"
+        state at = 0
+        state bar = true
+        screen Home() {
+          column(height: .fill, width: .fill) {
+            column(height: .fill) {
+              button("Save") { toast("Saved") }
+              button("Without") { bar = false }
+            }
+            if bar { tab_bar(["One", "Two"], at) { new => at = new } }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let window = |keyboard: i32| {
+        let mut event = Window::begins();
+        // After the size, the unit, the font and four edges, of which the last is what the phone's bar takes.
+        event[29..33].copy_from_slice(&24i32.to_le_bytes());
+        event[33..37].copy_from_slice(&keyboard.to_le_bytes());
+        event
+    };
+    let edges = |phone: &Phone, what: &str| {
+        let mut at = Some(node_of(phone, what));
+        let height = phone.window.screen.nodes[&at.unwrap()].place[3];
+        let mut top = 0;
+        while let Some(id) = at {
+            top += phone.window.screen.nodes[&id].place[1];
+            at = phone.window.screen.nodes[&id].parent;
+        }
+        (top, top + height)
+    };
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Save", "");
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(tabs.1 <= 800 - 24, "{}", phone.window.screen);
+    assert!(toast.1 < tabs.0, "{}", phone.window.screen);
+    // The keyboard pushes both up.
+    phone.live.deliver(&mut phone.said, &window(300)).unwrap();
+    phone.draw();
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(toast.1 < tabs.0 && tabs.1 <= 500, "{}", phone.window.screen);
+    // Without a bar it goes to the bottom.
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Without", "");
+    let toast = edges(&phone, "Saved");
+    assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
 }
 
 /// The node with this text.

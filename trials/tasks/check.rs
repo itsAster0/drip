@@ -7,7 +7,7 @@ use drip_compiler::tree::ItemKind;
 use drip_compiler::typed::{DeclKind, Event};
 use drip_compiler::{GAVE, Source, build_to_run};
 use drip_engine::live::{End, Live, Out, Outside};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -400,7 +400,8 @@ fn starts(file: &Path, phone: &Path) -> Result<Vec<(String, Option<String>)>, St
     let mut built = build_to_run(&app, &wanted).map_err(|_| "it doesn't build")?;
     let mut all = vec![];
     for (at, &test) in tests.iter().enumerate() {
-        let saved = Saved::open(phone, ToyVault::new(1)).map_err(|error| format!("{error:?}"))?;
+        let saved = Saved::open(&Folders::one(phone), ToyVault::new(1))
+            .map_err(|error| format!("{error:?}"))?;
         let mut heard = Heard::default();
         let module = built.module.clone();
         let mut live = Live::new(Vm::empty(LIMITS), module, Some(saved), &mut heard);

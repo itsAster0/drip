@@ -6,9 +6,18 @@ pub trait Vault: Send + 'static {
     /// Gives bytes that say nothing about the value but its length. `None` when it can't right now: then nothing of this event is
     /// written, and the next write tries again. When the key is gone for good, it should make a new one.
     fn seal(&mut self, value: &[u8]) -> Option<Vec<u8>>;
-    /// `None` when these bytes were changed, or sealed with a key that is gone, as after a move to another phone. Then the value counts
-    /// as never saved.
-    fn open(&mut self, sealed: &[u8]) -> Option<Vec<u8>>;
+    /// The app's first screen waits for this.
+    fn open(&mut self, sealed: &[u8]) -> Opened;
+}
+
+/// What came of opening something sealed. An answer that isn't sure has to be `NotNow`, because `Gone` removes the value.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Opened {
+    Value(Vec<u8>),
+    /// These bytes were changed, or sealed with a key that is gone, as after a move to another phone. The value counts as never saved.
+    Gone,
+    /// The store doesn't work at this moment. The value stays in the files for the next start.
+    NotNow,
 }
 
 /// For tests on a computer. Everyone who has this code can open what it sealed.
@@ -48,11 +57,19 @@ impl Vault for ToyVault {
         Some(bytes)
     }
 
-    fn open(&mut self, sealed: &[u8]) -> Option<Vec<u8>> {
-        let (rest, sum) = sealed.split_last_chunk()?;
-        let (bytes, number) = rest.split_last_chunk()?;
+    fn open(&mut self, sealed: &[u8]) -> Opened {
+        let parts = sealed.split_last_chunk().and_then(|(rest, sum)| {
+            let (bytes, number) = rest.split_last_chunk()?;
+            Some((bytes, u64::from_le_bytes(*number), u64::from_le_bytes(*sum)))
+        });
+        let Some((bytes, number, sum)) = parts else {
+            return Opened::Gone;
+        };
         let mut bytes = bytes.to_vec();
-        let right = self.mix(u64::from_le_bytes(*number), &mut bytes, true);
-        (right == u64::from_le_bytes(*sum)).then_some(bytes)
+        if self.mix(number, &mut bytes, true) == sum {
+            Opened::Value(bytes)
+        } else {
+            Opened::Gone
+        }
     }
 }

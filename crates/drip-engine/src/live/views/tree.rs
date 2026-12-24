@@ -5,8 +5,9 @@ use super::super::looks::{
 };
 use super::*;
 use crate::layout::{
-    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
-    Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
+    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
+    Motion, Paragraph, Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
+    hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -31,7 +32,7 @@ const ON: usize = 5;
 const OFF: usize = 6;
 
 /// Those of docs/screen.md, in the order of the cases of `Role`.
-const ROLES: [Role; 10] = [
+const ROLES: [Role; 11] = [
     Role::None,
     Role::Button,
     Role::Switch,
@@ -42,6 +43,7 @@ const ROLES: [Role; 10] = [
     Role::Link,
     Role::Slider,
     Role::Tab,
+    Role::Progress,
 ];
 
 /// The bits of `Says::state`.
@@ -51,10 +53,15 @@ mod state {
     pub const SELECTED: u8 = 4;
     pub const DISABLED: u8 = 8;
     pub const HIDDEN: u8 = 16;
+    pub const OVER: u8 = 32;
 }
 
 /// How much larger than its letters an icon next to a text is.
 const ICON: f32 = 1.25;
+
+/// A part with a fixed size below this in both directions is a symbol, such as the box of a tick or the initials of a name. Letters in it
+/// don't grow with those of the phone, because the part doesn't either. Anything a finger should hit is larger.
+const SYMBOL: f32 = 48.0;
 
 /// How many milliseconds a part takes to come or go when its look has no `transition`.
 const USUAL: i64 = 200;
@@ -289,6 +296,10 @@ impl Views {
             ink: set.int("ink").unwrap_or(worn.ink),
             font: set.got("font").or(worn.font),
             when: now & (SELECTED | DISABLED),
+            symbol: worn.symbol
+                || ["width", "height"]
+                    .iter()
+                    .all(|it| matches!(set.size(it), Some(Size::Fixed(size)) if size < SYMBOL)),
         };
         if part.means == Means::Themed {
             // Nothing from the theme around it goes on inside.
@@ -298,6 +309,7 @@ impl Views {
             // Neither does what a part around it wears, because it isn't on that.
             inside = Worn::of(worn.theme);
         }
+        let font_scale = if inside.symbol { 1.0 } else { self.font_scale };
         match part.means {
             Means::Holder(Kind::Grid(_)) => {
                 let columns = tale.int(line, 2).clamp(1, 1000) as u16;
@@ -317,7 +329,7 @@ impl Views {
             Means::List | Means::Above => Size::Fill(1.0),
             Means::Icon => {
                 let (_, size, _) = looks.font_of(worn.theme, inside.font);
-                Size::Fixed(size * ICON * self.font_scale)
+                Size::Fixed(size * ICON * font_scale)
             }
             // The engine can't measure it.
             Means::Phone => Size::Fill(1.0),
@@ -383,7 +395,7 @@ impl Views {
                 tree.say(node, says).expect("it's a box");
                 node = tree.kids(node)[0];
             }
-            dress_text(tree, node, looks, self.font_scale, &words);
+            dress_text(tree, node, looks, font_scale, &words);
         }
         if part.means == Means::Input {
             let field = tree.kids(part.node)[0];
@@ -403,7 +415,7 @@ impl Views {
                 run: old.run,
                 value: value.to_owned(),
                 hint: tale.text(line, HINT).to_owned(),
-                style: style(looks, tree.unit() * self.font_scale, inside),
+                style: style(looks, tree.unit() * font_scale, inside),
                 hint_color: looks.color_of(worn.theme, named("hint")),
                 kind: match KEYBOARDS.get(kind) {
                     Some(&kind) if !secret => kind,
@@ -443,6 +455,15 @@ impl Views {
             };
             let good = tree.set_content(part.node, view);
             good.expect("it's a native view");
+        }
+        if part.means == Means::Above {
+            let says = Saying {
+                role: Role::None,
+                state: state::OVER,
+                label: "",
+                value: "",
+            };
+            tree.say(part.node, says).expect("it's a box");
         }
         let plain = matches!(
             part.means,
@@ -724,14 +745,6 @@ impl Views {
     pub(super) fn place_toast(&mut self, tree: &mut Tree, v: u32) {
         if self.view(v).root == NONE {
             let node = tree.add(Kind::Column);
-            let values = Values {
-                pad: [[16.0; 2], [32.0; 2]],
-                size: [Size::Fill(1.0); 2],
-                align: Some(Align::Centre),
-                justify: Justify::End,
-                ..Values::default()
-            };
-            tree.set_values(node, values).expect("it was just made");
             self.view_mut(v).root = node;
         }
         let node = self.view(v).root;
@@ -739,6 +752,34 @@ impl Views {
             tree.insert(WINDOW, usize::MAX, node)
                 .expect("the window has room");
         }
+    }
+
+    /// Lets the toast stand above a bar at the bottom of the screen, once everything has its place. A tap that is meant for a tab reaches it so.
+    pub(super) fn lift_toast(
+        &self,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let (Some((toast, _)), Some(screen)) = (self.toast, self.screens.last()) else {
+            return Ok(());
+        };
+        tree.layout(measure)?;
+        let bar = tree.bar(self.view(screen.view).root) - tree.covered()[3];
+        let above = if bar > 0 {
+            bar as f32 / tree.unit() + 16.0
+        } else {
+            32.0
+        };
+        let values = Values {
+            pad: [[16.0; 2], [32.0, above]],
+            size: [Size::Fill(1.0); 2],
+            align: Some(Align::Centre),
+            justify: Justify::End,
+            ..Values::default()
+        };
+        let node = self.view(toast.view).root;
+        tree.set_values(node, values).expect("it was made for this");
+        Ok(())
     }
 
     /// What holds for the whole window.

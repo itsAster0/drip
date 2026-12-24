@@ -233,6 +233,9 @@ internal open class BoxPart(screen: Screen) : Group(screen) {
         drag = if (axes == 0) null else drag?.takeIf { it.axes == axes } ?: Drag(this, screen, axes)
     }
 
+    /** Whether a finger can move something across it, as in a slider. */
+    val slides get() = (drag?.axes ?: 0) and DRAG_ACROSS != 0
+
     override fun shouldDelayChildPressedState() = false
 
     override fun performClick(): Boolean {

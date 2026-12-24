@@ -3,17 +3,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Bound;
 use std::sync::Arc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use super::format::{Read, size_of};
-use super::vault::Vault;
+use super::vault::{Opened, Vault};
+use drip_code::Place;
 
 pub type Bytes = Arc<[u8]>;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Value {
     pub bytes: Bytes,
-    /// It can be fetched again, as the answer of a `saved source`. `clear_fetched` removes only these.
-    pub fetched: bool,
+    pub place: Place,
     /// It's sealed in the files.
     pub private: bool,
 }
@@ -21,12 +23,24 @@ pub struct Value {
 /// What one event changed. `None` removes the key.
 pub type Changes = BTreeMap<Bytes, Option<Value>>;
 
+/// How long to wait before each new try when the secure store can't open something now. The first screen waits too, so this is for the
+/// whole start and not for each value.
+const WAITS: [Duration; 3] = [
+    Duration::from_millis(20),
+    Duration::from_millis(80),
+    Duration::from_millis(200),
+];
+const LONGEST_WAIT: Duration = Duration::from_millis(300);
+
 /// The values of one file.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Side {
     pub map: BTreeMap<Bytes, Bytes>,
     /// The keys of private values. The writer's thread has these values as they are in the files, the engine's thread as they are.
     pub private: BTreeSet<Bytes>,
+    /// The keys of private values that couldn't be opened in this start. `map` has them sealed, because they still take their space and
+    /// can still be removed. Nobody can read them until the next start.
+    pub locked: BTreeSet<Bytes>,
     /// How many bytes they take in a file that holds nothing else.
     pub size: usize,
 }
@@ -59,6 +73,7 @@ impl Side {
         } else {
             self.private.remove(&key);
         }
+        self.locked.remove(&key);
         if let Some(old) = self.map.insert(key.clone(), value) {
             self.size -= size_of(&key, &old);
         }
@@ -68,44 +83,86 @@ impl Side {
         if let Some(old) = self.map.remove(key) {
             self.size -= size_of(key, &old);
             self.private.remove(key);
+            self.locked.remove(key);
         }
+    }
+
+    fn under(&self, prefix: &[u8]) -> impl Iterator<Item = (&Bytes, &Bytes)> {
+        let from = (Bound::Included(prefix), Bound::Unbounded);
+        let all = self.map.range::<[u8], _>(from);
+        all.take_while(move |(key, _)| key.starts_with(prefix))
+    }
+
+    fn get(&self, key: &[u8]) -> Option<&Bytes> {
+        self.map.get(key).filter(|_| !self.locked.contains(key))
     }
 }
 
-/// A key is only ever in one of the two.
+/// The values of all files, by their place. A key is only ever in one of them.
 #[derive(Clone, Default, PartialEq, Debug)]
-pub struct Values {
-    pub kept: Side,
-    pub fetched: Side,
-}
+pub struct Values(pub [Side; 3]);
 
 impl Values {
     pub fn size(&self) -> usize {
-        self.kept.size + self.fetched.size
+        self.0.iter().map(|side| side.size).sum()
+    }
+
+    pub fn side(&self, place: Place) -> &Side {
+        &self.0[place as usize]
     }
 
     pub fn get(&self, key: &[u8]) -> Option<&Bytes> {
-        self.kept.map.get(key).or_else(|| self.fetched.map.get(key))
+        self.find(key).map(|it| it.0)
     }
 
-    /// Also says whether it can be fetched again.
-    pub fn find(&self, key: &[u8]) -> Option<(&Bytes, bool)> {
-        let kept = self.kept.map.get(key).map(|it| (it, false));
-        kept.or_else(|| self.fetched.map.get(key).map(|it| (it, true)))
+    /// Also says where it is.
+    pub fn find(&self, key: &[u8]) -> Option<(&Bytes, Place)> {
+        let mut places = Place::ALL.into_iter();
+        places.find_map(|place| Some((self.side(place).get(key)?, place)))
     }
 
     pub fn is_private(&self, key: &[u8]) -> bool {
-        self.kept.private.contains(key) || self.fetched.private.contains(key)
+        self.0.iter().any(|side| side.private.contains(key))
     }
 
-    /// Opens every private value. One that the store can't open counts as never saved.
+    /// Whether this change would leave everything as it is.
+    pub fn has(&self, key: &[u8], change: Option<&Value>) -> bool {
+        let there = self.find(key);
+        there.map(|(bytes, place)| (bytes, place, self.is_private(key)))
+            == change.map(|it| (&it.bytes, it.place, it.private))
+    }
+
+    /// Opens every private value, or none when the store can't do it now: half of a list would look like all of it. One whose key is gone
+    /// counts as never saved.
     pub fn open_private(&mut self, vault: &mut impl Vault) {
-        for side in [&mut self.kept, &mut self.fetched] {
-            for key in side.private.clone() {
-                match vault.open(&side.map[&key]) {
-                    Some(value) => side.set(key, value.into(), true),
-                    None => side.remove(&key),
-                }
+        let start = Instant::now();
+        let mut waits = WAITS.into_iter();
+        let mut open = |sealed: &[u8]| loop {
+            match vault.open(sealed) {
+                Opened::Value(value) => return Some(Some(Bytes::from(value))),
+                Opened::Gone => return Some(None),
+                Opened::NotNow => {}
+            }
+            // The tries take time too.
+            let left = LONGEST_WAIT.saturating_sub(start.elapsed());
+            thread::sleep(waits.next().filter(|_| !left.is_zero())?.min(left));
+        };
+        let mut opened = Vec::new();
+        for (at, side) in self.0.iter().enumerate() {
+            for key in &side.private {
+                let Some(value) = open(&side.map[key]) else {
+                    for side in &mut self.0 {
+                        side.locked = side.private.clone();
+                    }
+                    return;
+                };
+                opened.push((at, key.clone(), value));
+            }
+        }
+        for (at, key, value) in opened {
+            match value {
+                Some(value) => self.0[at].set(key, value, true),
+                None => self.0[at].remove(&key),
             }
         }
     }
@@ -114,47 +171,83 @@ impl Values {
         let mut size = self.size();
         for (key, change) in changes {
             size += change.as_ref().map_or(0, |v| size_of(key, &v.bytes));
-            size -= self.get(key).map_or(0, |old| size_of(key, old));
+            let old = self.0.iter().filter_map(|side| side.map.get(key));
+            size -= old.map(|old| size_of(key, old)).sum::<usize>();
         }
         size
     }
 
     pub fn apply(&mut self, changes: &Changes) {
         for (key, change) in changes {
-            let (side, other) = match change {
-                Some(Value { fetched: true, .. }) => (&mut self.fetched, &mut self.kept),
-                _ => (&mut self.kept, &mut self.fetched),
-            };
-            other.remove(key);
-            match change {
-                Some(value) => side.set(key.clone(), value.bytes.clone(), value.private),
-                None => side.remove(key),
+            let place = change.as_ref().map(|value| value.place);
+            for other in Place::ALL.into_iter().filter(|it| Some(*it) != place) {
+                self.0[other as usize].remove(key);
+            }
+            if let Some(value) = change {
+                let side = &mut self.0[value.place as usize];
+                side.set(key.clone(), value.bytes.clone(), value.private);
             }
         }
     }
 
     pub fn under(&self, prefix: &[u8]) -> impl Iterator<Item = (&Bytes, &Bytes)> {
-        let from = (Bound::Included(prefix), Bound::Unbounded);
-        let sides = [&self.kept, &self.fetched].into_iter();
-        sides.flat_map(move |side| {
-            let all = side.map.range::<[u8], _>(from);
-            all.take_while(move |(key, _)| key.starts_with(prefix))
+        self.0.iter().flat_map(move |side| {
+            let all = side.under(prefix);
+            all.filter(|(key, _)| !side.locked.contains(*key))
         })
     }
 
-    pub fn without_fetched(&self) -> Changes {
-        let keys = self.fetched.map.keys();
+    /// Also those that couldn't be opened.
+    pub fn keys(&self, prefix: &[u8]) -> impl Iterator<Item = &Bytes> {
+        let sides = self.0.iter();
+        sides.flat_map(move |side| side.under(prefix).map(|(key, _)| key))
+    }
+
+    pub fn without_cache(&self) -> Changes {
+        let keys = self.side(Place::Cache).map.keys();
         keys.map(|key| (key.clone(), None)).collect()
     }
 }
 
-/// The changes as they go into the files. `None` when the phone's secure store can't seal them now.
-pub fn sealed(changes: &Changes, vault: &mut impl Vault) -> Option<Changes> {
-    let mut sealed = changes.clone();
-    for value in sealed.values_mut().flatten().filter(|it| it.private) {
-        value.bytes = vault.seal(&value.bytes)?.into();
+/// Seals the changes before they go into the files.
+pub struct Seal<V> {
+    vault: V,
+    /// Each private value as it is and as it was sealed last. The same value sealed again would have other bytes, and look like a change.
+    last: BTreeMap<Bytes, (Bytes, Bytes)>,
+}
+
+impl<V: Vault> Seal<V> {
+    /// `files` has the values as they are in the files, and `values` as they are.
+    pub fn new(vault: V, files: &Values, values: &Values) -> Self {
+        let private = values.0.iter().flat_map(|side| &side.private);
+        let last = private.filter_map(|key| {
+            let both = (values.get(key)?.clone(), files.get(key)?.clone());
+            Some((key.clone(), both))
+        });
+        Seal {
+            last: last.collect(),
+            vault,
+        }
     }
-    Some(sealed)
+
+    /// `None` when the phone's secure store can't seal them now.
+    pub fn sealed(&mut self, changes: &Changes) -> Option<Changes> {
+        let mut sealed = changes.clone();
+        for (key, change) in &mut sealed {
+            let Some(value) = change.as_mut().filter(|it| it.private) else {
+                self.last.remove(key);
+                continue;
+            };
+            let last = self.last.get(key).filter(|it| it.0 == value.bytes);
+            let bytes = match last {
+                Some((_, bytes)) => bytes.clone(),
+                None => self.vault.seal(&value.bytes)?.into(),
+            };
+            let plain = std::mem::replace(&mut value.bytes, bytes.clone());
+            self.last.insert(key.clone(), (plain, bytes));
+        }
+        Some(sealed)
+    }
 }
 
 /// Everything that waits to be written: one or more whole events. A value that a later event replaced isn't in it any more,
@@ -164,7 +257,7 @@ pub struct Batch {
     pub changes: Changes,
     /// Something was forgotten, so nothing old may stay in the files.
     pub forget: bool,
-    pub clear_fetched: bool,
+    pub clear_cache: bool,
 }
 
 impl Batch {
@@ -175,11 +268,11 @@ impl Batch {
             self.changes.extend(later.changes);
         }
         self.forget |= later.forget;
-        self.clear_fetched |= later.clear_fetched;
+        self.clear_cache |= later.clear_cache;
     }
 
     pub fn is_empty(&self) -> bool {
-        self.changes.is_empty() && !self.forget && !self.clear_fetched
+        self.changes.is_empty() && !self.forget && !self.clear_cache
     }
 }
 

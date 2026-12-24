@@ -7,8 +7,8 @@ own library, and needs Android 8 (API 26) or newer.
 |---|---|
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
 | `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, and two more are the [examples](../docs/examples) |
-| `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. The others write blocks by hand or look at the library |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, and two more are the [examples](../docs/examples) |
+| `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
   place, and what reaches the views can't fail.
@@ -19,8 +19,8 @@ own library, and needs Android 8 (API 26) or newer.
 [drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has five functions, `open`, `run`, `send`, `tell`
 and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`.
 
-- **`run` takes a module and a folder.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
-  of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folder holds what is `saved`.
+- **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
+  of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
 - The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.
 - **`Phone` is what an app fills in.** `asked` hears each effect that isn't the engine's own, with its number, name and inputs. Its answer goes
   back with `Engine.answer`, from any thread and at any time. An effect that the app may not use is refused before `asked` hears of it, and
@@ -49,5 +49,7 @@ The tests also give 1,500 screens, about half of them with damage, to the render
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
+
+The tests of the kit leave pictures and a list of what a screen reader stops at. `tools/android-test` copies both to `out/shots`.
 
 What older versions of Android leave out: the blur behind a box before Android 12, and shadows before Android 9.

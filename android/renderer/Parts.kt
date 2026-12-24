@@ -2,6 +2,7 @@ package drip.renderer
 
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
@@ -34,6 +35,8 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
         // A child may draw outside its parent, such as its shadow.
         clipChildren = false
         clipToPadding = false
+        // Android takes this over from the parent only when it measures, which it never does here. A screen reader goes by it.
+        layoutDirection = screen.direction
     }
 
     override fun requestLayout() = Unit
@@ -90,6 +93,9 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
         super.onInitializeAccessibilityNodeInfo(info)
         access.fill(info)
     }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?) =
+        access.act(action) || super.performAccessibilityAction(action, arguments)
 
     private companion object {
         val SIZE = LayoutParams(0, 0)

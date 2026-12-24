@@ -160,12 +160,12 @@ impl Sources {
         self.all.iter().position(|it| it.fetch == fetch)
     }
 
-    /// Those on an open screen, as the store knows them.
+    /// The answers on an open screen, as the store knows them, and what else it shows of the cache.
     pub fn shown(&self, store: &Store) -> Vec<Vec<u8>> {
         let shown = self.places.iter().filter(|place| place.seen != Seen::Not);
         let all = shown
             .filter_map(|place| store.answer(place.scope, self.all[self.with(place.fetch)?].value));
-        all.collect()
+        all.chain(store.shown()).collect()
     }
 
     pub fn has(&self, fetch: u32) -> bool {
@@ -438,7 +438,7 @@ impl<I: Interpreter> Live<I> {
             self.vm.set(cell, new);
             self.views.change(cell);
             if let Some(store) = &mut self.store {
-                store.touch(cell, false);
+                store.touch(cell, None);
             }
         }
         self.changed = true;
@@ -454,6 +454,8 @@ impl<I: Interpreter> Live<I> {
             self.keep(scope, source.updated, &[0, 0]);
             held.updated = None;
         }
+        let store = self.store.as_mut();
+        let unsure = store.is_some_and(|store| store.is_unsure(scope, source.value));
         let now = self.sources.now;
         if let (Some(Some(at)), Some(keep)) = (held.updated, held.keep)
             && now >= at.saturating_add(keep)
@@ -476,7 +478,7 @@ impl<I: Interpreter> Live<I> {
                     Some(fresh) => now >= at.saturating_add(fresh.max(FRESHEST)),
                     None => !self.sources.place(scope, source.fetch).fetched,
                 };
-                held.old || late || at > now
+                held.old || late || unsure || at > now
             }
         };
         if old != held.old {

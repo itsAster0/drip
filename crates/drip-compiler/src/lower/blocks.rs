@@ -205,7 +205,13 @@ impl<'t> Lower<'t> {
                 saved,
                 value,
                 restart,
-            } => self.view_state(*local, *saved, value, restart.as_ref(), statement.span),
+            } => self.view_state(
+                *local,
+                saved.is_some(),
+                value,
+                restart.as_ref(),
+                statement.span,
+            ),
             StmtKind::Source { .. } => {
                 self.cannot(statement.span, "Sources in a view can't run yet", "");
             }

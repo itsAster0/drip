@@ -220,6 +220,8 @@ internal class Says(val role: Int, val state: Int, val label: String, val value:
         const val SELECTED = 4
         const val DISABLED = 8
         const val HIDDEN = 16
+        /** It lies over the screen, so nothing behind it can be reached. */
+        const val OVER = 32
     }
 }
 

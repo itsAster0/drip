@@ -82,7 +82,9 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
 
 **`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds. A new one takes the place of the last, because a row of them
-would tell about things that are long over. Its look is `row.toast`.
+would tell about things that are long over. Its look is `row.toast`. It stands above the keyboard and above a bar at the bottom of the screen, so a
+tap meant for a tab reaches it. **What a bar is** needs no name: all that comes after the part of a `column` that takes the rest of the height, as
+under a `list`. So a button of one's own that stays at the bottom counts as well as a `tab_bar`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
@@ -105,6 +107,13 @@ The enter key runs its `submit`, and the keyboard stays for the next line of a c
 | `above(close)` | Lies over the whole screen, wherever it was told. A tap next to its body and the phone's back call `close`. A toast is still on top |
 | `icon("bell")` | The picture `icons/bell.png` of the app in the colour of the text, 1.25 times as large as its letters |
 
+- **What a screen reader needs is a part of each control.** `slider(n, about: "Volume")` and `progress(n, "Loaded")` have no words of their own, so
+  `about` is their name. A tick, the letters of an `avatar` and what lies behind a dialog aren't read.
+- **Sideways means forwards.** Where reading goes from right to left, a slider fills from the right, and a finger to the left makes it more. So does
+  every `drag`.
+- **Letters grow as the user wants, in two cases less.** In a part with a fixed size below 48 in both directions they stay as they are, because it's a
+  symbol, such as a tick or initials. And where a word has no room, the renderer makes the text smaller until no word is broken, but
+  never smaller than the app wrote it.
 - **`says` is for everyone**, because an app has switches of its own too. `above` stays inside the language: it holds a body and has a place of its own,
   so it's no behaviour. The slider follows the finger with a plain [behaviour](#behaviours).
 - **A view with a look gets a box around it**, which wears the look. One without any gets none. So `look Notice { }` and `Notice("Hi", .small)` work for
@@ -358,7 +367,6 @@ the last one, the app is left.
 - **Parts:** `image`, because a [plugin](plan.md#10-plugins-and-updates) brings the pictures. `canvas`, which has no shapes to write yet. `pager`, which needs places to rest.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet. `loading` stands still until there is motion.
-- **Screen readers** can't move a slider, and still find what is behind a dialog.
 - **Views:** `state` in a view with a type to fill in, and `saved` in a view.
 - **Screens:** the one below while a finger drags back. An `answer(..)` for a screen in a test, which has to press its buttons.
 - **Fields:** a `secret` one has the keyboard of a password, also with `keyboard: .number`. The [bytes](screen.md#still-missing-for-version-1) for what

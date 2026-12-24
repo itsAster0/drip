@@ -347,7 +347,7 @@ impl<'t> Scan<'_, '_, 't> {
                 if let Some(restart) = restart {
                     self.value(restart, Place::Draw);
                 }
-                if *saved {
+                if saved.is_some() {
                     self.step(Some(Act::Save), None, value.span, place);
                 }
             }

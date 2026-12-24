@@ -4,7 +4,7 @@
 //! | Function | Thread | Does |
 //! |---|---|---|
 //! | `open` | main | Makes an engine and gives its number |
-//! | `run` | the engine's | Gets the module and the folder for `saved`, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt` |
+//! | `run` | the engine's | Gets the module and the three folders for `saved`, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt` |
 //! | `send` | main | Puts an event of the renderer into the queue and returns at once |
 //! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect |
 //! | `close` | main | Ends the engine. Its number isn't used again |
@@ -22,12 +22,13 @@ mod values;
 // The plugins of the app, or none.
 include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
 
+use drip_engine::saved::Folders;
 use engine::{Came, Inbox};
 use jni::{Env, Object};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
 
 struct Engines {
@@ -90,19 +91,31 @@ extern "system" fn Java_drip_engine_Engine_run(
     this: Object,
     number: i64,
     module: Object,
-    folder: Object,
+    files: Object,
+    device: Object,
+    cache: Object,
 ) {
     guard(env, || {
         let Some(inbox) = find(number) else {
             return Ok(());
         };
-        let (module, folder) = (env.read_all(module)?, env.read_all(folder)?);
-        let folder = String::from_utf8(folder).map_err(|_| "a folder that isn't text")?;
+        let module = env.read_all(module)?;
+        let path = |folder| {
+            let path = String::from_utf8(env.read_all(folder)?);
+            path.map(PathBuf::from)
+                .map_err(|_| "a folder that isn't text".to_string())
+        };
+        let (files, device, cache) = (path(files)?, path(device)?, path(cache)?);
+        let folders = Folders {
+            files: &files,
+            device: &device,
+            cache: &cache,
+        };
         let vault = env.vault(this)?;
         engine::run(
             &inbox,
             &module,
-            Path::new(&folder),
+            &folders,
             vault,
             Plugins::new,
             &mut env.phone(this)?,

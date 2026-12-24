@@ -428,10 +428,13 @@ impl<'t> Lower<'t> {
             Hidden::Watched(id, at, last) => (self.watched(*id, *at, last.as_ref()).1, Some(*id)),
         };
         let heard = self.heard(state);
-        let mut saved = false;
+        let mut saved = None;
         let (mut after, mut source) = (None, None);
         if let Hidden::Source(id, own) = state {
-            saved = self.source_state(*id, *own).3;
+            saved = self
+                .source_state(*id, *own)
+                .3
+                .then(drip_code::Place::default);
             after = self.age_start(*id, *own);
             source = Some(self.source(*id));
         }
@@ -455,13 +458,14 @@ impl<'t> Lower<'t> {
             Hidden::Source(id, own) => self.source_means(*id, *own),
             _ => self.types.means(&self.state_type(state), &mut vec![]),
         };
-        let private = saved && self.types.holds_private(&self.state_type(state));
+        let private = saved.is_some() && self.types.holds_private(&self.state_type(state));
         self.tables.states.push(State {
             name,
             means,
             scope,
             saved: None,
             private,
+            place: saved.unwrap_or_default(),
             first,
             defaults: vec![],
             after,
@@ -493,7 +497,7 @@ impl<'t> Lower<'t> {
         let slots = match state {
             Hidden::Own(decl) => match &app.decls[*decl].kind {
                 DeclKind::State { value, saved, .. } => {
-                    if *saved {
+                    if saved.is_some() {
                         self.keep(self.state_at[state], &value.ty);
                     }
                     self.default(&value.body, *decl, &[].into(), &ty)

@@ -421,9 +421,25 @@ impl<I: Interpreter + Draws> Live<I> {
         }
     }
 
+    /// Tells the store what the open screens read of the cache, so that this doesn't leave the phone.
+    fn show_cached(&mut self) {
+        let Some(store) = self.store.as_mut().filter(|store| store.has_cached()) else {
+            return;
+        };
+        let mut shown = vec![];
+        for screen in &self.views.screens {
+            self.views
+                .each_read(screen.view, &mut |cell| shown.extend(store.cached(cell)));
+        }
+        shown.sort_unstable();
+        shown.dedup();
+        store.shows(shown, self.sources.now);
+    }
+
     /// Tells the sources which of them the open screens read, and says whether that changed something to draw. Only the last screen can be
     /// seen.
     fn show_sources(&mut self, out: &mut impl Outside) -> bool {
+        self.show_cached();
         if !self.sources.any() {
             return false;
         }
@@ -488,7 +504,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 break;
             }
         }
-        Ok(())
+        self.views.lift_toast(tree, measure)
     }
 
     /// Finds the view of each screen that was asked for. In a new version, everything is drawn again, and a screen that isn't there any
