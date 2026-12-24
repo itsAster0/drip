@@ -63,8 +63,6 @@ class Runner : Instrumentation() {
             var world: World? = null
             val began = SystemClock.uptimeMillis()
             Vtop.reset()
-            // An app asks as soon as it begins, which can be before its test says what the server answers.
-            Web.answer = { Reply(404) }
             // An app asks as soon as it's open, and would keep for a day what the test before it had set.
             Web.answer = { Reply(200, targetContext.assets.open("hills.png").use { it.readBytes() }) }
             var result = try {
