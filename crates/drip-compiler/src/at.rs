@@ -1,9 +1,11 @@
 //! Answers a question about one place in a file: which type is wanted there, which names fit, and what it may do. A place can
 //! also be for a type, a look or something of a theme.
 
+use crate::check::marks::PLAIN;
 use crate::check::{Checker, Meaning, Node, Source, read_with};
 use crate::error::Span;
-use crate::tree::{FnKind, ItemKind};
+use crate::memo::read_once;
+use crate::tree::FnKind;
 use crate::typed::{Ability, DeclKind, Id, Type};
 
 /// What is known about a place.
@@ -52,25 +54,20 @@ pub(crate) fn is_hole(name: &str) -> bool {
 pub fn at(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> Option<Place> {
     let text = sources[file].text;
     let mut asked = sources.to_vec();
-    let before = crate::read(text).errors.len();
+    let before = read_once(text).errors.len();
     let is_word = |c: char| c.is_alphanumeric() || c == '_';
     let in_word = text[..at].ends_with(is_word) || text[at..].starts_with(is_word);
     // The hole only helps where something is missing. In a look or a theme that is a name with a value or a block.
     let filled = ["", ": 0", " { }"]
         .map(|value| format!("{} {HOLE}{value} {}", &text[..at], &text[at..]))
         .into_iter()
-        .find(|filled| !in_word && crate::read(filled).errors.len() <= before);
+        .find(|filled| !in_word && read_once(filled).errors.len() <= before);
     let at = at + usize::from(filled.is_some());
     if let Some(filled) = &filled {
         asked[file].text = filled;
     }
-    let (mut trees, _) = read_with(&asked, &[]);
-    let mut items = trees.iter().flat_map(|it| &it.items);
-    let mut written = vec![];
-    if items.any(|it| matches!(it.kind, ItemKind::UseMade(_))) {
-        written = crate::made::make_names(sources, run);
-        trees = read_with(&asked, &written).0;
-    }
+    let (written, _) = crate::made::make_names(sources, run);
+    let (trees, _) = read_with(&asked, &written);
     let mut checker = Checker::new(&asked, &written, &trees);
     checker.probe = Some(Probe {
         file,
@@ -179,21 +176,15 @@ impl Checker<'_> {
 
     /// Every type that can be named here, with what it is.
     fn types_here(&self) -> Vec<Fit> {
-        let mut names: Vec<Fit> = [
-            ("int", "whole numbers"),
-            ("num", "decimals"),
-            ("bool", "`true` or `false`"),
-            ("text", "text"),
-            ("duration", "a length of time"),
-            ("time", "a moment"),
-            ("date", "a day"),
-        ]
-        .map(|(name, what)| Fit {
-            name: name.into(),
-            ty: what.into(),
-            kind: "type",
-        })
-        .into();
+        // A `view` as a type is only for the inputs of views, and nobody looks for it.
+        let plain = PLAIN.iter().filter(|it| it.0 != "view");
+        let mut names: Vec<Fit> = plain
+            .map(|(name, what)| Fit {
+                name: (*name).into(),
+                ty: (*what).into(),
+                kind: "type",
+            })
+            .collect();
         let generics = self.ctx.owner.map(|id| self.generics(id));
         for generic in generics.iter().flat_map(|all| all.iter()) {
             let can = match generic.ability {

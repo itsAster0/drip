@@ -1,5 +1,6 @@
 //! Operators, choices and failing.
 
+use super::marks::Means;
 use super::values::{Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, count};
 use crate::error::Span;
@@ -970,6 +971,7 @@ impl<'a> Checker<'a> {
             }
             return None;
         };
+        self.mark(name.span, || Means::Case(*id, at));
         if seen.contains(&at) {
             self.error(
                 "E025",

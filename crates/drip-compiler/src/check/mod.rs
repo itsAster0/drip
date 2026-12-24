@@ -9,6 +9,7 @@ mod calls;
 mod does;
 mod kept;
 mod looks;
+pub(crate) mod marks;
 mod names;
 mod old;
 mod open;
@@ -21,7 +22,9 @@ pub(crate) mod walk;
 
 pub(crate) use names::Found as Meaning;
 
+use crate::Read;
 use crate::error::{Edit, Error, Note, Span};
+use crate::memo::{next_round, read_once};
 use crate::tree;
 use crate::typed::*;
 use std::collections::{HashMap, HashSet};
@@ -29,7 +32,7 @@ use std::rc::Rc;
 pub(crate) use texts::shows_int;
 
 /// One file of an app, or a plugin.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Hash)]
 pub struct Source<'a> {
     /// What `use` calls it: the name of the file without `.drip`.
     pub name: &'a str,
@@ -38,7 +41,7 @@ pub struct Source<'a> {
 }
 
 /// `trial.Mark`, and the number of its file. The name before the dot is made up when the file's own can't stand in code.
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Hash)]
 pub(crate) struct Seen {
     pub module: String,
     pub name: String,
@@ -46,6 +49,7 @@ pub(crate) struct Seen {
 }
 
 /// A file that the compiler wrote itself, with what was made.
+#[derive(Hash)]
 pub struct Written {
     /// Such as `json.decode<trial.Mark>`. It stands for the path of a file.
     pub name: String,
@@ -193,7 +197,7 @@ pub(crate) struct Ctx {
 }
 
 pub(crate) struct Checker<'a> {
-    pub trees: &'a [tree::File],
+    pub trees: &'a [Rc<Read>],
     /// The files right before the one of the language, which the compiler wrote.
     pub written: &'a [Written],
     pub files: Vec<File>,
@@ -204,6 +208,8 @@ pub(crate) struct Checker<'a> {
     pub nodes: Vec<Node<'a>>,
     /// The names at the top of each file.
     pub own: Vec<HashMap<&'a str, Id>>,
+    /// The scopes of each file.
+    pub scopes: Vec<Vec<Id>>,
     /// The names inside scopes.
     pub members: HashMap<Id, Vec<Id>>,
     /// The functions of the language that are called with a dot.
@@ -254,6 +260,8 @@ pub(crate) struct Checker<'a> {
     pub plain: HashSet<(usize, Span)>,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
+    /// What each name in the source means, when somebody asks for that.
+    pub marks: Option<Vec<marks::Mark>>,
 }
 
 /// Checks a whole app. A file that isn't among them can't be used. Functions that are made from a type stay without a body, so they
@@ -304,30 +312,12 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
     let mut good = errors.iter().all(|error| error.warning);
-    let mut asks = checker.asks;
-    let missing = |it: &Ask| {
-        let mut names = checker.names[it.file].iter();
-        names.any(|names| names.tree.name.text == it.name && names.made == NOT_MADE)
-    };
-    asks.retain(missing);
-    // The translators get them in this order, with those of the language at the end.
-    checker.words.sort_by_key(|it| (it.file, it.span.start));
+    let asks = checker.missing_names();
     let language = checker.language;
-    let mut app = App {
-        files: checker.files,
-        decls: checker.decls,
-        words: checker.words,
-        picks: checker.picks,
-        checked_by: checker.checked_by,
-        fills: checker.fills,
-        plain: checker.plain,
-        asks_user: Default::default(),
-        languages: vec![],
-        made: HashMap::new(),
-        exact: HashSet::new(),
-        lets: HashMap::new(),
-        in_views: HashMap::new(),
-    };
+    let local_saved = std::mem::take(&mut checker.local_saved);
+    let view_keys = std::mem::take(&mut checker.view_keys);
+    let views_asked = std::mem::take(&mut checker.views_asked);
+    let mut app = checker.into_app();
     if !asks.is_empty() {
         return Checked {
             errors,
@@ -337,8 +327,8 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         };
     }
     if good {
-        kept::add_places(&mut app, language, checker.local_saved, checker.view_keys);
-        let native = crate::native::mistakes(&app, &checker.views_asked);
+        kept::add_places(&mut app, language, local_saved, view_keys);
+        let native = crate::native::mistakes(&app, &views_asked);
         good = native.is_empty();
         errors.extend(native);
     }
@@ -350,7 +340,30 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
     }
 }
 
-pub(crate) fn checker_for<'a>(sources: &[Source<'a>], trees: &'a [tree::File]) -> Checker<'a> {
+/// What still has to be made for a `use form.of(Outing) as outing`, and an app that has only what this follows from: the types of
+/// declarations and the first values of fields. That takes a small part of a whole check.
+pub(crate) fn names_to_make(sources: &[Source], written: &[Written]) -> Option<(App, Vec<Ask>)> {
+    let (trees, _) = read_with(sources, written);
+    let mut items = trees.iter().flat_map(|it| &it.file.items);
+    if !items.any(|it| matches!(it.kind, tree::ItemKind::UseMade(_))) {
+        return None;
+    }
+    let mut checker = Checker::new(sources, written, &trees);
+    checker.declare();
+    checker.signatures();
+    checker.what_to_make();
+    for id in 0..checker.decls.len() {
+        match checker.nodes[id] {
+            Node::Record(_) => checker.body(id),
+            Node::Screen(it) => checker.screen_defaults(id, it),
+            _ => {}
+        }
+    }
+    let asks = checker.missing_names();
+    (!asks.is_empty()).then(|| (checker.into_app(), asks))
+}
+
+pub(crate) fn checker_for<'a>(sources: &[Source<'a>], trees: &'a [Rc<Read>]) -> Checker<'a> {
     Checker::new(sources, &[], trees)
 }
 
@@ -373,29 +386,30 @@ pub(crate) fn check_language() -> String {
         .collect::<String>()
 }
 
-pub(crate) fn read_all(sources: &[Source]) -> (Vec<tree::File>, Vec<Error>) {
+pub(crate) fn read_all(sources: &[Source]) -> (Vec<Rc<Read>>, Vec<Error>) {
     read_with(sources, &[])
 }
 
-pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<tree::File>, Vec<Error>) {
+pub(crate) fn read_with(sources: &[Source], written: &[Written]) -> (Vec<Rc<Read>>, Vec<Error>) {
+    next_round();
     let (mut trees, mut errors) = (vec![], vec![]);
     let texts = sources.iter().map(|it| it.text);
     let texts = texts.chain(written.iter().map(|it| &*it.text));
     for (at, text) in texts.enumerate() {
-        let read = crate::read(text);
-        trees.push(read.file);
-        errors.extend(read.errors.into_iter().map(|mut error| {
+        let read = read_once(text);
+        errors.extend(read.errors.iter().cloned().map(|mut error| {
             error.file = at;
             error.edits.iter_mut().for_each(|edit| edit.file = at);
             error
         }));
+        trees.push(read);
     }
-    trees.push(crate::read(LANGUAGE).file);
+    trees.push(read_once(LANGUAGE));
     (trees, errors)
 }
 
 impl<'a> Checker<'a> {
-    pub fn new(sources: &[Source<'a>], written: &'a [Written], trees: &'a [tree::File]) -> Self {
+    pub fn new(sources: &[Source<'a>], written: &'a [Written], trees: &'a [Rc<Read>]) -> Self {
         let mut files: Vec<File> = sources
             .iter()
             .map(|source| File {
@@ -418,6 +432,8 @@ impl<'a> Checker<'a> {
         let mut texts: Vec<&str> = sources.iter().map(|source| source.text).collect();
         texts.extend(written.iter().map(|it| &*it.text));
         texts.push(LANGUAGE);
+        // These are large, and to move them each time the list grows takes a while. Scopes hold more than one.
+        let some = trees.iter().map(|it| it.file.items.len()).sum::<usize>() * 5 / 4;
         Checker {
             trees,
             written,
@@ -425,11 +441,12 @@ impl<'a> Checker<'a> {
             own: files.iter().map(|_| HashMap::new()).collect(),
             uses: files.iter().map(|_| vec![]).collect(),
             names: files.iter().map(|_| vec![]).collect(),
+            scopes: files.iter().map(|_| vec![]).collect(),
             asks: vec![],
             files,
             texts,
-            decls: vec![],
-            nodes: vec![],
+            decls: Vec::with_capacity(some),
+            nodes: Vec::with_capacity(some),
             members: HashMap::new(),
             methods: HashMap::new(),
             generics: HashMap::new(),
@@ -461,6 +478,7 @@ impl<'a> Checker<'a> {
             fills: false,
             acts: does::Acts::default(),
             probe: None,
+            marks: None,
         }
     }
 
@@ -493,6 +511,35 @@ impl<'a> Checker<'a> {
         self.old_values();
         self.messages();
         self.what_is_open();
+    }
+
+    fn missing_names(&mut self) -> Vec<Ask> {
+        let mut asks = std::mem::take(&mut self.asks);
+        asks.retain(|it| {
+            let mut names = self.names[it.file].iter();
+            names.any(|names| names.tree.name.text == it.name && names.made == NOT_MADE)
+        });
+        asks
+    }
+
+    fn into_app(mut self) -> App {
+        // The translators get them in this order, with those of the language at the end.
+        self.words.sort_by_key(|it| (it.file, it.span.start));
+        App {
+            files: self.files,
+            decls: self.decls,
+            words: self.words,
+            picks: self.picks,
+            checked_by: self.checked_by,
+            fills: self.fills,
+            plain: self.plain,
+            asks_user: Default::default(),
+            languages: vec![],
+            made: HashMap::new(),
+            exact: HashSet::new(),
+            lets: HashMap::new(),
+            in_views: HashMap::new(),
+        }
     }
 
     // Errors.

@@ -20,8 +20,8 @@ const MOST: usize = 10;
 
 /// The warnings that this file turns off with `ignore http/1`.
 pub fn ignored(text: &str) -> Vec<String> {
-    let items = crate::read(text).file.items.into_iter();
-    let codes = items.filter_map(|item| match item.kind {
+    let read = crate::read_once(text);
+    let codes = read.file.items.iter().filter_map(|item| match &item.kind {
         ItemKind::Ignore(it) => Some(format!("{}/{}", it.plugin.text, it.code)),
         _ => None,
     });
