@@ -7,6 +7,8 @@ use crate::error::Span;
 use crate::memo::read_once;
 use crate::tree::FnKind;
 use crate::typed::{Ability, DeclKind, Id, Type};
+use crate::words::{Comment, Kind, Word, Words, split};
+use std::collections::HashSet;
 
 /// What is known about a place.
 pub struct Place {
@@ -36,11 +38,27 @@ pub(crate) struct Found {
 }
 
 pub(crate) struct Probe {
+    /// An editor also wants the names that don't fit.
+    all: bool,
+    others: Vec<Choice>,
     file: usize,
     at: usize,
     /// The length of the smallest value around the place so far.
     size: usize,
     found: Option<Found>,
+}
+
+/// A name that an editor offers.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Choice {
+    /// `size`, `.Tue`, or `many(..)` for what is called.
+    pub name: String,
+    /// Its type, or nothing where that needs a longer look.
+    pub ty: String,
+    pub kind: &'static str,
+    pub doc: Option<String>,
+    /// It has the type that is wanted here.
+    pub fits: bool,
 }
 
 /// Stands for what isn't written yet.
@@ -52,6 +70,17 @@ pub(crate) fn is_hole(name: &str) -> bool {
 
 /// `at` is a byte in the source of `file`. Gives nothing when no value can stand there.
 pub fn at(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> Option<Place> {
+    Some(look_at(sources, file, at, run, false)?.0)
+}
+
+/// The same, with all other names that can be seen there when `all` is asked for.
+fn look_at(
+    sources: &[Source],
+    file: usize,
+    at: usize,
+    run: crate::Runs,
+    all: bool,
+) -> Option<(Place, Vec<Choice>)> {
     let text = sources[file].text;
     let mut asked = sources.to_vec();
     let before = read_once(text).errors.len();
@@ -70,27 +99,148 @@ pub fn at(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> Optio
     let (trees, _) = read_with(&asked, &written);
     let mut checker = Checker::new(&asked, &written, &trees);
     checker.probe = Some(Probe {
+        all,
+        others: vec![],
         file,
         at,
         size: usize::MAX,
         found: None,
     });
     checker.run();
+    let probe = checker.probe.take()?;
+    let others = probe.others;
     let Found {
         mut place,
         function,
         types_in,
-    } = checker.probe.take()?.found?;
+    } = probe.found?;
     if let Some(id) = types_in {
         place.names = checker.within(id, |c| c.types_here());
-        return Some(place);
+        return Some((place, vec![]));
     }
     if let Some((id, reason)) = function.and_then(|id| Some((id, checker.why_not(id)?))) {
         place.may_pause = false;
         place.may_change = false;
         place.why = Some(format!("`{}` is called {reason}", checker.decls[id].name));
     }
-    Some(place)
+    Some((place, others))
+}
+
+/// Words that begin something at the top of a file.
+const ITEMS: [&str; 19] = [
+    "fn", "pub", "type", "enum", "let", "use", "screen", "view", "state", "saved", "source",
+    "scope", "on", "test", "effect", "behavior", "look", "theme", "needs",
+];
+/// The same in a function, and those that also begin a value.
+const STATEMENTS: [&str; 6] = ["let", "var", "return", "for", "while", "fail"];
+const VALUES: [&str; 5] = ["if", "match", "nil", "true", "false"];
+
+/// What an editor offers at this byte, what fits first. Nothing in a comment, in a text and where something gets its name.
+pub fn choices(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> Vec<Choice> {
+    let text = sources[file].text;
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let start = text[..at].trim_end_matches(is_word).len();
+    let Words {
+        words, comments, ..
+    } = split(text);
+    let inside = |it: &Word| match it.kind {
+        Kind::Piece => it.start <= at && at <= it.end,
+        Kind::Int | Kind::Num | Kind::Duration | Kind::Color => it.start < at && at <= it.end,
+        _ => false,
+    };
+    // The spaces at the end of a comment are no part of it.
+    let noted = |it: &Comment| it.start < at && !text[it.start..at].contains('\n');
+    if words.iter().any(inside) || comments.iter().any(noted) {
+        return vec![];
+    }
+    let before: Vec<&Word> = words
+        .iter()
+        .filter(|it| it.end <= start && it.kind != Kind::End)
+        .collect();
+    let word = |it: &Word| &text[it.start..it.end];
+    let begins = before
+        .last()
+        .is_none_or(|it| it.kind == Kind::BraceOpen || text[it.end..start].contains('\n'));
+    if !begins && let Some(last) = before.last() {
+        let first = before.iter().rev().nth(1);
+        let first = first.is_none_or(|it| {
+            matches!(it.kind, Kind::BraceOpen)
+                || word(it) == "pub"
+                || text[it.end..last.start].contains('\n')
+        });
+        let names =
+            first && last.kind == Kind::Name && word(last) != "pub" && ITEMS.contains(&word(last));
+        if names && !matches!(word(last), "use" | "look" | "on" | "needs")
+            || matches!(last.kind, Kind::Let | Kind::Var | Kind::Fn | Kind::For)
+        {
+            return vec![];
+        }
+    }
+    let dot = before
+        .last()
+        .filter(|it| it.kind == Kind::Dot && it.end == start);
+    // `stop.` and `f().`, but not the dot of `.Tue`
+    let owner = dot.and_then(|dot| before.iter().rev().nth(1).filter(|it| it.end == dot.start));
+    let (place, others) = look_at(sources, file, at, run, true).unzip();
+    let others = others.unwrap_or_default();
+    let fits = place
+        .map_or(vec![], |place| place.names)
+        .into_iter()
+        .map(|it| Choice {
+            doc: others
+                .iter()
+                .find(|other| other.name == it.name)
+                .and_then(|it| it.doc.clone()),
+            name: it.name,
+            ty: it.ty,
+            kind: it.kind,
+            fits: true,
+        });
+    let mut all: Vec<Choice> = fits.collect();
+    if let Some(owner) = owner.filter(|it| it.kind == Kind::Name) {
+        // `bus.` for a file, which has its own names and no members.
+        let inside = format!("{}.", word(owner));
+        let named = all.iter().chain(&others).filter_map(|it| {
+            let name = it.name.strip_prefix(&inside)?.to_string();
+            Some(Choice { name, ..it.clone() })
+        });
+        let named: Vec<Choice> = named.collect();
+        let is_file = |it: &Choice| it.kind == "file" && it.name == word(owner);
+        if others.iter().any(is_file) || !named.is_empty() && others.is_empty() {
+            return named;
+        }
+    }
+    if owner.is_some() {
+        all.retain(|it| !it.name.starts_with('.'));
+        return all;
+    }
+    if dot.is_some() {
+        all.retain(|it| it.name.starts_with('.'));
+        return all;
+    }
+    let known: HashSet<String> = all.iter().map(|it| it.name.clone()).collect();
+    let value = !others.is_empty();
+    all.extend(others.into_iter().filter(|it| !known.contains(&it.name)));
+    let deep = before.iter().map(|it| match it.kind {
+        Kind::BraceOpen => 1,
+        Kind::BraceClose => -1,
+        _ => 0,
+    });
+    let words: Vec<&str> = match (begins, deep.sum::<i32>() > 0) {
+        (true, false) => ITEMS.to_vec(),
+        (true, true) if value => STATEMENTS.into_iter().chain(VALUES).collect(),
+        (false, _) if value => VALUES.to_vec(),
+        _ => vec![],
+    };
+    let word = |name: &str| Choice {
+        name: name.into(),
+        ty: String::new(),
+        kind: "word",
+        doc: None,
+        fits: false,
+    };
+    all.extend(words.into_iter().map(word));
+    all
 }
 
 impl Checker<'_> {
@@ -124,7 +274,58 @@ impl Checker<'_> {
                 Some(ty)
             }
         };
+        if self.probe.as_ref().is_some_and(|it| it.all) {
+            let others = self.choices_here();
+            if let Some(probe) = &mut self.probe {
+                probe.others = others;
+            }
+        }
         self.remember(span, wants, names);
+    }
+
+    /// Every name that can be seen here.
+    fn choices_here(&self) -> Vec<Choice> {
+        let choice = |(name, found): (String, Meaning)| {
+            let (ty, kind, doc) = match found {
+                Meaning::Local(id) => (self.show(&self.ctx.locals[id].ty), "name", None),
+                Meaning::ScopeInput(..) => (String::new(), "input", None),
+                Meaning::File(_) => (String::new(), "file", None),
+                Meaning::Decl(id) => {
+                    let kind = match self.nodes[id] {
+                        Node::Let(_) => "let",
+                        Node::State(_) => "state",
+                        Node::Source(_) => "source",
+                        Node::Fn(_) => "function",
+                        Node::Behavior(_) => "function",
+                        Node::View(_) => "view",
+                        Node::Screen(_) => "screen",
+                        Node::Record(_) => "record",
+                        Node::Enum(_) => "enum",
+                        Node::Effect(_) => "effect",
+                        Node::Scope(_) => "scope",
+                        _ => return None,
+                    };
+                    let ty = self
+                        .value_types
+                        .get(&id)
+                        .map_or(String::new(), |ty| self.show(ty));
+                    (ty, kind, self.decls[id].doc.clone())
+                }
+            };
+            let called = matches!(kind, "function" | "view" | "screen");
+            let name = if called { format!("{name}(..)") } else { name };
+            Some(Choice {
+                name,
+                ty,
+                kind,
+                doc,
+                fits: false,
+            })
+        };
+        self.visible_names()
+            .into_iter()
+            .filter_map(choice)
+            .collect()
     }
 
     /// The same for what comes after a dot.

@@ -29,7 +29,7 @@ pub mod typed;
 mod uses;
 mod words;
 
-pub use at::{Fit, Place, at};
+pub use at::{Choice, Fit, Place, at, choices};
 pub use build::{Ask, Built, Run, build, build_for, build_to_run, cannot_run, saved};
 pub use check::{Checked, Source, Written, check};
 pub use docs::{Docs, Offer, built_in, docs};
