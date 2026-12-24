@@ -30,21 +30,23 @@ object Vtop {
 
 /** Answers as VTOP does. */
 class HttpAnswer(@Suppress("unused") private val app: App) : Http {
-    override fun get(call: Tries<Page>, url: String) = answer(call, "get", url) { path ->
+    override fun get(call: Tries<Page>, url: String, cookies: String) = answer(call, "get", url) { path ->
         when (path) {
-            "/attendance" -> Page(COURSES, 200)
+            "/attendance" -> Page(COURSES, 200, "")
+            "/vtop/open/page" -> Page("a picture", 401, "a visitor")
             // For the app in `samples/phone`.
-            "https://marks.example.com/marks" -> Page(MARKS, 200)
-            else -> Page("a picture", 401)
+            "https://marks.example.com/marks" -> Page(MARKS, 200, "")
+            else -> Page("a picture", 401, "")
         }
     }
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>) = answer(call, "post", url) { path ->
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) = answer(call, "post", url) { path ->
         when {
-            path == "/vtop/login" -> Page("code", 200)
-            path == "/vtop/otp" && form["otpCode"] == Vtop.code -> Page("in", 200)
-            path == "/vtop/otp" -> Page("That code is wrong", 403)
-            else -> Page("a picture", 401)
+            path == "/vtop/login" && cookies == "a visitor" -> Page("code", 200, "waits for a code")
+            cookies != "waits for a code" -> Page("Who are you?", 401, "")
+            path == "/vtop/otp" && form["otpCode"] == Vtop.code -> Page("in", 200, "signed in")
+            path == "/vtop/otp" -> Page("That code is wrong", 403, cookies)
+            else -> Page("a picture", 401, "")
         }
     }
 

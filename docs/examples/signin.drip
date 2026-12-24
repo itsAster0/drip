@@ -28,7 +28,7 @@ fn try_login(login: Login) -> vtop_pages.Step!LoginError {
     let landing = Http.get("/vtop/open/page") else fail
     let start = vtop_pages.landing(landing) else fail
     let answer = Captcha.read(start.image) else fail
-    let page = Http.post("/vtop/login", form: [
+    let page = Http.post("/vtop/login", cookies: start.cookies, form: [
       "_csrf": start.csrf
       "username": login.user
       "password": login.password
@@ -73,24 +73,28 @@ single fn sign_in_again() -> nil! in Account {
   session = finish(step) else fail
 }
 
+/// What VTOP knows this account by. It's gone when the account is.
+fn cookies() -> private text in Account { if let known = session { known.cookies } else { "" } }
+
 /// One page of VTOP. Signs in again once when VTOP asks for it, unless another page did so meanwhile.
 pub fn page(path: text) -> text! in Account {
   let used = session
-  let first = Http.get(path) else fail
+  let first = Http.get(path, cookies: cookies()) else fail
   if !vtop_pages.is_login(first) { return first.body }
   if session == used { sign_in_again() else fail }
-  let second = Http.get(path) else fail
+  let second = Http.get(path, cookies: cookies()) else fail
   if vtop_pages.is_login(second) { fail("VTOP keeps ending the session. Try again in a moment") }
   return second.body
 }
 
 fn submit_code(otp: vtop_pages.Otp, code: text) -> vtop_pages.Session! {
-  let page = Http.post("/vtop/otp", form: ["_csrf": otp.csrf, "otpCode": code]) else fail
+  let form = ["_csrf": otp.csrf, "otpCode": code]
+  let page = Http.post("/vtop/otp", form, otp.cookies) else fail
   return vtop_pages.after_code(page)
 }
 
 fn resend(otp: vtop_pages.Otp) -> vtop_pages.Otp! {
-  let page = Http.post("/vtop/otp/resend", form: ["_csrf": otp.csrf]) else fail
+  let page = Http.post("/vtop/otp/resend", form: ["_csrf": otp.csrf], cookies: otp.cookies) else fail
   return vtop_pages.new_code(page)
 }
 
