@@ -25,7 +25,8 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
             4 => "canvas",
             5 => "input",
             6 => "scroll",
-            _ => "phone",
+            7 => "phone",
+            _ => "holder",
         };
         let [x, y, width, height] = node.place;
         write!(f, "{name} {x},{y} {width}x{height}")?;

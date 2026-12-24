@@ -16,6 +16,27 @@ HERE
   check(courses[0].name == "New")
   check(draft[0] != first)
 }
+=== spec.md: type Outing {
+HERE
+fn say(why: text) -> text { "no: {why}" }
+fn made(leave: date, back: date, later: date) -> text! {
+HERE
+  return if longer.back == later { "longer" } else { "the same" }
+}
+test "a rule is looked at each time" {
+  let zone = Clock.zone()
+  let day = Clock.now().date(in: zone)
+  let next = (Clock.now() + 24h).date(in: zone)
+  let last = (Clock.now() + 48h).date(in: zone)
+  let good = made(day, next, last) else fail
+  let bad = made(next, day, last) else fail
+  check(good == "longer" && bad == "no: Come back after you leave")
+  made(day, next, day) else err {
+    check(err.message == "Come back after you leave")
+    return
+  }
+  check(false)
+}
 === spec.md: view OtpField(otp: Otp) {
 type Otp { sent_at: time }
 HERE
@@ -420,3 +441,13 @@ test "a job that comes too often" {
   check(looked_at(.Duration(1m)) == 1)
   check(looked_at(.Duration(15m)) == 0 && looked_at(.Unknown) == 0)
 }
+=== forms.md: use form.of(Outing) as outing
+HERE
+fn send(outing: Outing) { planned.push(outing) }
+state planned: [Outing] = []
+fn main() { open(Plan()) }
+=== editing.md: use edit
+HERE
+type Place { city: text }
+type Profile { key id: int, name: text, home: Place }
+fn main() { open(Change()) }

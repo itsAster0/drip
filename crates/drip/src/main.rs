@@ -8,6 +8,7 @@ mod guide;
 mod json;
 mod lists;
 mod live;
+mod lsp;
 mod maker;
 mod native;
 mod needs;
@@ -36,6 +37,7 @@ drip native <file> <folder> [manifest]     Writes the types and interfaces for t
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
+drip lsp                                   Answers an editor over standard input and output
 drip docs <file, plugin or name> [--json]  What a file offers to others, such as `drip docs http`, or the language under a name such as `Error`
 drip expand <file> [function]              What was made for the types of an app, such as `'json.decode<Mark>'`
                                            or the `outing` of `use form.of(Outing) as outing`
@@ -85,6 +87,7 @@ fn main() -> ExitCode {
             Some(release::release(file, manifest, Some(second), has("--try")))
         }
         ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
+        ("lsp", []) => Some(lsp::serve()),
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
         ("show", [file]) => Some(run::show(file, None)),
@@ -195,8 +198,7 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
             if texts {
                 errors.extend(drip_compiler::untranslated(&typed));
             }
-            errors.extend(drip_compiler::cannot_run(&typed, app.given));
-            errors.extend(app.warnings(&typed));
+            errors.extend(app.more(&typed));
         }
         for error in &errors {
             let shown = app.shown_for(error);

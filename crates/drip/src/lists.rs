@@ -1,5 +1,7 @@
 //! From the tree with types to what the list of a release says about it.
 
+use drip_compiler::SavedType;
+use drip_compiler::native::Phone;
 use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
 use std::iter;
@@ -43,6 +45,25 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
     list.features.insert(Feature { kind, name }, look);
 }
 
+/// A native view with what it gets, so that one that gets something else counts as another one.
+pub fn add_phone(list: &mut List, app: &App, phone: &Phone) {
+    let inputs = phone.inputs.iter();
+    let inputs = inputs.map(|(name, of)| (name.clone(), ty(list, app, of)));
+    // No input can be called like that.
+    let holds = phone.holds.then(|| ("{}".into(), Type::Nil));
+    let look = Look {
+        inputs: inputs.chain(holds).collect(),
+        result: Type::Nil,
+    };
+    let (kind, name) = (Kind::Part, phone_name(app, phone));
+    list.features.insert(Feature { kind, name }, look);
+}
+
+/// Such as `maps.Map`.
+pub fn phone_name(app: &App, phone: &Phone) -> String {
+    format!("{}.{}", app.files[phone.file].name, phone.name)
+}
+
 /// Something that only the engine knows about, by its name alone.
 pub fn add_own(list: &mut List, kind: Kind, name: String) {
     let look = Look {
@@ -53,12 +74,16 @@ pub fn add_own(list: &mut List, kind: Kind, name: String) {
 }
 
 /// Adds these `saved` with their types. Their names have all that the phone finds a value by. A name from before is there with the type
-/// that it has now, because this release reads that too.
-pub fn add_saved(list: &mut List, app: &App, all: &[(Id, typed::Type)]) {
-    for (id, of) in all {
-        let ty = ty(list, app, of);
-        let names = saved_names(app, *id).into_iter();
-        list.saved.extend(names.map(|name| (name, ty.clone())));
+/// that this release reads there.
+pub fn add_saved(list: &mut List, app: &App, all: &[SavedType]) {
+    for saved in all {
+        let types = std::iter::once(&saved.now).chain(&saved.was);
+        let types: Vec<Type> = types.map(|of| ty(list, app, of)).collect();
+        let names = saved_names(app, saved.id);
+        // Each of its own names has as many in a row as there are names of the scopes around it.
+        let each = names.len() / types.len();
+        let types = types.iter().flat_map(|ty| std::iter::repeat_n(ty, each));
+        list.saved.extend(names.into_iter().zip(types.cloned()));
     }
 }
 
@@ -90,7 +115,7 @@ pub fn saved_names(app: &App, id: Id) -> Vec<String> {
         scopes.push((scope, keys(inputs)));
         around = *within;
     }
-    let names = |id: Id| iter::once(app.path(id)).chain(app.decls[id].was.clone());
+    let names = |id: Id| iter::once(app.path(id)).chain(app.decls[id].names_before(""));
     let scopes = scopes.into_iter();
     all_names(names(id), scopes.map(|(id, keys)| (names(id), keys)))
 }

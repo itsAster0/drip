@@ -154,17 +154,17 @@ def given (m : Module) (k : Nat) : Option (Array Value) :=
     | some .text => .text "new"
     | _ => m.zero t
 
-/-- A module, the shape of its state, and the entries that the file has for it -/
+/-- A module, the shape of its state, whether the names of types count, and the entries that the file has for it -/
 def line (bytes : ByteArray) : String :=
-  let input : Read (ByteArray × UInt16 × Array (Nat × Bytes)) :=
-    return (⟨← Read.list Read.u8⟩, ← Read.u16, ← Read.list (return ((← Read.u32).toNat, (← Read.list Read.u8).toList)))
+  let input : Read (ByteArray × UInt16 × Bool × Array (Nat × Bytes)) :=
+    return (⟨← Read.list Read.u8⟩, ← Read.u16, ← Read.flag, ← Read.list (return ((← Read.u32).toNat, (← Read.list Read.u8).toList)))
   match input.run bytes 0 with
   | none => "no case"
-  | some ((module, root, entries), _) => match readModule module with
+  | some ((module, root, names, entries), _) => match readModule module with
     | none => "refused"
     | some m =>
       if !m.check then "refused"
-      else match read m root entries.toList (given m) {} 100000 with
+      else match read m names root entries.toList (given m) {} 100000 with
         | none => "no"
         | some (values, s) =>
           let rows := s.found.map (·.row)

@@ -1,5 +1,6 @@
 //! Bodies: statements, what they may change, and what leaves a block.
 
+use super::marks::{Means, ON_OPEN};
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
 use super::{Checker, Node, kept};
@@ -30,6 +31,22 @@ fn is_saved_name(name: &str) -> bool {
             && it.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
     };
     name.split('.').count() <= 2 && name.split('.').all(word)
+}
+
+/// Whether the phone may have kept `got` where the source says `want`. A type of the app may have had other fields before.
+fn may_be_old(want: &Type, got: &Type) -> bool {
+    match (want, got) {
+        (Type::Private(want), got) => may_be_old(want, got),
+        (want, Type::Private(got)) => may_be_old(want, got),
+        (Type::List(want), Type::List(got)) | (Type::Maybe(want), Type::Maybe(got)) => {
+            may_be_old(want, got)
+        }
+        (Type::Map(key, want), Type::Map(old, got)) => {
+            may_be_old(key, old) && may_be_old(want, got)
+        }
+        (Type::Maybe(_), Type::Nil) | (Type::Named(..), Type::Named(..)) => true,
+        _ => want == got || got.is_wrong(),
+    }
 }
 
 /// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
@@ -133,8 +150,43 @@ impl<'a> Checker<'a> {
                     "This isn't the name of a `saved`",
                     "write it as in the older release: `\"weekly\"`, or `\"settings.weekly\"` when it was in another file",
                 );
+            } else if id == older
+                && let [Some(name), Some(saved)] = &*call.inputs
+                && let Some(name) = written(name)
+            {
+                self.older_type(name, saved);
             }
         });
+    }
+
+    /// The source may say which type an older value had, and a test that gives it another one would find nothing of it.
+    fn older_type(&mut self, name: &str, saved: &Expr) {
+        let file = &self.files[self.ctx.file].name;
+        let whole = if name.contains('.') {
+            name.to_string()
+        } else {
+            format!("{file}.{name}")
+        };
+        let mut olds = self.decls.iter().flat_map(|decl| &decl.was);
+        let turn = olds.find(|old| old.name == whole).and_then(|old| old.turn);
+        let Some(DeclKind::Fn(function)) = turn.map(|turn| &self.decls[turn].kind) else {
+            return;
+        };
+        let want = function.inputs[0].ty.clone();
+        if may_be_old(&want, &saved.ty) {
+            return;
+        }
+        let (want, got) = (self.show(&want), self.show(&saved.ty));
+        self.error(
+            "E081",
+            saved.span,
+            format!(
+                "`{name}` was {}, as its `was` says, but this is {}",
+                a(&want),
+                a(&got)
+            ),
+            "give it a value of the old type",
+        );
     }
 
     /// Writes down the types that were still open when a value was checked.
@@ -192,6 +244,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Only the first values of what a screen takes, without the screen.
+    pub(super) fn screen_defaults(&mut self, id: Id, it: &'a tree::Screen) {
+        if let DeclKind::Screen(screen) = &self.decls[id].kind {
+            let (inputs, name) = (screen.inputs.clone(), self.decls[id].name.clone());
+            self.defaults(id, &it.inputs, &inputs, &name);
+        }
+    }
+
     pub(super) fn body(&mut self, id: Id) {
         if !self.done.insert(id) {
             return;
@@ -232,7 +292,15 @@ impl<'a> Checker<'a> {
                     self.defaults(id, &it.inputs, &inputs, &name);
                 }
             }
+            // The field has said what is wrong with its default, and has the texts for the translators.
+            Node::Fn(it) if name.starts_with("default ") => {
+                let (errors, words) = (self.errors.len(), self.words.len());
+                self.function_decl(id, &it.inputs, &it.body, &name);
+                self.errors.truncate(errors);
+                self.words.truncate(words);
+            }
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
+            Node::Turn(it, saved) => self.turn(id, it, saved, &name),
             Node::Screen(it) => {
                 if let Some(path) = &it.needs {
                     self.within(id, |c| c.effect_path(path, false));
@@ -301,6 +369,18 @@ impl<'a> Checker<'a> {
             Node::StandIn(effect, parts) => self.stand_in(id, effect, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
+    }
+
+    /// What makes the value of a `saved` from one that had another type.
+    fn turn(&mut self, id: Id, it: &'a tree::Turn, saved: Id, name: &str) {
+        let result = self.value_type(saved);
+        let DeclKind::Fn(function) = &mut self.decls[id].kind else {
+            return;
+        };
+        function.result = result;
+        let (old, ty) = (&it.inputs[0], function.inputs[0].ty.clone());
+        self.within(id, |c| c.can_be_saved(&old.name.text, &ty, old.ty.span));
+        self.function_decl(id, &it.inputs, &it.body, name);
     }
 
     fn finish_value(
@@ -411,7 +491,7 @@ impl<'a> Checker<'a> {
         // An empty body in the language's file is work for the engine.
         let engine = self.decls[id].file == self.language && block.statements.is_empty()
             || self.maker_of(id).is_some();
-        let draws = !matches!(self.nodes[id], Node::Fn(_));
+        let draws = !matches!(self.nodes[id], Node::Fn(_) | Node::Turn(..));
         let body = (!engine).then(|| {
             self.alone(id, |c| {
                 c.input_locals(trees, &inputs);
@@ -457,6 +537,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E057", name.span, message, FIX);
             return None;
         };
+        self.mark_in(file, name.span, || Means::Decl(maker));
         if !self.writes(maker, count) {
             let shapes = super::count(count, "`Shape`").replace("`Shape`s", "`Shape`");
             let (name, place) = (&name.text, self.decls[maker].span);
@@ -569,10 +650,12 @@ impl<'a> Checker<'a> {
                 .copied()
                 .find(|&at| self.files[at].name == within);
             match at {
-                Some(at) => self
-                    .within(id, |c| c.find_in(at, &word.text, word.span))
-                    .into_iter()
-                    .collect(),
+                Some(at) => {
+                    self.mark_in(file, it.word.names[0].span, || Means::File(at));
+                    self.within(id, |c| c.find_in(at, &word.text, word.span))
+                        .into_iter()
+                        .collect()
+                }
                 None => {
                     let span = it.word.names[0].span;
                     self.within(id, |c| c.unknown(&within, span, "plugin"));
@@ -619,6 +702,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E009", word.span, message, fix);
             return;
         }
+        self.mark_in(file, word.span, || Means::Decl(first));
         if !matches!(self.nodes[first], Node::Fn(f) if f.kind == tree::FnKind::Word) {
             let (shown, what) = self.within(id, |c| (c.path_of(first), c.what(first)));
             self.error_in(
@@ -660,7 +744,7 @@ impl<'a> Checker<'a> {
             };
             let inputs = inputs.clone();
             let shown = c.path_of(effect);
-            let given = c.effect_inputs(&shown, &inputs, args, it.span);
+            let given = c.effect_inputs(effect, &shown, &inputs, args, it.span);
             for value in given.iter().flatten() {
                 c.host_needed(value);
             }
@@ -905,7 +989,13 @@ impl<'a> Checker<'a> {
     pub fn result_value(&mut self, tree: &'a tree::Expr, result: &Type) -> Expr {
         let result = self.known(result);
         let Type::OrError(of, kind) = &result else {
-            return self.value(tree, &result, Role::Result);
+            let rule =
+                |id: Id| matches!(self.nodes[id], Node::Fn(it) if it.kind == tree::FnKind::Rule);
+            let role = match self.ctx.owner {
+                Some(id) if rule(id) => Role::Rule,
+                _ => Role::Result,
+            };
+            return self.value(tree, &result, role);
         };
         if let Tree::If { .. } | Tree::Match { .. } = &tree.kind {
             let value = self.infer(tree, Some(&result));
@@ -1010,6 +1100,7 @@ impl<'a> Checker<'a> {
         });
         let id = self.ctx.locals.len() - 1;
         self.ctx.visible.push(id);
+        self.mark_found(name.span, super::names::Found::Local(id));
         Some(id)
     }
 
@@ -1098,8 +1189,16 @@ impl<'a> Checker<'a> {
                 }
                 let local = self.place(&it.name, ty.clone(), LocalKind::State);
                 if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
+                    if let Some(old) = it.was.iter().find(|old| old.turn.is_some()) {
+                        self.error(
+                            "E078",
+                            old.path.span,
+                            "A `saved` in a view can't be made from one of another type",
+                            "leave out the `was`, and it starts anew. One in a file or a scope can be made from an old one",
+                        );
+                    }
                     let own = self.full_path(owner);
-                    let was = it.was.iter().map(|path| match path.names.as_slice() {
+                    let was = it.was.iter().map(|old| match old.path.names.as_slice() {
                         [name] => format!("{own}.{}", name.text),
                         names => {
                             let names = names.iter().map(|name| &*name.text);
@@ -2042,6 +2141,17 @@ impl<'a> Checker<'a> {
             .note(file, place, format!("`{name}` is declared here"));
             return false;
         }
+        if self.rules.contains_key(&id) {
+            self.error(
+                "E036",
+                span,
+                format!("`{shown}` has rules, so its fields can't be set"),
+                format!(
+                    "make another record, which looks at them: `{shown} {{ ..old, {name}: .. }}`"
+                ),
+            );
+            return false;
+        }
         if key {
             self.error(
                 "E033",
@@ -2132,6 +2242,7 @@ impl<'a> Checker<'a> {
         if let Tree::Name(name) = &tree.kind
             && name == "open"
         {
+            self.mark(tree.span, || Means::Word(ON_OPEN));
             return (Event::Open, Type::Nil);
         }
         if let Tree::Member { of, name } = &tree.kind
@@ -2201,6 +2312,7 @@ impl<'a> Checker<'a> {
         let Some(id) = found else {
             return self.member_of(of, name, span);
         };
+        self.mark(name.span, || Means::Decl(id));
         let DeclKind::Fn(function) = &self.decls[id].kind else {
             return wrong(span);
         };
@@ -2229,6 +2341,7 @@ impl<'a> Checker<'a> {
         let call = Call {
             to: Target::Decl(id),
             inputs: vec![Some(of)],
+            names: vec![],
             of: opens.iter().map(|ty| self.known(ty)).collect(),
             scope: None,
             looks: vec![],

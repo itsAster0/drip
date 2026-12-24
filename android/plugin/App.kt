@@ -200,13 +200,36 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 }
 
-/** A view that a plugin brings, for `phone("Map", data: ..)`. All of it is called on the main thread. */
+/**
+ * A view that a plugin brings. For `phone("Map", place: place, moved: moved)` in its script `drip native` writes a `MapView` on top of this,
+ * with `fun show(place: String, moved: (Long) -> Unit)`. All of it is called on the main thread.
+ *
+ * A function that it gets can be called on any thread. It does nothing any more once the script has given another one in its place, or
+ * the view is gone.
+ */
 interface PhoneView {
     val view: View
-
-    /** What the script gives it, first and each time that it's another text. */
-    fun data(data: String)
 }
+
+/**
+ * One that a script gives other views, as in `phone("Sheet") { .. }`. Its `SheetView` stands on top of this.
+ *
+ * Drip owns the size and what is inside. The plugin owns where that is and what happens around it.
+ */
+interface PhoneBox : PhoneView {
+    /**
+     * Gets all of them as one view, once, before the first `show`. The plugin puts it somewhere into [view], and may move it, clip it and take it
+     * out for a while. It's as large as the part, and nobody else changes its place, its scale or how clear it is. The engine takes it away
+     * at the end.
+     */
+    fun content(view: View)
+}
+
+/** A native view that was made, what puts other views into it, and what gives it the values of a script. */
+class Shown(val view: View, val content: ((View) -> Unit)? = null, val show: (Slots) -> Unit)
+
+/** Calls a function of a script by its number. On any thread. */
+typealias Caller = (function: Long, inputs: Slots) -> Unit
 
 /** All plugins in Kotlin of an app. `drip native` writes the class. */
 abstract class Plugins(val app: App) {
@@ -220,7 +243,7 @@ abstract class Plugins(val app: App) {
     open fun words(words: List<Word>) {}
 
     /** The native views, by their plugin and class, such as `maps.Map`. */
-    abstract val views: Map<String, (App) -> PhoneView>
+    abstract val views: Map<String, (App, Caller) -> Shown>
 
     /** Nobody waits for this call any more. */
     fun cancelled(call: Long) = app.cancelled(call)

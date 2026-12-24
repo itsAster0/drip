@@ -107,7 +107,7 @@ pub struct State {
     pub value: Expr,
     /// `for query`: starts again when this changes.
     pub restart: Option<Expr>,
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
 }
 
 #[derive(Clone, Debug)]
@@ -119,7 +119,21 @@ pub struct Source {
     pub value: Expr,
     pub fresh_for: Option<Expr>,
     pub keep_for: Option<Expr>,
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
+}
+
+/// `was app.dark: bool => if dark { .Dark } else { .Light }`: a name from before, and what makes the value of now when it had another type.
+#[derive(Clone, Debug)]
+pub struct Was {
+    pub path: Path,
+    pub turn: Option<Turn>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Turn {
+    /// The old value. There is always one, with the last part of the old name.
+    pub inputs: Vec<Field>,
+    pub body: Block,
 }
 
 #[derive(Clone, Debug)]
@@ -128,7 +142,7 @@ pub struct Scope {
     pub inputs: Vec<Field>,
     pub within: Option<Path>,
     /// `was User, app.Login`: names from before, for what is `saved` in it. The last one comes first.
-    pub was: Vec<Path>,
+    pub was: Vec<Was>,
     /// `State`, `Source`, `On` and `Word`.
     pub items: Vec<Item>,
 }
@@ -156,6 +170,12 @@ pub struct Generic {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum FnKind {
     Plain,
+    /// [`Rule::test`]
+    Rule,
+    /// [`Rule::broken`]
+    RuleText,
+    /// [`Rules::sure`], where `fail` is a bug
+    Sure,
     /// `single fn`
     Single,
     /// `word fn`
@@ -180,6 +200,37 @@ pub struct Type {
     pub name: Name,
     pub generics: Vec<Generic>,
     pub kind: TypeKind,
+    /// What each of its records keeps to.
+    pub rules: Option<Box<Rules>>,
+    /// Each gives the default of a field that has one, for what is made for the type. Nobody can call them by their names.
+    pub defaults: Vec<(usize, Fn)>,
+}
+
+/// The `tr` of the language, for texts that the compiler wraps in it. The app can have something else with that name.
+pub const TRANSLATED: &str = "the tr";
+
+/// The rules of a type, and the functions that the reader writes for them. Nobody can call those by their names.
+#[derive(Clone, Debug)]
+pub struct Rules {
+    pub each: Vec<Rule>,
+    /// Takes a new record, and gives it or the text of the first rule that it breaks.
+    pub keeps: Fn,
+    /// The same for a `let` of a file, where a broken rule is a mistake that the build tells.
+    pub sure: Fn,
+}
+
+/// `rule back > leave, "Come back after you leave"`
+#[derive(Clone, Debug)]
+pub struct Rule {
+    pub span: Span,
+    /// Its text, as it's written
+    pub text: String,
+    /// The places of the fields that it names, in its order. Its text belongs to the first one.
+    pub fields: Vec<usize>,
+    /// Takes these fields, and gives whether they keep to it. It's apart from the text, which depends on the language of the user.
+    pub test: Fn,
+    /// Takes these fields, and gives the text when the rule is broken.
+    pub broken: Fn,
 }
 
 #[derive(Clone, Debug)]

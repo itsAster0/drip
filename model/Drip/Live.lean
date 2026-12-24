@@ -337,10 +337,16 @@ def Control.over (k : Control) (t : Task) (a : Answer) (ops : List Op) (out : Ou
       ops := ops ++ [.settle t.id]
       outs := [out] }
 
+/-- Its function fetches a source: **in the version that the task began in**, its scope has a state with the name of the function. What the
+newest version knows doesn't matter, because the code of the task sets the value. -/
+def Control.brings (k : Control) (t : Task) : Bool :=
+  (k.code.find? (·.1 = t.ver)).any fun c => c.2.slots.any fun x => x.name = t.fn &&
+    k.scopes.any fun s => t.scopes.head? = some s.num && s.kind = x.kind
+
 def endDone (k : Control) (t : Task) (v : Val) : Plan :=
-  k.over t (.ok v) (match t.job, t.scopes with
-    | .source name, scope :: _ => [.write t.id t.part (.slot scope name) v]
-    | _, _ => []) (.ended t.id .done v.shown)
+  k.over t (.ok v) (match t.scopes with
+    | scope :: _ => if k.brings t then [.write t.id t.part (.slot scope t.fn) v] else []
+    | [] => []) (.ended t.id .done v.shown)
 
 def endFailed (k : Control) (t : Task) : Plan := k.over t .failed [] (.ended t.id .failed none)
 

@@ -1,6 +1,7 @@
 //! Who does the work of an effect: `answer Http` in a plugin, with functions in Drip or without, and `answer Http with ..` in the app.
 
 use super::does::Asks;
+use super::marks::Means;
 use super::{Checker, Node};
 use crate::error::Note;
 use crate::tree;
@@ -29,6 +30,9 @@ impl<'a> Checker<'a> {
             })
         });
         let Some(found) = found else { return };
+        if known.is_some() {
+            self.mark_in(file, first.span, || Means::Decl(found));
+        }
         let mut plugins = (0..self.language).filter(|&at| self.files[at].from == From::Plugin);
         let plugin = match with {
             None if self.files[file].from != From::App => Some(file),
@@ -48,6 +52,9 @@ impl<'a> Checker<'a> {
             Some(with) => {
                 let name = &with.names[with.names.len() - 1];
                 let plugin = plugins.find(|&at| self.files[at].name == name.text);
+                if let Some(plugin) = plugin {
+                    self.mark_in(file, name.span, || Means::File(plugin));
+                }
                 if plugin.is_none() {
                     self.error_in(
                         file,

@@ -15,6 +15,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins. [The interface and the tests for stores](saved.md#another-store) are there | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
+| I | [More from native views](#more-from-native-views): a size of its own, and pins on a map | Designed | After version 1, once a plugin needs it |
 | | [Calls with a dot](#calls-with-a-dot) | Yes | **Built**, see the [spec](spec.md#calls-with-a-dot) |
 | | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Built**, with `.Page(0)` and `if let .AtRisk(n) = ..` |
 | | Abilities of one's own | No, until a real case needs them | |
@@ -61,7 +62,7 @@ Decided while it was built:
 | `Shape` has a map with each type once, `types`, and a field says its type by the name there | A type can contain itself, so a shape inside a shape would never end |
 | A `T` for each `Shape`: `made by copier` with two gets two | So one record can be turned into another |
 | What was made sees the names of the plugin's file, and the types it is for, also without `pub` | It stands for code of the plugin. The app gave it these types by calling it |
-| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
+| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is, unless the same `T` is in the result: its fields say it themselves | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
 | The function that writes can give a `text!`, and `fail` says why a type doesn't fit | "a `Socket` has no JSON" at the call is better than a mistake in made code |
 | Each one that is made can pause and needs an effect only as its code says | It's the rule for any function, so there was nothing to add |
 
@@ -125,10 +126,12 @@ use form.of(Outing) as outing          // `outing.Form`, `outing.Draft` ..
 use links.to(Course) as course_link    // `course_link.write(id)`, `course_link.read(link)`
 use sample.of(Outing) as samples       // `samples.one(3)`, `samples.many(20)`
 
-screen Plan() { outing.Form(Outing { place: "", days: 1 }) { new => save(new) } }
+saved draft = outing.draft()
+
+screen Plan() { outing.Form(draft) { new => save(new) } }
 ```
 
-**`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
+This one is a real plugin, see [forms](forms.md). **`form.of` runs while the app is built, gets the `Shape` of `Outing` and writes a small file.** What is `pub` in it is there as `outing.Form`, like the names of any other file.
 
 | Decision | Reason |
 |---|---|
@@ -261,6 +264,60 @@ fn pattern(of: Use) -> [UseWarning] {
 | It runs only in `drip check` and `drip fix`, and only when the app has no mistakes | So it can't stop or slow a build, a test or a release |
 | A check that has a bug, never ends or gives nonsense is the warning `time/0`, once. The app can ignore that one too | The author of the app has to know that nobody looks any more, but can't mend it |
 | `drip fix` keeps a change of a plugin only when the app still has no mistakes with it | The plugin's author can't know each place where the change goes |
+
+## More from native views
+
+A native view gets values, functions and [other views](native.md#views-inside-a-native-view). Two things are missing. Both are only designed.
+
+### A size of its own
+
+A web page or a chart knows how tall it is at a width, and Drip doesn't. Today a script has to say a height.
+
+```
+class Page(app: App) : PageView, Sized {
+    override fun show(html: String) { ..  sizes.tall(at = width, is = 1840) }
+}
+```
+
+| Decision | Reason |
+|---|---|
+| **The plugin says its height, and the engine never asks** | Android measures views only on its main thread, and layout runs on the engine's. In a fast fling the main thread waits for the engine, so an engine that waits for it too would stop both |
+| It says it for one width, in pixels. One for another width than the part has now does nothing | The part can have become wider on the way, as when the phone is turned |
+| Until then the part has the last height that it had at this width, and at first the `height` of its look or none | After a second visit nothing jumps. In a list a row that grows moves only what is below it |
+| A `height` that a script writes always counts | The rule for every part |
+| It goes the way of `pictured`, by which a picture tells its size: one event more, and no other wire | The engine knows already what to do with a size that comes late |
+| After three new heights for the same width and the same values, the engine keeps the last one and tells the developer | A page that asks how tall it is and then grows would lay out the screen in each frame |
+| Not together with a block | With one, the size comes from the content. Two owners of one size would never agree |
+
+Only a class with `Sized` gets `sizes`, and `drip native` writes nothing new. The list of a release has a mark for it, so `if has` works as before.
+
+### Many children that a native view places
+
+Pins on a map: each one is a small Drip view, and only the map knows where 12.97 north is.
+
+```
+phone("Map", centre: centre) {
+  for shop in shops { pin(shop.id, at: shop.place) { badge(shop.name) } }
+}
+
+class Map(app: App) : MapView {
+    override fun pin(key: Long, at: Spot, view: View) { .. }
+    override fun gone(key: Long) { .. }
+}
+```
+
+| Decision | Reason |
+|---|---|
+| Each child is laid out alone and is as large as its content. Then the plugin gets it with its values, `at` here | So a new pin changes no other one, and nothing has to know where it is |
+| The plugin only moves it. It never sets its size | Moving 100 views in a frame needs no layout and no engine |
+| A key says which child is which, as in `for` | A pin that stays keeps its state and its motion |
+| **The plugin says which places it shows, and only what is there gets drawn.** Scripts give the pins as a list, not as a loop that runs through all | 10,000 shops with 20 of them on the screen should cost as much as 20. It's what a `list` does with its rows |
+| A screen reader goes through them in the order of the script | The order on a map changes with each move |
+| Fingers follow the rule of a block: the innermost goes first | One rule for both |
+
+- **What to do until then:** give the map a list of values, with an `Image` for each pin, and let it draw them. For hundreds of pins that stays the better way.
+- **What has to be found out first:** how much later than its map a pin moves when both are drawn by different parts of Android, and whether anybody misses it. A map plugin that draws
+  on a surface of its own is a frame ahead of the views above it.
 
 ## Why no abilities of one's own
 

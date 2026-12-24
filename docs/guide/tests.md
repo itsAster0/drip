@@ -47,7 +47,7 @@ test "a failure keeps its kind" {
 | `happen(Push.opened, note)` | What a plugin sends: each `on Push.opened` runs, and the test waits for that. `happen(Lens.closed)` when nothing comes with it |
 | `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
 | `press("Add")` | Taps what shows this text, also a `toggle` by its label. Of several, the first from the top. `press("Pin", by: "Harbour")` takes the closest to another text: the one that shares the smallest part of the screen with it, and then the nearest |
-| `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it. Without `by`, into the first one |
+| `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it, and gives it the focus. Without `by`, into the first one |
 | `shows("text")` | Whether the screen shows it, also as a part of a longer text or in a toast |
 | `calls(f)` | How often `f` was called, also when an `else undo` took everything else back |
 | `earlier { add("Milk") }` | An earlier start of the app. Then it closed, and the test begins with what is saved. Comes first in a test |

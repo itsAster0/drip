@@ -29,6 +29,12 @@ class Slots(private val all: MutableList<Any?> = ArrayList()) {
 
     fun record(fill: (Slots) -> Unit) = add(Record(Slots().also(fill).all))
 
+    /** The number of a function, for [Caller]. */
+    fun function() = next() as Long
+
+    /** An input of a function, which takes one slot as in a list. */
+    fun <T> item(kind: Kind<T>, value: T) = apply { add(Kinds.slot(kind, value)) }
+
     fun take(count: Int) = Slots(MutableList(count) { next() })
 
     fun toList(): List<Any?> = all
@@ -153,7 +159,7 @@ object Kinds {
         else -> kind.read(Slots(mutableListOf(slot)).record())
     }
 
-    private fun <T> slot(kind: Kind<T>, value: T): Any? {
+    internal fun <T> slot(kind: Kind<T>, value: T): Any? {
         val slots = Slots().also { kind.write(value, it) }
         return when (kind.size) {
             0 -> 0L

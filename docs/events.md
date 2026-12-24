@@ -428,6 +428,9 @@ pub trait Interpreter {
     /// Runs the function that gives a field its value when it's left out, a [`Field::default`](crate::Field::default) of this
     /// version. Nothing after a bug. Each record in it is a new one.
     fn default_value(&mut self, version: u64, func: u32, engine: &mut impl Engine) -> Option<Vec<Value>>;
+    /// Runs the function of a [`Turn`](crate::Turn) of this version with what the phone kept. Nothing when that doesn't have the types, or
+    /// after a bug.
+    fn turn(&mut self, version: u64, func: u32, old: &Kept, engine: &mut impl Engine) -> Option<Kept>;
 
     // Tasks. Each has a stack of its own, until `free`
     /// A new task for a function that something outside starts. When the function is inside a scope, that is `scope`, and `inputs`

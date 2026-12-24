@@ -4,8 +4,9 @@ use captcha
 answer Http
 answer Captcha
 
-/// What a person does in a native view comes back as an event.
-pub effect Notes { on pressed: text }
-answer Notes
-
-pub view note(words: text) { phone("Note", data: words) }
+/// A view of Android's own. A tap on it tells its words.
+pub view note(words: text, pressed: (text) -> nil) { phone("Note", words: words, pressed: pressed) }
+/// Holds other views, which a finger can pull down. `low` moves them, in pixels, `clip` cuts them off at its edges, and without `there` they are out.
+pub view pull(low: int, clip: bool, there: bool, pulled: () -> nil, content: view) {
+  phone("Pull", low: low, clip: clip, there: there, pulled: pulled, height: .fill) { content() }
+}

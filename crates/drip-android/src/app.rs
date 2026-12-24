@@ -405,7 +405,7 @@ impl App {
                     Out::Log { text } => self.tell_native(SAID, &[Value::Text(text)], phone),
                     Out::Leave => self.done = true,
                     Out::Opened { .. } | Out::Closed { .. } => self.jobs.same = false,
-                    Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
+                    Out::Ended { end: End::Bug, .. } | Out::BadFirst | Out::BadTurn { .. } => {
                         for (_, failure) in self.live.vm.failures() {
                             let bug = failure.to_string();
                             phone.say(&Say::Trouble(&format!("bug {bug}")));
@@ -768,8 +768,9 @@ pub mod tests {
 
         fn write(&mut self, what: &str, by: &str) {
             let parent = |node| self.app.live.views.parent(node);
-            let typed = self.phone.window.write(what, by, parent).expect(by);
-            self.deliver(&typed);
+            for event in self.phone.window.write(what, by, parent).expect(by) {
+                self.deliver(&event);
+            }
         }
 
         pub fn shows(&self, what: &str) -> bool {

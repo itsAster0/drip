@@ -214,7 +214,9 @@ pub(super) fn add_places(
             doc: None,
             scope: Some(place.place),
             member: true,
-            was: it.was,
+            was: (it.was.into_iter())
+                .map(|name| Old { name, turn: None })
+                .collect(),
             kind: DeclKind::State {
                 saved: Some(it.place),
                 value: Value {

@@ -164,7 +164,11 @@ internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
         fun each(group: Group) {
             for (i in 0 until group.childCount) {
                 val child = group.getChildAt(i)
-                if (child is ImagePart) child.sharpen(scale) else if (child is Group) each(child)
+                when (child) {
+                    is ImagePart -> child.sharpen(scale)
+                    is Group -> each(child)
+                    is PhonePart -> child.content?.let { each(it) }
+                }
             }
         }
         each(this)

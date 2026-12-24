@@ -16,8 +16,9 @@ const VALUE: usize = 2;
 const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
-/// Whether the app gave it a `submit`, which is true or not after all other inputs.
-pub(super) const SUBMITS: usize = 15;
+/// Whether the app gave it a `submit` and a `leave`. Both are true or not, after all other inputs.
+pub(super) const SUBMITS: usize = 17;
+pub(super) const LEAVES: usize = 18;
 const PURPOSE: usize = 6;
 const MOST: usize = 7;
 const CORRECTS: usize = 8;
@@ -25,6 +26,7 @@ const CAPITALS: usize = 9;
 const ENTER: usize = 10;
 const IS_DISABLED: usize = 11;
 pub(super) const AUTOFOCUS: usize = 12;
+const ABOUT: usize = 13;
 
 /// Where a scroll and a list have the number that something follows them by.
 const SCROLL_NUMBER: usize = 3;
@@ -35,8 +37,9 @@ pub(super) const STAYS: usize = 6;
 /// Whether something that lies over the screen stands next to the part before it.
 const BESIDE: usize = 3;
 
-/// Where a button says that it's off.
+/// Where a button says that it's off, and what a screen reader calls it.
 const IS_OFF: usize = 3;
+const CALLED: usize = 4;
 
 /// The words of a text and a link, and the name of an action.
 const WORDS: usize = 2;
@@ -123,18 +126,24 @@ const ENTERS: [Enter; 6] = [
     Enter::Send,
 ];
 
+/// What is in the slots of a native view that come after this: a line for each, with the start that calls it when it's a function.
+pub(super) const STARTS: usize = 3;
+
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
-fn inputs(means: Means) -> usize {
+fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
     match means {
-        Means::Text | Means::Link | Means::Icon | Means::Image | Means::Phone => 4,
+        Means::Phone | Means::PhoneHolder => {
+            STARTS + 1 + tale.text(line, STARTS).matches('\n').count()
+        }
+        Means::Text | Means::Link | Means::Icon | Means::Image => 4,
         Means::Zoom | Means::Space | Means::Tap | Means::Themed | Means::Dressed => 3,
         Means::Above => BESIDE + 1,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
         Means::Pages => 4,
-        Means::Button => 5,
+        Means::Button => 6,
         Means::List => STAYS + 1,
-        Means::Input => SUBMITS + 1,
+        Means::Input => LEAVES + 1,
         _ => 2,
     }
 }
@@ -157,7 +166,7 @@ fn part_name(means: Means) -> &'static str {
         Means::List => "list",
         Means::Icon => "icon",
         Means::Image => "image",
-        Means::Phone => "phone",
+        Means::Phone | Means::PhoneHolder => "phone",
         Means::Above => "above",
         _ => "",
     }
@@ -193,6 +202,7 @@ impl Views {
                 name: String::new(),
                 data: vec![],
             }),
+            Means::PhoneHolder => tree.add_holder(),
             Means::Button => {
                 let node = tree.add(Kind::Box);
                 let label = tree.add_leaf(text());
@@ -381,7 +391,10 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        looks.read(&mut tale.inputs(line).skip(inputs(part.means)), &mut own);
+        looks.read(
+            &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
+            &mut own,
+        );
         let kind = match part.means {
             Means::Dressed => tale.int(line, 2),
             means => number_of(part_name(means)),
@@ -526,10 +539,15 @@ impl Views {
             let mut node = part.node;
             if part.means == Means::Button {
                 let off = tale.is_true(line, IS_OFF);
+                let called = tale.text(line, CALLED);
                 let says = Saying {
                     role: Role::Button,
                     state: if off { state::DISABLED } else { 0 },
-                    label: words.text,
+                    label: if called.is_empty() {
+                        words.text
+                    } else {
+                        called
+                    },
                     value: "",
                 };
                 tree.say(node, says).expect("it's a box");
@@ -547,7 +565,10 @@ impl Views {
                 }
                 let line = piece.line as usize;
                 let mut set = Set::NOTHING;
-                looks.read(&mut tale.inputs(line).skip(inputs(piece.means)), &mut set);
+                looks.read(
+                    &mut tale.inputs(line).skip(inputs(tale, line, piece.means)),
+                    &mut set,
+                );
                 let kind = number_of(part_name(piece.means));
                 looks.fill(&mut set, inside.theme, kind, tale.int(line, 1), now);
                 let worn = Worn {
@@ -624,6 +645,18 @@ impl Views {
             };
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
+            let label = tale.text(line, ABOUT);
+            let says = (!label.is_empty()).then_some(Saying {
+                role: Role::None,
+                state: 0,
+                label,
+                value: "",
+            });
+            let good = match says {
+                Some(says) => tree.say(field, says),
+                None => tree.set_says(field, None),
+            };
+            good.expect("it's a field");
         }
         if matches!(part.means, Means::Icon | Means::Image) {
             let name = tale.text(line, 2);
@@ -656,14 +689,6 @@ impl Views {
                 tree.say(part.node, says)
             };
             good.expect("it's a picture");
-        }
-        if part.means == Means::Phone {
-            let view = Content::Phone {
-                name: tale.text(line, 2).to_owned(),
-                data: tale.text(line, 3).as_bytes().to_vec(),
-            };
-            let good = tree.set_content(part.node, view);
-            good.expect("it's a native view");
         }
         if part.means == Means::Above {
             let says = Saying {

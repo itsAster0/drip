@@ -10,9 +10,10 @@
 
 use crate::build::{Built, build_let, build_to_run};
 use crate::check::walk::{Part, each_expr};
-use crate::check::{Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_with};
+use crate::check::{Ask, Checked, LANGUAGE, Of, Seen, Source, Written, check_with, names_to_make};
 use crate::error::{Error, Note, Span};
 use crate::ir::Place;
+use crate::memo::{self, read_once};
 use crate::texts::escaped;
 use crate::tree::{FnKind, ItemKind, UseMade};
 use crate::typed::*;
@@ -56,7 +57,7 @@ struct Want {
 
 /// Where the app asks for something, also when that is only because of something else that was made.
 #[derive(Clone)]
-struct Asked {
+pub(crate) struct Asked {
     file: usize,
     span: Span,
 }
@@ -72,82 +73,140 @@ impl Asked {
 
 /// Checks a whole app, has all functions made that it needs, and works out each `let` of a file.
 pub fn check_and_make(sources: &[Source], run: Runs) -> Checked {
-    let mut written: Vec<Written> = vec![];
-    let mut asked: Vec<Asked> = vec![];
-    loop {
-        let mut checked = check_with(sources, &written);
-        let mut errors = vec![];
-        if let Some((app, asks)) = checked.open.take() {
-            let (some, wants) = names_wanted(&app, &asks, sources, &mut written);
-            if !wants.is_empty() {
-                let roots: Vec<Asked> = wants.iter().map(Asked::by).collect();
-                let (new, wrong) = make(&app, sources, &written, &wants, &roots, run);
-                asked.extend(roots);
-                written.extend(new);
-                errors = wrong;
-            }
-            if (some || !wants.is_empty()) && errors.is_empty() {
-                continue;
-            }
-            // Nothing is wrong, and still none of them can be the first.
-            if errors.is_empty() && checked.errors.iter().all(|it| it.warning) {
-                errors.extend(asks.iter().map(in_circle));
-            }
-        }
-        let mut wants = vec![];
-        if let Some(app) = &mut checked.app
-            && app.has_makers()
-        {
-            app.exact = exact(app);
-            let known = written.iter().enumerate();
-            let known = known.map(|(at, it)| (&*it.name, sources.len() + at));
-            (app.made, wants) = wanted(app, &known.collect());
-        }
-        let root = |want: &Want| match want.file.checked_sub(sources.len()) {
-            Some(at) if at < asked.len() => asked[at].clone(),
-            _ => Asked::by(want),
-        };
-        if let Some(app) = &checked.app
-            && !wants.is_empty()
-        {
-            let roots: Vec<Asked> = wants.iter().map(root).collect();
-            let endless = wants.iter().position(|it| {
-                it.types
-                    .iter()
-                    .any(|it| matches!(it, Of::Type(ty) if has_many_parts(ty)))
-            });
-            if let Some(at) = endless {
-                errors.push(never_ends(&wants[at], &roots[at], app));
-            } else {
-                let (new, wrong) = make(app, sources, &written, &wants, &roots, run);
-                asked.extend(roots);
-                written.extend(new);
-                if wrong.is_empty() {
-                    continue;
+    check_types(sources, run).finish(run)
+}
+
+/// The first and longest part of [`check_and_make`]: names and types.
+pub fn check_types<'a>(sources: &'a [Source<'a>], run: Runs) -> Begun<'a> {
+    let (written, asked) = make_names(sources, run);
+    let checked = check_with(sources, &written);
+    Begun {
+        sources,
+        checked,
+        written,
+        asked,
+    }
+}
+
+/// An app that has its types, and not yet what is made for them.
+pub struct Begun<'a> {
+    sources: &'a [Source<'a>],
+    checked: Checked,
+    written: Vec<Written>,
+    asked: Vec<Asked>,
+}
+
+impl Begun<'_> {
+    /// Whether nothing was wrong until here. Otherwise the rest finds nothing that is worth waiting for.
+    pub fn is_good(&self) -> bool {
+        self.checked.app.is_some()
+    }
+
+    /// What is wrong so far.
+    pub fn errors(&self) -> &[Error] {
+        &self.checked.errors
+    }
+
+    pub fn finish(self, run: Runs) -> Checked {
+        let Begun {
+            sources,
+            mut checked,
+            mut written,
+            mut asked,
+        } = self;
+        loop {
+            if let Some(errors) = one_round(sources, &mut checked, &mut written, &mut asked, run) {
+                if !errors.is_empty() {
+                    checked.app = None;
+                    checked.errors.extend(errors);
                 }
-                errors = wrong;
+                add_reasons(sources, &mut checked, &written, &asked);
+                checked.made = written;
+                return checked;
             }
-        } else if let Some(app) = &mut checked.app {
-            errors = work_out(app, run);
+            checked = check_with(sources, &written);
         }
-        if !errors.is_empty() {
-            checked.app = None;
-            checked.errors.extend(errors);
+    }
+}
+
+/// Makes what is missing, or gives what else is wrong when that's the end.
+fn one_round(
+    sources: &[Source],
+    checked: &mut Checked,
+    written: &mut Vec<Written>,
+    asked: &mut Vec<Asked>,
+    run: Runs,
+) -> Option<Vec<Error>> {
+    let mut errors = vec![];
+    if let Some((app, asks)) = checked.open.take() {
+        let (some, wants) = names_wanted(&app, &asks, sources, written);
+        if !wants.is_empty() {
+            let roots: Vec<Asked> = wants.iter().map(Asked::by).collect();
+            let (new, wrong) = make(&app, sources, written, &wants, &roots, run);
+            asked.extend(roots);
+            written.extend(new);
+            errors = wrong;
         }
-        for error in &mut checked.errors {
-            if let Some(at) = error.file.checked_sub(sources.len())
-                && let Some(from) = asked.get(at)
-            {
-                let (name, home) = (&written[at].name, name_of(sources, written[at].home));
-                error.notes.push(Note {
-                    file: from.file,
-                    span: from.span,
-                    message: format!("`{home}` made `{name}` for this. `drip expand` shows it"),
-                });
+        if (some || !wants.is_empty()) && errors.is_empty() {
+            return None;
+        }
+        // Nothing is wrong, and still none of them can be the first.
+        if errors.is_empty() && checked.errors.iter().all(|it| it.warning) {
+            errors.extend(asks.iter().map(in_circle));
+        }
+    }
+    let mut wants = vec![];
+    if let Some(app) = &mut checked.app
+        && app.has_makers()
+    {
+        app.exact = exact(app);
+        let known = written.iter().enumerate();
+        let known = known.map(|(at, it)| (&*it.name, sources.len() + at));
+        (app.made, wants) = wanted(app, &known.collect());
+    }
+    let root = |want: &Want| match want.file.checked_sub(sources.len()) {
+        Some(at) if at < asked.len() => asked[at].clone(),
+        _ => Asked::by(want),
+    };
+    if let Some(app) = &checked.app
+        && !wants.is_empty()
+    {
+        let roots: Vec<Asked> = wants.iter().map(root).collect();
+        let endless = wants.iter().position(|it| {
+            it.types
+                .iter()
+                .any(|it| matches!(it, Of::Type(ty) if has_many_parts(ty)))
+        });
+        if let Some(at) = endless {
+            errors.push(never_ends(&wants[at], &roots[at], app));
+        } else {
+            let (new, wrong) = make(app, sources, written, &wants, &roots, run);
+            asked.extend(roots);
+            written.extend(new);
+            if wrong.is_empty() {
+                return None;
             }
+            errors = wrong;
         }
-        checked.made = written;
-        return checked;
+    } else if let Some(app) = &mut checked.app {
+        errors = work_out(app, run);
+    }
+    Some(errors)
+}
+
+/// A mistake in what was made says what it was made for.
+fn add_reasons(sources: &[Source], checked: &mut Checked, written: &[Written], asked: &[Asked]) {
+    for error in &mut checked.errors {
+        if let Some(at) = error.file.checked_sub(sources.len())
+            && let Some(from) = asked.get(at)
+        {
+            let (name, home) = (&written[at].name, name_of(sources, written[at].home));
+            error.notes.push(Note {
+                file: from.file,
+                span: from.span,
+                message: format!("`{home}` made `{name}` for this. `drip expand` shows it"),
+            });
+        }
     }
 }
 
@@ -155,20 +214,21 @@ fn name_of<'a>(sources: &[Source<'a>], home: Option<usize>) -> &'a str {
     home.and_then(|at| sources.get(at)).map_or("", |it| it.name)
 }
 
-/// Only the names that files ask for with `use form.of(Outing) as outing`, for a question about one place. What is wrong with them doesn't
-/// matter for it.
-pub(crate) fn make_names(sources: &[Source], run: Runs) -> Vec<Written> {
-    let mut written = vec![];
-    while let Some((app, asks)) = check_with(sources, &written).open {
+/// The names that files ask for with `use form.of(Outing) as outing`, and who asked for them. It stops when something is wrong with one: the
+/// whole check says what.
+pub(crate) fn make_names(sources: &[Source], run: Runs) -> (Vec<Written>, Vec<Asked>) {
+    let (mut written, mut asked) = (vec![], vec![]);
+    while let Some((app, asks)) = names_to_make(sources, &written) {
         let (some, wants) = names_wanted(&app, &asks, sources, &mut written);
         let roots: Vec<Asked> = wants.iter().map(Asked::by).collect();
         let (new, wrong) = make(&app, sources, &written, &wants, &roots, run);
         if !wrong.is_empty() || new.is_empty() && !some {
             break;
         }
+        asked.extend(roots);
         written.extend(new);
     }
-    written
+    (written, asked)
 }
 
 /// Finds what can be written for each `use form.of(Outing) as outing` that has no names yet. Says whether some of them only had to be
@@ -579,9 +639,14 @@ impl<'a> Shapes<'a> {
             Type::Map(key, of) => format!(".Map({}, {})", one(self, key), one(self, of)),
             Type::Named(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::New(of) => format!(".New({})", one(self, of)),
-                DeclKind::Record { fields, key, .. } if self.app.path(*id) != "Source" => {
+                DeclKind::Record {
+                    fields,
+                    key,
+                    defaults,
+                    ..
+                } if self.app.path(*id) != "Source" => {
                     let types: Vec<Type> = fields.iter().map(|it| it.ty.fill(*id, of)).collect();
-                    before += &self.fields(*id, fields, &types, *key);
+                    before += &self.fields(*id, fields, &types, *key, defaults);
                     inside.extend(types);
                     ".Record(fields)".into()
                 }
@@ -622,21 +687,63 @@ impl<'a> Shapes<'a> {
     }
 
     /// The fields of a record, or the inputs of a screen, with their types.
-    fn fields(&self, of: Id, fields: &[Input], types: &[Type], key: Option<usize>) -> String {
+    fn fields(
+        &self,
+        of: Id,
+        fields: &[Input],
+        types: &[Type],
+        key: Option<usize>,
+        defaults: &[(usize, Id)],
+    ) -> String {
+        let otherwise = |at: usize| {
+            let mut all = defaults.iter();
+            Some(all.find(|it| it.0 == at)?.1)
+        };
         let mut out = "  var fields: [ShapeField] = []\n".to_string();
         for (at, (field, ty)) in fields.iter().zip(types).enumerate() {
             let default = field.default.get();
             let default = default.map(|body| self.source(of, body.block.span));
             out += &format!(
-                "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {} }})\n",
+                "  fields.push(ShapeField {{ name: {}, outside: {}, type: {}, default: {}, key: {}, otherwise: {} }})\n",
                 quoted(&field.name),
                 quoted(field.outside.as_ref().unwrap_or(&field.name)),
                 quoted(self.name(ty)),
                 default.map_or("nil".into(), quoted),
                 key == Some(at),
+                otherwise(at).map_or("nil".into(), |id| quoted(self.hidden(of, id) + "()")),
             );
         }
         out
+    }
+
+    /// The name of a function that the compiler wrote for a type.
+    fn hidden(&self, of: Id, id: Id) -> String {
+        let file = module(self.app, self.app.decls[of].file);
+        format!("{file}.{}", made_name(&self.app.decls[id].name))
+    }
+
+    /// The rules of a type, as they stand in its shape.
+    fn rules(&self, of: &Type) -> Option<String> {
+        let Type::Named(id, _) = of else { return None };
+        let DeclKind::Record {
+            fields,
+            rules: Some(rules),
+            ..
+        } = &self.app.decls[*id].kind
+        else {
+            return None;
+        };
+        let each = rules.each.iter().map(
+            |RuleOf {
+                 fields: at, broken, ..
+             }| {
+                let names = at.iter().map(|&at| quoted(&fields[at].name));
+                let names = names.collect::<Vec<_>>().join(", ");
+                let broken = quoted(self.hidden(*id, *broken));
+                format!("ShapeRule {{ fields: [{names}], broken: {broken} }}")
+            },
+        );
+        Some(each.collect::<Vec<_>>().join(", "))
     }
 
     fn source(&self, id: Id, span: Span) -> &str {
@@ -656,7 +763,7 @@ impl<'a> Shapes<'a> {
                     && let DeclKind::Screen(it) = &self.app.decls[*id].kind
                 {
                     let answer = types.pop().map_or(String::new(), |it| self.name(&it));
-                    let fields = self.fields(*id, &it.inputs, &types, None);
+                    let fields = self.fields(*id, &it.inputs, &types, None, &[]);
                     let kind = format!(".Screen(fields, {})", quoted(answer));
                     self.add_kind(name.clone(), vec![], &fields, &kind);
                 }
@@ -664,15 +771,23 @@ impl<'a> Shapes<'a> {
             }
         };
         let mut body = "  var types: [text: ShapeKind] = [:]\n".to_string();
+        let mut ruled = String::new();
         for ty in all {
             let name = self.name(&ty);
             let kind = self.numbers[&name].0;
             body += &format!("  types[{}] = kind_{kind}()\n", quoted(&name));
+            if let Some(rules) = self.rules(&ty) {
+                ruled += &format!("  rules[{}] = [{rules}]\n", quoted(&name));
+            }
+        }
+        let rules = if ruled.is_empty() { "[:]" } else { "rules" };
+        if !ruled.is_empty() {
+            body += &format!("  var rules: [text: [ShapeRule]] = [:]\n{ruled}");
         }
         let kind = self.numbers[&name].0;
         self.out += &format!(
-            "fn shape_{number}() -> Shape {{\n{body}  return Shape {{ name: {}, kind: kind_{kind}(), types }}\n}}\n",
-            quoted(&name)
+            "fn shape_{number}() -> Shape {{\n{body}  return Shape {{ name: {}, kind: kind_{kind}(), types, rules: {rules} }}\n}}\n",
+            quoted(&name),
         );
     }
 
@@ -711,8 +826,27 @@ impl<'a> Shapes<'a> {
             name: decl.name.clone(),
             file: decl.file,
         };
-        if decl.file != self.home && decl.file < self.texts.len() && !sees.contains(&one) {
+        let own = decl.file == self.home;
+        if !own && decl.file < self.texts.len() && !sees.contains(&one) {
             sees.push(one);
+        }
+        if let DeclKind::Record {
+            rules, defaults, ..
+        } = &decl.kind
+        {
+            let each = rules.iter().flat_map(|it| &it.each);
+            // The second one calls the first.
+            let each = each.flat_map(|it| [it.test, it.broken]);
+            for id in each.chain(defaults.iter().map(|it| it.1)) {
+                let one = Seen {
+                    module: module(self.app, decl.file),
+                    name: made_name(&self.app.decls[id].name),
+                    file: decl.file,
+                };
+                if !sees.contains(&one) {
+                    sees.push(one);
+                }
+            }
         }
     }
 }
@@ -763,6 +897,74 @@ fn never_ends(want: &Want, root: &Asked, app: &App) -> Error {
     error.message =
         format!("What is made for `{name}` needs it for a new type each time, which never ends");
     error
+}
+
+/// Why a function wrote nothing.
+enum Wrong {
+    Checked(Error),
+    Refused(String),
+    Stopped(Stopped),
+}
+
+/// What each function writes for its types. `some` are the files that this takes, and the first one of `around` calls them.
+fn bodies(
+    some: &[Source],
+    around: &[Written],
+    wants: &[(usize, &Want)],
+    run: Runs,
+    wrong: &mut dyn FnMut(Wrong, usize),
+) -> Vec<Option<String>> {
+    let first = wants[0].0;
+    let checked = check_with(some, around);
+    let Some(alone) = &checked.app else {
+        let all = checked.errors.into_iter().filter(|it| !it.warning);
+        all.for_each(|error| wrong(Wrong::Checked(error), first));
+        return vec![];
+    };
+    let start = |at: usize| {
+        let name = format!("make_{at}");
+        let there = |it: &Decl| it.file == some.len() && it.name == name;
+        alone
+            .decls
+            .iter()
+            .position(there)
+            .expect("it was just written")
+    };
+    let starts: Vec<Id> = wants.iter().map(|it| start(it.0)).collect();
+    let built = match build_to_run(alone, &starts) {
+        Ok(built) => built,
+        Err(all) => {
+            all.into_iter()
+                .for_each(|error| wrong(Wrong::Checked(error), first));
+            return vec![];
+        }
+    };
+    let mut bodies = vec![];
+    for (&(at, _), start) in wants.iter().zip(&built.runs) {
+        let body = match &start.func {
+            Err(all) => {
+                all.iter()
+                    .for_each(|error| wrong(Wrong::Checked(error.clone()), at));
+                None
+            }
+            Ok(_) => match run(&built, &start.start) {
+                Ok(given) => match written(&given).strip_prefix('=') {
+                    Some(body) => Some(body.to_string()),
+                    None => {
+                        let why = written(&given).trim_start_matches('!').to_string();
+                        wrong(Wrong::Refused(why), at);
+                        None
+                    }
+                },
+                Err(stopped) => {
+                    wrong(Wrong::Stopped(stopped), at);
+                    None
+                }
+            },
+        };
+        bodies.push(body);
+    }
+    bodies
 }
 
 /// Lets all of these be written. What was written is there also when something is wrong with it, to be shown.
@@ -828,7 +1030,6 @@ fn make(
         };
         let mut around = vec![caller];
         around.extend(names_for(&files, sources.len(), before));
-        let checked = check_with(&some, &around);
         // A place in the file that calls it says nothing to anyone.
         let back = |mut error: Error, at: usize| {
             let Some(&file) = files.get(error.file) else {
@@ -842,58 +1043,36 @@ fn make(
                 .for_each(|note| note.file = files[note.file]);
             error
         };
-        let Some(alone) = &checked.app else {
-            let wrong = checked.errors.into_iter().filter(|it| !it.warning);
-            errors.extend(wrong.map(|error| back(error, here[0].0)));
-            continue;
-        };
-        let start = |at: usize| {
-            let name = format!("make_{at}");
-            let there = |it: &Decl| it.file == files.len() && it.name == name;
-            alone
-                .decls
-                .iter()
-                .position(there)
-                .expect("it was just written")
-        };
-        let starts: Vec<Id> = here.iter().map(|it| start(it.0)).collect();
-        let built = match build_to_run(alone, &starts) {
-            Ok(built) => built,
-            Err(all) => {
-                errors.extend(all.into_iter().map(|error| back(error, here[0].0)));
-                continue;
-            }
-        };
-        for (&(at, want), start) in here.iter().zip(&built.runs) {
-            if let Err(all) = &start.func {
-                errors.extend(all.iter().map(|error| back(error.clone(), at)));
-                continue;
-            }
-            let body = match run(&built, &start.start) {
-                Ok(given) => match written(&given).strip_prefix('=') {
-                    Some(body) => body.to_string(),
-                    None => {
-                        errors.push(not_made(
-                            want,
-                            &roots[at],
-                            app,
-                            written(&given).trim_start_matches('!'),
-                        ));
-                        continue;
-                    }
-                },
-                Err(stopped) => {
-                    let mut error = not_made(want, &roots[at], app, &stopped.why);
-                    let place = stopped.place.filter(|it| it.file < files.len());
-                    if let Some(place) = place {
-                        let maker = &app.decls[want.maker].name;
-                        let message = format!("`{maker}` stopped here");
-                        error.note(files[place.file], place.span, message);
-                    }
-                    errors.push(error);
-                    continue;
+        let mark = memo::mark(&(&some, &around));
+        let bodies = match memo::written(mark) {
+            Some(texts) => texts.iter().cloned().map(Some).collect(),
+            None => {
+                let before = errors.len();
+                let bodies = bodies(&some, &around, &here, run, &mut |error, at| {
+                    errors.push(match error {
+                        Wrong::Checked(error) => back(error, at),
+                        Wrong::Refused(why) => not_made(&wants[at], &roots[at], app, &why),
+                        Wrong::Stopped(stopped) => {
+                            let want = &wants[at];
+                            let mut error = not_made(want, &roots[at], app, &stopped.why);
+                            let place = stopped.place.filter(|it| it.file < files.len());
+                            if let Some(place) = place {
+                                let maker = &app.decls[want.maker].name;
+                                let message = format!("`{maker}` stopped here");
+                                error.note(files[place.file], place.span, message);
+                            }
+                            error
+                        }
+                    });
+                });
+                if errors.len() == before {
+                    memo::keep_written(mark, bodies.iter().flatten());
                 }
-            };
+                bodies
+            }
+        };
+        for (&(at, want), body) in here.iter().zip(bodies) {
+            let Some(body) = body else { continue };
             let sees = shapes.sees(&want.types);
             let text = match want.of {
                 Some(of) => {
@@ -1106,8 +1285,8 @@ pub(crate) fn used_by(sources: &[Source], home: usize) -> Vec<usize> {
     let mut files = vec![home];
     let mut at = 0;
     while at < files.len() {
-        for item in crate::read(sources[files[at]].text).file.items {
-            if let ItemKind::Use(name) | ItemKind::UseMade(UseMade { file: name, .. }) = item.kind
+        for item in &read_once(sources[files[at]].text).file.items {
+            if let ItemKind::Use(name) | ItemKind::UseMade(UseMade { file: name, .. }) = &item.kind
                 && let Some(file) = sources.iter().position(|it| it.name == name.text)
                 && !files.contains(&file)
             {
@@ -1139,6 +1318,7 @@ fn header(app: &App, id: Id, types: &[Of], shapes: &mut Shapes) -> String {
         private |= inside.any(|ty| matches!(ty, Type::Private(_)));
         inputs.push(format!("{}: {}", input.name, shapes.name(&ty)));
     }
+    private &= !function.tells_private();
     let hide = |ty: Type| if private { Type::private(ty) } else { ty };
     let result = match function.result.fill(id, &types) {
         Type::Nil => Type::Nil,

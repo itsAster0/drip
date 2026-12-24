@@ -1,5 +1,6 @@
 //! Operators, choices and failing.
 
+use super::marks::Means;
 use super::values::{Role, a, capital, expr, wrong};
 use super::{Checker, Node, all_of, count};
 use crate::error::Span;
@@ -919,14 +920,15 @@ impl<'a> Checker<'a> {
                 case.map(|(case, _)| Pattern {
                     case: Some(case),
                     names,
-                    test,
+                    test: test.map(Box::new),
                 })
             }
         };
         if let Some(test) = test {
             let test = self.condition(test);
             if let Some(done) = &mut done {
-                done.test = Some(self.both(done.test.take(), test));
+                let first = done.test.take().map(|first| *first);
+                done.test = Some(Box::new(self.both(first, test)));
             }
         }
         if let Some(test) = done.as_ref().and_then(|done| done.test.as_ref()) {
@@ -970,6 +972,7 @@ impl<'a> Checker<'a> {
             }
             return None;
         };
+        self.mark(name.span, || Means::Case(*id, at));
         if seen.contains(&at) {
             self.error(
                 "E025",
@@ -1091,6 +1094,12 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// In a function of a type with rules for a `let` of a file, where `fail` is a bug.
+    fn is_sure(&self) -> bool {
+        let node = self.ctx.owner.map(|id| self.nodes[id]);
+        matches!(node, Some(Node::Fn(it)) if it.kind == tree::FnKind::Sure)
+    }
+
     pub fn fail(
         &mut self,
         why: &'a tree::Expr,
@@ -1104,6 +1113,7 @@ impl<'a> Checker<'a> {
         };
         let kind = match &self.ctx.result {
             Some(Type::OrError(_, kind)) => *kind,
+            _ if self.is_sure() => self.known.error,
             Some(Type::Wrong) => {
                 self.plain(why, Some(&Type::Wrong));
                 return never(ExprKind::Wrong);

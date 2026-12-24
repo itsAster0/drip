@@ -188,6 +188,42 @@ draft[0] = Course { ..draft[0], name: "New" }  // only in draft
   same name outside.
 - `==` on records asks whether they're the same record. Everything else compares by value.
 
+### Rules
+
+```
+type Outing {
+  leave: date
+  back: date
+  note: text = ""
+  rule back > leave, "Come back after you leave"
+  rule note.len <= 200, "At most 200 letters"
+}
+
+let outing = Outing { leave, back } else err { return say(err.message) }
+let longer = Outing { ..outing, back: later } else fail
+```
+
+- **Making a record of a type with a `rule` gives a `T!`**, also a changed copy. The error has the text of the first rule that is broken.
+- **Its fields can't be set later**, not even in its own file: a changed copy looks at the rules again. So whoever gets an `Outing` never has to look. A field that
+  holds another record can still change inside. A rule that names such a field belongs into the type of that record.
+- A rule names at least one field, and its text belongs to the first one: a form shows it there. The text stands right there, because translators
+  get it as if it was in a `tr("..")`. It can hold a field, as in `"At most {MOST} letters"`, or be a `tr("..", about: "..")`.
+- A rule sees the fields, each `let` of a file, and functions that only work something out. It can't read a state or pause: what is right now would be wrong later.
+- **In a `let` of a file such a record needs no `else`.** The build makes it, so a broken rule there is a mistake of the build. That is the place for samples, for tests
+  and for the first value of a `state`.
+- What the phone saved under an older rule comes back as it is. A new rule says what can be made from now on, so nobody loses anything to it, and
+  `drip release` has nothing to say. The next changed copy says what is wrong.
+- `json.decode` fails with the text and the place. Native code can get such a record, but not give one.
+- A type with `<T>` has no rules. A field can be called `rule`.
+
+| Decision | Reason |
+|---|---|
+| A `T!`, and no `is_valid` to ask | Nobody can forget it, and the message is there where it's needed. With `else` it's handled like anything else that can fail |
+| The fields can't be set | Between two that belong together, such as `leave` and `back`, the record would be wrong, and every screen that shows it would see that |
+| One text, of the first rule that is broken | For a person one thing to do is enough. A form looks at each rule by itself, see `rules` in a [`Shape`](#functions-made-from-a-type) |
+| `==` is still about the same record | A rule that somebody adds must not change what a comparison far away means |
+| A saved value isn't looked at when it's read | It would have to go, or the app couldn't start. A wrong date in an old draft is better than no draft |
+
 ## Names
 
 | Word | Meaning |
@@ -295,11 +331,13 @@ view Section(key title: text, body: view) {
 
 - A new field with a default needs nothing, and neither does a field that is gone. A default that reads a state gets what that one starts with,
   because the values from before are read first.
-- Any other change of a saved type doesn't build. Give the new value a new name.
+- Any other change of a saved type doesn't pass `drip release`. Give the new value a new name, and make it from the old one.
 - **For a new name, say the old one: `saved per_week = false was weekly`.** The value goes along, and the old line goes at once. It's the same for a
   `saved source` and for a scope: `scope Account(key id: text) was User { }`. From another file it's `was app.weekly`.
-- For another type, the new one starts with the old one: `saved view = if weekly { View.Week } else { View.Day }`. It's worked out at the first
-  start, and the old line can go later.
+- **For another type, say the old one too, and how the new value comes from it:**
+  `saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }`. It sees only the old value, and may do nothing but
+  work something out. Several names can be there, each with its type or without: `was look, dark: bool => ..`. When it has a bug, the new
+  one has its first value and the old one stays for the [next try](saved.md#a-new-type).
 - A `saved` that is gone, or has another name, file or scope, stops the release until you say that it may be lost. Then it also
   leaves the phone, once no release there can still read it.
 - Each release lists what it saves, and the build compares that with every release ever sent, because a phone can still
@@ -676,7 +714,8 @@ as in the first value of a state.
 - `page(courses) { items => }` shows a source with its loading, empty, offline and error states.
 - `tap { }` makes the part around it react to a tap.
 - `list(items) { item => .. }` builds only the rows that can be seen.
-- `input(value: name) { new => name = new }` shows a text field.
+- `input(value: name) { new => name = new }` shows a text field. `leave` is a function for when the user goes on to something else, and `about` what a screen reader calls
+  it. When `autofocus` becomes `true`, also later, the field gets the focus.
 - A view can take other views: `view Card(title: text, body: view) { text(title)  body() }`.
 
 ## Built-in parts
@@ -971,11 +1010,15 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - The name, the inputs and the result stand in the file, so everybody sees each function that exists.
 - A `Shape` has the `name` of the type, its `kind`, and `types` with the kind of every type inside, by its name. A `kind` is `.Record` with fields, `.Enum`
   with cases, `.New`, `.List`, `.Map`, `.Maybe`, `.Private`, one such as `.Int`, or `.Other` for what nobody can look into. A field
-  has its `name`, its `outside` name, its `type`, its `default` as it's written, and whether it's the `key`. The engine can get new kinds, so a `match` needs a `_`.
+  has its `name`, its `outside` name, its `type`, its `default` as it's written, and whether it's the `key`. `otherwise` is a call
+  that gives the default, since the default itself can use what only its own file sees. The engine can get new kinds, so a `match` needs a `_`.
+- `rules` has the [rules](#rules) of each type inside that has some, by its name. A rule has the names of its `fields`, and `broken` is a function that takes those and gives
+  the text or `nil`: `if let why = {rule.broken}(draft.back, draft.leave) { .. }`.
 - With `<A, B>` the function gets two shapes.
 - **What was made is checked like code by hand:** its types, private values, what it `needs` and whether it may pause. It sees what the plugin's file sees, and the type,
   also one without `pub`. It can call `row` for the types inside, also for its own.
-- The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
+- The result is private when something in an input can be, such as a field, and in a function for any type always. Only a result with the same `T` in it, such as `-> T` or
+  `-> Draft<T>`, isn't: there the fields say it themselves.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
 - `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
 
@@ -1124,7 +1167,7 @@ test "a like without network goes back" {
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
-  [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
+  [`was`](saved.md#a-new-name) can be tested. It has to be of the type that the `was` says, when that says one. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
   `every` or `at`, or that a [stand-in](#a-stand-in-for-tests) planned with `Clock.wake`. One that fails is tried again after 30 seconds, and then after twice as long each time, as Android does it.
   An `at` is a time of day, and the days of a test are in UTC.
@@ -1219,13 +1262,13 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-35 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+36 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
 | Files and functions | `use` `as` `pub` `single` |
-| Types | `type` `enum` `key` `private` `new` |
+| Types | `type` `enum` `key` `rule` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |

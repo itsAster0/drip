@@ -5,8 +5,8 @@ use super::{func, ins};
 use crate::saved::pretend::Rng;
 use drip_code::border::{Interpreter, Row, Value};
 use drip_code::{
-    Case, Checked, Effect, Field, Func, Is, Module, Op, Part, Place, Record, ScopeState, Shape,
-    Start, Type, check,
+    Case, Checked, Effect, Field, Func, Is, Module, Of, Op, Part, Place, Record, ScopeState, Shape,
+    Start, Turn, Type, Was, check,
 };
 use std::collections::HashMap;
 
@@ -77,6 +77,16 @@ pub struct Program {
     pub first: Tree,
     pub private: bool,
     pub place: Place,
+    /// Its state has another name than in an older release.
+    pub renamed: Renamed,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Renamed {
+    No,
+    Yes,
+    /// A function makes the value from the old one. It gives back what it gets, so nothing else may be different.
+    Turned,
 }
 
 const TEXTS: [&str; 5] = ["", "a", "ä", "two words", "0"];
@@ -105,7 +115,7 @@ fn any_type(rng: &mut Rng, enums: usize, deep: usize) -> Ty {
 impl Program {
     pub fn random(rng: &mut Rng) -> Self {
         let mut enums = Vec::new();
-        for (at, name) in ["Mood", "Kind", "Tree"].into_iter().enumerate() {
+        for (at, name) in ["app.Mood", "app.Kind", "app.Tree"].into_iter().enumerate() {
             let known = if at == DEEP { at + 1 } else { at };
             let mut cases = vec![(CASES[0], Vec::new())];
             for name in &CASES[1..=1 + rng.below(2)] {
@@ -122,13 +132,14 @@ impl Program {
             });
         }
         let mut new = Program {
-            records: ["Item", "Page", "Note"]
+            records: ["app.Item", "app.Page", "app.Note"]
                 .map(|name| (name, Vec::new()))
                 .into(),
             enums,
             root: any_type(rng, 3, 0),
             private: rng.percent(50),
             place: Place::ALL[rng.below(3)],
+            renamed: Renamed::No,
             first: Tree {
                 root: Val::Int(0),
                 nodes: Vec::new(),
@@ -181,6 +192,12 @@ impl Program {
         let mut new = self.clone();
         new.private = rng.percent(50);
         new.place = Place::ALL[rng.below(3)];
+        new.renamed = match rng.below(20) {
+            _ if self.renamed != Renamed::No => self.renamed,
+            0..2 => Renamed::Yes,
+            2..5 => Renamed::Turned,
+            _ => Renamed::No,
+        };
         for _ in 0..1 + rng.below(3) {
             let record = rng.below(3);
             let fields = &mut new.records[record].1;
@@ -199,13 +216,13 @@ impl Program {
                     fields[a].ty = any_type(rng, 3, 0);
                     fields[a].default = None;
                 }
-                35 => new.records[record].0 = "Other",
+                35 => new.records[record].0 = "app.Other",
                 36 => one.cases[1].0 = "other",
                 37 if one.cases.last().is_some_and(|case| case.0 != "last") => {
                     one.cases.push(("last", Vec::new()));
                 }
                 38 => one.cases[1].1.push(Ty::Int),
-                39 => one.name = "Other",
+                39 => one.name = "app.Other",
                 _ => {}
             }
         }
@@ -220,6 +237,14 @@ impl Program {
         }
         new.first = new.tree(&new.root.clone(), rng);
         new
+    }
+
+    /// What its state is called
+    pub fn name(&self) -> &'static str {
+        match self.renamed {
+            Renamed::No => "it",
+            Renamed::Yes | Renamed::Turned => "that",
+        }
     }
 
     /// A value of this type in which nothing is shared.
@@ -321,6 +346,7 @@ pub fn convert(old: &Program, new: &Program, tree: &Tree) -> Option<Tree> {
     let mut judge = Judge {
         old,
         new,
+        renamed: old.name() != new.name(),
         from: &tree.nodes,
         seen: Vec::new(),
         known: HashMap::new(),
@@ -337,6 +363,8 @@ pub fn convert(old: &Program, new: &Program, tree: &Tree) -> Option<Tree> {
 struct Judge<'a> {
     old: &'a Program,
     new: &'a Program,
+    /// Then only what is in the types counts, and not what they are called.
+    renamed: bool,
     from: &'a [Node],
     seen: Vec<(Ty, Ty)>,
     known: HashMap<usize, usize>,
@@ -356,7 +384,7 @@ impl Judge<'_> {
             | (Ty::Maybe(a), Ty::Maybe(b)) => self.fits(a, b),
             (Ty::Record(a), Ty::Record(b)) => {
                 let (old, new) = (&self.old.records[*a], &self.new.records[*b]);
-                old.0 == new.0
+                (self.renamed || old.0 == new.0)
                     && new.1.iter().all(|field| {
                         let before = old.1.iter().find(|f| f.name == field.name);
                         before.map_or(field.default.is_some(), |f| self.fits(&f.ty, &field.ty))
@@ -365,7 +393,7 @@ impl Judge<'_> {
             (Ty::Enum(a), Ty::Enum(b)) => {
                 let (old, new) = (&self.old.enums[*a], &self.new.enums[*b]);
                 let mut cases = old.cases.iter().zip(&new.cases);
-                old.name == new.name
+                (self.renamed || old.name == new.name)
                     && old.cases.len() == new.cases.len()
                     && cases.all(|(a, b)| {
                         let mut values = a.1.iter().zip(&b.1);
@@ -841,9 +869,25 @@ pub fn make(
         inputs: Vec::new(),
         results: Vec::new(),
     }];
+    if program.renamed != Renamed::No {
+        let turned = program.renamed == Renamed::Turned;
+        let func = module.funcs.len() as u32;
+        if turned {
+            // The slots of the value are its inputs, and its results.
+            let count = slots.len();
+            let mut turn = super::func(count as u8, &slots, &slots, &[ins(Op::Ret, 0, 0, 0, 0)]);
+            turn.sets = false;
+            module.funcs.push(turn);
+        }
+        module.was = vec![Was {
+            of: Of::State(0),
+            name: "it".into(),
+            turn: turned.then_some(Turn { shape: root, func }),
+        }];
+    }
     module.states = vec![ScopeState {
         scope: 0,
-        name: "it".into(),
+        name: program.name().into(),
         means: program.means(),
         saved: Some(root),
         private: program.private,

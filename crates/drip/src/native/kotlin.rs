@@ -108,7 +108,7 @@ impl Names<'_> {
     }
 }
 
-/// A file for each plugin that has a type or an effect.
+/// A file for each plugin that has a type, an effect or a native view.
 pub fn types(typed: &App, native: &Native, code: &Code) -> Vec<(String, String)> {
     let mut files = vec![];
     for (file, group) in groups(typed, native) {
@@ -127,6 +127,9 @@ pub fn types(typed: &App, native: &Native, code: &Code) -> Vec<(String, String)>
         }
         for effect in group.effects {
             interface(&mut out, &names, effect);
+        }
+        for view in group.views {
+            shows(&mut out, &names, view);
         }
         files.push((free(name, &TAKEN), out));
     }
@@ -313,10 +316,17 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
                 names.kind(ty)
             ),
         };
-        let (wakes, text) = (names.own("Wakes", "drip.plugin"), names.own("String", "kotlin"));
+        let (wakes, text) = (
+            names.own("Wakes", "drip.plugin"),
+            names.own("String", "kotlin"),
+        );
         let (input, kind, value) = match ty {
             Ty::Nil => (String::new(), "drip.plugin.Kinds.nil".into(), "Unit"),
-            _ => (format!("value: {}, ", names.ty(ty)), names.kind(ty), "value"),
+            _ => (
+                format!("value: {}, ", names.ty(ty)),
+                names.kind(ty),
+                "value",
+            ),
         };
         woken += &format!(
             "        fun {called}(wakes: {wakes}, {input}done: (why: {text}?) -> Unit) = \
@@ -327,6 +337,33 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
         "\n    /** For what Android woke the app for. `done` hears when all that the app does about it is over. */\n    companion object {{\n{woken}    }}\n"
     );
     *out += "}\n";
+}
+
+fn shows(out: &mut String, names: &Names, view: &View) {
+    let name = &view.name;
+    let ty = |input: &Input| match input {
+        Input::Value(ty) => names.ty(ty),
+        Input::Does(takes) => {
+            let takes: Vec<String> = takes.iter().map(|ty| names.ty(ty)).collect();
+            format!("({}) -> {}", takes.join(", "), names.ty(&Ty::Nil))
+        }
+    };
+    let inputs = view.inputs.iter();
+    let inputs: Vec<String> = inputs
+        .map(|(name, input)| format!("{}: {}", free(name, &TAKEN), ty(input)))
+        .collect();
+    let around = if view.holds { "PhoneBox" } else { "PhoneView" };
+    let around = names.own(around, "drip.plugin");
+    *out += &format!(
+        "\n/** The class of the view is called `{name}`. */\ninterface {name}View : {around}"
+    );
+    if !inputs.is_empty() {
+        *out += &format!(
+            " {{\n    /** What a script gives it: once, and again each time that something in it is another one. */\n    fun show({})\n}}",
+            inputs.join(", ")
+        );
+    }
+    *out += "\n";
 }
 
 /// Who does which effect, and which class is which view.
@@ -407,13 +444,38 @@ pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String 
         }
     }
     out += "            else -> return false\n        }\n        return true\n    }\n\n";
-    out += "    override val views: Map<String, (App) -> PhoneView> = mapOf(\n";
-    for (view, &file) in &code.views {
-        let class = view.split('.').next_back().unwrap_or_default();
+    out += "    override val views: Map<String, (App, Caller) -> Shown> = mapOf(\n";
+    for view in &native.views {
+        let name = format!("{}.{}", typed.files[view.file].name, view.name);
+        let made = format!("{}.{}(app)", package(view.file), view.name);
+        let inputs: Vec<String> = view.inputs.iter().map(|it| given(&names, &it.1)).collect();
+        let content = if view.holds { ", made::content" } else { "" };
+        let show = if inputs.is_empty() {
+            String::new()
+        } else {
+            format!("made.show({}) ", inputs.join(", "))
+        };
         out += &format!(
-            "        \"{view}\" to {{ {}.{class}(it) }},\n",
-            package(file)
+            "        \"{name}\" to {{ app, {} -> {made}.let {{ made -> Shown(made.view{content}) {{ {show}}} }} }},\n",
+            if show.contains("call(") { "call" } else { "_" }
         );
     }
     out + "    )\n}\n"
+}
+
+/// An input of a native view, out of the slots `it`.
+fn given(names: &Names, input: &Input) -> String {
+    let takes = match input {
+        Input::Value(ty) => return format!("it.get({})", names.kind(ty)),
+        Input::Does(takes) => takes,
+    };
+    let (mut inputs, mut puts) = (vec![], String::new());
+    for (at, ty) in takes.iter().enumerate() {
+        inputs.push(format!("v{at}: {}", names.ty(ty)));
+        puts += &format!(".item({}, v{at})", names.kind(ty));
+    }
+    format!(
+        "it.function().let {{ f -> {{ {} -> call(f, Slots(){puts}) }} }}",
+        inputs.join(", ")
+    )
 }

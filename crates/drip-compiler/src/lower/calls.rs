@@ -337,6 +337,7 @@ impl<'t> Lower<'t> {
             }
             ("date", _) => self.call_language("date_in", &[], slots, result),
             ("show", _) => self.call_language("time_text", &[], slots, result),
+            ("with", _) => self.call_language("time_with", &[], slots, result),
             ("language_all", _) => vec![self.languages()],
             ("language_forms", _) => vec![self.forms()],
             ("language_form", _) => vec![self.form_of(slots[0])],
@@ -689,6 +690,13 @@ impl<'t> Lower<'t> {
         message: Option<&'t Expr>,
         span: Span,
     ) {
+        if self.f.sure
+            && let ExprKind::Text(pieces) = &why.kind
+            && let [Piece::Text(text)] = &pieces[..]
+        {
+            self.f.place.span = span;
+            return self.stop(text.clone());
+        }
         let ty = self.ty(&why.ty);
         let mut values = vec![(why, &ty)];
         values.extend(message.map(|message| (message, &Type::Text)));

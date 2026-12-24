@@ -759,7 +759,7 @@ fn row(of: app.Day) -> text {
     );
 }
 
-const FORM: &str = include_str!("../../drip-compiler/tests/plugins/form.drip");
+const FORM: &str = include_str!("../../../plugins/form.drip");
 const LINKS: &str = include_str!("../../drip-compiler/tests/plugins/links.drip");
 const SAMPLE: &str = include_str!("../../drip-compiler/tests/plugins/sample.drip");
 
@@ -771,11 +771,12 @@ use sample.of(Outing) as samples
 type Outing { place: text, days: int, sure: bool }
 
 state planned: [Outing] = []
+state draft = outing.edit(samples.one(2))
 
 fn main() { open(Plan()) }
 
 screen Plan() {
-  outing.Form(samples.one(2)) { new =>
+  outing.Form(draft) { new =>
     planned.push(new)
     go(Detail(new.place, days: new.days))
   }
@@ -791,12 +792,12 @@ fn follow(link: text) -> text {
 
 test \"a form gives a new record when all of it is right\" {
   open(Plan())
-  check(shows(\"sure\"))
+  check(shows(\"Sure\"))
   write(\"Ooty\", by: \"place 2\")
-  write(\"two\", by: \"2\")
+  write(\"two\", by: \"Days\")
   press(\"Save\")
-  check(shows(\"days has to be a number\") && planned.len == 0)
-  write(\"3\", by: \"two\")
+  check(shows(\"Write a whole number, such as 12\") && planned.len == 0)
+  write(\"3\", by: \"Days\")
   press(\"Save\")
   check(shows(\"Ooty for 3 days\") && planned.len == 1)
 }
@@ -830,7 +831,7 @@ fn names_that_a_plugin_adds_work_on_a_screen() {
     // Who reads `outing` finds the line with it, and this shows what is behind it.
     let made = run(&["expand", "app.drip", "outing"]);
     assert!(
-        made.starts_with("// form.of<app.Outing>\n/// What was typed so far\npub type Draft {"),
+        made.starts_with("// form.of<app.Outing>\n/// An empty draft, with the defaults of the fields\npub fn draft("),
         "{made}"
     );
     assert_eq!(made, run(&["expand", "app.drip", "form.of<Outing>"]));
@@ -1392,6 +1393,59 @@ screen Secret() { text(secret) }
     );
     assert_eq!(code, 0, "{text}");
     assert!(text.ends_with("8 tests: 8 passed\n"), "{text}");
+}
+
+#[test]
+fn a_test_tries_what_makes_a_value_from_one_of_another_type() {
+    let source = r#"
+type OldNote { name: text, tags: [text] }
+type Note { name: text, tags: [text], length: int }
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+saved notes: [Note] = [] was lines: [text] => lines.map(it => Note { name: it, tags: [], length: it.len }),
+    first_notes: [OldNote] => first_notes.map(it => Note { name: it.name, tags: it.tags, length: 0 })
+saved each = 0 was count: int => div(12, count)
+scope Account(key id: int) { saved name = "" was number: int => "{number}" }
+fn main() {}
+
+test "a plain one" {
+  earlier { older("dark", true) }
+  check(theme == .Dark)
+}
+test "a record that has a new type next to it" {
+  earlier { older("first_notes", [OldNote { name: "Milk", tags: ["a"] }]) }
+  check(notes.map(it => "{it.name} {it.tags.len} {it.length}") == ["Milk 1 0"])
+}
+test "the last name counts" {
+  earlier {
+    older("first_notes", [OldNote { name: "Milk", tags: ["a"] }])
+    older("lines", ["Oats"])
+  }
+  check(notes.map(it => "{it.name} {it.length}") == ["Oats 4"])
+}
+test "it's made once" {
+  earlier { older("dark", true) }
+  earlier { theme = .Light }
+  check(theme == .Light)
+}
+test "a bug" {
+  earlier { older("count", 0) }
+  check(each == 0)
+}
+"#;
+    let (_, code, text) = drip("turned", &[("app.drip", source)], &["test", "app.drip"]);
+    assert_eq!(code, 1, "{text}");
+    assert_eq!(
+        text,
+        "passed: a plain one\n\
+         passed: a record that has a new type next to it\n\
+         passed: the last name counts\n\
+         passed: it's made once\n\
+         failed: a bug\n\
+         app.drip:8:34: Something was divided by zero\n  8 | saved each = 0 was count: int => div(12, count)\n    |                                  ^^^^^^^^^^^^^^\n  in `each was count`\n\
+         5 tests: 4 passed, 1 failed\n",
+        "{text}"
+    );
 }
 
 #[test]
@@ -2137,10 +2191,7 @@ test "one after the other, when an answer takes time" {
         "happen(Bell.mute)",
         "`Bell.mute` is a function, not an event",
     );
-    wrong(
-        "happen(1)",
-        "`1` isn't an event",
-    );
+    wrong("happen(1)", "`1` isn't an event");
     // On a phone, only the phone makes it happen.
     let app = "use bell\nfn main() { bell.ring(\"ada\") }\n";
     let files = [("a.drip", app), ("plugins/bell.drip", BELL)];

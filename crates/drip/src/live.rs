@@ -452,6 +452,11 @@ impl Jobs {
     }
 }
 
+/// A bug in what gives a state its first value, or in what makes a `saved` from one of another type.
+fn is_bad_start(out: &Out) -> bool {
+    matches!(out, Out::BadFirst | Out::BadTurn { .. })
+}
+
 /// Runs one start of an app.
 fn once(
     module: Checked,
@@ -483,7 +488,7 @@ fn once(
         meter.begin(&live, MAIN, "main()".into());
     }
     let mut own = None;
-    if !said.outs.contains(&Out::BadFirst) {
+    if !said.outs.iter().any(is_bad_start) {
         live.tick(&mut said, time.now(*now));
         own = event(&mut live, &mut said, APP, start);
     }
@@ -507,7 +512,7 @@ fn once(
     loop {
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
-        let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
+        let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
             see(&live, &window, seen);
             // The first one may have led to the others. There is none when a closed scope is used.
@@ -674,14 +679,15 @@ fn once(
                         };
                         meter.begin(&live, call, format!("{name}({}{near})", quoted(what)));
                         let parent = |node| live.views.parent(node);
-                        let event = if types {
+                        let events = if types {
                             window.write(what, by, parent)
                         } else {
-                            window.press(what, by, parent)
+                            window.press(what, by, parent).map(|event| vec![event])
                         };
-                        if let Some(event) = &event {
+                        for event in events.iter().flatten() {
                             live.deliver(&mut said, event).expect("it's there");
-                        } else {
+                        }
+                        if events.is_none() {
                             seen.missed = Some(Missed {
                                 types,
                                 what: what.clone(),
@@ -689,7 +695,7 @@ fn once(
                                 among: vec![],
                             });
                         }
-                        asked.insert(call, Asked::Found(event.is_some()));
+                        asked.insert(call, Asked::Found(events.is_some()));
                         timers.quiet(call, *now);
                     }
                     (EVENT, _) => {

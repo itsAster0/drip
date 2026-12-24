@@ -466,10 +466,18 @@ def Module.before (m : Module) (was : Was) : Option (Bool × UInt16 × String) :
   | .scope kind => (m.kind? kind.toNat).map fun s => (true, s.parent, was.name)
   | .state k => (m.states[k.toNat]?.filter (·.saved.isSome)).map fun s => (false, s.scope, was.name)
 
+/-- What makes the value of a state from one of another type only works that out. It takes the old one, and gives what the state holds. -/
+def Module.checkTurn (m : Module) (was : Was) : Bool :=
+  was.turn.all fun turn => match was.of with
+    | .scope _ => false
+    | .state k => (m.funcs[turn.func.toNat]?).any fun f =>
+      !f.pauses && !f.sets && !f.inside && (m.slotsOf turn.shape).any (m.sameTypes (f.regs.extract 0 f.inputs.toNat)) &&
+      (m.states[k.toNat]?.bind fun state => m.funcs[state.first.toNat]?).any fun first => m.sameTypes f.results first.results
+
 /-- Right inside one scope, no two kinds of scopes have the same name, and no two states. A name from before counts too, so the
 engine never finds the value of another one under it. -/
 def Module.checkNames (m : Module) : Bool :=
-  m.was.all (fun was => (m.before was).isSome) &&
+  m.was.all (fun was => (m.before was).isSome && m.checkTurn was) &&
   apart (m.scopes.map (fun s => (true, s.parent, s.name)) ++ m.states.map (fun s => (false, s.scope, s.name)) ++
     m.was.filterMap m.before)
 

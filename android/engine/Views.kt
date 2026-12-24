@@ -1,24 +1,26 @@
 package drip.engine
 
+import android.os.Looper
+import android.view.View
 import drip.plugin.Plugins
+import drip.plugin.Slots
+import drip.renderer.PhoneBox
 import drip.renderer.PhoneMaker
-import drip.renderer.PhoneView
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
 
 /** The native views of the plugins, for `Renderer`. */
 fun Plugins.phones(): Map<String, PhoneMaker> = views.mapValues { (_, make) ->
-    { _ ->
-        val made = make(app)
-        object : PhoneView {
+    { _, call ->
+        val made = make(app) { function, inputs ->
+            // Here and now, because it can be a list that the view goes on to change.
+            val bytes = Bytes().values(inputs.toList()).take()
+            if (Looper.myLooper() == Looper.getMainLooper()) call(function, bytes) else app.main { call(function, bytes) }
+        }
+        object : PhoneBox {
             override val view = made.view
-            private var last: String? = null
-
-            override fun data(bytes: ByteBuffer) {
-                val data = ByteArray(bytes.remaining()).also(bytes::get).decodeToString()
-                // The renderer also calls this when only the size is another one.
-                if (data != last) made.data(data)
-                last = data
-            }
+            override fun content(view: View) = made.content!!(view)
+            override fun data(bytes: ByteBuffer) = made.show(Slots(bytes.order(ByteOrder.LITTLE_ENDIAN).values().toMutableList()))
         }
     }
 }

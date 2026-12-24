@@ -3,6 +3,7 @@
 use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
+use crate::native::{content, named_inputs};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
@@ -324,6 +325,26 @@ impl<'t> Lower<'t> {
             let class = class.and_then(written).unwrap_or_default();
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
             values[0] = vec![self.text_of(&class)];
+            // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
+            // start that calls it, or nothing for a value.
+            let mut lines = String::new();
+            let mut slots = vec![];
+            for (_, value) in named_inputs(call) {
+                let ty = self.ty(&value.ty);
+                let from = self.expr_as(value, &ty);
+                let is_fn = matches!(ty, Type::Fn(..));
+                for _ in &from {
+                    if is_fn {
+                        lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
+                    }
+                    lines.push('\n');
+                }
+                if is_fn {
+                    starts.push(self.call_start(&ty));
+                }
+                slots.extend(from);
+            }
+            values.extend([vec![self.text_of(&lines)], slots]);
             let place = Place {
                 span,
                 ..self.f.place
@@ -355,15 +376,21 @@ impl<'t> Lower<'t> {
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.
-            let submit = function.inputs.iter().position(|it| it.name == "submit");
-            let has = submit.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
-            from.push(self.bool(has));
+            for name in ["submit", "leave"] {
+                let at = function.inputs.iter().position(|it| it.name == name);
+                let has = at.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
+                from.push(self.bool(has));
+            }
         }
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }
+        let holds = name == "phone" && content(call).is_some();
+        let name = if holds { "holder" } else { name };
         self.tell(format!("draw.{name}"), from, starts);
-        let Some(body) = body else { return };
+        let Some(body) = body.filter(|_| name != "phone") else {
+            return;
+        };
         match call.inputs.get(body) {
             Some(Some(Expr {
                 kind: ExprKind::Small { body, .. },

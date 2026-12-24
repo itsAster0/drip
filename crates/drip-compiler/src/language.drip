@@ -38,6 +38,8 @@ pub type Shape {
   kind: ShapeKind
   /// The same for all types inside, also those inside these, by their names. This one is among them.
   types: [text: ShapeKind]
+  /// By the name of each type in `types` that has rules, in their order. Making one of its records gives a `T!`.
+  rules: [text: [ShapeRule]]
 }
 pub enum ShapeKind {
   Nil, Bool, Int, Num, Text, Duration, Time, Date
@@ -62,6 +64,17 @@ pub type ShapeField {
   /// As it's written in the source
   default: text?
   key: bool
+  /// The call that gives the default, such as `trial.default_note_of_Outing()`. The default itself can use what only its own file sees.
+  /// It's `nil` for a field without one, and for one whose default is `nil`.
+  otherwise: text? = nil
+}
+/// `rule back > leave, "Come back after you leave"`
+pub type ShapeRule {
+  /// The names of the fields that it names. Its text belongs to the first one.
+  fields: [text]
+  /// A function that takes these fields, and gives the text when the rule is broken, or `nil`. Made code calls it by this name, such as
+  /// `trial.rule_1_of_Outing(back, leave)`.
+  broken: text
 }
 /// The name of a value is empty when it has none.
 pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
@@ -287,8 +300,14 @@ fn duration_text(n: int) -> text {
 pub fn ago(when: time?) -> text { }
 /// The day that it is then in this time zone.
 pub fn date(self: time, in: Zone) -> date { }
-// No body can use an input with the name `in`, so the compiler calls these two for them.
+/// The same time of the day on another day, in this time zone: `at.with(day, in: Clock.zone())`.
+pub fn with(self: time, day: date, in: Zone) -> time { }
+// No body can use an input with the name `in`, so the compiler calls these three for them.
 fn date_in(at: time, zone: Zone) -> date { day_at(div(local(at, zone), 86400000)) }
+fn time_with(at: time, day: date, zone: Zone) -> time {
+  let shown = local(at, zone)
+  return at_clock(raw(day) * 86400000 + shown - div(shown, 86400000) * 86400000, zone)
+}
 fn time_text(at: time, zone: Zone) -> text {
   let clock = local(at, zone)
   return patterned(phone_table[7], div(clock, 86400000), div(clock, 60000) % 1440)
@@ -1402,16 +1421,19 @@ pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
-/// A native view of a plugin, only for that plugin. `name` is its class, and the view decides what `data` means.
-pub view phone(name: text, data: text = "") { }
+/// A native view of a plugin, only for that plugin. What its class gets comes after that, each with a name of its own:
+/// `phone("Map", place: place, moved: moved)`. With a block it holds other views: the class gets them all as one, and decides where that goes
+/// and what happens around it.
+pub view phone(class: text, content: view) { }
 pub enum Keyboard { Text, Number, Email, Phone, Web }
 /// What a field is for. A password manager fills in the first three, and the phone a code from a message.
 pub enum Purpose { Any, UserName, Password, NewPassword, Code }
 /// What the enter key says. `.Auto` and `.Next` go to the next field when there is one, unless the field has a `submit`.
 pub enum Enter { Auto, Next, Done, Go, Search, Send }
 fn nothing() { return }
-/// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. With `autofocus` the
-/// keyboard is there right away. When the block of the field is over, it shows `value` again. `secret` hides what is typed, and can change while
+/// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. `leave` runs when the user
+/// goes on to something else. With `autofocus` the keyboard is there right away, and also when that becomes true later. `about` is for screen
+/// readers, which say the `hint` without it. When the block of the field is over, it shows `value` again. `secret` hides what is typed, and can change while
 /// someone types. No more letters than `most` fit.
 pub view input(
   value: private text
@@ -1425,7 +1447,9 @@ pub view input(
   enter: Enter = .Auto
   disabled: bool = false
   autofocus: bool = false
+  about: text = ""
   submit: () -> nil = nothing
+  leave: () -> nil = nothing
   set: (text) -> nil
 ) { }
 /// Can be moved when what is inside has no room.
@@ -1439,7 +1463,8 @@ pub view grid(columns: int, body: view) { }
 pub view space(size: num = 0) { }
 
 pub view card(body: view) { }
-pub view button(label: text, disabled: bool = false, run: () -> nil) { }
+/// A screen reader says `about` in place of the label, for one that only makes sense next to something else.
+pub view button(label: text, disabled: bool = false, about: text = "", run: () -> nil) { }
 /// The picture `icons/bell.png` of the app, in the colour and size of the text around it. `about` is for screen readers.
 pub view icon(name: text, about: text = "") { }
 
@@ -1607,9 +1632,20 @@ pub view zoom(most: num = 4, body: view) {
   }
 }
 view zooms(most: num, body: view) { }
-/// Shows the chosen option. A tap opens a screen with all of them.
-pub view select<T: Equal>(value: T, of: [T], label: (T) -> text, set: (T) -> nil) {
-  button(label(value)) {
+// What a screen reader says for a button that shows a value.
+fn value_about(about: text, shown: text) -> text { if about == "" { "" } else { "{about}, {shown}" } }
+/// Shows the chosen option, or `hint` when there is none yet. A tap opens a screen with all of them. `about` says to a screen reader what
+/// it is.
+pub view select<T: Equal>(
+  value: T?
+  of: [T]
+  label: (T) -> text
+  hint: text = tr("Choose")
+  about: text = ""
+  set: (T) -> nil
+) {
+  let shown = if let one = value { label(one) } else { hint }
+  button(shown, about: value_about(about, shown)) {
     var chosen = -1
     for one, at in of {
       if one == value { chosen = at }
@@ -1625,14 +1661,23 @@ screen Options(titles: [text], chosen: int) -> int {
     }
   }
 }
-/// Shows the day. A tap opens its month, to pick another one there. Days before `from` and after `to` can't be picked.
-pub view pick_date(value: date, from: date? = nil, to: date? = nil, set: (date) -> nil) {
-  button(value.show()) {
+/// Shows the day, or `hint` when there is none yet. A tap opens its month, to pick another one there. Days before `from` and after `to`
+/// can't be picked. `about` says to a screen reader what it is.
+pub view pick_date(
+  value: date?
+  from: date? = nil
+  to: date? = nil
+  hint: text = tr("Choose a day")
+  about: text = ""
+  set: (date) -> nil
+) {
+  let shown = if let day = value { day.show() } else { hint }
+  button(shown, about: value_about(about, shown)) {
     let day = ask(Days(value, from, to, date_in(Clock.now(), here))) else { return }
     set(day)
   }
 }
-screen Days(chosen: date, from: date?, to: date?, today: date) -> date {
+screen Days(chosen: date?, from: date?, to: date?, today: date) -> date {
   scroll { column(pad: .medium) { calendar(chosen, from, to, today) { day => back(day) } } }
 }
 // Months are counted from the year 0 on.
@@ -1641,9 +1686,9 @@ fn month_of(day: date) -> int {
   return of.year * 12 + of.month - 1
 }
 fn first_of(month: int) -> int { days_of(div(month, 12), month % 12 + 1, 1) }
-view calendar(chosen: date, from: date?, to: date?, today: date, set: (date) -> nil) {
+view calendar(chosen: date?, from: date?, to: date?, today: date, set: (date) -> nil) {
   // The title changes between the days of a month and twelve years.
-  state month = month_of(chosen)
+  state month = month_of(chosen ?? max(from ?? today, min(to ?? today, today)))
   state years = false
   let year = div(month, 12)
   let first = first_of(month)
@@ -1700,13 +1745,15 @@ view calendar_step(sign: text, about: text, disabled: bool, run: () -> nil) {
     text(sign, .title)
   }
 }
-/// Shows the time of the day in the phone's time zone. A tap opens a clock, to pick another one on the same day.
-pub view pick_time(value: time, set: (time) -> nil) {
-  button(value.show()) {
-    let clock = local(value, here)
+/// Shows the time of the day in the phone's time zone, or `hint` when there is none yet. A tap opens a clock, to pick another one on the
+/// same day, or on this day when there was none. `about` says to a screen reader what it is.
+pub view pick_time(value: time?, hint: text = tr("Choose a time"), about: text = "", set: (time) -> nil) {
+  let shown = if let at = value { at.show() } else { hint }
+  button(shown, about: value_about(about, shown)) {
+    let clock = local(value ?? Clock.now(), here)
     let before = div(clock, 60000) % 1440
     let picked = ask(Hours(before)) else { return }
-    if picked == before { return }
+    if picked == before && value != nil { return }
     set(at_clock(clock - clock % 86400000 + picked * 60000, here))
   }
 }

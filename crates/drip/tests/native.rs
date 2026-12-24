@@ -116,9 +116,13 @@ fn a_plugin_needs_code_for_what_it_says() {
 
 #[test]
 fn a_native_view_needs_a_class() {
-    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
-    let main =
-        "use maps\n\nscreen Home() { maps.Map(\"Vellore\") }\n\nfn main() { open(Home()) }\n";
+    let map = "pub type Spot { name: text, at: [num] }\n\
+               pub view Map(place: text, moved: (Spot, int?) -> nil) {\n  \
+                 phone(\"Map\", place: place, moved: moved, in: 2, close: () => { log(\"closed\") })\n}\n\
+               pub view Compass() { phone(\"Compass\") }\n\
+               pub view Sheet(open: bool, content: view) { phone(\"Sheet\", open: open) { content() } }\n\
+               pub view Frame(content: view) { phone(\"Frame\") { content() } }\n";
+    let main = "use maps\n\nscreen Home() { maps.Map(\"Vellore\") { spot, zoom => log(\"moved\") } }\n\nfn main() { open(Home()) }\n";
     let app = App::new(
         "views",
         &[
@@ -134,17 +138,51 @@ fn a_native_view_needs_a_class() {
     let said = app.mistakes();
     assert!(
         said.contains("There is no class `Map` in `plugins/maps/native`")
-            && said.contains("maps.drip:1:"),
+            && said.contains("maps.drip:3:")
+            && said.contains("write `class Map(app: App) : MapView` in Map.kt"),
         "{said}"
+    );
+    // Whoever writes the class now sees what it has to fit.
+    let shown = app.read("out/kotlin/maps.kt");
+    let show = "    fun show(place: String, moved: (plugin.maps.Spot, Long?) -> Unit, in_: Long, close: () -> Unit)\n";
+    assert!(
+        shown.contains("interface MapView : PhoneView {\n") && shown.contains(show),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("interface CompassView : PhoneView\n"),
+        "{shown}"
+    );
+    // Those that hold other views have one function more.
+    assert!(
+        shown.contains("interface SheetView : PhoneBox {\n")
+            && shown.contains("    fun show(open: Boolean)\n")
+            && shown.contains("interface FrameView : PhoneBox\n"),
+        "{shown}"
     );
     app.write(
         "plugins/maps/native/Map.kt",
-        "package plugin.maps\nclass Map(app: App) : PhoneView\n",
+        "package plugin.maps\nclass Map(app: App) : MapView\nclass Compass(app: App) : CompassView\n\
+         class Sheet(app: App) : SheetView\nclass Frame(app: App) : FrameView\n",
     );
-    assert_eq!(app.good(), "out: 0 effects, 1 native view\n");
+    assert_eq!(app.good(), "out: 0 effects, 4 native views\n");
+    let plugins = app.read("out/kotlin/Plugins.kt");
+    let kinds = "drip.plugin.Kinds";
+    let moved = format!(
+        "it.function().let {{ f -> {{ v0: plugin.maps.Spot, v1: Long? -> call(f, Slots()\
+         .item(plugin.maps.SpotKind, v0).item({kinds}.maybe({kinds}.int), v1)) }} }}"
+    );
+    let show = format!(
+        "\"maps.Map\" to {{ app, call -> plugin.maps.Map(app).let {{ made -> Shown(made.view) {{ \
+         made.show(it.get({kinds}.text), {moved}, it.get({kinds}.int), \
+         it.function().let {{ f -> {{  -> call(f, Slots()) }} }}) }} }} }},\n"
+    );
+    assert!(plugins.contains(&show), "{plugins}");
+    let sheet = "Shown(made.view, made::content) { made.show(it.get(drip.plugin.Kinds.bool)) }";
+    let frame = "Shown(made.view, made::content) { }";
     assert!(
-        app.read("out/kotlin/Plugins.kt")
-            .contains("\"maps.Map\" to")
+        plugins.contains(sheet) && plugins.contains(frame),
+        "{plugins}"
     );
 }
 

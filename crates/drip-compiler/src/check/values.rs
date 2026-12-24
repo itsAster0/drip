@@ -1,5 +1,6 @@
 //! Values: which type each has, and whether it fits where it stands.
 
+use super::marks::{CURRENT, MESSAGE, Means, RAW};
 use super::names::{Found, HABITS};
 use super::{Checker, Node, all_of, closest};
 use crate::error::Span;
@@ -18,6 +19,7 @@ pub(crate) enum Role<'r> {
     /// What stands before the `=`.
     Set(&'r str),
     Result,
+    Rule,
     Condition,
     Item,
     Key,
@@ -37,6 +39,7 @@ impl fmt::Display for Role<'_> {
             Role::Name(name) => write!(f, "`{name}` holds"),
             Role::Set(name) => write!(f, "`{name}` holds"),
             Role::Result => write!(f, "this function gives"),
+            Role::Rule => write!(f, "a rule is"),
             Role::Condition => write!(f, "a condition is"),
             Role::Item => write!(f, "this list holds"),
             Role::Key => write!(f, "the keys of this map are"),
@@ -113,8 +116,12 @@ impl<'a> Checker<'a> {
         } else {
             format!("`{call}`")
         };
+        // A record of a type with rules
+        let ruled = self.source(span).ends_with('}');
         let fails = matches!(self.ctx.result, Some(Type::OrError(..)));
-        let fix = if fails {
+        let fix = if ruled && self.ctx.result.is_none() {
+            "make it in a `let` of the file, where a broken rule is a mistake of the build, and use that here"
+        } else if fails {
             "write `else fail` after it, as in `let x = f() else fail`, or handle it with `else err { }`"
         } else {
             "write `else err { }` after it, as in `let x = f() else err { return }`, and say in the block what happens then"
@@ -259,6 +266,11 @@ impl<'a> Checker<'a> {
         }
         let span = value.span;
         let (got, shown) = (self.show(&value.ty), self.show(want));
+        // It takes a private one too, but nobody has to know that to repair it.
+        let shown = match role {
+            Role::Rule => "bool".to_string(),
+            _ => shown,
+        };
         let source = self.source(span);
         let named = if source.len() <= 30 && !source.contains('\n') {
             format!("`{source}`")
@@ -884,7 +896,10 @@ impl<'a> Checker<'a> {
         let text = &name.text;
         match want {
             Some(Type::Wrong) => return wrong(span),
-            Some(Type::Look(part)) => return self.look_name(*part, text, span),
+            Some(Type::Look(part)) => {
+                let (part, own) = (*part, name.span);
+                return self.look_name(part, text, span, own);
+            }
             Some(want @ Type::Named(id, _)) => {
                 if let Some(group) = self.theme_group(want) {
                     return self.theme_value(group, name, want, span);
@@ -989,6 +1004,7 @@ impl<'a> Checker<'a> {
             }
             return wrong(span);
         };
+        self.mark(name.span, || Means::Case(id, at));
         let of = match want {
             Type::Named(_, of) => of.clone(),
             _ => [].into(),
@@ -1045,6 +1061,9 @@ impl<'a> Checker<'a> {
                 return wrong(span);
             };
             next = place + 1;
+            if let Some(name) = &value.name {
+                self.mark(name.span, || Means::Held(id, at, place));
+            }
             let (field, ty) = &case.values[place];
             let ty = ty.fill(id, &of);
             given[place] = Some(self.value(&value.value, &ty, Role::Input(field, &case.name)));
@@ -1073,6 +1092,7 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 if let Some(id) = self.seen_type(first, &name.text) {
+                    self.mark(name.span, || Means::Decl(id));
                     return Some(Head::Decl(id));
                 }
                 let Some(Found::File(file)) = self.find(first, of.span) else {
@@ -1088,7 +1108,11 @@ impl<'a> Checker<'a> {
                         | Node::Scope(_)
                         | Node::Effect(_)
                 );
-                (named && self.decls[id].public).then_some(Head::Decl(id))
+                if !named || !self.decls[id].public {
+                    return None;
+                }
+                self.mark(name.span, || Means::Decl(id));
+                Some(Head::Decl(id))
             }
             _ => None,
         }
@@ -1121,6 +1145,7 @@ impl<'a> Checker<'a> {
         if let Some(own) = self.belongs_to(id, &name.text)
             && matches!(self.nodes[own], Node::State(_))
         {
+            self.mark(name.span, || Means::Decl(own));
             return expr(ExprKind::Decl(own, None), self.value_type(own), span);
         }
         match self.nodes[id] {
@@ -1128,6 +1153,7 @@ impl<'a> Checker<'a> {
                 self.case(id, &Type::named(id, &[]), name, &[], span)
             }
             Node::Scope(_) if name.text == "current" => {
+                self.mark(name.span, || Means::Word(CURRENT));
                 let ty = Type::maybe(Type::named(id, &[]));
                 expr(ExprKind::Current(id), ty, span)
             }
@@ -1193,7 +1219,8 @@ impl<'a> Checker<'a> {
             return None;
         };
         let found = calls.iter().position(|call| call.name == name.text);
-        if found.is_some() {
+        if let Some(at) = found {
+            self.mark(name.span, || Means::Part(id, at));
             return found;
         }
         let names: Vec<String> = calls.iter().map(|call| call.name.clone()).collect();
@@ -1249,15 +1276,18 @@ impl<'a> Checker<'a> {
                     Node::Record(_) => {
                         let fields = self.fields(id);
                         if let Some(at) = fields.iter().position(|field| field.name == text) {
+                            self.mark(name.span, || Means::Field(id, at));
                             let ty = self.field_type(id, &fields[at], types);
                             return expr(ExprKind::Field(Box::new(of), at), hide(ty), span);
                         }
                     }
                     Node::New(_) if text == "raw" => {
+                        self.mark(name.span, || Means::Word(RAW));
                         let ty = self.inside.get(&id).cloned().unwrap_or(Type::Wrong);
                         return expr(ExprKind::Raw(Box::new(of)), hide(ty), span);
                     }
                     Node::Enum(_) if text == "message" => {
+                        self.mark(name.span, || Means::Word(MESSAGE));
                         if let Some(case) = self.case_without_message(id) {
                             let shown = self.path_of(id);
                             self.error(
@@ -1294,6 +1324,7 @@ impl<'a> Checker<'a> {
                 if id != usize::MAX {
                     let fields = self.fields(id);
                     if let Some(at) = fields.iter().position(|field| field.name == text) {
+                        self.mark(name.span, || Means::Field(id, at));
                         let ty = fields[at].ty.fill(id, &types);
                         return expr(ExprKind::Field(Box::new(of), at), hide(ty), span);
                     }
@@ -1309,6 +1340,7 @@ impl<'a> Checker<'a> {
         if let DeclKind::Scope { inputs, .. } = &self.decls[scope].kind
             && let Some(at) = inputs.iter().position(|input| input.name == name.text)
         {
+            self.mark(name.span, || Means::Field(scope, at));
             return Some(self.scope_input(scope, at, Some(Box::new(of)), span));
         }
         let found = self
@@ -1322,6 +1354,7 @@ impl<'a> Checker<'a> {
             self.no_member(&of, name);
             return None;
         };
+        self.mark(name.span, || Means::Decl(id));
         if self.decls[id].file != self.home() && !self.decls[id].public {
             let (file, place) = (self.decls[id].file, self.decls[id].span);
             let shown = self.path_of(scope);
@@ -1874,6 +1907,7 @@ impl<'a> Checker<'a> {
                 );
                 continue;
             }
+            self.mark(name.span, || Means::Field(id, at));
             let ty = all[at].ty.fill(id, &opens);
             let role = Role::Field(&name.text, &shown);
             let value = match &field.value {
@@ -1915,15 +1949,45 @@ impl<'a> Checker<'a> {
             );
         }
         let ty = self.settled(id, &opens, &shown, span, &ty);
-        expr(
-            ExprKind::Record {
-                of: id,
-                from,
-                fields: given,
+        let record = ExprKind::Record {
+            of: id,
+            from,
+            fields: given,
+        };
+        let record = expr(record, ty, span);
+        match self.rules.get(&id).cloned() {
+            Some(rules) => self.kept_to(&rules, record, opens),
+            None => record,
+        }
+    }
+
+    /// The function that looks at the rules of a type gets each new record of it. In a `let` of a file, a broken rule is a mistake that the
+    /// build tells.
+    fn kept_to(&mut self, rules: &Rules, record: Expr, of: Vec<Type>) -> Expr {
+        let node = self.ctx.owner.map(|id| self.nodes[id]);
+        let sure = matches!(node, Some(Node::Let(_))) && self.ctx.result.is_none();
+        let (to, ty) = match sure {
+            true => (rules.sure, record.ty.clone()),
+            false => (
+                rules.keeps,
+                Type::OrError(record.ty.clone().into(), self.known.error),
+            ),
+        };
+        let span = record.span;
+        let call = Call {
+            to: Target::Decl(to),
+            inputs: vec![Some(record)],
+            names: vec![],
+            of,
+            scope: None,
+            looks: vec![],
+            look: None,
+            does: Does {
+                fails: !sure,
+                ..Does::default()
             },
-            ty,
-            span,
-        )
+        };
+        expr(ExprKind::Call(call), ty, span)
     }
 
     /// `if has Camera.scan`, or a view that shows a native one. Whether it shows one is seen when its body is checked too.

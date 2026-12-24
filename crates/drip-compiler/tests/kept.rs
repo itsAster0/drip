@@ -131,6 +131,53 @@ fn another_type_is_fetched_again() {
     assert_eq!(app.see("buses"), "bus 1 (first, last 4 5) bus 2 ()");
 }
 
+/// The time when it came stays, so a fetch comes when it would have come for the old one.
+#[test]
+fn it_gets_another_type_under_a_new_name() {
+    let folder = Folder::new("turned");
+    let mut app = start(TEXT, &folder, BEGIN);
+    fetch(&mut app, APP, "buses", "buses", "bus");
+    fetch(&mut app, APP, "best", "best", "the best");
+    drop(app);
+    let text = TEXT
+        .replace(
+            "saved source best: Bus = fetch_best() fresh for 5m",
+            "saved source top: Top = fetch_top() fresh for 5m was best: Bus => Top { bus: best, place: 1 }\n\
+             type Top { bus: Bus, place: int }\n\
+             fn fetch_top() -> Top! { let bus = fetch_best() else fail  return Top { bus: bus, place: 2 } }",
+        )
+        .replace("best.value { it.name }", "top.value { \"{it.bus.name} {it.place}\" }")
+        .replace("best.is_old, best.loading", "top.is_old, top.loading");
+    let mut app = start(&text, &folder, BEGIN + 4 * MINUTE);
+    assert_eq!(app.see("best"), "the best 1");
+    app.show("top");
+    assert_eq!(app.count, 0);
+    app.moves(MINUTE);
+    assert_eq!(app.see("best"), "the best 1, old, loading");
+    app.answers("best", "new");
+    assert_eq!(app.see("best"), "new 2");
+    drop(app);
+    // The older release has its own.
+    let mut app = start(TEXT, &folder, BEGIN + 6 * MINUTE);
+    assert_eq!(app.see("best"), "the best, old");
+    drop(app);
+    // A list has no `?` in its state, and one that nobody fetched has nothing to make it from.
+    let text = text.replace(
+        "buses: [Bus] = fetch_buses() fresh for 5m",
+        "fleet: [int] = fetch_ids() fresh for 5m was buses: [Bus] => buses.map(it => it.id)",
+    );
+    let text = text.replace(
+        "buses.value.map(it => see_bus(it)).join(\" \"), buses.is_old, buses.loading",
+        "\"{fleet.value.len}\", fleet.is_old, fleet.loading",
+    );
+    let text = text.replace(
+        "fn star() { buses.value[1].starred = true }\n",
+        "fn fetch_ids() -> [int]! { [] }\n",
+    );
+    let mut app = start(&text, &folder, BEGIN + 6 * MINUTE);
+    assert_eq!(app.see("buses"), "2, old");
+}
+
 #[test]
 fn what_is_private_is_sealed() {
     let folder = Folder::new("sealed");

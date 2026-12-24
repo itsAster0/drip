@@ -374,7 +374,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         val channel = notices.getNotificationChannel("lessons")
         same("Lessons ${NotificationManager.IMPORTANCE_DEFAULT}", "${channel.name} ${channel.importance}")
         press("Moved")
-        until("the change") { notice("lesson").says(TEXT) == "In room 12" }
+        until("the change") { notices.activeNotifications.any { it.tag == "lesson" && it.notification.says(TEXT) == "In room 12" } }
         check(notice("lesson").flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) { "it would make a sound again" }
         // The user takes it away, and the app begins anew.
         notices.cancel("lesson", 1)

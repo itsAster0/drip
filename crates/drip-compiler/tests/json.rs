@@ -618,3 +618,49 @@ fn speed() {
         println!("{how:12}{:6.2} ms", all - written);
     }
 }
+
+/// A rule is looked at like a missing field, and a default counts only where the text has nothing.
+#[test]
+fn a_record_that_breaks_a_rule_is_a_mistake() {
+    let text = r#"
+use json
+let most = 4
+type Trip {
+  leave: int as "from"
+  back: int = later()
+  people: int = most
+  note: text? = "none"
+  why: text? = nil
+  rule back > leave, "Come back after you leave"
+  rule people <= most, "Too many"
+}
+type All { trips: [Trip] }
+type Bare { n: int = 0, rule n != 1, "Not 1" }
+fn later() -> int { most + 3 }
+fn trips(from: text) -> text {
+  let all: All = json.decode(from) else err { return "!{err.message}" }
+  return json.encode(all)
+}
+fn bare(from: text) -> text {
+  let all: [Bare] = json.decode(from) else err { return "!{err.message}" }
+  return json.encode(all)
+}
+fn main() -> text {
+  [
+    trips("\{\"trips\":[\{\"from\":2},\{\"from\":2,\"back\":3,\"people\":1,\"note\":null,\"why\":\"x\"}]}")
+    trips("\{\"trips\":[\{\"from\":2},\{\"from\":7}]}")
+    trips("\{\"trips\":[\{\"from\":2,\"people\":5}]}")
+    bare("[\{},\{\"n\":2}]")
+    bare("[\{},\{\"n\":1}]")
+  ].join("\n")
+}
+"#;
+    let want = [
+        r#"{"trips":[{"from":2,"back":7,"people":4,"note":"none","why":null},{"from":2,"back":3,"people":1,"note":null,"why":"x"}]}"#,
+        "!trips[1] breaks a rule: Come back after you leave",
+        "!trips[0] breaks a rule: Too many",
+        r#"[{"n":0},{"n":2}]"#,
+        "![1] breaks a rule: Not 1",
+    ];
+    assert_eq!(with(text, gave), want.join("\n"));
+}

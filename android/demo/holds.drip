@@ -1,0 +1,39 @@
+// A view of a plugin with a field, a button and 1,000 rows inside. The tests use it.
+use stand_in
+
+state name = ""
+state count = 0
+state pulls = 0
+state low = 0
+state clip = false
+state there = true
+state shown = true
+state rows = made()
+
+fn made() -> [text] {
+  var all: [text] = []
+  for n in 1..1001 { all.push("Row {n}") }
+  return all
+}
+
+screen Home() {
+  column(height: .fill, gap: .small) {
+    text("{pulls} pulls, {count} times, {name}")
+    row(gap: .small) {
+      button("Low") { low = if low == 0 { 150 } else { 0 } }
+      button("Clip") { clip = !clip }
+      button("Out") { there = !there }
+      button("Away") { shown = !shown }
+    }
+    if shown {
+      stand_in.pull(low, clip, there, () => { pulls += 1 }) {
+        input(value: name, hint: "Your name") { new => name = new }
+        button("Count") { count += 1 }
+        list(rows) { one => card { text(one) } }
+      }
+    }
+    text("The end")
+  }
+}
+
+fn main() { open(Home()) }
