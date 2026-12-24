@@ -369,6 +369,13 @@ impl Views {
         self.toast.map(|it| it.1)
     }
 
+    /// The clock was set back to this time.
+    pub(super) fn shorten_toast(&mut self, now: i64) {
+        if let Some((_, end)) = &mut self.toast {
+            *end = (*end).min(now + TOAST);
+        }
+    }
+
     pub(super) fn next_end(&self) -> Option<i64> {
         self.tree.as_ref()?.next_end()
     }

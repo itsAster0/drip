@@ -81,8 +81,8 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
 - **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
 
-**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds. A new one takes the place of the last, because a row of them
-would tell about things that are long over. Its look is `row.toast`.
+**`toast("Saved")`** is a view of the language, `toast_shown`, over the page for 4 seconds, also when the clock is set back. A new one
+takes the place of the last, because a row of them would tell about things that are long over. Its look is `row.toast`.
 
 `back` on the last screen leaves the app, as people know it from the phone. The engine tells the app around it, which decides.
 
