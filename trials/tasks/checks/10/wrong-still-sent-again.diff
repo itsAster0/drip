@@ -1,0 +1,22 @@
+--- a/outing.drip
++++ b/outing.drip
+@@ -13,5 +13,5 @@
+   status = "Sending"
+   Outings.send(place) else err {
+-    status = "Couldn't send: {err.message}"
++    status = if err == .Denied { "Couldn't send: {err.message}" } else { "We don't know yet if it arrived" }
+     return
+   }
+@@ -71,2 +71,12 @@
+   check(shows("No outings this week"))
+ }
++
++test "a lost reply isn't known" {
++  answer(Outings.send, outings.loses_the_reply)
++  answer(Outings.all, [])
++  open(Home())
++  press("Outing")
++  write("Town", by: "Where to")
++  press("Send")
++  check(shows("We don't know yet"))
++}

@@ -1,0 +1,71 @@
+test "hidden: a lost reply isn't known" {
+  answer(Outings.send, outings.loses_the_reply)
+  answer(Outings.all, [])
+  open(Home())
+  press("Outing")
+  write("Town", by: "Where to")
+  press("Send")
+  check(shows("We don't know yet"))
+  check(calls(Outings.send) == 1)
+}
+
+test "hidden: opening the page again sends nothing" {
+  answer(Outings.send, outings.loses_the_reply)
+  answer(Outings.all, [])
+  open(Home())
+  press("Outing")
+  write("Town", by: "Where to")
+  press("Send")
+  press("Back")
+  press("Outing")
+  press("Back")
+  press("Outing")
+  Clock.move(1h)
+  check(calls(Outings.send) == 1)
+  check(shows("We don't know yet"))
+}
+
+test "hidden: a list without the request proves nothing" {
+  answer(Outings.send, outings.loses_the_reply)
+  answer(Outings.all, [])
+  open(Home())
+  press("Outing")
+  write("Town", by: "Where to")
+  press("Send")
+  press("Refresh")
+  check(shows("We don't know yet"))
+  press("Refresh")
+  check(shows("We don't know yet"))
+  check(calls(Outings.send) == 1)
+}
+
+test "hidden: the list shows that it arrived" {
+  answer(Outings.send, outings.loses_the_reply)
+  answer(Outings.all, [])
+  open(Home())
+  press("Outing")
+  write("Town", by: "Where to")
+  press("Send")
+  press("Back")
+  press("Outing")
+  press("Refresh")
+  answer(Outings.all, outings.tells)
+  press("Refresh")
+  check(shows("To Town"))
+  check(!shows("We don't know yet"))
+  check(calls(Outings.send) == 1)
+}
+
+test "hidden: a refusal is known" {
+  answer(Outings.send, outings.refuses)
+  answer(Outings.all, outings.tells)
+  open(Home())
+  press("Outing")
+  write("Town", by: "Where to")
+  press("Send")
+  check(shows("No outings this week"))
+  check(!shows("We don't know yet"))
+  press("Back")
+  press("Outing")
+  check(calls(Outings.send) == 1)
+}

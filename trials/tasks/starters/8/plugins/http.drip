@@ -1,0 +1,8 @@
+// What the app can ask of a web server.
+
+pub type Page { body: text, status: int }
+
+pub effect Http(host: text) {
+  get(url: text) -> Page!
+  post(url: text, form: private [text: text] = [:]) -> Page!
+}

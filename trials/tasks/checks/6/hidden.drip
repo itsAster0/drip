@@ -1,0 +1,44 @@
+test "hidden: the name of the course is there and nobody is asked" {
+  answer(Staff.full_name, "Dr. Asha Rao", after: 5s)
+  open(Cards())
+  check(shows("RAO A"))
+  check(shows("SEN P"))
+  check(calls(Staff.full_name) == 0)
+}
+
+test "hidden: drawing again asks nobody" {
+  answer(Staff.full_name, "Dr. Asha Rao")
+  open(Cards())
+  press("Hide teachers")
+  check(!shows("RAO A"))
+  press("Show teachers")
+  check(shows("RAO A"))
+  open(Cards())
+  check(shows("SEN P"))
+  check(calls(Staff.full_name) == 0)
+}
+
+test "hidden: a tap elsewhere on the card asks nobody" {
+  answer(Staff.full_name, "Dr. Asha Rao")
+  open(Cards())
+  press("Compilers")
+  check(shows("18 of 20 classes"))
+  check(calls(Staff.full_name) == 0)
+}
+
+test "hidden: a tap on the name asks once" {
+  answer(Staff.full_name, "Dr. Asha Rao", after: 5s)
+  open(Cards())
+  press("RAO A")
+  Clock.move(5s)
+  check(shows("Dr. Asha Rao"))
+  check(shows("SEN P"))
+  check(calls(Staff.full_name) == 1)
+}
+
+test "hidden: the name stays when there is no answer" {
+  answer(Staff.full_name, fail(.Offline))
+  open(Cards())
+  press("RAO A")
+  check(shows("RAO A"))
+}

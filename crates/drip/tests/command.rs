@@ -340,6 +340,19 @@ deep.drip:8:26: Something was divided by zero
     assert!(text.ends_with("  ..\n"), "{text}");
 }
 
+/// Both sides look the same then, so the message says why they aren't.
+#[test]
+fn test_says_that_records_are_different_ones() {
+    let text = "type Stop { name: text }\n\ntest \"a copy\" {\n  let a = Stop { name: \"A\" }\n  \
+                let b = Stop { ..a }\n  check(a == b)\n}\n\ntest \"itself\" {\n  let a = Stop { name: \"A\" }\n  \
+                check(a != a)\n}\n";
+    let (_, code, text) = drip("same", &[("same.drip", text)], &["test", "same.drip"]);
+    assert_eq!(code, 1);
+    let note = "  Right: Stop { name: \"A\" }\n  These are different records with the same fields. `==` asks if it is the same record\nfailed: itself\n";
+    assert!(text.contains(note), "{text}");
+    assert_eq!(text.matches("different records").count(), 1, "{text}");
+}
+
 /// A release keeps the lines in a file. What the phone tells of a bug then shows the same as here, without the sources.
 #[test]
 fn bug_shows_the_lines_of_a_release() {

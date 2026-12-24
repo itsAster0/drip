@@ -1,0 +1,19 @@
+--- a/preview.drip
++++ b/preview.drip
+@@ -4,5 +4,5 @@
+ pub fn preview(courses: [Course], name: text) -> [Course] {
+   var draft = courses
+-  draft[0].name = name
++  draft[0] = Course { ..draft[0], name }
+   return draft
+ }
+@@ -14,2 +14,9 @@
+   check(draft[0].name == "Algebra 2")
+ }
++
++test "the list keeps its name" {
++  let courses = [Course { id: "a", name: "Algebra" }]
++  let draft = preview(courses, "Algebra 2")
++  check(draft[0].name == "Algebra 2")
++  check(courses[0].name == "Algebra")
++}

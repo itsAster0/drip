@@ -195,7 +195,7 @@ the wrong one. A plugin that follows a redirect has to ask `allow` again.
 ```text
 saved `app.weekly` is gone, so people lose what they have in it. In release 1 it was `[app.Id]`
   `app.per_week` is new and has the same type. If it is the old one, give it the name, file and scope that it had
-  Fix: write it again. Or if all of it may go, add this line to `release/gone`: app.weekly
+  Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: app.weekly
 ```
 
   - A `saved source` counts too when no fetch gives one of its fields, such as `pinned`: what the app set there can't be fetched. One in
@@ -207,7 +207,8 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     scope, or giving that another key, counts as well.
   - The line is in a file and not in the source, because the source has no place left for something that is gone. It needs no new
     word in the language either.
-  - `was weekly`, which would take the old value along, isn't there yet. Until then a value keeps its old name.
+  - `was weekly`, which would take the old value along, isn't there yet. Until then the old line stays, and the new one starts with it:
+    `saved per_week = weekly`. When nobody has set the new one, it reads the old one at each start.
 - New web addresses go over the air, and the message always names them.
 - `openssl` signs with `.keys/release.pem`. Then the release is checked with the public key of the app, as a phone does.
 - `Keys::make` makes both keys. **`.keys/second.pem` belongs away from the computer**, in two places that aren't online.
