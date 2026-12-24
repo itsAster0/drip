@@ -60,11 +60,11 @@ fn values() {
   for shape in shapes {
     let back = All.shape(shape) else { return wrong.push("shape") }
     same("shape", show(back), show(shape))
-    let way = all.Way { first: shape, tag, at: 90s, day: Clock.now().date(in: Clock.zone()), type: true }
+    let way = all.Way { first: shape, tag, at: 90s, day: Clock.now().date(in: Zone { ahead: [0] }), type: true }
     let there = All.way(way, [way, way]) else { return wrong.push("way") }
     same("way", show_way(there), show_way(way))
   }
-  let way = all.Way { first: nil, tag, at: 90s, day: Clock.now().date(in: Clock.zone()), type: false }
+  let way = all.Way { first: nil, tag, at: 90s, day: Clock.now().date(in: Zone { ahead: [0] }), type: false }
   let there = All.way(way, []) else { return wrong.push("way") }
   same("way", show_way(there), "nothing one true false")
   let some = All.shapes([.Named("x", 1), .Empty])

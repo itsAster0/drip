@@ -3,12 +3,14 @@
 use drip_engine::release::sha256;
 use std::path::{Path, PathBuf};
 
-const PARTS: [&str; 6] = [
+const PARTS: [&str; 8] = [
     "crates/drip-code/src",
     "crates/drip-vm/src",
     "crates/drip-engine/src",
     "crates/drip-android/src",
+    "crates/drip-plugin/src",
     "android/engine",
+    "android/plugin",
     "android/renderer",
 ];
 

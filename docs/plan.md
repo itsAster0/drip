@@ -223,7 +223,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 ## 10. Plugins and updates
 
 - [x] `app.drip` picks who answers an effect
-- [ ] The interface for native halves
+- [x] [The interface for native halves](native.md), and native views
 - [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
 - [ ] Design systems from plugins
 - [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer

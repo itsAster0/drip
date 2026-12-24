@@ -1,6 +1,9 @@
 package drip.engine
 
 import android.content.Context
+import drip.plugin.Outlet
+import drip.plugin.Plugins
+import drip.plugin.Slots
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -10,15 +13,6 @@ interface Phone {
     /** The two of `Renderer`. */
     fun present(changes: ByteBuffer)
     fun measure(questions: ByteBuffer): ByteBuffer
-
-    /**
-     * An effect of a plugin, such as `http.Http.get`. [Engine.answer] takes the results, on any thread and at any time. Until
-     * then the script waits.
-     */
-    fun asked(call: Long, effect: String, inputs: List<Any?>)
-
-    /** Nobody waits for the answer any more. */
-    fun cancelled(call: Long)
 
     /** Something for the developer, such as `bug Range 12:34 7:5`, which `drip bug` explains. It holds no value of the app. */
     fun trouble(what: String)
@@ -31,11 +25,12 @@ interface Phone {
  * The engine in Rust, on a thread of its own. The other side of this border is `crates/drip-android/src/lib.rs`.
  *
  * What the app keeps is in three folders: [files] is in backups, [device] isn't, and the phone may clear [cache], also while
- * the app runs. Only one engine at a time has them open. The next one waits for that.
+ * the app runs. Only one engine at a time has them open. The next one waits for that. [plugins] is what `drip native` wrote for the
+ * app, and does its effects.
  */
-class Engine(files: File, device: File, cache: File) {
+class Engine(files: File, device: File, cache: File, private val plugins: Plugins? = null) : Outlet {
     /** The folders that Android has for this. */
-    constructor(context: Context) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir)
+    constructor(context: Context, plugins: Plugins? = null) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir, plugins)
 
     /** One folder for all, for tests. */
     constructor(folder: File) : this(folder, folder, folder)
@@ -58,7 +53,12 @@ class Engine(files: File, device: File, cache: File) {
     internal fun work(module: ByteArray, phone: Phone) {
         this.phone = phone
         val (files, device, cache) = folders.map(::direct)
-        run(number, direct(module), files, device, cache)
+        plugins?.app?.outlet = this
+        try {
+            run(number, direct(module), files, device, cache)
+        } finally {
+            plugins?.ended()
+        }
     }
 
     private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size).put(bytes)
@@ -67,7 +67,7 @@ class Engine(files: File, device: File, cache: File) {
     fun deliver(event: ByteBuffer) = send(number, event, event.remaining())
 
     /** The results of an effect, which have to be of its types. A second answer does nothing, and a wrong one is a bug there. */
-    fun answer(call: Long, results: List<Any?>) = tell(Bytes().byte(1).long(call).values(results))
+    override fun answer(call: Long, results: List<Any?>) = tell(Bytes().byte(1).long(call).values(results))
 
     /** The app can be seen, for `on App.active`. */
     fun active() = tell(Bytes().byte(2))
@@ -77,6 +77,12 @@ class Engine(files: File, device: File, cache: File) {
 
     /** The network is back, so what failed is fetched again. */
     fun online() = tell(Bytes().byte(4))
+
+    /** Something that an `on` may wait for, such as `camera.Camera.code`. */
+    override fun happened(event: String, inputs: List<Any?>) = tell(Bytes().byte(5).text(event).values(inputs))
+
+    /** Goes through the engine, so that it comes to [Phone.trouble] on that thread. */
+    override fun trouble(why: String) = tell(Bytes().byte(6).text(why))
 
     private fun tell(news: Bytes) = news.take().let { tell(number, it, it.remaining()) }
 
@@ -95,11 +101,17 @@ class Engine(files: File, device: File, cache: File) {
     private fun said(block: ByteBuffer) {
         val bytes = block.asReadOnlyBuffer().order(ByteOrder.LITTLE_ENDIAN)
         when (val kind = bytes.get().toInt()) {
-            1 -> phone.asked(bytes.getLong(), bytes.text(), bytes.values())
-            2 -> phone.cancelled(bytes.getLong())
+            1 -> asked(bytes.getLong(), bytes.text(), bytes.values())
+            2 -> plugins?.cancelled(bytes.getLong())
             3 -> phone.trouble(bytes.text())
+            4 -> asked(0, bytes.text(), bytes.values())
             else -> throw IllegalStateException("the engine said $kind")
         }
+    }
+
+    /** `drip build` refuses an app in which nobody does this, so only a module from elsewhere comes to the message. */
+    private fun asked(call: Long, effect: String, inputs: List<Any?>) {
+        if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) != true) phone.trouble("nobody does `$effect`")
     }
 
     @Suppress("unused")

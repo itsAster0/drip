@@ -14,12 +14,15 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import drip.app.Plugins
 import drip.engine.Engine
 import drip.engine.Phone
-import drip.engine.Record
+import drip.engine.phones
+import drip.plugin.App
 import drip.renderer.Renderer
 import java.io.File
 import java.nio.ByteBuffer
+import plugin.stand_in.Vtop
 
 private class Example(val app: String, val title: String, val about: String)
 
@@ -76,7 +79,7 @@ private class Keeper(private val file: File, private val next: Thread.UncaughtEx
     }
 }
 
-/** Runs one example. As `DemoActivity`, but each example has folders of its own, and answers are made up. */
+/** Runs one example. As `DemoActivity`, but each example has folders of its own, and the plugin `stand_in` makes up the answers. */
 class AppActivity : Activity(), Phone {
     private lateinit var renderer: Renderer
     private lateinit var engine: Engine
@@ -88,8 +91,11 @@ class AppActivity : Activity(), Phone {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         val app = intent.getStringExtra("app") ?: "kit"
         val folders = listOf(filesDir, noBackupFilesDir, cacheDir).map { File(it, app).apply { mkdirs() } }
-        engine = Engine(folders[0], folders[1], folders[2])
-        renderer = Renderer(this) { event -> engine.deliver(event) }
+        // About as long as a real answer takes.
+        Vtop.delay = 400
+        val plugins = Plugins(App(applicationContext).also { it.activity = this })
+        engine = Engine(folders[0], folders[1], folders[2], plugins)
+        renderer = Renderer(this, plugins.phones()) { event -> engine.deliver(event) }
         engine.start(assets.open(app).use { it.readBytes() }, this)
         renderer.open()
         bars(resources.configuration)
@@ -97,29 +103,6 @@ class AppActivity : Activity(), Phone {
 
     override fun present(changes: ByteBuffer) = renderer.present(changes)
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
-
-    override fun asked(call: Long, effect: String, inputs: List<Any?>) {
-        val path = (inputs.firstOrNull() as? String)?.removePrefix("https://vtop.vitap.ac.in") ?: ""
-        // About as long as a real answer takes.
-        Thread {
-            Thread.sleep(400)
-            engine.answer(call, answer(effect, path, inputs))
-        }.start()
-    }
-
-    private fun good(value: Any?) = listOf(false, 0, null, "", value)
-    private fun page(body: String, status: Int = 200) = good(Record(listOf(body, status)))
-
-    /** The same made-up answers as in android/test/AppTests.kt. */
-    private fun answer(effect: String, path: String, inputs: List<Any?>): List<Any?> = when {
-        effect == "captcha.Captcha.read" -> good("ABCDEF")
-        path == "/vtop/login" -> page("code")
-        path == "/vtop/otp" -> if ((inputs[1] as Map<*, *>)["otpCode"] == "123456") page("in") else page("That code is wrong", 403)
-        path == "/attendance" -> page(COURSES)
-        else -> page("a picture", 401)
-    }
-
-    override fun cancelled(call: Long) {}
 
     override fun trouble(what: String) {
         Log.w("drip", what)
@@ -156,15 +139,5 @@ class AppActivity : Activity(), Phone {
     override fun onDestroy() {
         engine.close()
         super.onDestroy()
-    }
-
-    private companion object {
-        val COURSES = """
-            Compilers|Dr. Rao|9|10|90|theory
-            Operating Systems|Dr. Sen|5|10|50|theory
-            Physics Lab|Dr. Iyer|11|14|79|lab
-            Discrete Mathematics|Dr. Khan|30|40|75|theory
-            Computer Networks|Dr. Bose|0|0||theory
-        """.trimIndent()
     }
 }

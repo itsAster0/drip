@@ -10,27 +10,26 @@ min=26
 out=$PWD/out/trial
 rm -rf "$out" && mkdir -p "$out/assets" "$out/dex" "$out/apps/plugins" .keys
 
-tools/android-library &
+# The plugin `stand_in` does what the examples ask for, as in tools/apk.
+given=crates/drip-compiler/tests/plugins
+cp android/demo/*.drip docs/examples/*.drip $given/vtop.drip $given/vtop_pages.drip "$out/apps"
+cp -r $given/http.drip $given/captcha.drip android/demo/plugins/stand_in "$out/apps/plugins"
+cp -r android/demo/assets/* "$out/assets"
+cargo build --quiet -p drip
+drip="${CARGO_TARGET_DIR:-target}/debug/drip"
+for app in kit demo attendance signin; do
+  "$drip" build "$out/apps/$app.drip" "$out/$app"
+  cp "$out/$app" "$out/assets"
+done
+# `views` is the one that uses the native view of `stand_in`.
+"$drip" native "$out/apps/views.drip" "$out/native"
+DRIP_PLUGINS="$out/native/rust/plugins.rs" tools/android-library &
 library=$!
-# The examples get stand-ins for their plugins, as in tools/apk.
-apps() {
-  stand_ins=crates/drip-compiler/tests/plugins
-  cp android/demo/*.drip docs/examples/*.drip $stand_ins/vtop.drip $stand_ins/vtop_pages.drip "$out/apps"
-  cp $stand_ins/http.drip $stand_ins/captcha.drip "$out/apps/plugins"
-  cp -r android/demo/assets/* "$out/assets"
-  cargo build --quiet -p drip
-  for app in kit demo attendance signin; do
-    "${CARGO_TARGET_DIR:-target}/debug/drip" build "$out/apps/$app.drip" "$out/$app"
-    cp "$out/$app" "$out/assets"
-  done
-}
-apps &
-apps=$!
 kotlinc -nowarn -no-stdlib -no-reflect -jvm-target 1.8 -cp "$android:$stdlib" -d "$out/app.jar" \
-  android/renderer/*.kt android/engine/*.kt samples/trial/Trial.kt
+  android/renderer/*.kt android/plugin/*.kt android/engine/*.kt samples/trial/Trial.kt \
+  "$out"/native/kotlin/*.kt $(cat "$out/native/kotlin/files")
 "$tools/d8" --release --min-api $min --lib "$android" --output "$out/dex" "$out/app.jar" "$stdlib"
 wait $library
-wait $apps
 
 "$tools/aapt2" link -o "$out/app.base" --manifest samples/trial/AndroidManifest.xml -I "$android" --min-sdk-version $min \
   --target-sdk-version 36 -A "$out/assets"

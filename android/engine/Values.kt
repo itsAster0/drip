@@ -1,10 +1,8 @@
 package drip.engine
 
+import drip.plugin.Record
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-
-/** A record of a script: its fields, in the order of the source. */
-data class Record(val fields: List<Any?>)
 
 // Values of a script are null, Long, Double, Boolean, String, List, Map and Record. The bytes are those of
 // `crates/drip-android/src/values.rs`, and the table is in android/README.md.
@@ -46,7 +44,7 @@ internal class Bytes {
     fun byte(value: Int) = apply { more(1).put(value.toByte()) }
     fun long(value: Long) = apply { more(8).putLong(value) }
 
-    private fun text(value: String) {
+    fun text(value: String) = apply {
         val text = value.encodeToByteArray()
         more(4 + text.size).putInt(text.size).put(text)
     }

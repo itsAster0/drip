@@ -50,6 +50,7 @@ class HttpAnswer(private val app: App) : Http {
 
 - The class is called like the effect with `Answer` after it, in the package of the plugin that answers. It gets the `App`.
 - It imports the interface and the types from `plugin.http`, and `App`, `Call` and the others from `drip.plugin`.
+- `Engine(context, Plugins(App(context)))` runs an app with the plugins in Kotlin. [android/README.md](../android/README.md) says the rest.
 - There is one object, made when the app first uses the effect. It ends with the engine, so it can keep what is open in fields.
 - Rust has the same: `pub struct HttpAnswer` with `fn new(app: App) -> Self`, which implements the trait
   `crate::plugin::http::Http`.
