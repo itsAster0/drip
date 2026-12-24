@@ -16,13 +16,15 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import plugin.stand_in.Vtop
 
-/** Writes what the app shows into the folder that `tools/android-test` copies from. */
+/** The folder that `tools/android-test` copies from. */
+private fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
+
+/** Writes what the app shows into that folder. */
 internal fun World.shot(name: String) {
-    val folder = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
     settle()
     // With the bars and the keyboard, as a person sees it. They come in with a motion.
     Thread.sleep(400)
-    File(folder, "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    File(shots(), "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
 
 /** What a screen reader stops at, one line for each, next to the pictures. */
@@ -41,7 +43,7 @@ internal fun World.said(name: String): List<String> {
         )
         "${node.className.toString().substringAfterLast('.')} \"${node.contentDescription ?: node.text ?: ""}\" ${state.joinToString(" ")}".trim()
     }
-    File(runner.targetContext.getExternalFilesDir(null), "shots/$name.txt").writeText(lines.joinToString("\n"))
+    File(shots(), "$name.txt").writeText(lines.joinToString("\n"))
     return lines
 }
 
