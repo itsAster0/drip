@@ -437,6 +437,12 @@ impl Built<'_> {
         self.places.get(func)?.get(at).copied()
     }
 
+    /// The call in the source that draws a part with this site, and whether it gets something private.
+    pub fn drawn(&self, site: i64) -> Option<(Place, bool)> {
+        let drawn = self.made.drawn.get(&site)?;
+        Some((drawn.place, drawn.private))
+    }
+
     /// Why the code ended with [`drip_code::Bug::Stop`].
     pub fn stop(&self, number: i32) -> Option<&'static str> {
         let stop = self.made.stops.get(usize::try_from(number).ok()?)?;

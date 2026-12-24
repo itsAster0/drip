@@ -864,6 +864,9 @@ test "a like without network goes back" {
   function: tests get no syntax of their own.
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
+- **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
+  after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing
+  says what can be pressed. Private texts are only named as that.
 
 ## How it runs
 

@@ -910,12 +910,21 @@ impl<'t> Lower<'t> {
         }
         let kind = match kind {
             CheckKind::Error(_) => CheckKind::Error(places[0]),
-            CheckKind::Sides([(left, _), (right, _)]) => {
-                let count = self.shown_slots(&left);
-                let (first, second) = places.split_at(count);
-                CheckKind::Sides([(left, first.to_vec()), (right, second.to_vec())])
+            CheckKind::Halves(mut halves) => {
+                let mut left = places.iter().copied();
+                for half in &mut halves {
+                    match &mut half.of {
+                        Of::Nothing => {}
+                        Of::Sides(sides) => {
+                            for (ty, places) in sides {
+                                *places = left.by_ref().take(self.shown_slots(ty)).collect();
+                            }
+                        }
+                        Of::Shows(place) => *place = left.next().unwrap_or(0),
+                    }
+                }
+                CheckKind::Halves(halves)
             }
-            CheckKind::False => CheckKind::False,
         };
         let place = self.f.place;
         let Some(report) = self.report() else {

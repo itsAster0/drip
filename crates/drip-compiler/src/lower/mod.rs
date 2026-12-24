@@ -290,12 +290,26 @@ pub struct Check {
 }
 
 pub enum CheckKind {
-    /// Only that it was false.
-    False,
-    /// The two sides of a comparison: their types and fields. A private one has no fields.
-    Sides([(Type, Vec<u16>); 2]),
+    /// None of these was right, and one of them had to be.
+    Halves(Vec<Failed>),
     /// The test ended with an error. The field has its message.
     Error(u16),
+}
+
+/// A part of a `check` that wasn't right.
+pub struct Failed {
+    pub place: Place,
+    pub was: bool,
+    pub of: Of,
+}
+
+pub enum Of {
+    /// Nothing more is known than that.
+    Nothing,
+    /// The two sides of a comparison: their types and fields. A private one has no fields.
+    Sides([(Type, Vec<u16>); 2]),
+    /// `shows(..)`, and the field with the text that it looked for.
+    Shows(u16),
 }
 
 /// Why a function ends with [`drip_code::Bug::Stop`].
@@ -315,8 +329,17 @@ pub struct Made<'t> {
     pub reports: HashMap<Id, Report>,
     pub stops: Vec<Stop>,
     pub(crate) tables: Tables,
+    /// By their sites, for what a test shows of a screen.
+    pub drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     pub(crate) others: Vec<FuncId>,
+}
+
+/// A call that draws something.
+pub struct Drawn {
+    pub place: Place,
+    /// It gets something private, which no message may show.
+    pub private: bool,
 }
 
 pub(crate) struct Lower<'t> {
@@ -352,6 +375,7 @@ pub(crate) struct Lower<'t> {
     answered: HashSet<Id>,
     /// The numbers of what each view draws.
     sites: HashMap<Id, HashMap<Span, i64>>,
+    drawn: HashMap<i64, Drawn>,
     /// What the engine starts by itself.
     others: Vec<FuncId>,
     f: Frame<'t>,
@@ -416,6 +440,7 @@ pub(crate) fn lower<'t>(
         reports: lower.reports,
         stops: lower.stops,
         tables: lower.tables,
+        drawn: lower.drawn,
         others: lower.others,
     };
     (made, ids)
@@ -489,6 +514,7 @@ impl<'t> Lower<'t> {
             smalls: HashMap::new(),
             answered: HashSet::new(),
             sites: HashMap::new(),
+            drawn: HashMap::new(),
             others: vec![],
             f: Frame::new(0, Place::default(), code),
         }

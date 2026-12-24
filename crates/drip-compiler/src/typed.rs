@@ -30,6 +30,7 @@
 
 use crate::error::Span;
 use crate::tree::{Binary, FnKind, Unary};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// Index in [`App::decls`].
@@ -79,6 +80,8 @@ pub struct App {
     pub(crate) picks: Vec<(usize, Span, String)>,
     /// Whether a file uses `Language.fill`. Without it, a `tr` knows only what the build gave it.
     pub(crate) fills: bool,
+    /// Values that aren't private, where one that is would do as well. Their type says private.
+    pub(crate) plain: HashSet<(usize, Span)>,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
 }
