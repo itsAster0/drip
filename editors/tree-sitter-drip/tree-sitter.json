@@ -1,0 +1,13 @@
+{
+  "grammars": [
+    {
+      "name": "drip",
+      "camelcase": "Drip",
+      "scope": "source.drip",
+      "path": ".",
+      "file-types": ["drip"],
+      "highlights": "queries/highlights.scm"
+    }
+  ],
+  "metadata": { "version": "0.1.0", "license": "UNLICENSED", "description": "Colours for Drip" }
+}

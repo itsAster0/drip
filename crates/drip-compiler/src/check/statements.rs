@@ -1,5 +1,6 @@
 //! Bodies: statements, what they may change, and what leaves a block.
 
+use super::marks::{Means, ON_OPEN};
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
 use super::{Checker, Node, kept};
@@ -240,6 +241,14 @@ impl<'a> Checker<'a> {
                 let body = self.value_alone(id, value, Some(input.ty.clone()), role);
                 let _ = input.default.set(body);
             }
+        }
+    }
+
+    /// Only the first values of what a screen takes, without the screen.
+    pub(super) fn screen_defaults(&mut self, id: Id, it: &'a tree::Screen) {
+        if let DeclKind::Screen(screen) = &self.decls[id].kind {
+            let (inputs, name) = (screen.inputs.clone(), self.decls[id].name.clone());
+            self.defaults(id, &it.inputs, &inputs, &name);
         }
     }
 
@@ -527,6 +536,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E057", name.span, message, FIX);
             return None;
         };
+        self.mark_in(file, name.span, || Means::Decl(maker));
         if !self.writes(maker, count) {
             let shapes = super::count(count, "`Shape`").replace("`Shape`s", "`Shape`");
             let (name, place) = (&name.text, self.decls[maker].span);
@@ -639,10 +649,12 @@ impl<'a> Checker<'a> {
                 .copied()
                 .find(|&at| self.files[at].name == within);
             match at {
-                Some(at) => self
-                    .within(id, |c| c.find_in(at, &word.text, word.span))
-                    .into_iter()
-                    .collect(),
+                Some(at) => {
+                    self.mark_in(file, it.word.names[0].span, || Means::File(at));
+                    self.within(id, |c| c.find_in(at, &word.text, word.span))
+                        .into_iter()
+                        .collect()
+                }
                 None => {
                     let span = it.word.names[0].span;
                     self.within(id, |c| c.unknown(&within, span, "plugin"));
@@ -689,6 +701,7 @@ impl<'a> Checker<'a> {
             self.error_in(file, "E009", word.span, message, fix);
             return;
         }
+        self.mark_in(file, word.span, || Means::Decl(first));
         if !matches!(self.nodes[first], Node::Fn(f) if f.kind == tree::FnKind::Word) {
             let (shown, what) = self.within(id, |c| (c.path_of(first), c.what(first)));
             self.error_in(
@@ -730,7 +743,7 @@ impl<'a> Checker<'a> {
             };
             let inputs = inputs.clone();
             let shown = c.path_of(effect);
-            let given = c.effect_inputs(&shown, &inputs, args, it.span);
+            let given = c.effect_inputs(effect, &shown, &inputs, args, it.span);
             for value in given.iter().flatten() {
                 c.host_needed(value);
             }
@@ -1086,6 +1099,7 @@ impl<'a> Checker<'a> {
         });
         let id = self.ctx.locals.len() - 1;
         self.ctx.visible.push(id);
+        self.mark_found(name.span, super::names::Found::Local(id));
         Some(id)
     }
 
@@ -2227,6 +2241,7 @@ impl<'a> Checker<'a> {
         if let Tree::Name(name) = &tree.kind
             && name == "open"
         {
+            self.mark(tree.span, || Means::Word(ON_OPEN));
             return (Event::Open, Type::Nil);
         }
         if let Tree::Member { of, name } = &tree.kind
@@ -2296,6 +2311,7 @@ impl<'a> Checker<'a> {
         let Some(id) = found else {
             return self.member_of(of, name, span);
         };
+        self.mark(name.span, || Means::Decl(id));
         let DeclKind::Fn(function) = &self.decls[id].kind else {
             return wrong(span);
         };

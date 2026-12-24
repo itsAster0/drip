@@ -247,6 +247,27 @@ struct Scan<'c, 'a, 't> {
     unsaid: Vec<(usize, Span, bool)>,
 }
 
+impl<'c, 'a> Scan<'c, 'a, 'c> {
+    fn new(c: &'c Checker<'a>, id: Id) -> Self {
+        Scan {
+            c,
+            id,
+            unit: Unit {
+                file: c.decls[id].file,
+                ..Unit::default()
+            },
+            locals: &[],
+            bound: HashMap::new(),
+            calls: vec![],
+            covered: vec![],
+            undone: vec![],
+            unsaid: vec![],
+            single: false,
+            small: false,
+        }
+    }
+}
+
 impl<'t> Scan<'_, '_, 't> {
     fn name(&self, span: Span) -> String {
         let text = &self.c.texts[self.unit.file][span.start..span.end];
@@ -848,27 +869,44 @@ fn gives_nothing(ty: &Type) -> bool {
 }
 
 impl Checker<'_> {
+    /// Works out what this function does, also when not all bodies were checked. Those that it reaches are checked now.
+    pub fn does_alone(&mut self, id: Id) {
+        let units = self.decls.iter().map(|it| Unit {
+            file: it.file,
+            ..Unit::default()
+        });
+        let mut units: Vec<Unit> = units.collect();
+        let (mut left, mut seen) = (vec![id], HashSet::from([id]));
+        while let Some(at) = left.pop() {
+            self.body(at);
+            let mut scan = Scan::new(self, at);
+            scan.decl(&self.decls[at]);
+            let unit = scan.unit;
+            left.extend(
+                unit.steps
+                    .iter()
+                    .filter_map(|it| it.to)
+                    .filter(|it| seen.insert(*it)),
+            );
+            units[at] = unit;
+        }
+        self.acts = Acts {
+            far: distances(&units),
+            units,
+        };
+        let (pauses, changes) = (self.does(id, Act::Pause), self.does(id, Act::Change));
+        if let DeclKind::Fn(function) = &mut self.decls[id].kind {
+            function.does.pauses = pauses;
+            function.does.changes = changes;
+        }
+    }
+
     pub(super) fn what_it_does(&mut self) {
         let mut undone = vec![];
         let mut unsaid = vec![];
         let mut units = vec![];
         for id in 0..self.decls.len() {
-            let mut scan = Scan {
-                c: self,
-                id,
-                unit: Unit {
-                    file: self.decls[id].file,
-                    ..Unit::default()
-                },
-                locals: &[],
-                bound: HashMap::new(),
-                calls: vec![],
-                covered: vec![],
-                undone: vec![],
-                unsaid: vec![],
-                single: false,
-                small: false,
-            };
+            let mut scan = Scan::new(self, id);
             scan.decl(&self.decls[id]);
             undone.extend(scan.undone);
             unsaid.extend(scan.unsaid);

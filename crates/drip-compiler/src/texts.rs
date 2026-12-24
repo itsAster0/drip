@@ -484,6 +484,63 @@ impl Reader {
     }
 }
 
+/// What changes in a file of texts when the values in some originals have other names. The texts of the app before and after that are in
+/// the same order.
+pub(crate) fn renamed(before: &[Words], after: &[Words], text: &str) -> Vec<(Span, String)> {
+    let mut reader = Reader {
+        file: 0,
+        errors: vec![],
+    };
+    let mut edits = vec![];
+    for entry in reader.entries(text) {
+        let key = entry.key();
+        let uses = before.iter().zip(after);
+        let mut new: Vec<(&Words, &Words)> = vec![];
+        for (old, now) in uses.filter(|it| Some(it.0.key()) == key) {
+            if !new.iter().any(|it| it.1.key() == now.key()) {
+                new.push((old, now));
+            }
+        }
+        let says = |(old, now): (&Words, &Words), says: Line| {
+            let pieces = pieces(says.text).ok()?.into_iter().map(|it| match it {
+                Raw::Value(value) => {
+                    let at = old.values.iter().position(|it| *it == value);
+                    Raw::Value(at.map_or(value, |at| now.values[at].clone()))
+                }
+                text => text,
+            });
+            Some(written(&pieces.collect::<Vec<_>>()))
+        };
+        let stays = new.iter().any(|(old, now)| old.key() == now.key());
+        new.retain(|(old, now)| old.key() != now.key());
+        let last = entry.forms.last().map_or(entry.original, |it| it.1).span();
+        let end = text[last.end..]
+            .find('\n')
+            .map_or(text.len(), |at| last.end + at);
+        for (at, &both) in new.iter().enumerate() {
+            let forms = entry.forms.iter();
+            let forms = forms.filter_map(|(form, line)| Some((form, line, says(both, *line)?)));
+            if at == 0 && !stays {
+                edits.push((entry.original.span(), both.1.words.clone()));
+                edits.extend(forms.map(|(_, line, says)| (line.span(), says)));
+                continue;
+            }
+            // Another place still has the text as it was, so this one gets an entry of its own.
+            let mut copy = format!("\n\n{}", both.1.words);
+            if !entry.about.is_empty() {
+                copy += &format!("\n  about {}", entry.about);
+            }
+            for (form, _, says) in forms {
+                let space = if form.text.is_empty() { "" } else { " " };
+                copy += &format!("\n  {}{space}= {says}", form.text);
+            }
+            let end = Span { start: end, end };
+            edits.push((end, copy));
+        }
+    }
+    edits
+}
+
 impl Span {
     /// The other one when this one is empty.
     fn or(self, other: Span) -> Span {

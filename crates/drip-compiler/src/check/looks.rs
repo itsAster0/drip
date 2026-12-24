@@ -1,5 +1,6 @@
 //! Looks and themes: every name in them has to exist.
 
+use super::marks::Means;
 use super::values::{Role, expr, wrong};
 use super::{Checker, Node, all_of, closest};
 use crate::at::Fit;
@@ -10,11 +11,13 @@ use std::collections::HashMap;
 
 /// The name of a look, such as `button.main`, found before the bodies are checked.
 pub(crate) struct NamedLook {
-    file: usize,
+    pub file: usize,
     public: bool,
-    part: Id,
-    name: String,
+    pub part: Id,
+    pub name: String,
     span: Span,
+    /// Only the name.
+    pub own: Span,
 }
 
 /// The groups of a theme and the type of what they hold.
@@ -45,6 +48,7 @@ impl<'a> Checker<'a> {
                         part,
                         name,
                         span: path.span,
+                        own: path.names[path.names.len() - 1].span,
                     });
                 }
             }
@@ -77,7 +81,11 @@ impl<'a> Checker<'a> {
             );
             return None;
         }
-        Some((id, names.next().map(|name| name.text.clone())))
+        let name = names.next();
+        if let Some(name) = name {
+            self.mark(name.span, || Means::Look(id, name.text.clone()));
+        }
+        Some((id, name.map(|name| name.text.clone())))
     }
 
     /// The names of the looks of a part that this file sees.
@@ -101,7 +109,7 @@ impl<'a> Checker<'a> {
     }
 
     /// `.title` after the inputs of a `text`.
-    pub fn look_name(&mut self, part: Id, name: &str, span: Span) -> Expr {
+    pub fn look_name(&mut self, part: Id, name: &str, span: Span, own: Span) -> Expr {
         // A part that the language makes from smaller ones gives them looks of its own, such as `toggle.knob`.
         let wanted = part;
         let part = match self.ctx.owner {
@@ -111,6 +119,7 @@ impl<'a> Checker<'a> {
         let of_part = |look: &&NamedLook| look.part == part;
         if self.looks_of(part).iter().any(|look| look == name) {
             self.used_looks.insert((part, name.to_string()));
+            self.mark(own, || Means::Look(part, name.to_string()));
             let kind = ExprKind::Look(part, name.to_string());
             return expr(kind, Type::Look(wanted), span);
         }
@@ -227,6 +236,7 @@ impl<'a> Checker<'a> {
     ) -> Expr {
         let names = self.theme_names(group);
         if names.contains(&&*name.text) {
+            self.mark(name.span, || Means::Theme(group, name.text.clone()));
             return expr(
                 ExprKind::ThemeValue(group, name.text.clone()),
                 ty.clone(),
@@ -272,9 +282,12 @@ impl<'a> Checker<'a> {
             };
             let names = self.theme_names("colors");
             for (name, _) in all {
-                if let Some(text) = written(name).filter(|it| !names.contains(it)) {
-                    // Without the quotes, so that the right name can stand there instead.
-                    let (start, end) = (name.span.start + 1, name.span.end - 1);
+                let Some(text) = written(name) else { continue };
+                // Without the quotes, so that the right name can stand there instead.
+                let (start, end) = (name.span.start + 1, name.span.end - 1);
+                if names.contains(&text) {
+                    self.mark(Span { start, end }, || Means::Theme("colors", text.into()));
+                } else {
                     self.no_theme_value("colors", text, &names, Span { start, end });
                 }
             }
@@ -402,6 +415,11 @@ impl<'a> Checker<'a> {
                     c.no_theme_value(group, &name.text, &names, name.span)
                 });
                 continue;
+            }
+            let of = GROUPS.into_iter().find(|it| it == group);
+            let of = of.map(|it| if it == "dark" { "colors" } else { it });
+            if let Some(of) = of {
+                self.mark_in(file, name.span, || Means::Theme(of, name.text.clone()));
             }
             let EntryValue::Value(tree) = &value.value else {
                 self.error_in(
@@ -545,6 +563,8 @@ impl<'a> Checker<'a> {
         value: &'a tree::Expr,
     ) -> Option<(usize, Expr)> {
         let at = self.look_field(&name.text)?;
+        let look = self.known.look;
+        self.mark(name.span, || Means::Field(look, at));
         let ty = self.fields(self.known.look)[at].ty.clone();
         Some((at, self.look_value(value, &ty, &name.text)))
     }
@@ -627,6 +647,11 @@ impl<'a> Checker<'a> {
                         .iter()
                         .any(|when| when.name == name.text) =>
                 {
+                    let whens = self.known.whens;
+                    let fields = self.fields(whens);
+                    if let Some(at) = fields.iter().position(|it| it.name == name.text) {
+                        self.mark(name.span, || Means::Field(whens, at));
+                    }
                     let inner = self.look_entries(inner);
                     entries.push(Entry::When(name.text.clone(), inner));
                 }
@@ -683,6 +708,7 @@ impl<'a> Checker<'a> {
                 format!("ask for it with `.{}`, or leave it out", look.name),
             );
         }
+        self.looks = looks;
     }
 
     /// Warns about text that is hard to read on the fill of its own look, in every theme, by day and by night.
@@ -783,7 +809,10 @@ impl<'a> Checker<'a> {
     }
 }
 
-fn entries_of<'a>(theme: &'a tree::Theme, group: &str) -> impl Iterator<Item = &'a tree::Entry> {
+pub(super) fn entries_of<'a>(
+    theme: &'a tree::Theme,
+    group: &str,
+) -> impl Iterator<Item = &'a tree::Entry> {
     let group = group.to_string();
     theme
         .parts
