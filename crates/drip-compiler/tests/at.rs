@@ -59,7 +59,38 @@ fn it_offers_the_names_that_fit() {
         .iter()
         .map(|it| format!("{}: {}", it.name, it.ty))
         .collect();
-    assert_eq!(shown, ["id: bus.StopId", "name: text"]);
+    // The function around it takes a stop too.
+    assert_eq!(shown, ["id: bus.StopId", "name: text", "f(..): text"]);
+}
+
+#[test]
+fn it_offers_the_functions_that_a_dot_reaches() {
+    let code = "use bus\nfn label(stop: bus.Stop) -> text { stop.name }\nfn count(n: int) -> int { n }\n\
+        fn largest<T>(all: [T]) -> T? { all.get(0) }\nfn f(stop: bus.Stop, all: [bus.Stop]) -> text { HERE }";
+    let after = |value: &str| -> Vec<String> {
+        let names = ask(&code.replace("HERE", value)).unwrap().names;
+        let show = |it: &drip_compiler::Fit| format!("{}: {} {}", it.name, it.ty, it.kind);
+        names.iter().map(show).collect()
+    };
+    assert_eq!(
+        after("stop.@"),
+        [
+            "id: bus.StopId field",
+            "name: text field",
+            "f(..): text function",
+            "label(..): text function"
+        ]
+    );
+    let all = after("all.@");
+    assert!(
+        all.contains(&"largest(..): bus.Stop? function".into()),
+        "{all:?}"
+    );
+    assert!(
+        all.contains(&"sort(..): [bus.Stop] function".into()),
+        "{all:?}"
+    );
+    assert!(!all.iter().any(|it| it.starts_with("label")), "{all:?}");
 }
 
 #[test]

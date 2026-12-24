@@ -12,6 +12,7 @@ mod inline;
 mod ir;
 mod lines;
 mod lower;
+mod made;
 pub mod native;
 mod read;
 mod show;
@@ -32,6 +33,7 @@ pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use lower::NOT_YET;
+pub use made::{MadeCode, Runs, Stopped, check_and_make};
 pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 

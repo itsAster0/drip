@@ -1072,6 +1072,9 @@ impl<'a> Checker<'a> {
                 let Tree::Name(first) = &of.kind else {
                     return None;
                 };
+                if let Some(id) = self.seen_type(first, &name.text) {
+                    return Some(Head::Decl(id));
+                }
                 let Some(Found::File(file)) = self.find(first, of.span) else {
                     return None;
                 };
@@ -1318,7 +1321,7 @@ impl<'a> Checker<'a> {
             self.no_member(&of, name);
             return None;
         };
-        if self.decls[id].file != self.ctx.file && !self.decls[id].public {
+        if self.decls[id].file != self.home() && !self.decls[id].public {
             let (file, place) = (self.decls[id].file, self.decls[id].span);
             let shown = self.path_of(scope);
             self.error(
@@ -1389,7 +1392,7 @@ impl<'a> Checker<'a> {
                     });
                     let all: Vec<Id> = inside.into_iter().chain(functions).collect();
                     for id in all {
-                        if self.decls[id].file == self.ctx.file || self.decls[id].public {
+                        if self.decls[id].file == self.home() || self.decls[id].public {
                             let ty = self.gives(id).unwrap_or(Type::Nil);
                             names.push((self.decls[id].name.clone(), ty, "member"));
                         }
@@ -1404,12 +1407,27 @@ impl<'a> Checker<'a> {
             .map(|(name, ids)| (*name, ids.clone()))
             .collect();
         methods.sort();
-        for (name, ids) in methods {
+        // Those of this file and of the type's own file, which can be called with a dot too.
+        let home = self.home_of(inner);
+        let mut own: Vec<(&str, Vec<Id>)> = [Some(self.home()), home]
+            .into_iter()
+            .flatten()
+            .flat_map(|file| &self.own[file])
+            .filter(|&(_, &id)| {
+                let theirs = self.decls[id].file != self.home();
+                (!theirs || self.decls[id].public) && self.goes_before(id, inner)
+            })
+            .map(|(name, &id)| (*name, vec![id]))
+            .collect();
+        own.sort();
+        let language = methods.len();
+        methods.extend(own);
+        for (at, (name, ids)) in methods.into_iter().enumerate() {
             for id in ids {
                 let DeclKind::Fn(function) = &self.decls[id].kind else {
                     continue;
                 };
-                if self.same_head(&function.inputs[0].ty, inner) {
+                if at >= language || self.same_head(&function.inputs[0].ty, inner) {
                     let result = function.result.clone();
                     let (first, inner) = (function.inputs[0].ty.clone(), inner.clone());
                     let opens = self.open_for(id);
@@ -1440,6 +1458,21 @@ impl<'a> Checker<'a> {
                 name.span,
                 format!("`{}` is a function, and it isn't called here", name.text),
                 format!("write `{source}.{}(..)`", name.text),
+            );
+            return;
+        }
+        // A function of another file keeps its name in front.
+        let elsewhere = self.uses[self.home()].iter().find_map(|&file| {
+            let id = *self.own[file].get(&*name.text)?;
+            (self.decls[id].public && self.goes_before(id, &of.ty)).then_some(id)
+        });
+        if let Some(id) = elsewhere {
+            let path = self.path_of(id);
+            self.error(
+                "E008",
+                name.span,
+                format!("{} has no `{}`", capital(&a(&shown)), name.text),
+                format!("write `{path}({source})`. A dot reaches only this file and the file of the type"),
             );
             return;
         }

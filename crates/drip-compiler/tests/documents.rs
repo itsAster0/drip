@@ -5,7 +5,9 @@
 
 use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Looked, Source, Why, build_to_run, check, format, read, read_fragment};
+use drip_compiler::{
+    Looked, Source, Why, build_to_run, check_and_make, format, read, read_fragment,
+};
 use drip_engine::window::Seen;
 use drip_vm::Limits;
 use live::{MadeUp, Outcome};
@@ -15,6 +17,8 @@ use std::collections::BTreeSet;
 #[expect(dead_code)]
 #[path = "../../drip/src/live.rs"]
 mod live;
+#[path = "../../drip/src/maker.rs"]
+mod maker;
 
 const DOCUMENTS: [(&str, &str); 14] = [
     ("README.md", include_str!("../../../README.md")),
@@ -185,7 +189,7 @@ struct Checked {
 
 fn checked(sources: &[Source]) -> Checked {
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
-    let checked = check(sources);
+    let checked = check_and_make(sources, &maker::run);
     Checked {
         app: checked.app,
         codes: checked.errors.iter().map(|error| error.code).collect(),

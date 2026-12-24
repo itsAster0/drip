@@ -409,9 +409,11 @@ impl Reader<'_> {
             Kind::Minus => Unary::Minus,
             Kind::If => return self.if_(),
             Kind::Match => return self.match_(),
-            Kind::Name if self.names_before_arrow() == 1 => return self.small(1),
+            Kind::Name if !self.limits.arrow && self.names_before_arrow() == 1 => {
+                return self.small(1);
+            }
             Kind::ParenOpen => {
-                if let Some(count) = self.names_in_brackets() {
+                if let Some(count) = self.names_in_brackets().filter(|_| !self.limits.arrow) {
                     return self.small_in_brackets(count);
                 }
                 return self.whole();
@@ -506,6 +508,12 @@ impl Reader<'_> {
                 if !r.eat(Kind::Let) {
                     return Ok(Condition::Is(r.value()?));
                 }
+                if r.kind() == Kind::Dot {
+                    let pattern = r.pattern()?;
+                    r.expect(Kind::Set, "`=` and a value of an `enum`")?;
+                    r.join();
+                    return Ok(Condition::Case(pattern, r.value()?));
+                }
                 let name = r.name("a name")?;
                 r.expect(Kind::Set, "`=` and a value that can be `nil`")?;
                 r.join();
@@ -567,6 +575,18 @@ impl Reader<'_> {
     fn arm(&mut self) -> Res<Arm> {
         let start = self.at;
         let pattern = self.pattern()?;
+        let mut test = None;
+        if self.eat(Kind::If) {
+            let limits = self.limits;
+            self.limits = Limits {
+                arrow: true,
+                dot_line: true,
+                ..limits
+            };
+            let value = self.value();
+            self.limits = limits;
+            test = Some(value?);
+        }
         if self.kind() != Kind::FatArrow {
             let found = self.found();
             return Err(self.error(
@@ -580,6 +600,7 @@ impl Reader<'_> {
         self.limits.dot_line = false;
         Ok(Arm {
             pattern,
+            test,
             body: body?,
             span: self.span(start),
         })
@@ -617,7 +638,18 @@ impl Reader<'_> {
         let mut values = vec![];
         if self.kind() == Kind::ParenOpen {
             self.tighten();
-            values = self.list(Kind::ParenClose, |r| r.name_or_any("a name for the value"));
+            values = self.list(Kind::ParenClose, |r| match r.kind() {
+                Kind::Int
+                | Kind::Num
+                | Kind::Duration
+                | Kind::True
+                | Kind::False
+                | Kind::Nil
+                | Kind::Quote
+                | Kind::Minus
+                | Kind::Dot => Ok(Held::Value(r.value()?)),
+                _ => Ok(Held::Name(r.name_or_any("a name for the value")?)),
+            });
         }
         Ok(Pattern::Case { name, values })
     }

@@ -7,7 +7,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 
 | Nr | What | Decision | When |
 |---|---|---|---|
-| A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Version 1** |
+| A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
 | B | Plugins that add new names to a file (`derive`) | Yes, with what A builds | After version 1 |
 | C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
@@ -15,8 +15,8 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
-| | [Calls with a dot](#calls-with-a-dot) | Yes | **Version 1** |
-| | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Version 1** |
+| | [Calls with a dot](#calls-with-a-dot) | Yes | **Built**, see the [spec](spec.md#calls-with-a-dot) |
+| | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Built**, with `.Page(0)` and `if let .AtRisk(n) = ..` |
 | | Abilities of one's own | No, until a real case needs them | |
 
 ## What stays true for all of them
@@ -50,8 +50,45 @@ let marks: [Mark] = json.decode(page) else fail
 | The type comes from where the result goes | It's how functions for any type work already, so there's no new way to call one |
 | A field with `private` in it makes the text of `encode` private | The rule for [private values](spec.md#private-values) says it already, and the body is checked by it |
 
-- `drip expand json.decode<Mark>` shows what was made. A mistake in it shows that code, and says that the plugin wrote it.
+- `drip expand app.drip 'json.decode<Mark>'` shows what was made. A mistake in it shows that code, and says that the plugin wrote it. The app is
+  named because the types are in it, and the quotes keep the shell away from the `<`.
 - `decode` gives a `T!`. What came from outside is checked once, there.
+
+Decided while it was built:
+
+| Decision | Reason |
+|---|---|
+| `Shape` has a map with each type once, `types`, and a field says its type by the name there | A type can contain itself, so a shape inside a shape would never end |
+| A `T` for each `Shape`: `made by copier` with two gets two | So one record can be turned into another |
+| What was made sees the names of the plugin's file, and the types it is for, also without `pub` | It stands for code of the plugin. The app gave it these types by calling it |
+| The result is private when an input can hold something private. In a function for any type nobody knows that, so there it always is | The result `text` says nothing about the type. Without the rule, `encode` around a `T` would let a password out |
+| The function that writes can give a `text!`, and `fail` says why a type doesn't fit | "a `Socket` has no JSON" at the call is better than a mistake in made code |
+| Each one that is made can pause and needs an effect only as its code says | It's the rule for any function, so there was nothing to add |
+
+### The plugin `json`
+
+[`plugins/json.drip`](../plugins/json.drip) is ordinary Drip: `json.decode` and `json.encode`, with nothing in the engine for it. `drip docs json` says how each type is written. A
+mistake says its place, such as `marks[3].grade isn't a number`, but doesn't quote a private value.
+
+Reading 1,000 records of 8 fields, 141 KB, on a cloud machine. The middle one of 41 runs:
+
+| | Time |
+|---|---|
+| `json.decode` | 8 ms |
+| By hand, one character after the other | 13 ms |
+| By hand, cut at each `"`, knowing the order of the fields and checking nothing | 2 ms |
+| `json.encode` | 1 ms |
+
+What the language misses, in the order of what it would bring:
+
+| What | What it costs now |
+|---|---|
+| A text from the number of a character, and `\r` and `\u{915}` in a text | **`"\u0915"` can't be read**, only the first 256 characters. Many servers write everything beyond English like that, so `decode` fails for them and says why |
+| A `let` outside of a function that is really worked out once. Today one that is more than a plain value is worked out at each use, against the [spec](spec.md#names) | `decode` took 36 ms in place of 8 until its tables moved into a record. Needs no instruction |
+| A `time` and a `date` from a number or a text, and back | Neither has a JSON. The build says so |
+| A `num` from a text | 60 lines of the plugin, and the last digit can be wrong below 1e-290 |
+| A quick way to walk through a text, such as the number of the character at a place | About 3 of the 8 ms: 1 to make a text for each character, 2 to compare them |
+| Another name for a field, such as `firstName` | Such a field can't be read, because names in Drip have no capitals |
 
 **Adding names comes later**, for links to a screen, forms from rules and sample data. It uses the same `Shape` and the same way to run. Until then nobody can find a name that isn't
 written in a file.
@@ -64,7 +101,7 @@ written in a file.
 2. a function of this file whose first input has that type
 3. a `pub fn` of the file where that type is written. So `page.rows("#table")` works, because `html` has both `Page` and `rows`
 
-- **Two that fit don't build.** That counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
+- **Two that fit don't build.** A field counts only when it holds a function, because nothing else can be called. The rule also counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
 - Functions of any other file need their name in front, as now: `money.format(12.5)`. Else one more `use` could change what a call means.
 - Nothing else is new: no classes, and no functions inside a type. `drip at` lists what fits after the dot, and that is most of the use.
 
