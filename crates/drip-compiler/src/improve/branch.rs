@@ -7,10 +7,9 @@ use drip_code::Op;
 pub fn branch(func: &mut Func) {
     // Each round can only bring a test closer to where its answer comes from, except in a loop that never ends.
     for _ in 0..func.blocks.len() {
-        let reads = reads(func);
-        let mut again = false;
+        let mut again = drop_unread(func);
         for at in 0..func.blocks.len() {
-            again |= asks_here(func, at) | turn(&mut func.blocks[at], &reads) | knows(func, at);
+            again |= asks_here(func, at) | turn(&mut func.blocks[at]) | knows(func, at);
         }
         if !again {
             break;
@@ -18,9 +17,10 @@ pub fn branch(func: &mut Func) {
     }
 }
 
-/// How often each slot is read, in the blocks that something goes to.
-fn reads(func: &mut Func) -> Vec<u32> {
-    let mut reads = vec![0; func.slots.len()];
+/// Takes out the answers that no test reads any more, or a way to such a block couldn't leave it out. A slot can be read in a later round of
+/// a loop, so this looks at the whole function, and nothing changes while it does.
+fn drop_unread(func: &mut Func) -> bool {
+    let mut read = vec![false; func.slots.len()];
     let mut seen = vec![false; func.blocks.len()];
     let mut left = vec![0];
     while let Some(at) = left.pop() {
@@ -29,12 +29,21 @@ fn reads(func: &mut Func) -> Vec<u32> {
         }
         let block = &mut func.blocks[at];
         let steps = block.steps.iter().flat_map(|step| &step.from);
-        steps.for_each(|&slot| reads[slot] += 1);
+        steps.for_each(|&slot| read[slot] = true);
         let slots = block.end.slots().into_iter();
-        slots.for_each(|slot| reads[*slot] += 1);
+        slots.for_each(|slot| read[*slot] = true);
         left.extend(block.end.next().into_iter().map(|next| *next));
     }
-    reads
+    let mut any = false;
+    for block in &mut func.blocks {
+        let before = block.steps.len();
+        block.steps.retain(|step| {
+            let answer = matches!(step.what, What::Do(Op::Not) | What::Copy | What::Bool(_));
+            !answer || read[step.out[0]]
+        });
+        any |= block.steps.len() < before;
+    }
+    any
 }
 
 /// A block that goes on to nothing but a test asks for itself.
@@ -52,7 +61,7 @@ fn asks_here(func: &mut Func, at: BlockId) -> bool {
 }
 
 /// `if !a { b } else { c }` is `if a { c } else { b }`, and a copy is what it's a copy of.
-fn turn(block: &mut Block, reads: &[u32]) -> bool {
+fn turn(block: &mut Block) -> bool {
     let End::If { test, yes, no } = block.end else {
         return false;
     };
@@ -67,10 +76,6 @@ fn turn(block: &mut Block, reads: &[u32]) -> bool {
     let of = block.steps[at].from[0];
     if block.steps[at..].iter().any(|it| it.out.contains(&of)) {
         return false;
-    }
-    if reads[test] == 1 {
-        // Or a way to this block couldn't leave it out.
-        block.steps.remove(at);
     }
     block.end = End::If { test: of, yes, no };
     true

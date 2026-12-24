@@ -31,9 +31,10 @@ pub fn made_here(func: &Func) -> Vec<bool> {
     made
 }
 
-/// How often each slot is set.
+/// How often each slot is set. An input comes with a value.
 fn sets(func: &Func) -> Vec<u32> {
     let mut sets = vec![0; func.slots.len()];
+    sets[..func.inputs].fill(1);
     for block in &func.blocks {
         let steps = block.steps.iter().flat_map(|step| &step.out);
         steps.for_each(|&out| sets[out] += 1);

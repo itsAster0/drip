@@ -65,7 +65,9 @@ A small function gives a `bool`, and the `if` around it asks for it. Built in, m
 
 - A block that goes on to nothing but a test asks for itself, so each way has a test of its own.
 - A test of what the same block has just set to `true` or `false` becomes a jump. One of `!a` becomes one of `a` with its ways changed over.
-- Steps are never left out, only tests. So a bug stays where it was.
+- An answer that nothing reads any more goes away: a `!a`, a copy, a `true` or a `false`. A variable that this round doesn't need can be read
+  in a later round of a loop. So each round of the work looks through the whole function first, and nothing changes while it looks.
+- Other steps are never left out. So a bug stays where it was.
 
 ## State and effects
 
@@ -125,6 +127,7 @@ They stand in `src/language.drip`. Most are written in Drip there. The ones with
 
 - `tests/programs.drip`: programs with what they give.
 - `tests/events.drip`: tests that use state, scopes and effects. `tests/events.txt`: the modules of small programs with these.
-- `tests/random.rs`: random programs, compared with a second way to work them out.
+- `tests/random.rs`: random programs, compared with a second way to work them out. Each runs with all improvements, with none and with each one
+  alone. After a change to one of them, run the 200,000 programs that are left out otherwise. They take about an hour.
 - `tests/damage.rs`: damaged source never stops the build and never makes a module that is refused.
 - `tests/speed.rs`: the time for 1,000 lines.

@@ -509,6 +509,45 @@ fn pick(good: bool) -> [int] {
     assert_eq!(run(program), "40003");
 }
 
+/// Where a test of a variable is moved to the place that sets it, a later round of the loop can still read it.
+#[test]
+fn a_variable_stays_from_one_round_to_the_next() {
+    let sets = ["!(n > 5)", "!no", "yes", "yes && !no", "!(yes && no)"];
+    let lists = ["[true, false, false]", "[false, true, false, true]"];
+    let tests = [
+        "if t { n += 1 }",
+        "if !t { m += 1 } else { n += 1 }",
+        "if t && yes { n += 1 }",
+    ];
+    for set in sets {
+        for list in lists {
+            for test in tests {
+                let program = format!(
+                    "\
+fn main() -> int {{
+  var t = false
+  var n = 0
+  var m = 0
+  var no = false
+  var yes = true
+  for x in {list} {{
+    if x {{ t = {set} }}
+    {test}
+  }}
+  no = m > 100
+  yes = !no
+  return n
+}}"
+                );
+                for off in [&[][..], &ALL] {
+                    let got = without(off, || run(&program));
+                    assert_eq!(got, "3", "{program}\nwithout {off:?}");
+                }
+            }
+        }
+    }
+}
+
 /// A loop over a list that ends in its first round isn't one, also when a loop around it comes to it again.
 #[test]
 fn a_loop_that_ends_in_its_first_round_can_be_in_another_one() {

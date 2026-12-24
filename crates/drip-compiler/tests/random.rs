@@ -1,6 +1,8 @@
-//! Random programs give the same as a second, simple way to work them out: the one in this file, which goes through the tree.
+//! Random programs give the same as a second, simple way to work them out: the one in this file, which goes through the tree. They
+//! give it with all improvements, with none, and with each one alone.
 
-use drip_compiler::{Source, build, check};
+use drip_compiler::improve::{ALL, Improvement, without};
+use drip_compiler::{Source, build, check, typed};
 use drip_vm::{Limits, Vm};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -90,9 +92,15 @@ enum Expr {
     Short(&'static str, Box<[Expr; 2]>),
     /// A small function for each item of a list that uses a name from outside
     Map(Box<Expr>, usize, usize),
+    /// A small function with a body of its own for each item of a list: which one of [`TAKES`], the list, the item, the body, and what
+    /// that gives.
+    Each(usize, Box<Expr>, usize, Vec<Stmt>, Box<Expr>),
     /// A function that was made for this program, and its inputs.
     Call(usize, Vec<Expr>),
 }
+
+/// What calls a small function for each item, and what the small one gives.
+const TAKES: [(&str, Type); 2] = [("map", Type::Int), ("filter", Type::Bool)];
 
 /// A small function. Each name is there only once in a program, so its names and the ones of `main` never mix.
 struct Function {
@@ -104,6 +112,7 @@ struct Function {
     gives: Expr,
 }
 
+#[derive(Clone)]
 enum Stmt {
     Let(usize, bool, Type, Expr),
     Set(usize, &'static str, Expr),
@@ -122,6 +131,10 @@ enum Stmt {
     Careful(usize, Expr, usize, Option<Expr>),
     /// `return` in the middle, when something is true.
     Return(Expr, Expr),
+    /// `break` or `continue` in the middle, when something is true.
+    Leave(bool, Expr),
+    /// One after the other, without a block of their own.
+    Many(Vec<Stmt>),
 }
 
 /// The name of the bug that ended it.
@@ -147,7 +160,8 @@ struct Make {
     random: Random,
     /// The type of each name, whether it can be set, and whether it's visible.
     names: Vec<(Type, bool, bool)>,
-    loops: usize,
+    /// Whether a `break` or a `continue` can stand here.
+    in_loop: bool,
     functions: Vec<Function>,
     /// What the function that is being made gives, and whether it can fail. Nothing in `main`.
     result: Option<(Type, bool)>,
@@ -643,6 +657,161 @@ impl Make {
         all
     }
 
+    /// What runs in each round of a loop.
+    fn body(&mut self, deep: usize) -> Vec<Stmt> {
+        let before = std::mem::replace(&mut self.in_loop, true);
+        let body = self.block(deep);
+        self.in_loop = before;
+        body
+    }
+
+    /// Something that is true in some rounds only, by the number of the round or by an item.
+    fn sometimes(&mut self, by: usize) -> Expr {
+        let form = FORMS.iter().filter(|form| form.1 == [Type::Int; 2]);
+        let form: Vec<&Form> = form.filter(|form| form.0 == Type::Bool).collect();
+        let form = form[self.random.below(form.len())];
+        let with = Expr::Const(V::Int(self.random.below(5) as i64));
+        Expr::Of(form.2, form.3, vec![Expr::Name(by), with])
+    }
+
+    /// Something true or false that depends on this name.
+    fn test_of(&mut self, name: usize) -> Expr {
+        let ty = self.names[name].0;
+        if ty == Type::Bool {
+            let own = Expr::Name(name);
+            return match self.random.below(4) {
+                0 | 1 => own,
+                2 => {
+                    let form = FORMS.iter().find(|form| form.1 == [Type::Bool]).unwrap();
+                    Expr::Of(form.2, form.3, vec![own])
+                }
+                _ => {
+                    let sign = ["&&", "||"][self.random.below(2)];
+                    let mut parts = [own, self.expr(ty, 1)];
+                    if self.random.below(2) == 0 {
+                        parts.swap(0, 1);
+                    }
+                    Expr::Short(sign, Box::new(parts))
+                }
+            };
+        }
+        let forms = FORMS.iter().filter(|form| form.0 == Type::Bool);
+        let forms: Vec<&Form> = forms.filter(|form| form.1.contains(&ty)).collect();
+        let form = forms[self.random.below(forms.len())];
+        let at = form.1.iter().position(|it| *it == ty).unwrap();
+        let mut parts: Vec<Expr> = form.1.iter().map(|ty| self.expr(*ty, 1)).collect();
+        parts[at] = Expr::Name(name);
+        Expr::Of(form.2, form.3, parts)
+    }
+
+    /// Variables that a loop sets in some rounds and reads in later ones. Most of them are read nowhere else.
+    fn rounds(&mut self, deep: usize) -> Stmt {
+        let mut all = vec![];
+        let count = self.new_name(Type::Int, true);
+        all.push(Stmt::Let(count, true, Type::Int, Expr::Const(V::Int(0))));
+        let mut vars = vec![];
+        for _ in 0..1 + self.random.below(2) {
+            let ty = match self.random.below(2) {
+                0 => Type::Bool,
+                _ => TYPES[self.random.below(TYPES.len())].0,
+            };
+            let first = self.expr(ty, 1);
+            vars.push(self.new_name(ty, true));
+            all.push(Stmt::Let(vars[vars.len() - 1], true, ty, first));
+        }
+
+        let seen = self.names.len();
+        let by = self.new_name(Type::Int, false);
+        let before = std::mem::replace(&mut self.in_loop, true);
+        let mut body = vec![];
+        for _ in 0..2 + self.random.below(4) {
+            let var = vars[self.random.below(vars.len())];
+            match self.random.below(8) {
+                0..=2 => {
+                    let test = self.sometimes(by);
+                    let ty = self.names[var].0;
+                    // Often just the other way round, or what another name has.
+                    let to = match (ty, self.random.below(4), self.name(ty, false)) {
+                        (Type::Bool, 0, _) => {
+                            let form = FORMS.iter().find(|form| form.1 == [ty]).unwrap();
+                            Expr::Of(form.2, form.3, vec![self.expr(ty, 1)])
+                        }
+                        (_, 1, Some(other)) => Expr::Name(other),
+                        _ => self.expr(ty, 2),
+                    };
+                    let set = Stmt::Set(var, "=", to);
+                    let other = match self.random.below(3) {
+                        0 => self.block(0),
+                        _ => vec![],
+                    };
+                    body.push(match self.random.below(4) {
+                        0 => Stmt::If(test, other, vec![set]),
+                        _ => Stmt::If(test, vec![set], other),
+                    });
+                }
+                3..=5 => {
+                    let add = |n| vec![Stmt::Set(count, "+=", Expr::Const(V::Int(n)))];
+                    let other = match self.random.below(2) {
+                        0 => add(100),
+                        _ => vec![],
+                    };
+                    body.push(Stmt::If(self.test_of(var), add(1), other));
+                }
+                6 => body.push(Stmt::Leave(self.random.below(2) == 0, self.sometimes(by))),
+                _ if deep > 0 => body.extend(self.statement(deep - 1)),
+                _ => {}
+            }
+        }
+        self.in_loop = before;
+        for name in &mut self.names[seen..] {
+            name.2 = false;
+        }
+
+        let to = 2 + self.random.below(5) as i64;
+        all.push(match self.random.below(2) {
+            0 => Stmt::For(by, 0, to, Expr::Const(V::Bool(false)), body),
+            _ => {
+                let over = (0..to).map(|_| self.random.below(5) as i64).collect();
+                let place = self.new_name(Type::Int, false);
+                self.names[place].2 = false;
+                Stmt::Each(by, place, Expr::Const(V::List(over)), body)
+            }
+        });
+        for var in vars {
+            self.names[var].2 = self.random.below(4) == 0;
+        }
+        Stmt::Many(all)
+    }
+
+    /// A list that goes through a small function with a body, often with a loop in it.
+    fn each(&mut self, deep: usize) -> Expr {
+        let of = self.expr(Type::List, 2);
+        let takes = self.random.below(TAKES.len());
+        let result = TAKES[takes].1;
+        let names = self.names.clone();
+        // It can read the names around it but can't set them.
+        self.names.iter_mut().for_each(|name| name.1 = false);
+        let outside = (
+            std::mem::replace(&mut self.in_loop, false),
+            self.result.replace((result, false)),
+        );
+        let item = self.new_name(Type::Int, false);
+        let mut body = vec![];
+        if self.random.below(2) == 0 {
+            body.push(self.rounds(deep - 1));
+        }
+        for _ in 0..self.random.below(3) {
+            body.extend(self.statement(deep - 1));
+        }
+        let gives = self.expr(result, 2);
+        (self.in_loop, self.result) = outside;
+        let own = self.names.split_off(names.len());
+        self.names = names;
+        self.names
+            .extend(own.into_iter().map(|(ty, var, _)| (ty, var, false)));
+        Expr::Each(takes, Box::new(of), item, body, Box::new(gives))
+    }
+
     fn statement(&mut self, deep: usize) -> Option<Stmt> {
         let ty = TYPES[self.random.below(TYPES.len())].0;
         if let Some((result, _)) = self.result
@@ -650,7 +819,13 @@ impl Make {
         {
             return Some(Stmt::Return(self.expr(Type::Bool, 2), self.expr(result, 1)));
         }
-        Some(match self.random.below(if deep == 0 { 9 } else { 14 }) {
+        if self.in_loop && self.random.below(8) == 0 {
+            return Some(Stmt::Leave(
+                self.random.below(2) == 0,
+                self.expr(Type::Bool, 2),
+            ));
+        }
+        Some(match self.random.below(if deep == 0 { 9 } else { 17 }) {
             0..=2 => {
                 let value = self.expr(ty, 3);
                 let var = self.random.below(3) > 0;
@@ -681,9 +856,7 @@ impl Make {
                 let to = from + self.random.below(5) as i64;
                 let seen = self.names.len();
                 let name = self.new_name(Type::Int, false);
-                self.loops += 1;
-                let body = self.block(deep - 1);
-                self.loops -= 1;
+                let body = self.body(deep - 1);
                 let leave = self.expr(Type::Bool, 2);
                 self.names[seen].2 = false;
                 Stmt::For(name, from, to, leave, body)
@@ -694,10 +867,15 @@ impl Make {
                     self.new_name(Type::Int, false),
                     self.new_name(Type::Int, false),
                 );
-                let body = self.block(deep - 1);
+                let body = self.body(deep - 1);
                 self.names[item].2 = false;
                 self.names[place].2 = false;
                 Stmt::Each(item, place, over, body)
+            }
+            14 | 15 => self.rounds(deep),
+            16 => {
+                let value = self.each(deep);
+                Stmt::Let(self.new_name(Type::List, true), true, Type::List, value)
             }
             _ if self.random.below(2) == 0 => {
                 let of = self.expr(Type::Maybe, 2);
@@ -783,6 +961,14 @@ fn write_expr(expr: &Expr, out: &mut String) {
             write_expr(of, out);
             *out += &format!(".map(n{item} => n{item} - n{outside})");
         }
+        Expr::Each(takes, of, item, body, gives) => {
+            write_expr(of, out);
+            *out += &format!(".{}(n{item} => {{\n", TAKES[*takes].0);
+            write_all(body, false, out);
+            *out += "return ";
+            write_expr(gives, out);
+            *out += "\n})";
+        }
         Expr::Call(at, inputs) => {
             *out += &format!("f{at}(");
             for (at, input) in inputs.iter().enumerate() {
@@ -862,6 +1048,14 @@ fn write_all(all: &[Stmt], fails: bool, out: &mut String) {
             Stmt::Return(test, value) => {
                 writeln!(out, "if {} {{ return {} }}", expr(test), expr(value))
             }
+            Stmt::Leave(ends, test) => {
+                let word = if *ends { "break" } else { "continue" };
+                writeln!(out, "if {} {{ {word} }}", expr(test))
+            }
+            Stmt::Many(all) => {
+                write_all(all, fails, out);
+                Ok(())
+            }
         };
     }
 }
@@ -871,6 +1065,8 @@ fn write_all(all: &[Stmt], fails: bool, out: &mut String) {
 enum Leave {
     Bug(&'static str),
     Give(Value),
+    Break,
+    Continue,
 }
 
 impl From<&'static str> for Leave {
@@ -919,6 +1115,20 @@ impl Run {
                 let all = list(&all).iter().map(|n| n.checked_sub(less));
                 all.collect::<Option<_>>().map(V::List).ok_or("Overflow")
             }
+            Expr::Each(_, of, item, body, gives) => {
+                let all = self.expr(of)?;
+                self.count(&all)?;
+                let mut out = vec![];
+                for &n in list(&all) {
+                    self.set(*item, V::Int(n));
+                    match self.body(body, gives)? {
+                        V::Bool(true) => out.push(n),
+                        V::Bool(false) => {}
+                        value => out.push(int(&value)),
+                    }
+                }
+                Ok(V::List(out))
+            }
             Expr::Call(at, inputs) => {
                 let mut values = vec![];
                 for input in inputs {
@@ -937,10 +1147,24 @@ impl Run {
         for ((name, _), value) in function.inputs.iter().zip(inputs) {
             self.set(*name, value);
         }
-        match self.all(&function.body) {
-            Ok(()) => self.expr(&function.gives),
+        self.body(&function.body, &function.gives)
+    }
+
+    fn body(&mut self, body: &[Stmt], gives: &Expr) -> End {
+        match self.all(body) {
+            Ok(()) => self.expr(gives),
             Err(Leave::Give(value)) => Ok(value),
             Err(Leave::Bug(bug)) => Err(bug),
+            Err(Leave::Break | Leave::Continue) => unreachable!("it's in a loop"),
+        }
+    }
+
+    /// Whether the loop goes on after this round.
+    fn round(&mut self, body: &[Stmt]) -> Result<bool, Leave> {
+        match self.all(body) {
+            Ok(()) | Err(Leave::Continue) => Ok(true),
+            Err(Leave::Break) => Ok(false),
+            Err(other) => Err(other),
         }
     }
 
@@ -1028,7 +1252,9 @@ impl Run {
                         if self.expr(leave)? == V::Bool(true) {
                             break;
                         }
-                        self.all(body)?;
+                        if !self.round(body)? {
+                            break;
+                        }
                     }
                 }
                 Stmt::Each(item, place, over, body) => {
@@ -1036,7 +1262,9 @@ impl Run {
                     for (at, n) in list(&over).iter().enumerate() {
                         self.set(*item, V::Int(*n));
                         self.set(*place, V::Int(at as i64));
-                        self.all(body)?;
+                        if !self.round(body)? {
+                            break;
+                        }
                     }
                 }
                 Stmt::IfLet(name, of, yes, no) => match maybe(&self.expr(of)?) {
@@ -1061,6 +1289,12 @@ impl Run {
                         return Err(Leave::Give(value));
                     }
                 }
+                Stmt::Leave(ends, test) => {
+                    if self.expr(test)? == V::Bool(true) {
+                        return Err(if *ends { Leave::Break } else { Leave::Continue });
+                    }
+                }
+                Stmt::Many(all) => self.all(all)?,
             }
         }
         Ok(())
@@ -1108,11 +1342,13 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
     let mut make = Make {
         random: Random(seed),
         names: vec![],
-        loops: 0,
+        in_loop: false,
         functions: vec![],
         result: None,
     };
-    for _ in 0..6 {
+    // A small program has less around the part that is wrong, so less hides it.
+    let small = make.random.below(2) == 0;
+    for _ in 0..if small { 1 } else { 6 } {
         make.function();
     }
     let mut body = vec![];
@@ -1120,8 +1356,14 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
         let value = make.expr(ty, 2);
         body.push(Stmt::Let(make.new_name(ty, true), true, ty, value));
     }
-    for _ in 0..8 {
-        body.extend(make.statement(3));
+    if small {
+        for _ in 0..5 {
+            body.push(make.rounds(1));
+        }
+    } else {
+        for _ in 0..8 {
+            body.extend(make.statement(3));
+        }
     }
     let mut out = format!("{START}{SHOW}");
     let name = |ty: Type| TYPES.iter().find(|it| it.0 == ty).unwrap().1;
@@ -1166,6 +1408,7 @@ fn program(seed: u64) -> (String, Result<String, &'static str>) {
         }
         Err(Leave::Bug(REFUSED)) => Ok(run.why),
         Err(Leave::Give(_)) => unreachable!("`main` has no `return` of its own"),
+        Err(Leave::Break | Leave::Continue) => unreachable!("it's in a loop"),
         Err(Leave::Bug(bug)) => Err(bug),
     };
     (out, want)
@@ -1183,25 +1426,43 @@ fn try_program(seed: u64) -> (bool, usize) {
     let checked = check(&sources);
     let shown: String = checked.errors.iter().map(|it| it.show_in(&files)).collect();
     let app = checked.app.unwrap_or_else(|| panic!("{text}\n{shown}"));
+    let (good, want) = (want.is_ok(), want.map_err(str::to_string));
+    let too_large = want == Err(TOO_LARGE.to_string());
+    let alone = ALL.map(|one| ALL.into_iter().filter(|it| *it != one).collect());
+    let built_in = give(&app, &text, &[], (!too_large).then_some(&want));
+    for off in alone.iter().chain([&ALL.to_vec()]) {
+        give(&app, &text, off, (!too_large).then_some(&want));
+    }
+    (good, built_in)
+}
+
+/// Builds it without the improvements in `off`, compares what it gives, and says how many calls are gone.
+fn give(
+    app: &typed::App,
+    text: &str,
+    off: &[Improvement],
+    want: Option<&Result<String, String>>,
+) -> usize {
+    let shown = |errors: &[drip_compiler::Error]| {
+        let all = errors.iter().map(|it| it.show_in(&[("main", text)]));
+        all.collect::<String>()
+    };
     let main = app.decls.iter().position(|it| it.name == "main").unwrap();
-    let built = build(&app, &[main]).unwrap_or_else(|errors| {
-        let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
-        panic!("{text}\n{shown}")
-    });
+    let built = without(off, || build(app, &[main]))
+        .unwrap_or_else(|errors| panic!("{text}\nwithout {off:?}\n{}", shown(&errors)));
     let func = match built.runs[0].func.clone() {
         Ok(func) => func,
         // A call needs registers of its own, so without small functions built in, some programs are too large.
-        Err(errors) if !improves() && errors.iter().all(|it| it.code == "E101") => {
-            return (false, 0);
+        Err(errors)
+            if off.contains(&Improvement::Inline) && errors.iter().all(|it| it.code == "E101") =>
+        {
+            return 0;
         }
-        Err(errors) => {
-            let shown: String = errors.iter().map(|it| it.show_in(&files)).collect();
-            panic!("{text}\n{shown}")
-        }
+        Err(errors) => panic!("{text}\nwithout {off:?}\n{}", shown(&errors)),
     };
-    if want == Err(TOO_LARGE) {
-        return (false, 0);
-    }
+    let Some(want) = want else {
+        return 0;
+    };
     let run = |event, clean_always| {
         let limits = Limits {
             steps: 10_000_000,
@@ -1231,17 +1492,13 @@ fn try_program(seed: u64) -> (bool, usize) {
     let cleaned = run(9216, true);
     assert!(
         got == cleaned,
-        "{text}\ngave {got:?}\nand with cleanup {cleaned:?}"
+        "{text}\nwithout {off:?}\ngave {got:?}\nand with cleanup {cleaned:?}"
     );
-    let good = want.is_ok();
-    let want = want.map_err(str::to_string);
-    assert!(got == want, "{text}\ngave {got:?}\nnot  {want:?}");
-    (good, built.built_in)
-}
-
-/// The tests run once more with `DRIP_OFF`, without the improvements.
-fn improves() -> bool {
-    std::env::var_os("DRIP_OFF").is_none()
+    assert!(
+        got == *want,
+        "{text}\nwithout {off:?}\ngave {got:?}\nnot  {want:?}"
+    );
+    built.built_in
 }
 
 fn try_many(first: u64) {
@@ -1254,9 +1511,8 @@ fn try_many(first: u64) {
     );
     // Most programs should get to their end.
     assert!(good > 150, "only {good} of 400 end without a bug");
-    let often = with > 350 && gone > 10_000;
     assert!(
-        often || !improves() && gone == 0,
+        with > 350 && gone > 10_000,
         "small functions are built in too rarely"
     );
 }
@@ -1269,4 +1525,18 @@ fn random_programs_1() {
 #[test]
 fn random_programs_2() {
     try_many(0x2545_f491_4f6c_dd1d);
+}
+
+/// Many more, for a change to an improvement: `cargo test --release -p drip-compiler --test random -- --ignored`. It takes minutes.
+#[test]
+#[ignore]
+fn random_programs_for_minutes() {
+    let threads = std::thread::available_parallelism().unwrap().get() as u64;
+    let count = 200_000 / threads;
+    std::thread::scope(|scope| {
+        for thread in 0..threads {
+            let first = 0x6a09_e667_f3bc_c908 + thread * count;
+            scope.spawn(move || (0..count).for_each(|at| _ = try_program(first + at)));
+        }
+    });
 }
