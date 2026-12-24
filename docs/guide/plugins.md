@@ -75,6 +75,6 @@ pub behavior Swipe(away: () -> nil) {
 - An effect only says what it looks like. Its native half is apart, so an app can bring its own and tests can answer it.
 - A word works at the top of a file or in a scope. It runs at build time and can't use effects.
 - `pub fn row<T>(of: T) -> [text] made by cells` has no body. The function `cells` takes a `Shape` and gives a text with
-  the body, in the build and for each type. The result is private when a field is. `drip expand app.drip 'table.row<Mark>'` shows what was made.
+  the body, in the build and for each type. The result is private when a field is. `drip expand app.drip 'table.row<Mark>'` shows what was made. The plugin `json` is built so.
 - A behaviour draws nothing. It adds something to the part around it.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.

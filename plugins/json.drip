@@ -15,7 +15,7 @@ fn decoder(shape: Shape) -> text {
     "let r = start(from)",
     "let all: {shape.name} = {reads(shape, shape.name)} else err \{ fail(err, told(err.message)) }",
     "ends(r) else err \{ fail(err, told(err.message)) }",
-    "return all",
+    "return all"
   ].join("\n")
 }
 
@@ -67,7 +67,7 @@ fn list_reader(shape: Shape, of: text) -> text {
     "all.push(one)",
     "more = goes_on(r, \"]\") else fail",
     "}",
-    "return all",
+    "return all"
   ].join("\n")
 }
 
@@ -82,14 +82,16 @@ fn map_reader(shape: Shape, key: text, of: text) -> text {
     "all[key] = one",
     "more = goes_on(r, \"}\") else fail",
     "}",
-    "return all",
+    "return all"
   ].join("\n")
 }
 
 fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   var lines: [text] = []
   for field in fields {
-    lines.push("var got_{field.name}: {if can_miss(shape, field) { field.type } else { "{field.type}?" }} = nil")
+    lines.push(
+      "var got_{field.name}: {if can_miss(shape, field) { field.type } else { "{field.type}?" }} = nil"
+    )
     if needs_mark(shape, field) { lines.push("var has_{field.name} = false") }
   }
   lines.push("var more = opens(r, \"\\\{\", \"a record\") else fail")
@@ -97,7 +99,9 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   lines.push("let name = named(r) else fail")
   for field, i in fields {
     lines.push("{if i > 0 { "} else " } else { "" }}if name == \"{field.name}\" \{")
-    lines.push("let one: {field.type} = {reads(shape, field.type)} else err \{ fail(err, \".{field.name}\{err.message}\") }")
+    lines.push(
+      "let one: {field.type} = {reads(shape, field.type)} else err \{ fail(err, \".{field.name}\{err.message}\") }"
+    )
     lines.push("got_{field.name} = one")
     if needs_mark(shape, field) { lines.push("has_{field.name} = true") }
   }
@@ -112,7 +116,8 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
     }
   }
   let name = shape.name.split("<")[0]
-  let given = needed.map(it => "{it.name}: {if can_miss(shape, it) { "got" } else { "the" }}_{it.name}").join(", ")
+  let given = needed.map(it => "{it.name}: {if can_miss(shape, it) { "got" } else { "the" }}_{it.name}")
+    .join(", ")
   let others = fields.filter(it => has_default(it))
   if others.len == 0 {
     lines.push("return {name} \{ {given} }")
@@ -121,7 +126,9 @@ fn record_reader(shape: Shape, fields: [ShapeField]) -> text {
   // The defaults come from the type itself, because they can use what only its own file sees.
   lines.push("let base: {shape.name} = {name} \{ {given} }")
   let set = others.map(it => {
-    if needs_mark(shape, it) { return "{it.name}: if has_{it.name} \{ got_{it.name} } else \{ base.{it.name} }" }
+    if needs_mark(shape, it) {
+      return "{it.name}: if has_{it.name} \{ got_{it.name} } else \{ base.{it.name} }"
+    }
     return "{it.name}: got_{it.name} ?? base.{it.name}"
   })
   lines.push("return {name} \{ ..base, {set.join(", ")} }")
@@ -150,8 +157,12 @@ fn enum_reader(shape: Shape, cases: [ShapeCase]) -> text {
     if one.values.len == 0 { continue }
     lines.push("if name == \"{one.name}\" \{")
     for value, i in one.values {
-      lines.push("expects(r, \"{if i == 0 { "[" } else { "," }}\") else err \{ fail(err, \".{one.name}\{err.message}\") }")
-      lines.push("let a{i}: {value.type} = {reads(shape, value.type)} else err \{ fail(err, \".{one.name}[{i}]\{err.message}\") }")
+      lines.push(
+        "expects(r, \"{if i == 0 { "[" } else { "," }}\") else err \{ fail(err, \".{one.name}\{err.message}\") }"
+      )
+      lines.push(
+        "let a{i}: {value.type} = {reads(shape, value.type)} else err \{ fail(err, \".{one.name}[{i}]\{err.message}\") }"
+      )
     }
     lines.push("expects(r, \"]\") else err \{ fail(err, \".{one.name}\{err.message}\") }")
     lines.push("expects(r, \"}\") else fail")
@@ -211,7 +222,7 @@ fn map_putter(shape: Shape) -> text {
   return [
     "var all: {if has_private(shape) { "private " } else { "" }}[text] = []",
     "for key, it in of \{ all.push(\"\\\"\{put_key(key)}\\\":\{put(it)}\") }",
-    "return \"\\\{\{all.join(\",\")}}\"",
+    "return \"\\\{\{all.join(\",\")}}\""
   ].join("\n")
 }
 
@@ -251,7 +262,7 @@ fn quoted<T>(of: T) -> text made by quoter
 fn quoter(shape: Shape) -> text {
   return [
     "if !of.has(\"\\\\\") && !of.has(\"\\\"\") \{ return of }",
-    "return of.split(\"\\\\\").join(\"\\\\\\\\\").split(\"\\\"\").join(\"\\\\\\\"\")",
+    "return of.split(\"\\\\\").join(\"\\\\\\\\\").split(\"\\\"\").join(\"\\\\\\\"\")"
   ].join("\n")
 }
 
@@ -264,14 +275,16 @@ fn line_maker(shape: Shape) -> text {
     "for sign, i in controls \{",
     "if all.has(sign) \{ all = all.split(sign).join(written[i]) }",
     "}",
-    "return all",
+    "return all"
   ].join("\n")
 }
 
 // The characters 1 to 31, and those from 32 to 126 and 160 to 255. Drip has no way yet to get a character by its number, or to write
 // most of the first ones as `\r`.
 let controls = "\t\n".split("")
-let printed = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ".split("")
+let printed = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|}~ ¡¢£¤¥¦§¨©ª«¬­®¯°±²³´µ¶·¸¹º»¼½¾¿ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖ×ØÙÚÛÜÝÞßàáâãäåæçèéêëìíîïðñòóôõö÷øùúûüýþÿ".split(
+  ""
+)
 let written = controls.map(it => as_escape(it))
 
 fn as_escape(sign: text) -> text {
@@ -310,8 +323,15 @@ fn start(from: text) -> Reader {
   let low = controls
   let line_end = low[12]
   return Reader {
-    parts, part: 0, signs: parts[0].split(""), at: 0, deep: 0
-    all: 0, zeros: 0, minus: false, whole: true
+    parts,
+    part: 0,
+    signs: parts[0].split(""),
+    at: 0,
+    deep: 0
+    all: 0,
+    zeros: 0,
+    minus: false,
+    whole: true
     line_end
     digits: ["0": 0, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9]
     tens: powers()
@@ -322,7 +342,9 @@ fn start(from: text) -> Reader {
 // The message with its place, which begins with a dot in a record.
 fn told(message: text) -> text {
   let first = message.slice(0, 1)
-  return if first == "." { message.slice(1, message.len) } else if first == " " { "The text{message}" } else { message }
+  return if first == "." { message.slice(1, message.len) }
+    else if first == " " { "The text{message}" }
+    else { message }
 }
 
 // The next character that isn't a space, or nothing at the end.
