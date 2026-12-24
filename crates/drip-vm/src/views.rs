@@ -4,7 +4,7 @@ use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
 use crate::value::Records;
 use crate::world::{Spot, World, frames};
-use drip_code::border::{APP, Engine, Value};
+use drip_code::border::{APP, Cell, Engine, Value};
 use drip_code::views::{Draws, Held, Told};
 use drip_code::{Bug, Type};
 
@@ -118,6 +118,15 @@ impl Draws for Vm {
             each(Held { ty, value }, self.found_by(ty, value));
         }
     }
+
+    fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value> {
+        let Held { ty, value } = held;
+        let mut left = self.limits.copies;
+        let fits = (self.heap).measure(value, ty, Records::Copied, 0, &mut left);
+        fits.ok()?;
+        self.each_field(ty, value, reads);
+        Some(self.heap.value(value, ty, Records::Copied))
+    }
 }
 
 /// Values inside each other that `alike` looks at. Others count as different, and then a view is drawn once more.
@@ -126,6 +135,45 @@ const DEEPEST: usize = 4;
 const MOST_ITEMS: usize = 64;
 
 impl Vm {
+    /// The cells of all records in a value that went through `measure`.
+    fn each_field(&self, ty: u16, value: u64, each: &mut dyn FnMut(Cell)) {
+        let (heap, at) = (&self.heap, value as usize);
+        match heap.types[usize::from(ty)] {
+            Type::Opt(_) if value == 0 => {}
+            Type::Opt(inner) => {
+                self.each_field(inner, if value == SOME_ZERO { 0 } else { value }, each);
+            }
+            Type::List(item) if self.has_fields(item) => {
+                let items = heap.lists[at].items.iter();
+                items.for_each(|&it| self.each_field(item, it, each));
+            }
+            // No key is a record.
+            Type::Map(_, item) if self.has_fields(item) => {
+                let items = heap.maps[at].values.iter();
+                items.for_each(|&it| self.each_field(item, it, each));
+            }
+            Type::Record(record) if value != 0 => {
+                let first = heap.tables[usize::from(record)].first as u32;
+                for (column, (field, ty)) in (first..).zip(heap.fields(record, at)) {
+                    each(Cell::Field {
+                        column,
+                        row: value as u32,
+                    });
+                    self.each_field(ty, field, each);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Whether a value of this type can lead to a record. Of numbers and texts nobody has to look at each.
+    fn has_fields(&self, ty: u16) -> bool {
+        !matches!(
+            self.heap.types[usize::from(ty)],
+            Type::Int | Type::Num | Type::Bool | Type::Text | Type::Scope(_)
+        )
+    }
+
     fn same_parts(&self, ty: u16, one: u64, other: u64, depth: usize) -> bool {
         if one == other {
             return true;

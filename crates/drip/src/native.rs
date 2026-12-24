@@ -7,7 +7,9 @@ mod rust;
 use crate::app::{self, load};
 use crate::run::{checked, main_of};
 pub use drip_compiler::native::shown_part;
-use drip_compiler::native::{Case, Effect, How, Is, Native, Ty, Zero, answered, native, phones};
+use drip_compiler::native::{
+    Case, Effect, How, Input, Is, Native, Phone, Ty, View, Zero, answered, native, phones,
+};
 use drip_compiler::typed::{App, DeclKind, EffectKind, From, Id};
 use drip_compiler::{Built, show_place};
 use std::collections::{BTreeMap, BTreeSet};
@@ -48,8 +50,9 @@ fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<Strin
     // Without the file where the app starts, some of its plugins would be missing in silence.
     main_of(app, typed).map_err(|it| vec![it])?;
     let (code, missing) = find(app, typed);
-    let look = |effects: Vec<Id>| {
-        let found = native(typed, &effects);
+    let shown = phones(typed).0;
+    let look = |effects: Vec<Id>, views: &[Phone]| {
+        let found = native(typed, &effects, views);
         found.unwrap_or_else(|_| unreachable!("the check looks at each of them"))
     };
     // Whoever has no code yet needs the interface to write it.
@@ -62,17 +65,17 @@ fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<Strin
             .filter(|id| !code.rust.contains_key(id) && !code.kotlin.contains_key(id)),
     );
     let mut files: Vec<(PathBuf, String)> = vec![];
-    for (name, text) in kotlin::types(typed, &look(kotlin), &code) {
+    for (name, text) in kotlin::types(typed, &look(kotlin, &shown), &code) {
         files.push((format!("kotlin/{name}.kt").into(), text));
     }
     if missing.is_empty() {
         files.push((
             "kotlin/Plugins.kt".into(),
-            kotlin::plugins(typed, &look(of(&code.kotlin)), &code),
+            kotlin::plugins(typed, &look(of(&code.kotlin), &shown), &code),
         ));
         files.push((
             "rust/plugins.rs".into(),
-            rust::plugins(typed, &look(of(&code.rust)), &code).map_err(|it| vec![it])?,
+            rust::plugins(typed, &look(of(&code.rust), &[]), &code).map_err(|it| vec![it])?,
         ));
         let mut all = vec![];
         for folder in code.folders.values() {
@@ -184,7 +187,7 @@ pub fn find(app: &app::App, typed: &App) -> (Code, Vec<String>) {
                 let why = format!("There is no class `{name}` in `plugins/{plugin}/native`");
                 let shown = show_place(&app.shown(), view.file, view.span, &why);
                 format!(
-                    "{}\n  Fix: write `class {name}(app: App) : PhoneView` in {name}.kt",
+                    "{}\n  Fix: write `class {name}(app: App) : {name}View` in {name}.kt",
                     shown.trim_end()
                 )
             })
@@ -296,14 +299,16 @@ pub fn files_in(folder: &Path) -> Result<Vec<PathBuf>, String> {
 struct Group<'n> {
     types: Vec<usize>,
     effects: Vec<&'n Effect>,
+    views: Vec<&'n View>,
 }
 
-/// The types and effects of each plugin.
+/// The types, effects and native views of each plugin.
 fn groups<'n>(typed: &App, native: &'n Native) -> BTreeMap<usize, Group<'n>> {
     let mut all: BTreeMap<usize, Group> = BTreeMap::new();
     let new = || Group {
         types: vec![],
         effects: vec![],
+        views: vec![],
     };
     for (at, it) in native.types.iter().enumerate() {
         all.entry(typed.decls[it.decl].file)
@@ -316,6 +321,9 @@ fn groups<'n>(typed: &App, native: &'n Native) -> BTreeMap<usize, Group<'n>> {
             .or_insert_with(new)
             .effects
             .push(it);
+    }
+    for it in &native.views {
+        all.entry(it.file).or_insert_with(new).views.push(it);
     }
     all
 }

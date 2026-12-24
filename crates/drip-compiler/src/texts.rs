@@ -714,7 +714,11 @@ fn shows(app: &App, id: Id, input: usize) -> bool {
     let language = app.files[decl.file].from == From::Language;
     match &decl.kind {
         DeclKind::View(it) | DeclKind::Screen(it) => {
-            !language || it.inputs.get(input).is_none_or(|it| it.name != "name")
+            !language
+                || it
+                    .inputs
+                    .get(input)
+                    .is_none_or(|it| it.name != "name" && it.name != "class")
         }
         DeclKind::Fn(_) => language && decl.name == "toast",
         _ => false,

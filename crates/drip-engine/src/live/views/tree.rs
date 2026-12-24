@@ -106,10 +106,14 @@ const ENTERS: [Enter; 6] = [
     Enter::Send,
 ];
 
+/// What is in the slots of a native view that come after this: a line for each, with the start that calls it when it's a function.
+pub(super) const STARTS: usize = 3;
+
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
-fn inputs(means: Means) -> usize {
+fn inputs(tale: &Tale, line: usize, means: Means) -> usize {
     match means {
-        Means::Text | Means::Icon | Means::Image | Means::Phone => 4,
+        Means::Phone => STARTS + 1 + tale.text(line, STARTS).matches('\n').count(),
+        Means::Text | Means::Icon | Means::Image => 4,
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
         Means::Holder(Kind::Grid(_)) => 3,
         Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
@@ -297,7 +301,10 @@ impl Views {
         let view = self.all[v as usize].as_ref().expect("it's dressed");
         let tale = &view.tale;
         let mut own = Set::NOTHING;
-        looks.read(&mut tale.inputs(line).skip(inputs(part.means)), &mut own);
+        looks.read(
+            &mut tale.inputs(line).skip(inputs(tale, line, part.means)),
+            &mut own,
+        );
         let kind = match part.means {
             Means::Dressed => tale.int(line, 2),
             means => number_of(part_name(means)),
@@ -523,14 +530,6 @@ impl Views {
                 tree.say(part.node, says)
             };
             good.expect("it's a picture");
-        }
-        if part.means == Means::Phone {
-            let view = Content::Phone {
-                name: tale.text(line, 2).to_owned(),
-                data: tale.text(line, 3).as_bytes().to_vec(),
-            };
-            let good = tree.set_content(part.node, view);
-            good.expect("it's a native view");
         }
         if part.means == Means::Above {
             let says = Saying {

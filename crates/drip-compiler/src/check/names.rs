@@ -428,6 +428,7 @@ impl<'a> Checker<'a> {
             earlier: id("earlier"),
             older: id("older"),
             list_view: id("list"),
+            phone: id("phone"),
             drag: id("drag"),
             text: id("Text"),
             num: id("Num"),

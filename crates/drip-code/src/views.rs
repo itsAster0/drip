@@ -65,6 +65,9 @@ pub trait Draws {
     fn alike(&self, one: Held, other: Held) -> bool;
     /// The items of a list, each with a number that finds it again in another list.
     fn items(&self, list: Held, each: &mut dyn FnMut(Held, u64));
+    /// A copy of a value with all its records, for native code. `reads` hears of each cell in it, as of one that the script reads.
+    /// Nothing when it's too large or leads to itself.
+    fn copied(&self, held: Held, reads: &mut dyn FnMut(Cell)) -> Option<Value>;
 }
 
 /// The number that stands for a name, such as that of a look. A module has no list of them, and the same name has the same number in

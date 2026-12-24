@@ -23,6 +23,7 @@ struct Sig {
 /// What a call was given, in the order of the inputs.
 struct Given {
     inputs: Vec<Option<Expr>>,
+    names: Vec<String>,
     of: Vec<Type>,
     result: Type,
     looks: Vec<(usize, Expr)>,
@@ -40,6 +41,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
     let call = Call {
         to,
         inputs: given.inputs,
+        names: given.names,
         of: given.of,
         scope,
         looks: given.looks,
@@ -55,6 +57,7 @@ fn call(to: Target, given: Given, scope: Option<Box<Expr>>, span: Span) -> Expr 
 fn simple(result: Type, inputs: Vec<Option<Expr>>) -> Given {
     Given {
         inputs,
+        names: vec![],
         of: vec![],
         result,
         looks: vec![],
@@ -1120,6 +1123,8 @@ impl<'a> Checker<'a> {
             given[0] = Some(self.fit(me, &types[0], role));
         }
         let (mut looks, mut look) = (vec![], None);
+        // What a `phone` gets besides its name.
+        let mut more: Vec<(String, Expr)> = vec![];
         let mut good = true;
         // A block is always the last input.
         if let Some(block) = block {
@@ -1145,17 +1150,20 @@ impl<'a> Checker<'a> {
                 match at.map(|at| at + skip) {
                     Some(at) if slots[at].is_some() => {
                         good = false;
-                        self.error(
-                            "E020",
-                            name.span,
-                            format!("The input `{}` is given twice", name.text),
-                            "leave out one of them",
-                        );
+                        self.given_twice(name);
                     }
                     Some(at) => slots[at] = Some(Arg::Tree(&arg.value)),
                     None if sig.view.is_some() && self.look_field(&name.text).is_some() => {
                         if let Some((at, value)) = self.look_input(name, &arg.value) {
                             looks.push((at, value));
+                        }
+                    }
+                    None if sig.owner == Some(self.known.phone) => {
+                        if more.iter().any(|it| it.0 == name.text) {
+                            good = false;
+                            self.given_twice(name);
+                        } else if let Some(value) = self.phone_input(name, &arg.value) {
+                            more.push((name.text.clone(), value));
                         }
                     }
                     None => {
@@ -1194,7 +1202,10 @@ impl<'a> Checker<'a> {
                                 count(slots.len() - skip, "input"),
                                 source.lines().next().unwrap_or("")
                             ),
-                            if takes.is_empty() {
+                            if sig.owner == Some(self.known.phone) {
+                                "write a name before it, as in `phone(\"Map\", place: place)`"
+                                    .into()
+                            } else if takes.is_empty() {
                                 format!("write `{shown}()`")
                             } else {
                                 format!("its inputs are `{takes}`")
@@ -1293,13 +1304,41 @@ impl<'a> Checker<'a> {
         if good && before == self.errors.len() {
             self.swapped_neighbours(sig, skip, args);
         }
+        let (names, more): (Vec<_>, Vec<_>) = more.into_iter().unzip();
+        given.extend(more.into_iter().map(Some));
         Given {
             inputs: given,
+            names,
             of: opens.iter().map(|ty| self.known(ty)).collect(),
             result,
             looks,
             look,
         }
+    }
+
+    fn given_twice(&mut self, name: &tree::Name) {
+        let message = format!("The input `{}` is given twice", name.text);
+        self.error("E020", name.span, message, "leave out one of them");
+    }
+
+    /// Something that a native view gets. Nothing declares its type, so the value has to say it.
+    fn phone_input(&mut self, name: &tree::Name, tree: &'a tree::Expr) -> Option<Expr> {
+        // `close: () => { open = false }` does something, and gives nothing.
+        let hint = matches!(&tree.kind, Tree::Small { names, .. } if names.is_empty());
+        let hint = hint.then(|| Type::Fn([].into(), Rc::new(Type::Nil)));
+        let before = self.errors.len();
+        let value = self.plain(tree, hint.as_ref());
+        let ty = self.known(&value.ty);
+        if (ty == Type::Nil || ty.has_open()) && before == self.errors.len() {
+            self.error(
+                "E011",
+                tree.span,
+                format!("Nothing here says which type `{}` has", name.text),
+                "make it an input of the view around this, with its type, and pass that on",
+            );
+            return None;
+        }
+        Some(value)
     }
 
     /// Whether a dot means something for this input already, so it isn't a look.

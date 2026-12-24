@@ -3,7 +3,8 @@
 use super::super::{APP, End, Here, Job, Live, Out, Outside, Task, Value, Wait};
 use super::tree::SUBMITS;
 use super::*;
-use crate::layout::{Along, Changes, Event, Measure, Mistake};
+use crate::layout::{Along, Changes, Content, Event, Measure, Mistake};
+use crate::values;
 use drip_code::border::{Engine, Kept, Rest as Left, Row};
 use drip_code::views::{Draws, Hears, Told};
 
@@ -200,6 +201,9 @@ impl<I: Interpreter> Live<I> {
             // Nobody sees any more what it would still do.
             let task = self.views.drop_on(part.of);
             self.stop(out, |_, t| t.number == task);
+        } else if part.means == Means::Phone {
+            self.views.natives[part.of as usize] = None;
+            self.views.free_natives.push(part.of);
         } else if part.means == Means::View {
             self.drop_view(out, part.of);
         } else if part.means == Means::List {
@@ -287,6 +291,11 @@ impl<I: Interpreter + Draws> Live<I> {
             Some(Event::Rests { node, place }) => self.rested(out, node, place),
             Some(Event::Typed { node, value, .. }) => self.typed(out, node, value),
             Some(Event::Submit(node)) => self.submit(out, node),
+            Some(Event::Called {
+                node,
+                function,
+                inputs,
+            }) => self.called(out, node, function, inputs),
             Some(Event::Focus { node, on }) => self.focus(node, on),
             Some(Event::Scrolled { node, to }) => {
                 let tree = self.views.tree.as_ref().expect("it's there between frames");
@@ -421,9 +430,21 @@ impl<I: Interpreter + Draws> Live<I> {
         quiet: bool,
     ) -> Option<u64> {
         let function = self.views.view(v).tale.passed(line as usize).nth(which)?;
+        let start = self.vm.name(start);
+        self.begin_call(out, v, function, start, inputs, quiet)
+    }
+
+    fn begin_call(
+        &mut self,
+        out: &mut impl Outside,
+        v: u32,
+        function: Held,
+        start: u32,
+        inputs: Vec<Value>,
+        quiet: bool,
+    ) -> Option<u64> {
         let screen = self.views.screen_of(v);
         let (task, version) = (self.next, self.versions[0].number);
-        let start = self.vm.name(start);
         if !(self.vm).begin_held(task, version, start, APP, &[function], inputs) {
             out.say(Out::Refused);
             return None;
@@ -437,6 +458,32 @@ impl<I: Interpreter + Draws> Live<I> {
         });
         self.go(out, task);
         Some(number)
+    }
+
+    /// A native view calls a function. It can be one from before, or of a view that is gone, and then nobody is there to hear it.
+    fn called(&mut self, out: &mut impl Outside, node: Id, number: i64, inputs: Vec<Value>) {
+        let mut natives = self.views.natives.iter().enumerate();
+        let found = natives.find_map(|(at, it)| {
+            let native = it.as_ref().filter(|it| it.node == node)?;
+            let which = native.functions.iter().position(|it| it.number == number)?;
+            Some((at, which, native.view, native.functions[which]))
+        });
+        let Some((at, which, v, function)) = found else {
+            return;
+        };
+        // Like that of a button, one that takes nothing runs once at a time. One that hears of values gets them all.
+        let runs = |task: u64| self.tasks.iter().any(|it| it.number == task);
+        if inputs.is_empty() && runs(function.task) {
+            return;
+        }
+        let task = self.begin_call(out, v, function.held, function.start, inputs, false);
+        // It can have closed the screen.
+        let native = self.views.natives[at].as_mut();
+        let function = native.and_then(|it| it.functions.get_mut(which));
+        if let (Some(function), Some(task)) = (function, task) {
+            function.task = task;
+        }
+        self.settle(out);
     }
 
     /// A field whose block is over shows what the view says, so what the block didn't take goes. Until then it keeps what was typed.
@@ -1023,6 +1070,7 @@ impl<I: Interpreter + Draws> Live<I> {
             match self.views.view(v).parts[at].means {
                 Means::List => self.told_list(out, tree, v, at),
                 Means::On(when) => self.views.told_on(v, at, when, self.sources.now),
+                Means::Phone => self.told_phone(out, tree, v, at),
                 _ => {}
             }
         }
@@ -1116,6 +1164,84 @@ impl<I: Interpreter + Draws> Live<I> {
             if let Some(watch) = self.views.watch.as_mut().filter(|_| !same) {
                 watch.marked.push((v, Why::Inputs));
             }
+        }
+    }
+
+    /// A native view was told. It gets its values as bytes, and a number for each function.
+    fn told_phone(&mut self, out: &mut impl Outside, tree: &mut Tree, v: u32, at: usize) {
+        let part = self.views.view(v).parts[at];
+        let (line, mut of) = (part.line as usize, part.of);
+        if of == NONE {
+            let new = Native {
+                node: part.node,
+                view: v,
+                functions: Vec::new(),
+            };
+            of = put(&mut self.views.natives, &mut self.views.free_natives, new);
+            self.views.view_mut(v).parts[at].of = of;
+        }
+        let native = self.views.natives[of as usize].as_mut();
+        let functions = &mut native.expect("its part knows it").functions;
+        let view = self.views.all[v as usize].as_ref();
+        let tale = &view.expect("a view that is there").tale;
+        let (mut data, mut reads, mut good) = (Vec::new(), Vec::new(), true);
+        let starts = tale.text(line, tree::STARTS).split_terminator('\n');
+        values::put_count(&mut data, starts.clone().count());
+        let mut which = 0;
+        for (start, told) in starts.zip(tale.inputs(line).skip(tree::STARTS + 1)) {
+            let value = match told {
+                Told::Nil => Value::Nil,
+                Told::Int(value) => Value::Int(value),
+                Told::Num(value) => Value::Num(value),
+                Told::Bool(value) => Value::Bool(value),
+                Told::Text(text) => Value::Text(text.into()),
+                Told::Held(held) if start.is_empty() => {
+                    let copy = self.vm.copied(held, &mut |cell| reads.push(cell));
+                    good &= copy.is_some();
+                    copy.unwrap_or(Value::Nil)
+                }
+                Told::Held(held) => {
+                    let old = functions.get(which);
+                    let (same, task) = old.map_or((None, 0), |it| {
+                        let same = self.vm.alike(it.held, held);
+                        (same.then_some(it.number), it.task)
+                    });
+                    let number = same.unwrap_or_else(|| {
+                        self.views.functions += 1;
+                        self.views.functions
+                    });
+                    let new = Function {
+                        number,
+                        held,
+                        start: self.vm.name(start),
+                        task,
+                    };
+                    match functions.get_mut(which) {
+                        Some(old) => *old = new,
+                        None => functions.push(new),
+                    }
+                    which += 1;
+                    Value::Int(number)
+                }
+            };
+            values::put(&mut data, &value);
+        }
+        functions.truncate(which);
+        let content = Content::Phone {
+            name: tale.text(line, 2).to_owned(),
+            data,
+        };
+        if good {
+            let good = tree.set_content(part.node, content);
+            good.expect("it's a native view");
+        } else {
+            out.say(Out::Refused);
+        }
+        if !reads.is_empty() {
+            // It has to be drawn again when one of these changes, although the script never looked at it.
+            let view = self.views.view_mut(v);
+            reads.append(&mut view.reads);
+            keep_reads(&mut reads, &mut view.reads);
         }
     }
 

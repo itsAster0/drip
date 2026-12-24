@@ -14,8 +14,11 @@ interface PhoneView {
     fun data(bytes: ByteBuffer)
 }
 
+/** Calls a function that was in the data of a view, by its number and with values for the engine. On the main thread. */
+typealias PhoneCall = (function: Long, values: ByteBuffer) -> Unit
+
 /** Makes the view of a plugin. */
-typealias PhoneMaker = (Context) -> PhoneView
+typealias PhoneMaker = (Context, PhoneCall) -> PhoneView
 
 internal class PhonePart(private val screen: Screen) : FrameLayout(screen.context), Part {
     override var node: Node? = null
@@ -27,7 +30,8 @@ internal class PhonePart(private val screen: Screen) : FrameLayout(screen.contex
         if (name != new.name) {
             removeAllViews()
             name = new.name
-            inside = screen.phones.getValue(new.name)(context).also {
+            val call: PhoneCall = { function, values -> node?.let { screen.events.called(it, function, values) } }
+            inside = screen.phones.getValue(new.name)(context, call).also {
                 addView(it.view, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             }
         }

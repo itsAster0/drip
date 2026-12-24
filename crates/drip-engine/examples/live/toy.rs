@@ -945,6 +945,10 @@ impl Draws for Toy {
     fn items(&self, _: Held, _: &mut dyn FnMut(Held, u64)) {
         unreachable!("it has no lists")
     }
+
+    fn copied(&self, _: Held, _: &mut dyn FnMut(Cell)) -> Option<Value> {
+        unreachable!("it has no native views")
+    }
 }
 
 #[derive(Default)]

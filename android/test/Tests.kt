@@ -669,6 +669,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(listOf("one", "two two two"), plugin.toList())
         val inside = main { (find(1) as android.view.ViewGroup).getChildAt(0) }
         until("its layout") { inside.width == 600 && inside.height == 200 && !inside.isLayoutRequested }
+        tap(300, 500)
+        heard("called 1 7 0")
         val bad = mistake(Writer.block().phone(1, "camera", ByteArray(0)).take())!!
         same(6, bad.position)
     },

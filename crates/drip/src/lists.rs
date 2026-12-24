@@ -1,5 +1,6 @@
 //! From the tree with types to what the list of a release says about it.
 
+use drip_compiler::native::Phone;
 use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
 use std::iter;
@@ -41,6 +42,23 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
     };
     let name = app.effect_name(effect, part);
     list.features.insert(Feature { kind, name }, look);
+}
+
+/// A native view with what it gets, so that one that gets something else counts as another one.
+pub fn add_phone(list: &mut List, app: &App, phone: &Phone) {
+    let inputs = phone.inputs.iter();
+    let inputs = inputs.map(|(name, of)| (name.clone(), ty(list, app, of)));
+    let look = Look {
+        inputs: inputs.collect(),
+        result: Type::Nil,
+    };
+    let (kind, name) = (Kind::Part, phone_name(app, phone));
+    list.features.insert(Feature { kind, name }, look);
+}
+
+/// Such as `maps.Map`.
+pub fn phone_name(app: &App, phone: &Phone) -> String {
+    format!("{}.{}", app.files[phone.file].name, phone.name)
 }
 
 /// Something that only the engine knows about, by its name alone.

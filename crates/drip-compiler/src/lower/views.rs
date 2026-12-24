@@ -3,6 +3,7 @@
 use super::sources::Own;
 use super::*;
 use crate::check::walk::{Part, each_expr};
+use crate::native::named_inputs;
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
@@ -274,6 +275,26 @@ impl<'t> Lower<'t> {
             let class = class.and_then(written).unwrap_or_default();
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
             values[0] = vec![self.text_of(&class)];
+            // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
+            // start that calls it, or nothing for a value.
+            let mut lines = String::new();
+            let mut slots = vec![];
+            for (_, value) in named_inputs(call) {
+                let ty = self.ty(&value.ty);
+                let from = self.expr_as(value, &ty);
+                let is_fn = matches!(ty, Type::Fn(..));
+                for _ in &from {
+                    if is_fn {
+                        lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
+                    }
+                    lines.push('\n');
+                }
+                if is_fn {
+                    starts.push(self.call_start(&ty));
+                }
+                slots.extend(from);
+            }
+            values.extend([vec![self.text_of(&lines)], slots]);
             let place = Place {
                 span,
                 ..self.f.place

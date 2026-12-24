@@ -2221,6 +2221,7 @@ impl<'a> Checker<'a> {
         let call = Call {
             to: Target::Decl(id),
             inputs: vec![Some(of)],
+            names: vec![],
             of: opens.iter().map(|ty| self.known(ty)).collect(),
             scope: None,
             looks: vec![],

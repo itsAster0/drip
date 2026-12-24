@@ -45,7 +45,7 @@ the end, each a `u8` and its values:
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
-| 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that only the plugin reads |
+| 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that the renderer only passes on: the values of its inputs, as effects get theirs. A function is a number for `called` |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
@@ -121,6 +121,7 @@ One block for each event. It starts with a `u8`:
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
 | 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
+| 12 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
 
 ## Lists
 

@@ -4,7 +4,7 @@
 use crate::check::walk::{Part, each_expr};
 use crate::error::{Error, Span};
 use crate::lower::types::Types;
-use crate::typed::*;
+use crate::typed::{self, *};
 use drip_code::Type as Raw;
 use std::collections::HashMap;
 
@@ -13,6 +13,20 @@ use std::collections::HashMap;
 pub struct Native {
     pub types: Vec<Named>,
     pub effects: Vec<Effect>,
+    pub views: Vec<View>,
+}
+
+/// The class of a native view, and what it's shown with.
+pub struct View {
+    pub file: usize,
+    pub name: String,
+    pub inputs: Vec<(String, Input)>,
+}
+
+pub enum Input {
+    Value(Ty),
+    /// A function that the view may call, with what it takes.
+    Does(Vec<Ty>),
 }
 
 pub struct Effect {
@@ -119,6 +133,8 @@ pub struct Phone {
     pub span: Span,
     /// The name of its class.
     pub name: String,
+    /// What it gets.
+    pub inputs: Vec<(String, Type)>,
 }
 
 /// All native views of the app, and those that can't be found.
@@ -137,9 +153,9 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
         };
         for body in views.into_iter().filter_map(|it| it.body.as_ref()) {
             each_expr(Part::Block(&body.block), &mut |value| {
-                let (to, name) = match &value.kind {
-                    ExprKind::Call(call) => (&call.to, call.inputs.first()),
-                    ExprKind::Fn(to) => (to, None),
+                let (to, name, inputs) = match &value.kind {
+                    ExprKind::Call(call) => (&call.to, call.inputs.first(), named_inputs(call)),
+                    ExprKind::Fn(to) => (to, None, vec![]),
                     _ => return,
                 };
                 if !matches!(to, Target::Decl(id) if is_phone(app, *id)) {
@@ -164,12 +180,23 @@ pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
                         file: decl.file,
                         span: value.span,
                         name: name.into(),
+                        inputs: inputs
+                            .into_iter()
+                            .map(|(name, value)| (name.into(), value.ty.clone()))
+                            .collect(),
                     }),
                 }
             });
         }
     }
     (all, wrong)
+}
+
+/// What a call gives besides the inputs that are declared.
+pub(crate) fn named_inputs(call: &typed::Call) -> Vec<(&str, &Expr)> {
+    let from = call.inputs.len() - call.names.len();
+    let values = call.inputs[from..].iter().flatten();
+    call.names.iter().map(String::as_str).zip(values).collect()
 }
 
 pub(crate) fn is_phone(app: &App, id: Id) -> bool {
@@ -209,7 +236,20 @@ pub(crate) fn mistakes(app: &App, views_asked: &[(usize, Span, Id)]) -> Vec<Erro
     let mut effects: Vec<Id> = says.collect();
     effects.sort_unstable();
     effects.dedup();
-    all.extend(native(app, &effects).err().into_iter().flatten());
+    all.extend(native(app, &effects, &views).err().into_iter().flatten());
+    // One class is made for one kind of inputs.
+    for (at, view) in views.iter().enumerate() {
+        let is_it = |it: &&Phone| it.file == view.file && it.name == view.name;
+        let first = views[..at].iter().find(is_it);
+        if first.is_some_and(|it| it.inputs != view.inputs) {
+            all.push(mistake(
+                view.file,
+                view.span,
+                &format!("`{}` gets other inputs here than before", view.name),
+                "give it the same names with the same types, in the same order",
+            ));
+        }
+    }
     all
 }
 
@@ -233,8 +273,8 @@ fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
     }
 }
 
-/// What these effects look like, or what in them only a script can use.
-pub fn native(app: &App, effects: &[Id]) -> Result<Native, Vec<Error>> {
+/// What these effects and views look like, or what in them only a script can use. Of each class it takes the first view.
+pub fn native(app: &App, effects: &[Id], views: &[Phone]) -> Result<Native, Vec<Error>> {
     let language = app.files.len() - 1;
     let is_error = |it: &Decl| it.file == language && it.name == "Error";
     let error = app.decls.iter().position(is_error);
@@ -250,6 +290,9 @@ pub fn native(app: &App, effects: &[Id]) -> Result<Native, Vec<Error>> {
     };
     for &id in effects {
         reads.effect(id);
+    }
+    for view in views {
+        reads.view(view);
     }
     if reads.wrong.is_empty() {
         Ok(reads.native)
@@ -307,6 +350,35 @@ impl Reads<'_> {
             }
         }
         self.native.effects.push(Effect { id, calls, events });
+    }
+
+    fn view(&mut self, view: &Phone) {
+        let mut all = self.native.views.iter();
+        if all.any(|it| it.file == view.file && it.name == view.name) {
+            return;
+        }
+        self.at = (view.file, view.span);
+        let mut inputs = vec![];
+        for (name, ty) in &view.inputs {
+            let input = match ty.open().0 {
+                Type::Fn(takes, result) => {
+                    if **result != Type::Nil {
+                        self.refuse(
+                            &format!("Nobody could wait for what `{name}` gives"),
+                            "pass a function that gives nothing",
+                        );
+                    }
+                    Input::Does(takes.iter().map(|ty| self.ty(ty)).collect())
+                }
+                _ => Input::Value(self.ty(ty)),
+            };
+            inputs.push((name.clone(), input));
+        }
+        self.native.views.push(View {
+            file: view.file,
+            name: view.name.clone(),
+            inputs,
+        });
     }
 
     fn refuse(&mut self, why: &str, fix: &str) {

@@ -527,7 +527,7 @@ fn the_plugin_that_was_picked_does_the_work() {
 fn a_native_view_needs_the_store() {
     let project = Project::new("view");
     project.release();
-    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
+    let map = "pub view Map(place: text) { phone(\"Map\", place: place) }\n";
     let needs = "android {\n  permission: \"android.permission.NFC\" for Map\n}\n";
     project.write("plugins/maps/maps.drip", map);
     project.write("plugins/maps/plugin.drip", needs);
@@ -561,6 +561,19 @@ fn a_native_view_needs_the_store() {
     let refused = project.refused();
     assert!(
         refused.contains("The native view `maps.Map` isn't in build 1"),
+        "{refused}"
+    );
+    // An update that gives it something else needs another build too, and `has` tells the two apart.
+    shows("");
+    let more =
+        "pub view Map(place: text) { phone(\"Map\", place: place, pick: () => { return }) }\n";
+    project.write("plugins/maps/maps.drip", more);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 3:"), "{text}");
+    shows("maps.Map(\"Chennai\")");
+    let refused = project.refused();
+    assert!(
+        refused.contains("The native view `maps.Map` in build 2 of the app gets other inputs"),
         "{refused}"
     );
 }

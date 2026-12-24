@@ -2144,6 +2144,14 @@ fn events() -> Vec<(Vec<u8>, Event)> {
                 size: None,
             },
         ),
+        (
+            [&[12][..], &five, &five, &[0; 4], &[1, 0, 0, 0], &[3, 1]].concat(),
+            Event::Called {
+                node: 5,
+                function: 5,
+                inputs: vec![drip_code::border::Value::Bool(true)],
+            },
+        ),
     ]
 }
 

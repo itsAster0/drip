@@ -494,6 +494,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("pressed: note 1")
         press("Another")
         until("another text in the same view") { note.text == "note 2" }
+        tap(place[0] + 40, place[1] + 40)
+        shows("pressed: note 2")
         press("Away")
         until("no note") { note() == null }
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")

@@ -5,11 +5,9 @@ state turn = 1
 state pressed = ""
 state shown = true
 
-on Notes.pressed { words => pressed = words }
-
 screen Home() {
   if shown {
-    box(height: 100) { stand_in.note("note {turn}") }
+    box(height: 100) { stand_in.note("note {turn}") { words => pressed = words } }
   }
   text("pressed: {pressed}")
   button("Another") { turn += 1 }

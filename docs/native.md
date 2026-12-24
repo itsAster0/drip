@@ -21,7 +21,7 @@ plugins/http_android/
 
 | File | Holds |
 |---|---|
-| `kotlin/http.kt` | For each plugin with effects: its types and an interface for each effect, in the package `plugin.http` |
+| `kotlin/http.kt` | For each plugin with effects or native views: its types and an interface for each of them, in the package `plugin.http` |
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
@@ -139,23 +139,33 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 ```
 // plugins/maps/maps.drip
-pub view map(place: text) { phone("Map", data: place) }
+pub view map(place: text, moved: (Spot) -> nil) { phone("Map", place: place, moved: moved) }
 
 // plugins/maps/native/Map.kt
 package plugin.maps
-class Map(app: App) : PhoneView {
+class Map(app: App) : MapView {
     override val view = ..
-    override fun data(data: String) { }
+    override fun show(place: String, moved: (Spot) -> Unit) { .. }
 }
 ```
 
-- `phone(name, data:)` works only in a plugin. The name is written out, so that the build finds the class.
-- The object is made on the main thread when the part comes on the screen, and `data` is called there with the first text and each time that
-  it's another one. The part has the size that Drip gives it.
-- `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it. Until everybody has a build with the view,
-  `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
+- `phone` works only in a plugin. The name is written out, so that the build finds the class. **All that the class gets comes after it, each
+  with a name.** `drip native` writes the interface `MapView` from that, so a class that doesn't fit doesn't compile.
+- The object is made on the main thread when the part comes on the screen. `show` is called there right after that, and again when something
+  in it is another one. When all is the same as before, nothing is sent. The part has the size that Drip gives it.
+- **Values are those that an effect takes**, and a `private` one gets there under the same rule. A record is copied. When a script
+  changes a field of it, the view gets it again, although no script read that field.
+- **A function gives nothing back**, because a native view can't wait for a script. It can be called on any thread, and what it gets goes to the engine
+  right then. One that takes nothing runs once at a time, like that of a button. One that takes values hears of every call.
+- **An old function does nothing.** It's old when the script gives one in its place that does something else, such as one that took another value
+  along, and when the view is gone. One that is the same after drawing again goes on, so a finger that drags isn't cut off because a number
+  beside the map changed.
+- A name that is part of a look, such as `width`, belongs to the look. The value says the type, so one that doesn't, such as `[]`, first has to be an
+  input of the view around it.
+- A class gets the same names, types and order wherever it's shown, because it has one `show`.
+- `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it, **with these inputs**. Until everybody has a build
+  with the view, `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
   The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
-- `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
 
 ## What comes later fits in here
 
@@ -179,3 +189,7 @@ class Map(app: App) : PhoneView {
 | `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
 | Failures only with `Error` | Every plugin for an effect then fails for the same reasons |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |
+| A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
+| The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |
+| A function of a native view ends when another one takes its place, and not each time the view is drawn | Whoever holds it now would have to be told each time, also when nothing changed |
+| The inputs of a native view are in the list of a release | A script over the air would otherwise give a class what its `show` doesn't take |

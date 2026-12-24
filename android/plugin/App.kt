@@ -165,13 +165,22 @@ class Tries<T> internal constructor(number: Long, app: App, effect: String, open
     }
 }
 
-/** A view that a plugin brings, for `phone("Map", data: ..)`. All of it is called on the main thread. */
+/**
+ * A view that a plugin brings. For `phone("Map", place: place, moved: moved)` in its script `drip native` writes a `MapView` on top of this,
+ * with `fun show(place: String, moved: (Long) -> Unit)`. All of it is called on the main thread.
+ *
+ * A function that it gets can be called on any thread. It does nothing any more once the script has given another one in its place, or
+ * the view is gone.
+ */
 interface PhoneView {
     val view: View
-
-    /** What the script gives it, first and each time that it's another text. */
-    fun data(data: String)
 }
+
+/** A native view that was made, and what gives it the values of a script. */
+class Shown(val view: View, val show: (Slots) -> Unit)
+
+/** Calls a function of a script by its number. On any thread. */
+typealias Caller = (function: Long, inputs: Slots) -> Unit
 
 /** All plugins in Kotlin of an app. `drip native` writes the class. */
 abstract class Plugins(val app: App) {
@@ -179,7 +188,7 @@ abstract class Plugins(val app: App) {
     abstract fun asked(call: Long, effect: String, inputs: Slots): Boolean
 
     /** The native views, by their plugin and class, such as `maps.Map`. */
-    abstract val views: Map<String, (App) -> PhoneView>
+    abstract val views: Map<String, (App, Caller) -> Shown>
 
     /** Nobody waits for this call any more. */
     fun cancelled(call: Long) = app.cancelled(call)

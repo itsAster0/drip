@@ -29,6 +29,7 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
     8 -> "back"
     9 -> "window " + (listOf(event.getInt(), event.getInt(), event.getFloat(), event.getFloat()) + List(5) { event.getInt() } + List(3) { event.get() }).joinToString(" ")
     10 -> "pictured ${event.getInt()} ${event.getInt()} ${event.getInt()}"
+    12 -> "called ${event.getInt()} ${event.getLong()} ${event.getInt()}"
     else -> "unknown $kind"
 }.also { check(!event.hasRemaining()) { "$it has ${event.remaining()} bytes too many" } }
 
@@ -46,13 +47,14 @@ class World(val runner: Runner, private val app: String?) {
     var answer: (String) -> Unit = {}
 
     var renderer: Renderer = if (app != null) activity.renderer else main {
-        Renderer(activity, mapOf("words" to { context ->
+        Renderer(activity, mapOf("words" to { context, call ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
                 override fun data(bytes: ByteBuffer) {
                     val text = ByteArray(bytes.remaining()).also { bytes.get(it) }.decodeToString()
                     plugin += text
                     view.text = text
+                    view.setOnClickListener { call(7, ByteBuffer.wrap(byteArrayOf(0, 0, 0, 0))) }
                 }
             }
         })) {
