@@ -345,6 +345,10 @@ impl<'t> Lower<'t> {
                 let text = self.raw(Raw::Text);
                 vec![self.act(Op::SplitT, Raw::List(text), &slots)]
             }
+            ("in_order", _) => {
+                let int = self.raw(Raw::Int);
+                vec![self.act(Op::SortL, Raw::List(int), &slots)]
+            }
             ("place_in", _) => vec![self.act(Op::FindT, Raw::Int, &slots)],
             ("slice", _) => vec![self.act(Op::CutT, Raw::Text, &slots)],
             ("read_num", _) => vec![self.act(Op::ReadN, Raw::Num, &slots)],

@@ -20,6 +20,10 @@ inductive Val where
   | junk
   deriving Inhabited
 
+def Val.sortKey : Val → SortKey
+  | .plain x => x.sortKey
+  | _ => .other
+
 structure Cell where
   marked : Bool
   /-- Of a map, in the order of its values. A list has none. -/
@@ -315,6 +319,11 @@ def step (m : Module) (s : State) : Run State :=
           | _ => .error .wrong) (0 : Float)
         s.set i.a (.num sum)
       | _ => .error .wrong)
+    | .SortL => do
+      let keys := (← s.list i.b).2.items.map Val.sortKey
+      let s ← s.useSteps (sortSteps keys)
+      { s with cells := s.cells.push { marked := false, items := (inOrder keys).map fun n => .plain (.int (Int64.ofNat n)) } }.put
+        i.a (.ref s.cells.size)
     | .SetL => do
       let n ← s.int i.b
       let v ← s.get i.c

@@ -70,6 +70,7 @@
 //! |---|---|
 //! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
+//! | `SortL` | With n items: n · log₂(n), rounded down before and after that, / 64, rounded down. For texts, their bytes · log₂(n) / 512 more, the same way |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
 //! | `SplitT`, `FindT`, `CutT`, `CodesT`, `ReadN` | The bytes of `b` / 512, rounded down |
 //! | `LtT` | The bytes of the shorter one of `b` and `c` / 512, rounded down |
@@ -320,6 +321,9 @@ pub enum Op {
     Append,
     /// Removes a[b], and the rest moves up. Outside the list is `Bug::Range`
     RemoveL,
+    /// a: List(Int) = the places of the items of b, which are Int, Num or Text, from the first in their order to the last. Equal ones stay
+    /// in the order of their places. A Num that isn't a number comes after all others, and is equal to each other one
+    SortL,
 
     // Maps. Changing one needs it to be `Owned`. What is put in a map or read from one is shared
     /// a: Map = [:]

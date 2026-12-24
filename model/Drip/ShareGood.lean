@@ -40,6 +40,18 @@ inductive Shows (cells : Cells) : Val → Value → Prop where
 def ShowsAll (cells : Cells) (vs : Array Val) (xs : Array Value) : Prop :=
   vs.size = xs.size ∧ ∀ (j : Nat) v x, vs[j]? = some v → xs[j]? = some x → Shows cells v x
 
+theorem Shows.sortKey (h : Shows cells v x) : v.sortKey = x.sortKey := by
+  cases h with
+  | plain => rfl
+  | opt => rfl
+  | ref _ h => cases x <;> first | rfl | cases h
+
+theorem same_keys (h : ShowsAll cells vs xs) : vs.map Val.sortKey = xs.map Value.sortKey := by
+  refine Array.ext (by simpa using h.1) fun j h1 h2 => ?_
+  simp only [Array.size_map] at h1 h2
+  simp only [Array.getElem_map]
+  exact (h.2 j _ _ (Array.getElem?_eq_getElem h1) (Array.getElem?_eq_getElem h2)).sortKey
+
 /-- A list without the mark, so it's changed in place. -/
 def Bare (cells : Cells) (p : Nat) : Prop := ∃ c, cells[p]? = some c ∧ c.marked = false
 
@@ -1517,6 +1529,19 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
           | ref _ hp => cases y <;> first | exact .wrong | cases hp
         · subst e; exact same_set hf hl.2 hw hr h rfl
       | _ => exact .wrong
+  case SortL =>
+    refine (same_list hs hl.1).bind fun ⟨p, c⟩ xs ⟨_, _, _, hx⟩ => ?_
+    dsimp only at hx ⊢
+    rw [same_keys hx]
+    refine same_steps rfl fun _ => same_put hf hl.2 hw (hr.keep keeps_push) hsize fun hlt =>
+      h.fresh (fun v hv => ?_) rfl ⟨by simp, fun j v x hv hx => ?_⟩ hlt
+    · obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
+      exact fun _ e => by cases e
+    · simp only [Array.getElem?_map, Option.map_eq_some_iff] at hv hx
+      obtain ⟨t, h1, rfl⟩ := hv
+      obtain ⟨t', h2, rfl⟩ := hx
+      cases h1.symm.trans h2
+      exact .plain rfl
   case SetL =>
     refine (same_int hs hl.1.1.1).bind fun n _ e => (same_get hs hl.1.1.2).bind fun v x ⟨_, _, hv⟩ =>
       (same_list hs (owned_set hl.1.2)).bind fun ⟨p, c⟩ xs ⟨hp, hc, _, hx⟩ => ?_

@@ -953,35 +953,13 @@ pub fn max<T, O: Order>(self: [T], by: (T) -> O) -> T? {
 }
 pub fn sort<T: Order>(self: [T]) -> [T] { sorted(self, self) }
 pub fn sort<T, O: Order>(self: [T], by: (T) -> O) -> [T] { sorted(self, self.map(by)) }
-// Joins pieces that are in order already, each time twice as long. Equal ones keep their order.
 fn sorted<T, O: Order>(items: [T], values: [O]) -> [T] {
-  var from = items
-  var by = values
-  var size = 1
-  while size < from.len {
-    var next: [T] = []
-    var next_by: [O] = []
-    var start = 0
-    while start < from.len {
-      let middle = min(start + size, from.len)
-      let end = min(middle + size, from.len)
-      var left = start
-      var right = middle
-      while left < middle || right < end {
-        let second = left == middle || right < end && by[right] < by[left]
-        let at = if second { right } else { left }
-        next.push(from[at])
-        next_by.push(by[at])
-        if second { right += 1 } else { left += 1 }
-      }
-      start = end
-    }
-    from = next
-    by = next_by
-    size = size * 2
-  }
-  return from
+  var all: [T] = []
+  for at in in_order(values) { all.push(items[at]) }
+  return all
 }
+// The places of the values from the first to the last. Equal ones keep their order, and what isn't a number comes last.
+fn in_order<O: Order>(values: [O]) -> [int] { }
 pub fn filter<T>(self: [T], by: (T) -> bool) -> [T] {
   var all: [T] = []
   for item in self {
