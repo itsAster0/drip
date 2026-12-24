@@ -951,6 +951,9 @@ impl App {
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
             Out::Leave => "leave".into(),
+            Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {
+                unreachable!("no toy app says anything")
+            }
         };
         or_dash(said.iter().map(text).collect(), ", ")
     }

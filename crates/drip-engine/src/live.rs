@@ -100,6 +100,37 @@ pub enum Out {
         scope: u64,
         state: u32,
     },
+    /// `log`. It comes in the middle of a run, so it's there also when that ends as a bug.
+    Log {
+        text: String,
+    },
+    /// `span` begins and ends, in the order of the calls. The first value of a state is in no task, which is 0 here. A task that ended
+    /// has no span any more, also when nothing else says so.
+    SpanBegan {
+        task: u64,
+        name: String,
+    },
+    SpanEnded {
+        task: u64,
+    },
+}
+
+/// The effects whose lines go to the outside at once. All others that tell are for the screen.
+#[derive(Clone, Copy)]
+struct Lines {
+    log: u32,
+    begins: u32,
+    ends: u32,
+}
+
+impl Lines {
+    fn new(vm: &mut impl Interpreter) -> Self {
+        Lines {
+            log: vm.name("log"),
+            begins: vm.name("span.begins"),
+            ends: vm.name("span.ends"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -252,11 +283,31 @@ struct Here<'a> {
     sources: Option<&'a mut Sources>,
     /// The one that runs. First values and cleanup belong to none, and change nothing.
     task: Option<&'a mut Task>,
+    lines: Lines,
+    /// Nothing for cleanup, in which nothing of the app runs.
+    out: Option<&'a mut dyn Outside>,
 }
 
 impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
-        self.views.told.add(effect, inputs);
+        let Lines { log, begins, ends } = self.lines;
+        if ![log, begins, ends].contains(&effect) {
+            return self.views.told.add(effect, inputs);
+        }
+        let text = match inputs.next() {
+            Some(Told::Text(text)) => text.to_owned(),
+            _ => String::new(),
+        };
+        let task = self.task.as_ref().map_or(0, |task| task.number);
+        if let Some(out) = &mut self.out {
+            out.say(if effect == log {
+                Out::Log { text }
+            } else if effect == begins {
+                Out::SpanBegan { task, name: text }
+            } else {
+                Out::SpanEnded { task }
+            });
+        }
     }
 
     fn differs(&mut self, cell: Cell) {
@@ -323,13 +374,15 @@ pub struct Live<I> {
     /// What is on the screen.
     pub views: Views,
     sources: Sources,
+    lines: Lines,
 }
 
 /// What happens from outside.
 impl<I: Interpreter> Live<I> {
     /// The app starts. Its first version is 0. Without `saved`, nothing outlives it.
-    pub fn new(vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
+    pub fn new(mut vm: I, module: Checked, saved: Option<Saved>, out: &mut impl Outside) -> Self {
         let mut live = Live {
+            lines: Lines::new(&mut vm),
             vm,
             next: APP + 1,
             versions: Vec::new(),
@@ -513,6 +566,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            Some(out),
         );
         if self.vm.fill(engine) > 0 {
             out.say(Out::BadFirst);
@@ -577,6 +632,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            None,
         );
         let more = self.vm.clean(work, engine);
         let Some(store) = &mut self.store else {
@@ -623,6 +680,8 @@ impl<I: Interpreter> Live<I> {
                         &mut self.notes,
                         &mut self.store,
                         &mut self.views,
+                        self.lines,
+                        Some(out),
                     );
                     defaults.insert(func, self.vm.default_value(version, func, engine));
                 }
@@ -655,6 +714,8 @@ fn here<'a>(
     notes: &'a mut Notes,
     store: &'a mut Option<Store>,
     views: &'a mut Views,
+    lines: Lines,
+    out: Option<&'a mut dyn Outside>,
 ) -> Here<'a> {
     Here {
         scopes,
@@ -663,6 +724,8 @@ fn here<'a>(
         views,
         sources: None,
         task: None,
+        lines,
+        out,
     }
 }
 
@@ -835,6 +898,8 @@ impl<I: Interpreter> Live<I> {
                 views: &mut self.views,
                 sources: Some(&mut self.sources),
                 task: Some(task),
+                lines: self.lines,
+                out: Some(out),
             };
             let rest = self.vm.run(number, &mut used, &mut here);
             *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
@@ -1220,6 +1285,8 @@ impl<I: Interpreter> Live<I> {
             &mut self.notes,
             &mut self.store,
             &mut self.views,
+            self.lines,
+            Some(out),
         );
         let good = self.vm.open(scope, parent, kind, key, engine);
         if let Some(store) = &mut self.store {

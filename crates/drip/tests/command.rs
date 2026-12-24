@@ -434,6 +434,37 @@ sums.drip:11:17: E100: `canvas` can't run yet
 
 /// The same words as from `drip test`, also for what no test needs, and it's no mistake.
 #[test]
+fn log_and_span_go_to_the_console() {
+    let text = "\
+fn slow() -> int { wait(3s)  return 7 }
+fn main() -> int {
+  log(\"begins\")
+  return span(\"adding\") { 3 + 4 }
+}
+test \"it is slow\" {
+  let got = span(\"slow\") { slow() }
+  log(\"got {got}\")
+  check(got == 8)
+}
+";
+    let files = [("log.drip", text)];
+    let (_, code, shown) = drip("log", &files, &["run", "log.drip"]);
+    assert_eq!(code, 0, "{shown}");
+    // The value alone goes to the output, which stands first here.
+    assert!(
+        shown.starts_with("7\nlog: begins\nspan: adding took ") && shown.ends_with(" ms\n"),
+        "{shown}"
+    );
+    // The time of a test is made up, and counts as well.
+    let (_, code, shown) = drip("log", &files, &["test", "log.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    assert!(
+        shown.ends_with("span: slow took 3.0 s\nlog: got 7\n"),
+        "{shown}"
+    );
+}
+
+#[test]
 fn check_says_what_cannot_run_yet() {
     let files = [
         (

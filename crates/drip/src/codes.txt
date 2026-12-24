@@ -147,7 +147,6 @@ view Note(note: text?) { if let it = note { text(it) } }
 === E016 The block has to leave
 After `let x = .. else { }` the value is there, so the block can't just end. It ends with `return`, `fail`, `break` or `continue`.
 --- wrong
-fn log(why: text) { }
 fn f(note: text?) -> int {
   let found = note else { log("none") }
   return found.len
@@ -677,7 +676,6 @@ fn f() { Http.get("/") else { return } }
 === E090 A private value would get out
 What is `private` goes only to places that say so. That holds for everything made from it as well.
 --- wrong
-fn log(what: text) { }
 fn f(password: private text) { log(password) }
 --- right
 fn send(password: private text) { }

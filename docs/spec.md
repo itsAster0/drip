@@ -815,8 +815,14 @@ test "shows an error without network" {
   check(shows("offline"))
 }
 
+log("reads the page")
 span("read page") { parse(page) }
 ```
+
+- `log("text")` says something to whoever builds the app, and `span("name") { }` how long its block took, with the time it waited.
+- Both work everywhere, also while drawing and in the first value of a state. They are no pause and change nothing.
+- **What was said stays**, also when the event ends with a bug or `else undo`. A `span` ends with its task.
+- Neither takes a private value. For now both go to the console of `drip`.
 
 ```
 test "old courses are fetched again" {
@@ -940,7 +946,7 @@ they are ordinary names, so `let key = 1` is fine. Any word can name an input, a
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,
 which can change without a new language: `text` `button` `list` `sheet` `tap` `go` `wait` `every` `change`
-`together` `ask` `page` `check` `span` `ago`.
+`together` `ask` `page` `check` `log` `span` `ago`.
 
 From strongest to weakest: `.` `()` `[]`, then `!` `-x`, `* / %`, `+ -`, `..`, `< <= > >=`, `== !=`, `&&`,
 `||`, `??`. `=` `+=` `-=` `*=` `/=` are statements and have no value.

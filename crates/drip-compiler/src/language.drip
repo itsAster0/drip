@@ -679,8 +679,17 @@ pub fn ask<T>(screen: Screen<T>) -> T? {
 }
 /// Shows a few words above the screen for 4 seconds. The next one takes the place of the last.
 pub fn toast(message: text) { touched += 1 }
-/// Gives the work inside a name when tracing.
-pub fn span<T>(name: text, run: () -> T) -> T { run() }
+/// Says something to whoever builds the app. It works everywhere, also while drawing, and stays when the event ends with a bug.
+pub fn log(message: text) { }
+/// Gives the work inside a name, and says how long it took.
+pub fn span<T>(name: text, run: () -> T) -> T {
+  span_begins(name)
+  let given = run()
+  span_ends()
+  return given
+}
+fn span_begins(name: text) { }
+fn span_ends() { }
 
 // Tests.
 

@@ -632,6 +632,8 @@ impl<I: Interpreter + Draws> Live<I> {
                 views: &mut self.views,
                 sources: None,
                 task: Some(&mut task),
+                lines: self.lines,
+                out: Some(out),
             };
             match self.vm.run(number, &mut used, &mut Drawing(here)) {
                 // The place of a source for its inputs. The check lets nothing else open here.

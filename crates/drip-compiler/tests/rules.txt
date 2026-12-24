@@ -910,14 +910,13 @@ fn f(note: text?) -> int {
   return found.len
 }
 --- bad
-fn log(why: text) { }
 fn f(note: text?) -> int {
   let found = note else { log("none") }
   return found.len
 }
 --- says
-app:3:39: E016: The block after `else` has to leave, because there is no value to go on with
-  3 |   let found = note else { log("none") }
+app:2:39: E016: The block after `else` has to leave, because there is no value to go on with
+  2 |   let found = note else { log("none") }
     |                                       ^
   Fix: end it with `return`
 === Nothing: `??` only where something can be missing
@@ -2175,12 +2174,43 @@ app:5:5: E072: `Swipe` and `Swipe` want the same drag on one part
 fn send(password: private text) { }
 fn f(password: private text) { send(password) }
 --- bad
-fn log(what: text) { }
-fn f(password: private text) { log(password) }
+fn show(what: text) { }
+fn f(password: private text) { show(password) }
 --- says
-app:2:36: E090: `password` is private, but the input `what` of `log` takes a plain `text`
-  2 | fn f(password: private text) { log(password) }
-    |                                    ^^^^^^^^
+app:2:37: E090: `password` is private, but the input `what` of `show` takes a plain `text`
+  2 | fn f(password: private text) { show(password) }
+    |                                     ^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: it gets into no name of a `span`
+--- good
+fn f(password: private text) { span("sending") { send(password) } }
+fn send(password: private text) { }
+--- bad
+fn f(password: private text) { span("sending {password}") { send(password) } }
+fn send(password: private text) { }
+--- says
+app:1:37: E090: `"sending {password}"` is private, but the input `name` of `span` takes a plain `text`
+  1 | fn f(password: private text) { span("sending {password}") { send(password) } }
+    |                                     ^^^^^^^^^^^^^^^^^^^^
+  Fix: use something that isn't private, or make what takes it a `private text`
+=== Private: it gets into no `log`
+--- good
+let seats = counted()
+fn counted() -> int { log("counted")  return 3 }
+state first = counted()
+view Row(n: int) {
+  log("row {n}")
+  let shown = span("row") { "{n + seats + first}" }
+  text(shown)
+}
+--- bad
+fn f(password: private text) {
+  log("got {password}")
+}
+--- says
+app:2:7: E090: `"got {password}"` is private, but the input `message` of `log` takes a plain `text`
+  2 |   log("got {password}")
+    |       ^^^^^^^^^^^^^^^^
   Fix: use something that isn't private, or make what takes it a `private text`
 === Private: what is made from it is private too
 --- good

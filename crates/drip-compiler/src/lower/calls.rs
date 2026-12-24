@@ -274,6 +274,10 @@ impl<'t> Lower<'t> {
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
             ("raw" | "day_at", _) => slots,
+            ("log" | "span_begins" | "span_ends", _) => {
+                self.tell(name.replace('_', "."), slots, vec![]);
+                vec![]
+            }
             ("date", _) => self.call_language("date_in", &[], slots, result),
             ("show", _) => self.call_language("time_text", &[], slots, result),
             ("language_all", _) => vec![self.languages()],
