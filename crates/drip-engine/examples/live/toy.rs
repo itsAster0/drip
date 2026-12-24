@@ -4,7 +4,7 @@
 #![allow(dead_code, reason = "the example and the tests each use a part of it")]
 
 use drip_code::border::{
-    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
+    Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Source, Start, State, Value,
 };
 use drip_code::views::Held;
 use drip_code::{Checked, Field, Func, Is, Op, Record, Scope, ScopeState, Shape, Type, check};
@@ -43,6 +43,8 @@ pub enum Ins {
     Enter(usize, u32, u64),
     /// up, kind
     Exit(usize, u32),
+    /// up, kind, key: forgets what is saved for it, and closes it
+    Forget(usize, u32, u64),
     Done(usize),
     Fail,
     Bug,
@@ -56,17 +58,19 @@ pub enum Ins {
     Quit,
 }
 
-/// A slot is a number times two, or a row times two and one.
+/// The mark of a slot with a row. All others are numbers, as the engine writes them too.
+const ROW: u64 = 1 << 63;
+
 pub fn number(n: i64) -> u64 {
-    (n as u64) << 1
+    n as u64 & !ROW
 }
 
 fn as_row(value: u64) -> Option<u32> {
-    (value & 1 == 1).then_some((value >> 1) as u32)
+    (value & ROW != 0).then_some(value as u32)
 }
 
 fn as_number(value: u64) -> Option<i64> {
-    (value & 1 == 0).then_some(value as i64 >> 1)
+    (value & ROW == 0).then_some((value << 1) as i64 >> 1)
 }
 
 fn shown(value: u64) -> String {
@@ -75,6 +79,19 @@ fn shown(value: u64) -> String {
 
 /// A record with fields 20 and 21, which are numbers
 pub const CARD: u64 = 2;
+
+/// A source that the engine looks after, with the names of its states. The first one is the value, and the function that fetches it.
+/// `updated` is one number here: 0 when it was never fetched, less when it was given by hand, and else the time.
+#[derive(Clone, Debug)]
+pub struct Managed {
+    pub kind: u32,
+    pub name: u32,
+    pub updated: u32,
+    pub old: u32,
+    pub loading: u32,
+    pub fresh: Option<u32>,
+    pub keep: Option<u32>,
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Module {
@@ -95,6 +112,9 @@ pub struct Module {
     pub bad: Option<u64>,
     /// The names of states that are `saved`
     pub saved: Vec<u32>,
+    pub sources: Vec<Managed>,
+    /// Kinds of scopes of which many are open at once
+    pub many: Vec<u32>,
 }
 
 enum Next {
@@ -153,6 +173,10 @@ pub struct Toy {
     names: Vec<String>,
     /// Kind, name and shape of each state. Its place is its number.
     cells: Vec<(u32, u32, u64)>,
+    /// The first of each state that is a Bool
+    flags: BTreeSet<u32>,
+    /// The first of each `updated`, which has two values for the engine. The one number is in the first.
+    times: BTreeSet<u32>,
     state: BTreeMap<(u64, u32), u64>,
     rows: Vec<Option<BTreeMap<u32, u64>>>,
     /// Parent, kind and key of each scope that isn't closed yet
@@ -196,7 +220,7 @@ impl Toy {
         let slot = |value: &Value| match value {
             Value::Nil => 0,
             Value::Int(n) => number(*n),
-            Value::Kept(at) => (first + u64::from(*at)) << 1 | 1,
+            Value::Kept(at) => (first + u64::from(*at)) | ROW,
             _ => panic!("no such value here"),
         };
         for fields in &kept.rows {
@@ -288,7 +312,7 @@ impl Toy {
                     self.write(engine, cell.expect("the state is there"), frame.regs[a]);
                 }
                 Ins::Make(r) => {
-                    frame.regs[r] = (self.rows.len() as u64) << 1 | 1;
+                    frame.regs[r] = self.rows.len() as u64 | ROW;
                     self.rows.push(Some(BTreeMap::new()));
                 }
                 Ins::Get(r, a, column) => match as_row(frame.regs[a]) {
@@ -325,6 +349,10 @@ impl Toy {
                     if let Some(scope) = engine.current(self.up(frame, up), kind) {
                         return Rest::Close { scope };
                     }
+                }
+                Ins::Forget(up, kind, key) => {
+                    let (parent, key) = (self.up(frame, up), number(key as i64));
+                    return Rest::Forget { parent, kind, key };
                 }
                 Ins::Done(a) => {
                     let value = frame.regs[a];
@@ -393,6 +421,18 @@ impl Toy {
         self.frames.get_mut(&task).unwrap()
     }
 
+    /// The engine looks after a source with this name.
+    fn manages(&self, name: u32) -> bool {
+        let newest = self.modules.values().next_back();
+        newest.is_some_and(|it| it.sources.iter().any(|s| s.name == name))
+    }
+
+    /// What the function of a source gets
+    fn inputs_of(&self, scope: u64) -> u64 {
+        let (_, kind, key) = self.scopes[&scope];
+        if self.sources.contains(&kind) { key } else { 0 }
+    }
+
     fn result(&self, task: u64) -> Result {
         self.frames[&task].result.expect("it's done")
     }
@@ -428,23 +468,47 @@ impl Interpreter for Toy {
             kind,
             name: self.name(&format!("kind {kind}")),
             parent: 0,
-            many: false,
+            many: module.many.contains(&kind),
         });
         let kinds = kinds.collect();
         let state = |state: &(u32, u32, u64)| {
+            let all = &module.sources;
+            let is_time = all.iter().any(|s| s.updated == state.1);
             let known = self.cells.iter().position(|c| c == state);
             let first = known.unwrap_or_else(|| {
                 self.cells.push(*state);
-                self.cells.len() - 1
+                let first = self.cells.len() - 1;
+                if is_time {
+                    self.cells.push((u32::MAX, state.1, state.2));
+                    self.times.insert(first as u32);
+                }
+                if all.iter().any(|s| [s.old, s.loading].contains(&state.1)) {
+                    self.flags.insert(first as u32);
+                }
+                first
             });
             State {
                 kind: state.0,
                 name: state.1,
                 first: first as u32,
-                count: 1,
+                count: 1 + u32::from(is_time),
             }
         };
-        let states = module.states.iter().map(state).collect();
+        let states: Vec<State> = module.states.iter().map(state).collect();
+        let first = |name| states.iter().find(|s| s.name == name).unwrap().first;
+        let source = |s: &Managed| Source {
+            kind: s.kind,
+            fetch: s.name,
+            value: first(s.name),
+            updated: first(s.updated),
+            old: first(s.old),
+            loading: first(s.loading),
+            error: first(s.name),
+            fresh: s.fresh.map(first),
+            keep: s.keep.map(first),
+            changed: vec![],
+        };
+        let sources = module.sources.iter().map(source).collect();
         let of = |all: &[(u32, u32)], name| all.iter().find(|a| a.1 == name).map(|a| a.0);
         let start = |&(name, _): &(u32, _)| Start {
             name,
@@ -457,7 +521,7 @@ impl Interpreter for Toy {
             kinds,
             states,
             starts: module.funcs.iter().map(start).collect(),
-            sources: vec![],
+            sources,
         };
         self.modules.insert(version, module);
         code
@@ -500,7 +564,9 @@ impl Interpreter for Toy {
         match cell {
             Cell::State { scope, value: at } => {
                 assert!(self.scopes.contains_key(&scope), "the scope is there");
-                self.state.insert((scope, at), value);
+                // The engine sets whether it was fetched, and then when.
+                let second = at > 0 && self.times.contains(&(at - 1));
+                self.state.insert((scope, at - u32::from(second)), value);
             }
             Cell::Field { column, row } => {
                 let row = self.rows[row as usize].as_mut();
@@ -517,9 +583,19 @@ impl Interpreter for Toy {
         vec![Value::Int(key as i64)]
     }
 
-    fn state_values(&self, scope: u64, value: u32) -> Option<Vec<Value>> {
-        let shape = self.cells[value as usize].2;
-        let value = self.get(Cell::State { scope, value });
+    fn state_values(&self, scope: u64, first: u32) -> Option<Vec<Value>> {
+        let shape = self.cells[first as usize].2;
+        let value = self.get(Cell::State {
+            scope,
+            value: first,
+        });
+        if self.flags.contains(&first) {
+            return Some(vec![Value::Bool(as_number(value) != Some(0))]);
+        }
+        if self.times.contains(&first) {
+            let time = as_number(value).expect("a time");
+            return Some(vec![Value::Bool(time > 0), Value::Int(time.abs())]);
+        }
         // Without a value, a record is the one that nobody may write.
         Some(vec![match value {
             0 if shape == CARD => Value::Nil,
@@ -553,20 +629,25 @@ impl Interpreter for Toy {
         scope: u64,
         inputs: Vec<Value>,
     ) -> bool {
-        let (_, kind, key) = self.scopes[&scope];
         let input = match inputs[..] {
-            [] if self.sources.contains(&kind) => key,
-            [] => 0,
+            [] => self.inputs_of(scope),
             [Value::Int(n)] => number(n),
             _ => return false,
         };
-        self.add(task, version, start, scope, input);
+        // A `get()` can wait for it, so it always ends with a result.
+        let managed = self.manages(start).then_some(input);
+        self.add(task, version, start, scope, input).input = managed;
         true
     }
 
     fn begin_single(&mut self, task: u64, caller: u64) {
         let caller = &self.frames[&caller];
         let (version, scope, (func, input)) = (caller.version, caller.single, caller.wanted[0]);
+        let input = if self.manages(func) {
+            self.inputs_of(scope)
+        } else {
+            input
+        };
         self.add(task, version, func, scope, input).input = Some(input);
     }
 
@@ -627,7 +708,8 @@ impl Interpreter for Toy {
 
     /// Two records are compared too, because the model does it.
     fn same(&self, run: u64, caller: u64) -> bool {
-        self.frames[&run].input == Some(self.frames[&caller].wanted[0].1)
+        let run = &self.frames[&run];
+        self.manages(run.func) || run.input == Some(self.frames[&caller].wanted[0].1)
     }
 
     fn pass(&mut self, run: u64, caller: u64) {
@@ -841,6 +923,19 @@ impl App {
         self.live.forget(&mut self.phone, kept);
     }
 
+    /// Whether a screen shows this source
+    pub fn look(&mut self, scope: u64, source: u32, shown: bool) {
+        self.live.look(&mut self.phone, scope, source, shown);
+    }
+
+    pub fn tick(&mut self, now: i64) {
+        self.live.tick(&mut self.phone, now);
+    }
+
+    pub fn online(&mut self) {
+        self.live.online(&mut self.phone);
+    }
+
     pub fn load(&mut self, module: Module, now: bool) {
         let saves = module_of(&module);
         self.live.vm.new = Some(Rc::new(module));
@@ -915,6 +1010,15 @@ impl App {
             or_dash(tasks, " "),
             state.join(" ")
         )
+    }
+
+    /// What was said, and everything that stands after it
+    pub fn after(&mut self, said: &[Out]) -> String {
+        let notes = self.notes();
+        let (said, text, rows) = (self.said_text(said), self.text(3), self.rows());
+        let next = self.live.next_tick();
+        let next = next.map_or("never".into(), |next| next.max(0).to_string());
+        format!("{said} | {text} | {rows} rows, {notes} notes | next {next}")
     }
 
     /// In the form of docs/live.md. The results of a task are in the interpreter.

@@ -42,6 +42,11 @@ theorem Inj.cell (h : Inj p) {a b : Cell} : a.move p = b.move p ↔ a = b := by
     · injection e with e e'; rw [h _ _ e, e']
   · exact congrArg _
 
+theorem Inj.job (h : Inj p) {a b : Job} : a.move p = b.move p ↔ a = b := by
+  constructor
+  · cases a <;> cases b <;> simp [Job.move, h.val]
+  · exact congrArg _
+
 theorem move_shown (p : Nat → Nat) (v : Val) : (v.move p).shown = v.shown := by cases v <;> rfl
 
 theorem reg_move (p : Nat → Nat) (regs : List Val) (a : Nat) :
@@ -66,6 +71,10 @@ theorem find_move {q : Task → Bool} (h : ∀ t, q (Task.move p t) = q t) (l : 
   funext t
   exact h t
 
+theorem find_both {q r : Task → Bool} (h : ∀ t, q (Task.move p t) = r t) (l : List Task) :
+    (l.map (·.move p)).find? q = (l.find? r).map (·.move p) := by
+  rw [List.find?_map, show q ∘ (·.move p) = r from funext h]
+
 theorem filter_move {q : Task → Bool} (h : ∀ t, q (Task.move p t) = q t) (l : List Task) :
     (l.map (·.move p)).filter q = (l.filter q).map (·.move p) := by
   rw [List.filter_map]
@@ -84,25 +93,30 @@ theorem stopped_move (p : Nat → Nat) (t : Task) : (t.move p).stopped = t.stopp
   obtain ⟨_, _, _, _, _, _, _, _, w, _, _, _⟩ := t
   cases w <;> rfl
 
-theorem whole_move (p : Nat → Nat) (k : Control) {q : Task → Bool} (h : ∀ t, q (Task.move p t) = q t) (t : Task) :
-    (k.move p).whole q (t.move p) = k.whole q t :=
-  any_move (q := fun x => q x && decide (x.root = t.root)) (fun x => by rw [h x]; rfl) _
+/-- `r` picks the tasks that `q` picks after rows changed places. -/
+theorem whole_move (p : Nat → Nat) (k : Control) {q r : Task → Bool} (h : ∀ t, q (Task.move p t) = r t) (t : Task) :
+    (k.move p).whole q (t.move p) = k.whole r t := by
+  unfold Control.whole
+  rw [show (k.move p).tasks = k.tasks.map (·.move p) from rfl, List.any_map]
+  congr 1
+  funext x
+  exact congrArg (· && decide (x.root = t.root)) (h x)
 
-theorem stop_move (p : Nat → Nat) (k : Control) {q : Task → Bool} (h : ∀ t, q (Task.move p t) = q t) :
-    (k.move p).stop q = (k.stop q).move p := by
-  have hw (l : List Task) : (l.map (·.move p)).filter ((k.move p).whole q) = (l.filter (k.whole q)).map (·.move p) := by
+theorem stop_both (p : Nat → Nat) (k : Control) {q r : Task → Bool} (h : ∀ t, q (Task.move p t) = r t) :
+    (k.move p).stop q = (k.stop r).move p := by
+  have hw (l : List Task) : (l.map (·.move p)).filter ((k.move p).whole q) = (l.filter (k.whole r)).map (·.move p) := by
     rw [List.filter_map]
     congr 2
     funext t
     exact whole_move p k h t
-  have hn (l : List Task) : (l.map (·.move p)).filter (!(k.move p).whole q ·) = (l.filter (!k.whole q ·)).map (·.move p) := by
+  have hn (l : List Task) : (l.map (·.move p)).filter (!(k.move p).whole q ·) = (l.filter (!k.whole r ·)).map (·.move p) := by
     rw [List.filter_map]
     congr 2
     funext t
     simp only [Function.comp, whole_move p k h t]
-  have gone : (k.move p).tasks.filter ((k.move p).whole q) = (k.tasks.filter (k.whole q)).map (·.move p) := hw _
-  have left : (k.move p).tasks.filter (!(k.move p).whole q ·) = (k.tasks.filter (!k.whole q ·)).map (·.move p) := hn _
-  have ids : ((k.tasks.filter (k.whole q)).map (·.move p)).map (·.id) = (k.tasks.filter (k.whole q)).map (·.id) := by
+  have gone : (k.move p).tasks.filter ((k.move p).whole q) = (k.tasks.filter (k.whole r)).map (·.move p) := hw _
+  have left : (k.move p).tasks.filter (!(k.move p).whole q ·) = (k.tasks.filter (!k.whole r ·)).map (·.move p) := hn _
+  have ids : ((k.tasks.filter (k.whole r)).map (·.move p)).map (·.id) = (k.tasks.filter (k.whole r)).map (·.id) := by
     rw [List.map_map]; rfl
   have outs (t : Task) : (t.move p).stopped = t.stopped := by
     obtain ⟨_, _, _, _, _, _, _, _, w, _, _, _⟩ := t
@@ -122,6 +136,9 @@ theorem stop_move (p : Nat → Nat) (k : Control) {q : Task → Bool} (h : ∀ t
     rfl
   · rw [List.flatMap_map]
     simp only [outs]
+
+theorem stop_move (p : Nat → Nat) (k : Control) {q : Task → Bool} (h : ∀ t, q (Task.move p t) = q t) :
+    (k.move p).stop q = (k.stop q).move p := stop_both p k h
 
 theorem hears_move (p : Nat → Nat) (o place : Nat) (left : Bool) (a : Answer) (t : Task) :
     (t.move p).hears o place left (a.move p) = (t.hears o place left a).move p := by
@@ -533,9 +550,7 @@ theorem load_below {k : Control} (h : k.below n = true) (new : Module) (now : Bo
   simp only
   split
   · exact ⟨h, by simp⟩
-  · have := stop_below h fun t => !(k.code.all (·.2.fits new)) ||
-      (decide (k.code.length ≥ 2) && k.code.all fun c => k.tasks.any (·.ver = c.1)) &&
-        t.ver = (k.code.getLast?.map (·.1)).getD 0
+  · have := stop_below h (k.inWay new)
     refine ⟨this.control, fun op hop => ?_⟩
     rcases List.mem_append.mp hop with hop | hop
     · exact this.ops op hop
@@ -957,6 +972,20 @@ theorem tidy_fine {x : Plan} (h : Fine x n) : Fine x.tidy n := by
   · exact h.noMake
   · simpa using h.noMake
 
+/-- What a `Single` starts, with rows that changed places -/
+theorem called_move (p : Nat → Nat) (k : Control) (name : Nat) (home : List Nat) (v : Val) :
+    (k.move p).called name home (v.move p) = ((k.called name home v).1.move p, (k.called name home v).2.move p) := by
+  unfold Control.called
+  rw [show (k.move p).sources = k.sources from rfl, show (k.move p).keyOf = k.keyOf from rfl]
+  split <;> rfl
+
+theorem called_below {v : Val} (h : v.below n = true) (k : Control) (name : Nat) (home : List Nat) :
+    (k.called name home v).1.below n = true ∧ (k.called name home v).2.below n = true := by
+  unfold Control.called
+  split
+  · exact ⟨rfl, rfl⟩
+  · exact ⟨h, h⟩
+
 /-- A step of the running task, in both engines -/
 theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = true) {t : Task}
     (ht : t.below f.mem.rows = true) (i : Ins) :
@@ -1051,27 +1080,23 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     exact pauses { k with next := k.next + 1 } hk
       { t with place := t.place + 1, wait := .call k.next, into := r, undo := undo } (task_below.mpr ⟨hs.1, hs.2.1, rfl⟩) _
   | single r name up a undo =>
-    have same (o : Task) : (o.move p).runs name (t.scopes.drop up) = o.runs name (t.scopes.drop up) := by
-      obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := o
-      cases j <;> rfl
-    have find := find_move (p := p) (q := (·.runs name (t.scopes.drop up))) same (t :: k.tasks)
-    simp only [exec, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg, show (t.move p).scopes = t.scopes from rfl]
+    have called := called_move p k name (t.scopes.drop up) (t.regs.getD a (.num 0))
+    have calledB := called_below (regB a) k name (t.scopes.drop up)
+    simp only [exec, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg, show (t.move p).scopes = t.scopes from rfl, called]
+    generalize k.called name (t.scopes.drop up) (t.regs.getD a (.num 0)) = run at calledB
+    obtain ⟨job, input⟩ := run
+    simp only at calledB ⊢
+    have same (o : Task) : (o.move p).runs (job.move p) (t.scopes.drop up) = o.runs job (t.scopes.drop up) := by
+      simp only [Task.runs, show (o.move p).job = o.job.move p from rfl, move_job]
+      rfl
     rw [show (t.move p) :: (k.move p).tasks = (t :: k.tasks).map (·.move p) from rfl]
-    simp only [List.map_cons] at find ⊢
-    rw [find]
+    rw [find_both (p := p) (q := (·.runs (job.move p) (t.scopes.drop up))) (r := (·.runs job (t.scopes.drop up))) same]
     cases (t :: k.tasks).find? _ with
     | some o =>
-      have job : (o.move p).job = .single name ((t.regs.getD a (.num 0)).move p) ↔ o.job = .single name (t.regs.getD a (.num 0)) := by
-        show o.job.move p = _ ↔ _
-        cases o.job with
-        | event => simp [Job.move]
-        | source => simp [Job.move]
-        | single x v => simp [Job.move, h.mem.inj.val]
-        | on => simp [Job.move]
-        | part => simp [Job.move]
-      simp only [Option.map_some, job]
+      have hj : (o.move p).job = job.move p ↔ o.job = job := h.mem.inj.job
+      simp only [Option.map_some, hj]
       show (if (decide (o.job = _) && decide (o.ver = t.ver)) = true then _ else _) = _ ∧ _
-      by_cases hc : (decide (o.job = .single name (t.regs.getD a (.num 0))) && decide (o.ver = t.ver)) = true
+      by_cases hc : (decide (o.job = job) && decide (o.ver = t.ver)) = true
       · simp only [hc, ite_true]
         exact pauses k hk { t with place := t.place + 1, wait := .run o.id, into := r, undo := undo }
           (task_below.mpr ⟨hs.1, hs.2.1, rfl⟩) _
@@ -1088,14 +1113,14 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
       · simp only [hc, ite_true]; exact bug
       · simp only [hc, ite_false, Bool.false_eq_true]
         let new : Task :=
-          { id := k.next, job := .single name (t.regs.getD a (.num 0)), scopes := t.scopes.drop up, ver := t.ver
-            fn := name, regs := newRegs (t.regs.getD a (.num 0)), wait := .got (.ok (t.regs.getD a (.num 0))) }
-        have hnew : new.below f.mem.rows = true := task_below.mpr ⟨regB a, by
+          { id := k.next, job, scopes := t.scopes.drop up, ver := t.ver
+            fn := name, regs := newRegs input, wait := .got (.ok input) }
+        have hnew : new.below f.mem.rows = true := task_below.mpr ⟨calledB.1, by
           intro v hv
           simp only [new, newRegs, List.mem_cons, List.mem_replicate] at hv
           rcases hv with rfl | ⟨_, rfl⟩
-          · exact regB a
-          · rfl, regB a⟩
+          · exact calledB.2
+          · rfl, calledB.2⟩
         have hk' : ({ k with next := k.next + 1, tasks := k.tasks ++ [new] } : Control).below f.mem.rows = true := by
           rw [all_below] at hk ⊢
           intro x hx
@@ -1106,7 +1131,7 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
           · exact hx ▸ hnew
         have := pauses _ hk' { t with place := t.place + 1, wait := .run k.next, into := r, undo := undo }
           (task_below.mpr ⟨hs.1, hs.2.1, rfl⟩) [.began k.next t.ver]
-        simpa [Control.move, Task.move, new, Job.move, Wait.move, Answer.move, newRegs, Val.move] using this
+        simpa [Control.move, Task.move, new, Wait.move, Answer.move, newRegs, Val.move] using this
   | together r parts undo =>
     simp only [exec, show (t.move p).regs = t.regs.map (·.move p) from rfl, reg, canWait_move]
     show (if (parts.isEmpty || !(k.code.any fun c => c.1 = t.ver && parts.all fun x => c.2.funs.any (·.1 = x.1))) = true then _
@@ -1183,6 +1208,12 @@ theorem exec_alike (h : Alike p e f) {k : Control} (hk : k.below f.mem.rows = tr
     simp only [exec, show (t.move p).scopes = t.scopes from rfl, shut_move]
     have hb := shut_below hk (·.isIn (t.scopes.drop up) kind)
     exact ⟨rfl, .inl ⟨⟨run_below hb.control (task_below.mpr hs), hb.ops⟩, stop_noMake _ _⟩⟩
+  | forget up kind key =>
+    simp only [exec, show (t.move p).scopes = t.scopes from rfl, shut_move, show (k.move p).isLive = k.isLive from rfl]
+    split
+    · exact ⟨end_move p k t, .inl ⟨stopped_below hk t, stopped_noMake k t⟩⟩
+    · have hb := shut_below hk fun s => s.isIn (t.scopes.drop up) kind && s.key = key
+      exact ⟨rfl, .inl ⟨⟨run_below hb.control (task_below.mpr hs), hb.ops⟩, stop_noMake _ _⟩⟩
   | undo =>
     refine ⟨?_, .inl ⟨⟨run_below hk (task_below.mpr hs), backs_below k t⟩, backs_noMake k t⟩⟩
     simp only [exec, backs_move]
@@ -1226,16 +1257,29 @@ theorem start_noMake (k : Control) (scope fn : Nat) (job : Job) (v : Val) : (k.s
 
 theorem load_move (p : Nat → Nat) (k : Control) (new : Module) (now : Bool) :
     (k.move p).load new now = (k.load new now).move p := by
-  have tasks (v : Nat) : (k.move p).tasks.any (·.ver = v) = k.tasks.any (·.ver = v) := any_move (fun _ => rfl) _
+  have rests (t : Task) : (k.move p).rests (t.move p) = k.rests t := by
+    obtain ⟨_, j, _, _, _, _, _, _, w, _, _, _⟩ := t
+    cases j <;> cases w <;> rfl
+  have full : (k.move p).full = k.full := by
+    unfold Control.full
+    congr 2
+    funext c
+    rw [show (k.move p).tasks = k.tasks.map (·.move p) from rfl, List.any_map]
+    congr 1
+    funext t
+    exact congrArg (decide (t.ver = c.1) && !·) (rests t)
+  have way (t : Task) : (k.move p).inWay new (t.move p) = k.inWay new t := by
+    unfold Control.inWay
+    rw [rests, full]
+    rfl
   unfold Control.load
-  simp only [tasks, show (k.move p).code = k.code from rfl, show (k.move p).scopes = k.scopes from rfl,
+  simp only [full, show (k.move p).code = k.code from rfl, show (k.move p).scopes = k.scopes from rfl,
     show (k.move p).next = k.next from rfl]
   split
   · rfl
-  · rw [stop_move]
-    · simp only [Plan.move, List.map_append, List.map_cons, firsts_move p loads_first]
-      rfl
-    · intro t; rfl
+  · rw [stop_both p k way]
+    simp only [Plan.move, List.map_append, List.map_cons, firsts_move p loads_first]
+    rfl
 
 theorem entry_move (p : Nat → Nat) (k : Control) (scope kind key : Nat) (shown : Bool) :
     (k.move p).entry scope kind key shown = (k.entry scope kind key shown).move p := by
@@ -1247,21 +1291,44 @@ theorem entry_move (p : Nat → Nat) (k : Control) (scope kind key : Nat) (shown
     · split <;> rfl
     · rfl
 
+theorem fetches_move (p : Nat → Nat) (t : Task) (scope name : Nat) : (t.move p).fetches scope name = t.fetches scope name := by
+  obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
+  cases j <;> rfl
+
+theorem cancel_move (p : Nat → Nat) (k : Control) (scope name : Nat) :
+    (k.move p).cancel scope name = (k.cancel scope name).move p := by
+  refine stop_both p k fun t => ?_
+  have : (k.move p).waited (t.move p) = k.waited t := by
+    unfold Control.waited
+    refine any_move (fun x => ?_) _
+    obtain ⟨_, _, _, _, _, _, _, _, w, _, _, _⟩ := x
+    cases w <;> simp [Task.move, Wait.move]
+  rw [fetches_move, this]
+
 theorem leave_move (p : Nat → Nat) (k : Control) (scope name : Nat) :
     (k.move p).leave scope name = (k.leave scope name).move p := by
-  have hq (t : Task) : (t.move p).fetches scope name = t.fetches scope name := by
-    obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
-    cases j <;> rfl
   unfold Control.leave
-  simp only [stop_move p k hq, show (k.move p).scopes = k.scopes from rfl]
+  simp only [cancel_move, show (k.move p).scopes = k.scopes from rfl]
   split <;> rfl
 
-theorem forget_move (p : Nat → Nat) (k : Control) (kept : Nat) : (k.move p).forget kept = (k.forget kept).move p := by
+theorem forget_move (p : Nat → Nat) (k : Control) (kept : Nat) (held : List Nat) :
+    (k.move p).forget kept held = (k.forget kept held).move p := by
   have busy (s : Scope) : (k.move p).isBusy s = k.isBusy s := any_move (fun _ => rfl) _
-  have idle : (k.move p).isIdle = k.isIdle := by funext s; unfold Control.isIdle; rw [busy]
+  have goes : (k.move p).goes kept held = k.goes kept held := by
+    funext s
+    unfold Control.goes Control.isSpare Control.isIdle
+    simp only [busy]
+    rfl
   unfold Control.forget
-  rw [idle, shut_move]
-  rfl
+  rw [goes, shut_move]
+
+theorem canStart_move (p : Nat → Nat) (k : Control) : (k.move p).canStart = k.canStart := by
+  funext a
+  unfold Control.canStart
+  congr 1
+  refine any_move (fun t => ?_) _
+  obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
+  cases j <;> first | rfl | simp [Task.move, Job.move]
 
 theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
     (k.move p).outside s = (k.outside s).move p ∧ Fine (k.outside s) n := by
@@ -1349,7 +1416,7 @@ theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
             exact stop_noMake _ _
   | leave scope name =>
     have he := leave_ops k scope name
-    have hs := stop_below hk (·.fetches scope name)
+    have hs := stop_below hk fun t => t.fetches scope name && !k.waited t
     refine ⟨by simp only [Control.outside, leave_move, tidy_move], tidy_fine ⟨⟨?_, he.1 ▸ hs.ops⟩, he.1 ▸ stop_noMake _ _⟩⟩
     have hc := hs.control
     unfold Control.below at hc ⊢
@@ -1366,7 +1433,12 @@ theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
       rw [he.2.2.2.2]; simp
     · show ¬Op.make ∈ (k.entry scope kind key shown).ops
       rw [he.2.2.2.2]; simp
-  | forget kept =>
+  | on scope fn =>
+    simp only [Control.outside, canStart_move]
+    split
+    · exact ⟨start_move p k scope fn rfl 0, start_below hk scope fn _ rfl, by simp [start_noMake]⟩
+    · exact ⟨rfl, none _⟩
+  | forget kept held =>
     exact ⟨by simp only [Control.outside, forget_move, tidy_move], tidy_fine ⟨shut_below hk _, stop_noMake (k.closing _) _⟩⟩
   | load new now =>
     refine ⟨by simp only [Control.outside, load_move, tidy_move], tidy_fine ⟨load_below hk new now, ?_⟩⟩
@@ -1384,17 +1456,67 @@ theorem outside_alike {k : Control} (hk : k.below n = true) (s : Step) :
   | go => exact ⟨rfl, none _⟩
   | move => exact ⟨rfl, none _⟩
   | cut => exact ⟨rfl, none _⟩
+  | cancel => exact ⟨rfl, none _⟩
+  | put => exact ⟨rfl, none _⟩
+  | fetch => exact ⟨rfl, none _⟩
+
+theorem put_move (p : Nat → Nat) (k : Control) (scope name : Nat) (n : Int) :
+    (k.put scope name n).map (·.move p) = k.put scope name n ∧ ∀ op ∈ k.put scope name n, op.below r = true ∧ op ≠ .make := by
+  unfold Control.put
+  split
+  · refine ⟨?_, by simp [Op.below]⟩
+    simp [Op.move]
+  · simp
+
+/-- What the engine does by itself, in both engines -/
+theorem own_alike {k : Control} (hk : k.below n = true) (s : Step) :
+    (k.move p).own s = (k.own s).map (·.move p) ∧ ∀ x, k.own s = some x → Fine x n := by
+  cases s with
+  | cancel scope name =>
+    refine ⟨by simp only [Control.own, cancel_move, tidy_move, Option.map_some], fun x hx => ?_⟩
+    cases hx
+    exact tidy_fine ⟨stop_below hk _, stop_noMake _ _⟩
+  | put scope name i =>
+    have hp := put_move p k scope name i (r := n)
+    refine ⟨?_, fun x hx => ?_⟩
+    · simp only [Control.own, Option.map_some, Plan.move, hp.1]
+      rfl
+    · cases hx
+      exact ⟨⟨hk, fun op ho => (hp.2 op ho).1⟩, fun ho => (hp.2 _ ho).2 rfl⟩
+  | fetch scope name loading =>
+    have ops : ∀ op ∈ (loading.elim [] fun x => k.put scope x 1), op.below n = true ∧ op ≠ .make := by
+      cases loading with
+      | none => simp
+      | some x => exact (put_move p k scope x 1).2
+    have moved : (loading.elim [] fun x => k.put scope x 1).map (·.move p) = loading.elim [] fun x => k.put scope x 1 := by
+      cases loading with
+      | none => rfl
+      | some x => exact (put_move p k scope x 1 (r := n)).1
+    have hq : (k.move p).tasks.any (·.fetches scope name) = k.tasks.any (·.fetches scope name) :=
+      any_move (fun t => fetches_move p t scope name) _
+    have start := start_move p k scope name (job := .source name) rfl (k.keyOf scope)
+    refine ⟨?_, fun x hx => ?_⟩
+    · simp only [Control.own, hq, Option.map_some, show (k.move p).keyOf = k.keyOf from rfl, start,
+        show (k.move p).put = k.put from rfl]
+      split
+      · rfl
+      · simp only [Plan.move, List.map_append, moved]
+    · cases hx
+      split
+      · exact ⟨⟨hk, by simp⟩, by simp⟩
+      · have hb := start_below (i := k.keyOf scope) hk scope name (.source name) rfl
+        refine ⟨⟨hb.control, fun op ho => ?_⟩, fun ho => ?_⟩
+        · rcases List.mem_append.mp ho with ho | ho
+          · exact (ops op ho).1
+          · exact hb.ops op ho
+        · rcases List.mem_append.mp ho with ho | ho
+          · exact (ops _ ho).2 rfl
+          · rw [start_noMake] at ho; cases ho
+  | _ => exact ⟨rfl, fun _ hx => by cases hx⟩
 
 theorem nextAfter_move (p : Nat → Nat) (k : Control) : (k.move p).nextAfter = k.nextAfter := by
-  have : (k.move p).canStart = k.canStart := by
-    funext a
-    unfold Control.canStart
-    congr 1
-    refine any_move (fun t => ?_) _
-    obtain ⟨_, j, _, _, _, _, _, _, _, _, _, _⟩ := t
-    cases j <;> first | rfl | simp [Task.move, Job.move]
   unfold Control.nextAfter
-  rw [this]
+  rw [canStart_move]
   rfl
 
 theorem acts_move (p : Nat → Nat) (k : Control) (s : Step) : (k.move p).acts s = (k.acts s).map (·.move p) := by
@@ -1480,10 +1602,20 @@ theorem plan_alike (h : Alike p e f) (s : Step) :
   | none =>
     have hr' : e.control.running = none := by rw [h.control]; simp [Control.move, hr]
     have hd : e.control.nextAfter = f.control.nextAfter := by rw [h.control, nextAfter_move]
+    have own := own_alike (p := p) h.below s
+    rw [← h.control] at own
+    cases ho : f.control.own s with
+    | some x =>
+      have he : act e.control e.mem s = x.move p := by simp only [act, hr', own.1, ho, Option.map_some]
+      have hf : act f.control f.mem s = x := by simp only [act, hr, ho]
+      rw [he, hf]
+      exact fine rfl (own.2 x ho)
+    | none =>
+    have ho' : e.control.own s = none := by rw [own.1, ho]; rfl
     cases hn : f.control.nextAfter with
     | none =>
-      have he : act e.control e.mem s = e.control.outside s := by simp only [act, hr', hd, hn]
-      have hf : act f.control f.mem s = f.control.outside s := by simp only [act, hr, hn]
+      have he : act e.control e.mem s = e.control.outside s := by simp only [act, hr', ho', hd, hn]
+      have hf : act f.control f.mem s = f.control.outside s := by simp only [act, hr, ho, hn]
       have := outside_alike (p := p) h.below s
       rw [he, hf]
       exact fine (h.control ▸ this.1) this.2
@@ -1498,9 +1630,9 @@ theorem plan_alike (h : Alike p e f) (s : Step) :
         exact fine (start_move p k scope fn rfl 0)
           ⟨start_below (k := k) h.below scope fn _ rfl, by simp [start_noMake]⟩
       · have he : act e.control e.mem s = { control := e.control, outs := [.refused] } := by
-          simp only [act, hr', hd, hn, hs, ite_false]
+          simp only [act, hr', ho', hd, hn, hs, ite_false]
         have hf : act f.control f.mem s = { control := f.control, outs := [.refused] } := by
-          simp only [act, hr, hn, hs, ite_false]
+          simp only [act, hr, ho, hn, hs, ite_false]
         rw [he, hf]
         exact fine (by rw [h.control]; rfl) (same _)
   | some t =>

@@ -1,7 +1,8 @@
 import Drip.Live.Cases
+import Drip.Live.Timed
 
-/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, of an event with two parts, and of
-a source with inputs. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
+/-! `drip-live orders` runs every order of the steps in "Done when" of step 2 of the plan, of an event with two parts, of
+a source with inputs, and of a source with its times. It prints a trace for each and fails if one is wrong. The Rust engine has to print the same. `drip-live rules` looks for the shortest order that breaks
 each of the simpler rules for undo. `drip-live run` runs apps from standard input. The form of a trace is in `docs/live.md`. -/
 
 open Drip.Live
@@ -411,9 +412,150 @@ def orderSeats (how : Ends) (shows : List Show) : List String × List String := 
   if !last.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
   return (lines, wrong)
 
+/-! ## A source that the engine looks after, and an `every`
+
+The app has source 10, which is old after a minute, and an `every` that counts in state 12 how often its wait was over. -/
+
+/-- Goes on until all wait. -/
+partial def Drip.Live.Timed.settle (a : Timed) (outs : List Out) : Timed × List Out := match a.turn with
+  | some (a, more) => a.settle (outs ++ more)
+  | none => (a, outs)
+
+def Drip.Live.Engine.deep (e : Engine) : Nat → Val → String
+  | n + 1, .row r => s!"({e.deep n (look (.field r 20) e.mem.cells)} {e.deep n (look (.field r 21) e.mem.cells)})"
+  | _, v => number v.shown
+
+/-- Like `Engine.text`, with all state that a loaded version knows -/
+def Drip.Live.Engine.all (e : Engine) : String :=
+  let k := e.control
+  let state := k.scopes.flatMap fun s =>
+    let names := (k.code.flatMap fun c => (c.2.slots.filter (·.kind = s.kind)).map (·.name)).eraseDups
+    names.map fun n => s!"{s.num}.{n}={e.deep 3 (look (.slot s.num n) e.mem.cells)}"
+  s!"code {orDash (k.code.map (toString ·.1)) " "} | tasks {orDash (k.tasks.map fun t => s!"{t.id}@{t.ver}") " "} | " ++
+    s!"{" ".intercalate state} | {e.mem.rows} rows, {e.mem.notes.length} notes"
+
+def Drip.Live.Timed.text (a : Timed) (outs : List Out) : String :=
+  s!"{orDash (outs.map (·.text)) ", "} | {a.engine.all} | next {(a.due.map toString).getD "never"}"
+
+inductive Life where
+  | show | hide | answer | expire | later | load | beat
+  deriving DecidableEq
+
+def Life.name : Life → String
+  | .show => "show" | .hide => "hide" | .answer => "answer" | .expire => "expire" | .later => "later" | .load => "load" | .beat => "beat"
+
+def lives : Module :=
+  { slots := [⟨0, 10, 0⟩, ⟨0, 11, 0⟩, ⟨0, 12, 0⟩, ⟨0, 13, 0⟩, ⟨0, 14, 0⟩, ⟨0, 15, 0⟩]
+    funs := [(5, [.call 1 9 0 false, .read 1 0 12, .add 1 1 1, .write 0 12 1, .done 0]), (6, [.num 1 1, .write 0 13 1, .done 0]),
+      (10, [.call 1 7 0 true, .done 1])]
+    firsts := [(0, 15, some 60000)]
+    afters := []
+    everys := [(0, 5)]
+    sources := [⟨0, 10, 11, 13, 14, some 15, none⟩] }
+
+/-- What a user can say of the source, worked out without tasks: is it shown, is a request on its way, what does it have -/
+structure RightLife where
+  shown : Bool := false
+  asked : Bool := false
+  /-- How many requests there were. Each one has another answer. -/
+  count : Nat := 0
+  value : Int := 0
+  /-- When the value came. 0 is never. -/
+  at_ : Int := 0
+  old : Bool := false
+  /-- `expire()` came after the request. -/
+  stale : Bool := false
+  tries : Nat := 0
+  /-- Not before that, after a failure -/
+  again : Int := 0
+  now : Int := 1000000
+  beats : Nat := 0
+
+def RightLife.ask (r : RightLife) : RightLife :=
+  if r.shown && !r.asked && (r.at_ = 0 || r.old) && r.again ≤ r.now then { r with asked := true, count := r.count + 1, stale := false } else r
+
+def RightLife.pass (r : RightLife) (time : Int) : RightLife :=
+  let now := r.now + time
+  { r with now, old := r.old || r.at_ > 0 && r.at_ + 60000 ≤ now }.ask
+
+/-- `fails` says that the first answer is a failure. -/
+def RightLife.does (r : RightLife) (fails : Bool) : Life → RightLife
+  | .show => { r with shown := true, tries := 0, again := 0 }.ask
+  | .hide => { r with shown := false, asked := false, tries := 0, again := 0 }
+  | .answer =>
+    if !r.asked then r
+    else if fails && r.count = 1 then { r with asked := false, tries := r.tries + 1, again := r.now + 2000 * 2 ^ r.tries }
+    else
+      let r := { r with asked := false, value := 100 + r.count, at_ := r.now, old := r.stale }
+      -- One from before an `expire()` is fetched again right away, but not after something else went wrong.
+      if !r.stale then { r with tries := 0, again := 0 }
+      else { r with tries := r.tries + 1, again := if r.tries = 0 then 0 else r.now + 2000 * 2 ^ (r.tries - 1) }.ask
+  | .expire => { r with old := r.at_ > 0, stale := r.asked }.ask
+  | .later => r.pass 60000
+  | .load => if r.asked then { r with count := r.count + 1, stale := false } else r
+  | .beat => { r with beats := r.beats + 1 }
+
+def RightLife.isIn (r : RightLife) (e : Engine) : Bool :=
+  let is (name : Nat) (n : Int) := look (.slot 1 name) e.mem.cells = .num n
+  is 10 r.value && is 11 r.at_ && is 12 r.beats && is 13 (if r.old then 1 else 0) && is 14 (if r.asked then 1 else 0) &&
+  e.control.tasks.length = 1 + r.asked.toNat && e.control.code.length = 1
+
+def orderLife (fails : Bool) (acts : List Life) : List String × List String := Id.run do
+  let how := if fails then "fails" else "good"
+  let mut right : RightLife := {}
+  let mut lines := [s!"{how}: {" ".intercalate (acts.map (·.name))}"]
+  let mut wrong := []
+  -- The last call of the source with the number of its request, and the one of the `every`
+  let mut call := (0, 0)
+  let mut wait := 0
+  let mut a := (Timed.begin lives).tick right.now
+  let answer (call : Nat × Nat) : List Step :=
+    if call.2 = 0 then [] else [.answer call.1 (if fails && call.2 = 1 then none else some (100 + call.2))]
+  for act in none :: acts.map some do
+    let steps : List (Timed → Timed × List Out) := match act with
+      | some .show => [(·.show_ 1 10 .now)]
+      | some .hide => [(·.show_ 1 10 .not)]
+      | some .answer => (answer call).map fun s => (·.step s)
+      | some .expire => [(·.step (.event 1 6 0))]
+      | some .later => let now := right.now + 60000; [fun a => (a.tick now, [])]
+      | some .load => [(·.load lives false)]
+      | some .beat => let wait := wait; [(·.step (.answer wait (some 0)))]
+      | none => []
+    if let some act := act then right := right.does fails act
+    let mut said := []
+    for step in steps do
+      let (b, outs) := step a
+      a := b
+      said := said ++ outs
+    let (b, outs) := a.settle said
+    a := b
+    let name := (act.map (·.name)).getD "begin"
+    lines := lines ++ [s!"{name}: {a.text outs}"]
+    for o in outs do if let .start number effect _ := o then
+      if effect = 9 then wait := number else call := (number, call.2 + 1)
+    if !right.isIn a.engine then wrong := wrong ++ [s!"{name} gives the wrong state"]
+  -- After an hour what is shown has a value that isn't old, unless this answer is the failure or from before an `expire()`.
+  let (b, outs) := (a.tick (right.now + 3600000)).settle []
+  for o in outs do if let .start number .. := o then call := (number, call.2 + 1)
+  let (b, more) := (answer call).foldl (fun (a, outs) s => let (b, more) := a.step s; (b, outs ++ more)) (b, outs)
+  let (b, outs) := b.settle more
+  lines := lines ++ [s!"rest: {b.text outs}"]
+  right := (right.pass 3600000).does fails .answer
+  if !right.isIn b.engine || right.shown && right.tries = 0 && (right.at_ = 0 || right.old) then wrong := wrong ++ ["the end is wrong"]
+  if !b.engine.mem.notes.isEmpty then wrong := wrong ++ ["a note is left"]
+  return (lines, wrong)
+
 def printOrders : IO UInt32 := do
   let mut bad := 0
   let mut count := 0
+  for fails in [false, true] do
+    for acts in orders 7 [Life.show, .hide, .answer, .expire, .later, .load, .beat] do
+      let (lines, wrong) := orderLife fails acts
+      count := count + 1
+      for line in lines do IO.println line
+      for w in wrong do
+        IO.eprintln s!"{lines.headD ""}: {w}"
+        bad := bad + 1
   for how in [Ends.none, .one, .close] do
     for shows in orders 7 [Show.five, .six, .answers, .leave5, .leave6, .ends, .back] do
       let (lines, wrong) := orderSeats how shows
@@ -498,64 +640,52 @@ def readIns : Read Ins := do
   | 14 => return .together (← nat) (← many (return (← nat, ← nat))) (← yes)
   | 16 => return .undo
   | 17 => return .quit
+  | 18 => return .forget (← nat) (← nat) (← nat)
   | _ => return .bug
 
 def readFirst : Read (Option Int) := do if ← yes then return some (← next) else return none
 
+def readMaybe : Read (Option Nat) := do if ← yes then return some (← nat) else return none
+
 def readModule : Read Module :=
   return { slots := ← many (return ⟨← nat, ← nat, ← nat⟩), funs := ← many (return (← nat, ← many readIns))
            firsts := ← many (return (← nat, ← nat, ← readFirst))
-           afters := ← many (return (← nat, ← nat)) }
+           afters := ← many (return (← nat, ← nat))
+           everys := ← many (return (← nat, ← nat))
+           sources := ← many (return ⟨← nat, ← nat, ← nat, ← nat, ← nat, ← readMaybe, ← readMaybe⟩) }
 
-/-- A step with its name. Cleanup is many steps, which depend on what is there. -/
-def readStep (modules : List Module) : Read (String × (Engine → List Step)) := do
+def nothing : Module := { slots := [], funs := [], firsts := [], afters := [] }
+
+/-- A step with its name -/
+def readStep (modules : List Module) : Read (String × (Timed → Timed × List Out)) := do
+  let one (name : String) (s : Step) : String × (Timed → Timed × List Out) := (name, (·.step s))
   match ← nat with
-  | 0 => let s := Step.event (← nat) (← nat) (← next); return ("event", fun _ => [s])
-  | 1 => let s := Step.answer (← nat) (some (← next)); return ("answer", fun _ => [s])
-  | 2 => let s := Step.answer (← nat) none; return ("answer", fun _ => [s])
-  | 3 => let s := Step.refresh (← nat) (← nat); return ("refresh", fun _ => [s])
-  | 4 => let s := Step.leave (← nat) (← nat); return ("leave", fun _ => [s])
-  | 5 => let s := Step.load (modules.getD (← nat) ⟨[], [], [], []⟩) (← yes); return ("load", fun _ => [s])
-  | 7 => let s := Step.entry (← nat) (← nat) (← nat) (← yes); return ("source", fun _ => [s])
-  | 8 => let s := Step.forget (← nat); return ("forget", fun _ => [s])
-  | _ => return ("move", Engine.cleanup)
-
-/-- Goes on until every task waits, in the order of `Cases.settled`, but without its limit. -/
-partial def Drip.Live.Engine.settle (e : Engine) (outs : List Out) : Engine × List Out :=
-  let on (s : Step) := let (e, more) := e.step s; e.settle (outs ++ more)
-  if e.control.running.isSome || e.control.nextAfter.isSome then on .go
-  else match e.control.tasks.find? fun t => match t.wait with | .got _ => true | _ => false with
-    | some t => on (.wake t.id)
-    | none => (e, outs)
-
-def Drip.Live.Engine.deep (e : Engine) : Nat → Val → String
-  | n + 1, .row r => s!"({e.deep n (look (.field r 20) e.mem.cells)} {e.deep n (look (.field r 21) e.mem.cells)})"
-  | _, v => number v.shown
-
-/-- Like `Engine.text`, with all state that a loaded version knows -/
-def Drip.Live.Engine.all (e : Engine) : String :=
-  let k := e.control
-  let state := k.scopes.flatMap fun s =>
-    let names := (k.code.flatMap fun c => (c.2.slots.filter (·.kind = s.kind)).map (·.name)).eraseDups
-    names.map fun n => s!"{s.num}.{n}={e.deep 3 (look (.slot s.num n) e.mem.cells)}"
-  s!"code {orDash (k.code.map (toString ·.1)) " "} | tasks {orDash (k.tasks.map fun t => s!"{t.id}@{t.ver}") " "} | " ++
-    s!"{" ".intercalate state} | {e.mem.rows} rows, {e.mem.notes.length} notes"
+  | 0 => return one "event" (.event (← nat) (← nat) (← next))
+  | 1 => return one "answer" (.answer (← nat) (some (← next)))
+  | 2 => return one "answer" (.answer (← nat) none)
+  | 3 => return one "refresh" (.refresh (← nat) (← nat))
+  | 4 => return one "leave" (.leave (← nat) (← nat))
+  | 5 => let (new, now) := (modules.getD (← nat) nothing, ← yes); return ("load", (·.load new now))
+  | 7 => return one "source" (.entry (← nat) (← nat) (← nat) (← yes))
+  | 8 => let kept ← nat; return ("forget", fun a => a.step (.forget kept a.byHand))
+  | 9 => let (scope, name, seen) := (← nat, ← nat, ← yes); return ("look", (·.show_ scope name (if seen then .now else .not)))
+  | 10 => let now ← next; return ("tick", fun a => (a.tick now, []))
+  | 11 => return ("online", fun a => (a.online, []))
+  | _ => return ("move", fun a => (a.engine.cleanup.foldl (fun a s => (a.step s).1) a, []))
 
 def runLine (line : String) : String := Id.run do
   let ((name, modules, steps), _) := (do
     let name ← next
     let modules ← many readModule
     return (name, modules, ← many (readStep modules)) : Read _).run ((line.splitOn " ").filterMap (·.toInt?))
-  let mut e := Engine.begin (modules.getD 0 ⟨[], [], [], []⟩)
-  let mut text := s!"run {name}\n"
-  for (name, steps) in steps do
-    let mut outs := []
-    for s in steps e do
-      let (after, more) := e.step s
-      let (after, more) := after.settle (outs ++ more)
-      e := after
-      outs := more
-    text := text ++ s!"{name}: {orDash (outs.map (·.text)) ", "} | {e.all}\n"
+  let (begun, outs) := (Timed.begin (modules.getD 0 nothing)).settle []
+  let mut a := begun
+  let mut text := s!"run {name}\nbegin: {a.text outs}\n"
+  for (name, step) in steps do
+    let (after, outs) := step a
+    let (after, outs) := after.settle outs
+    a := after
+    text := text ++ s!"{name}: {a.text outs}\n"
   return text
 
 /-- 100 apps at a time on each thread -/

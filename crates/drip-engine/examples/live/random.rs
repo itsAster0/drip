@@ -2,7 +2,7 @@
 //! that is there. The apps follow the rules that the compiler and the check will enforce: a function belongs to one kind of
 //! scope, and only names what exists there.
 
-use crate::toy::{App, Ins, Module};
+use crate::toy::{App, Ins, Managed, Module};
 use drip_engine::live::{APP, Out};
 use drip_fuzz::Rng;
 use std::io::{self, Write};
@@ -22,6 +22,18 @@ const SOURCES: [u32; 2] = [30, 31];
 const PARTS: [u32; 3] = [40, 41, 42];
 /// Functions with `after`
 const AFTERS: [u32; 2] = [5, 6];
+/// Functions with `every`
+const EVERIES: [u32; 2] = [7, 8];
+/// The source that the engine looks after, and its other states
+const MANAGED: u32 = SOURCES[0];
+const OLD: u32 = 50;
+const LOADING: u32 = 60;
+const UPDATED: u32 = 70;
+const FRESH: u32 = 80;
+const KEEP: u32 = 90;
+
+/// The effect that an `every` waits with
+const WAIT: u32 = 9;
 
 const NUMBERS: [usize; 4] = [0, 1, 2, 3];
 const RECORDS: [usize; 3] = [4, 5, 6];
@@ -53,7 +65,45 @@ fn function(rng: &mut Rng, kind: u32, name: u32, singles: &[u32]) -> Vec<Ins> {
         } else {
             rng.pick(&made)
         };
-        let ins = match rng.below(114) {
+        // `after` runs again after everything that a source does, so one that begins a fetch can go on without an end.
+        let asks = EVENTS.contains(&name) || EVERIES.contains(&name);
+        let ins = match rng.below(132) {
+            // `refresh()`, `expire()` and a value by hand
+            114..=122 if asks => {
+                let (state, value) = rng.pick(&[
+                    (LOADING, 1),
+                    (LOADING, 1),
+                    (OLD, 1),
+                    (OLD, 1),
+                    (UPDATED, -1),
+                ]);
+                code.push(Ins::Num(n, value));
+                Ins::Write(up, there + state, n)
+            }
+            // It says so of itself.
+            114..=115 if name == MANAGED => {
+                code.push(Ins::Num(n, 1));
+                Ins::Write(0, kind * 100 + OLD, n)
+            }
+            // `get()`
+            123..=126 if asks || SOURCES.contains(&name) => {
+                Ins::Single(rng.pick(&NUMBERS), there + MANAGED, up, n, rng.percent(50))
+            }
+            114..=126 => continue,
+            127..=128 => {
+                code.push(Ins::Num(n, rng.below(5) as i64 * 700));
+                Ins::Write(up, there + rng.pick(&[FRESH, KEEP]), n)
+            }
+            129..=130 => Ins::Read(n, up, there + rng.pick(&[OLD, LOADING, UPDATED])),
+            131 => {
+                let inner =
+                    (1..AROUND.len() as u32).filter(|&k| AROUND[k as usize] == Some(around[up]));
+                let inner: Vec<u32> = inner.collect();
+                if inner.is_empty() {
+                    continue;
+                }
+                Ins::Forget(up, rng.pick(&inner), 1 + rng.below(3) as u64)
+            }
             0..=7 => Ins::Num(n, rng.below(10) as i64),
             8..=17 => Ins::Add(n, rng.pick(&NUMBERS), 1 + rng.below(5) as i64),
             18..=24 => Ins::Read(n, up, there + rng.pick(&[20, 22, 30])),
@@ -173,7 +223,7 @@ fn exit_after_undo(code: &[Ins]) -> bool {
     for ins in code.iter().rev() {
         match ins {
             Ins::Undo => return exits,
-            Ins::Exit(..) => exits = true,
+            Ins::Exit(..) | Ins::Forget(..) => exits = true,
             Ins::Num(..)
             | Ins::Add(..)
             | Ins::Read(..)
@@ -202,7 +252,32 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
                 _ => new.states.push((kind, name, 0)),
             }
         }
+        let name = |short| kind * 100 + short;
+        let value = new.states.iter().find(|s| s.1 == name(MANAGED)).copied();
+        if let Some((.., shape)) = value {
+            // Their types say the type of the value too.
+            for state in [OLD, LOADING, UPDATED] {
+                new.states.push((kind, name(state), shape));
+            }
+            let mut time = |state| {
+                let had = old.is_none_or(|old| old.states.iter().any(|s| s.1 == name(state)));
+                let has = rng.percent(if had { 80 } else { 10 });
+                has.then(|| new.states.push((kind, name(state), 0)));
+                has.then_some(name(state))
+            };
+            let (fresh, keep) = (time(FRESH), time(KEEP));
+            new.sources.push(Managed {
+                kind,
+                name: name(MANAGED),
+                updated: name(UPDATED),
+                old: name(OLD),
+                loading: name(LOADING),
+                fresh,
+                keep,
+            });
+        }
     }
+    new.many = INPUTS.collect();
     // A function that names state which is gone can't be built. So all of them stay in some version until then.
     let has = |name: &u32| new.states.iter().any(|s| s.1 == *name);
     let singles: Vec<u32> = (0..4)
@@ -216,6 +291,7 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             .chain(SOURCES)
             .chain(PARTS)
             .chain(AFTERS)
+            .chain(EVERIES)
         {
             let name = kind * 100 + short;
             let exists = match short {
@@ -224,7 +300,7 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
                 0..10 if INPUTS.contains(&kind) => false,
                 30..40 => has(&name),
                 40.. => true,
-                5..7 => rng.percent(50),
+                5..9 => rng.percent(50),
                 _ => rng.percent(97),
             };
             if !exists {
@@ -235,6 +311,7 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
                     Ins::Read(_, _, name)
                     | Ins::Write(_, name, _)
                     | Ins::Peek(_, _, _, _, name) => has(name),
+                    Ins::Single(_, name, ..) if name % 100 == MANAGED => has(name),
                     Ins::Single(_, name, ..) => singles.contains(name),
                     _ => true,
                 })
@@ -244,11 +321,22 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
             let code = same.cloned().unwrap_or_else(|| {
                 let mut code = function(rng, kind, short, &singles);
                 code.retain(|ins| fits(&&vec![ins.clone()]));
+                if EVERIES.contains(&short) {
+                    // It begins with its wait. One that has a bug there never comes again.
+                    if rng.percent(10) {
+                        code = vec![Ins::Bug];
+                    } else {
+                        code.insert(0, Ins::Call(3, WAIT, 0, false));
+                    }
+                }
                 code
             });
             new.funcs.push((name, code));
             if AFTERS.contains(&short) {
                 new.after.push((kind, name));
+            }
+            if EVERIES.contains(&short) {
+                new.every.push((kind, name));
             }
         }
     }
@@ -260,11 +348,20 @@ fn module(rng: &mut Rng, old: Option<&Module>) -> Module {
                 .push((kind, name, (!bug).then(|| 1 + rng.below(9) as i64)));
         }
     }
+    for source in &new.sources {
+        let times = [source.fresh, source.keep].into_iter().flatten();
+        for name in times.filter(|_| !INPUTS.contains(&source.kind)) {
+            let first = rng.below(5) as i64 * 700;
+            new.firsts.push((source.kind, name, Some(first)));
+        }
+    }
     // Nor can a `single fn` with `Quit`, or with parts that use `else undo`: that would end it without results for its callers.
     let undoes: Vec<u32> = (new.funcs.iter().map(|f| f.0))
         .filter(|&name| part_undoes(&new, name))
         .collect();
-    for (_, code) in new.funcs.iter_mut().filter(|f| singles.contains(&f.0)) {
+    // Nor can a source that a `get()` waits for.
+    let waited = |name: &u32| singles.contains(name) || name % 100 == MANAGED;
+    for (_, code) in new.funcs.iter_mut().filter(|f| waited(&f.0)) {
         code.retain(|ins| match ins {
             Ins::Together(_, parts, _) => !parts.iter().any(|p| undoes.contains(&p.0)),
             Ins::Quit => false,
@@ -297,8 +394,27 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
     let mut app = App::new(modules[0].clone());
     let mut calls: Vec<u64> = Vec::new();
     let mut waiting: Vec<u64> = Vec::new();
+    let mut now = 0;
     writeln!(lines, "run {seed}")?;
-    for _ in 0..STEPS {
+    // The model doesn't say when a new version's first value has a bug.
+    let hear = |app: &mut App, calls: &mut Vec<u64>, waiting: &mut Vec<u64>| {
+        let mut said = app.said();
+        said.retain(|out| !matches!(out, Out::BadFirst));
+        for out in &said {
+            match *out {
+                Out::Start { call, .. } => {
+                    calls.push(call);
+                    waiting.push(call);
+                }
+                Out::Cancel { call } => waiting.retain(|&c| c != call),
+                _ => {}
+            }
+        }
+        app.after(&said)
+    };
+    let line = hear(&mut app, &mut calls, &mut waiting);
+    writeln!(lines, "begin: {line}")?;
+    for step in 0..STEPS {
         let scopes: Vec<(u64, u32)> = app.live.scopes().collect();
         // Sometimes one that never was, or is closed already
         let (scope, kind) = if rng.percent(3) {
@@ -308,8 +424,29 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
         };
         // A function runs only in its own kind of scope.
         let kind = scopes.iter().find(|s| s.0 == scope).map_or(kind, |s| s.1);
-        let source = kind * 100 + rng.pick(&SOURCES);
-        let (name, step) = match rng.below(114) {
+        let source = kind * 100 + SOURCES[1];
+        let managed = kind * 100 + MANAGED;
+        let (name, step) = match rng.below(154) {
+            _ if step == 0 || rng.percent(12) => {
+                now = match rng.below(10) {
+                    0 => 1.max(now - 1 - rng.below(20_000) as i64),
+                    1 => now + 1 + rng.below(1_000_000) as i64,
+                    2..=5 => app.live.next_tick().map_or(now, |next| next.max(now)),
+                    _ => now + 1 + rng.below(3_000) as i64,
+                };
+                now = now.max(1);
+                app.tick(now);
+                ("tick", format!("10 {now}"))
+            }
+            114..=149 => {
+                let shown = rng.percent(65);
+                app.look(scope, managed, shown);
+                ("look", format!("9 {scope} {managed} {}", u8::from(shown)))
+            }
+            150..=153 => {
+                app.online();
+                ("online", "11".into())
+            }
             // Nothing else happens in the scope for some inputs.
             0..=36 if INPUTS.contains(&kind) => {
                 app.refresh(scope, source);
@@ -374,28 +511,11 @@ pub fn run(seed: u64, apps: &mut impl Write, lines: &mut impl Write) -> io::Resu
             }
         };
         steps.push(step);
-        // The model doesn't say when a new version's first value has a bug.
-        let mut said = app.said();
-        said.retain(|out| !matches!(out, Out::BadFirst));
-        for out in &said {
-            match *out {
-                Out::Start { call, .. } => {
-                    calls.push(call);
-                    waiting.push(call);
-                }
-                Out::Cancel { call } => waiting.retain(|&c| c != call),
-                _ => {}
-            }
-        }
+        let line = hear(&mut app, &mut calls, &mut waiting);
         if let ("answer", Some(call)) = (name, steps.last().and_then(|s| s.split(' ').nth(1))) {
             waiting.retain(|c| c.to_string() != call);
         }
-        let notes = app.notes();
-        let (said, text, rows) = (app.said_text(&said), app.text(3), app.rows());
-        writeln!(
-            lines,
-            "{name}: {said} | {text} | {rows} rows, {notes} notes"
-        )?;
+        writeln!(lines, "{name}: {line}")?;
     }
     write!(apps, "{seed} {}", modules.len())?;
     for module in &modules {
@@ -445,6 +565,7 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
                 Ins::Bug => write!(to, " 13"),
                 Ins::Undo => write!(to, " 16"),
                 Ins::Quit => write!(to, " 17"),
+                Ins::Forget(up, kind, key) => write!(to, " 18 {up} {kind} {key}"),
                 Ins::Into(_) | Ins::Back => unreachable!("not in the model"),
             }?;
         }
@@ -456,9 +577,22 @@ fn write_module(module: &Module, to: &mut impl Write) -> io::Result<()> {
             None => write!(to, " {kind} {name} 0")?,
         }
     }
-    write!(to, " {}", module.after.len())?;
-    for (kind, name) in &module.after {
-        write!(to, " {kind} {name}")?;
+    for starts in [&module.after, &module.every] {
+        write!(to, " {}", starts.len())?;
+        for (kind, name) in starts {
+            write!(to, " {kind} {name}")?;
+        }
+    }
+    write!(to, " {}", module.sources.len())?;
+    for s in &module.sources {
+        let (kind, name) = (s.kind, s.name);
+        write!(to, " {kind} {name} {} {} {}", s.updated, s.old, s.loading)?;
+        for time in [s.fresh, s.keep] {
+            match time {
+                Some(name) => write!(to, " 1 {name}")?,
+                None => write!(to, " 0")?,
+            }
+        }
     }
     Ok(())
 }

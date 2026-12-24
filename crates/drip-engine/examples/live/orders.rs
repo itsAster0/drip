@@ -1,7 +1,7 @@
-//! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, and a source with
-//! inputs. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
+//! Every order of a few steps: those in "Done when" of step 2 in docs/plan.md, an event with two parts, a source with
+//! inputs, and a source with its times. The apps and the steps are those of `model/Orders.lean`, which also says what is right.
 
-use crate::toy::{App, Ins, Module, number};
+use crate::toy::{App, Ins, Managed, Module, number};
 use drip_code::border::Value;
 use drip_engine::live::Out;
 use std::io::{self, Write};
@@ -290,6 +290,87 @@ fn order_seats(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()
     line(out, "rest", &said, &app)
 }
 
+/// A source that is old after a minute, and an `every` that counts. As `lives` in the model
+fn lives() -> Module {
+    use Ins::*;
+    let beat = vec![
+        Call(1, 9, 0, false),
+        Read(1, 0, 12),
+        Add(1, 1, 1),
+        Write(0, 12, 1),
+        Done(0),
+    ];
+    Module {
+        states: (10..=15).map(|name| (0, name, 0)).collect(),
+        funcs: vec![
+            (5, beat),
+            (6, vec![Num(1, 1), Write(0, 13, 1), Done(0)]),
+            (10, vec![Call(1, 7, 0, true), Done(1)]),
+        ],
+        firsts: vec![(0, 15, Some(60_000))],
+        every: vec![(0, 5)],
+        sources: vec![Managed {
+            kind: 0,
+            name: 10,
+            updated: 11,
+            old: 13,
+            loading: 14,
+            fresh: Some(15),
+            keep: None,
+        }],
+        ..Module::default()
+    }
+}
+
+fn order_life(out: &mut impl Write, how: &str, steps: &[&str]) -> io::Result<()> {
+    writeln!(out, "{how}: {}", steps.join(" "))?;
+    let mut app = App::new(lives());
+    let mut now = 1_000_000;
+    app.tick(now);
+    // The last call of the source with the number of its request, and the one of the `every`
+    let (mut call, mut wait) = ((0, 0), 0);
+    let hear = |said: &[Out], call: &mut (u64, i64), wait: &mut u64| {
+        for heard in said {
+            match *heard {
+                Out::Start {
+                    call, effect: 9, ..
+                } => *wait = call,
+                Out::Start { call: new, .. } => *call = (new, call.1 + 1),
+                _ => {}
+            }
+        }
+    };
+    let answer = |app: &mut App, (call, count): (u64, i64)| {
+        if count > 0 {
+            app.answer(call, (how == "good" || count > 1).then_some(100 + count));
+        }
+    };
+    for &step in ["begin"].iter().chain(steps) {
+        match step {
+            "begin" => {}
+            "show" => app.look(1, 10, true),
+            "hide" => app.look(1, 10, false),
+            "answer" => answer(&mut app, call),
+            "expire" => app.event(1, 6, 0),
+            "later" => {
+                now += 60_000;
+                app.tick(now);
+            }
+            "load" => app.load(lives(), false),
+            _ => app.answer(wait, Some(0)),
+        }
+        let said = app.said();
+        hear(&said, &mut call, &mut wait);
+        writeln!(out, "{step}: {}", app.after(&said))?;
+    }
+    app.tick(now + 3_600_000);
+    let mut said = app.said();
+    hear(&said, &mut call, &mut wait);
+    answer(&mut app, call);
+    said.extend(app.said());
+    writeln!(out, "rest: {}", app.after(&said))
+}
+
 fn line(out: &mut impl Write, step: &str, said: &[Out], app: &impl Runs) -> io::Result<()> {
     writeln!(out, "{step}: {}", app.line(said))
 }
@@ -313,6 +394,12 @@ fn orders<'a>(
 }
 
 pub fn print(out: &mut impl Write) -> io::Result<()> {
+    let steps = ["show", "hide", "answer", "expire", "later", "load", "beat"];
+    for how in ["good", "fails"] {
+        orders(&mut Vec::new(), &steps, &mut |steps| {
+            order_life(out, how, steps)
+        })?;
+    }
     let steps = ["five", "six", "answers", "leave5", "leave6", "ends", "back"];
     for how in ["none", "one", "close"] {
         orders(&mut Vec::new(), &steps, &mut |steps| {

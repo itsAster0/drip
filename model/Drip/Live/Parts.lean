@@ -448,6 +448,11 @@ theorem exec_nest (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs 
       · have := open_nested h hr (t.scopes.drop up) kind key
         exact go_nest this.1 this.2 .rfl
   | exit up kind => exact go_nest (k := (k.shut _).control) (shut_nested h _) (shut_runs hr _) .rfl
+  | forget up kind key =>
+    simp only [exec]
+    split
+    · exact stopped_nest h t
+    · exact go_nest (k := (k.shut _).control) (shut_nested h _) (shut_runs hr _) .rfl
   | undo => exact go .rfl
   | quit =>
     simp only [exec]
@@ -532,7 +537,7 @@ theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.o
     · exact start_nest h ..
   | leave scope name =>
     have he := leave_ops k scope name
-    have hs := stops (·.fetches scope name)
+    have hs := stops fun t => t.fetches scope name && !k.waited t
     refine tidy_nest ⟨he.2.1 ▸ hs.waits.mono he.2.2.2, fun x hx => ?_⟩
     rw [he.2.2.1, hr] at hx
     cases hx
@@ -543,7 +548,12 @@ theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.o
       exact he.1 ▸ h.waits.mono he.2.2.2.1
     · rw [show (k.outside (.entry scope kind key shown)).control.running = k.running from he.2.1, hr] at hx
       cases hx
-  | forget kept => exact tidy_nest ⟨shut_nested h.waits _, fun x hx => absurd (hr.symm.trans hx) (by simp)⟩
+  | on scope fn =>
+    simp only [Control.outside]
+    split
+    · exact start_nest h ..
+    · exact h
+  | forget kept held => exact tidy_nest ⟨shut_nested h.waits _, fun x hx => absurd (hr.symm.trans hx) (by simp)⟩
   | load new now =>
     simp only [Control.outside]
     apply tidy_nest
@@ -551,13 +561,25 @@ theorem outside_nest (h : Nest k) (hr : k.running = none) (s : Step) : Nest (k.o
     simp only
     split
     · exact h
-    · have := stops fun t => !(k.code.all (·.2.fits new)) ||
-        (decide (k.code.length ≥ 2) && k.code.all fun c => k.tasks.any (·.ver = c.1)) &&
-          t.ver = (k.code.getLast?.map (·.1)).getD 0
+    · have := stops (k.inWay new)
       exact ⟨this.waits.mono (Nat.le_succ _), fun x hx => (this.runs x hx).mono (Nat.le_succ _)⟩
   | go => exact h
   | move => exact h
   | cut => exact h
+  | cancel => exact h
+  | put => exact h
+  | fetch => exact h
+
+theorem own_nest (h : Nest k) (hr : k.running = none) (s : Step) (hs : k.own s = some p) : Nest p.control := by
+  cases s with
+  | cancel => cases hs; exact tidy_nest ⟨stop_nested h.waits _, fun x hx => absurd (hr.symm.trans hx) (by simp)⟩
+  | put => cases hs; exact h
+  | fetch =>
+    cases hs
+    split
+    · exact h
+    · exact start_nest h ..
+  | _ => cases hs
 
 theorem act_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (act k m s).control := by
   unfold act
@@ -570,6 +592,8 @@ theorem act_nest (hg : Good k) (h : Nest k) (m : Mem) (s : Step) : Nest (act k m
       · exact h
     · exact h
   · next hr =>
+    split
+    · next ho => exact own_nest h hr s ho
     split
     · split
       · next scope fn _ _ => exact start_nest (k := { k with due := k.due.erase (scope, fn) }) ⟨h.waits, h.runs⟩ ..

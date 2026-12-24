@@ -85,6 +85,12 @@ what a state starts with, also when it gives none.
 - Taking back what others may have seen before a pause is a change too (`after_undo`).
 - What they change themselves, or what a task that they start changes, starts none again. So there is no circle.
 
+**What the engine does by itself.** It begins an `every` again and looks after the [sources](sources.md), only when no task runs.
+- What it sets isn't part of any event, so nothing takes it back (`set_stays`). It can set it while an `after` has to run, which then sees it.
+- It cancels a fetch only when no `get()` waits for it (`get_waits`).
+- An `every` that waits for its next turn needs no old version. A swap stops it, and it begins again in the new code (`every_rests`).
+- `forget` closes the place for some inputs, as if it had left long ago, whatever shows it (`forget_one`).
+
 **Cleanup.** It starts from state, registers and answers of all tasks, inputs of `single fn`, **and the notes**: their cells and
 their old values. Otherwise an undo brings back somebody else's record (`notes_are_roots`).
 
@@ -93,6 +99,7 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | What | Theorem |
 |---|---|
 | A step changes state only in the scopes of its task, or drops state that is gone. A task's step doesn't depend on other scopes | `changes_own` `reads_own` |
+| When the engine sets a state, no other one changes | `sets_one` |
 | An answer that nobody waits for changes nothing, at any later time: a second one, an old run, a closed scope | `late_answer` `answered` `closed_answer` |
 | A closed scope never comes back, also with the same key | `closed_stays` |
 | A task goes on in the version it began in, and that code is there | `same_code` `code_there` |
@@ -102,26 +109,26 @@ their old values. Otherwise an undo brings back somebody else's record (`notes_a
 | While a part is there, the task around it waits for its parts, in the same scopes and version. When a task goes on, none is left | `waits_for_parts` `parts_are_over` |
 | `else undo` leaves nothing that the event or any of its parts ever wrote. One in a part goes outwards | `undo_is_whole` `undo_goes_out` |
 | After `undo` nothing of the event is left, and the task goes on | `undo_goes_on` |
-| While a start with `after` has to run and can, every other step changes nothing | `after_is_first` |
+| While a start with `after` has to run and can, every other step changes nothing, but for what the engine does by itself | `after_is_first` |
 | When a task comes to a pause or an end and something changed, all of them have to run | `changes_are_seen` |
 | What a start with `after` changes, or a task that it starts, makes none of them run | `quiet_starts_none` `quiet_passes_on` `after_is_quiet` |
 | Each set of inputs has one place. What a task for one of them does never reaches another | `one_input` `input_stays_apart` |
 | Forgetting stops no task. What a screen shows stays, and so do those that left last | `forget_stops_nobody` `forget_keeps` |
 | With cleanup or without it, the outside sees the same | `cleanup_unseen` |
+| All of this is true with the time too, whatever comes from outside. An `after` or `every` never runs twice at once in a scope | `alive_reached` `one_on` |
+| The engine fetches by itself only what a screen shows right now, that has nothing or something old, and that has waited after a failure. Only a fetch that a new version stopped begins again without that | `look_begins` |
 
 ## Not proved, or not in the model
 
 - That the Rust engine does this. The traces below test it.
 - That every task ends. A call may never be answered, and a `single fn` can wait for itself.
 - That starts with `after` come to an end. One can wait for ever, or start a `single fn` that does.
-- Starts with `every`. For the model they are events like any other: the engine begins one, and it asks something first.
-  [Time](events.md#time) has their rules, and tests of the engine and of whole apps check them.
+- That `loading` always says whether a source is fetched, and that what is shown is fetched in the end. The orders below test both.
 - First values that a source with inputs has, and saying that a new version has a bad one. In the model each first value is a number or a bug.
-- Merging lists by `key`, `saved`, events that wait for an `on`, `get()`, state of views, and limits on time and memory.
+- Merging lists by `key`, `saved`, `on x.changed`, state of views, and limits on time and memory.
 - That a value has the type of its state. Only that no two loaded versions disagree about it, and that a changed one starts at 0.
-- When a value is old, `fresh for` and `keep for`. Each set of inputs has its own `updated`, and the clock is outside. The same goes for
-  `old` and `loading`, which the engine sets itself.
-- `Forget`. For the scopes it's a `Close`, and the model has nothing on the phone that could go.
+- How long an `every` waits. In the model it asks for something first, and the answer comes at any time. [Time](events.md#time) has the rules.
+- What `Forget` removes from the phone. The model has no phone that keeps something.
 - That no more than the wanted number stay after forgetting. The traces test it.
 - Records belong to no scope. `reads_own` and `changes_own` are about state, not about the fields of records.
 
@@ -139,13 +146,18 @@ And it runs all 5,040 orders of seven steps for a source with one input: a scree
 leaves, 5 comes back, and one step ends some. That one forgets all that nobody shows (`none`), or all but one (`one`), or closes the account
 (`close`). All 15,120 are right.
 
+And it runs all 5,040 orders of seven steps for a source that is old after a minute, next to an `every`: a screen shows it, no screen does, its answer
+comes, `expire()`, a minute passes, a new version comes, and the `every` has its turn. All answers are good (`good`), or the first one fails (`fails`).
+All 10,080 are right.
+
 Each trace is a line with its order, then one for each step:
 
 `switch: began 8 7, cancel 6, ended 5 stopped, closed 4 | code 7 | tasks - | 1.12=(9 0) 9.10=0`
 
 After the name come the outputs in order, the loaded versions, newest first, the waiting tasks as `task@version`, and state as
 `scope.name=value`. A record is its fields 20 and 21, and `-` is nothing. Outputs: `began task version`, `start call effect input`,
-`cancel call`, `dropped call`, `ended task how`, `opened scope`, `closed scope`, `loaded version`, `later`, `joined task`. The app
+`cancel call`, `dropped call`, `ended task how`, `opened scope`, `closed scope`, `loaded version`, `later`, `joined task`. With a
+source or an `every`, the line has all state, how many rows and notes there are, and `next` with the time at which something gets old. The app
 is at the top of [Orders.lean](../model/Orders.lean). `drip-live rules` finds the shortest order that breaks each simpler undo.
 
 ## Questions for the owner
