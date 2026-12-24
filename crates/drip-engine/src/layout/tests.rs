@@ -457,8 +457,18 @@ fn what_follows_and_where_it_rests() {
         let mut tree = Tree::new();
         tree.set_window(300, 400, 2.0, right_to_left);
         let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
-        let header = put(&mut tree, WINDOW, Kind::Column, sized(FILL, Size::Fixed(20.0)));
-        let list = put(&mut tree, WINDOW, Kind::Scroll { across: false }, sized(FILL, FILL));
+        let header = put(
+            &mut tree,
+            WINDOW,
+            Kind::Column,
+            sized(FILL, Size::Fixed(20.0)),
+        );
+        let list = put(
+            &mut tree,
+            WINDOW,
+            Kind::Scroll { across: false },
+            sized(FILL, FILL),
+        );
         let pager = put(
             &mut tree,
             WINDOW,
@@ -512,13 +522,18 @@ fn what_follows_and_where_it_rests() {
         };
         assert_eq!(screen.nodes[&card].rest, Some(card_rests));
 
-        let rests = |node: Id, place: u16| {
-            [&[11][..], &node.to_le_bytes(), &place.to_le_bytes()].concat()
-        };
+        let rests =
+            |node: Id, place: u16| [&[11][..], &node.to_le_bytes(), &place.to_le_bytes()].concat();
         // The last page is all the way to the left there.
         let (raw, page) = if right_to_left { (0, 2) } else { (2, 2) };
         let told = tree.deliver(&rests(pager, raw)).unwrap();
-        assert_eq!(told, Some(Event::Rests { node: pager, place: page }));
+        assert_eq!(
+            told,
+            Some(Event::Rests {
+                node: pager,
+                place: page
+            })
+        );
         // The renderer is there already, and nothing has to be said.
         tree.set_places(pager, rest(Places::Children, 2)).unwrap();
         assert!(tree.present(ruler).unwrap().is_empty());

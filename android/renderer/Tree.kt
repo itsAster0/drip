@@ -172,9 +172,9 @@ internal class Tree(private val texts: Texts, private val phones: Set<String>) {
                 val hint = text()
                 val style = style()
                 val ink = colour()
-                val kind = u8(6, "a kind").also { if (it == 3) fail("a kind can't be 3", at - 1) }
+                val keyboard = u8(6, "a kind").also { if (it == 3) fail("a kind can't be 3", at - 1) }
                 val form = Form(
-                    hint, style, texts.face(style), ink, kind, u16(), bool(), u8(4, "what a field is for"), u8(7, "the bits of a field"), u16(),
+                    hint, style, texts.face(style), ink, keyboard, u16(), bool(), u8(4, "what a field is for"), u8(7, "the bits of a field"), u16(),
                     u8(5, "an enter key"),
                 )
                 changes += Change(kind, node, Field(run, value, form))

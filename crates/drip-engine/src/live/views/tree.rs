@@ -5,9 +5,9 @@ use super::super::looks::{
 };
 use super::*;
 use crate::layout::{
-    Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
-    Motion, Paragraph, Places, Plain, Pressed, Purpose, Rest, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
-    hears,
+    Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
+    Look, Measure, Mistake, Motion, Paragraph, Places, Plain, Pressed, Purpose, Rest, Role, Saying,
+    Size, Style, TextAlign, Values, Way, Ways, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -421,7 +421,8 @@ impl Views {
                     places: Places::Children,
                     at: usize::try_from(at).unwrap_or(0),
                 };
-                tree.set_places(part.node, Some(rest)).expect("it's a scroll");
+                tree.set_places(part.node, Some(rest))
+                    .expect("it's a scroll");
             }
         }
 
@@ -869,7 +870,10 @@ impl Views {
             let found = follows.iter().filter_map(|it| match it.along {
                 Along::Scroll(number) => {
                     let along = Along::Scroll(self.scroll(*v, number)?);
-                    Some(Follow { along, ..it.clone() })
+                    Some(Follow {
+                        along,
+                        ..it.clone()
+                    })
                 }
                 _ => Some(it.clone()),
             });

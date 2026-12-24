@@ -1254,7 +1254,9 @@ fn around(phone: &Phone, what: &str) -> Shown {
     let screen = &phone.window.screen;
     let mut at = screen.nodes[&node_of(phone, what)].parent.unwrap();
     while screen.nodes[&at].follows.is_empty() && screen.nodes[&at].rest.is_none() {
-        at = screen.nodes[&at].parent.unwrap_or_else(|| panic!("{screen}"));
+        at = screen.nodes[&at]
+            .parent
+            .unwrap_or_else(|| panic!("{screen}"));
     }
     screen.nodes[&at].clone()
 }
@@ -1326,7 +1328,10 @@ fn a_finger_pulls_a_sheet_away() {
     let sheet = around(&phone, "A sheet");
     let (places, at) = sheet.rest.clone().unwrap();
     assert_eq!((places, at), (vec![0.0, sheet.place[3] as f32], 0));
-    assert_eq!(sheet.hears, hears::TAP | hears::DRAG_DOWN | hears::AFTER_SCROLLS);
+    assert_eq!(
+        sheet.hears,
+        hears::TAP | hears::DRAG_DOWN | hears::AFTER_SCROLLS
+    );
     // Back where it was.
     rests(&mut phone, "A sheet", 0);
     assert!(phone.has("A sheet"));

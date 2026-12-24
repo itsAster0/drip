@@ -218,7 +218,11 @@ impl Tree {
                 let mirrored =
                     self.right_to_left && self.paint[n].hears.now & hears::DRAG_ACROSS != 0;
                 let way = if mirrored { -1.0 } else { 1.0 };
-                places.iter().map(|&at| limited(at * way)).zip(0..).collect()
+                places
+                    .iter()
+                    .map(|&at| limited(at * way))
+                    .zip(0..)
+                    .collect()
             }
             (Some(Places::Children), Some(Kind::Scroll { across })) => {
                 let axis = if across { X } else { Y };

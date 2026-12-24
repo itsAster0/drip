@@ -18,8 +18,8 @@ pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
-    Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
+    Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph,
+    Piece, Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
 };
 
 use solve::{Span, X, Y};

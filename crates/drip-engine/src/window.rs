@@ -1,8 +1,8 @@
 //! The window of a test: it shows what a phone would, with letters of a fixed size, and taps what a person would find there.
 
 use crate::layout::{
-    Content, Id, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears,
-    read_questions, write_answers,
+    Content, Id, Measure, Mistake, Paragraph, Screen, Shown, WINDOW, hears, read_questions,
+    write_answers,
 };
 
 const WIDTH: i32 = 400;

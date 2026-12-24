@@ -201,7 +201,15 @@ fn show_says(says: &Says, f: &mut Formatter) -> Result {
     if says.role != Role::None {
         write!(f, " role={}", format!("{:?}", says.role).to_lowercase())?;
     }
-    let states = ["can_be_on", "on", "selected", "disabled", "hidden", "over", "live"];
+    let states = [
+        "can_be_on",
+        "on",
+        "selected",
+        "disabled",
+        "hidden",
+        "over",
+        "live",
+    ];
     for (i, name) in states.iter().enumerate() {
         if says.state & 1 << i != 0 {
             write!(f, " {name}")?;

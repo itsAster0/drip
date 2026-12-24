@@ -1,10 +1,10 @@
 //! The renderer for tests: reads `present` back into a tree, and refuses what the one on the phone refuses.
 
+use super::moves::{Along, Follow};
 use super::wire::{
     Input, Limited, Look, Mistake, Motion, Paragraph, Reader, Says, Wire, get_short,
 };
 use super::write::{VERSION, change};
-use super::moves::{Along, Follow};
 use super::{Content, FAR, Id, MAX_DEPTH, WINDOW, hears};
 use std::collections::BTreeMap;
 
