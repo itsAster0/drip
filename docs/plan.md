@@ -202,8 +202,9 @@ real script is taken out again.
 ## 9. Android
 
 - [x] [The renderer](../android/README.md): every part and every event of [screen.md](screen.md), with a demo in place of the engine
-- [x] The thin library that joins it to the engine: 376 kB for ARM phones, with a screen made in Rust. On the emulator, half of the taps
-      are shown within 0.4 ms
+- [x] The thin library that joins it to the engine: 1,149 kB for ARM phones with the interpreter, saved values and all else that runs an app.
+      `drip build` makes its module, and both examples of the docs are used by tests on the emulator. There, half of the taps are shown
+      within 0.8 ms
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture

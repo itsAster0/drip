@@ -1,0 +1,251 @@
+//! Values and messages between the engine and Kotlin, as bytes. `android/engine/Values.kt` is the other side, and
+//! `android/README.md` has the table.
+
+use drip_code::border::Value;
+
+/// Something happened that isn't from the renderer.
+#[derive(Debug, PartialEq)]
+pub enum News {
+    /// The results of an effect.
+    Answer { call: u64, results: Vec<Value> },
+    /// The app can be seen again.
+    Active,
+    /// It can't be seen any more, and may be closed without another word.
+    Background,
+    /// The network is back.
+    Online,
+}
+
+/// What the engine tells the app.
+#[derive(Debug)]
+pub enum Say<'a> {
+    /// An effect that the engine doesn't do itself. `News::Answer` has its number.
+    Call {
+        call: u64,
+        effect: &'a str,
+        inputs: &'a [Value],
+    },
+    /// Nobody waits for that one any more.
+    Cancel { call: u64 },
+    /// For the developer. No value of the app is in it.
+    Trouble(&'a str),
+}
+
+pub fn write(say: &Say) -> Vec<u8> {
+    let mut out = Vec::new();
+    match say {
+        Say::Call {
+            call,
+            effect,
+            inputs,
+        } => {
+            out.push(1);
+            out.extend(call.to_le_bytes());
+            put_text(&mut out, effect);
+            put_all(&mut out, inputs);
+        }
+        Say::Cancel { call } => {
+            out.push(2);
+            out.extend(call.to_le_bytes());
+        }
+        Say::Trouble(why) => {
+            out.push(3);
+            put_text(&mut out, why);
+        }
+    }
+    out
+}
+
+fn put_count(out: &mut Vec<u8>, count: usize) {
+    out.extend((count as u32).to_le_bytes());
+}
+
+fn put_text(out: &mut Vec<u8>, text: &str) {
+    put_count(out, text.len());
+    out.extend(text.as_bytes());
+}
+
+fn put_all(out: &mut Vec<u8>, values: &[Value]) {
+    put_count(out, values.len());
+    for value in values {
+        put(out, value);
+    }
+}
+
+fn put(out: &mut Vec<u8>, value: &Value) {
+    match value {
+        // No plugin can do anything with a scope, and the last two are only for the files of `saved`.
+        Value::Nil | Value::Scope(_) | Value::Row(_) | Value::Kept(_) => out.push(0),
+        Value::Int(value) => {
+            out.push(1);
+            out.extend(value.to_le_bytes());
+        }
+        Value::Num(value) => {
+            out.push(2);
+            out.extend(value.to_bits().to_le_bytes());
+        }
+        Value::Bool(value) => out.extend([3, u8::from(*value)]),
+        Value::Text(text) => {
+            out.push(4);
+            put_text(out, text);
+        }
+        Value::List(items) => {
+            out.push(5);
+            put_all(out, items);
+        }
+        Value::Map(pairs) => {
+            out.push(6);
+            put_count(out, pairs.len());
+            for (key, value) in pairs {
+                put(out, key);
+                put(out, value);
+            }
+        }
+        Value::Record(fields) => {
+            out.push(7);
+            put_all(out, fields);
+        }
+    }
+}
+
+/// Gives the place of the first mistake.
+pub fn read(bytes: &[u8]) -> Result<News, usize> {
+    let mut left = Reader { bytes, at: 0 };
+    let news = match left.byte()? {
+        1 => News::Answer {
+            call: u64::from_le_bytes(left.take()?),
+            results: left.all(0)?,
+        },
+        2 => News::Active,
+        3 => News::Background,
+        4 => News::Online,
+        _ => return Err(0),
+    };
+    if left.at == bytes.len() {
+        Ok(news)
+    } else {
+        Err(left.at)
+    }
+}
+
+struct Reader<'a> {
+    bytes: &'a [u8],
+    at: usize,
+}
+
+impl Reader<'_> {
+    fn take<const N: usize>(&mut self) -> Result<[u8; N], usize> {
+        let found = self.bytes[self.at..].first_chunk().ok_or(self.at)?;
+        self.at += N;
+        Ok(*found)
+    }
+
+    fn byte(&mut self) -> Result<u8, usize> {
+        self.take::<1>().map(|byte| byte[0])
+    }
+
+    /// Each item takes a byte or more, so a count that is too large asks for no memory.
+    fn count(&mut self) -> Result<usize, usize> {
+        let count = u32::from_le_bytes(self.take()?) as usize;
+        if count > self.bytes.len() - self.at {
+            return Err(self.at - 4);
+        }
+        Ok(count)
+    }
+
+    fn all(&mut self, depth: usize) -> Result<Vec<Value>, usize> {
+        (0..self.count()?).map(|_| self.value(depth)).collect()
+    }
+
+    fn value(&mut self, depth: usize) -> Result<Value, usize> {
+        if depth > Value::DEEPEST {
+            return Err(self.at);
+        }
+        Ok(match self.byte()? {
+            0 => Value::Nil,
+            1 => Value::Int(i64::from_le_bytes(self.take()?)),
+            2 => Value::Num(f64::from_bits(u64::from_le_bytes(self.take()?))),
+            3 => Value::Bool(match self.byte()? {
+                0 => false,
+                1 => true,
+                _ => return Err(self.at - 1),
+            }),
+            4 => {
+                let (size, from) = (self.count()?, self.at);
+                self.at += size;
+                let text = std::str::from_utf8(&self.bytes[from..self.at]);
+                Value::Text(text.map_err(|_| from)?.into())
+            }
+            5 => Value::List(self.all(depth + 1)?),
+            6 => {
+                let pairs = (0..self.count()?)
+                    .map(|_| Ok((self.value(depth + 1)?, self.value(depth + 1)?)));
+                Value::Map(pairs.collect::<Result<_, usize>>()?)
+            }
+            7 => Value::Record(self.all(depth + 1)?),
+            _ => return Err(self.at - 1),
+        })
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    pub fn answer(call: u64, results: &[Value]) -> Vec<u8> {
+        let mut out = vec![1];
+        out.extend(call.to_le_bytes());
+        put_all(&mut out, results);
+        out
+    }
+
+    fn some() -> Vec<Value> {
+        let text = |text: &str| Value::Text(text.into());
+        vec![
+            Value::Nil,
+            Value::Int(-5),
+            Value::Num(1.5),
+            Value::Bool(true),
+            text("Grüße"),
+            Value::List(vec![Value::Int(1), Value::Nil]),
+            Value::Map(vec![(text("a"), Value::Bool(false))]),
+            Value::Record(vec![text(""), Value::Record(vec![])]),
+        ]
+    }
+
+    #[test]
+    fn values_come_back_as_they_were() {
+        let results = some();
+        let bytes = answer(7, &results);
+        assert_eq!(read(&bytes), Ok(News::Answer { call: 7, results }));
+        assert_eq!(read(&[2]), Ok(News::Active));
+        assert_eq!(read(&[2, 0]), Err(1));
+        assert_eq!(read(&[9]), Err(0));
+        assert_eq!(read(&[]), Err(0));
+    }
+
+    #[test]
+    fn damage_is_refused_with_its_place() {
+        let bytes = answer(7, &some());
+        for end in 0..bytes.len() {
+            assert!(read(&bytes[..end]).is_err(), "{end}");
+        }
+        for at in 0..bytes.len() {
+            for bit in 0..8 {
+                let mut bytes = bytes.clone();
+                bytes[at] ^= 1 << bit;
+                // Many changes give another good value. None may end the test.
+                if let Err(place) = read(&bytes) {
+                    assert!(place <= bytes.len());
+                }
+            }
+        }
+        // Lists inside each other without an end.
+        let mut deep = answer(7, &[]);
+        deep.truncate(9);
+        for _ in 0..1_000 {
+            deep.extend([1, 0, 0, 0, 5]);
+        }
+        assert!(read(&deep).is_err());
+    }
+}

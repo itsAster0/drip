@@ -1,8 +1,8 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main`, so far without screens, and `drip test` runs
-the tests. `drip check` finds mistakes, `drip explain E013` says more about one, `drip fix` makes changes with one right answer,
-`drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file or plugin offers. Three take `--json`: `check`, `at`, `docs`.
+This describes version 1 of the language. `drip run` calls `main`, `drip test` runs the tests, and `drip build stops.drip out/stops` makes
+what a phone runs, from `fn main() { open(Stops()) }`. `drip check` finds mistakes, `drip explain E013` says more, `drip fix` makes changes with
+one right answer, `drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file offers. `check`, `at` and `docs` take `--json`.
 
 ## What people get wrong
 

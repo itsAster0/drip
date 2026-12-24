@@ -96,7 +96,9 @@ for tests. In memory the values are as they are.
 `open` runs once for each sealed entry when the app starts, so a long list doesn't belong in a private `saved`. The names of
 scopes, their keys and the length of a value can still be read. That is why a scope with a private key can't have a `saved` (E077).
 
-Still missing is the `Vault` of Android, in Kotlin with the Keystore, because it needs a phone or an emulator to try it.
+On Android, [Vault.kt](../android/engine/Vault.kt) seals with AES-GCM. Its key is made on the phone and lies in a file next to the values, sealed
+by another key that never leaves the Keystore. So the slow Keystore is asked once for each start, and not for each value. Whoever copies
+the files to another phone can read nothing private, and there the private values begin new.
 
 ## All or nothing
 

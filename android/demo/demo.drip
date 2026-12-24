@@ -1,0 +1,46 @@
+// The app that the tests and the measurements of the library run: a field, and 10,000 rows that count how often they were tapped.
+
+type Row { name: text, taps: int }
+
+fn made() -> [Row] {
+  var all: [Row] = []
+  for n in 1..10001 {
+    let more = if n % 7 == 4 { " has a longer name, so it needs more than one line on a phone" } else { "" }
+    all.push(Row { name: "Row {n}{more}", taps: 0 })
+  }
+  return all
+}
+
+state rows = made()
+state name = ""
+
+look text.soft { ink: .hint  font: .small }
+look text.hit { ink: .accent  font: .small }
+look card.new { }
+look card.hit { border: 2 }
+
+fn count(taps: int) -> text {
+  if taps == 0 { "not yet" } else if taps == 1 { "1 tap" } else { "{taps} taps" }
+}
+
+view RowCard(one: Row) {
+  card(if one.taps > 0 { .hit } else { .new }) {
+    says(.Button)
+    tap { one.taps += 1 }
+    row(gap: 12, justify: .between) {
+      text(one.name)
+      text(count(one.taps), if one.taps > 0 { .hit } else { .soft })
+    }
+  }
+}
+
+screen Rows() {
+  column(pad: .large, gap: 10, height: .fill) {
+    text("10,000 rows", .title)
+    input(value: name, hint: "Your name") { new => name = new }
+    text(if name == "" { "Tap a row, or type your name" } else { "Hello, {name}" }, .soft)
+    list(rows, gap: 10) { one => RowCard(one) }
+  }
+}
+
+fn main() { open(Rows()) }

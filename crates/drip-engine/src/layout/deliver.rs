@@ -20,6 +20,8 @@ impl Tree {
                     window.unit,
                     window.right_to_left,
                 );
+                let [left, top, right, bottom] = window.free_edges;
+                self.set_covered([left, top, right, bottom.max(window.keyboard)]);
                 return Ok(Some(event));
             }
             Event::Tap(node) | Event::Long(node) | Event::Submit(node) => node,
