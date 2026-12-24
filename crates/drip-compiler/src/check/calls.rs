@@ -205,7 +205,8 @@ impl<'a> Checker<'a> {
                         given.result = Type::private(Type::Text);
                     }
                 }
-                if id == self.known.use_language
+                self.fills |= id == self.known.fill_language;
+                if [self.known.use_language, self.known.fill_language].contains(&id)
                     && let Some(Some(to)) = given.inputs.first()
                     && let Some(name) = written(to)
                 {

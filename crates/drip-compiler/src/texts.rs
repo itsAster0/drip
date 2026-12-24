@@ -119,6 +119,7 @@ fn rule(language: &str) -> Option<Rule> {
 
 /// The function that picks between `one:` and the text itself.
 pub(crate) const ORIGINAL_RULE: &str = "form_one";
+pub(crate) const ORIGINAL_FORMS: &[&str] = &["one!", "other"];
 
 /// A piece of a text as someone wrote it.
 #[derive(Clone, PartialEq, Debug)]
@@ -240,6 +241,22 @@ pub(crate) fn placed(pieces: Vec<Raw>, values: &[String]) -> Result<Vec<Part>, S
         },
     });
     placed.collect()
+}
+
+/// The text under which `Language.fill` keeps what it got. `language_fill` makes the same from a text that comes later: what stands
+/// before, between and after the values, with the values.
+pub(crate) fn filled_key(words: &str, about: &str) -> String {
+    let mut parts = vec![String::new()];
+    for piece in pieces(words).expect("it was read before") {
+        match piece {
+            Raw::Text(text) => parts.last_mut().expect("it has one").push_str(&text),
+            Raw::Value(value) => parts.extend([value, String::new()]),
+        }
+    }
+    if !about.is_empty() {
+        parts.push(about.into());
+    }
+    parts.join("\t")
 }
 
 /// A line of a file, without what is around it.
@@ -512,6 +529,7 @@ pub fn translate(app: &mut App, files: &[Texts]) -> Vec<Error> {
                 languages.push(Language {
                     name: file.language.into(),
                     rule: rule.0,
+                    forms: rule.1,
                     texts,
                 });
             }

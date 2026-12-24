@@ -221,7 +221,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
 - [ ] Words, behaviours and design systems from plugins
 - [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
-- [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
+- [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
+- [ ] The effects `Log` and `Bugs`
 - [ ] The engine without a screen, for a job
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
@@ -279,7 +280,7 @@ size and lines of code. **That table decides which of the two goes on.**
 | One [change of the instructions](#the-change-of-the-instructions), with everything that the interpreter and the compiler miss | 6 | Together in one go, once both are merged. Each change needs a measured gain or makes something simpler |
 | The oldest Android | 9 | Android 8 (API 26). Shadows need Android 9 and blur Android 12. Older ones leave these out |
 | `input(bind: name)` as a short form of `input(value: name) { new => name = new }`, open to any view through `Binding<T>`. It would write only during events, and only to what the caller may change | 7 | Try it on `input` and `toggle`, with a view from a plugin |
-| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. `was weekly`, to take the old value along, is still open. Never a guess |
+| Renaming a `saved`, or moving it to another file, loses what people saved, because the name is the key | 6 | `drip release` stops, and a line in `release/gone` says that it can go. [A new `saved` that starts with the old one](saved.md#a-new-name) takes its value along. Never a guess |
 | A map or list can't hold `T?`, because `T??` doesn't exist | 4 | Yes. An `enum` or a record says what is missing |
 | `?` for a part that isn't written yet, as in `go(CourseDetail(?))` | 4 | No new sign. Ask the tool for that place instead, and see if that is enough |
 | How a fetched record says that a field was left out | 6 | It doesn't. A field with a default that [no `Course { .. }` of the fetch gives](sources.md#fields-that-the-answer-leaves-out) belongs to the app |

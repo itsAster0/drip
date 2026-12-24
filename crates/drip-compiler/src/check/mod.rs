@@ -93,6 +93,7 @@ pub(crate) struct Known {
     pub map: Id,
     pub tr: Id,
     pub use_language: Id,
+    pub fill_language: Id,
 }
 
 /// What is known inside the body that is being checked.
@@ -163,6 +164,7 @@ pub(crate) struct Checker<'a> {
     pub rows: Vec<(Id, usize, Span)>,
     pub words: Vec<Words>,
     pub picks: Vec<(usize, Span, String)>,
+    pub fills: bool,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
 }
@@ -204,6 +206,7 @@ pub fn check(sources: &[Source]) -> Checked {
         decls: checker.decls,
         words: checker.words,
         picks: checker.picks,
+        fills: checker.fills,
         languages: vec![],
     };
     Checked {
@@ -299,6 +302,7 @@ impl<'a> Checker<'a> {
             rows: vec![],
             words: vec![],
             picks: vec![],
+            fills: false,
             acts: does::Acts::default(),
             probe: None,
         }

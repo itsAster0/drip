@@ -281,6 +281,8 @@ impl<'t> Lower<'t> {
             ("date", _) => self.call_language("date_in", &[], slots, result),
             ("show", _) => self.call_language("time_text", &[], slots, result),
             ("language_all", _) => vec![self.languages()],
+            ("language_forms", _) => vec![self.forms()],
+            ("language_form", _) => vec![self.form_of(slots[0])],
             ("floor", _) => vec![self.act(Op::Floor, Raw::Int, &slots)],
             ("div", _) => vec![self.act(Op::DivI, Raw::Int, &slots)],
             ("get", Some(Type::List(of))) => self.found(Op::TryL, slots[0], slots[1], of, result),

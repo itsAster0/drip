@@ -111,7 +111,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | Nr | Idea | Decision | What the public interface still needs |
 |---|---|---|---|
 | 1 | Logs and bugs | `log` and `span` belong to the language, because the build refuses private values there. Where they go is a plugin: `answer Log with ..`, `answer Bugs with ..` | `log` and `span` work, and go to the console of `drip`. Both effects follow in version 1 |
-| 2 | Translations over the air | A plugin, all in Drip | `Language.fill`, in version 1. See below |
+| 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
 | 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | The engine runs a function of the app without a screen, in version 1. In a test, `Clock.move(2h)` runs what is due |
@@ -140,7 +140,7 @@ saved source courses: [Course] = patient(() => fetch_courses()) fresh for 6h
 
 "Offline first" needs none, because every `saved source` is that. After the policy gives up, the engine tries again later, as always.
 
-**Translations over the air.** They come with every release already, and a release with one changed text is a small download. `Language.fill("hi", words)` is for changing one without a release:
+**Translations over the air.** They come with every release already, and a release with one changed text is a small download. `Language.fill("hi", words)` is for changing one without a release. It works, and [languages.md](languages.md#without-a-release) says how:
 
 - `words` is a map from the original to the translation, the same as in the files. So one answer of the server fits several releases.
 - The engine drops an entry whose values in braces differ from the original, and says so in the `log`. The original or the translation of the release shows instead.

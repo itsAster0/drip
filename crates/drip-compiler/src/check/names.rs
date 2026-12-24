@@ -326,6 +326,7 @@ impl<'a> Checker<'a> {
             map: id("Map"),
             tr: id("tr"),
             use_language: id("language_use"),
+            fill_language: id("language_fill"),
         }
     }
 

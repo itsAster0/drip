@@ -569,6 +569,7 @@ struct Phone {
     wants: Vec<&'static str>,
     picked: String,
     asked: usize,
+    logged: Vec<String>,
     /// How it writes in each language, after the name of that, and its time zone.
     writes: Vec<(&'static str, String)>,
     zone: Vec<i64>,
@@ -601,6 +602,7 @@ impl Phone {
             wants: wants.to_vec(),
             picked: String::new(),
             asked: 0,
+            logged: vec![],
             writes: vec![("de", german()), ("hi", hindi())],
             zone: vec![7_200_000],
         };
@@ -663,6 +665,7 @@ impl Phone {
                     self.live.answer(&mut said, call, vec![answer]);
                     waiting.extend(said.0);
                 }
+                Out::Log { text } => self.logged.push(text),
                 Out::BadFirst | Out::Ended { end: End::Bug, .. } => {
                     panic!("{:?}", self.live.vm.failures())
                 }
@@ -1037,4 +1040,120 @@ fn numbers_and_dates_follow_the_phone() {
     phone.active();
     phone.draw();
     assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
+}
+
+fn filled(body: &str, texts: &[(&str, &str)]) -> String {
+    let text = format!("fn main() -> [text] {{\n  let name = \"Asha\"\n{body}\n}}");
+    run(&text, texts)
+}
+
+#[test]
+fn a_text_can_come_without_a_release() {
+    let german =
+        "Hello {name}\n  = Hallo {name}\n\n{n} notes\n  one = Eine Notiz\n  other = {n} Notizen\n";
+    let texts = [("de", german), ("ja", ""), ("pl", "")];
+    // A better one for a language, for one text that it never had, and for the original.
+    let body = r#"
+  var words = ["Hello \{name}": "Servus, \{ name }! \\\{}"]
+  words["Save"] = "Sichern"
+  words["Leave\nabout a day off"] = "Urlaub"
+  Language.fill("de", words)
+  Language.fill("en", ["Save": "Keep"])
+  Language.use("de")
+  let own = [tr("Hello {name}"), tr("Save"), tr("Leave"), tr("Leave", about: "a day off")]
+  Language.use("en")
+  let first = [tr("Hello {name}"), tr("Save")]
+  // The next ones take the place of all of them.
+  Language.fill("de", ["Save": "Merken"])
+  Language.use("de")
+  return [own.join("|"), first.join("|"), tr("Hello {name}"), tr("Save")]"#;
+    assert_eq!(
+        filled(body, &texts),
+        r#"["Servus, Asha! {}|Sichern|Leave|Urlaub", "Hello Asha|Keep", "Hallo Asha", "Merken"]"#
+    );
+}
+
+#[test]
+fn a_form_can_come_without_a_release() {
+    let texts = [("de", ""), ("ja", ""), ("pl", "")];
+    let body = r#"
+  Language.fill("de", ["\{n} notes": "one = Eine\nother = \{n} da"])
+  Language.fill("ja", ["\{n} notes": "other = \{n} ko"])
+  Language.fill("pl", ["\{n} notes": "one = jedna\nfew = \{n} notatki\nmany = \{n} notatek"])
+  var all: [text] = []
+  for language in Language.all() {
+    Language.use(language)
+    for n in [1, 3, 5, -1] { all.push(tr("{n} notes", one: "One note")) }
+  }
+  return [all.join("|")]"#;
+    let want = "One note|3 notes|5 notes|One note|Eine|3 da|5 da|Eine|1 ko|3 ko|5 ko|-1 ko|\
+                jedna|3 notatki|5 notatek|jedna";
+    assert_eq!(filled(body, &texts), format!("[{want:?}]"));
+}
+
+#[test]
+fn a_wrong_text_is_left_out_and_the_log_says_so() {
+    let text = r#"
+screen Home() {
+  let name = "Asha"
+  let n = 2
+  text(tr("Hello {name}"))
+  text(tr("Bye {name.len}"))
+  text(tr("{n} notes", one: "One note"))
+  text(tr("Save"))
+  text(tr("Open"))
+  button("New") {
+    Language.fill("de", [
+      "Hello \{name}": "Hallo \{nme}"
+      "Bye \{name.len}": "Tschau"
+      "\{n} notes": "one = Eine\nother = Viele"
+      "Save": "\{"
+      "Open": "Auf"
+      "Gone": "Weg"
+      "\{": "Klammer"
+    ])
+    Language.fill("{Language.now()}x", ["Open": "No"])
+  }
+}
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::new(text, &[("de", "Save\n  = Sichern\n")], &["de"]);
+    assert!(phone.has("Open") && phone.has("Sichern"));
+    phone.press("New");
+    for shown in ["Hello Asha", "Bye 4", "2 notes", "Sichern", "Auf"] {
+        assert!(phone.has(shown), "{shown}");
+    }
+    let left_out = |it: &String| it.split('`').nth(1).unwrap().to_owned();
+    let left_out: Vec<String> = phone.logged.iter().map(left_out).collect();
+    assert_eq!(
+        left_out,
+        ["Hello {name}", "Bye {name.len}", "{n} notes", "Save", "{"]
+    );
+}
+
+#[test]
+fn a_language_without_texts_can_not_be_filled() {
+    let given = mistake("fn main() { Language.fill(\"fr\", [:]) }", &[("de", "")]);
+    assert!(
+        given.starts_with("main:1:27: E093: The app has no texts in `fr`"),
+        "{given}"
+    );
+}
+
+#[test]
+fn an_app_without_fill_pays_nothing_for_it() {
+    let states = |text: &str| {
+        let (app, main) = app(text, &[("de", GERMAN)]);
+        let module = build(&app, &[main]).unwrap().module;
+        let names: Vec<String> = module.states.iter().map(|it| it.name.clone()).collect();
+        (names, drip_code::encode(&module).len())
+    };
+    let (plain, small) = states(NOTES);
+    let fills = NOTES.replace(
+        "Language.use(\"de\")",
+        "Language.fill(\"de\", [\"Mark\": \"Merk\"])",
+    );
+    let (all, large) = states(&fills);
+    assert!(plain.iter().all(|it| it != "filled") && all.iter().any(|it| it == "filled"));
+    assert!(small < large);
 }
