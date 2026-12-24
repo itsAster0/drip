@@ -1705,6 +1705,18 @@ fn a_fast_fling_has_rows_two_frames_ahead() {
         let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
         node.scrolled[Y] -= 2 * by;
     }
+    // An engine that is behind hears of three frames at once, and the page is three frames further again when its rows are shown.
+    for _ in 0..3 {
+        rows.finger(200);
+        rows.finger(200);
+        rows.finger(50);
+        rows.update();
+    }
+    let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+    node.scrolled[Y] += 2 * 450;
+    rows.check_full();
+    let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+    node.scrolled[Y] -= 2 * 450;
     // A slow finger needs no more than half a window on each side.
     rows.finger(5);
     rows.update();

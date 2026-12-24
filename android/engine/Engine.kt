@@ -1,6 +1,7 @@
 package drip.engine
 
 import android.content.Context
+import android.os.Process
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -62,7 +63,11 @@ class Engine(files: File, device: File, cache: File) {
     fun start(module: ByteArray, phone: Phone) {
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
-        Thread(null, { run(module, phone) }, "engine", 1 shl 21).start()
+        Thread(null, {
+            // A frame waits for it, so it goes before what a busy phone does besides.
+            Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
+            run(module, phone)
+        }, "engine", 1 shl 21).start()
     }
 
     private fun run(module: ByteArray, phone: Phone) {
