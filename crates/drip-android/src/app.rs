@@ -103,22 +103,14 @@ pub struct App {
     said: Said,
     timers: Timers,
     now: Now,
-    /// The starts of each `on App.active` and `on App.background`.
-    active: Vec<u32>,
-    background: Vec<u32>,
     /// The calls that a plugin has to answer.
     calls: Vec<u64>,
     plugins: Option<Rust>,
-    /// Each start of an `on` for an effect, by the effect's event.
-    hears: HashMap<String, Vec<u32>>,
-    /// What a call gets that its `needs` don't allow.
-    denied: HashMap<String, Vec<Value>>,
+    hears: Hears<u32>,
     random: u64,
     has_window: bool,
     /// The last bug.
     bug: Option<String>,
-    /// The start of the answer in Drip to `Bugs`. Without one, a plugin may have native code for it.
-    hears_bugs: Option<u32>,
     /// Each bug that was told already. So one in every frame isn't told each time, and one in the answer itself can't go round in a circle.
     told: BTreeSet<String>,
     /// What runs, such as `3-1f0c`, as `drip release` calls the file with its lines. Empty for an app without releases.
@@ -127,6 +119,64 @@ pub struct App {
     untidy: bool,
     /// The user left the last screen.
     pub done: bool,
+}
+
+/// What a module hears from outside. Its starts are names, and numbers once the engine has the module.
+struct Hears<Start> {
+    /// Each `on App.active` and `on App.background`.
+    active: Vec<Start>,
+    background: Vec<Start>,
+    /// Each `on` for an effect, by the effect's event.
+    events: HashMap<String, Vec<Start>>,
+    /// The answer in Drip to `Bugs`. Without one, a plugin may have native code for it.
+    bugs: Option<Start>,
+    /// What a call gets that its `needs` don't allow.
+    denied: HashMap<String, Vec<Value>>,
+}
+
+impl Hears<String> {
+    fn new(module: &Checked) -> Self {
+        let named = |part: &str| {
+            let starts = module.starts.iter().map(|it| &it.name);
+            starts.filter(|it| it.contains(part)).cloned().collect()
+        };
+        let mut events: HashMap<String, Vec<String>> = HashMap::new();
+        for start in &module.starts {
+            // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
+            let mut words = start.name.splitn(3, ' ');
+            if words.next().is_some_and(|first| first.ends_with(".on"))
+                && let Some(event) = words.nth(1).and_then(|it| it.split('(').next())
+            {
+                let all = events.entry(event.into()).or_default();
+                all.push(start.name.clone());
+            }
+        }
+        let effects = module.effects.iter();
+        let effects = effects.filter(|it| !without_hosts(&it.name).1.is_empty());
+        let denied = effects.filter_map(|it| Some((it.name.clone(), denied(module, &it.results)?)));
+        let bugs = format!("{ANSWER}{FOUND}");
+        let answers = module.starts.iter().any(|it| it.name == bugs);
+        Hears {
+            active: named(" App.active("),
+            background: named(" App.background("),
+            events,
+            bugs: answers.then_some(bugs),
+            denied: denied.collect(),
+        }
+    }
+
+    fn numbers(self, vm: &mut Vm) -> Hears<u32> {
+        let mut all = |names: Vec<String>| names.iter().map(|it| vm.name(it)).collect();
+        Hears {
+            active: all(self.active),
+            background: all(self.background),
+            events: (self.events.into_iter())
+                .map(|(event, it)| (event, all(it)))
+                .collect(),
+            bugs: self.bugs.map(|it| vm.name(&it)),
+            denied: self.denied,
+        }
+    }
 }
 
 /// The plugins in Rust, and what they are called through.
@@ -179,64 +229,24 @@ impl App {
         release: String,
         phone: &mut dyn Phone,
     ) -> Self {
-        // An `on Camera.code` starts by `main.on 1 camera.Camera.code(text)`.
-        let events = module.starts.iter().filter_map(|it| {
-            let mut words = it.name.splitn(3, ' ');
-            words.next().filter(|first| first.ends_with(".on"))?;
-            let event = words.nth(1)?.split('(').next()?;
-            Some((event.to_owned(), it.name.clone()))
-        });
-        let events: Vec<(String, String)> = events.collect();
-        let effects = module
-            .effects
-            .iter()
-            .filter(|it| !without_hosts(&it.name).1.is_empty());
-        let denied =
-            effects.filter_map(|it| Some((it.name.clone(), denied(&module, &it.results)?)));
-        let denied = denied.collect();
-        let named = |part: &str| -> Vec<String> {
-            let starts = module.starts.iter().map(|it| &it.name);
-            starts.filter(|it| it.contains(part)).cloned().collect()
-        };
-        let (active, background) = (named(" App.active("), named(" App.background("));
+        let hears = Hears::new(&module);
         let main = module.starts.first().map(|it| it.name.clone());
-        let bugs = format!("{ANSWER}{FOUND}");
-        let bugs = module
-            .starts
-            .iter()
-            .any(|it| it.name == bugs)
-            .then_some(bugs);
         let mut said = Said::default();
         let mut live = Live::new(Vm::empty(LIMITS), module, saved, &mut said);
         live.tick(&mut said, now.clock);
-        let mut numbers = |names: Vec<String>| {
-            names
-                .iter()
-                .map(|it| live.vm.name(it))
-                .collect::<Vec<u32>>()
-        };
-        let (active, background) = (numbers(active), numbers(background));
+        let hears = hears.numbers(&mut live.vm);
         let main = main.map(|main| live.vm.name(&main));
-        let hears_bugs = bugs.map(|bugs| live.vm.name(&bugs));
-        let mut hears: HashMap<String, Vec<u32>> = HashMap::new();
-        for (event, start) in events {
-            hears.entry(event).or_default().push(live.vm.name(&start));
-        }
         let mut app = App {
             plugins,
             hears,
-            denied,
             live,
             said,
             timers: Timers::default(),
             now,
-            active,
-            background,
             calls: Vec::new(),
             random: RandomState::new().hash_one(now.clock),
             has_window: false,
             bug: None,
-            hears_bugs,
             told: BTreeSet::new(),
             release,
             untidy: true,
@@ -292,11 +302,11 @@ impl App {
                 self.calls.swap_remove(at);
                 self.live.answer(&mut self.said, call, results);
             }
-            News::Active => self.begin(&self.active.clone()),
-            News::Background => self.begin(&self.background.clone()),
+            News::Active => self.begin(&self.hears.active.clone()),
+            News::Background => self.begin(&self.hears.background.clone()),
             News::Online => self.live.online(&mut self.said),
             News::Happened { event, mut inputs } => {
-                for start in self.hears.get(&event).cloned().unwrap_or_default() {
+                for start in self.hears.events.get(&event).cloned().unwrap_or_default() {
                     self.live.on(&mut self.said, APP, start, inputs.clone());
                 }
                 // A view gets it as one value, as from a list.
@@ -314,8 +324,26 @@ impl App {
             }
             // Only for the release.
             News::Drawn => {}
+            #[cfg(any(test, feature = "edits"))]
+            News::Edit(module) => match load(&module) {
+                Ok(module) => self.edit(module),
+                Err(why) => phone.say(&Say::Trouble(&why)),
+            },
+            #[cfg(not(any(test, feature = "edits")))]
+            News::Edit(_) => phone.say(&Say::Trouble("this library was built without edits")),
         }
         self.settle(phone);
+    }
+
+    /// The next version, while developing. State, saved values and pages stay. Tasks that are in its way end.
+    #[cfg(any(test, feature = "edits"))]
+    fn edit(&mut self, module: Checked) {
+        let hears = Hears::new(&module);
+        self.live.load(&mut self.said, module, true);
+        self.hears = hears.numbers(&mut self.live.vm);
+        // They were in code that is gone.
+        self.bug = None;
+        self.told.clear();
     }
 
     fn begin(&mut self, starts: &[u32]) {
@@ -388,7 +416,7 @@ impl App {
     /// The answer in Drip gets one after the other, as an `on` does.
     fn tell_bug(&mut self, bug: String, phone: &mut dyn Phone) {
         let inputs = vec![Value::Text(bug), Value::Text(self.release.clone())];
-        match self.hears_bugs {
+        match self.hears.bugs {
             Some(start) => self.live.on(&mut self.said, APP, start, inputs),
             None => self.tell_native(FOUND, &inputs, phone),
         }
@@ -421,7 +449,7 @@ impl App {
                         let effect = without_hosts(&name).0;
                         phone.say(&Say::Trouble(&format!("`{effect}` isn't allowed: {why}")));
                         // Without a `T!` the task waits for ever, which is safer than an answer that is made up.
-                        if let Some(results) = self.denied.get(&name).cloned() {
+                        if let Some(results) = self.hears.denied.get(&name).cloned() {
                             self.live.answer(&mut self.said, call, results);
                         }
                     }
@@ -902,6 +930,24 @@ pub mod tests {
     }
 
     #[test]
+    fn who_hears_of_bugs_can_change_with_an_edit() {
+        let crash = r#"
+            effect Send { it(what: text) }
+            answer Bugs { found(bug: text, release: text) { Send.it("{release} {bug}") } }
+        "#;
+        let mut runs = Runs::new(BUGS);
+        runs.press("One");
+        runs.hear(News::Edit(module_with(BUGS, crash)));
+        // The same bug again, but in the code after the edit.
+        runs.press("One");
+        runs.press("One");
+        runs.hear(News::Edit(module(BUGS)));
+        runs.press("One");
+        let told: Vec<&str> = runs.phone.told.iter().map(|it| &*it.0).collect();
+        assert_eq!(told, ["Bugs.found", "more.Send.it", "Bugs.found"]);
+    }
+
+    #[test]
     fn a_plugin_hears_of_the_log() {
         let mut runs = Runs::new(BUGS);
         runs.press("Log");
@@ -1011,6 +1057,73 @@ pub mod tests {
     }
 
     /// As when Android makes the activity anew: the engine and all it has stay.
+    #[test]
+    fn an_edit_goes_on_with_the_state() {
+        const BEFORE: &str = r#"
+            state taps = 0
+            state name = ""
+            state kind = 0
+            fn sum(to: int) -> int {
+              var all = 0
+              for n in 0..to { all += n }
+              return all
+            }
+            on App.active { taps += 100 }
+            on every(1s) { kind += 1 }
+            screen Second() {
+              input(value: name, hint: "Name") { new => name = new }
+              text("{taps} old {kind}")
+              // A view keeps the answer of a loop, but not over an edit.
+              text("sum {sum(4)}")
+              button("Tap") { taps += 1 }
+              button("Slow") { wait(500ms)  taps = 0 }
+            }
+            screen Home() { button("Next") { open(Second()) } }
+            fn main() { open(Home()) }
+        "#;
+        let after = BEFORE
+            .replace(
+                "+= 1 }\n              button",
+                "+= 10 }\n              button",
+            )
+            .replace("+= 100", "+= 1000")
+            .replace("all += n", "all += 10")
+            .replace(" old ", " new ")
+            .replace("state kind = 0", "state kind = \"text\"")
+            .replace("kind += 1", "taps += 5");
+        let mut runs = Runs::new(BEFORE);
+        runs.press("Next");
+        runs.write("Ada", "Name");
+        runs.press("Tap");
+        runs.wait(1_000);
+        assert!(runs.shows("1 old 1"), "{}", runs.phone.window.screen);
+        assert!(runs.shows("sum 6"));
+        // It waits in code that is gone after the edit, so it ends.
+        runs.press("Slow");
+        runs.hear(News::Edit(module(&after)));
+        // The page and what is typed stay. A state of another type begins anew.
+        let screen = runs.phone.window.screen.to_string();
+        assert!(
+            runs.shows("1 new text") && screen.contains("Ada"),
+            "{screen}"
+        );
+        runs.press("Tap");
+        assert!(runs.shows("11 new text") && runs.shows("sum 40"));
+        runs.wait(1_000);
+        assert!(runs.shows("16 new text"), "{}", runs.phone.window.screen);
+        runs.hear(News::Active);
+        assert!(runs.shows("1016 new text"));
+        assert_eq!(runs.phone.troubles, [""; 0]);
+        // One with damage changes nothing.
+        runs.hear(News::Edit(b"DRIP".into()));
+        assert!(runs.shows("1016 new text"));
+        assert!(runs.phone.troubles[0].contains("refused"));
+        // And back again.
+        runs.hear(News::Edit(module(BEFORE)));
+        assert!(runs.shows("1016 old 0"), "{}", runs.phone.window.screen);
+        assert!(runs.shows("sum 6"));
+    }
+
     #[test]
     fn another_renderer_shows_the_same() {
         let mut runs = Runs::new(DEMO);

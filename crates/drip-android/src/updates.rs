@@ -521,6 +521,20 @@ mod tests {
     }
 
     #[test]
+    fn nothing_without_a_signature_gets_in() {
+        let place = Place::new("edit");
+        let app = release(1, COUNTS);
+        let (ended, test) = place.runs(&app, true, |inbox, screens| {
+            sees(screens, "good");
+            inbox.send(Came::News([&[9], &release(2, ADDS).1[..]].concat()));
+            inbox.send(Came::News(vec![3]));
+            sees(screens, "one 1");
+        });
+        assert_eq!(ended, Ok(()));
+        assert_eq!(test.troubles, ["an app with updates takes no edit"]);
+    }
+
+    #[test]
     fn one_that_shows_nothing_is_undone_by_itself() {
         let place = Place::new("blank");
         let app = release(1, COUNTS);
