@@ -25,7 +25,10 @@ internal fun World.shot(name: String) {
     settle()
     // With the bars and the keyboard, as a person sees it. They come in with a motion.
     Thread.sleep(400)
-    File(shots(), "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    // Android gives none when it is too busy.
+    val picture = (1..5).firstNotNullOfOrNull { if (it > 1) Thread.sleep(500); runner.uiAutomation.takeScreenshot() }
+    check(picture != null) { "Android gave no picture for $name" }
+    File(shots(), "$name.png").outputStream().use { picture!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
 
 /** What a screen reader stops at, one line for each, next to the pictures. */
@@ -747,6 +750,8 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // On the main thread, as `until` calls it.
         fun note() = renderer.view.parts().filterIsInstance<TextView>().firstOrNull { it.text.startsWith("note ") }
         until("the note") { note()?.text == "note 1" }
+        // It can still move, when the bars of the phone come in.
+        settle()
         val place = IntArray(2)
         val note = main { note()!! }
         main { note.getLocationInWindow(place) }
