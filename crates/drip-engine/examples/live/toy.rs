@@ -412,9 +412,9 @@ impl Toy {
                     return Rest::Open { parent, kind, key };
                 }
                 Ins::Exit(up, kind) => {
-                    if let Some(scope) = engine.current(self.up(frame, up), kind) {
-                        return Rest::Close { scope };
-                    }
+                    // In the model this is a step also when nothing is open there. No scope has the number 0.
+                    let scope = engine.current(self.up(frame, up), kind).unwrap_or(0);
+                    return Rest::Close { scope };
                 }
                 Ins::Forget(up, kind, key) => {
                     let (parent, key) = (self.up(frame, up), number(key as i64));

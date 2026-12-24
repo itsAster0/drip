@@ -359,6 +359,11 @@ theorem undo_from_part : let steps := [.event 1 1 0, .answer 6 none]
     three (after (splits false (part 6 false) (on ++ [.quit])) steps) = (.num 0, .num 0, .num 0) ∧
     (after (splits false (part 6 false) (on ++ [.quit])) steps).control.tasks = [] := by decide
 
+/-- What comes after `undo` counts also when nothing but a page came: it opens, and the event wasn't undone but ended by `quit`. -/
+theorem undo_tells : seen ⟨[], [(1, [.num 1 2, .tell .ask 1, .undo, .tell .go 1, .quit]), (2, [.undo, .quit])], [], [], [], [], []⟩
+      [.event 1 1 0, .event 1 2 0]
+    = [.began 2 0, .told .ask (some 2), .told .go (some 2), .ended 2 .stopped none, .began 3 0, .ended 3 .undone none] := by decide
+
 /-- `quit` alone in a part ends the whole event, and what all of them changed stays. -/
 theorem quit_stays : let steps := [.event 1 1 0, .answer 6 none]
     let quits := splits true (part 6 false) [.num 1 1, .write 0 7 1, .call 1 7 0 false, .quit]

@@ -1014,7 +1014,9 @@ impl<I: Interpreter> Live<I> {
             };
             let rest = self.vm.run(number, &mut used, &mut here);
             *first.map_or(&mut task.used, |at| &mut self.tasks[at].used) = used;
-            let undone = undo && rest == Rest::Stopped && task.notes.is_none();
+            // What it changed or told after its `Undo` counts.
+            let nothing = task.notes.is_none() && !self.views.has_told();
+            let undone = undo && rest == Rest::Stopped && nothing;
             undo = rest == Rest::Undo;
             match rest {
                 Rest::Open { parent, kind, key } => {

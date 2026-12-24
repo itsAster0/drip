@@ -97,7 +97,7 @@ what a state starts with, also when it gives none.
 - `forget` closes the place for some inputs, as if it had left long ago, whatever shows it (`forget_one`).
 
 **Screens.** `go`, `ask` and `back` count when the task comes to a pause or its end. After a bug or `else undo` they never happened, also when the bug is
-a `single fn` of a scope that is closed.
+a `single fn` of a scope that is closed. What comes after an `undo` counts again (`undo_tells`).
 - Whoever asked a page waits for a call like any other. The page that closes gives the answer, and the task goes on in its turn.
 - `back` closes the page that its event came from. When that one is gone, nothing closes (`back_late`).
 - A question whose asker was stopped stays until the next drawing, which closes it (`question_has_asker`).
