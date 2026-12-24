@@ -71,6 +71,8 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 
+`am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.
+
 The tests of the kit leave pictures and a list of what a screen reader stops at. `tools/android-test` copies both to `out/shots`.
 
 What older versions of Android leave out: the blur behind a box before Android 12, and shadows before Android 9.

@@ -22,6 +22,7 @@ import Drip
 #print axioms Drip.Share.step_same
 #print axioms Drip.Share.unseen
 #print axioms Drip.Share.one_owner
+#print axioms Drip.Share.together_inside
 #print axioms Drip.Share.others_same
 #print axioms Drip.Share.turn
 #print axioms Drip.Share.pass_safe
