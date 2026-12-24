@@ -1745,6 +1745,35 @@ fn a_row_can_stand_on_one_line_of_writing() {
     assert_eq!(top(&tree, shape) + 10, 30);
     // As tall as what sticks out below the line: 48 - 20 - 6 of the column.
     assert_eq!(tree.size(row).unwrap()[Y], 30 + 22);
+
+    // Rows inside each other. Asking each child more than once in each of them would take years.
+    let values = Values {
+        align: Some(Align::Baseline),
+        ..Values::default()
+    };
+    let mut row = WINDOW;
+    let mut all = Vec::new();
+    for _ in 0..60 {
+        row = put(&mut tree, row, Kind::Row, values.clone());
+        all.push(put_leaf(
+            &mut tree,
+            row,
+            sized_text(16.0),
+            Values::default(),
+        ));
+    }
+    let deepest = put_leaf(&mut tree, row, sized_text(40.0), Values::default());
+    tree.layout(ruler).unwrap();
+    let place = |id: Id| {
+        let (mut at, mut y) = (id, 0);
+        while at != WINDOW {
+            y += tree.nodes[slot(at)].at[Y];
+            at = tree.nodes[slot(at)].parent;
+        }
+        y
+    };
+    let line = place(deepest) + 30;
+    assert!(all.iter().all(|&id| place(id) + 12 == line));
 }
 
 /// A list in a window, and what the renderer shows of it.

@@ -272,27 +272,27 @@ impl Tree {
         let inner = (tall - pads[0] - pads[1]).max(0.0);
         let values = &self.nodes[n].values;
         let (align, justify) = (values.align, values.justify);
-        let (own, all) = (
-            self.span(first, Y).natural,
-            self.content(n, kind, &kids, Y).0,
-        );
+        let own = self.span(first, Y).natural;
         let part = |free: f64, align: Align| match align {
             Align::Start | Align::Baseline => 0.0,
             Align::Centre => free.max(0.0) / 2.0,
             Align::End => free.max(0.0),
         };
-        let base = self.base(first);
-        let start = match kind {
+        // Each child is asked once, or rows inside each other would take longer and longer.
+        let base = match kind {
             Kind::Row if align == Some(Align::Baseline) => {
                 let bases = kids.iter().map(|&kid| self.base(slot(kid)));
-                bases.fold(0.0, f64::max) - base
+                bases.fold(0.0, f64::max)
             }
-            Kind::Row => part(inner - own, align.unwrap_or(Align::Centre)),
-            Kind::Stack => part(inner - own, justify.as_align()),
-            _ => part(inner - all, justify.as_align()),
+            Kind::Row => part(inner - own, align.unwrap_or(Align::Centre)) + self.base(first),
+            Kind::Stack => part(inner - own, justify.as_align()) + self.base(first),
+            _ => {
+                let all = self.content(n, kind, &kids, Y).0;
+                part(inner - all, justify.as_align()) + self.base(first)
+            }
         };
         self.nodes[n].kids = kids;
-        (pads[0] + start + base).min(tall)
+        (pads[0] + base).min(tall)
     }
 
     fn grid_content(&mut self, n: usize, columns: Columns, kids: &[Id], axis: usize) -> (f64, f64) {
