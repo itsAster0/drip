@@ -1880,16 +1880,20 @@ impl<'a> Checker<'a> {
         )
     }
 
-    /// `if has Camera.scan`
+    /// `if has Camera.scan`, or a view that shows a native one. Whether it shows one is seen when its body is checked too.
     fn has(&mut self, path: &'a tree::Path, span: Span) -> Expr {
-        match self.effect_path(path) {
-            Some((effect, part)) => expr(ExprKind::Has(effect, part), Type::Bool, span),
+        match self.effect_path(path, true) {
+            Some((of, part)) => expr(ExprKind::Has(of, part), Type::Bool, span),
             None => wrong(span),
         }
     }
 
     /// `Camera` or `Camera.scan`, also with the plugin's name before it.
-    pub fn effect_path(&mut self, path: &'a tree::Path) -> Option<(Id, Option<usize>)> {
+    pub fn effect_path(
+        &mut self,
+        path: &'a tree::Path,
+        or_view: bool,
+    ) -> Option<(Id, Option<usize>)> {
         let names = path.names.as_slice();
         let (id, rest) = match self.find(&names[0].text, names[0].span) {
             Some(Found::File(file)) if names.len() > 1 => (
@@ -1907,6 +1911,10 @@ impl<'a> Checker<'a> {
                 return None;
             }
         };
+        if or_view && rest.is_empty() && matches!(self.nodes[id], Node::View(_)) {
+            self.views_asked.push((self.ctx.file, path.span, id));
+            return Some((id, None));
+        }
         if !matches!(self.nodes[id], Node::Effect(_)) || rest.len() > 1 {
             let (shown, what) = (self.path_of(id), self.what(id));
             self.error(

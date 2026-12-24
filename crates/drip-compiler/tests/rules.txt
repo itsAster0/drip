@@ -2763,3 +2763,101 @@ app:1:10: E031: `App.wide` changes only with the window of the app
   1 | fn f() { App.wide = true }
     |          ^^^^^^^^
   Fix: leave this out
+=== Native code: a native view is in a plugin
+--- good
+use maps
+screen Home() { if has maps.map { maps.map("Vellore") } }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+--- bad
+screen Home() { phone("Map", "Vellore") }
+--- says
+app:1:17: E094: Only a plugin can show a native view
+  1 | screen Home() { phone("Map", "Vellore") }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: put it into a plugin, as a view that calls `phone`
+=== Native code: the class of a native view is written out
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text, class: text) { phone(class, place) }
+--- says
+maps:1:42: E094: The build can't see which native view this is
+  1 | pub view map(place: text, class: text) { phone(class, place) }
+    |                                          ^^^^^^^^^^^^^^^^^^^
+  Fix: write the name of its class here, such as `"Map"`
+=== Native code: `has` asks for the view that shows a native one
+--- good
+use maps
+screen Home() { if has maps.map { maps.town("Vellore") } }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+pub view town(name: text) { map("{name}, India") }
+--- bad
+use maps
+screen Home() { if has maps.town { maps.town("Vellore") } }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+pub view town(name: text) { map("{name}, India") }
+--- says
+app:2:24: E094: `maps.town` shows no native view itself, so there is nothing to ask for
+  2 | screen Home() { if has maps.town { maps.town("Vellore") } }
+    |                        ^^^^^^^^^
+  Fix: ask for the view that calls `phone`, or leave the `has` out
+=== Native code: it gets plain values
+--- good
+pub fn f() { }
+>>> files plugin
+pub type File { name: text, bytes: [int] }
+pub effect Files { read(file: File) -> text! }
+answer Files
+--- bad
+pub fn f() { }
+>>> files plugin
+pub type File<T> { name: text, more: T }
+pub effect Files { read(file: File<int>) -> text! }
+answer Files
+--- says
+files:2:20: E094: Native code can't get a value of this type
+  2 | pub effect Files { read(file: File<int>) -> text! }
+    |                    ^^^^
+  Fix: use plain values, or a `type` without `<T>` that holds them
+=== Native code: an `enum` that can be an error stays in Drip
+--- good
+pub fn f() { }
+>>> doors plugin
+pub enum Why { Locked, Gone }
+pub effect Doors { last() -> Why? }
+answer Doors
+--- bad
+pub fn f() { }
+>>> doors plugin
+pub enum Why { Locked "It is locked", Other(Error) }
+pub effect Doors { last() -> Why? }
+answer Doors
+--- says
+doors:2:20: E094: Native code can't get an `enum` that can be an error
+  2 | pub effect Doors { last() -> Why? }
+    |                    ^^^^
+  Fix: take out the messages of its cases, or use `Error`
+=== Native code: it fails only with `Error`
+--- good
+pub fn f() { }
+>>> doors plugin
+pub effect Doors { open(name: text) -> nil! }
+answer Doors
+--- bad
+pub fn f() { }
+>>> doors plugin
+pub enum Why { Locked "It is locked", Other(Error) }
+pub effect Doors { open(name: text) -> nil!Why }
+answer Doors
+--- says
+doors:2:20: E094: Native code can only fail with the reasons of `Error`
+  2 | pub effect Doors { open(name: text) -> nil!Why }
+    |                    ^^^^
+  Fix: take the `enum` out after the `!`, or write the answer in Drip

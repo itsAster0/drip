@@ -183,7 +183,7 @@ impl<'a> Checker<'a> {
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
             Node::Screen(it) => {
                 if let Some(path) = &it.needs {
-                    self.within(id, |c| c.effect_path(path));
+                    self.within(id, |c| c.effect_path(path, false));
                 }
                 self.function_decl(id, &it.inputs, &it.body, &name);
             }

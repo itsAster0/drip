@@ -74,7 +74,7 @@ const KEYBOARDS: [InputKind; 5] = [
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
-        Means::Text | Means::Icon => 4,
+        Means::Text | Means::Icon | Means::Phone => 4,
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
         Means::Holder(Kind::Grid(_) | Kind::Scroll { .. }) => 3,
         Means::Button | Means::List => 5,
@@ -98,6 +98,7 @@ fn part_name(means: Means) -> &'static str {
         Means::Input => "input",
         Means::List => "list",
         Means::Icon => "icon",
+        Means::Phone => "phone",
         Means::Above => "above",
         _ => "",
     }
@@ -125,6 +126,10 @@ impl Views {
                 source: String::new(),
                 fit: Fit::Fit,
                 tint: Color::None,
+            }),
+            Means::Phone => tree.add_leaf(Content::Phone {
+                name: String::new(),
+                data: vec![],
             }),
             Means::Button => {
                 let node = tree.add(Kind::Box);
@@ -314,6 +319,8 @@ impl Views {
                 let (_, size, _) = looks.font_of(worn.theme, inside.font);
                 Size::Fixed(size * ICON * self.font_scale)
             }
+            // The engine can't measure it.
+            Means::Phone => Size::Fill(1.0),
             _ => Size::Fit,
         };
         let mut values = Values {
@@ -429,10 +436,19 @@ impl Views {
             };
             good.expect("it's a picture");
         }
+        if part.means == Means::Phone {
+            let view = Content::Phone {
+                name: tale.text(line, 2).to_owned(),
+                data: tale.text(line, 3).as_bytes().to_vec(),
+            };
+            let good = tree.set_content(part.node, view);
+            good.expect("it's a native view");
+        }
         let plain = matches!(
             part.means,
             Means::Text
                 | Means::Icon
+                | Means::Phone
                 | Means::List
                 | Means::Space
                 | Means::Holder(Kind::Scroll { .. })

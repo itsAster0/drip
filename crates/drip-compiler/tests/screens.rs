@@ -24,16 +24,24 @@ const LIMITS: Limits = Limits {
 const TEXT: &str = include_str!("screens.drip");
 
 fn app(text: &str) -> App {
-    let checked = check(&[Source {
+    app_with(text, None)
+}
+
+fn app_with(text: &str, plugin: Option<(&str, &str)>) -> App {
+    let mut sources = vec![Source {
         name: "main",
         text,
         plugin: false,
-    }]);
-    let shown: String = checked
-        .errors
-        .iter()
-        .map(|it| it.show_in(&[("main", text)]))
-        .collect();
+    }];
+    sources.extend(plugin.map(|(name, text)| Source {
+        name,
+        text,
+        plugin: true,
+    }));
+    let checked = check(&sources);
+    let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
+    let errors = checked.errors.iter();
+    let shown: String = errors.map(|it| it.show_in(&files)).collect();
     checked.app.unwrap_or_else(|| panic!("{shown}"))
 }
 
@@ -107,7 +115,10 @@ struct Phone {
 impl Phone {
     /// Calls `main` of this app.
     fn new(text: &str) -> Phone {
-        let app = app(text);
+        Phone::of(app(text))
+    }
+
+    fn of(app: App) -> Phone {
         let main = app.decls.iter().position(|decl| decl.name == "main");
         let built = build_to_run(&app, &[main.unwrap()]);
         let built = built.unwrap_or_else(|errors| panic!("{errors:?}"));
@@ -353,6 +364,36 @@ fn main() { go(Home()) }
 "#,
     );
     assert!(phone.has("Level 90"));
+}
+
+/// The renderer gets the name of its class with the plugin before it, and the text whenever it's another one.
+#[test]
+fn a_native_view_gets_its_text() {
+    let main = r#"
+use maps
+state place = "Vellore"
+screen Home() {
+  maps.town(place)
+  button("Go") { place = "Chennai" }
+}
+fn main() { go(Home()) }
+"#;
+    let maps = r#"pub view town(name: text) { phone("Map", data: "{name}, India") }"#;
+    let mut phone = Phone::of(app_with(main, Some(("maps", maps))));
+    let shown = |phone: &Phone| -> Vec<(String, String)> {
+        let nodes = phone.window.screen.nodes.values();
+        let phones = nodes.filter_map(|node| match &node.content {
+            Some(Content::Phone { name, data }) => {
+                Some((name.clone(), String::from_utf8(data.clone()).unwrap()))
+            }
+            _ => None,
+        });
+        phones.collect()
+    };
+    let map = |text: &str| vec![("maps.Map".to_string(), text.to_string())];
+    assert_eq!(shown(&phone), map("Vellore, India"));
+    phone.press("Go", "");
+    assert_eq!(shown(&phone), map("Chennai, India"));
 }
 
 #[test]

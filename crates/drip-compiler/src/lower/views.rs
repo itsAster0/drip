@@ -6,9 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 17] = [
+const PARTS: [&str; 18] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above",
+    "tap", "scroll", "grid", "icon", "says", "above", "phone",
 ];
 
 /// What a `state` of a view keeps.
@@ -252,6 +252,18 @@ impl<'t> Lower<'t> {
                     None => self.zeros(ty),
                 },
             });
+        }
+        if name == "phone" {
+            // Two plugins can have a class with the same name.
+            let class = call.inputs.first().and_then(Option::as_ref);
+            let class = class.and_then(written).unwrap_or_default();
+            let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
+            values[0] = vec![self.text_of(&class)];
+            let place = Place {
+                span,
+                ..self.f.place
+            };
+            self.phones.push((class, place, self.f.place));
         }
         let mut from = vec![site, look];
         from.extend(values.concat());

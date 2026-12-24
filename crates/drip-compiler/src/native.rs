@@ -1,0 +1,410 @@
+//! What effects look like to native code: their functions, and how each value goes over the border. `drip native` writes types and
+//! interfaces from it, as in docs/native.md.
+
+use crate::check::walk::{Part, each_expr};
+use crate::error::{Error, Span};
+use crate::lower::types::Types;
+use crate::typed::*;
+use drip_code::Type as Raw;
+use std::collections::HashMap;
+
+/// The types and effects that native code needs, those of the plugins first.
+#[derive(Default)]
+pub struct Native {
+    pub types: Vec<Named>,
+    pub effects: Vec<Effect>,
+}
+
+pub struct Effect {
+    pub id: Id,
+    pub calls: Vec<Call>,
+    /// What an `on Camera.code` waits for, and what comes with it.
+    pub events: Vec<(String, Ty)>,
+}
+
+pub struct Call {
+    pub name: String,
+    pub inputs: Vec<(String, Ty)>,
+    pub result: Ty,
+    pub how: How,
+    /// What it opens is there until the call is cancelled.
+    pub opens: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    /// Nobody waits for it.
+    Told,
+    Waits,
+    /// `T!`
+    Fails,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Ty {
+    Nil,
+    /// Also a duration, a time and a date.
+    Int,
+    Num,
+    Bool,
+    Text,
+    List(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Maybe(Box<Ty>),
+    /// One of [`Native::types`].
+    Named(usize),
+    /// Why something went wrong.
+    Error,
+}
+
+pub struct Named {
+    pub decl: Id,
+    pub is: Is,
+}
+
+pub enum Is {
+    /// Only its number.
+    Handle,
+    /// The slots of its fields, one after the other, in one record.
+    Record(Vec<(String, Ty)>),
+    /// First which case it is, and then values, for which cases share slots.
+    Enum {
+        /// All of its slots are in one record.
+        boxed: bool,
+        /// What each slot holds while no value is there.
+        slots: Vec<Zero>,
+        cases: Vec<Case>,
+    },
+}
+
+/// Its name, and its values with the slots that they are in.
+pub type Case = (String, Vec<(String, Ty, Vec<u16>)>);
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Zero {
+    Int,
+    Num,
+    Bool,
+    Text,
+    List,
+    Map,
+    Nil,
+}
+
+struct Reads<'t> {
+    app: &'t App,
+    types: Types<'t>,
+    error: Id,
+    native: Native,
+    known: HashMap<Id, usize>,
+    /// Where something was used that native code can't get, and why not.
+    wrong: Vec<Error>,
+    at: (usize, Span),
+}
+
+/// The effects that native code does in this app, with the plugin's file.
+pub fn answered(app: &App) -> Vec<(Id, usize)> {
+    let doers = (0..app.decls.len()).filter_map(|id| Some((id, app.doer(id)?)));
+    let native = doers.filter(|(_, doer)| doer.parts.is_empty());
+    native.map(|(id, doer)| (id, doer.file)).collect()
+}
+
+/// A native view that a plugin shows with `phone("Map", ..)`.
+pub struct Phone {
+    /// The view that shows it.
+    pub decl: Id,
+    pub file: usize,
+    pub span: Span,
+    /// The name of its class.
+    pub name: String,
+}
+
+/// All native views of the app, and those that can't be found.
+pub fn phones(app: &App) -> (Vec<Phone>, Vec<Error>) {
+    let (mut all, mut wrong) = (vec![], vec![]);
+    for (id, decl) in app.decls.iter().enumerate() {
+        let views = match &decl.kind {
+            DeclKind::Fn(it)
+            | DeclKind::View(it)
+            | DeclKind::Screen(it)
+            | DeclKind::Behavior(it) => {
+                vec![it]
+            }
+            DeclKind::Theme { views, .. } => views.iter().map(|it| &it.1).collect(),
+            _ => vec![],
+        };
+        for body in views.into_iter().filter_map(|it| it.body.as_ref()) {
+            each_expr(Part::Block(&body.block), &mut |value| {
+                let (to, name) = match &value.kind {
+                    ExprKind::Call(call) => (&call.to, call.inputs.first()),
+                    ExprKind::Fn(to) => (to, None),
+                    _ => return,
+                };
+                if !matches!(to, Target::Decl(id) if is_phone(app, *id)) {
+                    return;
+                }
+                let name = name.and_then(Option::as_ref);
+                let name = name.and_then(written).filter(|it| is_class(it));
+                let mut refuse = |message, fix| {
+                    wrong.push(mistake(decl.file, value.span, message, fix));
+                };
+                match name {
+                    _ if app.files[decl.file].from != From::Plugin => refuse(
+                        "Only a plugin can show a native view",
+                        "put it into a plugin, as a view that calls `phone`",
+                    ),
+                    None => refuse(
+                        "The build can't see which native view this is",
+                        "write the name of its class here, such as `\"Map\"`",
+                    ),
+                    Some(name) => all.push(Phone {
+                        decl: id,
+                        file: decl.file,
+                        span: value.span,
+                        name: name.into(),
+                    }),
+                }
+            });
+        }
+    }
+    (all, wrong)
+}
+
+pub(crate) fn is_phone(app: &App, id: Id) -> bool {
+    let decl = &app.decls[id];
+    decl.file == app.files.len() - 1 && decl.name == "phone"
+}
+
+fn is_class(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_uppercase())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
+}
+
+/// Everything in this app that has to do with native code and can't work. `views_asked` is where a `has` asks for a view.
+pub(crate) fn mistakes(app: &App, views_asked: &[(usize, Span, Id)]) -> Vec<Error> {
+    let (views, mut all) = phones(app);
+    for (file, span, id) in views_asked {
+        if !views.iter().any(|it| it.decl == *id) {
+            all.push(mistake(
+                *file,
+                *span,
+                &format!(
+                    "`{}` shows no native view itself, so there is nothing to ask for",
+                    app.path(*id)
+                ),
+                "ask for the view that calls `phone`, or leave the `has` out",
+            ));
+        }
+    }
+    let says = app.decls.iter().filter_map(|decl| match &decl.kind {
+        DeclKind::Answer {
+            effect,
+            with,
+            parts,
+        } if *with == decl.file && parts.is_empty() => Some(*effect),
+        _ => None,
+    });
+    let mut effects: Vec<Id> = says.collect();
+    effects.sort_unstable();
+    effects.dedup();
+    all.extend(native(app, &effects).err().into_iter().flatten());
+    all
+}
+
+fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
+    Error {
+        code: "E094",
+        file,
+        span,
+        message: message.into(),
+        fix: Some(fix.into()),
+        ..Error::default()
+    }
+}
+
+/// What these effects look like, or what in them only a script can use.
+pub fn native(app: &App, effects: &[Id]) -> Result<Native, Vec<Error>> {
+    let language = app.files.len() - 1;
+    let is_error = |it: &Decl| it.file == language && it.name == "Error";
+    let error = app.decls.iter().position(is_error);
+    let error = error.expect("the language has it");
+    let mut reads = Reads {
+        app,
+        types: Types::new(app, error),
+        error,
+        native: Native::default(),
+        known: HashMap::new(),
+        wrong: vec![],
+        at: (0, Span::default()),
+    };
+    for &id in effects {
+        reads.effect(id);
+    }
+    if reads.wrong.is_empty() {
+        Ok(reads.native)
+    } else {
+        Err(reads.wrong)
+    }
+}
+
+impl Reads<'_> {
+    fn effect(&mut self, id: Id) {
+        let decl = &self.app.decls[id];
+        let DeclKind::Effect { calls: all, .. } = &decl.kind else {
+            return;
+        };
+        let (mut calls, mut events) = (vec![], vec![]);
+        for call in all {
+            self.at = (decl.file, call.span);
+            match &call.kind {
+                EffectKind::Event(ty) => events.push((call.name.clone(), self.ty(ty))),
+                EffectKind::Call {
+                    inputs,
+                    result,
+                    told,
+                } => {
+                    // The block of what opens something stays in the script, and its handle is the number of the call.
+                    let (inputs, opens) = match inputs.split_last() {
+                        Some((_, rest)) if opens(inputs) => (rest, true),
+                        _ => (&**inputs, false),
+                    };
+                    let inputs = inputs.iter();
+                    let inputs = inputs
+                        .map(|it| (it.name.clone(), self.ty(&it.ty)))
+                        .collect();
+                    let (how, result) = match result {
+                        Type::OrError(_, kind) if *kind != self.error => {
+                            self.refuse(
+                                "Native code can only fail with the reasons of `Error`",
+                                "take the `enum` out after the `!`, or write the answer in Drip",
+                            );
+                            continue;
+                        }
+                        Type::OrError(..) if opens => (How::Fails, Ty::Nil),
+                        Type::OrError(of, _) => (How::Fails, self.ty(of)),
+                        _ if *told => (How::Told, Ty::Nil),
+                        of => (How::Waits, self.ty(of)),
+                    };
+                    calls.push(Call {
+                        name: call.name.clone(),
+                        inputs,
+                        result,
+                        how,
+                        opens,
+                    });
+                }
+            }
+        }
+        self.native.effects.push(Effect { id, calls, events });
+    }
+
+    fn refuse(&mut self, why: &str, fix: &str) {
+        let (file, span) = self.at;
+        self.wrong.push(mistake(file, span, why, fix));
+    }
+
+    fn ty(&mut self, ty: &Type) -> Ty {
+        let mut of = |ty| Box::new(self.ty(ty));
+        match ty {
+            Type::Nil => Ty::Nil,
+            Type::Int | Type::Duration | Type::Time | Type::Date => Ty::Int,
+            Type::Num => Ty::Num,
+            Type::Bool => Ty::Bool,
+            Type::Text => Ty::Text,
+            Type::Private(inner) => self.ty(inner),
+            Type::List(item) => Ty::List(of(item)),
+            Type::Map(key, item) => Ty::Map(of(key), of(item)),
+            Type::Maybe(inner) => match *of(inner) {
+                // `type A = new int?` in an `A?` is empty in only one way.
+                Ty::Maybe(inner) => Ty::Maybe(inner),
+                inner => Ty::Maybe(Box::new(inner)),
+            },
+            Type::Named(id, _) if *id == self.error => Ty::Error,
+            Type::Named(id, of) if of.is_empty() => self.named(*id),
+            _ => {
+                self.refuse(
+                    "Native code can't get a value of this type",
+                    "use plain values, or a `type` without `<T>` that holds them",
+                );
+                Ty::Nil
+            }
+        }
+    }
+
+    fn named(&mut self, id: Id) -> Ty {
+        if let DeclKind::New(inside) = &self.app.decls[id].kind {
+            return self.ty(inside);
+        }
+        if let Some(&at) = self.known.get(&id) {
+            return Ty::Named(at);
+        }
+        let at = self.native.types.len();
+        self.known.insert(id, at);
+        // A type can lead back to itself, so it's there before its fields are looked at.
+        let is = Is::Handle;
+        self.native.types.push(Named { decl: id, is });
+        let is = match &self.app.decls[id].kind {
+            // Those of the language belong to the engine.
+            DeclKind::Handle(_)
+                if self.app.files[self.app.decls[id].file].from != From::Language =>
+            {
+                Is::Handle
+            }
+            DeclKind::Record { fields, .. } => {
+                let fields = fields.iter();
+                Is::Record(
+                    fields
+                        .map(|it| (it.name.clone(), self.ty(&it.ty)))
+                        .collect(),
+                )
+            }
+            DeclKind::Enum { .. } if self.types.can_fail(id) => {
+                // Its messages take a slot of their own, and a list of what an app build can do says nothing of messages.
+                self.refuse(
+                    "Native code can't get an `enum` that can be an error",
+                    "take out the messages of its cases, or use `Error`",
+                );
+                Is::Handle
+            }
+            DeclKind::Enum { cases, .. } => {
+                let kept = self.types.cases(id, &[].into());
+                let slots = kept.slots.iter();
+                let slots = slots.map(|&it| zero(&self.types.raw[usize::from(it)]));
+                let slots = slots.collect();
+                let both = cases.iter().zip(&kept.values);
+                let cases = both.map(|(case, places)| {
+                    let values = case.values.iter().zip(places);
+                    let values =
+                        values.map(|((name, ty), at)| (name.clone(), self.ty(ty), at.1.clone()));
+                    (case.name.clone(), values.collect())
+                });
+                Is::Enum {
+                    boxed: kept.record.is_some(),
+                    slots,
+                    cases: cases.collect(),
+                }
+            }
+            _ => {
+                self.refuse(
+                    "Native code can't get a value of this type",
+                    "use plain values, or a `type` that holds them",
+                );
+                Is::Handle
+            }
+        };
+        self.native.types[at].is = is;
+        Ty::Named(at)
+    }
+}
+
+fn zero(raw: &Raw) -> Zero {
+    match raw {
+        Raw::Int => Zero::Int,
+        Raw::Num => Zero::Num,
+        Raw::Bool => Zero::Bool,
+        Raw::Text => Zero::Text,
+        Raw::List(_) => Zero::List,
+        Raw::Map(..) => Zero::Map,
+        _ => Zero::Nil,
+    }
+}

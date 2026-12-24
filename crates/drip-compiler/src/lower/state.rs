@@ -739,10 +739,10 @@ impl<'t> Lower<'t> {
         self.app.effect_name(id, at)
     }
 
-    /// The effect with all of its parts, or only this one.
+    /// The effect with all of its parts, or only this one. A view has only itself.
     pub(super) fn has(&self, id: Id, part: Option<usize>) -> bool {
         let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
-            return false;
+            return (self.has)(id, 0);
         };
         let mut parts = part.map_or(0..calls.len(), |at| at..at + 1);
         parts.all(|at| (self.has)(id, at))

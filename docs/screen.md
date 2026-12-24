@@ -43,7 +43,7 @@ the end, each a `u8` and its values:
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
-| 17 | `phone` | node, name text, data | A view from a plugin. `data` is a `u32` with its size, and bytes that only the plugin reads |
+| 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that only the plugin reads |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.

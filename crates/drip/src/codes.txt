@@ -739,6 +739,20 @@ fn pick() { Language.use("hi") }
 >>> hi texts
 Save
   = सेव करें
+=== E094 Native code can't do this
+Native code gets plain values, `type`s with fields and `enum`s, and it fails only with `Error`. A function, a view or a type with `<T>` stays
+in the scripts. An `enum` that can be an error stays there too, because its messages are only for scripts. A native view belongs to a plugin
+that writes the name of its class as a plain text, so that the build can find it.
+--- wrong
+use maps
+screen Home() { maps.map("Vellore", "Map") }
+>>> maps plugin
+pub view map(place: text, class: text) { phone(class, place) }
+--- right
+use maps
+screen Home() { maps.map("Vellore") }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
 === E100 This can't run yet
 The code is right, but a part of the language that it uses isn't built yet, such as motion. `drip check`
 doesn't mention it. `drip run` and `drip test` say it for what they would have to run, and run the rest.

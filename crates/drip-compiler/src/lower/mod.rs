@@ -325,8 +325,16 @@ pub struct Made<'t> {
     /// What the engine starts by itself.
     pub(crate) others: Vec<FuncId>,
     /// The events of effects that a view waits for, and where.
-    pub(crate) heard: Vec<((Id, usize), Place)>,
+    pub(crate) heard: Vec<Heard>,
+    /// The native views, such as `maps.Map`, and where.
+    pub(crate) phones: Vec<Shown>,
 }
+
+/// An `on` in a view: the event, where it is, and the place of the step that tells it. A step in a branch that `has` takes out
+/// isn't in the module.
+type Heard = ((Id, usize), Place, Place);
+/// The same for a native view.
+type Shown = (String, Place, Place);
 
 pub(crate) struct Lower<'t> {
     app: &'t App,
@@ -363,7 +371,8 @@ pub(crate) struct Lower<'t> {
     sites: HashMap<Id, HashMap<Span, i64>>,
     /// What the engine starts by itself.
     others: Vec<FuncId>,
-    heard: Vec<((Id, usize), Place)>,
+    heard: Vec<Heard>,
+    phones: Vec<Shown>,
     f: Frame<'t>,
 }
 
@@ -428,6 +437,7 @@ pub(crate) fn lower<'t>(
         tables: lower.tables,
         others: lower.others,
         heard: lower.heard,
+        phones: lower.phones,
     };
     (made, ids)
 }
@@ -502,6 +512,7 @@ impl<'t> Lower<'t> {
             sites: HashMap::new(),
             others: vec![],
             heard: vec![],
+            phones: vec![],
             f: Frame::new(0, Place::default(), code),
         }
     }

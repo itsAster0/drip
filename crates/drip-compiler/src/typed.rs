@@ -607,7 +607,7 @@ pub enum ExprKind {
         value: Box<Expr>,
         arms: Vec<Arm>,
     },
-    /// An effect, and one of its parts.
+    /// An effect and one of its parts, or a view that shows a native one.
     Has(Id, Option<usize>),
     Fail {
         /// An error, or a text that becomes `.Failed`.
