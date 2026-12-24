@@ -144,6 +144,14 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         asked.insert(call, Asked::Drawn);
                         timers.quiet(call, now);
                     }
+                    ("screen.resize", [Value::Int(width)]) => {
+                        let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
+                        live.deliver(&mut said, &Window::sized(width))
+                            .expect("a window has a size");
+                        draw(&mut live, &mut said, &mut window);
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, now);
+                    }
                     ("screen.shows", [Value::Text(what)]) => {
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Shows(what.clone()));

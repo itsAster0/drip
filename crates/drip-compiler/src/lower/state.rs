@@ -15,7 +15,12 @@ impl<'t> Lower<'t> {
                     let effect_name = self.effect_name(*effect, *at);
                     let ty = self.sent(*effect, *at).clone();
                     let ty = self.types.means(&ty, &mut vec![]);
-                    let name = format!("{} {effect_name}({ty})", self.on_name(id));
+                    let name = if self.is_language(*effect, "Window") {
+                        // The engine looks for it.
+                        effect_name
+                    } else {
+                        format!("{} {effect_name}({ty})", self.on_name(id))
+                    };
                     let func = self.function(Key::On(id));
                     self.start_of(func, name);
                     func

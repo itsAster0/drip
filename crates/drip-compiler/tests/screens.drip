@@ -399,3 +399,24 @@ test "a select asks a screen" {
   check(shows("Large"))
   check(!shows("Small"))
 }
+
+screen Wide() {
+  state count = 0
+  if App.wide { text("List and detail") } else { text("Only the list") }
+  text("Seen {count}")
+  button("More") { count += 1 }
+}
+
+test "a wide window shows more, and every state stays" {
+  open(Wide())
+  check(shows("Only the list"))
+  press("More")
+  resize(599)
+  check(!App.wide)
+  resize(600)
+  check(App.wide)
+  check(shows("List and detail"))
+  check(shows("Seen 1"))
+  resize(400)
+  check(shows("Only the list"))
+}

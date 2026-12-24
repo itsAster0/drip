@@ -46,7 +46,7 @@ test "old stops are fetched again" {
 | `answer(f, value)` | What `f` gives back in this test. For effects, and for any function that may pause. With `fail("why")` it fails |
 | `answer(f, value, after: 2s)` | Answers later. Calls that wait already keep the answer they had |
 | `event { like(card) }` | Runs the block as a tap does, as an event of its own. Gives `true` when it came to its end |
-| `open(Stops())` | Opens a screen |
+| `open(Stops())` | Opens a screen, 400 units wide. `resize(600)` makes the window `wide` |
 | `press("Add")` | Taps what shows this text. `press("Pin", by: "Harbour")` takes the closest one to another text |
 | `write("Ada", by: "Your name")` | Types into the field that shows this text or is closest to it. Without `by`, into the first one |
 | `shows("text")` | Whether the screen shows it |

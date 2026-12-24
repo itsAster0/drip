@@ -56,6 +56,18 @@ Leave
 functions in Drip, so only those of the app's own languages get into a module, and the phone's library knows nothing about any of this. An app
 without translations pays nothing for its `tr`.
 
+Measured on 24 December 2026, in bytes of a module:
+
+| What | Grows by |
+|---|---|
+| 100 `tr` without a translation | 0 |
+| The same with one language, whose texts are 2,390 bytes | 11,046 |
+| A second language | 6,828 |
+| `n.show()` for an `int`, then also for a `num` | 2,308, 3,439 |
+| `t.show()`, then also a date in all three ways | 4,837, 5,281 |
+
+The phone's library stays the same.
+
 ## Numbers, dates and times
 
 `"{n}"` stays the same in every language, because it also goes into addresses and to servers. Writing for people is asked for:

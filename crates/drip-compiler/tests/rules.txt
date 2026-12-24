@@ -2391,3 +2391,13 @@ app:2:19: E080: This file doesn't say that it needs `Web`
   2 | fn f() -> text! { Web.get("/") }
     |                   ^^^^^^^^^^^^
   Fix: write `needs Web(host: ..)` at the top of the file
+=== `App.wide` changes with the window
+--- good
+fn f() -> bool { App.wide }
+--- bad
+fn f() { App.wide = true }
+--- says
+app:1:10: E031: `App.wide` changes only with the window of the app
+  1 | fn f() { App.wide = true }
+    |          ^^^^^^^^
+  Fix: leave this out

@@ -1,6 +1,8 @@
 //! From parts to nodes: what each one looks like, and where it goes in the tree.
 
-use super::super::looks::{DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set};
+use super::super::looks::{
+    DARK, DISABLED, FOCUSED, Got, LESS_MOTION, PRESSED, SELECTED, Set, WIDE,
+};
 use super::*;
 use crate::layout::{
     Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
@@ -625,9 +627,13 @@ impl Views {
     }
 
     /// What holds for the whole window.
-    pub(super) fn set_now(&mut self, dark: bool, less_motion: bool) {
+    pub(super) fn set_now(&mut self, dark: bool, wide: bool, less_motion: bool) {
         let bit = |is: bool, bit| if is { bit } else { 0 };
-        self.looks.now = bit(dark, DARK) | bit(less_motion, LESS_MOTION);
+        self.looks.now = bit(dark, DARK) | bit(wide, WIDE) | bit(less_motion, LESS_MOTION);
+    }
+
+    pub(in crate::live) fn is_wide(&self) -> bool {
+        self.looks.now & WIDE != 0
     }
 }
 

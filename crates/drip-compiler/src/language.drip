@@ -649,6 +649,13 @@ fn same_map<K: Key, V: Equal>(a: [K: V], b: [K: V]) -> bool {
 // The phone.
 
 pub effect App { on active: nil  on background: nil }
+/// Whether the window has 600 units or more across, as on a tablet, an unfolded phone, or a phone that lies on its side.
+state app_wide = false
+// The engine says it when the window changes, and once to a new version of the app.
+effect Window { on wide: bool }
+on Window.wide { is =>
+  if is != app_wide { app_wide = is }
+}
 pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.
@@ -684,6 +691,8 @@ pub fn press(what: text, by: text = "") { touched += 1 }
 /// Writes this into the first field, or into the one that shows `by`, such as its hint, or that is closest to that text.
 pub fn write(what: text, by: text = "") { touched += 1 }
 pub fn open<T>(screen: Screen<T>) { touched += 1 }
+/// Makes the window this many units wide. It begins with 400, and with 600 `App.wide` is true.
+pub fn resize(width: int) { touched += 1 }
 /// Does this as an event of its own, like a tap. Goes on when nothing happens any more without time going by, and says whether the
 /// event came to its end.
 pub fn event(run: () -> nil) -> bool {

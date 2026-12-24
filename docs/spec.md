@@ -664,6 +664,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - States are `pressed` `focused` `selected` `disabled`. Conditions are `dark` `wide` and `less_motion`.
 - `wide` goes by the window and not by the phone: 600 units or more. So it changes when a phone is unfolded or two apps share the screen, and every
   `state` stays. A view can ask too: `if App.wide { row { .. } }` shows a list and its detail next to each other.
+  In a test the window has 400 units, and `resize(600)` makes it wide.
 - The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
   that is hard to read on its fill, in every theme, and about looks that nothing uses.
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.
