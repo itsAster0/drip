@@ -259,6 +259,12 @@ impl<'t> Lower<'t> {
             let ty = self.types.means(&types[2], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
         }
+        if name == "input" {
+            // The engine can't see that `nothing` does nothing.
+            let submit = function.inputs.iter().position(|it| it.name == "submit");
+            let has = submit.is_some_and(|at| matches!(call.inputs.get(at), Some(Some(_))));
+            from.push(self.bool(has));
+        }
         for (field, value) in &call.looks {
             from.extend(self.look_value(*field, value));
         }

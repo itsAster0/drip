@@ -662,7 +662,9 @@ pub effect Clock {
   move(by: duration) -> nil
 }
 pub effect Random {
+  /// From `from` to before `to`, as in `for i in from..to`.
   int(from: int, to: int) -> int
+  /// From 0 to before 1.
   num() -> num
 }
 
@@ -876,8 +878,8 @@ pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
 pub enum Keyboard { Text, Number, Email, Phone, Web }
 fn nothing() { return }
-/// A field to type into. `submit` runs when the enter key is pressed, and with `autofocus` the keyboard is there right away. When the
-/// block of the field is over, it shows `value` again.
+/// A field to type into. `submit` runs when the enter key is pressed, and without it that key closes the keyboard. With `autofocus` the
+/// keyboard is there right away. When the block of the field is over, it shows `value` again.
 pub view input(
   value: private text
   keyboard: Keyboard = .Text
