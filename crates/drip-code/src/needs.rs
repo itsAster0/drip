@@ -11,10 +11,24 @@ pub fn with_hosts(effect: &str, hosts: &[&str]) -> String {
     [&[effect], hosts].concat().join(" ")
 }
 
+/// After the name of an effect that opens something for a block.
+const BLOCK: &str = "{}";
+
+/// The name of an effect that stays open after its answer, as in `Camera.open() { camera => .. }`.
+pub fn with_block(effect: &str) -> String {
+    format!("{effect} {BLOCK}")
+}
+
+/// Whether an answer to this effect opens something. The engine closes it, by cancelling the call.
+pub fn has_block(name: &str) -> bool {
+    name.split(' ').nth(1) == Some(BLOCK)
+}
+
 /// The effect alone, and the hosts that it may reach. Nothing after it means that it has nothing to do with the web.
 pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
     let mut parts = name.split(' ');
-    (parts.next().unwrap_or(""), parts.collect())
+    let effect = parts.next().unwrap_or("");
+    (effect, parts.filter(|it| *it != BLOCK).collect())
 }
 
 /// Has to come before a plugin hears of a call. Gives the name of the effect that the plugin knows, and makes the address in
@@ -175,6 +189,9 @@ mod tests {
         let plain = ask("clip.Clipboard.copy", "/x");
         assert_eq!(plain.1, Value::Text("/x".into()));
         assert_eq!(without_hosts("wait"), ("wait", vec![]));
+        let open = with_hosts(&with_block("Socket.open"), &["a.com"]);
+        assert_eq!(without_hosts(&open), ("Socket.open", vec!["a.com"]));
+        assert!(has_block(&open) && !has_block("Http.get a.com"));
     }
 
     #[test]

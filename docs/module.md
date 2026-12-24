@@ -48,6 +48,10 @@ A text, such as a name, is a list of UTF-8 bytes. What is yes or no is 1 or 0. N
 [`needs::allow`](../crates/drip-code/src/needs.rs) compares the two before a plugin hears of the call. It's in the name because
 each file has its own addresses, and so neither the check, the interpreter nor the model has to know about it.
 
+**An effect with a block**, such as `Camera.open() { camera => .. }`, has `{}` after its name, before any addresses: `camera.Camera.open {}`.
+Its results end with an `Int`, which the engine fills in: the number of the call. When the block is over the module tells `close` with that
+number, and [the engine cancels the call](events.md#what-is-open).
+
 A module has no version for an effect. What the effect looks like is its version, and that is in the
 [list of the release](release.md#the-list), which the phone compares with what the app build has.
 
