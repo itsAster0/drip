@@ -22,7 +22,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "moves", "phone", "asks", "links", "days", "map", "spoken", "updates")
+val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "moves", "phone", "asks", "links", "days", "map", "jobs", "spoken", "updates")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -76,6 +76,8 @@ class Runner : Instrumentation() {
                 drip.demo.DemoActivity.server = null
                 drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
+                // A key of the test before it would leave a shade on whatever has the focus.
+                setInTouchMode(true)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()
                 "ok"

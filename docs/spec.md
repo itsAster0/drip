@@ -890,7 +890,7 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
   works.
 - Inputs, body and result are checked like any other call. No plugin code changes the app's code.
 - Words work only at the top of a file or in a scope. They can't use effects or read state, so what they make is the same each
-  time. It goes into the release, so the phone finds its jobs before any script of the app runs.
+  time. It goes into the release, so the phone finds its jobs before any script of the app runs. [How they run](native.md#an-engine-without-a-screen).
 - A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
@@ -1072,6 +1072,8 @@ test "a like without network goes back" {
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
   [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
+- `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
+  `every`. One that fails is tried again when it's due the next time.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing

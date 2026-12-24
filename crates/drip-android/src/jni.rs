@@ -355,6 +355,13 @@ impl Phone for Java {
         // The exception stays, and the next `present` sees it.
         let _ = self.give(self.said, &values::write(say));
     }
+
+    fn is_well(&mut self) -> Result<(), String> {
+        if self.env.thrown() {
+            return Err(THROWN.into());
+        }
+        Ok(())
+    }
 }
 
 impl Measure for Java {

@@ -1,0 +1,27 @@
+// Works without a screen, and next to one.
+
+use work
+
+saved done = 0
+state slow = "not yet"
+state enough = false
+
+job Count(every: 1h) { done += 1 }
+
+// Until the user presses the button.
+job Slow(every: 1h) {
+  slow = "begins"
+  while !enough { wait(100ms) }
+  slow = "over"
+  done += 1
+}
+
+job Fails(every: 1h) { return fail("no network") }
+
+screen Home() {
+  text("{done} done")
+  text("slow: {slow}")
+  button("Enough") { enough = true }
+}
+
+fn main() { open(Home()) }

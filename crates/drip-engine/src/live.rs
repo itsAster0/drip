@@ -477,6 +477,12 @@ impl<I: Interpreter> Live<I> {
         self.settle(out);
     }
 
+    /// Ends an event that waits, as when its screen closes. What it changed before stays.
+    pub fn stop_event(&mut self, out: &mut impl Outside, task: u64) {
+        self.stop(out, |_, t| t.event() == task);
+        self.settle(out);
+    }
+
     /// The results of an effect, from the phone or a plugin.
     pub fn answer(&mut self, out: &mut impl Outside, call: u64, mut results: Vec<Value>) {
         let waits = |t: &Task| matches!(t.wait, Wait::Call(n) if n == call);
