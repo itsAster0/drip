@@ -130,3 +130,35 @@ fn in_a_scope() {
     drop(app);
     assert!(!folder.has("main.own"));
 }
+
+/// The next start is another release, in which the source has a new name. The one before can still come back after that.
+#[test]
+fn under_a_new_name() {
+    let line = "saved source posts: [Post] = fetch_posts(\"all\") fresh for 1d";
+    assert!(TEXT.contains(line));
+    let new = TEXT.replace(
+        line,
+        &format!("{} was posts", line.replace("posts:", "news:")),
+    );
+    let new = new.replace("posts.value", "news.value");
+    let new = new.replace("posts.is_old", "news.is_old");
+    let folder = Folder::new("renamed-unsure");
+    let mut app = begin(&folder);
+    app.call("pin");
+    app.answers("pin", "ok");
+    app.call("like");
+    drop(app);
+    let renamed = || App::new(&new, Some(folder.open()), BEGIN);
+    let mut app = renamed();
+    assert_eq!((app.see("posts").as_str(), app.count), ("5* 0!, old", 0));
+    drop(app);
+    // Nobody asked the server yet.
+    let mut app = renamed();
+    assert_eq!(app.see("posts"), "5* 0!, old");
+    app.show("news");
+    app.answers("posts all", "1234");
+    assert_eq!(app.see("posts"), "4 0!");
+    drop(app);
+    assert_eq!(renamed().see("posts"), "4 0!");
+    assert_eq!(start(&folder).see("posts"), "5* 0!, old");
+}

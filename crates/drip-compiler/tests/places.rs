@@ -85,6 +85,79 @@ fn a_move_loses_nothing() {
     assert_eq!(start(&next, &folder).see("all"), ", , 7");
 }
 
+/// One release gives every value another place and a new name. What is under the old name stays where it was, so that the older release
+/// finds it there, until nothing needs it any more.
+#[test]
+fn a_move_with_a_new_name_loses_nothing() {
+    let next = moved(&[
+        (
+            "saved draft = \"\"",
+            "saved(in: .cache) words = \"\" was draft",
+        ),
+        ("  draft = \"the", "  words = \"the"),
+        ("{ draft =", "{ words ="),
+        ("{draft}", "{words}"),
+        ("recent", "searches"),
+        (
+            "saved(in: .cache) searches: [text] = []",
+            "saved(in: .device) searches: [text] = [] was recent",
+        ),
+        ("last_sync", "synced"),
+        (
+            "saved(in: .device) synced = 0",
+            "saved synced = 0 was last_sync",
+        ),
+        (
+            "saved(in: .cache) found: [text] = []",
+            "saved hits: [text] = [] was found",
+        ),
+        (".found", ".hits"),
+    ]);
+    let folder = Folder::new("both");
+    let mut app = start(TEXT, &folder);
+    app.call("write");
+    app.call("find");
+    drop(app);
+    let in_place = |place: &str, names: [&str; 3]| {
+        for other in ["files", "device", "cache"] {
+            for name in names {
+                assert_eq!(folder.has_in(other, name), other == place, "{name}");
+            }
+        }
+    };
+    for _ in 0..2 {
+        let mut app = start(&next, &folder);
+        assert_eq!(app.see("all"), ALL);
+        assert_eq!(app.see("found"), "of ann");
+        drop(app);
+        in_place("files", ["main.draft", "main.synced", "main.hits"]);
+        in_place(
+            "device",
+            ["main.last_sync", "main.searches", "main.searches"],
+        );
+        in_place("cache", ["main.recent", "main.words", "main.found"]);
+        let mut app = start(TEXT, &folder);
+        assert_eq!(app.see("all"), ALL);
+        assert_eq!(app.see("found"), "of ann");
+    }
+    // The phone clears the new one, and the old one is still there.
+    folder.clear_cache();
+    let mut app = start(&next, &folder);
+    assert_eq!(app.see("all"), ALL);
+    let old = ["main.draft", "main.recent", "main.last_sync"];
+    app.live.remove_gone(old.map(String::from).into());
+    while app.live.clean(1000) {}
+    let keys: Vec<_> = (app.live.saved().unwrap().under(b""))
+        .map(|(key, _)| String::from_utf8_lossy(key).into_owned())
+        .collect();
+    let is_there = |name: &str| keys.iter().any(|key| key.contains(name));
+    assert!(old.iter().all(|name| !is_there(name)) && is_there("main.words"));
+    drop(app);
+    assert_eq!(start(&next, &folder).see("all"), ALL);
+    folder.clear_cache();
+    assert_eq!(start(&next, &folder).see("all"), ", first search, 7");
+}
+
 /// The files of the older release stay as they are until the first screen of the new one is there.
 #[test]
 fn a_release_that_shows_nothing_moves_nothing() {

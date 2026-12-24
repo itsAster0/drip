@@ -93,10 +93,14 @@ the engine takes what is there under the old one and writes it under the new one
   [`Live::clean`](release.md#what-is-gone-leaves-the-phone) removes it, but only where the value has its new name.
 - **What the user changed in the new release isn't in the old one after going back**, and the other way round: from then on each has a value of its own.
   When the new release comes again, it has the one that it had.
+- **It can get another [place](#where-a-value-is-kept) in the same release:** `saved(in: .cache) recent: [Search] = [] was searches`. The copy goes to
+  the new place, and the old one stays in its own, so nothing that the older release needs is in a folder that the phone clears. When the
+  phone clears the copy, the old one counts again for as long as it's there.
+- A source that [isn't sure](#not-sure-after-a-crash) under its old name isn't under the new one either, so it's fetched again.
 - Until the old one goes, the value takes its space twice, and both count for the [limit](#limits). Going over it is refused, as for any other
   event, and the next start tries again.
 
-The module has the old names in a list of its own, so an app without `was` has 4 bytes for it and looks nothing up.
+The module has the old names in a list of its own, so an app without `was` has 4 bytes for it and looks for no other name.
 
 Not there: a value that moves into a scope or out of it, or whose scope gets another key. Only the app knows which account it belongs to.
 `was` for a `saved` in a view waits until views can keep one at all.
@@ -240,7 +244,7 @@ saved(in: .device) last_sync: time? = nil        // never cleared, and in no bac
 
 **Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value
 where the older release left it, and moves it with the next write, as the bytes it has. An older release that comes back does the same. So this is no
-new name, and `drip release` lets it pass. Only what the phone cleared in between is gone.
+new name, and `drip release` lets it pass. Only what the phone cleared in between is gone. With [a new name](#a-new-name) as well, the old one stays where it is.
 
 | Decision | Reason |
 |---|---|
@@ -253,7 +257,7 @@ new name, and `drip release` lets it pass. Only what the phone cleared in betwee
 | After a backup comes back, `saved` counts without its two other files | The backup has only `filesDir`. Refusing it would lose what it's for |
 
 [places.rs](../crates/drip-compiler/tests/places.rs) moves values in both directions, with an older release that comes back, and clears the cache between
-two starts.
+two starts. It also does that with new names at the same time.
 
 ## Not sure after a crash
 
