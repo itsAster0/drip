@@ -200,7 +200,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         File(activity.cacheDir, "pictures").deleteRecursively()
         Web.answer = { Reply(200, hills()) }
         shows("7 / 10")
-        until("the picture", 15) { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
+        until("the picture") { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
         val picture = main { renderer.view.parts().first { it is ImagePart } }
         same((96 * activity.resources.displayMetrics.density).roundToInt(), picture.width)
         shot("phone")
@@ -251,8 +251,7 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         // The user goes to the settings, which stand above the app, and allows it there.
         press("Look")
         press("Open settings")
-        // Android's own app, which can need 9 seconds on a busy emulator.
-        until("the settings", 30) { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
+        until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
         runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
         runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
         shows("I can see")

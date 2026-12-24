@@ -296,15 +296,15 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
         same(1f, title.alpha)
         // Android guesses a little ahead of a finger, and here only what the renderer does alone counts.
-        val blocks = AtomicInteger()
-        DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+        val came = java.util.concurrent.CopyOnWriteArrayList<String>()
+        DemoActivity.watch = { what, bytes -> came += "$what of ${bytes.remaining()} bytes" }
         main { list.scrollTo(0, (100 * unit()).roundToInt()) }
         same(true, title.alpha in 0.49f..0.51f, "half of the way, at ${title.alpha}")
         down(500, 1700)
         move(500, 1700, 500, 1000)
         up(500, 1000)
         until("the end of it") { title.alpha == 0f && title.translationY < -19 * unit() }
-        same(0, blocks.get(), "events and blocks")
+        same(emptyList<String>(), came.toList(), "events and blocks")
     },
 
     "moves: steps run by themselves, once" to {
@@ -803,7 +803,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "native: every type and every end of a call, with a plugin in Kotlin" to {
-        until("the end", 10) { renderer.view.words().any { it == "over" } }
+        until("the end") { renderer.view.words().any { it == "over" } }
         check("all good" in texts()) { "${texts()}" }
         // The script only hears that something went wrong. The developer hears what threw, without its message.
         same(listOf("the plugin for `all.All.breaks` threw java.lang.IllegalStateException"), DemoActivity.troubles.toList(), "troubles")
