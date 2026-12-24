@@ -19,7 +19,7 @@ fun check(good: Boolean, message: () -> String) {
 fun same(expected: Any?, found: Any?, what: String = "") = check(expected == found) { "$what: expected $expected, found $found" }
 
 /** The apps in Drip that a test can run. One belongs to such an app when its name begins with it, as in `signin: ..`. */
-val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native")
+val apps = listOf("demo", "kit", "signin", "attendance", "keeps", "views", "native", "broken", "moves")
 
 /** What the words after the name of an app mean, as in `kit, dark, large: ..`. */
 private fun settingsOf(name: String): Configuration.() -> Unit {
@@ -35,9 +35,17 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
 class Runner : Instrumentation() {
     private var only = ""
 
+    /** How often each test runs, to find what only goes wrong once in a while. */
+    private var times = 1
+
+    /** `1/2` runs the first of two parts, so that two emulators can share the work. */
+    private var part = listOf(1, 1)
+
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         only = arguments.getString("only") ?: ""
+        times = arguments.getString("times")?.toInt() ?: 1
+        arguments.getString("part")?.let { part = it.split("/").map(String::toInt) }
         start()
     }
 
@@ -45,7 +53,8 @@ class Runner : Instrumentation() {
         super.onStart()
         var failed = 0
         val report = StringBuilder()
-        val chosen = (tests + libraryTests + appTests).filter { only in it.first }
+        val some = (tests + libraryTests + appTests).filter { only in it.first }.filterIndexed { at, _ -> at % part[1] == part[0] - 1 }
+        val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
             val began = SystemClock.uptimeMillis()
@@ -54,6 +63,7 @@ class Runner : Instrumentation() {
                 // Each one begins as a phone that never had the app.
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()

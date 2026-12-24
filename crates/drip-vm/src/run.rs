@@ -51,8 +51,10 @@ pub enum Halt {
 /// # Safety
 /// `world` has the version of the task, and its stack is as long as that wants. The task stands at an instruction whose set
 /// registers hold good values, also in all functions that wait. No other task has something of the event.
+///
+/// With `EACH`, it tells the profile of each instruction. Nothing but the command has that one in it.
 #[inline(never)]
-pub unsafe fn go<E: Engine>(
+pub unsafe fn go<E: Engine, const EACH: bool>(
     heap: &mut Heap,
     world: &mut World,
     task: &mut Task,
@@ -290,6 +292,10 @@ pub unsafe fn go<E: Engine>(
                 // Here, all instructions end in the same way, also those that jump. So the compiler can put a copy of it at the
                 // end of each. There is something before every function, at least `END`.
                 i = i.add(1);
+                #[cfg(feature = "profile")]
+                if EACH {
+                    crate::profile::step(i.offset_from_unsigned(code));
+                }
                 match (*i).op {
                     Do::Int => a!() = i64::from((*i).k).cast_unsigned(),
                     Do::IntK => a!() = (*ints.add((*i).k as usize)).cast_unsigned(),

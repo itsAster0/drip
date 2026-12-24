@@ -330,6 +330,15 @@ pub struct Stop {
     pub why: &'static str,
 }
 
+/// What a test shows of something that it can answer.
+#[derive(Clone)]
+pub struct Answer {
+    /// As a test writes it.
+    pub name: String,
+    /// The type of each input that is told, or what to show in its place.
+    pub inputs: Vec<Result<Type, &'static str>>,
+}
+
 /// All that was made, before anything is left out.
 pub struct Made<'t> {
     pub types: Types<'t>,
@@ -340,6 +349,8 @@ pub struct Made<'t> {
     pub uses: Vec<Vec<FuncId>>,
     pub applies: HashMap<FuncId, usize>,
     pub reports: HashMap<Id, Report>,
+    /// What a test can answer, by its name.
+    pub answers: HashMap<String, Answer>,
     /// The starts of each `earlier { }` of a test.
     pub earlier: HashMap<Id, Vec<String>>,
     pub stops: Vec<Stop>,
@@ -381,6 +392,7 @@ pub(crate) struct Lower<'t> {
     asked: Vec<Option<(FuncId, Place)>>,
     uses: Vec<Vec<FuncId>>,
     errors: HashMap<FuncId, Vec<Error>>,
+    answers: HashMap<String, Answer>,
     reports: HashMap<Id, Report>,
     earlier: HashMap<Id, Vec<String>>,
     stops: Vec<Stop>,
@@ -468,6 +480,7 @@ pub(crate) fn lower<'t>(
         uses: lower.uses,
         applies,
         reports: lower.reports,
+        answers: lower.answers,
         earlier: lower.earlier,
         stops: lower.stops,
         tables: lower.tables,
@@ -536,6 +549,7 @@ impl<'t> Lower<'t> {
             uses: vec![],
             errors: HashMap::new(),
             reports: HashMap::new(),
+            answers: HashMap::new(),
             earlier: HashMap::new(),
             stops: vec![],
             tables: Tables::default(),

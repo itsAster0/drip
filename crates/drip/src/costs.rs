@@ -1,0 +1,103 @@
+//! What `drip profile` says: which steps and lines take the time.
+
+use crate::app::App;
+use drip_compiler::{Built, place};
+use drip_engine::window::Cost;
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// More lines than this at once help nobody.
+const SHOWN: usize = 12;
+/// Which part of the time a line has to take to be shown.
+const LEAST: f64 = 0.01;
+/// The most letters of a line of source.
+const LONG: usize = 60;
+
+fn ms(time: Duration) -> String {
+    format!("{:.3} ms", time.as_secs_f64() * 1000.0)
+}
+
+fn size(bytes: usize) -> String {
+    match bytes {
+        0..10_000 => format!("{bytes} bytes"),
+        10_000..10_000_000 => format!("{} kB", bytes / 1000),
+        _ => format!("{} MB", bytes / 1_000_000),
+    }
+}
+
+/// Each step of the test, with the views that it drew. The same ones for the same reason are one line.
+pub fn steps(steps: &[Cost]) -> String {
+    let mut out = String::new();
+    for step in steps {
+        out += &format!(
+            "{}  {}: script {}, layout {}, made {}\n",
+            step.what,
+            ms(step.time),
+            ms(step.script),
+            ms(step.layout),
+            size(step.made)
+        );
+        let mut drawn: Vec<(&(String, String), usize)> = vec![];
+        for it in &step.drawn {
+            match drawn.iter_mut().find(|other| other.0 == it) {
+                Some(other) => other.1 += 1,
+                None => drawn.push((it, 1)),
+            }
+        }
+        for ((view, why), times) in drawn {
+            let times = match times {
+                1 => String::new(),
+                _ => format!(" {times} times"),
+            };
+            out += &format!("  drew {view}{times}: {why}\n");
+        }
+    }
+    out
+}
+
+/// The lines of the app that took the most time in the script. What the language does itself counts for the line that it's built into,
+/// or has a line of its own.
+pub fn lines(app: &App, built: &Built, spent: &[(usize, usize, Duration, u64)]) -> String {
+    let places = built.lines(&app.shown());
+    // The time of each line, and how often its busiest instruction ran.
+    let mut all: HashMap<Option<(usize, usize)>, (Duration, u64)> = HashMap::new();
+    for &(func, at, time, times) in spent {
+        let line = places.lines(&[(func, at)]).first().map(|(spot, _)| {
+            let text = &app.files[spot.file].text;
+            (spot.file, place(text, spot.span.start).0)
+        });
+        let sum = all.entry(line).or_default();
+        sum.0 += time;
+        sum.1 = sum.1.max(times);
+    }
+    let total: Duration = all.values().map(|it| it.0).sum();
+    let mut all: Vec<_> = all.into_iter().collect();
+    all.sort_by_key(|(line, (time, _))| (std::cmp::Reverse(*time), *line));
+    let mut out = format!("The script by line, {} in all:\n", ms(total));
+    let share = |time: Duration| time.as_secs_f64() / total.as_secs_f64().max(f64::MIN_POSITIVE);
+    let shown = all.iter().take(SHOWN);
+    let shown = shown.take_while(|it| share(it.1.0) >= LEAST).count();
+    for (line, (time, times)) in &all[..shown] {
+        let share = share(*time);
+        let (from, code) = match line {
+            Some((file, line)) => {
+                let file = &app.files[*file];
+                let code = file.text.lines().nth(line - 1).unwrap_or("").trim();
+                (format!("{}:{line}", file.path), code)
+            }
+            None => ("the language itself".into(), ""),
+        };
+        let code: String = code.chars().take(LONG).collect();
+        let line = format!(
+            "  {:>3.0}%  {:>10}  {times:>8} times  {from}  {code}",
+            share * 100.0,
+            ms(*time)
+        );
+        out += line.trim_end();
+        out += "\n";
+    }
+    if all.len() > shown {
+        out += &format!("  and {} more, which took less\n", all.len() - shown);
+    }
+    out
+}

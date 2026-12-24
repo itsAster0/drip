@@ -420,3 +420,30 @@ test "a wide window shows more, and every state stays" {
   resize(400)
   check(shows("Only the list"))
 }
+
+screen Friends() {
+  state found = ""
+  for name in ["Ada", "Bob"] {
+    column {
+      text(name)
+      button("Call") { found = "calls {name}" }
+    }
+  }
+  button("Save") { toast("Saved for good") }
+  text(found)
+}
+
+test "the first of several is pressed, or the closest one" {
+  open(Friends())
+  press("Call")
+  check(shows("calls Ada"))
+  press("Call", by: "Bob")
+  check(shows("calls Bob"))
+}
+
+test "a part of a text is enough, also of a toast" {
+  open(Friends())
+  check(!shows("Saved"))
+  press("Save")
+  check(shows("for good"))
+}

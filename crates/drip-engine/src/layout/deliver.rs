@@ -36,7 +36,8 @@ impl Tree {
             | Event::Scrolled { node, .. }
             | Event::Typed { node, .. }
             | Event::Focus { node, .. }
-            | Event::Pictured { node, .. } => node,
+            | Event::Pictured { node, .. }
+            | Event::Rests { node, .. } => node,
         };
         let Ok(n) = self.known(id) else {
             return Ok(None);
@@ -50,11 +51,13 @@ impl Tree {
             Event::Tap(_) => hears::TAP,
             Event::Long(_) => hears::LONG,
             Event::Drag { .. } => hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Event::Rests { .. } if !scrolls => hears::DRAG_ACROSS | hears::DRAG_DOWN,
             Event::Scrolled { .. } => hears::SCROLLING,
             _ => 0,
         };
         let fits = match event {
             Event::Scrolled { .. } => scrolls,
+            Event::Rests { .. } => kind.is_some(),
             Event::Pictured { .. } => matches!(paint.content.now, Some(Content::Image { .. })),
             _ if bits != 0 => kind.is_some() && !scrolls,
             _ => matches!(paint.content.now, Some(Content::Input(_))),
@@ -65,10 +68,18 @@ impl Tree {
                 what: "a node that can't send this event",
             });
         }
-        if bits != 0 && paint.hears.now & bits == 0 {
+        let hears = bits == 0 || paint.hears.now & bits != 0;
+        if let Event::Scrolled { to, .. } = event {
+            self.paint[n].scrolled = Some(to);
+        }
+        if !hears {
             return Ok(None);
         }
-        match &event {
+        match &mut event {
+            Event::Rests { place, .. } => match self.rests(n, *place) {
+                Some(at) => *place = at as u16,
+                None => return Ok(None),
+            },
             Event::Typed { run, value, .. } => {
                 self.typed(id, *run, value).expect("it is an input");
             }

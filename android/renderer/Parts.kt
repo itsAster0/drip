@@ -1,8 +1,10 @@
 package drip.renderer
 
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.os.Bundle
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
@@ -40,6 +42,26 @@ internal abstract class Group(protected val screen: Screen, style: Int = 0) :
     }
 
     override fun requestLayout() = Unit
+
+    /**
+     * Gives a mouse wheel to the part under it. Android 14 looks for that part with the x of the mouse in place of its y, so it would only be
+     * found by luck.
+     */
+    override fun dispatchGenericPointerEvent(event: MotionEvent): Boolean {
+        for (i in childCount - 1 downTo 0) {
+            val child = getChildAt(i)
+            if (child.visibility != VISIBLE) continue
+            val inside = MotionEvent.obtain(event)
+            inside.offsetLocation((scrollX - child.left).toFloat(), (scrollY - child.top).toFloat())
+            if (!child.matrix.isIdentity) inside.transform(Matrix().also(child.matrix::invert))
+            val hit = inside.x >= 0 && inside.y >= 0 && inside.x < child.width && inside.y < child.height
+            val done = hit && child.dispatchGenericMotionEvent(inside)
+            inside.recycle()
+            if (done) return true
+        }
+        return false
+    }
+
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) = Unit
 
     /** Puts [view] before the child at [index], counted without the view itself. */

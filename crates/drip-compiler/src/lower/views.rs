@@ -6,9 +6,9 @@ use crate::check::walk::{Part, each_expr};
 use drip_code::views::{LOOK, WHENS, named, number_of};
 
 /// The parts that the engine draws. The others are views of the language, or can't run yet.
-const PARTS: [&str; 18] = [
+const PARTS: [&str; 20] = [
     "themed", "box", "text", "column", "row", "stack", "card", "space", "button", "input", "list",
-    "tap", "scroll", "grid", "icon", "says", "above", "phone",
+    "tap", "scroll", "grid", "icon", "says", "above", "phone", "swipe", "pages",
 ];
 
 /// What a `state` of a view keeps.
@@ -241,12 +241,11 @@ impl<'t> Lower<'t> {
         }
         let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
         let types = self.input_types(id, &function.inputs, &of);
-        if name == "list" && matches!(call.inputs.get(1), Some(Some(_))) {
-            self.cannot(span, "`scroll:` can't run yet", "");
-        }
         let body = function.inputs.iter().position(|it| it.ty == Type::View);
+        // Goes as a number, which the engine finds again in what follows it.
+        let scroll = matches!(name, "list" | "scroll").then_some(1);
         let inputs: Vec<usize> = (0..types.len())
-            .filter(|&at| Some(at) != body && !(name == "list" && at == 1))
+            .filter(|&at| Some(at) != body && Some(at) != scroll)
             .collect();
         let site = self.site(span);
         let look = match &call.look {
@@ -286,6 +285,13 @@ impl<'t> Lower<'t> {
         if name == "list" {
             let ty = self.types.means(&types[2], &mut vec![]);
             from.push(self.text_of(&format!("call {ty}")));
+        }
+        if let Some(at) = scroll {
+            let slots = match call.inputs.get(at) {
+                Some(Some(value)) => self.expr_as(value, &types[at]),
+                _ => self.zeros(&types[at]),
+            };
+            from.extend(self.call_language("scroll_number", &[], slots, &Type::Int));
         }
         if name == "input" {
             // The engine can't see that `nothing` does nothing.
@@ -446,10 +452,13 @@ impl<'t> Lower<'t> {
         };
         let ty = self.types.stored(&fields[field].ty);
         let mut slots = vec![self.int(field as i64)];
-        let own = self.expr_as(value, &ty);
+        let own = match self.with_finger(value, &ty) {
+            Some(own) => own,
+            None => self.expr_as(value, &ty),
+        };
         match LOOK[field] {
             // Without this they would build and do nothing.
-            name @ ("gradient" | "glass" | "move" | "move_down" | "rotate") => {
+            name @ ("gradient" | "glass") => {
                 self.cannot(value.span, format!("`{name}` can't run yet"), "");
             }
             "font" => {

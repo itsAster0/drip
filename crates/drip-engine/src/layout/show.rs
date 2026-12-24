@@ -2,7 +2,7 @@
 //! has its usual value is left out.
 
 use super::screen::{Screen, Shown};
-use super::wire::{Color, Form, Input, InputKind, Look, Paragraph, Role, Says};
+use super::wire::{Color, Enter, Form, Input, InputKind, Look, Paragraph, Purpose, Role, Says};
 use super::{Content, Id, WINDOW, hears};
 use std::fmt::{Display, Formatter, Result};
 
@@ -41,6 +41,7 @@ fn show(screen: &Screen, id: Id, depth: usize, f: &mut Formatter) -> Result {
     show_look(&node.look, f)?;
     show_hears(node, f)?;
     show_says(&node.says, f)?;
+    show_moves(node, f)?;
     if id == screen.focus && id != WINDOW {
         f.write_str(" focus")?;
     }
@@ -95,8 +96,8 @@ fn show_text(paragraph: &Paragraph, f: &mut Formatter) -> Result {
 
 fn show_input(input: &Input, f: &mut Formatter) -> Result {
     // Never a password, also not how long it is.
-    match (input.kind, input.value.is_empty()) {
-        (InputKind::Password, false) => f.write_str(" (a password)")?,
+    match (input.is_hidden(), input.value.is_empty()) {
+        (true, false) => f.write_str(" (a password)")?,
         _ => write!(f, " {:?}", input.value)?,
     }
     if !input.hint.is_empty() {
@@ -104,6 +105,15 @@ fn show_input(input: &Input, f: &mut Formatter) -> Result {
     }
     if input.kind != InputKind::Text {
         write!(f, " kind={}", format!("{:?}", input.kind).to_lowercase())?;
+    }
+    if input.purpose != Purpose::Any {
+        write!(f, " for={}", format!("{:?}", input.purpose).to_lowercase())?;
+    }
+    if input.enter != Enter::Auto {
+        write!(f, " enter={}", format!("{:?}", input.enter).to_lowercase())?;
+    }
+    if input.most > 0 {
+        write!(f, " most={}", input.most)?;
     }
     if !input.on {
         f.write_str(" off")?;
@@ -128,6 +138,9 @@ fn show_look(look: &Look, f: &mut Formatter) -> Result {
         ("shadow", look.shadow, usual.shadow),
         ("opacity", look.opacity, usual.opacity),
         ("scale", look.scale, usual.scale),
+        ("right", look.shift[0], 0.0),
+        ("down", look.shift[1], 0.0),
+        ("turn", look.turn, 0.0),
         ("blur", look.blur, usual.blur),
     ] {
         if value != usual {
@@ -158,6 +171,7 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
         (hears::DRAG_ACROSS, "drag_across"),
         (hears::DRAG_DOWN, "drag_down"),
         (hears::SCROLLING, "scrolling"),
+        (hears::AFTER_SCROLLS, "after_scrolls"),
     ];
     let heard: Vec<&str> = names
         .iter()
@@ -171,11 +185,31 @@ fn show_hears(node: &Shown, f: &mut Formatter) -> Result {
     }
 }
 
+fn show_moves(node: &Shown, f: &mut Formatter) -> Result {
+    for follow in &node.follows {
+        let (what, along) = (follow.what, follow.along);
+        let points = follow.points.len();
+        write!(f, " {what:?}~{along:?}:{points}")?;
+    }
+    if let Some((places, at)) = &node.rest {
+        write!(f, " rests={at} of {places:?}")?;
+    }
+    Ok(())
+}
+
 fn show_says(says: &Says, f: &mut Formatter) -> Result {
     if says.role != Role::None {
         write!(f, " role={}", format!("{:?}", says.role).to_lowercase())?;
     }
-    let states = ["can_be_on", "on", "selected", "disabled", "hidden"];
+    let states = [
+        "can_be_on",
+        "on",
+        "selected",
+        "disabled",
+        "hidden",
+        "over",
+        "live",
+    ];
     for (i, name) in states.iter().enumerate() {
         if says.state & 1 << i != 0 {
             write!(f, " {name}")?;

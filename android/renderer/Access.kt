@@ -17,7 +17,7 @@ internal class Access(private val view: View, private val screen: Screen) {
     /** The user can do something with it, or could if it weren't off. */
     private val isControl get() = says?.run { role != 0 && role != 5 && role != 6 && role != 10 && !has(Says.HIDDEN) } == true
     private val means get() = says?.run { (role != 0 || label.isNotEmpty()) && !has(Says.HIDDEN) } == true
-    private val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
+    val slides get() = says?.role == 8 && (view as? BoxPart)?.slides == true
 
     /** How much of its width a slider moves next, and how it was before. */
     private var step = STEP
@@ -39,11 +39,13 @@ internal class Access(private val view: View, private val screen: Screen) {
     fun says(new: Says?) {
         val old = says
         says = new
+        (view as? BoxPart)?.stopTab()
         if (old == null && new == null) return
         if (new == null) {
             before = null
             if (Build.VERSION.SDK_INT >= 28 && old!!.has(Says.OVER)) view.accessibilityPaneTitle = null
         }
+        view.accessibilityLiveRegion = if (new?.has(Says.LIVE) == true) View.ACCESSIBILITY_LIVE_REGION_POLITE else View.ACCESSIBILITY_LIVE_REGION_NONE
         // These two tell the screen reader by themselves when they change.
         view.contentDescription = new?.label?.ifEmpty { null }
         if (Build.VERSION.SDK_INT >= 30) view.stateDescription = new?.value?.ifEmpty { null }
@@ -171,7 +173,7 @@ internal class Access(private val view: View, private val screen: Screen) {
         return null
     }
 
-    private companion object {
+    companion object {
         /** As much of its width as Android's own slider moves. */
         const val STEP = 0.05f
 

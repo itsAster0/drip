@@ -2,7 +2,7 @@
 
 For the test in [step 5 and 7](../../docs/plan.md#5-from-source-to-running) of the plan: an agent gets a starter project, **one** of
 these tasks and the command `drip`, which has the guide inside. `start 3 /tmp/try` makes such a folder. What comes after "For every
-task" and what is under the number of the task go into its `TASK.md`, word for word.
+task" and what is under the number of the task go into its `TASK.md`, word for word. Only a starter without `plugins` hears nothing of them.
 
 What is checked is in [checks.md](checks.md) and in `checks`. Who does a task never sees these two.
 

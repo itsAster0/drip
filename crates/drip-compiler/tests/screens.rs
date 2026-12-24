@@ -4,7 +4,9 @@ use drip_code::Bug;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Source, build_to_run, check};
-use drip_engine::layout::{Content, Shown, WINDOW, hears};
+use drip_engine::layout::{
+    Along, Changes, Content, Enter, InputKind, Purpose, Shown, WINDOW, hears,
+};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::window::{Letters, Window};
 use drip_vm::{Limits, Vm};
@@ -544,8 +546,9 @@ fn another_theme_runs_no_script() {
     let nodes = phone.window.screen.to_string();
     let changes = phone.window.screen.changes;
     assert_eq!(phone.press("Night", ""), 0);
-    // Only the table of colours, because these are all that this theme changes.
-    assert_eq!(phone.window.screen.changes, changes + 1);
+    // Only the table of colours, because these are all that this theme changes, and that the page is dark now.
+    assert_eq!(phone.window.screen.changes, changes + 2);
+    assert_eq!(phone.window.screen.light, Some(false));
     assert_eq!(phone.window.screen.to_string(), nodes);
     assert_eq!(
         lines(&phone, "Plain").0,
@@ -567,7 +570,9 @@ fn dark_only_sends_colors() {
         .deliver(&mut phone.said, &Window::event(true, false))
         .unwrap();
     assert_eq!(phone.draw(), 0);
-    assert_eq!(phone.window.screen.changes, changes + 1);
+    // The colours, and which letters the phone's own bars need.
+    assert_eq!(phone.window.screen.changes, changes + 2);
+    assert_eq!(phone.window.screen.light, Some(false));
     assert_eq!(
         lines(&phone, "Plain").0,
         "\"Plain\" size=16 color=#fff2f3f5"
@@ -1206,6 +1211,255 @@ fn a_dialog_lies_over_the_screen() {
     assert!(!phone.has("Really?"));
 }
 
+#[test]
+fn a_field_says_what_it_is_for() {
+    let phone = Phone::new(
+        r#"
+        state name = ""
+        fn go_in() { name = "in" }
+        screen Home() {
+          input(value: name, hint: "Name", purpose: .UserName) { new => name = new }
+          input(value: name, hint: "Password", secret: true, purpose: .Password, submit: go_in) { new => name = new }
+          input(value: name, hint: "Pin", keyboard: .Number, secret: true, most: 4, enter: .Go, submit: go_in) { new => name = new }
+          input(value: name, hint: "Message", capitals: true, corrects: false) { new => name = new }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let fields = phone.window.screen.nodes.values();
+    let mut fields: Vec<_> = fields
+        .filter_map(|it| match &it.content {
+            Some(Content::Input(input)) => Some((it.place[1], input.clone())),
+            _ => None,
+        })
+        .collect();
+    fields.sort_by_key(|it| it.0);
+    let of: Vec<_> = fields
+        .iter()
+        .map(|(_, it)| (it.kind, it.purpose, it.bits, it.most, it.enter))
+        .collect();
+    // The keyboard learns no name and no password. A field with a `submit` doesn't lead to the next one.
+    assert_eq!(
+        of,
+        [
+            (InputKind::Text, Purpose::UserName, 2, 0, Enter::Auto),
+            (InputKind::Text, Purpose::Password, 3, 0, Enter::Done),
+            (InputKind::Number, Purpose::Any, 1, 4, Enter::Go),
+            (InputKind::Text, Purpose::Any, 6, 0, Enter::Auto),
+        ]
+    );
+}
+
+const MOVES: &str = r#"
+state count = 0
+state at = 0
+state asks = false
+fn lean(t: num) -> num { 40 * t * (1 - t) }
+screen Home() {
+  let where = scrolled()
+  box(opacity: where.follow([0: 1, 120: 0]), rotate: 15) { text("Title") }
+  box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: count)) { text("{count}") }
+  box(rotate: over(600ms, lean, repeat: true), move: 8) { text("Bell") }
+  button("More") { count += 1 }
+  button("Open") { asks = true }
+  Inside(where)
+  pager([10, 20, 30], at, new => { at = new }) { it => text("Page {it}") }
+  text("at {at}")
+  sheet(asks, () => { asks = false }) { text("A sheet") }
+}
+view Inside(where: Scrolled) {
+  scroll(scroll: where) { text("Below") }
+}
+fn main() { open(Home()) }
+"#;
+
+/// The box around the node with this text.
+fn around(phone: &Phone, what: &str) -> Shown {
+    let screen = &phone.window.screen;
+    let mut at = screen.nodes[&node_of(phone, what)].parent.unwrap();
+    while screen.nodes[&at].follows.is_empty() && screen.nodes[&at].rest.is_none() {
+        at = screen.nodes[&at]
+            .parent
+            .unwrap_or_else(|| panic!("{screen}"));
+    }
+    screen.nodes[&at].clone()
+}
+
+#[test]
+fn what_moves_goes_to_the_renderer_as_points() {
+    let mut phone = Phone::new(MOVES);
+    let title = around(&phone, "Title");
+    let below = phone.window.screen.nodes.iter();
+    let scrolls = below.filter(|it| it.1.scroll.is_some_and(|it| !it.0));
+    let [scroll] = scrolls.map(|it| *it.0).collect::<Vec<_>>()[..] else {
+        panic!("{}", phone.window.screen);
+    };
+    // It's told in another view, and comes later.
+    assert_eq!(title.follows[0].along, Along::Scroll(scroll));
+    assert_eq!(title.follows[0].points, [[0.0, 1.0], [120.0, 0.0]]);
+    assert_eq!(title.look.turn, 15.0);
+    let count = around(&phone, "0");
+    assert_eq!(count.follows[0].what, Changes::Scale);
+    assert_eq!(count.follows[0].along, Along::Time(0));
+    assert_eq!(
+        count.follows[0].points,
+        [[0.0, 0.0], [240.0, 1.2], [400.0, 1.0]]
+    );
+    let bell = around(&phone, "Bell");
+    let points = &bell.follows[0].points;
+    assert_eq!((points.len(), points[32]), (65, [300.0, 10.0]));
+    assert!(bell.follows[0].again && bell.look.shift == [8.0, 0.0]);
+
+    // The same track isn't sent again, and with another number it begins again.
+    phone.press("More", "");
+    assert_eq!(around(&phone, "1").follows[0].along, Along::Time(1));
+    assert_eq!(around(&phone, "Bell").follows, bell.follows);
+}
+
+fn rests(phone: &mut Phone, what: &str, place: u16) {
+    let screen = &phone.window.screen;
+    let mut at = node_of(phone, what);
+    while screen.nodes[&at].rest.is_none() {
+        at = screen.nodes[&at].parent.expect("something that rests");
+    }
+    // The renderer is there already, and is told nothing about it.
+    let node = phone.window.screen.nodes.get_mut(&at).unwrap();
+    node.rest.as_mut().unwrap().1 = place;
+    let mut event = vec![11];
+    event.extend(at.to_le_bytes());
+    event.extend(place.to_le_bytes());
+    phone.live.deliver(&mut phone.said, &event).unwrap();
+    phone.draw();
+}
+
+#[test]
+fn a_pager_says_where_it_is() {
+    let mut phone = Phone::new(MOVES);
+    let pager = around(&phone, "Page 10");
+    assert_eq!(pager.rest, Some((vec![0.0, 400.0, 800.0], 0)));
+    // It is told once where it came to rest, and no script runs before that.
+    let drawn = phone.live.views.drawn;
+    rests(&mut phone, "Page 10", 2);
+    assert!(phone.has("at 2"));
+    // The screen that has the number, and the pager that gets it.
+    assert_eq!(phone.live.views.drawn, drawn + 2);
+    // Drawing something else leaves it there.
+    phone.press("More", "");
+    assert!(phone.has("at 2"));
+}
+
+#[test]
+fn a_finger_pulls_a_sheet_away() {
+    let mut phone = Phone::new(MOVES);
+    phone.press("Open", "");
+    let sheet = around(&phone, "A sheet");
+    let (places, at) = sheet.rest.clone().unwrap();
+    assert_eq!((places, at), (vec![0.0, sheet.place[3] as f32], 0));
+    assert_eq!(
+        sheet.hears,
+        hears::TAP | hears::DRAG_DOWN | hears::AFTER_SCROLLS
+    );
+    // Back where it was.
+    rests(&mut phone, "A sheet", 0);
+    assert!(phone.has("A sheet"));
+    rests(&mut phone, "A sheet", 1);
+    assert!(!phone.has("A sheet"), "{}", phone.window.screen);
+
+    // One that doesn't close comes back.
+    let stays = MOVES.replace("() => { asks = false }", "() => { count += 1 }");
+    let mut phone = Phone::new(&stays);
+    phone.press("Open", "");
+    rests(&mut phone, "A sheet", 1);
+    assert!(phone.has("1"));
+    assert_eq!(around(&phone, "A sheet").rest.unwrap().1, 0);
+}
+
+const PULLS: &str = r#"
+state said = ""
+behavior Pull(name: text) {
+  let drag = drag(.Upright, rest: [0, 320, 640])
+  look { move_down: drag.y  opacity: drag.follow([0: 1, 640: 0.6]) }
+  on drag.end { place => said = "{name} at {place} and {drag.y}" }
+}
+behavior Swipe() {
+  let drag = drag(.Sideways)
+  look { move: drag.x  rotate: drag.x }
+  on drag.end { by => said = "went {by}" }
+}
+screen Home() {
+  card {
+    Pull("first")
+    text("One")
+  }
+  card {
+    Pull("second")
+    text("Two")
+  }
+  card {
+    Swipe()
+    text("Three")
+  }
+  button("More") { said = "more" }
+  text("said {said}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn a_part_follows_its_finger_without_a_script() {
+    let mut phone = Phone::new(PULLS);
+    let of = |phone: &Phone, what: &str| {
+        let mut at = node_of(phone, what);
+        while phone.window.screen.nodes[&at].follows.is_empty() {
+            at = phone.window.screen.nodes[&at].parent.unwrap();
+        }
+        at
+    };
+    let (one, two, three) = (of(&phone, "One"), of(&phone, "Two"), of(&phone, "Three"));
+    // Each card follows its own finger, though both have the same behaviour.
+    for card in [one, two] {
+        let shown = &phone.window.screen.nodes[&card];
+        assert!(
+            shown
+                .follows
+                .iter()
+                .all(|it| it.along == Along::FingerDown(card))
+        );
+        let faded = shown.follows.iter().find(|it| it.what == Changes::Opacity);
+        assert_eq!(faded.unwrap().points, [[0.0, 1.0], [640.0, 0.6]]);
+        assert_eq!(shown.rest, Some((vec![0.0, 320.0, 640.0], 0)));
+        assert_eq!(shown.hears, hears::DRAG_DOWN | hears::AFTER_SCROLLS);
+    }
+    assert!(
+        phone.window.screen.nodes[&three]
+            .follows
+            .iter()
+            .all(|it| it.along == Along::FingerAcross(three))
+    );
+    assert_eq!(phone.window.screen.nodes[&three].hears, hears::DRAG_ACROSS);
+
+    // The finger moves, and nothing is drawn.
+    let drawn = phone.live.views.drawn;
+    phone.drag(two, 0, [0.0, 0.0]);
+    phone.drag(two, 1, [0.0, 200.0]);
+    phone.drag(two, 2, [0.0, 300.0]);
+    assert_eq!(phone.live.views.drawn, drawn);
+    assert!(phone.has("said "));
+    rests(&mut phone, "Two", 1);
+    assert!(
+        phone.has("said second at 320 and 320"),
+        "{}",
+        phone.window.screen
+    );
+    // Drawing something else leaves it there.
+    phone.press("More", "");
+    assert_eq!(phone.window.screen.nodes[&two].rest.as_ref().unwrap().1, 1);
+    // Without places the end is where the finger was.
+    phone.drag(three, 0, [0.0, 0.0]);
+    phone.drag(three, 2, [50.0, 0.0]);
+    assert!(phone.has("said went 50"), "{}", phone.window.screen);
+}
+
 /// Otherwise a tap that is meant for a tab would hit the toast.
 #[test]
 fn a_toast_stands_above_a_bar() {
@@ -1583,4 +1837,71 @@ fn a_wide_window_has_other_looks_and_no_less_state() {
     assert!(!phone.has("Wide") && !side(&phone) && phone.has("Opened"));
     // Another height, such as that of a keyboard, tells the app nothing.
     assert_eq!(resize(&mut phone, 500), 0);
+}
+
+#[test]
+fn a_view_that_draws_nothing_takes_no_gap() {
+    let phone = Phone::new(
+        r#"
+view Note(text_of: text) { if text_of != "" { text(text_of) } }
+screen Home() {
+  column(gap: 10) {
+    text("one")
+    text("two")
+    Note("")
+    if false { text("never") }
+    text("three")
+    box { Note("") }
+    text("four")
+  }
+  list(["a", "", "b", "c"], gap: 10) { it => Note(it) }
+}
+fn main() { go(Home()) }
+"#,
+    );
+    let top = |text| phone.window.screen.nodes[&node_of(&phone, text)].place[1];
+    let step = top("two") - top("one");
+    assert_eq!(top("three") - top("two"), step, "{}", phone.window.screen);
+    // An empty box is a part, and so is each row of a list.
+    assert_eq!(top("four") - top("three"), step + 10);
+    assert_eq!(top("b") - top("a"), top("c") - top("b") + 10);
+}
+
+const TAPS: &str = r#"
+state outer = 0
+state inner = 0
+screen Home() {
+  card {
+    tap { outer += 1 }
+    text("Card")
+    text("Off")
+    box {
+      tap {
+        inner += 1
+        wait(1s)
+      }
+      text("Name")
+    }
+    toggle(true, "Alarms") { on => outer += 10 }
+  }
+  text("{outer} and {inner}")
+}
+fn main() { go(Home()) }
+"#;
+
+#[test]
+fn only_the_inner_tap_runs_and_not_twice_at_once() {
+    let mut phone = Phone::new(TAPS);
+    phone.press("Card", "");
+    assert!(phone.has("1 and 0"));
+    phone.press("Name", "");
+    assert!(phone.has("1 and 1"));
+    // Its event still waits.
+    phone.press("Name", "");
+    assert!(phone.has("1 and 1"));
+    phone.goes_on();
+    phone.press("Name", "");
+    assert!(phone.has("1 and 2"));
+    phone.press("Alarms", "");
+    assert!(phone.has("11 and 2"));
 }

@@ -34,7 +34,8 @@ private fun read(event: ByteBuffer): String = when (val kind = event.get().toInt
 
 /** A renderer in an activity, with a thread in place of the engine's. With [app] it is that app in Drip, with the engine in Rust. */
 class World(val runner: Runner, private val app: String?) {
-    val activity = runner.open(app) as drip.demo.DemoActivity
+    var activity = runner.open(app) as drip.demo.DemoActivity
+        private set
     private val thread = HandlerThread("engine").apply { start() }
     private val engine = Handler(thread.looper)
     val events = CopyOnWriteArrayList<String>()
@@ -44,7 +45,7 @@ class World(val runner: Runner, private val app: String?) {
     @Volatile
     var answer: (String) -> Unit = {}
 
-    val renderer: Renderer = if (app != null) activity.renderer else main {
+    var renderer: Renderer = if (app != null) activity.renderer else main {
         Renderer(activity, mapOf("words" to { context ->
             object : PhoneView {
                 override val view = android.widget.TextView(context)
@@ -63,14 +64,26 @@ class World(val runner: Runner, private val app: String?) {
             it.open()
         }
     }
+        private set
 
     init {
         until("the window") {
-            renderer.view.hasWindowFocus() &&
-                if (app != null) (renderer.view as ViewGroup).childCount > 0 else events.any { it.startsWith("window") }
+            activity.window.decorView.hasWindowFocus() &&
+                if (app != null) (renderer.view as ViewGroup).childCount > 0 || !renderer.view.isAttachedToWindow else events.any { it.startsWith("window") }
         }
         // Until it has come in, a finger would miss it.
         SystemClock.sleep(400)
+    }
+
+    /** Android begins again with a new activity, as after a change of the phone's settings. */
+    fun recreate() {
+        val monitor = runner.addMonitor(drip.demo.DemoActivity::class.java.name, null, false)
+        main { activity.recreate() }
+        activity = monitor.waitForActivityWithTimeout(5000) as? drip.demo.DemoActivity ?: throw Wrong("no new activity")
+        runner.removeMonitor(monitor)
+        renderer = main { activity.renderer }
+        until("the new window") { renderer.view.hasWindowFocus() && (renderer.view as ViewGroup).childCount > 0 }
+        settle()
     }
 
     fun <T> main(work: () -> T): T {
@@ -202,6 +215,27 @@ class World(val runner: Runner, private val app: String?) {
         settle()
     }
 
+    /** Turns the wheel of a mouse. */
+    fun wheel(x: Int, y: Int, down: Float = 0f, sideways: Float = 0f) {
+        val time = SystemClock.uptimeMillis()
+        val mouse = MotionEvent.PointerProperties().also {
+            it.id = 0
+            it.toolType = MotionEvent.TOOL_TYPE_MOUSE
+        }
+        val at = MotionEvent.PointerCoords().also {
+            it.x = x.toFloat()
+            it.y = y.toFloat()
+            it.setAxisValue(MotionEvent.AXIS_VSCROLL, -down)
+            it.setAxisValue(MotionEvent.AXIS_HSCROLL, sideways)
+        }
+        val event = MotionEvent.obtain(
+            time, time, MotionEvent.ACTION_SCROLL, 1, arrayOf(mouse), arrayOf(at), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0,
+        )
+        check(runner.uiAutomation.injectInputEvent(event, true)) { "Android refuses the wheel" }
+        event.recycle()
+        settle()
+    }
+
     val finishing get() = activity.isFinishing
 
     /** Turns the phone on its side, or back. */
@@ -234,7 +268,14 @@ class World(val runner: Runner, private val app: String?) {
             flags = flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()
         }
         runner.uiAutomation.waitForIdle(200, 5000)
-        val root = runner.uiAutomation.rootInActiveWindow ?: throw Wrong("no window for screen readers")
+        // Android has none for a moment after the flags were set.
+        val end = SystemClock.uptimeMillis() + 5000
+        var root = runner.uiAutomation.rootInActiveWindow
+        while (root == null) {
+            check(SystemClock.uptimeMillis() < end) { "no window for screen readers" }
+            SystemClock.sleep(50)
+            root = runner.uiAutomation.rootInActiveWindow
+        }
         val found = ArrayList<AccessibilityNodeInfo>()
         fun add(node: AccessibilityNodeInfo) {
             found += node

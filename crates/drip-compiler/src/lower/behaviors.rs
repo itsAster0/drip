@@ -62,15 +62,80 @@ impl<'t> Lower<'t> {
                 "put it into a view or a behaviour of its own",
             );
         }
-        if let Some(Some(rest)) = call.inputs.get(1) {
-            self.cannot(rest.span, "`rest:` can't run yet", "");
-        }
+        let number = self.drag_number(local);
         let site = self.own_site("drag");
-        let mut from = vec![site, self.int(local as i64)];
+        let mut from = vec![site, self.int(number)];
         if let Some(Some(way)) = call.inputs.first() {
             from.extend(self.expr(way));
         }
+        // As words, because a line has no lists.
+        if let Some(Some(rest)) = call.inputs.get(1) {
+            let places = self.expr_as(rest, &Type::List(Type::Num.into()));
+            from.extend(self.call_language("rest_words", &[], places, &Type::Text));
+        }
         self.tell("draw.drag", from, vec![]);
+    }
+
+    /// What the engine finds a drag by. It's the same for a behaviour on several parts, and what follows it takes the closest one.
+    fn drag_number(&self, local: LocalId) -> i64 {
+        let path = self.types.path(self.f.code.owner);
+        number_of(&format!("{path} drag {local}")) & 0x7fff_ffff | 1
+    }
+
+    fn drag_local(&self, value: &'t Expr) -> Option<LocalId> {
+        let ExprKind::Local(local) = value.kind else {
+            return None;
+        };
+        matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")).then_some(local)
+    }
+
+    /// `drag.follow(points)`. It goes the way of its drag.
+    pub(super) fn follows_drag(
+        &mut self,
+        id: Id,
+        call: &'t Call,
+        span: Span,
+    ) -> Option<(Vec<Slot>, Type)> {
+        if !self.is_language(id, "follow") {
+            return None;
+        }
+        let [Some(drag), Some(points)] = &call.inputs[..] else {
+            return None;
+        };
+        if !matches!(&drag.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) {
+            return None;
+        }
+        let ty = Type::Named(self.names["Moving"][0], [].into());
+        let Some(local) = self.drag_local(drag) else {
+            self.cannot(span, "This drag can't run yet", "name it with `let`");
+            return Some((self.zeros(&ty), ty));
+        };
+        let number = self.drag_number(local);
+        let points_ty = self.ty(&points.ty);
+        let mut from = vec![self.int(-4 * number)];
+        from.extend(self.expr_as(points, &points_ty));
+        Some((self.call_language("finger", &[], from, &ty), ty))
+    }
+
+    /// `drag.x` alone in a look, which the renderer moves without a script.
+    pub(super) fn with_finger(&mut self, value: &'t Expr, want: &Type) -> Option<Vec<Slot>> {
+        // The checker has made a `Moving.Is` of the number.
+        let ExprKind::Case { case: 0, values } = &value.kind else {
+            return None;
+        };
+        let ExprKind::Field(of, field) = &values.first()?.kind else {
+            return None;
+        };
+        let local = self.drag_local(of)?;
+        let moving = matches!(want, Type::Named(id, _) if self.is_language(*id, "Moving"));
+        if !moving || *field > 1 {
+            return None;
+        }
+        let number = self.drag_number(local);
+        let none = Type::Map(Type::Int.into(), Type::Num.into());
+        let mut from = vec![self.int(-4 * number - 1 - *field as i64)];
+        from.extend(self.zeros(&none));
+        Some(self.call_language("finger", &[], from, want))
     }
 
     /// An `on` in a view or a behaviour. The engine gets its block as a function, and says when to call it.
@@ -127,7 +192,8 @@ impl<'t> Lower<'t> {
             };
             let ty = self.ty(&drag.ty);
             let site = self.own_site("drag");
-            let from = vec![site, self.int(local as i64), self.int(which as i64)];
+            let number = self.drag_number(local);
+            let from = vec![site, self.int(number), self.int(which as i64)];
             let names = [Some(local), name];
             return self.tell_on("on.drag", from, vec![ty, Type::Num], &names, body);
         }

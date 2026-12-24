@@ -5,6 +5,8 @@ mod arena;
 mod dangers;
 mod heap;
 mod load;
+#[cfg(feature = "profile")]
+pub mod profile;
 mod run;
 mod show;
 mod space;

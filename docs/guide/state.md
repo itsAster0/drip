@@ -3,7 +3,7 @@
 | Word | Lives | Who can change it |
 |---|---|---|
 | `state` in a file | Until the app closes | That file. With `pub`, others can read it |
-| `state` in a view | While the view is shown. In a `list` it follows its item | That view |
+| `state` in a view | While the view is shown. In a `list` it follows its item, and stays when that is out of sight | That view |
 | `saved` | On the phone | The file, scope or view that has it |
 | `source` | See `drip guide sources` | The fetch, and that file |
 
@@ -25,7 +25,7 @@ view Settings() {
 ```
 
 - Setting it saves it. It has its value before the first screen is drawn, so there is nothing to load.
-- What one event changes is saved together, or not at all.
+- What an event changes is saved together, or not at all: at its end, and before that at each pause. So what is set before `Http.post(url)` stays, also when the app closes before the answer.
 - A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
 - The phone may clear what is `in: .cache`, and then it has its first value again. `in: .device` stays out of backups. A later release can change this.

@@ -35,11 +35,17 @@ view Notice(title: text, late: bool) {
 - **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. Where a
   look is in a file doesn't matter, and no look reaches into another view.
 - Only `ink` and `font` go down to the parts inside.
+- A view that draws nothing takes no `gap`. An empty `box` does.
 - States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`, for a part that comes or goes. `transition: 200ms` is for one that changes. A `text`
   can only slide, so put it into a `box` to fade it.
+- `move` `move_down` `rotate` `scale` and `opacity` also take something that moves: `box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1]))` in percent
+  of the time, or `box(rotate: over(600ms, lean))` with a function that gets 0 to 1. `repeat: true` never ends, and `again: count` runs it once more.
+- For what follows scrolling: `let where = scrolled()`, then `list(names, scroll: where) { name => text(name) }` and `box(opacity: where.follow([0: 1, 120: 0]))`.
+- For what follows a finger: `let drag = drag(.Upright, rest: [0, 320])` in a behaviour, then its `look` has `move_down: drag.y`, or
+  the `opacity` is `drag.follow([0: 1, 320: 0])`.
 - The theme without `from` decides which names exist. An unknown name doesn't build.
 
 | Group | What a look can set |

@@ -1,0 +1,315 @@
+//! What moves without the engine: values that follow a track, and places where a part comes to rest. The renderer gets all of it as data
+//! in advance, so nothing here runs in a frame.
+
+use super::solve::{X, Y};
+use super::wire::{Mistake, Reader, Wire, get_short, put_short};
+use super::write::{change, start};
+use super::{Id, Kind, Refused, Tree, WINDOW, hears, slot};
+
+/// The part of a box that changes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Changes {
+    Opacity = 0,
+    Scale = 1,
+    /// Pixels to the right.
+    Across = 2,
+    /// Pixels down.
+    Down = 3,
+    /// Degrees, clockwise around the middle.
+    Turn = 4,
+}
+
+/// What a track runs along.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Along {
+    /// Milliseconds since it was told. Another number begins it again.
+    Time(u32),
+    /// How far a finger has moved this box to the right, in pixels, and where the box rests.
+    FingerAcross(Id),
+    /// The same down.
+    FingerDown(Id),
+    /// How far this scroll is from its left or its top, in pixels.
+    Scroll(Id),
+}
+
+impl Along {
+    fn source(self) -> Option<Id> {
+        match self {
+            Along::Time(_) => None,
+            Along::FingerAcross(id) | Along::FingerDown(id) | Along::Scroll(id) => Some(id),
+        }
+    }
+}
+
+/// One value of a box that follows a track.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Follow {
+    pub what: Changes,
+    pub along: Along,
+    /// After the last point it begins again at the first one.
+    pub again: bool,
+    /// Where on the way, and the value there. In between it goes straight, and outside it stays at the last one. Without any point the
+    /// value is the way itself.
+    pub points: Vec<[f32; 2]>,
+}
+
+/// How large a number of a track can be.
+const MOST: f32 = 1e6;
+
+fn limited(number: f32) -> f32 {
+    if number.is_nan() {
+        0.0
+    } else {
+        number.clamp(-MOST, MOST)
+    }
+}
+
+impl Wire for Follow {
+    fn put(&self, out: &mut Vec<u8>) {
+        (self.what as u8).put(out);
+        let (kind, source) = match self.along {
+            Along::Time(run) => (0u8, run),
+            Along::FingerAcross(id) => (1, id),
+            Along::FingerDown(id) => (2, id),
+            Along::Scroll(id) => (3, id),
+        };
+        kind.put(out);
+        source.put(out);
+        self.again.put(out);
+        put_short(&self.points, out);
+    }
+
+    fn get(r: &mut Reader) -> Result<Self, Mistake> {
+        let at = r.at;
+        let what = match u8::get(r)? {
+            0 => Changes::Opacity,
+            1 => Changes::Scale,
+            2 => Changes::Across,
+            3 => Changes::Down,
+            4 => Changes::Turn,
+            _ => return r.wrong(at, "an unknown value that follows"),
+        };
+        let at = r.at;
+        let (kind, source) = (u8::get(r)?, u32::get(r)?);
+        let along = match kind {
+            0 => Along::Time(source),
+            1 => Along::FingerAcross(source),
+            2 => Along::FingerDown(source),
+            3 => Along::Scroll(source),
+            _ => return r.wrong(at, "an unknown way of a track"),
+        };
+        let again = bool::get(r)?;
+        let at = r.at;
+        let points: Vec<[f32; 2]> = get_short(r)?;
+        if points.iter().flatten().any(|it| it.abs() > MOST) {
+            return r.wrong(at, "a number outside its limits");
+        }
+        if points.windows(2).any(|it| it[0][0] > it[1][0]) {
+            return r.wrong(at, "points that aren't in order");
+        }
+        if kind == 0 && points.is_empty() {
+            return r.wrong(at, "a time without points");
+        }
+        Ok(Follow {
+            what,
+            along,
+            again,
+            points,
+        })
+    }
+}
+
+/// Where a part comes to rest when the finger lets go.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Places {
+    /// Pixels in the direction of reading, or down.
+    At(Vec<f32>),
+    /// Where each child of a scroll begins.
+    Children,
+    /// For a box: where it is, and as far down as it is tall, which is out of sight at the bottom of the window.
+    Away,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Rest {
+    pub places: Places,
+    /// The number of the place where it is now.
+    pub at: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Moves {
+    pub follows: Vec<Follow>,
+    pub rest: Option<Rest>,
+    /// What the renderer has.
+    pub follows_sent: Vec<Follow>,
+    pub rest_sent: Option<(Vec<f32>, u16)>,
+}
+
+impl Moves {
+    /// The renderer has dropped the node.
+    pub fn forget(&mut self) {
+        self.follows_sent.clear();
+        self.rest_sent = None;
+    }
+}
+
+impl Tree {
+    /// Only for a box. The numbers are as the renderer needs them, so whoever tells them turns them around where reading goes from right
+    /// to left. A `Scroll` or a box that hears no drag, and one that isn't on the screen, changes nothing.
+    pub fn set_follows(&mut self, id: Id, mut follows: Vec<Follow>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        if id == WINDOW || matches!(self.nodes[n].kind, None | Some(Kind::Scroll { .. })) {
+            return Err(Refused::OtherPart);
+        }
+        for follow in &mut follows {
+            for number in follow.points.iter_mut().flatten() {
+                *number = limited(*number);
+            }
+            follow.points.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            follow.points.truncate(u16::MAX as usize);
+        }
+        follows.retain(|it| !matches!(it.along, Along::Time(_)) || !it.points.is_empty());
+        follows.truncate(u8::MAX as usize);
+        if self.moves(n, !follows.is_empty(), |moves| moves.follows = follows) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    pub fn rest(&self, id: Id) -> Option<&Rest> {
+        let n = self.known(id).ok()?;
+        self.paint[n].moves.as_ref()?.rest.as_ref()
+    }
+
+    /// For a scroll, and for a box that hears drags one way.
+    pub fn set_places(&mut self, id: Id, rest: Option<Rest>) -> Result<(), Refused> {
+        let n = self.known(id)?;
+        let scrolls = matches!(self.nodes[n].kind, Some(Kind::Scroll { .. }));
+        let children = matches!(&rest, Some(rest) if rest.places == Places::Children);
+        if id == WINDOW || self.nodes[n].kind.is_none() || children && !scrolls {
+            return Err(Refused::OtherPart);
+        }
+        if self.moves(n, rest.is_some(), |moves| moves.rest = rest) {
+            self.shown_or_not(id);
+        }
+        Ok(())
+    }
+
+    /// Says whether there is something to change.
+    fn moves(&mut self, n: usize, some: bool, change: impl FnOnce(&mut Moves)) -> bool {
+        if self.paint[n].moves.is_none() {
+            if !some {
+                return false;
+            }
+            self.movers.push(self.nodes[n].id);
+        }
+        change(self.paint[n].moves.get_or_insert_default());
+        true
+    }
+
+    /// The places as the renderer has them, from the smallest, each with its number for the script.
+    pub(super) fn places(&self, n: usize) -> Vec<(f32, usize)> {
+        let rest = self.paint[n].moves.as_ref().and_then(|it| it.rest.as_ref());
+        let node = &self.nodes[n];
+        let mut found: Vec<(f32, usize)> = match (rest.map(|it| &it.places), node.kind) {
+            (None, _) => return Vec::new(),
+            (Some(Places::At(places)), _) => {
+                let mirrored =
+                    self.right_to_left && self.paint[n].hears.now & hears::DRAG_ACROSS != 0;
+                let way = if mirrored { -1.0 } else { 1.0 };
+                places
+                    .iter()
+                    .map(|&at| limited(at * way))
+                    .zip(0..)
+                    .collect()
+            }
+            (Some(Places::Children), Some(Kind::Scroll { across })) => {
+                let axis = if across { X } else { Y };
+                let furthest = (node.inside[axis] - node.size[axis]).max(0);
+                let start = self.pads(n, axis)[0] as i32;
+                let kids = node.kids.iter().map(|&kid| {
+                    let kid = &self.nodes[slot(kid)];
+                    let at = if across && self.right_to_left {
+                        kid.at[axis] + kid.size[axis] + start - node.size[axis]
+                    } else {
+                        kid.at[axis] - start
+                    };
+                    at.clamp(0, furthest) as f32
+                });
+                kids.zip(0..).collect()
+            }
+            (Some(Places::Away), Some(Kind::Scroll { .. })) => return Vec::new(),
+            (Some(Places::Away), _) => vec![(0.0, 0), (node.size[Y] as f32, 1)],
+            (Some(Places::Children), _) => return Vec::new(),
+        };
+        found.sort_by(|a, b| a.0.total_cmp(&b.0));
+        found.truncate(u16::MAX as usize);
+        found
+    }
+
+    /// What follows something that the renderer has.
+    pub(super) fn follows(&self, n: usize) -> Vec<Follow> {
+        let Some(moves) = &self.paint[n].moves else {
+            return Vec::new();
+        };
+        let there = |follow: &&Follow| {
+            let Some(source) = follow.along.source() else {
+                return true;
+            };
+            let Ok(n) = self.known(source) else {
+                return false;
+            };
+            let scrolls = matches!(self.nodes[n].kind, Some(Kind::Scroll { .. }));
+            let holds = self.nodes[n].kind.is_some();
+            holds && self.paint[n].made && scrolls == matches!(follow.along, Along::Scroll(_))
+        };
+        moves.follows.iter().filter(there).cloned().collect()
+    }
+
+    /// Comes after all that is made and dropped in this block, because a part can follow one that comes after it.
+    pub(super) fn write_moves(&mut self, out: &mut Vec<u8>) {
+        let mut movers = std::mem::take(&mut self.movers);
+        movers.retain(|&id| self.known(id).is_ok());
+        for &id in &movers {
+            let n = slot(id);
+            if !self.paint[n].made {
+                continue;
+            }
+            let follows = self.follows(n);
+            let places = self.places(n);
+            let moves = self.paint[n].moves.as_mut().expect("it's a mover");
+            if follows != moves.follows_sent {
+                start(out, change::FOLLOW, id);
+                (follows.len() as u8).put(out);
+                follows.iter().for_each(|it| it.put(out));
+                moves.follows_sent = follows;
+            }
+            let rest = moves.rest.as_ref().filter(|_| !places.is_empty());
+            let rest = rest.map(|rest| {
+                let now = places.iter().position(|it| it.1 == rest.at);
+                let all: Vec<f32> = places.iter().map(|it| it.0).collect();
+                (all, now.unwrap_or(0) as u16)
+            });
+            if rest != moves.rest_sent {
+                start(out, change::REST, id);
+                let (places, at) = rest.clone().unwrap_or_default();
+                put_short(&places, out);
+                at.put(out);
+                moves.rest_sent = rest;
+            }
+        }
+        self.movers = movers;
+    }
+
+    /// The renderer has gone to a place by itself. Gives its number for the script.
+    pub(super) fn rests(&mut self, n: usize, place: u16) -> Option<usize> {
+        let at = self.places(n).get(usize::from(place))?.1;
+        let moves = self.paint[n].moves.as_mut()?;
+        moves.rest.as_mut()?.at = at;
+        if let Some(sent) = &mut moves.rest_sent {
+            sent.1 = place;
+        }
+        Some(at)
+    }
+}

@@ -5,15 +5,18 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
+import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -27,6 +30,7 @@ internal class Screen(
     val phones: Map<String, PhoneMaker>,
     fetched: (String) -> InputStream?,
     deliver: (ByteBuffer) -> Unit,
+    private val light: (Boolean) -> Unit,
 ) {
     val events = Events(deliver)
 
@@ -47,6 +51,7 @@ internal class Screen(
     val glasses = ArrayList<BoxPart>()
     val scrolled = ArrayList<ScrollPart>()
     val flying = ArrayList<ScrollPart>()
+    val movers = Movers()
 
     /** True while a view moves to another parent, which looks to Android as if it lost the focus. */
     var quiet = false
@@ -59,6 +64,7 @@ internal class Screen(
     private val unsettled = LinkedHashSet<View>()
     private var focus: Node? = null
     private var focusAsked = false
+    private var signedIn = false
 
     /** To where reading goes. */
     var direction = context.resources.configuration.layoutDirection
@@ -77,10 +83,30 @@ internal class Screen(
         quiet = false
     }
 
+    private var closed = false
+
+    /** Also a scroll that the engine never hears of has to be told now, or the next renderer would begin at its start. */
+    fun close() {
+        fun each(view: View) {
+            if (view is ScrollPart) view.tell()
+            if (view is ViewGroup) for (i in 0 until view.childCount) each(view.getChildAt(i))
+        }
+        each(root)
+        events.close()
+        movers.seen = false
+        closed = true
+    }
+
     fun show(changes: List<Change>) {
+        if (closed) return
         for (i in changes.indices) show(changes[i])
         for (view in unsettled) if (view is ScrollPart) view.settle() else (view as ImagePart).settle()
         unsettled.clear()
+        if (signedIn) {
+            // The page with the password is gone, so a password manager can ask whether to keep it.
+            signedIn = false
+            context.getSystemService(AutofillManager::class.java)?.commit()
+        }
         if (focusAsked) {
             focusAsked = false
             giveFocus()
@@ -125,11 +151,22 @@ internal class Screen(
                 unsettled += view
             }
             HEARS -> if (view is ScrollPart) view.heard = change.a != 0 else (view as BoxPart).hears(change.a)
+            FOLLOW -> {
+                @Suppress("UNCHECKED_CAST")
+                (view as BoxPart).follow(change.value as List<Follow>)
+            }
+            REST -> if (view is ScrollPart) {
+                view.rest(change.value as Rest)
+                unsettled += view
+            } else {
+                (view as BoxPart).rest(change.value as Rest)
+            }
             SAYS -> (view as Part).access.says(change.value as Says)
             COLOURS -> {
                 colours.swap(change.value as IntArray)
                 recolour(root)
             }
+            LIGHT -> light(change.flag)
             FOCUS -> {
                 focus = node
                 focusAsked = true
@@ -166,6 +203,7 @@ internal class Screen(
             scrolled -= view
             flying -= view
         }
+        if (view is InputPart && view.signsIn) signedIn = true
         // Fields, pictures and scroll boxes keep too much of their own to be worth it, and there are few of them.
         if (view is BoxPart && boxes.size < SPARE) boxes += view
         if (view is TextPart && words.size < SPARE) words += view
@@ -178,19 +216,17 @@ internal class Screen(
         node.place = place
         if (view is ScrollPart || view is ImagePart) unsettled += view
         if (old == null || change.motion == null || !ValueAnimator.areAnimatorsEnabled()) {
-            view.translationX = 0f
-            view.translationY = 0f
+            view.shift(0f, 0f)
             view.fill(place.x, place.y, place.width, place.height)
             return
         }
         // The view gets its new place now and is moved back to where it was seen. Only its size needs a layout on the way.
-        val fromX = view.left + view.translationX
-        val fromY = view.top + view.translationY
+        val fromX = view.left + if (view is BoxPart) view.shiftX else view.translationX
+        val fromY = view.top + if (view is BoxPart) view.shiftY else view.translationY
         val fromWidth = view.width
         val fromHeight = view.height
         val step = { part: Float ->
-            view.translationX = (fromX - place.x) * (1 - part)
-            view.translationY = (fromY - place.y) * (1 - part)
+            view.shift((fromX - place.x) * (1 - part), (fromY - place.y) * (1 - part))
             val width = maxOf(0, Math.round(fromWidth + (place.width - fromWidth) * part))
             val height = maxOf(0, Math.round(fromHeight + (place.height - fromHeight) * part))
             if (view.left != place.x || view.top != place.y || view.width != width || view.height != height) {
@@ -200,6 +236,13 @@ internal class Screen(
         }
         step(0f)
         place.moving = change.motion.start(step)
+    }
+
+    /** A box can be moved by its look too. */
+    private fun View.shift(x: Float, y: Float) {
+        if (this is BoxPart) return shift(x, y)
+        translationX = x
+        translationY = y
     }
 
     private fun recolour(view: View) {
@@ -226,9 +269,49 @@ internal class Screen(
         if (focus != null) giveFocus()
     }
 
+    private val waiting = java.util.ArrayDeque<List<Change>>()
+    private val showAll = Runnable(::showWaiting)
+
+    /** On the engine's thread. */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN") // Only Java's own object can wait.
+    fun come(changes: List<Change>) {
+        synchronized(waiting) {
+            waiting += changes
+            (waiting as Object).notifyAll()
+        }
+        main.post(showAll)
+    }
+
+    private fun showWaiting() {
+        while (true) show(synchronized(waiting) { waiting.poll() } ?: return)
+    }
+
+    /**
+     * After the phone stood still for a moment, a fling can jump further than there are rows. The engine makes them within a few milliseconds.
+     * A frame that is a little late is better than one with a hole, so this is the only place where the main thread waits for the engine.
+     */
+    @Suppress("PLATFORM_CLASS_MAPPED_TO_KOTLIN")
+    private fun fillHole(list: ScrollPart) {
+        val end = SystemClock.uptimeMillis() + PATIENCE
+        while (list.hasHole()) {
+            synchronized(waiting) {
+                while (waiting.isEmpty()) {
+                    val left = end - SystemClock.uptimeMillis()
+                    if (left <= 0) return
+                    (waiting as Object).wait(left)
+                }
+            }
+            showWaiting()
+        }
+    }
+
     fun beforeFrame() {
+        // On a busy phone a frame that is late goes before messages that came earlier. Without this it would show a list without the rows that
+        // are there already.
+        showWaiting()
         for (i in flying.indices.reversed()) if (!flying[i].fly()) flying.removeAt(i)
         for (i in scrolled.indices) scrolled[i].tell()
+        for (i in scrolled.indices) fillHole(scrolled[i])
         scrolled.clear()
         for (i in glasses.indices) glasses[i].recordGlass()
     }
@@ -250,6 +333,9 @@ internal class Screen(
 
     private companion object {
         const val SPARE = 200
+
+        /** Milliseconds. One frame of most phones. */
+        const val PATIENCE = 16L
     }
 }
 
@@ -289,6 +375,16 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         defaultFocusHighlightEnabled = false
     }
 
+    /** Android asks this when the first key comes after a finger. That key would be lost if it only led to here. */
+    override fun requestFocus(direction: Int, from: Rect?): Boolean {
+        if (!isInTouchMode && hasWindowFocus() && rootView.findFocus() == null) {
+            val stops = ArrayList<View>()
+            addFocusables(stops, FOCUS_FORWARD, FOCUSABLES_ALL)
+            stops.firstOrNull()?.let { return it.requestFocus(direction, from) }
+        }
+        return super.requestFocus(direction, from)
+    }
+
     override fun requestLayout() {
         parent?.requestLayout()
     }
@@ -309,11 +405,23 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         super.addChildrenForAccessibility(children)
         val over = over ?: return
         val first = indexOfChild(over)
-        children.removeAll { part ->
-            var step = part
-            while (step.parent !== this) step = step.parent as? View ?: return@removeAll false
-            indexOfChild(step) < first
-        }
+        children.removeAll { behind(it, first) }
+    }
+
+    /** Neither does the Tab key. */
+    override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
+        super.addFocusables(views, direction, mode)
+        // This one only has the focus when nothing else does. Others only keep a tap from what is behind them, or give it to a field.
+        views.removeAll { it === this || Access.eats(it) || Access.holdsField(it) }
+        val over = over ?: return
+        val first = indexOfChild(over)
+        views.removeAll { behind(it, first) }
+    }
+
+    private fun behind(part: View, first: Int): Boolean {
+        var step = part
+        while (step.parent !== this) step = step.parent as? View ?: return false
+        return indexOfChild(step) < first
     }
 
     override fun onMeasure(width: Int, height: Int) =
@@ -324,6 +432,12 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         viewTreeObserver.addOnPreDrawListener(this)
         screen.windowChanged(resources.configuration)
         requestApplyInsets()
+    }
+
+    /** Something that repeats would keep the phone awake for nobody. */
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        screen.movers.seen = visibility == VISIBLE
     }
 
     override fun onDetachedFromWindow() {

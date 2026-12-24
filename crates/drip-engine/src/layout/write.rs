@@ -24,6 +24,9 @@ pub(super) mod change {
     pub const FOCUS: u8 = 16;
     pub const PHONE: u8 = 17;
     pub const SCROLL_BY: u8 = 18;
+    pub const FOLLOW: u8 = 19;
+    pub const REST: u8 = 20;
+    pub const LIGHT: u8 = 21;
 }
 
 pub(super) const VERSION: u8 = 1;
@@ -45,12 +48,19 @@ impl Tree {
         let mut out = std::mem::take(&mut self.room.out);
         out.clear();
         out.push(VERSION);
-        if self.colors.take_changed() {
+        let bare = std::mem::take(&mut self.bare);
+        if self.colors.take_changed() || bare && !self.colors.now.is_empty() {
             self.write_colors(&mut out);
         }
-        if self.motions.take_changed() {
+        if self.motions.take_changed() || bare && !self.motions.now.is_empty() {
             change::MOTIONS.put(&mut out);
             put_short(&self.motions.now, &mut out);
+        }
+        if let Some(light) = self.light.now
+            && (self.light.take_changed() || bare)
+        {
+            change::LIGHT.put(&mut out);
+            light.put(&mut out);
         }
         // Everything that stays is in its new place before the old ones go. So nothing goes that is still needed.
         let mut left_over = std::mem::take(&mut self.room.left_over);
@@ -61,6 +71,7 @@ impl Tree {
             self.write_drop(slot(id), &mut out);
         }
         self.room.left_over = left_over;
+        self.write_moves(&mut out);
         for (id, to, smooth) in std::mem::take(&mut self.scroll_to) {
             let n = slot(id);
             if self.paint[n].made {
@@ -74,10 +85,14 @@ impl Tree {
                 smooth.put(&mut out);
             }
         }
+        let lost = std::mem::take(&mut self.lost);
         if let Some(id) = self.focus.take()
             && self.paint[slot(id)].made
         {
             start(&mut out, change::FOCUS, id);
+        } else if lost {
+            // Nobody is there any more to type into, so the keyboard closes.
+            start(&mut out, change::FOCUS, WINDOW);
         }
         // A place that isn't in the table is an error for the renderer. So it gets one, which can't be seen.
         if self.colors_used > self.colors_sent {
@@ -384,11 +399,19 @@ impl Tree {
                 self.leaving.retain(|it| it.0 != id);
             }
             paint.made = false;
+            if self.typing == Some(id) {
+                self.typing = None;
+                self.lost = true;
+            }
             paint.regroup = true;
             paint.host = NOBODY;
             paint.place = None;
             paint.scroll = None;
+            paint.scrolled = None;
             paint.furthest = 0;
+            if let Some(moves) = &mut paint.moves {
+                moves.forget();
+            }
             if self.nodes[slot(id)].alive {
                 // It can come back, and then the renderer has to hear everything again.
                 self.mark_stale(id);

@@ -3,17 +3,16 @@ package drip.demo
 import android.app.Activity
 import android.content.Context
 import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import drip.app.Plugins
 import drip.engine.Engine
 import drip.engine.Phone
 import drip.engine.phones
 import drip.plugin.App
+import drip.renderer.FailedPage
 import drip.renderer.Renderer
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
@@ -21,12 +20,17 @@ import java.util.concurrent.CountDownLatch
 /** Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
-    private var engine: Engine? = null
-    private var plugins: Plugins? = null
+    private lateinit var engine: Engine
+
+    /** The engine goes on with another activity, or not at all. */
+    @Volatile
+    private var left = true
     private var bench: Bench? = null
 
     /** Reaches 0 when the engine has written everything and is over. */
-    val over = CountDownLatch(1)
+    @Volatile
+    var over = CountDownLatch(1)
+        private set
 
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
@@ -40,23 +44,44 @@ class DemoActivity : Activity(), Phone {
         @Suppress("DEPRECATION")
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         if (intent.hasExtra("empty")) return
+        begin(lastNonConfigurationInstance as Engine?)
+    }
+
+    /** With a new engine, or with the one of the activity before. */
+    private fun begin(old: Engine?) {
         // What `drip native` wrote for this app.
-        val plugins = Plugins(App(applicationContext).also { it.activity = this })
-        this.plugins = plugins
-        val engine = Engine(this, plugins).also { engine = it }
+        val engine = old ?: Engine(this, Plugins(App(applicationContext)))
+        this.engine = engine
+        val plugins = engine.plugins!!
+        plugins.app.activity = this
+        left = false
+        over = CountDownLatch(1)
         val bench = if (intent.hasExtra("bench")) Bench() else null
         this.bench = bench
         renderer = Renderer(this, plugins.phones()) { event ->
             bench?.heard(event)
+            watch?.invoke("event", event)
             engine.deliver(event)
         }
         val app = intent.getStringExtra("app") ?: "demo"
-        engine.start(assets.open(app).use { it.readBytes() }, this)
+        if (old == null) engine.start(assets.open(app).use { it.readBytes() }, this) else engine.attach(this)
         renderer.open()
-        bars(resources.configuration)
+        if (started) engine.active()
     }
 
-    override fun present(changes: ByteBuffer) = bench?.present(renderer, changes) ?: renderer.present(changes)
+    /** Some changes of the phone's settings make Android begin again with a new activity. The app goes on in it. */
+    override fun onRetainNonConfigurationInstance(): Any? {
+        if (left) return null
+        renderer.close()
+        left = true
+        return engine
+    }
+
+    override fun present(changes: ByteBuffer) {
+        watch?.invoke("block", changes)
+        bench?.present(renderer, changes) ?: renderer.present(changes)
+    }
+
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
 
     override fun trouble(what: String) {
@@ -69,39 +94,49 @@ class DemoActivity : Activity(), Phone {
         runOnUiThread(::finish)
     }
 
+    override fun failed(why: Throwable) {
+        Log.e("drip", "the engine can't go on", why)
+        troubles += "$why"
+        over.countDown()
+        runOnUiThread {
+            // The activity that came after this one hears of it too.
+            if (!left) {
+                left = true
+                renderer.close()
+                setContentView(FailedPage(this, "$why") { begin(null) })
+            }
+        }
+    }
+
+    private var started = false
+
     override fun onStart() {
         super.onStart()
-        engine?.active()
+        started = true
+        if (!left) engine.active()
     }
 
     override fun onStop() {
-        engine?.background()
+        started = false
+        if (!left && !isChangingConfigurations) engine.background()
         super.onStop()
     }
 
-    override fun onConfigurationChanged(configuration: Configuration) {
-        super.onConfigurationChanged(configuration)
-        if (engine != null) bars(configuration)
-    }
-
-    /** Dark letters in Android's bars on a light page. */
-    private fun bars(configuration: Configuration) {
-        if (Build.VERSION.SDK_INT < 30) return
-        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
-    }
-
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = renderer.back()
+    override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
-        engine?.close()
-        plugins?.app?.activity = null
+        if (!left) engine.close()
+        // The next activity may have the engine already.
+        if (::engine.isInitialized) engine.plugins?.app?.run { if (activity === this@DemoActivity) activity = null }
         super.onDestroy()
     }
 
     companion object {
+        /** Sees every event and every block, each on its own thread. The position of the bytes stays. */
+        @Volatile
+        var watch: ((what: String, bytes: ByteBuffer) -> Unit)? = null
+
         /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
         var settings: (Configuration.() -> Unit)? = null
 

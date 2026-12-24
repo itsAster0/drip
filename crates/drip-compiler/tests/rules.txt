@@ -1170,7 +1170,7 @@ fn load() -> int! {
 app:3:47: warning W02: Only the text of `err` goes on from here. Whoever calls this can no longer tell its kind, such as `.Offline`
   3 |   let all = bus.fetch_stops() else err { fail(err.message) }
     |                                               ^^^^^^^^^^^
-  Fix: write `fail(err)`
+  Fix: write `fail(err)`, or `fail(err, "why")` for other words
 === Errors: a new text after `else err` loses the kind too
 --- good
 use bus

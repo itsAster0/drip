@@ -93,7 +93,7 @@ impl Lines {
 
     /// The places in the source, each with the function or test that it's in. One that was built in has its line too. What only the
     /// language has is left out.
-    fn lines(&self, places: &[(usize, usize)]) -> Vec<(Place, &str)> {
+    pub fn lines(&self, places: &[(usize, usize)]) -> Vec<(Place, &str)> {
         let mut lines = vec![];
         for &(func, at) in places {
             let Some(func) = self.funcs.get(func) else {

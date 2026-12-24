@@ -33,7 +33,7 @@ use sources::Sources;
 use std::collections::BTreeSet;
 use store::{AllKeeps, Keeps, Store};
 use views::Views;
-pub use views::own_effects;
+pub use views::{Watch, Why, own_effects};
 pub use words::Word;
 
 /// What the engine tells the app.

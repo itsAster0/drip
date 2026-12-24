@@ -3,6 +3,7 @@
 use super::*;
 use crate::check::walk::Part;
 use crate::tree::{Binary, FnKind, Unary};
+use drip_code::views::number_of;
 
 /// Whether this function of the language does all it says in its body, also when it changes something or pauses.
 fn is_whole(name: &str) -> bool {
@@ -78,12 +79,6 @@ impl<'t> Lower<'t> {
                 return (vec![], Type::Nil);
             }
         };
-        // No renderer follows a track yet.
-        for name in ["steps", "over"] {
-            if self.is_language(id, name) {
-                return not_yet(self, format!("`{name}`"));
-            }
-        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }
@@ -113,6 +108,17 @@ impl<'t> Lower<'t> {
         }
         if self.is_language(id, "tr") {
             return (self.tr(call, span), Type::Text);
+        }
+        if self.is_language(id, "scrolled") {
+            // Only this call has the number, and what follows a list looks for the closest one with it.
+            let path = self.types.path(self.f.code.owner);
+            let number = number_of(&format!("{path} {span:?}")) & 0x7fff_ffff | 1;
+            let number = vec![self.int(number)];
+            let ty = self.ty(&function.result);
+            return (self.call_language("scrolled_as", &[], number, &ty), ty);
+        }
+        if let Some(moving) = self.follows_drag(id, call, span) {
+            return moving;
         }
         if self.is_language(id, "event") {
             return (self.event(call, span), Type::Bool);

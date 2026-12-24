@@ -19,6 +19,8 @@ says what the user did. Both sides use it, but only for screens made in Rust. It
   work out anything, so the engine moves a number to its limit first, and a colour or motion that no table has becomes none.
 - The engine has a thread of its own. `present` and `deliver` never wait for the other side. `measure` is called on the
   engine's thread and answers at once.
+- **One exception:** when the phone itself stood still for a moment, a fling can jump further than a list has rows. Then the renderer waits for the next
+  block before it draws, for at most 16 ms, because a hole is worse than a frame that is a little late.
 
 ## `present`: what changed
 
@@ -35,16 +37,19 @@ the end, each a `u8` and its values:
 | 6 | `text` | node, paragraph | What a `text` shows |
 | 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or `http` for what a plugin has fetched |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
-| 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool` | See [typing](#typing) |
+| 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
 | 11 | `scroll_to` | node, x, y `i32`, smooth `bool` | Goes to this place, and ends a drag or fling |
-| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, only for a `box`. 16 scrolling, only for a `scroll` |
+| 12 | `hears` | node, bits `u8` | 1 tap, 2 long press, 4 drag across, 8 drag up and down, 32 a drag that only gets what a scroll inside doesn't need, only for a `box`. 16 scrolling, only for a `scroll` |
 | 13 | `says` | node, role `u8`, state bits `u8`, label text, value text | For screen readers |
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
 | 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that only the plugin reads |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
+| 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
+| 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
+| 21 | `light` | light `bool` | Whether the page is light. The letters in the phone's own bars are dark then. It has nothing to do with one node |
 
 Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
 A box doesn't cut off its children unless its look says so. A scroll always does.
@@ -52,7 +57,7 @@ A box doesn't cut off its children unless its look says so. A scroll always does
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
 
 **Look**: fill colour, second colour `gradient` and its angle `f32` in degrees as in CSS (180 goes down), corners 4 × `f32` (top left, top right, bottom right, bottom
-left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, blur behind `f32`, cut
+left), border width `f32` and colour, shadow blur `f32`, down `f32` and colour, opacity `f32`, scale `f32`, to the right and down from its place 2 × `f32`, turned clockwise in degrees `f32`, blur behind `f32`, cut
 off `bool`. Then `pressed` `bool`: when 1, the opacity, scale and fill while a finger is on it follow. So a press shows at once,
 without asking the engine.
 
@@ -71,11 +76,24 @@ damping `f32`, in units of a second. A new change to the same node starts from w
 end.
 
 **Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab, 10 progress. State bits: 1 can be on,
-2 is on, 4 selected, 8 disabled, 16 hidden from screen readers, 32 lies over the screen as a dialog does. A screen reader finds nothing of what
+2 is on, 4 selected, 8 disabled, 16 hidden from screen readers, 32 lies over the screen as a dialog does, 64 is said when it comes and when it changes, wherever the reader is. A screen reader finds nothing of what
 comes before a node with 32 in the window, and announces the first text in it. A slider that hears drags across can be moved by a screen reader
 too: the renderer sends a drag of a twentieth of its width, and of more when the value stayed the same.
 
 What has a role or a label speaks for all that is in it, so a screen reader stops there once.
+
+### A renderer that starts anew
+
+Android can make the activity again, and with it the renderer. The engine stays, with every state. A new renderer has only the window, so the
+engine sends it one block with all there is. That needs no change of its own.
+
+1. The old renderer sends `scrolled` for each scroll, also for one that doesn't hear it. The engine keeps those places. After that it sends nothing.
+2. The new one sends `window`. The engine sends nothing before that, because it knows no size.
+3. The first block has both tables, every node, a `scroll_to` for each place that was kept, and `focus` for the field that had the keyboard.
+   Nothing comes in with a motion, and what was on its way out is gone. All texts are measured again.
+
+**Why the old one tells the places:** otherwise each scroll would have to tell the engine of every frame, only for this. What only the renderer
+has is lost: the marked part of a text, a fling, and what the view of a plugin holds itself.
 
 ## `measure`: how large a text is
 
@@ -102,6 +120,7 @@ One block for each event. It starts with a `u8`:
 | 8 | `back` | The phone's back |
 | 9 | `window` | width, height `i32`, pixels for one unit `f32`, font scale `f32`, free edges 4 × `i32` (left, top, right, bottom), keyboard height `i32`, dark `bool`, less motion `bool`, right to left `bool`. What lies on the window goes on behind the free edges and the keyboard, and the engine keeps what is inside clear of them |
 | 10 | `pictured` | node, width, height `i32`. An image is ready. 0 and 0 is a failure |
+| 11 | `rests` | node, place `u16`. A finger has let go, and the part goes to this place |
 
 ## Lists
 
@@ -112,14 +131,74 @@ The engine can't use `scroll_to` for this, because the user has scrolled on sinc
 A scroll is only kept inside its content after the whole block, because the size can come before or after the `scroll_by`.
 When that moves it, the renderer sends `scrolled`.
 
+## What moves without the engine
+
+No frame waits for the engine, and no script runs in one. The engine sends in advance what will move, and the renderer finds two points and mixes them.
+
+**A follow** is one value of a box: which one `u8`, what it goes along `u8`, a number `u32`, again `bool`, and points: a count `u16`, then for each
+the place on the way `f32` and the value there `f32`.
+
+| Value | | Goes along | | The number |
+|---|---|---|---|---|
+| 0 | Opacity | 0 | Milliseconds since it was told | Another one begins it again |
+| 1 | Scale | 1 | How far a finger has moved a `box` to the right, and where that box rests | Node |
+| 2 | Pixels to the right | 2 | The same down | Node |
+| 3 | Pixels down | 3 | How far a `scroll` is from its left or its top | Node |
+| 4 | Degrees, clockwise | | | |
+
+- Between two points it goes straight, and outside it stays at the last one. With `again` it begins at the first point after the last. Without any
+  point the value is the way itself, so a sheet that is moved by a finger needs no points. A time needs at least one.
+- What follows counts in place of the same value of the look.
+- **The points are in the change, and not in a table as motions are.** A table would never get shorter, because points can come from a state. Most
+  tracks are used once, and the longest has 65 points, which is half a kilobyte.
+- A `follow` comes after all that is made in the same block, so a header can follow a list below it. When what it follows leaves the screen, the
+  engine sends the ones that are left.
+- With "remove animations" a time is at its last point at once, or stays at the first one when it repeats. What follows a finger goes on.
+
+**Coming to rest.** When the finger lets go, the renderer takes the next place in its way, or the closest one when it's slow. It goes there by a spring
+that never goes too far, and sends `rests` at once, so the script can begin while the part still moves. A box without places goes back to 0. The
+finger can't pull it past the first or the last one.
+
+- A new `place` in `rest` goes there by the same spring. New places, as in a wider window, count at once.
+- `place` is the one that the engine knew last. It takes over what `rests` says, so nothing is sent back.
+- **With 32 in `hears`** a list in a sheet goes first: pulled down, it scrolls to its start, and what is left moves the sheet. Pulled up, a sheet that
+  isn't all the way open goes there first.
+
+A box with places says in `drag` where it is, and one without says how far the finger went. Only the first can begin somewhere else than at 0.
+
+## A mouse and a keyboard
+
+The renderer does all of this alone, without bytes of its own. Some people can't use a finger, and a tablet can have both.
+
+- The wheel scrolls what is under it, and what that can't use goes to the scroll around it. With the shift key it goes sideways. A scroll with places to
+  rest goes one place further for each turn. The renderer looks for the part under the mouse by itself, because Android 14 takes the x of the mouse for its
+  y there.
+- The other button of a mouse is a long press.
+- Tab goes to the next part that can be tapped, and Android shows a frame around it. The first press after a finger does that too, and isn't lost. Enter and the space bar tap it. What is off, and what lies
+  behind a dialog, is left out. On a slider, left and right move it as a screen reader does.
+
 ## Typing
 
 The user types faster than a script answers, so the field always shows what was typed. Each `typed` counts the run up by one.
 An `input` from the engine carries the last run it knew. If the user has typed since, the renderer drops its value and takes the
 rest. The engine then hears the newer value anyway.
 
-Kinds: 0 text, 1 number, 2 email, 3 password, 4 web address, 5 phone number, 6 search. A password is never kept by the
-renderer, never read out and never in a log.
+When the field with the keyboard leaves the screen and no other one gets the focus in the same block, the engine sends `focus` 0, so the keyboard
+closes.
+
+| | |
+|---|---|
+| Kind, which keyboard | 0 text, 1 number, 2 email, 4 web address, 5 phone number, 6 search |
+| Purpose, so that the phone can fill it in | 0 none, 1 user name, 2 password, 3 new password, 4 a code from a message |
+| Bits | 1 what is typed is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital |
+| Most | How many letters fit, as UTF-16 counts them. 0 is no limit. A value from the engine is shown whole |
+| Enter, what the key says | 0 the phone decides: "next" when there is a field below, and otherwise "done". 1 next, 2 done, 3 go, 4 search, 5 send |
+
+- Hidden text is never kept by the renderer, never read out and never in a log. The keyboard learns nothing from it, nor from one with bit 2.
+- **Hiding is a bit and not a kind**, so a button that shows the password loses neither a letter nor the cursor, and a PIN has the keyboard with numbers.
+- "Next" goes to the next field without asking the engine. All others send `submit`.
+- When a field for a password that someone has typed in leaves the screen, the renderer tells the phone that signing in is over. A password manager can
+  offer to keep it then.
 
 ## The phone's language
 
@@ -175,18 +254,10 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 
 | What | Bytes | Why this way |
 |---|---|---|
-| Tracks, for steps, repeating, and what follows a finger or scrolling | A table of tracks. For a node: which value follows which track, and its input | See [motion](later.md#motion) |
-| Moving and turning | Look: x, y and an angle, each `f32` | The spec already has `move: drag.x` |
-| Places to rest | For a box that hears drags and for a scroll: a count and that many places | Sheets, pagers, and pictures that stop one by one |
-| A list inside a sheet | A box that hears drags says whether it moves before a scroll inside it, or only when that one is at its end | Scrolls already hand over to each other. A box takes every drag for itself |
 | Zoom | `scroll`: the largest scale. Event: node and scale | Two fingers, or two quick taps. The renderer does it alone, and draws sharply again when it rests |
-| What a field is for | `input`: user name, password, new password, one-time code. Bits: hide the text, no corrections, capitals. The greatest length. What the enter key says | Password managers and codes from messages. Hiding is apart from the kind, so a button that shows the password doesn't lose the first |
 | Links in a text | Piece: a number, 0 is none. Event: node and number | A screen reader lists them too |
 | A colour behind a piece | Style: one more colour | What was found in a search |
-| Saying that something changed | `says`: one more state bit. The text is read when it changes | A toast is made of a box and a text, so nothing else tells |
 | Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
-| Icons of the status bar | One change: light or dark | The engine works it out from the colour of the page, so no app has to think of it |
-| A mouse and a keyboard | None. The wheel scrolls, a right click is `long`, Tab goes to the next part that can be tapped, and Enter taps it | Some people can't use a finger, and a tablet has a keyboard. The renderer does it alone |
 
 **Needs nothing new here**
 

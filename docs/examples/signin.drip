@@ -104,8 +104,8 @@ screen SignIn() {
 
   column(pad: 20, gap: 12) {
     text("Sign in to VTOP", .title)
-    input(value: user, hint: "Registration number", autofocus: true) { new => user = new }
-    input(value: password, hint: "Password", secret: true) { new => password = new }
+    input(value: user, hint: "Registration number", purpose: .UserName, autofocus: true) { new => user = new }
+    input(value: password, hint: "Password", secret: true, purpose: .Password) { new => password = new }
     if let why = problem { text(why, .bad) }
     button("Sign in", .main) {
       problem = nil
@@ -131,7 +131,7 @@ screen OtpSheet(first: vtop_pages.Otp) -> vtop_pages.Session {
 
   column(pad: 20, gap: 12) {
     text("Enter the code from your email", .title)
-    input(value: code, keyboard: .number, autofocus: true) { new => code = new }
+    input(value: code, keyboard: .number, purpose: .Code, autofocus: true) { new => code = new }
     if let why = problem { text(why, .bad) }
     button("Sign in") {
       let session = submit_code(otp, code) else err {

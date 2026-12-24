@@ -113,6 +113,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 - An `int` becomes a `num` by itself. The other way needs `round`, `floor` or `ceil`.
 - `/` always gives a `num`. `div(a, b)` gives an `int`. `%` takes the sign of the right side.
+- `div` rounds down, also below zero: `div(-7, 2)` is `-4`. So `div(a, b) * b + a % b` is always `a`. `ceil(a / b)` rounds up.
 - An `int` that gets too large, or `div` by zero, is a bug.
 - `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole` are built in.
 - `num` follows the usual rules of IEEE 754, so `1.0 / 0` is infinity.
@@ -340,6 +341,22 @@ let session = sign_in(login) else err {
   `enum` has a case that holds an `Error`. Otherwise it doesn't build.
 - A `match` on an `enum` from the engine or a plugin needs a `_`, because a newer engine can add a case.
 
+What must not be done twice, such as an order, can be sent again only when the first try surely had no effect. The kind says so,
+and every plugin has to keep to it:
+
+| Kind | When | Its effect | Why |
+|---|---|---|---|
+| `.Offline` | No connection could be made | Surely none | Nothing was sent. A connection that breaks later is `.Failed` |
+| `.Denied` | The phone, the user or `needs` said no before it began | Surely none | The work was never started. A server that says no has answered, and that is no `.Denied` |
+| `.Full` | The phone has no space for it | Surely none | Half of it is taken away again before the script hears of it |
+| `.TimedOut` | No answer came in time | Maybe | The request may have arrived, and only the answer is late. `timeout` can't know either |
+| `.Failed(message)` | Everything else | Maybe | Also an answer that can't be read, an exception in a plugin, and `fail("why")` of a script |
+
+- When a plugin isn't sure, it gives `.TimedOut` or `.Failed`. A wrong maybe costs a question, a wrong "surely none" a second order.
+- A kind that is added later counts as a maybe, because the `_` of an older script knows nothing about it.
+- The kind speaks of the call that failed. What a function did before that call is done.
+- After a maybe, a script asks the server first, or sends a number of its own with the order that the server knows again.
+
 ### `else undo`
 
 ```
@@ -419,7 +436,8 @@ if courses.is_old { text("Updated {ago(courses.updated)}", .small) }
   first.
 - Both take any `duration`, also one that is worked out from state. It can't pause. Less than a second counts as one second, or
   an answer that is over at once would be fetched without an end.
-- After a failure it tries again when the network is back, and otherwise waits longer each time. `refresh()` never waits.
+- After a failure it tries again when the network is back, and otherwise waits longer each time, from 2 seconds up to
+  5 minutes. `refresh()` never waits. `expire()` doesn't end the wait, or a server in trouble would hear of every change.
 - Each set of inputs has its own age: `seats(a)` can be old while `seats(b)` is fresh.
 - When the phone's clock was set back, an answer from the future counts as old.
 

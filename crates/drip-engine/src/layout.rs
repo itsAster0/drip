@@ -3,6 +3,7 @@
 
 mod deliver;
 mod list;
+mod moves;
 mod screen;
 mod show;
 mod solve;
@@ -13,11 +14,12 @@ mod wire;
 mod write;
 
 pub use list::List;
+pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};
 pub use wire::{
-    Color, DragState, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph, Piece,
-    Pressed, Role, Says, Shape, Step, Style, TextAlign, Window,
+    Color, DragState, Enter, Event, Fit, Form, Input, InputKind, Look, Mistake, Motion, Paragraph,
+    Piece, Pressed, Purpose, Role, Says, Shape, Step, Style, TextAlign, Window,
 };
 
 use solve::{Span, X, Y};
@@ -51,6 +53,8 @@ pub mod hears {
     pub const DRAG_DOWN: u8 = 8;
     /// The only one for a scroll, and only for a scroll.
     pub const SCROLLING: u8 = 16;
+    /// A drag only gets what a scroll inside doesn't need, as a sheet around a list.
+    pub const AFTER_SCROLLS: u8 = 32;
 }
 
 /// Answers of `measure` that are remembered: this many, and as many older ones.
@@ -180,7 +184,7 @@ impl Content {
         match self {
             Content::Text(paragraph) => Some(paragraph.clone()),
             Content::Input(input) => {
-                let one_line = input.lines == 1 || input.kind == InputKind::Password;
+                let one_line = input.lines == 1 || input.is_hidden();
                 let text = if one_line || input.value.is_empty() {
                     &input.hint
                 } else {
@@ -311,6 +315,8 @@ struct Paint {
     says: Field<Option<Box<Says>>>,
     motion: u16,
     ways: Ways,
+    /// What it follows, and where it rests. Few have any.
+    moves: Option<Box<moves::Moves>>,
     /// It has to be sent as it begins, and it isn't only out of sight when it's removed.
     comes: bool,
     goes: bool,
@@ -331,6 +337,8 @@ struct Paint {
     /// The last `place` it was sent, which for a leaf is inside its pad.
     place: Option<[i32; 4]>,
     scroll: Option<(bool, [i32; 2])>,
+    /// Where the renderer said that a scroll is, from the left and the top.
+    scrolled: Option<[i32; 2]>,
     /// How far the inside of a scroll moves, for `scroll_by`.
     shift: [i32; 2],
     /// How far a scroll across can go.
@@ -353,13 +361,21 @@ pub struct Tree {
     colors_used: usize,
     colors_sent: usize,
     motions: Field<Vec<Motion>>,
+    /// Whether the page is light, for the letters of the phone's own bars. Not known before the first theme.
+    light: Field<Option<bool>>,
+    /// The renderer has begun again and has no tables.
+    bare: bool,
     focus: Option<Id>,
     /// The field that has the keyboard, as the renderer said.
     typing: Option<Id>,
+    /// That one has left the screen in this block.
+    lost: bool,
     now: i64,
     /// What the renderer keeps until its way out has ended, and when that is.
     leaving: Vec<(Id, i64)>,
     scroll_to: Vec<(Id, [i32; 2], bool)>,
+    /// Those with `moves`.
+    movers: Vec<Id>,
     /// Texts that need an answer for a width.
     asks: Vec<(Id, i32)>,
     answers: HashMap<Vec<u8>, [i32; 2]>,
@@ -475,11 +491,15 @@ impl Tree {
             colors_used: 0,
             colors_sent: 0,
             motions: Field::new(Vec::new()),
+            light: Field::new(None),
+            bare: false,
             focus: None,
             typing: None,
+            lost: false,
             now: 0,
             leaving: Vec::new(),
             scroll_to: Vec::new(),
+            movers: Vec::new(),
             asks: Vec::new(),
             answers: HashMap::new(),
             older_answers: HashMap::new(),
@@ -522,6 +542,7 @@ impl Tree {
             says: Field::new(None),
             motion: 0,
             ways: Ways::default(),
+            moves: None,
             comes: false,
             goes: false,
             leaving: false,
@@ -533,6 +554,7 @@ impl Tree {
             slot: 0,
             place: None,
             scroll: None,
+            scrolled: None,
             shift: [0; 2],
             furthest: 0,
         };
@@ -631,6 +653,68 @@ impl Tree {
         }
     }
 
+    /// For a renderer that begins again and has only the window. The next `present` sends all there is, without the motions of
+    /// what comes or goes. Fields keep the keyboard, and scrolls stay where they are.
+    pub fn begin_again(&mut self) {
+        self.gone.clear();
+        self.leaving.clear();
+        self.lost = false;
+        self.typing = self.typing.filter(|&id| self.known(id).is_ok());
+        self.bare = true;
+        self.colors_sent = 0;
+        let mut places = Vec::new();
+        for (node, paint) in self.nodes.iter_mut().zip(&mut self.paint) {
+            let was_made = std::mem::replace(&mut paint.made, node.id == WINDOW);
+            if !node.alive {
+                if was_made {
+                    self.free.push(node.id);
+                }
+                continue;
+            }
+            if let Some([x, y]) = paint.scrolled.take() {
+                let [x, y] = [
+                    x.saturating_add(paint.shift[X]),
+                    y.saturating_add(paint.shift[Y]),
+                ];
+                let from_start = if self.right_to_left {
+                    paint.furthest.saturating_sub(x)
+                } else {
+                    x
+                };
+                places.push((node.id, [from_start, y], false));
+            }
+            paint.fresh = node.id == WINDOW;
+            paint.comes = false;
+            paint.goes = false;
+            paint.leaving = false;
+            paint.host = NOBODY;
+            paint.kids.clear();
+            paint.regroup = true;
+            paint.place = None;
+            paint.scroll = None;
+            paint.shift = [0; 2];
+            paint.furthest = 0;
+            if let Some(moves) = &mut paint.moves {
+                moves.forget();
+            }
+            node.place = None;
+            // It may have other letters.
+            if matches!(
+                paint.content.now,
+                Some(Content::Text(_) | Content::Input(_))
+            ) {
+                node.own = None;
+            }
+        }
+        self.answers.clear();
+        self.older_answers.clear();
+        self.forget();
+        // What the script asked for since then comes after it.
+        places.append(&mut self.scroll_to);
+        self.scroll_to = places;
+        self.focus = self.focus.or(self.typing);
+    }
+
     /// Whether the renderer has this node.
     pub fn is_made(&self, id: Id) -> bool {
         self.known(id).is_ok_and(|n| self.paint[n].made)
@@ -712,6 +796,7 @@ impl Tree {
             || paint.hears.now != 0
             || paint.says.now.is_some()
             || paint.ways.any()
+            || paint.moves.is_some()
     }
 
     /// Turns a row into a column, for example. A scroll stays a scroll.
@@ -816,6 +901,10 @@ impl Tree {
         self.unit
     }
 
+    pub fn right_to_left(&self) -> bool {
+        self.right_to_left
+    }
+
     /// As it was told: left, top, right, bottom.
     pub fn covered(&self) -> [i32; 4] {
         self.covered
@@ -878,7 +967,7 @@ impl Tree {
         let able = match self.nodes[n].kind {
             None => 0,
             Some(Kind::Scroll { .. }) => hears::SCROLLING,
-            Some(_) => hears::TAP | hears::LONG | hears::DRAG_ACROSS | hears::DRAG_DOWN,
+            Some(_) => !hears::SCROLLING & 63,
         };
         if bits & !able != 0 {
             return Err(Refused::OtherPart);
@@ -887,6 +976,10 @@ impl Tree {
             self.shown_or_not(id);
         }
         Ok(())
+    }
+
+    pub fn hears(&self, id: Id) -> u8 {
+        self.known(id).map_or(0, |n| self.paint[n].hears.now)
     }
 
     pub fn says(&self, id: Id) -> Option<&Says> {
@@ -974,6 +1067,10 @@ impl Tree {
                 now.extend(colors);
             });
         }
+    }
+
+    pub fn set_light(&mut self, light: bool) {
+        self.light.set(Some(light));
     }
 
     /// The next block that `present` gives can have the room of this one.

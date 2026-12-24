@@ -15,7 +15,7 @@ cp -R "$here/starters/$nr/." "$folder"
 cp "$DRIP" "$folder/drip"
 # What is under a heading, up to the next one.
 part() { awk -v head="$1" '/^## / { on = index($0, head) == 1; next } on' "$here/tasks.md"; }
-{ grep "^## $nr\. " "$here/tasks.md" | cut -c 2-; part "## $nr. "; echo "## Rules"; part "## For every task"; } > "$folder/TASK.md"
+{ grep "^## $nr\. " "$here/tasks.md" | cut -c 2-; part "## $nr. "; echo "## Rules"; part "## For every task" | if [ -d "$folder/plugins" ]; then cat; else sed "s/, the public functions and the files in .plugins. as/ and the public functions as/"; fi; } > "$folder/TASK.md"
 # The app of this one is in use, so it has a release.
 if [ "$nr" = 7 ]; then (cd "$folder" && ./drip keys app.drip && ./drip release app.drip AndroidManifest.xml) > /dev/null; fi
 echo "$folder is ready. Its TASK.md says what to do"
