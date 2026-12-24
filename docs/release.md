@@ -281,8 +281,6 @@ stops.drip:12:9: There is no item at this place of a list
 ## Still open
 
 - How the text of a bug reaches the developer. Now that is up to the app.
-- Native views from plugins in `drip release`.
-- The interface for native halves. It has to call `needs::allow` first, and to give the script `.Denied` when that says no.
 - The requests of the download in the app's native code.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
 - Whether the list in an app build is true. Nothing compares it with the native code yet.

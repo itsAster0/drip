@@ -45,7 +45,10 @@ impl Project {
         project.write("plugins/http.drip", HTTP);
         project.write("plugins/http_android/http_android.drip", HTTP_ANDROID);
         project.write("plugins/http_android/plugin.drip", NEEDS_INTERNET);
-        project.write("plugins/http_android/native/Http.kt", "class Http");
+        project.write(
+            "plugins/http_android/native/HttpAnswer.kt",
+            "class HttpAnswer",
+        );
         project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
         assert!(project.drip(&["keys", "app.drip"]).0);
         project
@@ -54,7 +57,7 @@ impl Project {
     fn with_camera(&self) {
         self.write("plugins/camera/camera.drip", CAMERA);
         self.write("plugins/camera/plugin.drip", NEEDS_CAMERA);
-        self.write("plugins/camera/native/src/lib.rs", "fn scan() {}");
+        self.write("plugins/camera/native/lib.rs", "pub struct CameraAnswer;");
         self.write("AndroidManifest.xml", &manifest(&["INTERNET", "CAMERA"]));
     }
 
@@ -189,8 +192,8 @@ fn only_what_needs_the_store_goes_there() {
 
     // A native half.
     project.write(
-        "plugins/http_android/native/Http.kt",
-        "class Http // repaired",
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // repaired",
     );
     assert_eq!(
         decided(&project.release()),
@@ -208,7 +211,10 @@ fn only_what_needs_the_store_goes_there() {
     let warning = "Warning: the app has the permission android.permission.VIBRATE, and nothing in its scripts uses it";
     assert!(text.contains(warning) && text.contains(line), "{text}");
     // Both ways at once: a repair of the scripts goes to everyone.
-    project.write("plugins/http_android/native/Http.kt", "class Http // again");
+    project.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // again",
+    );
     project.write("app.drip", SCRIPT);
     let text = decided(&project.release());
     assert!(
@@ -405,7 +411,10 @@ fn the_plugin_that_was_picked_does_the_work() {
     project.write("plugins/http_other/http_other.drip", HTTP_ANDROID);
     let nfc = NEEDS_INTERNET.replace("INTERNET", "NFC");
     project.write("plugins/http_other/plugin.drip", &nfc);
-    project.write("plugins/http_other/native/Http.kt", "class Other");
+    project.write(
+        "plugins/http_other/native/HttpAnswer.kt",
+        "class HttpAnswer",
+    );
     assert!(project.refused().contains("Two plugins do `Http`"));
     project.write(
         "app.drip",
@@ -423,6 +432,49 @@ fn the_plugin_that_was_picked_does_the_work() {
         &format!("answer Http with http_other\n{SCRIPT}"),
     );
     assert!(project.refused().contains("android.permission.NFC"));
+}
+
+/// A native view is in the app from the store, with the permissions that its plugin asks for it.
+#[test]
+fn a_native_view_needs_the_store() {
+    let project = Project::new("view");
+    project.release();
+    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
+    let needs = "android {\n  permission: \"android.permission.NFC\" for Map\n}\n";
+    project.write("plugins/maps/maps.drip", map);
+    project.write("plugins/maps/plugin.drip", needs);
+    let shows = |more: &str| {
+        let app = SCRIPT.replace("fn main() {", "fn main() {\n  open(Home())\n ");
+        let map = "if has maps.Map { maps.Map(\"Vellore\") } else { text(\"Vellore\") }";
+        project.write(
+            "app.drip",
+            &format!("use maps\nscreen Home() {{ {map}  {more} }}\n{app}"),
+        );
+    };
+    shows("");
+    assert!(
+        project
+            .refused()
+            .contains("there is no `plugins/maps/native` with its code")
+    );
+    project.write("plugins/maps/native/Map.kt", "class Map");
+    let refused = project.refused();
+    let why = "`maps.Map` needs the permission android.permission.NFC";
+    assert!(refused.contains(why), "{refused}");
+    project.write("AndroidManifest.xml", &manifest(&["INTERNET", "NFC"]));
+    // Where the view isn't there yet, the app shows the text.
+    let text = decided(&project.release());
+    assert!(
+        text.contains("Over the air to build 1: ") && text.contains("The store needs build 2:"),
+        "{text}"
+    );
+    // Without a `has`, it would be missing in build 1.
+    shows("maps.Map(\"Chennai\")");
+    let refused = project.refused();
+    assert!(
+        refused.contains("The native view `maps.Map` isn't in build 1"),
+        "{refused}"
+    );
 }
 
 /// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,
@@ -450,7 +502,10 @@ fn an_answer_in_drip_comes_over_the_air() {
         "plugins/track_android/track_android.drip",
         "use track\nanswer Track\n",
     );
-    project.write("plugins/track_android/native/Track.kt", "class Track");
+    project.write(
+        "plugins/track_android/native/TrackAnswer.kt",
+        "class TrackAnswer",
+    );
     let refused = project.refused();
     assert!(
         refused.contains("`Track.event` isn't in build 1"),
@@ -770,7 +825,10 @@ fn what_is_gone_leaves_the_phone_when_nothing_can_need_it() {
     assert_eq!(project.use_app(1, names), [1, 1, 2, 2, 1]);
 
     // With a new app from the store, nothing can go back to it.
-    project.write("plugins/http_android/native/Http.kt", "class Http2");
+    project.write(
+        "plugins/http_android/native/HttpAnswer.kt",
+        "class HttpAnswer // 2",
+    );
     project.release();
     assert_eq!(project.use_app(2, names), [0, 1, 0, 0, 1]);
 }

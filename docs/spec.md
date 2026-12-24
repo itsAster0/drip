@@ -693,7 +693,8 @@ account.balance = left                   // warning: worked out before the pause
   `"*.example.com"` stands for everything that ends with `.example.com`. `Http.get("/marks")` goes to the only address of the file.
 - `screen Scanner() needs Camera.scan { }` exists only where that feature does.
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
-  supported engine lacks the feature.
+  supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
+  [native one](native.md#native-views).
 - The language brings only `App`, `Clock` and `Random`. `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
@@ -742,6 +743,7 @@ answer Http
 - **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
   engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
+- Native code gets only plain values, records and enums. An `enum` that can be an error stays in Drip. [native.md](native.md) says the rest.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
   `(host: text)`, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.

@@ -31,7 +31,7 @@ view ScanButton() {
 
 - `needs Http("bus.example.com")` says what the file may use. Anything else is refused. It takes only the host, also as `"*.example.com"`.
   `Http.get("/stops")` goes to the only one, and with several each call has the whole address, with `https://`.
-- A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails.
+- A feature that an engine may lack needs `needs` on its screen or `if has`. Without one, the build fails. `if has maps.map` asks for a native view.
 - The engine asks the user for permission at the first use. A no is the error `.Denied`.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
 - The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
@@ -51,7 +51,7 @@ view ScanButton() {
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
 
-Only native views and most effects need native code, in Rust or Kotlin. The rest is Drip.
+Only [native views and most effects](../native.md) need native code, in Rust or Kotlin. `drip native main.drip out` writes the interfaces for it.
 
 ```
 pub effect Torch {

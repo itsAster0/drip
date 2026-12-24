@@ -3,6 +3,7 @@
 use crate::app::{App, load};
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
+use crate::native::{can, unanswered};
 use drip_compiler::typed::{self, DeclKind, Id};
 use drip_compiler::{Built, Error, Lines, Spot, Why, build_for, build_to_run, show_place};
 use drip_vm::{Failure, Limits};
@@ -94,12 +95,18 @@ fn show_at(app: &App, place: Spot, message: &str) {
 }
 
 /// Where the app starts: the `fn main()` without inputs of its first file.
-pub fn main_of(app: &typed::App) -> Option<Id> {
-    app.decls.iter().position(|decl| {
+pub fn main_of(app: &App, typed: &typed::App) -> Result<Id, String> {
+    let main = typed.decls.iter().position(|decl| {
         let plain = |it: &typed::Function| it.inputs.is_empty() && it.generics.is_empty();
         decl.file == 0
             && decl.name == "main"
             && matches!(&decl.kind, DeclKind::Fn(function) if plain(function))
+    });
+    main.ok_or_else(|| {
+        format!(
+            "{} has no `fn main()` without inputs, where the app starts\n  Fix: write one that opens the first screen, such as `fn main() {{ open(Home()) }}`",
+            app.files[0].path
+        )
     })
 }
 
@@ -116,20 +123,24 @@ pub fn build(file: &String, to: &str) -> bool {
     let Some(typed) = checked(app) else {
         return false;
     };
-    let Some(main) = main_of(&typed) else {
-        eprintln!(
-            "{file} has no `fn main()` without inputs, where the app starts\n  Fix: write one that opens the first screen, such as `fn main() {{ open(Home()) }}`"
-        );
-        return false;
+    let main = match main_of(app, &typed) {
+        Ok(main) => main,
+        Err(why) => {
+            eprintln!("{why}");
+            return false;
+        }
     };
-    let built = match build_for(&typed, &[main], &|_, _| true) {
+    let has = |of, part| can(&typed, of, part);
+    let built = match build_for(&typed, &[main], &has) {
         Ok(built) => built,
         Err(errors) => {
             show_errors(app, &errors);
             return false;
         }
     };
-    let mut good = true;
+    let nobody = unanswered(app, &typed, &built);
+    nobody.iter().for_each(|it| eprintln!("{it}"));
+    let mut good = nobody.is_empty();
     for run in &built.runs {
         if let Err(errors) = &run.func {
             show_errors(app, errors);
@@ -165,9 +176,12 @@ pub fn run(file: &String) -> bool {
     let Some(typed) = checked(app) else {
         return false;
     };
-    let Some(main) = main_of(&typed) else {
-        eprintln!("{file} has no `fn main()` without inputs, which is what `drip run` calls");
-        return false;
+    let main = match main_of(app, &typed) {
+        Ok(main) => main,
+        Err(why) => {
+            eprintln!("{why}");
+            return false;
+        }
     };
     let mut built = match build_to_run(&typed, &[main]) {
         Ok(built) => built,

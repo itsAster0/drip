@@ -3,8 +3,10 @@
 
 use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved, all_sources};
+use crate::native;
 use crate::run::{checked, main_of};
 use drip_code::encode;
+use drip_compiler::native::phones;
 use drip_compiler::typed::{App, DeclKind, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
@@ -191,48 +193,51 @@ struct Scripts<'a> {
     main: Id,
     /// Which plugin does the work of an effect in native code, by its file.
     doers: BTreeMap<Id, usize>,
-    /// The permissions that a part of an effect needs.
-    permissions: HashMap<(Id, usize), Vec<String>>,
+    /// The native views with their plugins, such as `maps.Map`.
+    views: BTreeMap<String, usize>,
+    /// The permissions that a part of an effect needs, or a native view.
+    permissions: HashMap<Needs, Vec<String>>,
     native: BTreeMap<String, Name>,
     /// Which line each instruction comes from, for each module that was made.
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
 }
 
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Needs {
+    Part(Id, usize),
+    View(String),
+}
+
 /// Something in the scripts that needs a permission.
 struct Use {
-    part: (Id, usize),
+    name: String,
     permission: String,
     place: Spot,
 }
 
 impl<'a> Scripts<'a> {
     fn new(app: &'a app::App, typed: &'a App, manifest: &Manifest) -> Result<Self> {
-        let decls = || typed.decls.iter().enumerate();
-        let main = main_of(typed).ok_or(one(format!(
-            "{} has no `fn main()` without inputs, where the app starts",
-            app.files[0].path
-        )))?;
-        let mut doers = BTreeMap::new();
-        for (id, _) in decls() {
-            // One in Drip needs nothing of the build but the effects that it uses itself.
-            if let Some(doer) = typed.doer(id).filter(|it| it.parts.is_empty()) {
-                doers.insert(id, doer.file);
-            }
+        let main = main_of(app, typed).map_err(one)?;
+        let (code, missing) = native::find(app, typed);
+        if !missing.is_empty() {
+            return Err(missing);
         }
+        // One that answers in Drip needs nothing of the build but the effects that it uses itself.
+        let doers: BTreeMap<Id, usize> = code.kotlin.into_iter().chain(code.rust).collect();
         let engine = Name::read(env!("DRIP_ENGINE")).expect("the build script wrote it");
         let mut scripts = Scripts {
             app,
             typed,
             main,
             doers,
+            views: code.views,
             permissions: HashMap::new(),
             native: BTreeMap::from([("engine".into(), engine)]),
             lines: RefCell::default(),
         };
-        let files: BTreeSet<usize> = scripts.doers.values().copied().collect();
         let mut problems = vec![];
-        for file in files {
-            if let Err(why) = scripts.plugin(file, manifest) {
+        for (file, native) in &code.folders {
+            if let Err(why) = scripts.plugin(*file, native, manifest) {
                 problems.extend(why);
             }
         }
@@ -244,18 +249,9 @@ impl<'a> Scripts<'a> {
     }
 
     /// Reads what one plugin brings.
-    fn plugin(&mut self, file: usize, manifest: &Manifest) -> Result<()> {
-        let (path, name) = (
-            Path::new(&self.app.files[file].path),
-            &self.app.files[file].name,
-        );
-        let folder = path.parent().unwrap_or(Path::new(""));
-        let native = folder.join("native");
-        if !folder.ends_with(name) || !native.is_dir() {
-            return Err(one(format!(
-                "The plugin `{name}` says that it does the work of an effect, but there is no `plugins/{name}/native` with its code"
-            )));
-        }
+    fn plugin(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<()> {
+        let name = &self.app.files[file].name;
+        let folder = native.parent().unwrap_or(Path::new(""));
         let about = folder.join("plugin.drip");
         let plugin = if about.exists() {
             let text = String::from_utf8_lossy(&read(&about)?).into_owned();
@@ -286,9 +282,9 @@ impl<'a> Scripts<'a> {
             }
         }
         let mut all = format!("oldest {:?}\n", plugin.oldest);
-        for file in files_in(&native)? {
+        for file in native::files_in(native).map_err(one)? {
             let name = file
-                .strip_prefix(&native)
+                .strip_prefix(native)
                 .unwrap_or(&file)
                 .display()
                 .to_string();
@@ -298,13 +294,18 @@ impl<'a> Scripts<'a> {
         Ok(())
     }
 
-    /// `Camera.scan`, or `Camera` for all of it, when this plugin does it.
-    fn parts(&self, file: usize, name: &str) -> Vec<(Id, usize)> {
+    /// `Camera.scan`, or `Camera` for all of it, when this plugin does it. Or its native view with this name.
+    fn parts(&self, file: usize, name: &str) -> Vec<Needs> {
         let (effect, part) = name.split_once('.').unwrap_or((name, ""));
         let mine = self.doers.iter().filter(|(_, doer)| **doer == file);
         let mine = mine.filter(|(id, _)| self.typed.decls[**id].name == effect);
         let all = mine.flat_map(|(id, _)| self.parts_of(*id));
-        all.filter(|&(id, at)| part.is_empty() || self.shown(id, at) == name)
+        let all = all
+            .filter(|&(id, at)| part.is_empty() || native::shown_part(self.typed, id, at) == name);
+        let view = format!("{}.{name}", self.app.files[file].name);
+        let view = self.views.contains_key(&view).then_some(Needs::View(view));
+        all.map(|(id, at)| Needs::Part(id, at))
+            .chain(view)
             .collect()
     }
 
@@ -312,15 +313,6 @@ impl<'a> Scripts<'a> {
         match &self.typed.decls[effect].kind {
             DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (effect, at)).collect(),
             _ => vec![],
-        }
-    }
-
-    /// `Camera.scan`
-    fn shown(&self, effect: Id, part: usize) -> String {
-        let decl = &self.typed.decls[effect];
-        match &decl.kind {
-            DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
-            _ => decl.name.clone(),
         }
     }
 
@@ -335,6 +327,9 @@ impl<'a> Scripts<'a> {
         add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
         for name in own_effects() {
             add_own(&mut list, Kind::Effect, name.into());
+        }
+        for name in self.views.keys() {
+            add_own(&mut list, Kind::Part, name.clone());
         }
         for (id, decl) in self.typed.decls.iter().enumerate() {
             let language = self.typed.files[decl.file].from == From::Language;
@@ -352,10 +347,17 @@ impl<'a> Scripts<'a> {
 
     /// Makes the module for builds that can do what is in the list.
     fn compile(&self, can: &List, who: &str) -> Result<(Made, Vec<Use>), String> {
-        let has = |effect: Id, part: usize| {
+        let phones = phones(self.typed).0;
+        let has = |of: Id, part: usize| {
             let mut one = List::default();
-            add_part(&mut one, self.typed, effect, part);
-            self.typed.answer_of(effect, part).is_some() || lacks(can, &one).is_empty()
+            for phone in phones.iter().filter(|it| it.decl == of) {
+                let plugin = &self.typed.files[phone.file].name;
+                add_own(&mut one, Kind::Part, format!("{plugin}.{}", phone.name));
+            }
+            add_part(&mut one, self.typed, of, part);
+            self.typed.answer_of(of, part).is_some()
+                || lacks(can, &one).is_empty()
+                || native::never_comes(self.typed, of, part)
         };
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {
@@ -365,6 +367,10 @@ impl<'a> Scripts<'a> {
         let built = build_for(self.typed, &[self.main], &has).map_err(|all| errors(&all))?;
         for run in &built.runs {
             run.func.as_ref().map_err(|all| errors(all))?;
+        }
+        let nobody = native::unanswered(self.app, self.typed, &built);
+        if !nobody.is_empty() {
+            return Err(nobody.join("\n"));
         }
         let mut list = List::default();
         add_own(&mut list, Kind::Code, drip_code::VERSION.to_string());
@@ -381,20 +387,41 @@ impl<'a> Scripts<'a> {
             list.hosts.extend(ask.hosts);
             uses.push((part, ask.place));
         }
+        let mut all = vec![];
+        for (view, place) in built.phones() {
+            let mut one = List::default();
+            add_own(&mut one, Kind::Part, view.into());
+            if !lacks(can, &one).is_empty() {
+                let why = format!("The native view `{view}` isn't in {who} of the app");
+                let fix = format!(
+                    "write `if has` with the view that shows it around that view. When nobody uses {who} any more, take it out of `release/builds`"
+                );
+                lost.push(self.with_fix(place, &why, &fix));
+            }
+            add_own(&mut list, Kind::Part, view.into());
+            all.push((Needs::View(view.into()), view.into(), place));
+        }
         if !lost.is_empty() {
             lost.dedup();
             return Err(lost.join("\n"));
         }
         uses.extend(built.events());
-        let mut needs = vec![];
         for ((effect, part), place) in uses {
             add_part(&mut list, self.typed, effect, part);
-            let all = self.permissions.get(&(effect, part)).into_iter().flatten();
-            for permission in all {
+            all.push((
+                Needs::Part(effect, part),
+                native::shown_part(self.typed, effect, part),
+                place,
+            ));
+        }
+        let mut needs = vec![];
+        for (what, name, place) in all {
+            for permission in self.permissions.get(&what).into_iter().flatten() {
                 list.permissions.insert(permission.clone());
+                let (name, permission) = (name.clone(), permission.clone());
                 needs.push(Use {
-                    part: (effect, part),
-                    permission: permission.clone(),
+                    name,
+                    permission,
                     place,
                 });
             }
@@ -408,19 +435,11 @@ impl<'a> Scripts<'a> {
     }
 
     fn lacks(&self, (effect, part): (Id, usize), place: Spot, who: &str) -> String {
-        let name = self.shown(effect, part);
-        let decl = &self.typed.decls[effect];
-        let nobody =
-            !self.doers.contains_key(&effect) && self.typed.files[decl.file].from != From::Language;
-        let (why, fix) = if nobody {
-            let fix = format!("add a plugin that says `answer {}`", decl.name);
-            (format!("No plugin does the work of `{name}`"), fix)
-        } else {
-            let fix = format!(
-                "write `if has {name} {{ .. }} else {{ .. }}` around it. When nobody uses {who} any more, take it out of `release/builds`"
-            );
-            (format!("`{name}` isn't in {who} of the app"), fix)
-        };
+        let name = native::shown_part(self.typed, effect, part);
+        let why = format!("`{name}` isn't in {who} of the app");
+        let fix = format!(
+            "write `if has {name} {{ .. }} else {{ .. }}` around it. When nobody uses {who} any more, take it out of `release/builds`"
+        );
         self.with_fix(place, &why, &fix)
     }
 
@@ -435,7 +454,7 @@ impl<'a> Scripts<'a> {
         let (_, needs) = self.compile(now, "the new build").map_err(one)?;
         let mut missing: BTreeMap<&str, String> = BTreeMap::new();
         for need in &needs {
-            let (name, permission) = (self.shown(need.part.0, need.part.1), &*need.permission);
+            let (name, permission) = (&need.name, &*need.permission);
             if !manifest.permissions.contains(permission) {
                 missing.entry(permission).or_insert_with(|| {
                     let why = format!(
@@ -484,7 +503,7 @@ impl Kept {
         let lists = |name: &str| -> Result<Vec<PathBuf>> {
             let folder = folder.join(name);
             let all = if folder.is_dir() {
-                files_in(&folder)?
+                native::files_in(&folder).map_err(one)?
             } else {
                 vec![]
             };
@@ -580,19 +599,4 @@ fn write(path: &Path, bytes: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(Path::new(""));
     let written = fs::create_dir_all(folder).and_then(|()| fs::write(path, bytes));
     written.map_err(|error| at(path, error))
-}
-
-/// All files below a folder, in order. What the system adds by itself doesn't count.
-fn files_in(folder: &Path) -> Result<Vec<PathBuf>> {
-    let mut all = vec![];
-    for entry in fs::read_dir(folder).map_err(|error| at(folder, error))? {
-        let path = entry.map_err(|error| at(folder, error))?.path();
-        if path.is_dir() {
-            all.extend(files_in(&path)?);
-        } else if path.file_name().is_some_and(|name| name != ".DS_Store") {
-            all.push(path);
-        }
-    }
-    all.sort();
-    Ok(all)
 }
