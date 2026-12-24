@@ -1619,6 +1619,9 @@ fn profile_says_what_takes_the_time() {
         line.unwrap().contains("  40000 times  a.drip:12  "),
         "{shown}"
     );
+    let (_, ops) = shown.split_once("By instruction, ").expect("a part");
+    let rest = ops.lines().find(|it| it.ends_with("  RemIK")).unwrap();
+    assert!(rest.contains("  40000 times  "), "{shown}");
 
     let (code, shown) = run(&[]);
     assert_eq!(code, 0, "{shown}");

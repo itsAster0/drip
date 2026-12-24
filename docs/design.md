@@ -216,6 +216,8 @@ What fewer instructions gave, in an earlier trial on another machine:
 "Compiled" is Blood, another compiled language. Compare times only within one table. The programs are in
 [trials](../trials).
 
+What real scripts take, and which improvements came of it, is in [speed.md](speed.md).
+
 ### Hot code
 
 In this order, and only after a measurement: better instructions, plain Rust, Rust with SIMD by hand, C, assembly.
