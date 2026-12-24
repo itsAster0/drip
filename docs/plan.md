@@ -247,7 +247,7 @@ is measured from the first build on, so that a jump is seen.
 - [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [x] `log` and `span` on the console of `drip`. `timeout` in the library. `Language.fill`
 - [x] [The effects `Log` and `Bugs`](native.md#the-log-and-bugs)
-- [ ] The engine without a screen, for a job
+- [x] [The engine without a screen](native.md#an-engine-without-a-screen), for a job
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
 - [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
 - [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
@@ -294,9 +294,10 @@ What is decided in [open.md](open.md) for after version 1, in this order:
 
 - [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
 - [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
-- [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
-- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
-- [ ] [Warnings from plugins](open.md#warnings-from-plugins)
+- [x] Other stores behind `saved`, with [tests that every store has to pass](saved.md#another-store)
+- [ ] `Table` as a plugin
+- [x] `derive`, for [names that a plugin adds](open.md#names-that-a-plugin-adds) to a file: links, forms and sample data
+- [x] [Warnings from plugins](open.md#warnings-from-plugins)
 
 **Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test
 while the app goes on.

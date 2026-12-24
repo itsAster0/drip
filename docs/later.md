@@ -16,7 +16,7 @@ later breaks no code.
 | Editing a copy | `state draft = draft_of(profile)` with `changed`, `reset` and `commit`, and what to do when the original changed meanwhile | A screen that edits a saved record |
 | Short names for inputs | `sessions(attended:, total:)` for `sessions(attended: attended, total: total)` | Real code where it helps |
 | Records that are values | `value type Point { x: num, y: num }`, equal by what is inside, and nobody can change one | A case that an `enum` with one case, or a list, doesn't cover |
-| Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. [Why not now](#another-store-behind-saved) |
+| Another store behind `saved`, from a plugin | `store Synced with cloud_store(..)` in `app.drip`, then `saved(in: Synced)` | A plugin that needs it. The engine is ready for it. [Why not now](#another-store-behind-saved) |
 | A promise that a function only works things out | `pure fn percent(..)`. The compiler knows it already without the word, so this only stops a later change | A public function where that matters |
 | Types with a limit | `type Percent = new int where 0..100`, checked once where the value is made | The rules on records above. It's the same idea |
 | Looking into something that can be `nil` | `student.mentor?.name ?? "None"` | Real code where `if let` is too long |
@@ -186,15 +186,13 @@ Outings, Wrapped and Community are the apps to try them on, because each uses se
 
 ## Another store behind `saved`
 
-The owner's idea of 24 December 2026: the files of [saved.md](saved.md) as one store of several, as `Vault` is for secrets. After version 1, because:
+The owner's idea of 24 December 2026: the files of [saved.md](saved.md) as one store of several, as `Vault` is for secrets. **The engine's side is there:** [the interface,
+its promises, and one set of tests for every store](saved.md#another-store). Not there yet is `store Synced with cloud_store(..)` in `app.drip`, and the call that brings
+a plugin's store into the app on the phone. They wait for a plugin that needs them, because:
 
 - **SQLite gains nothing here.** All values are in memory, so nobody ever asks the store a question. Tables that are too large for that are a plugin with effects.
 - **A store that syncs is more than a store.** Two phones change the same value, and someone has to decide which wins. That belongs above `saved`: `on notes.changed` sends,
   and a `source` brings what others changed. It works today, and shows an error where there is one.
-- **Tests have one already**, in memory.
-
-It stays easy to add: the files know only keys and bytes, and nothing of the language. Any store must then keep three promises: the value is there before the first screen, an event is whole or not there,
-and no tap waits. A test for all stores comes with it, the one that stops the program at every point.
 
 ## One feature, many backends
 
@@ -207,7 +205,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 2 | Translations over the air | A plugin, all in Drip | Nothing. `Language.fill` works. See below |
 | 3 | Policies for sources | **Works today**, as a function | Nothing |
 | 4 | A place for a whole scope | After version 1 | It can't be a plugin. An app has few `saved`, so writing it at each is clear enough until one shows otherwise |
-| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | The engine runs a function of the app without a screen, in version 1. In a test, `Clock.move(2h)` runs what is due |
+| 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | [The engine runs a job without a screen](native.md#an-engine-without-a-screen), and in a test `Clock.move(2h)` runs what is due. The plugin that wakes the app is missing |
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
 | 8 | Counting what users do | A plugin: `Track.event("opened")` | Nothing any more: [effects that nobody waits for](spec.md#effects) work |

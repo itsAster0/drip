@@ -1,0 +1,67 @@
+// Links to a screen of the app, for tests of names that are made from a screen.
+
+/// `use links.to(Course) as course_link` gives `course_link.write(..)`, with the inputs of the screen, and `course_link.read(link)`.
+pub fn to(shape: Shape) -> text! {
+  if let .Screen(inputs, answer) = shape.kind {
+    for input in inputs {
+      if made_from(shape, input, "") == "" { fail("a link can't hold `{input.name}`, which is `{input.type}`") }
+    }
+    return "{write(shape, inputs)}\n{read(shape, inputs, answer)}"
+  }
+  fail("only a screen has a link")
+}
+
+fn write(shape: Shape, inputs: [ShapeField]) -> text {
+  let all = inputs.map(input => "{input.name}: {input.type}{if let it = input.default { " = {it}" } else { "" }}")
+  let parts = inputs.map(input => "{input.outside}=\{safe(\"\{{input.name}{if is_new(shape, input) { ".raw" } else { "" }}}\")}")
+  return "pub fn write({all.join(", ")}) -> text \{ \"{shape.name}?{parts.join("&")}\" }\n"
+}
+
+fn read(shape: Shape, inputs: [ShapeField], answer: text) -> text {
+  let lines = inputs.map(input => line(shape, input))
+  let names = inputs.map(.name)
+  return [
+    "pub fn read(link: text) -> Screen<{answer}>! \{"
+    "  let given = parts_of(link, \"{shape.name}\") else fail"
+    lines.join("\n")
+    "  return {shape.name}({names.join(", ")})"
+    "}"
+  ].join("\n")
+}
+
+fn line(shape: Shape, input: ShapeField) -> text {
+  let raw = if is_new(shape, input) { ".raw" } else { "" }
+  let end = if let it = input.default { " ?? ({it}){raw}" } else { " else \{ fail(\"`{input.name}` is missing\") }" }
+  let name = input.name
+  if input.type == "int" {
+    let first = if let it = input.default { "\"\{{it}}\"" } else { "\"\"" }
+    return "  let {name} = (given[\"{input.outside}\"] ?? {first}).int() else \{ fail(\"`{name}` isn't a number\") }"
+  }
+  return "  let {name}_given = given[\"{input.outside}\"]{end}\n  let {name} = {made_from(shape, input, "{name}_given")}"
+}
+
+fn is_new(shape: Shape, input: ShapeField) -> bool {
+  return if let .New(of) = shape.types[input.type] ?? .Other { of == "text" } else { false }
+}
+
+/// Nothing for what can't be read from a text.
+fn made_from(shape: Shape, input: ShapeField, it: text) -> text {
+  if is_new(shape, input) { return "{input.type}({it})" }
+  if ["text", "int"].has(input.type) { return "({it})" }
+  return ""
+}
+
+fn safe(value: text) -> text { value.split("%").join("%25").split("&").join("%26").split("=").join("%3D") }
+
+fn plain(value: text) -> text { value.split("%3D").join("=").split("%26").join("&").split("%25").join("%") }
+
+fn parts_of(link: text, to: text) -> [text: text]! {
+  let halves = link.split("?")
+  if halves[0] != to || halves.len != 2 { fail("this link goes somewhere else") }
+  var all: [text: text] = [:]
+  for part in halves[1].split("&") {
+    let sides = part.split("=")
+    if sides.len == 2 { all[sides[0]] = plain(sides[1]) }
+  }
+  return all
+}

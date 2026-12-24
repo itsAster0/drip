@@ -1,0 +1,284 @@
+Programs that use the plugin `careful`, what it warns about, and what `drip fix` changes. Written with DRIP_WRITE=1, and then read.
+
+=== a text that is written out, and an input that is left out
+use careful
+fn main() -> text { careful.day("YYYY") }
+fn a() -> text { careful.day() }
+fn b(pattern: text) -> text { "{careful.day(pattern)}{careful.day("dd {pattern}")}{careful.day("yyyy")}" }
+--- gives
+app:2:33: warning careful/1: `YYYY` is the year of the week
+  2 | fn main() -> text { careful.day("YYYY") }
+    |                                 ^^^^^^
+  Fix: write `"yyyy"`
+app:3:18: warning careful/2: This has no year
+  3 | fn a() -> text { careful.day() }
+    |                  ^^^^^^^^^^^^^
+  Fix: write `pattern: "dd.MM.yyyy"`
+fixed: fn main() -> text { careful.day("yyyy") }
+
+=== another name for what is used, or only words
+use careful
+fn main() -> text { "{careful.today()} {careful.now("CET")}" }
+--- gives
+app:2:23: warning careful/3: `today` goes away in the next version
+  2 | fn main() -> text { "{careful.today()} {careful.now("CET")}" }
+    |                       ^^^^^^^^^^^^^^^
+  Fix: write `careful.this_day`
+app:2:41: warning careful/3: `now` goes away in the next version
+  2 | fn main() -> text { "{careful.today()} {careful.now("CET")}" }
+    |                                         ^^^^^^^^^^^^^^^^^^
+  Fix: use `this_day` and write the time behind it
+fixed: fn main() -> text { "{careful.this_day()} {careful.now("CET")}" }
+
+=== all that can be written out
+use careful
+let zone = "CET"
+fn main() -> int { careful.all(-3, 5, true, 90s, "a \"b\" \{c}", .Small) }
+fn a() -> int { careful.all(g: [1], a: 1 + 1, b: -2.5, c: !true, d: 1m + 1s, e: nil, f: .Large, h: "secret") }
+fn b(size: careful.Size) -> int { careful.all(zone.len, 1.0, c: false, 2ms, zone, size) }
+--- gives
+app:3:20: warning careful/9: all<>(a int -3, b num 5, c true, d 90000ms, e text a "b" {c}, f .Small, g -, h -)
+  3 | fn main() -> int { careful.all(-3, 5, true, 90s, "a \"b\" \{c}", .Small) }
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app:4:17: warning careful/9: all<>(a ?, b num -2.5, c ?, d ?, e nil, f .Large, g ?, h text secret)
+  4 | fn a() -> int { careful.all(g: [1], a: 1 + 1, b: -2.5, c: !true, d: 1m + 1s, e: nil, f: .Large, h: "secret") }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app:5:35: warning careful/9: all<>(a ?, b num 1, c false, d 2ms, e ?, f ?, g -, h -)
+  5 | fn b(size: careful.Size) -> int { careful.all(zone.len, 1.0, c: false, 2ms, zone, size) }
+    |                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+=== types, parts, screens, behaviours and words
+use careful
+type Mark { name: text }
+fn main() { go(careful.Settings(2)) }
+fn a(mark: Mark) -> int { careful.keep(mark) + careful.keep([1: "a"]) + careful.keep(nil ?? mark) }
+fn b() -> careful.Account { careful.Account { user: "a", tries: 3 } }
+fn c(of: careful.Account) -> careful.Account { careful.Account { ..of, key: "b" } }
+fn d(name: text) -> [careful.Email] { [careful.Email("a@b"), careful.Email(name)] }
+view Page() {
+  careful.Chart()
+  careful.Chart(height: 20)
+  card {
+    careful.Shake(3)
+    text("a")
+  }
+}
+job Sync(every: 2h) { log("a") }
+--- gives
+app:3:16: warning careful/9: Settings<>(tab int 2)
+  3 | fn main() { go(careful.Settings(2)) }
+    |                ^^^^^^^^^^^^^^^^^^^
+app:4:27: warning careful/9: keep<app.Mark>(what ?)
+  4 | fn a(mark: Mark) -> int { careful.keep(mark) + careful.keep([1: "a"]) + careful.keep(nil ?? mark) }
+    |                           ^^^^^^^^^^^^^^^^^^
+app:4:48: warning careful/9: keep<[int: text]>(what ?)
+  4 | fn a(mark: Mark) -> int { careful.keep(mark) + careful.keep([1: "a"]) + careful.keep(nil ?? mark) }
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^
+app:4:73: warning careful/9: keep<app.Mark>(what ?)
+  4 | fn a(mark: Mark) -> int { careful.keep(mark) + careful.keep([1: "a"]) + careful.keep(nil ?? mark) }
+    |                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^
+app:5:29: warning careful/9: Account<>(user text a, key -, tries int 3)
+  5 | fn b() -> careful.Account { careful.Account { user: "a", tries: 3 } }
+    |                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app:6:48: warning careful/9: Account<>(user ?, key text b, tries ?)
+  6 | fn c(of: careful.Account) -> careful.Account { careful.Account { ..of, key: "b" } }
+    |                                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+app:7:40: warning careful/9: Email<>(raw text a@b)
+  7 | fn d(name: text) -> [careful.Email] { [careful.Email("a@b"), careful.Email(name)] }
+    |                                        ^^^^^^^^^^^^^^^^^^^^
+app:7:62: warning careful/9: Email<>(raw ?)
+  7 | fn d(name: text) -> [careful.Email] { [careful.Email("a@b"), careful.Email(name)] }
+    |                                                              ^^^^^^^^^^^^^^^^^^^
+app:9:3: warning careful/9: Chart<>(height -)
+  9 |   careful.Chart()
+    |   ^^^^^^^^^^^^^^^
+app:10:3: warning careful/9: Chart<>(height num 20)
+  10 |   careful.Chart(height: 20)
+     |   ^^^^^^^^^^^^^^^^^^^^^^^^^
+app:12:5: warning careful/9: Shake<>(far int 3)
+  12 |     careful.Shake(3)
+     |     ^^^^^^^^^^^^^^^^
+app:16:1: warning careful/9: job<>(name text Sync, every 7200000ms, run ?)
+  16 | job Sync(every: 2h) { log("a") }
+     | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+=== checks that go wrong are told once each
+use careful
+fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }
+fn a() -> int { careful.bug(3) }
+--- gives
+app:2:20: warning careful/0: Nobody looks at the uses of `careful.bug`: There is no item at this place of a list
+  2 | fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }
+    |                    ^^^^^^^^^^^^^^
+  careful:90:30: `with_bug` stopped here
+  90 |   return [UseWarning { code: none[of.inputs.len], message: "" }]
+     |                              ^^^^^^^^^^^^^^^^^^^
+  Fix: tell the author of `careful`, or write `ignore careful/0` in `app.drip`. Your code can be right
+app:2:54: warning careful/0: Nobody looks at the uses of `careful.endless`: It ran for too long
+  2 | fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }
+    |                                                      ^^^^^^^^^^^^^^^^^^
+  careful:96:18: `for_ever` stopped here
+  96 |   while n >= 0 { n = 1 }
+     |                  ^^^^^
+  Fix: tell the author of `careful`, or write `ignore careful/0` in `app.drip`. Your code can be right
+app:2:96: warning careful/0: Nobody looks at the uses of `careful.numberless`: the code of a warning is a number from 1 on
+  2 | fn main() -> int { careful.bug(1) + careful.bug(2) + careful.endless(1) + careful.endless(2) + careful.numberless(1) }
+    |                                                                                                ^^^^^^^^^^^^^^^^^^^^^
+  Fix: tell the author of `careful`, or write `ignore careful/0` in `app.drip`. Your code can be right
+
+=== what is ignored
+use careful
+ignore careful/3
+ignore careful/0 // The author knows it.
+fn main() -> text { "{careful.today()} {careful.bug(1)} {careful.day()}" }
+--- gives
+app:4:58: warning careful/2: This has no year
+  4 | fn main() -> text { "{careful.today()} {careful.bug(1)} {careful.day()}" }
+    |                                                          ^^^^^^^^^^^^^
+  Fix: write `pattern: "dd.MM.yyyy"`
+
+=== a change that would be a mistake isn't made, and the others are
+use careful
+fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(3) + careful.eager(4) + careful.eager(5) }
+fn a() -> text { careful.day("YYYY") }
+--- gives
+app:2:34: warning careful/4: One is too few
+  2 | fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(3) + careful.eager(4) + careful.eager(5) }
+    |                                  ^
+  Fix: write `"two"`
+app:2:53: warning careful/5: Two is too few
+  2 | fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(3) + careful.eager(4) + careful.eager(5) }
+    |                                                     ^
+app:2:72: warning careful/6: Three is too few and has two lines
+  2 | fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(3) + careful.eager(4) + careful.eager(5) }
+    |                                                                        ^
+  Fix: write `4`
+app:2:96: warning careful/7: There is no `m`
+  2 | fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(3) + careful.eager(4) + careful.eager(5) }
+    |                                                                                                ^^^^^^^^^^^^^^^^
+app:3:30: warning careful/1: `YYYY` is the year of the week
+  3 | fn a() -> text { careful.day("YYYY") }
+    |                              ^^^^^^
+  Fix: write `"yyyy"`
+fixed: fn main() -> int { careful.eager(1) + careful.eager(2) + careful.eager(4) + careful.eager(4) + careful.eager(5) }
+fixed: fn a() -> text { careful.day("yyyy") }
+
+=== not in a plugin, nor in what a plugin made
+use other
+use made.of(Mark) as marks
+type Mark { name: text }
+fn main() -> text { "{other.day()}{marks.day()}" }
+>>> other plugin
+use careful
+pub fn day() -> text { careful.day("YYYY") }
+>>> made plugin
+use careful
+pub fn of(shape: Shape) -> text { "pub fn day() -> text \{ careful.day(\"YYYY\") }" }
+--- gives
+
+
+=== nothing before the app is right
+use careful
+fn main() -> text { careful.day("YYYY") + 1 }
+--- gives
+app:2:21: E028: `+` doesn't join text
+  2 | fn main() -> text { careful.day("YYYY") + 1 }
+    |                     ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: write `"{careful.day("YYYY")}{1}"`
+fixed: fn main() -> text { "{careful.day("yyyy")}{1}" }
+
+=== a function that can't check uses
+fn main() -> int { a(1) + b(2) + c(3) }
+fn a(n: int) -> int checked by nobody { n }
+fn b(n: int) -> int checked by wrong { n }
+fn c(n: int) -> int checked by c { n }
+fn wrong(of: Use) -> text { of.name }
+--- gives
+app:2:32: E059: There is no function called `nobody` in this file
+  2 | fn a(n: int) -> int checked by nobody { n }
+    |                                ^^^^^^
+  Fix: write one such as `fn pattern(of: Use) -> [UseWarning] { }`
+app:3:32: E059: `wrong` can't check a use. It takes a `Use` and gives a `[UseWarning]`
+  3 | fn b(n: int) -> int checked by wrong { n }
+    |                                ^^^^^
+  app:5:4: it's declared here
+  5 | fn wrong(of: Use) -> text { of.name }
+    |    ^^^^^
+  Fix: write one such as `fn pattern(of: Use) -> [UseWarning] { }`
+app:4:32: E059: `c` can't check a use. It takes a `Use` and gives a `[UseWarning]`
+  4 | fn c(n: int) -> int checked by c { n }
+    |                                ^
+  app:4:4: it's declared here
+  4 | fn c(n: int) -> int checked by c { n }
+    |    ^
+  Fix: write one such as `fn pattern(of: Use) -> [UseWarning] { }`
+
+=== an app has checks of its own, and a plugin ignores nothing
+use strict
+use other
+fn main() -> int { other.twice(0) + strict.one() }
+>>> other
+pub fn twice(n: int) -> int checked by zero { n * 2 }
+fn zero(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Int(0) => [UseWarning { code: 1, message: "Twice nothing is nothing" }]
+    _ => []
+  }
+}
+>>> strict plugin
+ignore other/1
+pub fn one() -> int { 1 }
+--- gives
+strict:1:8: E059: Only the app turns warnings off, and not a plugin
+  1 | ignore other/1
+    |        ^^^^^
+  Fix: leave it out, and write it in the `app.drip` of an app
+
+=== a file of the app that checks its uses
+use other
+fn main() -> int { other.twice(0) + other.twice(1) }
+>>> other
+pub fn twice(n: int) -> int checked by zero { n * 2 }
+fn zero(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Int(0) => [UseWarning { code: 1, message: "Twice nothing is nothing" }]
+    _ => []
+  }
+}
+fn own() -> int { twice(0) }
+--- gives
+app:2:20: warning other/1: Twice nothing is nothing
+  2 | fn main() -> int { other.twice(0) + other.twice(1) }
+    |                    ^^^^^^^^^^^^^^
+
+=== where it can't stand
+enum Size checked by a { Small }
+--- gives
+app:1:22: E001: Nothing can be `checked by` a function here
+  1 | enum Size checked by a { Small }
+    |                      ^
+  Fix: write it at a `fn`, a `view`, a `behavior`, a `screen` or a `type`
+
+=== a line that can't be read
+ignore W03
+--- gives
+app:1:8: E001: Only a warning of a plugin can be ignored
+  1 | ignore W03
+    |        ^^^
+  Fix: see `drip explain W03`, which says what to write instead
+
+=== the same without a number
+ignore careful
+--- gives
+app:1:8: E001: Only a warning of a plugin can be ignored
+  1 | ignore careful
+    |        ^^^^^^^
+  Fix: write the code that the warning shows, as in `ignore http/1`
+
+=== the same without `by`
+fn a() checked wrong { }
+--- gives
+app:1:16: E001: Expected `by`, but found `wrong`
+  1 | fn a() checked wrong { }
+    |                ^^^^^
+  Fix: write `checked by` and the function that looks at each use

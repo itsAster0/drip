@@ -5,8 +5,8 @@ use drip_code::border::{APP, Cell, Interpreter, Value};
 use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
 use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
-use drip_engine::live::{End, Live, Out, Outside, Watch, Why, take_older};
-use drip_engine::saved::{Memory, Saved, ToyVault};
+use drip_engine::live::{End, Live, Out, Outside, Watch, Why, Word, take_older};
+use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
     Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
@@ -102,9 +102,9 @@ fn shown(time: Duration) -> String {
 }
 
 /// Starts an event of the app, and gives its task.
-fn event(live: &mut Live<Vm>, said: &mut Said, start: u32) -> Option<u64> {
+fn event(live: &mut Live<Vm>, said: &mut Said, scope: u64, start: u32) -> Option<u64> {
     let before = said.outs.len();
-    live.event(said, APP, start, vec![]);
+    live.event(said, scope, start, vec![]);
     match said.outs.get(before) {
         Some(Out::Began { task, .. }) => Some(*task),
         _ => None,
@@ -256,7 +256,7 @@ pub fn run_test(
     time: &mut impl Time,
     seen: &mut Seen,
 ) -> Outcome {
-    let files = Memory::default();
+    let files = Pretend::new(0);
     let open = || {
         Saved::in_memory(&files, ToyVault::new(1))
             .expect("memory has no trouble and the files are whole")
@@ -285,6 +285,54 @@ pub fn run_test(
     }
     let saved = (!earlier.is_empty()).then(open);
     once(module.clone(), start, limits, time, &mut now, saved, seen)
+}
+
+/// A word of the app that wants to run again and again, such as `job Sync(every: 2h) { }`. The name of the field `every` says so, because the
+/// record belongs to the plugin. On a phone the native half of that plugin reads the same field.
+struct Due {
+    word: Word,
+    start: u32,
+    every: Duration,
+    at: Duration,
+}
+
+/// The jobs in a test, which `Clock.move` runs when they are due. One at a time, as on a phone.
+#[derive(Default)]
+struct Jobs {
+    all: Vec<Due>,
+    /// The task of the one that runs.
+    runs: Option<u64>,
+}
+
+impl Jobs {
+    /// Those in a scope are there as long as it's open. Each counts from when it came.
+    fn look(&mut self, live: &mut Live<Vm>, said: &mut Said, now: Duration) {
+        let words = live.words(said);
+        self.all.retain(|due| words.contains(&due.word));
+        for word in words {
+            let every = word.fields.iter().find_map(|field| match field {
+                (name, Value::Int(time)) if name == "every" => u64::try_from(*time).ok(),
+                _ => None,
+            });
+            let every = every.filter(|it| *it > 0).map(Duration::from_millis);
+            if let (Some(every), Some(start)) = (every, word.start)
+                && !self.all.iter().any(|due| due.word == word)
+            {
+                self.all.push(Due {
+                    word,
+                    start,
+                    every,
+                    at: now + every,
+                });
+            }
+        }
+    }
+
+    /// The one that is due first until then.
+    fn next(&mut self, until: Duration) -> Option<&mut Due> {
+        let all = self.all.iter_mut().filter(|due| due.at <= until);
+        all.min_by_key(|due| due.at).filter(|_| self.runs.is_none())
+    }
 }
 
 /// Runs one start of an app.
@@ -317,7 +365,7 @@ fn once(
     let mut own = None;
     if !said.outs.contains(&Out::BadFirst) {
         live.tick(&mut said, time.now(*now));
-        own = event(&mut live, &mut said, start);
+        own = event(&mut live, &mut said, APP, start);
     }
     // Time only goes on while everything waits, so the order never depends on how fast this computer is.
     let mut timers = Timers::default();
@@ -329,6 +377,11 @@ fn once(
     let mut answered = 0;
     let mut scopes: HashMap<u64, String> = HashMap::new();
     let mut window = Window::default();
+    let mut jobs = Jobs::default();
+    // `drip run` has no clock that moves.
+    if seen.want != Want::Start {
+        jobs.look(&mut live, &mut said, *now);
+    }
     live.deliver(&mut said, &Window::begins())
         .expect("a window has a size");
     loop {
@@ -402,6 +455,10 @@ fn once(
                 continue;
             }
             match out {
+                Out::Opened { .. } | Out::Closed { .. } if seen.want != Want::Start => {
+                    jobs.look(&mut live, &mut said, *now);
+                }
+                Out::Ended { task, .. } if jobs.runs == Some(task) => jobs.runs = None,
                 Out::Ended { task, .. } if own == Some(task) => return Outcome::Stopped,
                 Out::Ended { task, end } => {
                     let event = events.values_mut().find(|it| it.0 == task);
@@ -431,6 +488,10 @@ fn once(
                             files.flush().expect("memory has no trouble");
                         }
                         return Outcome::Gave(inputs);
+                    }
+                    // A job is over. One that failed is tried again on a phone, and here the next time that it's due.
+                    ("word.done" | "word.failed", _) => {
+                        live.answer(&mut said, call, vec![]);
                     }
                     ("Clock.now", _) => {
                         let now = Value::Int(time.now(*now));
@@ -504,7 +565,7 @@ fn once(
                     (EVENT, _) => {
                         meter.begin(&live, call, "event { }".into());
                         let start = live.vm.name(EVENT);
-                        if let Some(task) = event(&mut live, &mut said, start) {
+                        if let Some(task) = event(&mut live, &mut said, APP, start) {
                             events.insert(call, (task, false));
                         }
                         timers.quiet(call, *now);
@@ -524,12 +585,23 @@ fn once(
             see(&live, &window, seen);
             return Outcome::Stopped;
         };
+        let due = jobs.next(next.max(*now)).map(|due| {
+            let at = due.at.max(*now);
+            // On a phone that slept too, it runs once for all the times that it missed.
+            due.at = at + due.every;
+            (at, due.word.scope, due.start)
+        });
+        let next = due.map_or(next, |it| it.0);
         if !time.sleep(next.saturating_sub(*now)) {
             return Outcome::TooLong;
         }
         *now = next.max(*now);
         said.made_up = time.made_up(*now);
         live.tick(&mut said, time.now(*now));
+        if let Some((_, scope, start)) = due {
+            jobs.runs = event(&mut live, &mut said, scope, start);
+            continue;
+        }
         let call = timers.over(*now).expect("it was due next");
         if asked.contains_key(&call) {
             draw(&mut live, &mut said, &mut window, &mut meter);

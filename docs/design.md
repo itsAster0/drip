@@ -330,7 +330,7 @@ screen WhyWeAsk(want: Want) -> bool {
 - `Permission.state(Camera.scan)` gives `.Allowed`, `.NotYet` or `.Blocked`, and `Permission.ask(Camera.scan)` asks early,
   such as on a welcome screen. That one shows only Android's question.
 - **Two calls at once ask once.** Those for something else wait until the first question is over. So `explain` can't itself call something
-  that needs a yes: it would wait for itself.
+  that needs a yes, and neither can a screen that it asks: it would wait for itself. `drip build` refuses that.
 - **What the user can refuse has to be able to fail.** `drip build` refuses a function without `!` that `plugin.drip` names for such a
   permission. The build knows which ones Android asks about.
 - An event or a native view asks nothing by itself, because there's no call that could wait. The script asks before, with a function of
@@ -344,6 +344,7 @@ screen WhyWeAsk(want: Want) -> bool {
 | An effect `Reason` instead of a line `permissions:` in `app.drip` | It needs no new syntax, and a plugin can bring it like everything else |
 | The build puts the question before the call | The plugin for the camera needs no code for it, and can't forget it |
 | The script says what Android is asked for, not the app build | So a new release is right about it, also in an older build. The build still refuses what its manifest lacks |
+| The build refuses an `explain` that needs a yes itself, and the phone doesn't let such a call through | Whoever writes the app sees it at once. On the phone only some users would ever get there, and the screen would explain a question without the question |
 | `Permission` is an effect of the language that the engine for Android answers | A plugin can take its place with `answer Permission` |
 
 ## Updates

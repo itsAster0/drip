@@ -30,7 +30,8 @@ pub enum Error {
 
 // Functions made from a type.
 
-/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it.
+/// What a type is made of. The function after `made by` gets one for each `T`, and writes a body for it. One in
+/// `use form.of(Outing) as outing` gets it too, and writes a file with names.
 pub type Shape {
   /// As the made code writes it, such as `trial.Mark` or `[trial.Mark]`
   name: text
@@ -48,6 +49,8 @@ pub enum ShapeKind {
   Map(key: text, of: text)
   Maybe(of: text)
   Private(of: text)
+  /// Only in `use links.to(Course) as course_link`, because it's no type. `answer` is the type that `ask` gives, or `nil`.
+  Screen(inputs: [ShapeField], answer: text)
   /// A function, a view or something that the engine owns
   Other
 }
@@ -62,6 +65,45 @@ pub type ShapeField {
 }
 /// The name of a value is empty when it has none.
 pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
+
+// Warnings from plugins.
+
+/// One use of something that is `checked by` a function. The function gets it and gives what to warn about.
+pub type Use {
+  /// Without its file: `job` for `background.job`
+  name: text
+  /// One for each `T`
+  types: [Shape]
+  /// All inputs or fields, in their order
+  inputs: [UseInput]
+}
+pub type UseInput { name: text, value: UseValue }
+/// What is written at an input
+pub enum UseValue {
+  /// It isn't written out: it's a name, or has to be worked out.
+  Unknown
+  /// The default counts.
+  LeftOut
+  Nil
+  Bool(value: bool)
+  Int(value: int)
+  Num(value: num)
+  Text(value: text)
+  Duration(value: duration)
+  /// A case of an `enum`, such as `Middle`
+  Case(name: text)
+}
+pub type UseWarning {
+  /// Counted from 1. With 2, the plugin `http` warns as `http/2`.
+  code: int
+  message: text
+  /// The input to mark. Without it, that's the whole use.
+  input: text? = nil
+  /// What to do, in words
+  fix: text? = nil
+  /// The code that `drip fix` puts at the input. Without an `input` it's another name for what is used.
+  write: text? = nil
+}
 
 // Members.
 

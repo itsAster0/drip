@@ -275,6 +275,38 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         until("the end") { finishing }
     },
 
+    "jobs: one engine works with a screen and without one" to {
+        val app = DemoActivity.engine(runner.targetContext, "jobs")
+        val ends = java.util.concurrent.LinkedBlockingQueue<String>()
+        fun job(name: String, most: Long = 20_000) = app.job("jobs.$name", most, { ends += it }) { ends += "$name $it" }
+        fun end() = ends.poll(20, java.util.concurrent.TimeUnit.SECONDS)
+        shows("0 done")
+        job("Count")
+        same("Count null", end())
+        shows("1 done")
+        // The app is closed. The first of these waits until the engine of the screen has written everything.
+        restart {
+            for (name in listOf("Count", "Fails", "Never")) job(name)
+            same(listOf("Count null", "Fails no network", "Never the app has no such job now"), List(3) { end() })
+            job("Slow", 100)
+            same("Slow it took too long", end())
+            // The next one still runs when the user opens the app.
+            job("Slow")
+        }
+        shows("slow: begins")
+        press("Enough")
+        shows("slow: over")
+        shows("3 done")
+        same("Slow null", end())
+        // Leaving the app ends what runs, and the phone hears that it has to be done again.
+        restart()
+        shows("3 done")
+        job("Slow")
+        shows("slow: begins")
+        restart { same("Slow the app was closed", end()) }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
     "moves: what follows scrolling runs without the engine" to {
         val title = main { box("Fades") }
         val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }

@@ -835,6 +835,7 @@ A plugin is a package that others `use`. It can hold Drip code, native code (Rus
 | Blocks that read like keywords | A function whose last input is a block | `retry(3) { sync() }` |
 | Words that make a name | `pub word fn` | `job CheckForChanges(every: 2h) { }` |
 | Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
+| Names for a type or a screen of the app | A function that takes its `Shape` | `use form.of(Outing) as outing` |
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks, themes, a whole design system | `pub look` `pub theme` | `Theme.use(Paper)` |
 
@@ -846,8 +847,8 @@ with the engine use the same things**, so nothing is possible for them alone.
 ```
 // The plugin `http`: only what it looks like
 pub effect Http(host: text) {
-  get(url: text) -> Page!
-  post(url: text, form: private [text: text] = [:]) -> Page!
+  get(url: text, cookies: private text = "") -> Page!
+  post(url: text, form: private [text: text] = [:], cookies: private text = "") -> Page!
 }
 
 // The plugin `camera`
@@ -914,7 +915,7 @@ let check_for_changes = background.job("CheckForChanges", every: 2h) { sync() }
   works.
 - Inputs, body and result are checked like any other call. No plugin code changes the app's code.
 - Words work only at the top of a file or in a scope. They can't use effects or read state, so what they make is the same each
-  time. It goes into the release, so the phone finds its jobs before any script of the app runs.
+  time. It goes into the release, so the phone finds its jobs before any script of the app runs. [How they run](native.md#an-engine-without-a-screen).
 - A word counts only in files that `use` its plugin. When two plugins have the same one, `background.job`
   says which. A plugin can't take a word that the language has.
 - When the language gets a word that a plugin already had, files that use the plugin keep the plugin's.
@@ -951,6 +952,63 @@ fn line(mark: Mark) -> text { table.row(mark).join(" | ") }
 - The result is private when something in an input can be, such as a field. In a function for any type, that is always so.
 - `cells` has no effects and no state, and a limit on steps and memory. So the same source always gives the same app. `fail` says at the call why a type doesn't fit.
 - `drip expand app.drip 'table.row<Mark>'` shows what was made, and a mistake in it shows it too.
+
+### Names made from a type
+
+What a plugin makes can need several names, and which ones depends on the type. Then the app gives it a name, and finds them behind that:
+
+```
+// In the plugin `sample`
+pub fn of(shape: Shape) -> text! {
+  if let .Record(fields) = shape.kind {
+    let parts = fields.map(field => "{field.name}: {value_of(field)}")
+    return "pub fn one(n: int) -> {shape.name} \{ {shape.name} \{ {parts.join(", ")} } }"
+  }
+  fail("only a record has samples")
+}
+
+fn value_of(field: ShapeField) -> text {
+  if field.type == "int" { "n" } else { "\"{field.name} \{n}\"" }
+}
+
+// In the app
+use sample.of(Mark) as marks
+
+let two = [marks.one(1), marks.one(2)]
+```
+
+- **`of` runs while the app is built and writes a file.** What is `pub` in it is there as `marks.one`. The name after `as` is for this file alone, like that of any `use`.
+- It's a `pub fn` that takes a `Shape` for each type in the brackets and gives a `text` or a `text!`. `use sample.of(..) as ..` doesn't bring the plugin's other names: that is `use sample`.
+- A screen can stand in the brackets as well. The `kind` of its `Shape` is `.Screen`, with its inputs and the type of its answer, so what it writes can say `go(app.Course(id))`.
+- The file has only `fn`, `type`, `enum`, `view` and `let`. It sees what the plugin's file sees, and the types and screens that it was made from, also without `pub`.
+- The rest is as for [functions made from a type](#functions-made-from-a-type): it's checked like code by hand, has the same limits, and is the same each time.
+- `drip expand app.drip marks` shows it.
+
+### Warnings from plugins
+
+A plugin can look at how its own things are used, and warn about it:
+
+```
+// Also in the plugin `background`
+pub word fn job(name: text, every: duration, run: () -> nil!) -> Job checked by often { Job { name, every, run } }
+
+fn often(of: Use) -> [UseWarning] {
+  match of.inputs[1].value {
+    .Duration(every) if every < 15m => [UseWarning { code: 1, input: "every", message: "Android starts a job every 15 minutes at most", write: "15m" }]
+    _ => []
+  }
+}
+```
+
+- **`often` gets each use of `job` in the app and gives what to warn about.** The app's author sees `warning background/1` at that input, and `drip fix` writes `15m` there.
+- `checked by` stands before the block of a `fn`, a `word fn`, a `view`, a `behavior`, a `screen` or a `type`, after `made by`, and at the end of a `type Id = new text`.
+- A `Use` has the `name`, a `Shape` for each `<T>` in `types`, and the `inputs` or fields in their order. The `value` of each is what is written there: `.Text`, `.Int`, `.Num`,
+  `.Bool`, `.Duration`, `.Case` with its name, or `.Nil`. It's `.LeftOut` when the default counts, and `.Unknown` for everything that has to be worked out.
+- `message` says what is wrong. `input` names the input to mark, `fix` says in words what to do, and `write` is what `drip fix` puts there. Without an `input` that is another name for what
+  was called.
+- **It's never an error**, and runs only in `drip check` and `drip fix`. When it has a bug or doesn't come to its end, that is the warning `background/0`.
+- A check is an ordinary function, so a `test` calls it with a `Use` of its own.
+- `ignore background/1` in `app.drip` turns a warning off for the whole app. The warnings of the language can't be turned off.
 
 ### Behaviours
 
@@ -1039,6 +1097,8 @@ test "a like without network goes back" {
 - **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
   first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
   [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
+- `Clock.move` also runs each `job` that is due, one at a time: whatever a [word](#words-that-make-a-name) made with a function in it and a field
+  `every`. One that fails is tried again when it's due the next time.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing
@@ -1130,17 +1190,17 @@ instruction at build time, which changes speed only.
 `let` `var` `fn` `return` `if` `else` `match` `for` `in` `while` `break` `continue` `true` `false` `nil`
 `fail`
 
-30 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
+35 more mean something only in their place, such as at the start of a line and before a name. Anywhere else
 they are ordinary names, so `let key = 1` is fine. Any word can name an input, as in `t.date(in: zone)`:
 
 | For | Words |
 |---|---|
-| Files and functions | `use` `pub` `single` |
+| Files and functions | `use` `as` `pub` `single` |
 | Types | `type` `enum` `key` `private` `new` |
 | State and events | `state` `saved` `source` `fresh` `keep` `was` `scope` `on` `undo` |
 | Screens | `screen` `view` `look` `theme` `from` `behavior` |
 | The phone | `effect` `answer` `with` `needs` `has` |
-| Plugins | `word` |
+| Plugins | `word` `made` `by` `checked` `ignore` |
 | Tests | `test` |
 
 A word is in the language only when the compiler has to know about it. The rest are built-in functions,

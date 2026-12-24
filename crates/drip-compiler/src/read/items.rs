@@ -13,11 +13,33 @@ impl Reader<'_> {
         if public {
             self.bump();
         }
+        self.checker = None;
         let kind = self.nested(Self::item_kind)?;
+        let checker = self.checker.take();
+        if let Some(checker) = &checker {
+            let good = matches!(
+                kind,
+                ItemKind::Fn(_)
+                    | ItemKind::View(_)
+                    | ItemKind::Behavior(_)
+                    | ItemKind::Screen(_)
+                    | ItemKind::Type(_)
+            );
+            if !good {
+                let fix = "write it at a `fn`, a `view`, a `behavior`, a `screen` or a `type`";
+                self.error_at(
+                    checker.span,
+                    "Nothing can be `checked by` a function here",
+                    fix,
+                );
+            }
+        }
         if public {
             let private = matches!(
                 kind,
                 ItemKind::Use(_)
+                    | ItemKind::UseMade(_)
+                    | ItemKind::Ignore(_)
                     | ItemKind::Needs(_)
                     | ItemKind::Answer { .. }
                     | ItemKind::On(_)
@@ -37,6 +59,7 @@ impl Reader<'_> {
             doc,
             public,
             kind,
+            checker,
             span: self.span(start),
         })
     }
@@ -54,8 +77,13 @@ impl Reader<'_> {
         match word {
             "use" if named => {
                 self.bump();
-                Ok(ItemKind::Use(self.lower("a file or a plugin")?))
+                let file = self.lower("a file or a plugin")?;
+                if self.kind() == Kind::Dot {
+                    return self.use_made(file);
+                }
+                Ok(ItemKind::Use(file))
             }
+            "ignore" if next == Kind::Name && self.ahead(2) != Kind::ParenOpen => self.ignore(),
             "needs" if named => {
                 self.bump();
                 Ok(ItemKind::Needs(
@@ -145,6 +173,73 @@ impl Reader<'_> {
                 _ => Err(self.expected("a declaration, such as `fn` or `screen`")),
             },
         }
+    }
+
+    /// The rest of `use form.of(Outing) as outing`.
+    fn use_made(&mut self, file: Name) -> Res<ItemKind> {
+        let example = format!("use {}", file.text);
+        self.tighten();
+        self.bump();
+        self.tighten();
+        let maker = self.lower("a function")?;
+        if self.kind() != Kind::ParenOpen {
+            let message = format!("`use` brings a whole file, and not only `{}`", maker.text);
+            let fix = format!("write `{example}` and then `{}.{}`", file.text, maker.text);
+            return Err(self.error_at(maker.span, message, &fix));
+        }
+        self.tighten();
+        let (open, errors) = (self.at, self.errors.len());
+        let of = self.list(Kind::ParenClose, Self::ty);
+        let brackets = self.span(open);
+        let example = format!("{example}.{}(..) as name", maker.text);
+        if of.is_empty() && self.errors.len() == errors {
+            let message = "There is no type or screen here to make something from";
+            let fix = format!("write it in the brackets of `{example}`");
+            self.error_at(brackets, message, &fix);
+        }
+        if !self.is("as") {
+            let found = self.found();
+            let message = format!("Expected `as` and a name for what is made, but found {found}");
+            return Err(self.error(message, &format!("write `{example}`")));
+        }
+        self.bump();
+        let name = self.lower("what is made")?;
+        Ok(ItemKind::UseMade(UseMade {
+            file,
+            maker,
+            of,
+            name,
+        }))
+    }
+
+    /// `ignore http/1`
+    fn ignore(&mut self) -> Res<ItemKind> {
+        const FIX: &str = "write the code that the warning shows, as in `ignore http/1`";
+        self.bump();
+        let plugin = self.name("the plugin that warns")?;
+        if self.kind() != Kind::Slash {
+            let fix = if plugin.text.starts_with(|c: char| c.is_ascii_uppercase()) {
+                format!(
+                    "see `drip explain {}`, which says what to write instead",
+                    plugin.text
+                )
+            } else {
+                FIX.to_string()
+            };
+            let message = "Only a warning of a plugin can be ignored";
+            return Err(self.error_at(plugin.span, message, &fix));
+        }
+        self.tighten();
+        self.bump();
+        self.tighten();
+        let code = (self.kind() == Kind::Int).then(|| self.text(self.at).parse().ok());
+        let Some(code) = code.flatten() else {
+            let found = self.found();
+            let message = format!("Expected the number of a warning, but found {found}");
+            return Err(self.error(message, FIX));
+        };
+        self.bump();
+        Ok(ItemKind::Ignore(Ignore { plugin, code }))
     }
 
     /// Words from other languages, before a name.
@@ -451,7 +546,9 @@ impl Reader<'_> {
             let (generics, inputs) = (r.generics()?, r.inputs(false)?);
             let (result, within) = (r.result()?, r.within()?);
             let start = r.at;
-            Ok((name, generics, inputs, result, within, r.maker()?, start))
+            let maker = r.maker()?;
+            r.checked_by()?;
+            Ok((name, generics, inputs, result, within, maker, start))
         })?;
         let written = head.as_ref().is_none_or(|it| it.5.is_none());
         let written = written.then(|| self.block(Place::Function, false));
@@ -500,6 +597,24 @@ impl Reader<'_> {
         self.lower("a function").map(Some)
     }
 
+    /// `checked by pattern`, which is kept for the whole of what is being read.
+    fn checked_by(&mut self) -> Res<()> {
+        if !self.is("checked") {
+            return Ok(());
+        }
+        self.bump();
+        if !self.is("by") {
+            let found = self.found();
+            return Err(self.error(
+                format!("Expected `by`, but found {found}"),
+                "write `checked by` and the function that looks at each use",
+            ));
+        }
+        self.bump();
+        self.checker = Some(self.lower("a function")?);
+        Ok(())
+    }
+
     fn result(&mut self) -> Res<Option<Ty>> {
         if self.kind() == Kind::Colon {
             return Err(self.error(
@@ -528,12 +643,15 @@ impl Reader<'_> {
                 return Err(self.error("A type can't be a second name for another type", &fix));
             }
             self.bump();
+            let kind = TypeKind::New(self.ty()?);
+            self.checked_by()?;
             return Ok(ItemKind::Type(Type {
                 name,
                 generics,
-                kind: TypeKind::New(self.ty()?),
+                kind,
             }));
         }
+        self.checked_by()?;
         if self.kind() == Kind::ParenOpen {
             let fix = format!("write `type {} {{ name: text }}`", name.text);
             return Err(self.error("The fields of a type go in `{ }`", &fix));
@@ -553,6 +671,8 @@ impl Reader<'_> {
         self.bump();
         let name = self.capital("an enum")?;
         let generics = self.generics()?;
+        // Not allowed, which is said once all of it is read.
+        self.checked_by()?;
         if self.kind() != Kind::BraceOpen {
             return Err(self.expected("the cases in `{ }`"));
         }
@@ -657,6 +777,7 @@ impl Reader<'_> {
             } else {
                 None
             };
+            r.checked_by()?;
             Ok((name, inputs, result, within, needs))
         })?;
         let body = self.block(Place::View, false)?;
@@ -675,7 +796,7 @@ impl Reader<'_> {
         self.bump();
         // The parts of a kit are views in lower case, such as `card`, so any name is right.
         let head = self.attempt(|r| {
-            Ok((
+            let head = (
                 r.name("the name of a view")?,
                 r.generics()?,
                 r.inputs(true)?,
@@ -688,7 +809,9 @@ impl Reader<'_> {
                     }
                     _ => r.within()?,
                 },
-            ))
+            );
+            r.checked_by()?;
+            Ok(head)
         })?;
         let body = self.block(Place::View, false)?;
         let (name, generics, inputs, within) = head.ok_or(Stop)?;
@@ -703,7 +826,11 @@ impl Reader<'_> {
 
     fn behavior(&mut self) -> Res<ItemKind> {
         self.bump();
-        let head = self.attempt(|r| Ok((r.capital("a behaviour")?, r.inputs(false)?)))?;
+        let head = self.attempt(|r| {
+            let head = (r.capital("a behaviour")?, r.inputs(false)?);
+            r.checked_by()?;
+            Ok(head)
+        })?;
         let body = self.block(Place::Behavior, false)?;
         let (name, inputs) = head.ok_or(Stop)?;
         Ok(ItemKind::Behavior(Behavior { name, inputs, body }))

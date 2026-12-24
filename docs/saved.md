@@ -172,6 +172,42 @@ without the sync, and a loss of power would bring it back. Memory chips can keep
 phone's own encryption helps against that. `clear_cache` removes the `cache` file before anything else, so it needs no
 space. It doesn't wait for earlier events, so after a crash it can be done while they are lost.
 
+## Another store
+
+These files are one [`Store`](../crates/drip-engine/src/saved.rs) of several. A plugin can bring its own in Rust, and `Saved::with(store, vault)` keeps the
+values there. It gets keys and bytes and nothing of the language, and what is private comes sealed.
+
+**Every store keeps the same promises**, because an app can't be written for a store that loses other things:
+
+- Opening it gives every value, before the first screen.
+- What one `write` brings is there as a whole at the next start, or not at all. Each value keeps its place and whether it's private.
+- After an error nothing is lost. The next call writes what is missing too, also when it brings nothing new.
+- After `write` and `sync` went well, no loss of power takes it. Until then it can take the last events, but never one from the middle.
+- After `forget`, no file has the old bytes. Clearing the cache makes room first, so it works on a full disk.
+- When the phone clears the cache, or a backup brings only the folder of `Files`, the rest is still there.
+- Damaged bytes never become a value that wasn't there, and saving goes on after them.
+- Nothing it does lets a tap wait: it runs on the thread that writes.
+
+[`promises::check`](../crates/drip-engine/src/saved/promises.rs) tries them all. A test of the plugin is one line, and takes about 10 seconds:
+
+```rust
+promises::check(MyStore::open);
+```
+
+For that the store takes three folders, as `[impl Disk; 3]`. On a phone each is a `Folder`, in the test a `Pretend`, which stops the store at every step, takes the power away and
+damages every byte. [stores.rs](../crates/drip-engine/tests/stores.rs) has a small one that writes whole files. It keeps every promise, but takes longer the more an app saves.
+
+| Decision | Reason |
+|---|---|
+| The engine's files, those of `drip test` and those of a plugin pass the same tests | So the interface is enough, and an app behaves the same on all of them |
+| `drip test` keeps its values with the engine's files, on a disk in memory | A store of its own for tests could be right where the real one is wrong |
+| A store writes through `Disk` | Otherwise no test could stop it in the middle. A database with files of its own can't be tried like this. It has to bring its own proof |
+| A store has all values in memory | The first screen needs them, and the engine never asks for a single one. The bytes are shared, so they count once |
+| `private` is sealed before a store sees it | A mistake in a plugin can't show a password |
+| The disk and the tests are part of the engine's crate, and not only of its own tests | A plugin's tests need them. Nothing in an app calls them, so the build leaves them out |
+
+An app can't pick one in `app.drip` yet, and none that syncs is planned: [why](later.md#another-store-behind-saved).
+
 ## While a release is new
 
 A [new release](release.md#on-the-phone) can be undone until its first screen is there. So `hold` keeps every change in

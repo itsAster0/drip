@@ -88,6 +88,8 @@ pub struct App {
     pub(crate) languages: Vec<Language>,
     /// The function that was made for a function and its types. Filled in by [`crate::check_and_make`].
     pub(crate) made: HashMap<(Id, Vec<Type>), Id>,
+    /// What looks at the uses of a declaration, for those that are `checked by` a function.
+    pub(crate) checked_by: HashMap<Id, Id>,
     /// Functions for any type that call one that is made with a `T` of theirs. So it makes a difference for them whether that is a
     /// `duration` or an `int`.
     pub(crate) exact: HashSet<Id>,

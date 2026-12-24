@@ -132,9 +132,28 @@ The app in [samples/phone](../samples/phone/main.drip) has plugins that use noth
 
 | Plugin | Shows |
 |---|---|
-| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. Cookies are missing: a script can't say yet whose they are |
+| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. [Cookies](#cookies) are the script's |
 | [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
 | [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
+
+### Cookies
+
+A website that people sign in to answers with cookies, and wants to hear them again with each question.
+
+```
+let page = Http.post("/login", form: ["user": name, "password": password]) else fail
+let account = Account.open(name)
+account.cookies = page.cookies                       // `saved cookies: private text = ""` in the scope `Account`
+
+let marks = Http.get("/marks", cookies: cookies) else fail
+```
+
+- **The plugin keeps none.** An answer has those that came, together with those that were given with the question. A question without `cookies` sends none.
+- **They are private**, so the build lets them into no `log`, and what is `saved` of them is sealed. `Account.forget(name)` at signing out removes them.
+- What they look like is up to the plugin, so a script only hands them on. Which server and folder gets which one, and for how long, is in there.
+- One without a time of its own ends in a browser when that is closed. Here it stays as long as the script keeps the text.
+- When a server renews them with other pages too, keep those of the newest answer.
+- When a server sends the question on to another page of its own, that one gets the cookies that just came.
 
 ## Native views
 
@@ -191,11 +210,42 @@ The language has two effects that no script calls. An app says who answers them,
   what failed.
 - `drip run` and `drip test` don't call the answers. A test calls the function that the answer uses.
 
+## An engine without a screen
+
+A `job` of a plugin runs when the phone has time for it, also when nobody has opened the app. [`AppEngine`](../android/engine/AppEngine.kt) has
+the one engine of the app:
+
+```kotlin
+val engine = AppEngine({ Engine(context, Plugins(App(context))) }) { engine, phone -> engine.start(Updates(context, server), phone) }
+
+// The activity
+engine.open(this, phone)
+// Whatever Android wakes for the job
+engine.job("main.Sync") { why -> jobFinished(params, why != null) }
+```
+
+- **There is one engine at a time, so nothing `saved` has two owners.** With the app open, a job runs in its engine and the screen shows what it
+  changes. Otherwise an engine begins without an activity, and ends after its last job.
+- **When the user opens the app during a job**, the same engine goes on with the screen, and the job with it. Nothing is fetched twice, and
+  the user waits for nothing.
+- **When the user leaves the app during a job**, the job ends and is told as failed, so Android tries it again.
+- **Jobs run one after the other**, in the order in which they were asked for.
+- **`main` runs first, as at any start**, because it opens the scopes. It also names the first screen, but nothing draws that, so no `source` on it is
+  fetched. A job in a scope runs in each one that is open, and isn't there without one. `on App.active` waits for the user.
+- **A job has nine minutes**, or fewer when `most` says so. After that it ends like a task whose screen is gone. What it changed before
+  its last pause stays.
+- **`done` hears how it ended when all that was saved is on the disk**, because Android may end the app right after that. The reason can be a text of
+  the app, so it belongs in no log. A bug also goes to `Bugs`.
+- `app.activity` is `null` there, and `Permission.ask` says no at once. A plugin that needs a screen fails with `.Denied`.
+- **A job says nothing about a release**, good or bad: see [release.md](release.md#a-job-without-a-screen). It looks for no update either.
+- In a test, `Clock.move(2h)` runs [the jobs that are due](spec.md#tests-and-tracing).
+
 ## What comes later fits in here
 
 - **`timeout`** ends a call like any other cancel, so plugins have nothing to do for it.
 - **`Language.fill`** gives a list of texts for a list of texts, which is an ordinary function with `T!`.
-- **An engine without a screen**, for jobs: `app.activity` is `null` there. A plugin that needs a screen fails with `.Denied`.
+- **Who wakes the app for a job:** a plugin such as `background`, with a service of Android. It asks for the words of the app, plans them,
+  and calls `AppEngine.job`. The engine has all that it needs for that, but no such plugin is written yet, and nothing gives it the words.
 
 ## Decisions
 
@@ -207,10 +257,13 @@ The language has two effects that no script calls. An app says who answers them,
 | A handle is the number of its call | It needs no counting, and it closes with the call |
 | No `enum` that can be an error, and nothing that the language keeps open | The room that they take isn't in the list of a release, so an update could change it unseen |
 | An `Image` is a path, and not a handle with a number | The plugin that made it knows best how long to keep it. Bytes in the engine would be there twice |
+| Cookies go through the script, and the plugin has no store for them | Only the script knows whose they are: two accounts can be open, and signing in begins before there is one. A store in the plugin would outlive signing out, and would need its own rules for backups and for what is private |
 | How values lie next to each other belongs to the version of the code | An app with older native code refuses a newer module. So a change of the layout needs a new version |
 | `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
 | Failures only with `Error` | Every plugin for an effect then fails for the same reasons |
 | `Log` can't be answered in Drip | Lines come in the middle of drawing and in first values, where nothing else may run. Each would be an event, and an answer that shows its state in a view with a `log` would never end |
 | Each bug is told once in a start | It ends every circle without a rule about what an answer may call, and a report twice says nothing new |
 | `Bugs` gives a text and no list of callers | It's what `drip bug` reads. The lines of the source aren't on the phone, and shouldn't be |
+| The app takes over the engine of a job, and doesn't end it first | A job may be in the middle of sending something. Ending it would leave open whether that arrived |
+| `main` runs before a job | Only `main` knows who is signed in. A second way to start an app would be one more thing to write and to get wrong |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |

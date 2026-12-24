@@ -6,7 +6,7 @@
 //! | `open` | main | Makes an engine and gives its number |
 //! | `run` | the engine's | Gets the module and the folders, and works until the engine ends. Calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`, and `verify` of `Updates.kt` |
 //! | `send` | main | Puts an event of the renderer into the queue and returns at once |
-//! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect |
+//! | `tell` | any | The same for what isn't from the renderer, such as the answer of an effect. Says whether an engine takes it |
 //! | `close` | main | Ends the engine. Its number isn't used again |
 //! | `look`, `piece`, `came` | one for the network | Begin to look for an update, take what the server sends, and say what is needed next. Call `wants` of `Updates.kt` |
 //!
@@ -99,7 +99,8 @@ fn folder(bytes: Vec<u8>) -> Result<PathBuf, String> {
 #[used]
 static MADE: &str = env!("DRIP_MADE");
 
-/// `parts` are the three folders for `saved`, and what `drip native` wrote into the Kotlin of the app, or nothing without plugins. With `updates` come those of [`Inside`]: the folder, the list and the second key.
+/// `parts` are the three folders for `saved`, what `drip native` wrote into the Kotlin of the app, or nothing without plugins, and nothing
+/// for an engine that begins without a screen. With `updates` come those of [`Inside`]: the folder, the list and the second key.
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Engine_run(
     env: Env,
@@ -116,12 +117,12 @@ extern "system" fn Java_drip_engine_Engine_run(
         let module = env.read_all(module)?;
         let parts = env.read_all(parts)?;
         const WRONG: &str = "the parts of `run`";
-        let (places, made, runs) = if updates.is_null() {
-            let [files, device, cache, made] = values::read_parts(&parts).ok_or(WRONG)?;
-            ([files, device, cache], made, Runs::Module(&module))
+        let (places, made, screen, runs) = if updates.is_null() {
+            let [files, device, cache, made, screen] = values::read_parts(&parts).ok_or(WRONG)?;
+            ([files, device, cache], made, screen, Runs::Module(&module))
         } else {
             let parts = values::read_parts(&parts).ok_or(WRONG)?;
-            let [files, device, cache, made, releases, list, second] = parts;
+            let [files, device, cache, made, screen, releases, list, second] = parts;
             let inside = Inside {
                 folder: folder(releases)?,
                 module,
@@ -129,7 +130,7 @@ extern "system" fn Java_drip_engine_Engine_run(
                 second,
                 verify: env.verify(updates)?,
             };
-            ([files, device, cache], made, Runs::Releases(inside))
+            ([files, device, cache], made, screen, Runs::Releases(inside))
         };
         if !made.is_empty() && made != MADE.as_bytes() {
             return Err("the plugins in Kotlin and this library come from two runs of `drip native`. Build both again".into());
@@ -145,6 +146,7 @@ extern "system" fn Java_drip_engine_Engine_run(
         engine::run(
             &inbox,
             runs,
+            !screen.is_empty(),
             &folders,
             vault,
             Plugins::new,
@@ -153,15 +155,12 @@ extern "system" fn Java_drip_engine_Engine_run(
     });
 }
 
-/// Puts the first bytes of a buffer into the queue.
-fn put(env: Env, number: i64, bytes: Object, size: i32, came: fn(Vec<u8>) -> Came) {
+/// Puts the first bytes of a buffer into the queue, and says whether an engine still takes them.
+fn put(env: Env, number: i64, bytes: Object, size: i32, came: fn(Vec<u8>) -> Came) -> bool {
     guard(env, || {
         let bytes = env.read(bytes, usize::try_from(size).unwrap_or(0))?;
-        if let Some(inbox) = find(number) {
-            inbox.send(came(bytes));
-        }
-        Ok(())
-    });
+        Ok(find(number).is_some_and(|inbox| inbox.send(came(bytes))))
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -182,8 +181,9 @@ extern "system" fn Java_drip_engine_Engine_tell(
     number: i64,
     news: Object,
     size: i32,
-) {
-    put(env, number, news, size, Came::News);
+) -> u8 {
+    // As Java writes a `Boolean`.
+    put(env, number, news, size, Came::News).into()
 }
 
 #[unsafe(no_mangle)]

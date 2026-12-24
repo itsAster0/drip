@@ -1,9 +1,9 @@
 //! Answers a question about one place in a file: which type is wanted there, which names fit, and what it may do. A place can
 //! also be for a type, a look or something of a theme.
 
-use crate::check::{Checker, Meaning, Node, Source, checker_for, read_all};
+use crate::check::{Checker, Meaning, Node, Source, read_with};
 use crate::error::Span;
-use crate::tree::FnKind;
+use crate::tree::{FnKind, ItemKind};
 use crate::typed::{Ability, DeclKind, Id, Type};
 
 /// What is known about a place.
@@ -49,7 +49,7 @@ pub(crate) fn is_hole(name: &str) -> bool {
 }
 
 /// `at` is a byte in the source of `file`. Gives nothing when no value can stand there.
-pub fn at(sources: &[Source], file: usize, at: usize) -> Option<Place> {
+pub fn at(sources: &[Source], file: usize, at: usize, run: crate::Runs) -> Option<Place> {
     let text = sources[file].text;
     let mut asked = sources.to_vec();
     let before = crate::read(text).errors.len();
@@ -64,8 +64,14 @@ pub fn at(sources: &[Source], file: usize, at: usize) -> Option<Place> {
     if let Some(filled) = &filled {
         asked[file].text = filled;
     }
-    let (trees, _) = read_all(&asked);
-    let mut checker = checker_for(&asked, &trees);
+    let (mut trees, _) = read_with(&asked, &[]);
+    let mut items = trees.iter().flat_map(|it| &it.items);
+    let mut written = vec![];
+    if items.any(|it| matches!(it.kind, ItemKind::UseMade(_))) {
+        written = crate::made::make_names(sources, run);
+        trees = read_with(&asked, &written).0;
+    }
+    let mut checker = Checker::new(&asked, &written, &trees);
     checker.probe = Some(Probe {
         file,
         at,

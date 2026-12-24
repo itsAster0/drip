@@ -103,6 +103,7 @@ class World(val runner: Runner, private val app: String?) {
         until("the end of the activity") { old.isDestroyed }
         between()
         activity = runner.open(app) as drip.demo.DemoActivity
+        renderer = main { activity.renderer }
         until("the window") { activity.window.decorView.hasWindowFocus() }
         SystemClock.sleep(400)
     }

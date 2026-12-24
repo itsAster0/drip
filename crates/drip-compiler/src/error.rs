@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fmt;
 
 /// A place in the source, in bytes.
@@ -32,8 +33,9 @@ pub struct Note {
 
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct Error {
-    /// `E001` for everything that can't be read. `drip explain` has something about each one.
-    pub code: &'static str,
+    /// `E001` for everything that can't be read. `drip explain` has something about each one. A warning of a plugin has the plugin's name in
+    /// it, as in `http/1`.
+    pub code: Cow<'static, str>,
     /// It builds all the same.
     pub warning: bool,
     /// Which of the checked files.

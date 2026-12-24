@@ -1,10 +1,8 @@
-//! The few things the store asks of a disk, so that tests can put a pretend one in its place.
+//! The few things a store asks of a disk, so that tests can put a pretend one in its place.
 
-use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Files in one folder, by name. What was written is only safe from a loss of power after `sync`, and a new name, a
 /// changed one or a removed one only after `sync_folder`.
@@ -22,60 +20,7 @@ pub trait Disk: Send + 'static {
     fn remove(&mut self, name: &str) -> io::Result<()>;
 }
 
-/// For tests on a computer: the files are only in memory, and stay there for as long as a copy of this does.
-#[derive(Clone, Default)]
-pub struct Memory(Arc<Mutex<BTreeMap<String, Vec<u8>>>>);
-
-impl Memory {
-    fn files(&self) -> MutexGuard<'_, BTreeMap<String, Vec<u8>>> {
-        self.0.lock().expect("nothing panics while it holds this")
-    }
-}
-
-impl Disk for Memory {
-    fn read(&self, name: &str) -> io::Result<Vec<u8>> {
-        let bytes = self.files().get(name).cloned();
-        bytes.ok_or_else(|| ErrorKind::NotFound.into())
-    }
-
-    fn names(&self) -> io::Result<Vec<String>> {
-        Ok(self.files().keys().cloned().collect())
-    }
-
-    fn create(&mut self, name: &str) -> io::Result<()> {
-        self.files().insert(name.into(), vec![]);
-        Ok(())
-    }
-
-    fn append(&mut self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        match self.files().get_mut(name) {
-            Some(file) => file.extend(bytes),
-            None => return Err(ErrorKind::NotFound.into()),
-        }
-        Ok(())
-    }
-
-    fn sync(&mut self, _: &str) -> io::Result<()> {
-        Ok(())
-    }
-
-    fn sync_folder(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-
-    fn rename(&mut self, from: &str, to: &str) -> io::Result<()> {
-        let mut files = self.files();
-        let file = files.remove(from).ok_or(ErrorKind::NotFound)?;
-        files.insert(to.into(), file);
-        Ok(())
-    }
-
-    fn remove(&mut self, name: &str) -> io::Result<()> {
-        let file = self.files().remove(name);
-        file.map(|_| ()).ok_or_else(|| ErrorKind::NotFound.into())
-    }
-}
-
+/// A real folder. It's made when it isn't there.
 pub struct Folder {
     path: PathBuf,
     /// The folder is new, so its own name isn't safe yet.

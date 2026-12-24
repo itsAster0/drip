@@ -1,9 +1,9 @@
 // A stand-in for what reads VTOP's pages. It has a page for everybody, one for a password, and the ones after that.
 use http
 
-pub type Landing { csrf: private text, image: text }
-pub type Session { number: text, csrf: private text }
-pub type Otp { csrf: private text, sent_at: time }
+pub type Landing { csrf: private text, image: text, cookies: private text }
+pub type Session { number: text, csrf: private text, cookies: private text }
+pub type Otp { csrf: private text, sent_at: time, cookies: private text }
 
 pub enum Step {
   SignedIn(session: Session)
@@ -12,32 +12,33 @@ pub enum Step {
 
 pub fn landing(page: http.Page) -> Landing! {
   if page.status != 401 { fail("No sign-in page: {page.status}") }
-  return Landing { csrf: "abc", image: page.body }
+  return Landing { csrf: "abc", image: page.body, cookies: page.cookies }
 }
 pub fn after_login(page: http.Page) -> Step?! {
   if page.status != 200 { fail(page.body) }
-  if page.body == "code" { return .NeedsCode(Otp { csrf: "ghi", sent_at: Clock.now() }) }
-  return .SignedIn(Session { number: "23BCE0001", csrf: "def" })
+  if page.body == "code" { return .NeedsCode(Otp { csrf: "ghi", sent_at: Clock.now(), cookies: page.cookies }) }
+  return .SignedIn(Session { number: "23BCE0001", csrf: "def", cookies: page.cookies })
 }
 pub fn after_code(page: http.Page) -> Session! {
   if page.status != 200 { fail(page.body) }
-  return Session { number: "23BCE0001", csrf: "jkl" }
+  return Session { number: "23BCE0001", csrf: "jkl", cookies: page.cookies }
 }
 pub fn new_code(page: http.Page) -> Otp! { fail(page.body) }
 pub fn is_login(page: http.Page) -> bool { page.status == 401 }
 
 // The pages for the test.
 state signed_in = false
-pub fn signed_out_then_page(url: text) -> http.Page! {
+pub fn signed_out_then_page(url: text, cookies: private text) -> http.Page! {
   return http.Page { body: url, status: if signed_in { 200 } else { 401 } }
 }
 /// Wants a code after the password, which is 123456.
-pub fn code_page(url: text, form: private [text: text]) -> http.Page! {
-  if url == "/vtop/login" { return http.Page { body: "code", status: 200 } }
+pub fn code_page(url: text, form: private [text: text], cookies: private text) -> http.Page! {
+  if url == "/vtop/login" { return http.Page { body: "code", status: 200, cookies: "waits for a code" } }
+  if cookies != "waits for a code" { return http.Page { body: "Who are you?", status: 401 } }
   let good = if let code = form["otpCode"] { code == "123456" } else { false }
   return http.Page { body: if good { "in" } else { "That code is wrong" }, status: if good { 200 } else { 403 } }
 }
-pub fn signed_in_page(url: text, form: private [text: text]) -> http.Page! {
+pub fn signed_in_page(url: text, form: private [text: text], cookies: private text) -> http.Page! {
   signed_in = true
   return http.Page { body: url, status: 200 }
 }

@@ -10,16 +10,16 @@ import plugin.http.Page
 private const val MOST = 8_000_000
 
 class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
-    override fun get(call: Tries<Page>, url: String) = answer(call, url, null)
+    override fun get(call: Tries<Page>, url: String, cookies: String) = answer(call, url, null, cookies)
 
-    override fun post(call: Tries<Page>, url: String, form: Map<String, String>) {
+    override fun post(call: Tries<Page>, url: String, form: Map<String, String>, cookies: String) {
         val body = form.entries.joinToString("&") { (name, value) -> "${name.encoded()}=${value.encoded()}" }
-        answer(call, url, body.toByteArray())
+        answer(call, url, body.toByteArray(), cookies)
     }
 
-    private fun answer(call: Tries<Page>, url: String, form: ByteArray?) = call.work {
+    private fun answer(call: Tries<Page>, url: String, form: ByteArray?, cookies: String) = call.work {
         try {
-            call.done(ask(call, url, form, MOST).page())
+            call.done(ask(call, url, form, MOST, cookies).page())
         } catch (error: Broken) {
             call.fail(error.why)
         }
@@ -31,6 +31,6 @@ class HttpAnswer(@Suppress("UNUSED_PARAMETER") app: App) : Http {
     private fun Answered.page(): Page {
         val name = type.substringAfter("charset=", "").substringBefore(';').trim(' ', '"')
         val charset = runCatching { Charset.forName(name) }.getOrDefault(Charsets.UTF_8)
-        return Page(String(body, charset), status.toLong())
+        return Page(String(body, charset), status.toLong(), cookies)
     }
 }

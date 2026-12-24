@@ -4,8 +4,8 @@ use std::{env, fs, process, thread};
 
 use super::store::Releases;
 use super::*;
-use crate::saved::tests::many;
-use crate::saved::tests::pretend::{Pretend, Rng};
+use crate::saved::pretend::{Pretend, Rng};
+use crate::saved::promises::many;
 use crate::saved::{Saved, ToyVault, Value};
 use drip_code::Place;
 
@@ -187,7 +187,19 @@ pub fn start(disk: &Pretend, inside: List) -> Start {
 }
 
 fn try_start(disk: &Pretend, inside: List) -> Result<Start, Error> {
-    Releases::start_on(Box::new(disk.clone()), inside, SECOND.into(), verify())
+    Releases::start_on(
+        Box::new(disk.clone()),
+        inside,
+        SECOND.into(),
+        verify(),
+        true,
+    )
+}
+
+/// For a job.
+fn start_unseen(disk: &Pretend) -> Start {
+    let disk = Box::new(disk.clone());
+    Releases::start_on(disk, sample(), SECOND.into(), verify(), false).unwrap()
 }
 
 /// Offers it, gives every file that is missing and finishes. Says how many files were missing.
@@ -410,6 +422,52 @@ fn a_release_that_keeps_crashing_is_undone_after_three_starts() {
     let repaired = release(6, &["d"]);
     download(&mut start(&disk, sample()).0, &repaired).unwrap();
     assert_eq!(run(&disk).1, Some(repaired));
+}
+
+#[test]
+fn work_that_nobody_sees_says_nothing_about_a_release() {
+    let disk = Pretend::new(1);
+    let (good, new) = (release(4, &["a"]), release(5, &["b"]));
+    assert_eq!(start_unseen(&disk).1, None);
+    download(&mut start(&disk, sample()).0, &good).unwrap();
+    let is = |running: Option<Release>, expected: &Release| {
+        assert_eq!(running.as_ref(), Some(expected));
+    };
+    // The new one waits for the user, however many jobs crash.
+    for _ in 0..5 {
+        assert_eq!(start_unseen(&disk).1, None);
+    }
+    is(run(&disk).1, &good);
+    for _ in 0..5 {
+        let (releases, running) = start_unseen(&disk);
+        assert!(!releases.is_new());
+        is(running, &good);
+    }
+    download(&mut run(&disk).0, &new).unwrap();
+    // Its first try showed nothing. Jobs stay with the good one, and don't take its second try.
+    is(start(&disk, sample()).1, &new);
+    for _ in 0..5 {
+        is(start_unseen(&disk).1, &good);
+    }
+    is(run(&disk).1, &new);
+    is(start_unseen(&disk).1, &new);
+}
+
+#[test]
+fn the_app_opens_while_a_job_runs() {
+    let disk = Pretend::new(1);
+    let bad = release(4, &["a"]);
+    download(&mut start(&disk, sample()).0, &bad).unwrap();
+    run(&disk);
+    for _ in 0..3 {
+        let (mut releases, running) = start_unseen(&disk);
+        assert_eq!(running.as_ref(), Some(&bad));
+        releases.opens();
+        releases.shown().unwrap();
+    }
+    // It crashed in front of the user each time.
+    assert_eq!(start_unseen(&disk).1, None);
+    assert_eq!(start(&disk, sample()).1, None);
 }
 
 #[test]

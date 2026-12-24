@@ -4,8 +4,8 @@ mod model;
 mod types;
 
 use super::{APP, End, Live, Out, Outside};
-use crate::saved::tests::many;
-use crate::saved::tests::pretend::{Pretend, Rng};
+use crate::saved::pretend::{Pretend, Rng};
+use crate::saved::promises::many;
 use crate::saved::{Saved, ToyVault};
 use drip_code::border::{Interpreter, Value};
 use drip_code::{

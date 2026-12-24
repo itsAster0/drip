@@ -162,8 +162,7 @@ fn show_first(stops: [Stop]) {
 
 ## What may pause where
 
-A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`, or when a
-function inside it does. The build follows this through every call.
+A call pauses when it waits for something outside, such as `Http.get(url)`, `wait(1s)` or `ask(PickDay(today))`. The build follows this through every call.
 
 | Where | May pause | May change state |
 |---|---|---|
