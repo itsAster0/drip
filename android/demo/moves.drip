@@ -37,7 +37,7 @@ screen Moves() {
       button("Last") { page = 2 }
     }
     scroll(scroll: where) {
-      for n in 1..40 { text("Line {n}") }
+      for n in 1..80 { text("Line {n}") }
     }
   }
   sheet(asks, () => { asks = false }) {

@@ -356,11 +356,11 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "kit: the Tab key goes to each control, and Enter presses it" to {
         shows("The kit")
         val seen = ArrayList<String>()
-        fun focused() = main { renderer.view.findFocus() as? BoxPart }
+        fun focused() = renderer.view.findFocus() as? BoxPart
         while (seen.size < 12 && seen.lastOrNull() != "How loud") {
             key(KeyEvent.KEYCODE_TAB)
             settle()
-            val part = focused()
+            val part = main { focused() }
             if (part == null) {
                 check(main { renderer.view.findFocus() is EditText }) { "nothing has the focus after $seen" }
                 seen += "a field"
@@ -376,7 +376,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             }
         }
         // The one that is off is left out.
-        same(listOf("Loud alarms", "I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
+        same(listOf("Loud alarms", "✓ I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
         repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
         until("the slider") { focused()?.stateDescription != "50%" }
         press("People")
@@ -405,6 +405,14 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         // A wheel that goes down isn't for a pager.
         wheel(across, at, down = 1f)
         same(pager.width, main { pager.scrollX })
+        // In a wide window, further to the right than the window is high.
+        turn(true)
+        until("the wide window") { renderer.view.width > renderer.view.height }
+        settle()
+        val low = middle(list).second
+        wheel(main { renderer.view.width } * 3 / 4, low, down = 2f)
+        until("the lines in the wide window") { list.scrollY > 50 }
+        turn(false)
     },
 
     "attendance: courses come, a card opens, and back returns" to {

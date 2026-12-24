@@ -3,6 +3,7 @@ package drip.renderer
 import android.app.Activity
 import android.graphics.Color
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -55,6 +56,10 @@ class Renderer(
         @Suppress("DEPRECATION")
         window.navigationBarColor = Color.TRANSPARENT
         activity.setContentView(view)
+        // Android's own frames around it lose the wheel in the same way as `Group` says, on the right side of a wide window.
+        window.decorView.setOnGenericMotionListener { _, event ->
+            event.actionMasked == MotionEvent.ACTION_SCROLL && view.dispatchGenericMotionEvent(event)
+        }
         if (Build.VERSION.SDK_INT >= 33) {
             val back = OnBackInvokedCallback(::back)
             activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)

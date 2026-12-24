@@ -364,7 +364,8 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         val fields = (1..3).map { view(it) as EditText }
         fun edit(node: Int) = fields[node - 1]
         fun hint(node: Int) = main { edit(node).autofillHints?.toList() }
-        same(listOf(listOf("username"), listOf("password"), listOf("smsOTPCode")), listOf(hint(1), hint(2), hint(3)))
+        // Newer versions of Android add another word to a password.
+        same(listOf("username", "password", "smsOTPCode"), listOf(hint(1), hint(2), hint(3)).map { it?.first() })
         // The enter key leads from one to the next, and says what it does.
         fun action(node: Int) = main { android.view.inputmethod.EditorInfo().also { edit(node).onCreateInputConnection(it) }.run { imeOptions and 0xFF } }
         same(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT, action(1))

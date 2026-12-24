@@ -268,7 +268,14 @@ class World(val runner: Runner, private val app: String?) {
             flags = flags and android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS.inv()
         }
         runner.uiAutomation.waitForIdle(200, 5000)
-        val root = runner.uiAutomation.rootInActiveWindow ?: throw Wrong("no window for screen readers")
+        // Android has none for a moment after the flags were set.
+        val end = SystemClock.uptimeMillis() + 5000
+        var root = runner.uiAutomation.rootInActiveWindow
+        while (root == null) {
+            check(SystemClock.uptimeMillis() < end) { "no window for screen readers" }
+            SystemClock.sleep(50)
+            root = runner.uiAutomation.rootInActiveWindow
+        }
         val found = ArrayList<AccessibilityNodeInfo>()
         fun add(node: AccessibilityNodeInfo) {
             found += node

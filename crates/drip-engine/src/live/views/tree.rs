@@ -542,11 +542,15 @@ impl Views {
         if !plain {
             let mirror = if tree.right_to_left() { -1.0 } else { 1.0 };
             let follows = follows(looks, &set, tree.unit(), mirror);
-            let old = self.trails.iter().position(|it| it.0 == part.node);
+            let old = self.trails.iter().position(|it| it.node == part.node);
             match old {
-                Some(old) => self.trails[old].2 = follows,
+                Some(old) => self.trails[old].follows = follows,
                 None if follows.is_empty() => {}
-                None => self.trails.push((part.node, v, follows)),
+                None => self.trails.push(Trails {
+                    node: part.node,
+                    view: v,
+                    follows,
+                }),
             }
             let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
             look.shift[0] *= mirror;
@@ -871,7 +875,8 @@ impl Views {
     /// Gives the renderer what follows a track, once every list is there.
     pub(super) fn send_trails(&mut self, tree: &mut Tree) {
         let mut trails = std::mem::take(&mut self.trails);
-        trails.retain(|(node, v, follows)| {
+        trails.retain(|it| {
+            let Trails { node, view, follows } = it;
             if tree.parent(*node).is_none() {
                 return false;
             }
@@ -880,7 +885,7 @@ impl Views {
                 let mut way = tree.unit();
                 match *trail {
                     Trail::Time => return Some(follow),
-                    Trail::List(number) => follow.along = Along::Scroll(self.scroll(*v, number)?),
+                    Trail::List(number) => follow.along = Along::Scroll(self.scroll(*view, number)?),
                     Trail::Finger(number, axis) => {
                         let (of, upright) = self.finger(tree, *node, number)?;
                         if axis == 2 || axis == 0 && upright {

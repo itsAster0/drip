@@ -171,9 +171,10 @@ A box with places says in `drag` where it is, and one without says how far the f
 The renderer does all of this alone, without bytes of its own. Some people can't use a finger, and a tablet can have both.
 
 - The wheel scrolls what is under it, and what that can't use goes to the scroll around it. With the shift key it goes sideways. A scroll with places to
-  rest goes one place further for each turn.
+  rest goes one place further for each turn. The renderer looks for the part under the mouse by itself, because Android 14 takes the x of the mouse for its
+  y there.
 - The other button of a mouse is a long press.
-- Tab goes to the next part that can be tapped, and Android shows a frame around it. Enter and the space bar tap it. What is off, and what lies
+- Tab goes to the next part that can be tapped, and Android shows a frame around it. The first press after a finger does that too, and isn't lost. Enter and the space bar tap it. What is off, and what lies
   behind a dialog, is left out. On a slider, left and right move it as a screen reader does.
 
 ## Typing

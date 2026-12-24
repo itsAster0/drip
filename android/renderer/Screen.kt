@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -372,6 +373,16 @@ internal class WindowPart(screen: Screen) : BoxPart(screen), ViewTreeObserver.On
         isFocusable = true
         isFocusableInTouchMode = true
         defaultFocusHighlightEnabled = false
+    }
+
+    /** Android asks this when the first key comes after a finger. That key would be lost if it only led to here. */
+    override fun requestFocus(direction: Int, from: Rect?): Boolean {
+        if (!isInTouchMode && hasWindowFocus() && rootView.findFocus() == null) {
+            val stops = ArrayList<View>()
+            addFocusables(stops, FOCUS_FORWARD, FOCUSABLES_ALL)
+            stops.firstOrNull()?.let { return it.requestFocus(direction, from) }
+        }
+        return super.requestFocus(direction, from)
     }
 
     override fun requestLayout() {

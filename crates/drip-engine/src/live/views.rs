@@ -21,6 +21,13 @@ const TYPED: &str = "call (text) -> nil";
 /// The one for a function that takes the number of a page.
 const PAGED: &str = "call (int) -> nil";
 
+/// What follows a track in one box. What it runs along is looked up when everything is there.
+struct Trails {
+    node: Id,
+    view: u32,
+    follows: Vec<(Trail, Follow)>,
+}
+
 /// A sheet is where it belongs, and a finger can pull it to where nobody sees it.
 const AWAY: Rest = Rest {
     places: Places::Away,
@@ -300,8 +307,7 @@ pub struct Views {
     says: Vec<(Id, u32)>,
     /// What a finger moves now.
     slid: Option<Slid>,
-    /// What follows a track, and the view that it's in. What it runs along is looked up when everything is there.
-    trails: Vec<(Id, u32, Vec<(Trail, Follow)>)>,
+    trails: Vec<Trails>,
     /// The page that each pager was told last. A finger can have gone on to another one since then.
     paged: Vec<(Id, i64)>,
     /// Fields that someone typed into, and the task that hears of it.
