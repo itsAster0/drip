@@ -24,7 +24,7 @@ impl Hears for Drawing<'_> {
     const READS: bool = true;
 
     fn reads(&mut self, cell: Cell) {
-        self.0.views.reads.push(cell);
+        self.0.views.reads.note(cell);
     }
 
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
@@ -650,7 +650,7 @@ impl<I: Interpreter + Draws> Live<I> {
         inputs: &[Held],
     ) -> bool {
         self.views.told.clear();
-        self.views.reads.clear();
+        self.views.reads.begin();
         let number = self.next;
         if !(self.vm).begin_held(number, version, start, scope, inputs, Vec::new()) {
             return false;
@@ -908,9 +908,9 @@ impl<I: Interpreter + Draws> Live<I> {
         if !good {
             self.views.told.clear();
         }
-        let mut reads = std::mem::take(&mut self.views.reads);
-        keep_reads(&mut reads, &mut self.views.view_mut(v).reads);
-        self.views.reads = reads;
+        let mut reads = std::mem::take(&mut self.views.view_mut(v).reads);
+        self.views.reads.end(&mut reads);
+        self.views.view_mut(v).reads = reads;
         self.compare(out, tree, v);
     }
 

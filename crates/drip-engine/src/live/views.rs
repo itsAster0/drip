@@ -3,6 +3,7 @@
 mod draw;
 mod list;
 mod ons;
+mod reads;
 mod tree;
 
 use super::looks::{Kind as LookKind, Looks, Trail};
@@ -13,6 +14,7 @@ use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use list::Rows;
 use ons::{On, When};
+use reads::Reads;
 
 /// The start that calls a function which takes nothing, as buttons and screens have.
 const CALL: &str = "call () -> nil";
@@ -312,7 +314,7 @@ pub struct Views {
     /// The same for the plugins: an effect and what it gets.
     pub(super) to_plugins: Vec<(u32, Vec<Value>)>,
     /// What it read, while it draws.
-    pub(super) reads: Vec<Cell>,
+    pub(super) reads: Reads,
     /// What changed since the last drawing, and which view did it.
     changed: Vec<(Cell, u32)>,
     /// The view that draws now.
@@ -378,7 +380,7 @@ impl Views {
             tree: Some(Tree::new()),
             told: Tale::default(),
             to_plugins: Vec::new(),
-            reads: Vec::new(),
+            reads: Reads::default(),
             changed: Vec::new(),
             drawing: NONE,
             looks: Looks::default(),
