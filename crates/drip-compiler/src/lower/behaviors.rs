@@ -236,15 +236,8 @@ impl<'t> Lower<'t> {
                 "put it into a view of its own",
             );
         }
-        if !self.f.code.of.is_empty() {
-            return self.cannot(
-                span,
-                "An `on change` in a view for any type can't run yet",
-                "put it into the view that draws this one",
-            );
-        }
         let site = self.own_site("change");
-        let owner = self.f.code.owner;
+        let owner = self.own_kind();
         let at = self.f.told;
         let scope = self.f.code.scope.map(|(_, slot)| slot);
         let ty = self.ty(&of.ty);

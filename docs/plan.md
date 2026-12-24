@@ -144,8 +144,8 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 ## 6. State and events
 
 - [x] What this adds to a module, and the work of the interpreter and the engine: [events.md](events.md)
-- [ ] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
-      else is drawn again. Missing is what needs a screen
+- [x] `state` and `on`. `state code = "" for otp` starts again when `otp` is another one, and keeps what was typed when anything
+      else is drawn again
 - [x] Effects, `else`, `else undo`, `together`, `single fn`
 - [x] [`source`](sources.md) with merging, `fresh for`, `keep for` and trying again after a failure
 - [x] `scope`
@@ -169,7 +169,9 @@ saving leaves either all of an event's changes or none.
 - [x] What a screen becomes in a module, and how the engine finds what to run again: [views.md](views.md)
 - [x] `screen`, `view`, `list`, `go`, `back`, and tests that open a screen, tap and read it
 - [x] `page`, and fetching what the open screens show
-- [ ] `ask`, and [what else is missing](views.md#what-is-still-missing)
+- [x] `ask`
+- [x] `saved` in a [screen or a view](views.md#saved-in-a-view), and `state` in a view with a type to fill in
+- [ ] [What else is missing](views.md#what-is-still-missing)
 - [x] Layout, and rows made only near what can be seen
 - [x] Looks and themes as tables, so that another theme runs no script
 - [x] [Behaviours](views.md#behaviours), and `on` in a view

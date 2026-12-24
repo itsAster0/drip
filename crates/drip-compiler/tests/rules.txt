@@ -923,13 +923,103 @@ view Row(item: Item) {
 }
 view All(items: [Item]) { list(items) { item => Row(item) } }
 --- says
-app:6:49: E073: `Row` keeps a `saved` value, but the items of this list have no `key` to keep it by
+app:6:49: E073: `Row` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it
   6 | view All(items: [Item]) { list(items) { item => Row(item) } }
     |                                                 ^^^^^^^^^
   app:3:16: `Row` keeps a `saved` value here
   3 |   saved open = false
     |                ^^^^^
-  Fix: write `key` before the field that tells the items apart
+  Fix: give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input
+=== Saved: an input of a view can be the `key` of what it keeps
+--- good
+type Item { id: int }
+view Row(key id: int) {
+  saved open = false
+  button("{id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item.id) } }
+--- bad
+type Item { key id: int }
+view Row(id: int) {
+  saved open = false
+  button("{id}") { open = !open }
+}
+view All(items: [Item]) { list(items) { item => Row(item.id) } }
+--- says
+app:6:49: E073: `Row` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it
+  6 | view All(items: [Item]) { list(items) { item => Row(item.id) } }
+    |                                                 ^^^^^^^^^^^^
+  app:3:16: `Row` keeps a `saved` value here
+  3 |   saved open = false
+    |                ^^^^^
+  Fix: give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input
+=== Saved: a `key` input is something that can tell views apart
+--- good
+view Fold(key at: int) {
+  saved open = false
+  text("{open}")
+}
+--- bad
+view Fold(key at: num) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:1:15: E073: `Fold` keeps a `saved` value by its key, but the `num` in `at` can't be one
+  1 | view Fold(key at: num) {
+    |               ^^
+  Fix: make it an `int`, a `text` or a record with a `key`, or keep the value in a `saved` of the file
+=== Saved: every input of a screen says which one it is
+--- good
+type Item { key id: int, name: text }
+screen One(item: Item, done: () -> nil) {
+  saved open = false
+  text("{open}")
+}
+--- bad
+type Item { id: int, name: text }
+screen One(item: Item, done: () -> nil) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:2:12: E073: `One` keeps a `saved` value by its key, but the `Item` in `item` has no `key`
+  2 | screen One(item: Item, done: () -> nil) {
+    |            ^^^^
+  Fix: write `key` before a field of its type, or keep the value in a `saved` of the file
+=== Saved: what tells screens apart isn't private
+--- good
+screen One(code: private text) {
+  state open = false
+  text("{open}")
+}
+--- bad
+screen One(code: private text) {
+  saved open = false
+  text("{open}")
+}
+--- says
+app:1:12: E077: `One` can't keep a `saved` value, because `code` is private
+  1 | screen One(code: private text) {
+    |            ^^^^
+  Fix: it says in the file which value it is, so it can't be sealed. Use `state`, or an input that isn't private
+=== Saved: a value in a view has an old name that is free
+--- good
+view One() {
+  saved b = 1 was a
+  text("{b}")
+}
+--- bad
+view One() {
+  saved a = 1
+  saved b = 1 was a
+  text("{a}{b}")
+}
+--- says
+app:3:9: E078: `app.One.a` is still there, so nothing can take its place
+  3 |   saved b = 1 was a
+    |         ^
+  Fix: take the old line out, or leave out the `was`
 === Choices: a condition is a `bool`
 --- good
 fn f(name: text) -> int { if name.len > 0 { 1 } else { 0 } }

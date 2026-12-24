@@ -29,6 +29,10 @@ HERE
 view Settings() {
 HERE
 }
+=== spec.md: view StopRow(stop: Stop) {
+type Stop { key id: text }
+HERE
+HERE
 === spec.md: if a && !b { } else if c { } else { }
 enum Load { Waiting, Failed(why: text) }
 fn show(why: text) { }

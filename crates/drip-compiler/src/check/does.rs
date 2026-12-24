@@ -19,7 +19,7 @@ pub(crate) enum Act {
     Change,
     /// Uses state or a source.
     Read,
-    /// Keeps something `saved` in a view.
+    /// Keeps something `saved` in a view that nothing tells apart from the others of its kind.
     Save,
     /// Ends the whole event with `else undo`.
     Undo,
@@ -350,7 +350,7 @@ impl<'t> Scan<'_, '_, 't> {
                 if let Some(restart) = restart {
                     self.value(restart, Place::Draw);
                 }
-                if saved.is_some() {
+                if saved.is_some() && self.c.is_kept_alone(self.id) {
                     self.step(Some(Act::Save), None, value.span, place);
                 }
             }
@@ -1358,8 +1358,8 @@ impl Checker<'_> {
                 file,
                 "E073",
                 span,
-                format!("`{name}` keeps a `saved` value, but the items of this list have no `key` to keep it by"),
-                "write `key` before the field that tells the items apart",
+                format!("`{name}` keeps a `saved` value, but none of its inputs has a `key` to keep it by, so all rows would share it"),
+                "give it the record of the row, with `key` before the field that tells the records apart, or write `key` before an input",
             )
             .notes = notes;
         }

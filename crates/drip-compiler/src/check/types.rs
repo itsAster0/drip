@@ -139,6 +139,12 @@ impl Checker<'_> {
         }
     }
 
+    /// Its name for the phone, wherever it's read: the one of the file, and its own.
+    pub fn full_path(&self, id: Id) -> String {
+        let decl = &self.decls[id];
+        format!("{}.{}", self.files[decl.file].name, decl.name)
+    }
+
     /// The name of a declaration, with its file when that is another one.
     pub fn path_of(&self, id: Id) -> String {
         let decl = &self.decls[id];

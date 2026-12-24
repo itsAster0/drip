@@ -1,0 +1,84 @@
+// What `tests/in_views.rs` keeps in views, and finds again after a restart.
+use net
+
+enum Order { Name, Day }
+type Stop { key id: text, name: text }
+type Draft { text: text, stars: int = 0 }
+
+state stops: [Stop] = [Stop { id: "a", name: "Ada" }, Stop { id: "b", name: "Bay" }]
+
+view Row(stop: Stop, count: int) {
+  state open = false
+  saved note = "none of {stop.name}"
+  saved last: text? = nil
+  row {
+    text("{note} {last ?? "-"} {count}{open}")
+    button("Note {stop.name}") {
+      note = "about {stop.name}"
+      last = "set"
+      open = true
+    }
+    button("Slow {stop.name}") {
+      Net.get("slow")
+      note = "slow {stop.name}"
+    }
+  }
+}
+
+view Fold(key title: text, body: view) {
+  saved open = true
+  button("{title} {open}") { open = !open }
+  if open { body() }
+}
+
+view Editor() {
+  saved draft = Draft { text: "empty" }
+  text("{draft.text} {draft.stars}")
+  button("Edit") {
+    draft.stars += 1
+    if draft.stars == 2 { draft = Draft { text: "second", stars: 5 } }
+  }
+}
+
+screen Stops(order: Order, done: () -> nil) {
+  saved filter = "all"
+  button("{filter} by {if order == .Name { "name" } else { "day" }}") {
+    filter = "few"
+    done()
+  }
+  Fold("One") { text("first") }
+  Fold("Two") { text("second") }
+  Editor()
+  list(stops) { stop => Row(stop, stops.len) }
+}
+
+fn by_name() { go(Stops(.Name, () => { })) }
+fn by_day() { go(Stops(.Day, () => { })) }
+fn turn() { stops = stops.reverse() }
+fn more() { for i in 0..200 { stops.push(Stop { id: "{i}", name: "stop {i}" }) } }
+fn only_ada() { stops = stops.filter(it => it.id == "a") }
+fn both() { stops = [Stop { id: "a", name: "Ada" }, Stop { id: "b", name: "Bay" }] }
+fn some() { stops = (0..40).map(i => Stop { id: "{i}", name: "stop {i}" }) }
+
+// A view for any type.
+state numbers = [1, 2, 3]
+
+view Pick<T: Equal>(all: [T], name: text, show: (T) -> text) {
+  state picked = all.get(0) for all
+  state at = 0
+  on change(picked) { log("{name}") }
+  let now = picked
+  text("{if now != nil { show(now) } else { "-" }} of {name} changed {at}")
+  button("Next of {name}") {
+    at += 1
+    picked = all.get(at)
+  }
+}
+
+screen Any() {
+  Pick(numbers, "{numbers.len}", it => "{it}")
+  Pick(["one", "two"], "two", it => it)
+}
+
+fn any() { go(Any()) }
+fn fewer() { numbers = [1, 2] }

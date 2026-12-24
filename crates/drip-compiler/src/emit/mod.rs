@@ -573,7 +573,7 @@ fn used_types(module: &mut Module, types: &Types) {
     let kinds = types.scopes.iter().zip(&scopes[1..]);
     let kinds = kinds.filter(|(_, used)| **used).zip(1..);
     let olds = kinds.flat_map(|((&scope, _), kind)| {
-        let was = types.app.decls[scope].was.iter();
+        let was = types.app.decls[types.declared(scope).0].was.iter();
         was.map(move |old| Was {
             of: Of::Scope(kind),
             name: old.clone(),

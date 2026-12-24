@@ -2019,14 +2019,8 @@ impl<'a> Checker<'a> {
         call(Target::Decl(id), simple(Type::View, given), None, span)
     }
 
-    /// Remembers which views stand in the rows of a list whose items have no key: they can't keep `saved` values.
+    /// Remembers which views stand in the rows of a list: without a `key` they can't keep `saved` values.
     fn rows_need_keys(&mut self, given: &Given) {
-        let Some(Type::Named(..) | Type::Int | Type::Num | Type::Text) = given.of.first() else {
-            return;
-        };
-        if self.key_of(&given.of[0]).is_some() {
-            return;
-        }
         let Some(Some(row)) = given.inputs.last() else {
             return;
         };
@@ -2050,6 +2044,7 @@ fn unnamed(ty: Type) -> Input {
         name: String::new(),
         span: Span::default(),
         ty,
+        key: false,
         outside: None,
         has_default: false,
         default: std::cell::OnceCell::new(),

@@ -1229,6 +1229,7 @@ impl<'a> Checker<'a> {
                 name: name.text.clone(),
                 span: name.span,
                 ty: self.ty(&field.ty),
+                key: field.key,
                 outside: outside.next().flatten(),
                 has_default: field.default.is_some(),
                 default: std::cell::OnceCell::new(),

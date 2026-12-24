@@ -178,6 +178,10 @@ impl<'t> Lower<'t> {
             ExprKind::Local(local) if let Some(state) = self.local_state(*local) => {
                 self.read_state(&state, None)
             }
+            ExprKind::Local(local) if let Some((record, fields)) = self.saved_record(*local) => {
+                let types = self.slots(&ty);
+                self.fields(record, &fields, &types)
+            }
             ExprKind::Local(local) => match self.f.code.slots.get(local) {
                 Some(slots) => slots.clone(),
                 None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {

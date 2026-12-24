@@ -104,6 +104,40 @@ test "state begins again for another one" {
   check(shows("Note for Networks"))
 }
 
+type Otp { sent: int, to: text }
+state otp = Otp { sent: 1, to: "ada@example.com" }
+state left = 30
+
+view OtpField(otp: Otp) {
+  state code = "" for otp
+  state problem: text? = nil for otp
+  input(value: code, hint: "Code") { new => code = new }
+  text("typed {code}")
+  if let why = problem { text(why) }
+  button("Check") { problem = "{code} is wrong" }
+}
+
+screen SignIn() {
+  text("To {otp.to}, {left} s left")
+  OtpField(otp)
+  button("Wait") { left -= 1 }
+  button("Send again") { otp = Otp { sent: otp.sent + 1, to: otp.to } }
+}
+
+test "a new code begins with an empty field, and nothing else empties it" {
+  open(SignIn())
+  write("12", by: "Code")
+  press("Check")
+  press("Wait")
+  check(shows("29 s left"))
+  check(shows("typed 12"))
+  check(shows("12 is wrong"))
+  press("Send again")
+  check(!shows("12"))
+  write("34", by: "Code")
+  check(shows("typed 34"))
+}
+
 view Card(title: text, body: view) {
   column {
     text(title)

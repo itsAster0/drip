@@ -250,7 +250,7 @@ button("Dark") { dark = !dark }          // nothing else to do
 - **Setting it saves it.** The next time the app opens, it has that value before the first screen is drawn.
   There is no load, no save, no JSON and no loading state.
 - The name is the key. The file, the scope's `key` and a screen's inputs are part of it, so two never clash.
-  In a `list`, a view's `saved` follows the `key` of its item, and doesn't build without one.
+  See [In a screen or a view](#in-a-screen-or-a-view).
 - Everything that one event changes is saved together, or not at all. It's written soon after the event, and
   at the latest when the app goes to the background. An event that pauses is saved up to each pause, because the screen and other
   events see that already. So what comes back after a crash is what was on the screen.
@@ -266,6 +266,29 @@ button("Dark") { dark = !dark }          // nothing else to do
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.
+
+### In a screen or a view
+
+```
+view StopRow(stop: Stop) {
+  saved open = false                       // one for each stop, by its `key`
+}
+
+view Section(key title: text, body: view) {
+  saved open = true                        // one for each title
+}
+```
+
+- **A screen** has one value for each set of its inputs. A record counts by its `key`, and a function doesn't count. An input that is neither
+  a record with a `key` nor something that can be the key of a map doesn't build.
+- **A view** goes by the records among its inputs that have a `key`, and by the inputs with `key` in front. The other inputs change nothing
+  about whose value it is. In a `list`, a view with a `saved` and without any key doesn't build. Elsewhere, all that are drawn share one value.
+- Two views with the same key show the same value, and setting it in one changes both.
+- The first value is worked out where the line stands, so it can use the inputs. It isn't on the phone until an event sets it, so a later
+  release can begin with something else.
+- Its name for the phone is the file, the view and its own: `home.StopRow.open`. `was` gives it a new one, and a view with another name
+  stops the release.
+- `saved .. for` isn't there, and neither is `saved` in a view with a type to fill in.
 
 ### When an update changes them
 

@@ -108,6 +108,8 @@ pub struct Store {
     fetched: BTreeMap<(u64, u32), Fetched>,
     /// What changed since the last write
     touched: Vec<Touch>,
+    /// What got its first value from the view that draws now, by scope and `first`
+    begun: Vec<(u64, u32)>,
     /// The events that set something in the answer of a source, each with the start of its key. Those that are over leave at `write`.
     unsure: BTreeSet<(Vec<u8>, u64)>,
     pub(super) changes: Changes,
@@ -148,6 +150,7 @@ impl Store {
             open: BTreeMap::new(),
             fetched: BTreeMap::new(),
             touched: Vec::new(),
+            begun: Vec::new(),
             unsure: BTreeSet::new(),
             changes: Changes::new(),
             unsealed: false,
@@ -545,6 +548,28 @@ impl Store {
     /// A cell changed, for the first time in this part of a task. `by` is the event, unless it was a fetch or the engine.
     pub fn touch(&mut self, cell: Cell, by: Option<u64>) {
         self.touched.push(Touch { cell, by });
+    }
+
+    /// The same while drawing. A view only gives what is `saved` in it a first value, and that isn't written: a later release can begin
+    /// with something else.
+    pub fn begins(&mut self, cell: Cell) {
+        if self.touched.last().is_some_and(|it| it.cell == cell) {
+            self.touched.pop();
+        }
+        if let Cell::State { scope, value } = cell
+            && self.open.contains_key(&(scope, value))
+        {
+            self.begun.push((scope, value));
+        }
+    }
+
+    /// Takes over the values that began in this drawing.
+    pub fn begin(&mut self, vm: &impl Interpreter) {
+        for (scope, first) in std::mem::take(&mut self.begun) {
+            if self.open.remove(&(scope, first)).is_some() {
+                self.opened(scope, vm);
+            }
+        }
     }
 
     /// The app ended while an event that had set something in this source wasn't over, so nobody knows what the server has. Says so

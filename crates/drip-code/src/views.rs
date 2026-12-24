@@ -114,6 +114,9 @@ pub const LOOK: [&str; 25] = [
     "rotate",
 ];
 
+/// How the name of the state ends in which a view has the scope for what is `saved` in it. That scope stays for as long as the view.
+pub const PLACE: &str = " saved in";
+
 /// When a part of a look counts. The first is 1, the next 2, then 4, and so on, and all that are in the sum have to be so.
 pub const WHENS: [&str; 7] = [
     "pressed",

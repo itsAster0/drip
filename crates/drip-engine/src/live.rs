@@ -23,7 +23,7 @@ use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::needs::{ANSWER, has_block};
-use drip_code::views::{Hears, Held, Told, open_in};
+use drip_code::views::{Hears, Held, PLACE, Told, open_in};
 use drip_code::{Checked, Of};
 use notes::{Last, Notes};
 pub use room::take_older;
@@ -545,6 +545,10 @@ impl<I: Interpreter> Live<I> {
                 idle.push((since, at));
             }
         }
+        if idle.len() > kept {
+            let held = self.held_by_views();
+            idle.retain(|&(_, at)| held.binary_search(&self.scopes.0[at].number).is_err());
+        }
         idle.sort_unstable();
         idle.truncate(idle.len().saturating_sub(kept));
         for &(_, at) in &idle {
@@ -553,6 +557,26 @@ impl<I: Interpreter> Live<I> {
         if let Some(first) = idle.iter().map(|&(_, at)| at).min() {
             self.close_marked(out, first);
         }
+    }
+
+    /// The scopes for what is `saved` in the views that are there, by number.
+    fn held_by_views(&self) -> Vec<u64> {
+        let mut held = Vec::new();
+        for version in &self.versions {
+            let is_place = |it: &&State| self.vm.text(it.name).ends_with(PLACE);
+            for state in version.states.iter().filter(is_place) {
+                let of = self.scopes.0.iter().filter(|it| it.kind == state.kind);
+                for scope in of.filter(|it| matches!(it.stage, Stage::Open | Stage::Left)) {
+                    let values = self.vm.state_values(scope.number, state.first);
+                    held.extend(values.into_iter().flatten().filter_map(|it| match it {
+                        Value::Scope(number) => Some(number),
+                        _ => None,
+                    }));
+                }
+            }
+        }
+        held.sort_unstable();
+        held
     }
 
     /// A source is shown, or `refresh()`. One with inputs finds them in the key of its scope.

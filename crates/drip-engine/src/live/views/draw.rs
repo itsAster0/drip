@@ -49,6 +49,9 @@ impl Hears for Drawing<'_> {
 impl Engine for Drawing<'_> {
     fn changes(&mut self, cell: Cell, old: u64) {
         self.0.changes(cell, old);
+        if let Some(store) = &mut self.0.store {
+            store.begins(cell);
+        }
     }
 
     fn current(&self, parent: u64, kind: u32) -> Option<u64> {
@@ -763,6 +766,9 @@ impl<I: Interpreter + Draws> Live<I> {
         if rest == Left::Done {
             self.notes.settle(task.notes);
             self.vm.free(number);
+            if let Some(store) = &mut self.store {
+                store.begin(&self.vm);
+            }
             return true;
         }
         self.views.told.clear();

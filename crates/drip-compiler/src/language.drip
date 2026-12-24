@@ -93,6 +93,9 @@ pub type Zone { ahead: [int] }
 /// One record of a source that came, went or got new fields.
 pub enum Change<T> { Added(new: T), Removed(old: T), Changed(old: T, new: T) }
 
+/// What a view keeps of something `saved`. It's a record, so that there can be none yet, also when `T` can be `nil`.
+type InView<T> { value: T }
+
 pub fn refresh<T>(self: Source<T>) { touched += 1 }
 pub fn expire<T>(self: Source<T>) { touched += 1 }
 pub fn get<T>(self: Source<T>) -> T! {

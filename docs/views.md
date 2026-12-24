@@ -69,6 +69,9 @@ new one would change the interpreter, the model and the format.
 - **A view that draws itself ends.** 100 views inside each other and 20,000 at once are the most. One more is a bug in that view, so the app
   doesn't hang.
 
+**A view with a type to fill in**, such as `Picker<T>`, has a kind of scope for each type it's used with, because its state has another type in
+each: `home.Picker<text>`. The start has the same name.
+
 **A screen** is the same. `Stops()` as a value is a function that tells this one view, so `go` and `ask` need nothing more. The engine keeps
 the open screens in a row and draws only the last one, and the one below while [a finger drags back](screen.md#the-back-gesture).
 
@@ -112,6 +115,21 @@ next field when there is one below, and otherwise ends the typing. `enter: .send
 **`purpose` says what a field is for**: `.user_name` `.password` `.new_password` or `.code`. Then a password manager or a message fills it in, as if it was
 typed, and the keyboard learns nothing. It's apart from `secret`, which only hides what is typed: a button can show the password by changing that. `most: 6` keeps
 more letters out before they are shown, which a block can only do afterwards.
+
+### `saved` in a view
+
+`view CourseRow(course: Course) { saved open = false .. }` becomes a scope of its own, `home.CourseRow saved`, with the key of the course. In it is a
+`saved` as in any other scope. So files, releases, `was` and `Account.forget` need nothing new. The view's own scope holds that one, in a
+state that the engine finds by its name.
+
+| Question | Decided | Why |
+|---|---|---|
+| What tells two of them apart? | The name of the view and its keys: records with a `key`, and inputs with `key` in front | Not the place in the source, as for `state`. Moving a line on the screen would lose what people saved, and nobody would hear of it. A name that changes stops the release |
+| An input with `key` | The same word as in a type and a scope | A `Section(title, body)` has no record. By itself a text says nothing: it could be the count beside the name |
+| A view without a key that is drawn twice | One value for both | It's the same as a `saved` in the file, only closer to where it's used. In a `list` that is never meant, so there it's E073 |
+| A screen | All its inputs | They are what the screen is about. Nobody has to think of it |
+| The first value | It's in no file until an event sets it | A list of 1,000 rows would write 1,000 values that nobody chose, and a later release couldn't begin with another one |
+| How long is it in memory? | As long as a view shows it. Of the others, the last 32 stay, together with sources that have inputs | Scrolling back finds it without reading |
 
 ## Parts made from others
 
@@ -492,7 +510,7 @@ the last one, the app is left.
 - **Parts:** `canvas`, which has no shapes to write yet.
   `popover` and `tooltip`, which need a place next to another part: `menu` or `dialog` until then. `pick_date` and `pick_time`, because a script can't
   make a `date` from numbers yet.
-- **Views:** `state` in a view with a type to fill in, and `saved` in a view.
+- **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
 - **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.

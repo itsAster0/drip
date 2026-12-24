@@ -2,7 +2,7 @@
 
 use super::values::{Role, a, expr, wrong};
 use super::walk::{Part, each_expr};
-use super::{Checker, Node};
+use super::{Checker, Node, kept};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
 use crate::typed::*;
@@ -1106,7 +1106,25 @@ impl<'a> Checker<'a> {
                     let span = it.ty.as_ref().map_or(it.name.span, |ty| ty.span);
                     self.can_be_saved(name, &ty, span);
                 }
-                let local = self.place(&it.name, ty, LocalKind::State);
+                let local = self.place(&it.name, ty.clone(), LocalKind::State);
+                if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
+                    let own = self.full_path(owner);
+                    let was = it.was.iter().map(|path| match path.names.as_slice() {
+                        [name] => format!("{own}.{}", name.text),
+                        names => {
+                            let names = names.iter().map(|name| &*name.text);
+                            names.collect::<Vec<_>>().join(".")
+                        }
+                    });
+                    let saved = kept::LocalSaved {
+                        name: name.clone(),
+                        span: it.name.span,
+                        ty,
+                        place,
+                        was: was.collect(),
+                    };
+                    self.local_saved.insert((owner, local), saved);
+                }
                 StmtKind::State {
                     local,
                     saved: it.saved,
