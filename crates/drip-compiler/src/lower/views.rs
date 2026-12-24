@@ -413,7 +413,10 @@ impl<'t> Lower<'t> {
         let mut slots = vec![self.int(field as i64)];
         let own = self.expr_as(value, &ty);
         match LOOK[field] {
-            "gradient" => self.cannot(value.span, "`gradient` can't run yet", ""),
+            // Without this they would build and do nothing.
+            name @ ("gradient" | "glass" | "move" | "move_down" | "rotate") => {
+                self.cannot(value.span, format!("`{name}` can't run yet"), "");
+            }
             "font" => {
                 let Type::Named(id, of) = &ty else {
                     unreachable!("a font is a record");

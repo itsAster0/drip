@@ -117,6 +117,14 @@ fn what_can_not_run_yet_says_so() {
             "`canvas` can't run yet",
         ),
         (
+            "screen Home() { box(scale: steps(400ms, [0: 0, 100: 1])) { } }\nfn main() { go(Home()) }",
+            "`steps` can't run yet",
+        ),
+        (
+            "screen Home() { box(.near) { } }\nlook box.near { move: 8 }\nfn main() { go(Home()) }",
+            "`move` can't run yet",
+        ),
+        (
             "type A { n: int }\nlet a = A { n: 1 }\nfn main() -> int { a.n }",
             "`a` holds a record",
         ),

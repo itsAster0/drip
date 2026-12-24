@@ -227,7 +227,7 @@ view Notes(count: int) {
 
 ### Tracks
 
-Not built yet.
+Not built yet. An app that uses one, or `move`, `move_down` or `rotate`, is told so when it's built, because it would do nothing.
 
 [What was decided](later.md#motion) is that motion is data, written with normal functions. They give a `Moving`, and `opacity`, `scale`, `move`,
 `move_down` and `rotate` in a look take one. A number still stands for itself, as `width: 8` does.

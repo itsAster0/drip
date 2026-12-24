@@ -73,6 +73,12 @@ impl<'t> Lower<'t> {
                 return (vec![], Type::Nil);
             }
         };
+        // No renderer follows a track yet.
+        for name in ["steps", "over"] {
+            if self.is_language(id, name) {
+                return not_yet(self, format!("`{name}`"));
+            }
+        }
         if let Some((func, from, result)) = self.plain_call(call) {
             return (self.call_function(func, from, &result), result);
         }
