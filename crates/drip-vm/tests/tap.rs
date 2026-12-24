@@ -2,7 +2,7 @@
 //! `cargo test --release -p drip-vm --test tap -- --nocapture` also shows how long one takes.
 
 use drip_code::border::{self, APP, Engine, Interpreter, Rest};
-use drip_code::{Func, Ins, Module, Op, Record, ScopeState, Start, Type, check};
+use drip_code::{Func, Ins, Module, Op, Place, Record, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -188,6 +188,7 @@ fn a_warm_tap_that_sets_a_state_asks_the_system_for_nothing() {
         means: String::new(),
         saved: None,
         private: false,
+        place: Place::Files,
         first: 1,
     });
     module.starts.push(Start {

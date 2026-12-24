@@ -5,8 +5,8 @@ use super::{func, ins};
 use crate::saved::tests::pretend::Rng;
 use drip_code::border::{Interpreter, Row, Value};
 use drip_code::{
-    Case, Checked, Effect, Field, Func, Is, Module, Op, Part, Record, ScopeState, Shape, Start,
-    Type, check,
+    Case, Checked, Effect, Field, Func, Is, Module, Op, Part, Place, Record, ScopeState, Shape,
+    Start, Type, check,
 };
 use std::collections::HashMap;
 
@@ -74,6 +74,7 @@ pub struct Program {
     root: Ty,
     pub first: Tree,
     pub private: bool,
+    pub place: Place,
 }
 
 const TEXTS: [&str; 5] = ["", "a", "ä", "two words", "0"];
@@ -119,6 +120,7 @@ impl Program {
             enums,
             root: any_type(rng, 3, 0),
             private: rng.percent(50),
+            place: Place::ALL[rng.below(3)],
             first: Tree {
                 root: Val::Int(0),
                 nodes: Vec::new(),
@@ -169,6 +171,7 @@ impl Program {
     pub fn changed(&self, rng: &mut Rng) -> Self {
         let mut new = self.clone();
         new.private = rng.percent(50);
+        new.place = Place::ALL[rng.below(3)];
         for _ in 0..1 + rng.below(3) {
             let record = rng.below(3);
             let fields = &mut new.records[record].1;
@@ -830,6 +833,7 @@ pub fn make(
         means: program.means(),
         saved: Some(root),
         private: program.private,
+        place: program.place,
         first,
     }];
     let small = |f: &Func| f.results.len() <= 8 && f.regs.len() <= 250;

@@ -55,7 +55,8 @@ def Drip.Module.bytes (m : Module) : ByteArray :=
   "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
-      ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 4 s.first.toNat)
+      ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
+      ++ number 4 s.first.toNat)
     ++ many m.shapes (fun s => ids s.slots ++ s.is.bytes)
     ++ many m.effects (fun e => text e.name ++ flag e.tells ++ ids e.inputs ++ ids e.results)
     ++ many m.starts (fun s => text s.name ++ number 4 s.func.toNat ++ flag s.after ++ flag s.every)
@@ -643,6 +644,8 @@ def shapedAs (k : Nat) (shape : Shape) : ByteArray :=
 def asking : List (String × ByteArray) := [
   -- What is saved
   ("asks", saving),
+  ("asks", saving fun m => { m with states := m.states.modify 0 ({ · with place := 2 }) }),
+  ("refused", saving fun m => { m with states := m.states.modify 0 ({ · with place := 3 }) }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 6, first := 0 }] }),
   ("refused", saving fun m => { m with states := #[{ name := "card", saved := some 8, first := 0 }] }),
   ("refused", saving fun m => { m with funcs := m.funcs.modify 1 ({ · with sets := true }) }),

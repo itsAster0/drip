@@ -1,0 +1,37 @@
+// What `tests/places.rs` keeps in the three places, and moves in the next release.
+use net
+
+type Row { key id: int, text: text }
+
+saved draft = ""
+saved(in: .cache) recent: [text] = []
+saved(in: .cache) filter = ""
+saved(in: .device) last_sync = 0
+saved source feed(page: int): [Row] = fetch_feed(page) fresh for 60d
+
+scope Account(key name: text) {
+  saved(in: .cache) found: [text] = []
+}
+
+fn fetch_feed(page: int) -> [Row]! {
+  let body = Net.get("feed {page}")
+  return [Row { id: 1, text: body }]
+}
+
+fn write() {
+  draft = "the draft"
+  recent.push("first search")
+  last_sync = 7
+}
+fn search() { recent.push(Net.get("search")) }
+fn pick() { filter = Net.get("filter") }
+fn note() { draft = Net.get("note") }
+fn find() { Account.open("ann").found.push("of ann") }
+fn sign_out() { Account.forget("ann") }
+
+fn see_all() -> text { "{draft}, {recent.join(" ")}, {last_sync}" }
+fn see_sizes() -> text { "{recent.sum(it => it.len)} {filter.len} {feed(1).value.len}" }
+fn see_found() -> text { Account.open("ann").found.join(" ") }
+
+screen Searches() { list(recent) { it => text(it) } }
+fn open_searches() { go(Searches()) }

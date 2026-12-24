@@ -166,7 +166,7 @@ fn a_phone_without_space_keeps_what_the_user_set() {
     let mut app = start(TEXT, &folder, BEGIN, 1 << 20);
     fill(&mut app, 3);
     app.call("pin");
-    app.live.clear_fetched();
+    app.live.clear_cache();
     app.call("next");
     app.call("pin");
     drop(app);
@@ -186,7 +186,7 @@ fn an_empty_one_belongs_to_nobody() {
     app.answers("feed 0", &"y".repeat(SIZE));
     assert_eq!(app.see("short"), "4000 4");
     app.hide("short");
-    app.live.clear_fetched();
+    app.live.clear_cache();
     drop(app);
     assert!(!folder.has("yyyy"));
 }
@@ -204,7 +204,7 @@ fn it_stays_when_it_is_no_source_any_more() {
     let text = text.replace("names.value.map", "names.map");
     let mut app = start(&text, &folder, BEGIN, 100);
     clean(&mut app);
-    app.live.clear_fetched();
+    app.live.clear_cache();
     drop(app);
     let mut app = start(&text, &folder, BEGIN, 1 << 20);
     assert_eq!(app.see("names"), "4000");

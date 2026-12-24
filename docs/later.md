@@ -28,6 +28,22 @@ later breaks no code.
 | Widgets and the lock screen | | |
 | Sending a user's screen, with their consent | The change blocks, without private values | Tracing |
 
+## The order
+
+The owner wants these after steps 5 to 10 of the [plan](plan.md), before a real screen of an app. What helps most apps comes first, and what
+needs something else comes after it:
+
+1. **Saved values that change their type**, because `was` for a new name is being built already.
+2. **Tools:** a language server, and replaying events. They help with everything that is written after them.
+3. **Rules on records, and forms.** Then editing a copy, which a form needs for something that is saved.
+4. **Plugins that most apps need:** notifications, links to a place in the app, jobs at a moment, downloads in the background.
+5. **The web, and build targets with it.** It's the second renderer, so it also shows what in the first one is only true for Android.
+6. **Calls that have to arrive, workers, and sources that stay connected.**
+7. **iPhone.** It can't be built or tried on the machines that build Drip now, so the owner has to decide where.
+
+The short forms, such as `?.`, short names for inputs and taking a record apart, still wait for real code that is too long without them. Each
+one makes the language bigger for everybody.
+
 ## Rules for these
 
 - **Rules:** making a record of a type with a `rule` gives a `T!`, and its fields can't be set later. A message belongs
@@ -39,8 +55,7 @@ later breaks no code.
 
 ## Plugins after the language
 
-Ideas from thinking through VIT-AP Mate in Drip. **None is built before the language is done**, and none changes the steps in
-the [plan](plan.md). Each is a plugin or app code through the public interface. If one needs a private way in, the interface is
+Ideas from thinking through VIT-AP Mate in Drip. **None is built before the language is done.** Their place is in [the order](#the-order). Each is a plugin or app code through the public interface. If one needs a private way in, the interface is
 wrong. The code here is only an example of how it could look.
 
 | Nr | Idea | In Mate | Already there | Still needs |

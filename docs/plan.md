@@ -152,7 +152,7 @@ in less than 100 ms after a change, and the proof has no gaps left open.
 - [x] The [files of `saved`](saved.md), written once for each event. They carry a version, so that a later release can change them
 - [x] `saved` itself
 - [x] Which fetched answers go first when the limit is near
-- [ ] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
+- [x] [Places for a `saved`](saved.md#where-a-value-is-kept): `.cache` and `.device`. A source that is
       [not sure](saved.md#not-sure-after-a-crash) after a crash, and nothing written for a change that was taken back
 - [x] A saved value that doesn't fit its type counts as never saved, and its bytes stay until the script sets it
 - [x] A saved name that is gone, or has moved to another file, stops `drip release` and shows what would be lost
@@ -251,6 +251,8 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - an update with a new permission is refused by the build and by the phone
 
 ## 11. A real screen
+
+**Put off by the owner.** After step 10 comes [what was kept for later](later.md#the-order), and this step when the owner asks for it.
 
 VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
 compared with the one on Perigee.

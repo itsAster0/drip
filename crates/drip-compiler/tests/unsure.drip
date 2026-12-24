@@ -1,0 +1,56 @@
+// What `tests/unsure.rs` likes, and closes before the server has answered.
+use net
+
+type Post { key id: int, text: text, likes: int, mine: bool = false, pinned: bool = false }
+
+saved source posts: [Post] = fetch_posts("all") fresh for 1d
+saved draft = ""
+
+scope Account(key name: text) {
+  saved source own: [Post] = fetch_posts(name) fresh for 1d
+}
+
+fn load(path: text) -> text! {
+  let body = Net.get(path)
+  if body == "" { fail("No signal") }
+  return body
+}
+/// The body is how many likes there are, and the user's own is in it when it has a star.
+fn fetch_posts(whose: text) -> [Post]! {
+  let body = load("posts {whose}") else fail
+  return [
+    Post { id: 1, text: "one", likes: body.len, mine: body.has("*") },
+    Post { id: 2, text: "two", likes: 0, mine: false },
+  ]
+}
+
+fn like() {
+  let post = posts.value[0]
+  post.mine = true
+  post.likes += 1
+  load("like") else undo
+}
+fn pin() {
+  posts.value[1].pinned = true
+  load("pin") else undo
+}
+fn like_own() {
+  let post = Account.open("ann").own.value[0]
+  post.mine = true
+  load("like own") else undo
+}
+fn write() {
+  draft = "some words"
+  load("draft") else undo
+}
+fn sign_out() { Account.forget("ann") }
+
+fn see(all: [Post], old: bool) -> text {
+  let rows = all.map(it => "{it.likes}{if it.mine { "*" } else { "" }}{if it.pinned { "!" } else { "" }}")
+  return "{rows.join(" ")}{if old { ", old" } else { "" }}"
+}
+fn see_posts() -> text { see(posts.value, posts.is_old) }
+fn see_own() -> text {
+  let account = Account.open("ann")
+  return see(account.own.value, account.own.is_old)
+}

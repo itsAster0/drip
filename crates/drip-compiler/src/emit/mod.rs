@@ -378,6 +378,7 @@ fn used_entries(module: &mut Module, at: &HashMap<FuncId, usize>, types: &Types,
             means: state.means.clone(),
             saved: state.saved,
             private: state.private,
+            place: state.place,
             first: func(state.first),
         })
         .collect();

@@ -202,6 +202,7 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     which every field is fetched can go or change. One with inputs has them in its name: `app.marks in app.marks(int)`.
   - When the last such field goes, or a fetch gives it from now on, that needs no word. It's the same as a field that goes from any `saved`,
     and whoever writes it changes just that field. To lose it because another field changed is what nobody would notice.
+  - [Another place](saved.md#where-a-value-is-kept), such as `saved(in: .cache)`, is no new name, so it needs nothing.
   - A `saved` that is still in the source, but isn't used by this release or this build, isn't gone.
   - One in a scope has the scopes and the types of their keys in its name: `app.pins in app.Account(text)`. So moving it to another
     scope, or giving that another key, counts as well.
