@@ -54,7 +54,9 @@ pub fn build_for<'t>(
     let mut wanted = wanted.to_vec();
     wanted.extend(app.decls.iter().enumerate().filter_map(|(id, decl)| {
         let (effect, part) = event_of(decl)?;
-        has(effect, part).then_some(id)
+        // The states of the language bring their own.
+        let own = decl.file == app.files.len() - 1;
+        (!own && has(effect, part)).then_some(id)
     }));
     build_all(app, &wanted, Tells::Changes, has)
 }

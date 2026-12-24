@@ -35,7 +35,7 @@ view Notice(title: text, late: bool) {
 - **There is no cascade.** What counts, in this order: a value written in the view, the look with a name, the plain look. Where a
   look is in a file doesn't matter, and no look reaches into another view.
 - Only `ink` and `font` go down to the parts inside.
-- States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `wide` `less_motion`.
+- States: `pressed` `focused` `selected` `disabled`. Conditions: `dark` `less_motion`, and `wide` for a window of 600 units or more. A view asks `if App.wide { }`.
 - `says(.Tab, on: at == chosen)` in a part of your own tells a screen reader what it is, and makes it `selected`. With `disabled: true` it takes no taps.
 - `width` and `height` are a number, `.fill`, `.content` or `.part(0.5)` for half of what is around.
 - `enter` and `exit` are `.fade`, `.grow` or `.slide`, for a part that comes or goes. `transition: 200ms` is for one that changes. A `text`

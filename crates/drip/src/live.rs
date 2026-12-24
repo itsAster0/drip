@@ -135,7 +135,19 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         let now = Value::Int(time.now(now));
                         live.answer(&mut said, call, vec![now]);
                     }
+                    // This computer has no language to say.
+                    ("Phone.language" | "Phone.zone", _) => {
+                        live.answer(&mut said, call, vec![Value::List(vec![])]);
+                    }
                     ("screen.drawn", _) => {
+                        draw(&mut live, &mut said, &mut window);
+                        asked.insert(call, Asked::Drawn);
+                        timers.quiet(call, now);
+                    }
+                    ("screen.resize", [Value::Int(width)]) => {
+                        let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
+                        live.deliver(&mut said, &Window::sized(width))
+                            .expect("a window has a size");
                         draw(&mut live, &mut said, &mut window);
                         asked.insert(call, Asked::Drawn);
                         timers.quiet(call, now);

@@ -326,7 +326,7 @@ impl<'t> Types<'t> {
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
         self.app.files[decl.file].from != From::Language
-            || ["Image", "Theme", "Zone"].contains(&&*decl.name)
+            || ["Image", "Theme"].contains(&&*decl.name)
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still

@@ -528,7 +528,17 @@ impl<I: Interpreter> Live<I> {
             }
         }
         self.fetch_again(out);
+        self.tell_wide(out);
         self.settle(out);
+    }
+
+    /// Tells an app that asks for `App.wide`.
+    fn tell_wide(&mut self, out: &mut impl Outside) {
+        let start = self.vm.name("Window.wide");
+        if self.versions[0].start(start).is_some() {
+            let wide = vec![Value::Bool(self.views.is_wide())];
+            self.start(out, Job::Event, false, APP, start, wide);
+        }
     }
 
     /// A screen or view appears. It's a scope too, but several of a kind can be there.

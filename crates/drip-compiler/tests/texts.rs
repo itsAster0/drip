@@ -1,0 +1,1040 @@
+//! Texts in several languages: what `tr` gives in each, and the mistakes in `tr` and in the files of the translators.
+
+use drip_code::border::{APP, Interpreter, Value};
+use drip_compiler::typed::{App, DeclKind};
+use drip_compiler::{
+    Source, Texts, build, build_for, build_to_run, check, missing, translate, untranslated,
+};
+use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::window::{Letters, Window};
+use drip_vm::{Limits, Vm};
+use live::Outcome;
+
+#[path = "../../drip/src/live.rs"]
+mod live;
+
+const LIMITS: Limits = Limits {
+    steps: 10_000_000,
+    depth: 10_000,
+    copies: 10_000_000,
+    bytes: 1 << 26,
+    event: 1 << 20,
+};
+
+/// What `main` gives, or the mistakes.
+fn run(text: &str, texts: &[(&str, &str)]) -> String {
+    let sources = [Source {
+        name: "main",
+        text,
+        plugin: false,
+    }];
+    let names: Vec<String> = texts
+        .iter()
+        .map(|it| format!("texts/{}.txt", it.0))
+        .collect();
+    let mut files = vec![("main", text)];
+    files.extend(names.iter().zip(texts).map(|(name, it)| (&**name, it.1)));
+    let shown = |errors: &[drip_compiler::Error]| {
+        let errors: Vec<String> = errors.iter().map(|it| it.show_in(&files)).collect();
+        errors.join("\n")
+    };
+    let checked = check(&sources);
+    let Some(mut app) = checked.app else {
+        return shown(&checked.errors);
+    };
+    let texts: Vec<Texts> = texts
+        .iter()
+        .map(|&(language, text)| Texts { language, text })
+        .collect();
+    let errors = translate(&mut app, &texts);
+    if !errors.is_empty() {
+        return shown(&errors);
+    }
+    let main = app
+        .decls
+        .iter()
+        .position(|decl| decl.name == "main" && matches!(decl.kind, DeclKind::Fn(_)))
+        .expect("the program has a `main`");
+    let mut built = match build_to_run(&app, &[main]) {
+        Ok(built) => built,
+        Err(errors) => return shown(&errors),
+    };
+    if let Err(errors) = &built.runs[0].func {
+        return shown(errors);
+    }
+    let mut time = live::MadeUp { left: 1000 };
+    let start = built.runs[0].start.clone();
+    match live::run(built.module.clone(), &start, LIMITS, &mut time) {
+        Outcome::Gave(results) => match built.show(main, &results) {
+            Ok(text) => text,
+            Err(message) => format!("error {message}"),
+        },
+        Outcome::Bug(failure) => format!("bug {:?}", failure.bug),
+        Outcome::Needs(effect) => format!("needs {effect}"),
+        Outcome::Stopped | Outcome::TooLong => "stopped".into(),
+    }
+}
+
+/// What `body` gives in each of these languages, with the original first.
+fn says(body: &str, texts: &[(&str, &str)]) -> Vec<String> {
+    let mut all = vec!["en"];
+    all.extend(texts.iter().map(|it| it.0));
+    let one = |language: &&str| {
+        let text = format!(
+            "fn main() -> text {{\n  let name = \"Asha\"\n  Language.use(\"{language}\")\n  return {body}\n}}"
+        );
+        let given = run(&text, texts);
+        given.trim_matches('"').to_string()
+    };
+    all.iter().map(one).collect()
+}
+
+#[test]
+fn a_text_is_in_the_language_of_the_app() {
+    let texts = [
+        ("hi", "Hello {name}\n  = {name}, नमस्ते\n\nNot used\n  = X\n"),
+        // Not translated yet.
+        ("de", "Hello {name}\n  =\n"),
+        ("fr", ""),
+        ("pt-BR", "Hello {name}\r\n\t=Oi {  name }\r\n"),
+    ];
+    assert_eq!(
+        says("tr(\"Hello {name}\")", &texts),
+        [
+            "Hello Asha",
+            "Asha, नमस्ते",
+            "Hello Asha",
+            "Hello Asha",
+            "Oi Asha"
+        ]
+    );
+    assert_eq!(says("tr(\"Hello {name}\")", &[]), ["Hello Asha"]);
+}
+
+#[test]
+fn a_value_is_worked_out_once_and_can_be_anywhere() {
+    let texts = [(
+        "de",
+        "{next()}, {next()}, {name}\n  = {name}: {next()} \\{b} \\\\ \"q\"\\n{next()}",
+    )];
+    let text = "state n = 0\nfn next() -> int {\n  n += 1\n  return n\n}\nfn main() -> [text] {\n  let name = \"Asha\"\n  \
+        let first = tr(\"{next()}, {next()}, {name}\")\n  Language.use(\"de\")\n  return [first, tr(\"{next()}, {next()}, {name}\"), \"{n}\"]\n}";
+    assert_eq!(
+        run(text, &texts),
+        "[\"1, 1, Asha\", \"Asha: 3 {b} \\\\ \\\"q\\\"\\n3\", \"4\"]"
+    );
+}
+
+#[test]
+fn about_tells_two_meanings_apart() {
+    let texts = [(
+        "de",
+        "Off\n  about a switch\n  = Aus\n\nOff\n  about a day without work\n  = Frei\n\nOff\n  = Weg\n",
+    )];
+    let body = "tr(\"Off\", about: \"a switch\") + tr(\"Off\") + tr(\"Off\", about: \"a day without work\")";
+    let body = body.replace(") + ", ")}{").replace(
+        "tr(\"Off\", about: \"a switch\")}",
+        "{tr(\"Off\", about: \"a switch\")}",
+    );
+    assert_eq!(
+        says(&format!("\"{body}}}\""), &texts),
+        ["OffOffOff", "AusWegFrei"]
+    );
+}
+
+/// A text for each of these numbers.
+fn counted(language: &str, text: &str, numbers: &str) -> String {
+    let source = format!(
+        "fn main() -> text {{\n  Language.use(\"{language}\")\n  return {numbers}.map(n => tr(\"{{n}} files\", one: \"One file\")).join(\"|\")\n}}"
+    );
+    let texts = [(language, text)];
+    let texts = if language == "en" { &[][..] } else { &texts };
+    run(&source, texts).trim_matches('"').to_string()
+}
+
+#[test]
+fn a_number_picks_the_form() {
+    assert_eq!(
+        counted("en", "", "[0, 1, 2, -1, -5]"),
+        "0 files|One file|2 files|One file|-5 files"
+    );
+    let arabic = "{n} files\n  zero = Z\n  one = O\n  two = T\n  few = {n}f\n  many = {n}m\n  other = {n}x\n";
+    assert_eq!(
+        counted(
+            "ar",
+            arabic,
+            "[0, 1, 2, 3, 10, 11, 99, 100, 102, 103, 111, -4]"
+        ),
+        "Z|O|T|3f|10f|11m|99m|100x|102x|103f|111m|-4f"
+    );
+    let japanese = "{n} files\n  other = {n}個\n";
+    assert_eq!(counted("ja", japanese, "[0, 1, 5]"), "0個|1個|5個");
+    let polish = "{n} files\n  one = {n} plik\n  few = {n} pliki\n  many = {n} plików\n";
+    assert_eq!(
+        counted("pl", polish, "[1, 2, 5, 12, 22, 25]"),
+        "1 plik|2 pliki|5 plików|12 plików|22 pliki|25 plików"
+    );
+}
+
+/// The samples of CLDR 46 for whole numbers, and what each language says for them.
+const SAMPLES: [(&str, &[(&str, &str)]); 24] = [
+    ("fr", &[("one", "0, 1"), ("other", "2, 17, 100, 1000")]),
+    ("de", &[("one", "1"), ("other", "0, 2, 16, 100, 1000000")]),
+    (
+        "tzm",
+        &[
+            ("one", "0, 1, 11, 24, 99"),
+            ("other", "2, 10, 100, 106, 1000"),
+        ],
+    ),
+    (
+        "is",
+        &[
+            ("one", "1, 21, 71, 101, 1001"),
+            ("other", "0, 2, 11, 16, 111, 1000"),
+        ],
+    ),
+    (
+        "fil",
+        &[
+            ("one", "0, 1, 2, 3, 5, 7, 8, 10, 13, 15, 100"),
+            ("other", "4, 6, 9, 14, 104, 1004"),
+        ],
+    ),
+    (
+        "lv",
+        &[
+            ("zero", "0, 10, 11, 19, 20, 111, 1000"),
+            ("one", "1, 21, 101, 1001"),
+            ("other", "2, 9, 22, 102"),
+        ],
+    ),
+    (
+        "lag",
+        &[("zero", "0"), ("one", "1"), ("other", "2, 17, 1000")],
+    ),
+    (
+        "he",
+        &[("one", "1"), ("two", "2"), ("other", "0, 3, 17, 100")],
+    ),
+    (
+        "shi",
+        &[("one", "0, 1"), ("few", "2, 10"), ("other", "11, 26, 1000")],
+    ),
+    (
+        "ro",
+        &[
+            ("one", "1"),
+            ("few", "0, 2, 16, 101, 119, 1001"),
+            ("other", "20, 35, 100, 120, 1000"),
+        ],
+    ),
+    (
+        "ru",
+        &[
+            ("one", "1, 21, 101, 1001"),
+            ("few", "2, 4, 22, 104, 1002"),
+            ("many", "0, 5, 11, 12, 14, 19, 100, 111, 112"),
+        ],
+    ),
+    (
+        "hr",
+        &[
+            ("one", "1, 21, 101"),
+            ("few", "2, 4, 22, 104"),
+            ("other", "0, 5, 11, 12, 19, 100"),
+        ],
+    ),
+    (
+        "lt",
+        &[
+            ("one", "1, 21, 81, 101"),
+            ("few", "2, 9, 22, 29, 102"),
+            ("other", "0, 10, 11, 12, 20, 30, 111"),
+        ],
+    ),
+    (
+        "cs",
+        &[("one", "1"), ("few", "2, 4"), ("other", "0, 5, 22, 100")],
+    ),
+    (
+        "sl",
+        &[
+            ("one", "1, 101, 201"),
+            ("two", "2, 102"),
+            ("few", "3, 4, 103, 104"),
+            ("other", "0, 5, 19, 100, 105"),
+        ],
+    ),
+    (
+        "gd",
+        &[
+            ("one", "1, 11"),
+            ("two", "2, 12"),
+            ("few", "3, 10, 13, 19"),
+            ("other", "0, 20, 21, 100, 111"),
+        ],
+    ),
+    (
+        "gv",
+        &[
+            ("one", "1, 11, 21, 101"),
+            ("two", "2, 12, 102"),
+            ("few", "0, 20, 40, 100, 120"),
+            ("other", "3, 10, 13, 23, 103"),
+        ],
+    ),
+    (
+        "br",
+        &[
+            ("one", "1, 21, 31, 101"),
+            ("two", "2, 22, 102"),
+            ("few", "3, 4, 9, 23, 109"),
+            ("many", "1000000"),
+            (
+                "other",
+                "0, 5, 8, 10, 11, 12, 13, 71, 72, 79, 91, 99, 100, 1000",
+            ),
+        ],
+    ),
+    (
+        "ga",
+        &[
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3, 6"),
+            ("many", "7, 10"),
+            ("other", "0, 11, 25, 100"),
+        ],
+    ),
+    (
+        "mt",
+        &[
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "0, 3, 10, 103, 109"),
+            ("many", "11, 19, 111, 117"),
+            ("other", "20, 35, 100, 101, 102"),
+        ],
+    ),
+    (
+        "ar",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3, 10, 103, 110"),
+            ("many", "11, 26, 99, 111"),
+            ("other", "100, 102, 200, 1000"),
+        ],
+    ),
+    (
+        "cy",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            ("two", "2"),
+            ("few", "3"),
+            ("many", "6"),
+            ("other", "4, 5, 7, 20, 100"),
+        ],
+    ),
+    (
+        "kw",
+        &[
+            ("zero", "0"),
+            ("one", "1"),
+            (
+                "two",
+                "2, 22, 142, 1000, 20000, 40000, 80000, 100000, 1000000100000",
+            ),
+            ("few", "3, 23, 143, 1003"),
+            ("many", "21, 41, 101, 1001"),
+            ("other", "4, 19, 100, 21000, 30000, 1000000"),
+        ],
+    ),
+    ("zh", &[("other", "0, 1, 2, 100")]),
+];
+
+#[test]
+fn every_rule_says_what_unicode_says() {
+    std::thread::scope(|scope| {
+        for (language, forms) in SAMPLES {
+            scope.spawn(move || {
+                let names = forms
+                    .iter()
+                    .map(|(name, _)| format!("  {name} = {name}{{n}}\n"));
+                let text = format!("{{n}} files\n{}", names.collect::<String>());
+                for (name, numbers) in forms {
+                    let want: Vec<String> =
+                        numbers.split(", ").map(|n| format!("{name}{n}")).collect();
+                    let given = counted(language, &text, &format!("[{numbers}]"));
+                    assert_eq!(given, want.join("|"), "{language}");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_message_of_an_error_is_translated_too() {
+    let text = "enum No { Money \"There is no money left\" }\n\
+        fn pay() -> int!No { fail(.Money) }\nfn main() -> text {\n  Language.use(\"de\")\n  \
+        let paid = pay() else e { return e.message }\n  return \"{paid}\"\n}";
+    let german = "There is no money left\n  = Es ist kein Geld mehr da\n";
+    assert_eq!(run(text, &[("de", german)]), "\"Es ist kein Geld mehr da\"");
+}
+
+#[test]
+fn an_app_knows_its_languages() {
+    let text = "fn main() -> [text] {\n  let first = Language.now()\n  Language.use(first)\n  \
+        for name in [\"xx\", \"de\"] { Language.use(name) }\n  var all = Language.all()\n  all.push(first)\n  all.push(Language.now())\n  return all\n}";
+    assert_eq!(
+        run(text, &[("hi", ""), ("de", "")]),
+        "[\"en\", \"hi\", \"de\", \"en\", \"de\"]"
+    );
+}
+
+/// The one mistake of a program, without the lines that show it.
+fn mistake(text: &str, texts: &[(&str, &str)]) -> String {
+    let given = run(text, texts);
+    let lines = given.lines().filter(|line| {
+        let start = line.trim_start();
+        !start.starts_with('|') && !start.starts_with(|c: char| c.is_ascii_digit())
+    });
+    lines
+        .map(|line| format!("{line}\n"))
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+#[test]
+fn a_mistake_in_tr_says_what_to_write() {
+    for (body, want) in [
+        (
+            "tr(name)",
+            "main:3:13: E091: What `tr` gets has to be a text that is written right here, because the build looks for all of them\n  \
+             Fix: write it as `tr(\"..\")`. When there are several, put `tr` around each where it's written",
+        ),
+        (
+            "tr(\"\")",
+            "main:3:13: E091: There is nothing to translate in this text",
+        ),
+        (
+            "tr(\" {name}\")",
+            "main:3:13: E091: A text to translate can't begin or end with a space, which nobody sees in a file\n  \
+             Fix: put it outside, as in `\"{tr(\"Name\")} \"`, or use a `gap`",
+        ),
+        (
+            "tr(\"{name} files\", one: \"One file\")",
+            "main:3:34: E091: `one:` is for a text with a whole number in it, which says how many there are\n  \
+             Fix: leave it out, or put the number into the text",
+        ),
+        (
+            "tr(\"{n} files\", one: \"{name}\")",
+            "main:3:31: E091: `{name}` isn't in the text itself\n  \
+             Fix: both have the same values, only the number can be left out here",
+        ),
+        (
+            "tr(\"Off\", about: name)",
+            "main:3:27: E091: `about:` is for the translator, so it's a plain text on one line\n  \
+             Fix: write what the text means, such as `\"a day off\"`",
+        ),
+    ] {
+        let text =
+            format!("fn main() -> text {{\n  let name = \"a\"; let n = 2\n  return {body}\n}}")
+                .replace("; ", "\n  ");
+        let text = text.replacen("\n  let n = 2", "", usize::from(!body.contains("{n}")));
+        let want = if body.contains("{n}") {
+            want.replace("main:3", "main:4")
+        } else {
+            want.into()
+        };
+        assert_eq!(mistake(&text, &[]), want);
+    }
+    let twice = "fn main() -> text {\n  let n = 2\n  let a = tr(\"{n} files\")\n  return tr(\"{n} files\", one: \"One file\")\n}";
+    assert_eq!(
+        mistake(twice, &[]),
+        "main:4:10: E091: This text is there twice, and only one of them has `one:`\n  main:3:11: the other one\n  \
+         Fix: give both the same `one:`. When they mean different things, one gets an `about:`"
+    );
+}
+
+#[test]
+fn a_mistake_of_a_translator_says_what_to_write() {
+    let source = "fn main() -> text {\n  let (n, name) = (2, \"a\")\n  return \"{tr(\"{n} files for {name}\", one: \"One file for {name}\")}{tr(\"Save\")}\"\n}";
+    let source = source.replace(
+        "let (n, name) = (2, \"a\")",
+        "let n = 2\n  let name = \"a\"",
+    );
+    for (language, text, want) in [
+        (
+            "ru",
+            "{n} files for {name}\n  one = {n} для {name}\n",
+            "texts/ru.txt:1:1: E092: `ru` also needs `few` and `many` here\n  Fix: add below it:\n  few = ..\n  many = ..",
+        ),
+        (
+            "de",
+            "{n} files for {name}\n  one = Eine\n  other = {n} für {name}\n",
+            "texts/de.txt:2:9: E092: This leaves out `{name}` of the original\n  Fix: put it where it belongs in the sentence",
+        ),
+        (
+            "de",
+            "Save\n  = {Sichern}\n",
+            "texts/de.txt:2:5: E092: The original has no value `{Sichern}`\n  Fix: a brace in the text itself is written `\\{`",
+        ),
+        (
+            "de",
+            "{n} files for {name}\n  few = {n}\n",
+            "texts/de.txt:2:3: E092: `de` has no form `few` for whole numbers\n  Fix: it has `one` and `other`",
+        ),
+        (
+            "de",
+            "Save\n  one = Sichern\n",
+            "texts/de.txt:2:3: E092: This text has no forms, so nothing asks for `one`\n  Fix: write `= ..`",
+        ),
+        (
+            "de",
+            "Save\n  = Sichern\nSave\n  = Speichern\n",
+            "texts/de.txt:3:1: E092: This text is there twice\n  Fix: leave out one of them. When they mean different things, each gets an `about ..`",
+        ),
+        (
+            "de",
+            "  = Sichern\n",
+            "texts/de.txt:1:3: E092: This belongs to no text\n  Fix: write the original above it, at the start of a line",
+        ),
+        (
+            "de",
+            "Save\n  Sichern\n",
+            "texts/de.txt:2:3: E092: This line says nothing\n  Fix: write `= ..` for a translation, `other = ..` for one of its forms, or put an original at the start of the line",
+        ),
+        (
+            "xx",
+            "",
+            "texts/xx.txt:1:1: E092: Nobody knows a language `xx`\n  Fix: name the file by the code of the language, such as `hi.txt` or `pt-BR.txt`",
+        ),
+        (
+            "en",
+            "",
+            "texts/en.txt:1:1: E092: The texts in the source are the English ones already\n  Fix: change them there. `en-GB.txt` is for another kind of English",
+        ),
+    ] {
+        assert_eq!(mistake(&source, &[(language, text)]), want);
+    }
+    let text = "fn main() -> text {\n  Language.use(\"hl\")\n  return \"\"\n}";
+    assert_eq!(
+        mistake(text, &[("hi", "")]),
+        "main:2:16: E093: The app has no texts in `hl`, only in `en` and `hi`\n  \
+         Fix: add the file `texts/hl.txt`, or take one of `Language.all()`"
+    );
+}
+
+#[test]
+fn a_text_is_not_worked_out_while_building() {
+    let given = mistake("let a = tr(\"Save\")\nfn main() -> text { a }", &[]);
+    assert!(
+        given.starts_with("main:1:9: E055: `tr` uses state"),
+        "{given}"
+    );
+}
+
+fn app(text: &str, texts: &[(&str, &str)]) -> (App, usize) {
+    let source = Source {
+        name: "main",
+        text,
+        plugin: false,
+    };
+    let checked = check(&[source]);
+    let shown = checked.errors.iter().map(|it| it.show("main", text));
+    let shown: String = shown.collect();
+    let mut app = checked.app.unwrap_or_else(|| panic!("{shown}"));
+    let texts: Vec<Texts> = texts
+        .iter()
+        .map(|&(language, text)| Texts { language, text })
+        .collect();
+    let errors = translate(&mut app, &texts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    (app, main.expect("the program has a `main`"))
+}
+
+/// A phone with an app on it, as the renderer has to do its half.
+struct Phone {
+    live: Live<Vm>,
+    window: Window,
+    /// Each `on App.active`.
+    actives: Vec<String>,
+    /// Its languages, the best one first, and the one that was picked for this app.
+    wants: Vec<&'static str>,
+    picked: String,
+    asked: usize,
+    /// How it writes in each language, after the name of that, and its time zone.
+    writes: Vec<(&'static str, String)>,
+    zone: Vec<i64>,
+}
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+impl Phone {
+    fn new(text: &str, texts: &[(&str, &str)], wants: &[&'static str]) -> Phone {
+        let (app, main) = app(text, texts);
+        let built = build_for(&app, &[main], &|_, _| true).unwrap();
+        for run in &built.runs {
+            assert!(run.func.is_ok(), "{:?}", run.func);
+        }
+        let mut said = Said::default();
+        let live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
+        let starts = built.module.starts.iter().map(|it| it.name.clone());
+        let actives = starts.filter(|it| it.ends_with(" App.active(nil)"));
+        let mut phone = Phone {
+            live,
+            window: Window::default(),
+            actives: actives.collect(),
+            wants: wants.to_vec(),
+            picked: String::new(),
+            asked: 0,
+            writes: vec![("de", german()), ("hi", hindi())],
+            zone: vec![7_200_000],
+        };
+        phone.does(|live, out| live.tick(out, 1_000));
+        phone.does(|live, out| live.deliver(out, &Window::begins()).unwrap());
+        // The app is in front before its first frame.
+        phone.active();
+        phone.start(&built.runs[0].start);
+        phone.draw();
+        phone
+    }
+
+    fn does(&mut self, what: impl FnOnce(&mut Live<Vm>, &mut Said)) {
+        let mut said = Said::default();
+        what(&mut self.live, &mut said);
+        let mut waiting = std::collections::VecDeque::from(said.0);
+        while let Some(out) = waiting.pop_front() {
+            match out {
+                Out::Start {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    let zone = self.zone.iter().map(|&it| Value::Int(it)).collect();
+                    let other = match self.live.vm.text(effect) {
+                        "Phone.zone" => Some(Value::List(zone)),
+                        "Clock.now" => Some(Value::Int(NOW)),
+                        _ => None,
+                    };
+                    if let Some(answer) = other {
+                        let mut said = Said::default();
+                        self.live.answer(&mut said, call, vec![answer]);
+                        waiting.extend(said.0);
+                        continue;
+                    }
+                    assert_eq!(self.live.vm.text(effect), "Phone.language");
+                    let [Value::Text(pick), Value::List(of)] = &*inputs else {
+                        panic!("{inputs:?}");
+                    };
+                    let of: Vec<&str> = of
+                        .iter()
+                        .map(|it| match it {
+                            Value::Text(it) => it.as_str(),
+                            other => panic!("{other:?}"),
+                        })
+                        .collect();
+                    if !pick.is_empty() {
+                        self.picked.clone_from(pick);
+                    }
+                    self.asked += 1;
+                    let mut wants =
+                        std::iter::once(&*self.picked).chain(self.wants.iter().copied());
+                    let best = wants.find(|it| of.contains(it)).unwrap_or(of[0]);
+                    let writes = self.writes.iter().find(|it| it.0 == best);
+                    let writes = writes.map_or("", |it| &it.1);
+                    let all =
+                        std::iter::once(best).chain(writes.split('|').filter(|it| !it.is_empty()));
+                    let answer = Value::List(all.map(|it| Value::Text(it.into())).collect());
+                    let mut said = Said::default();
+                    self.live.answer(&mut said, call, vec![answer]);
+                    waiting.extend(said.0);
+                }
+                Out::BadFirst | Out::Ended { end: End::Bug, .. } => {
+                    panic!("{:?}", self.live.vm.failures())
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn start(&mut self, name: &str) {
+        let start = self.live.vm.name(name);
+        self.does(|live, out| live.event(out, APP, start, vec![]));
+    }
+
+    fn active(&mut self) {
+        for name in self.actives.clone() {
+            self.start(&name);
+        }
+    }
+
+    fn draw(&mut self) -> usize {
+        let before = self.live.views.drawn;
+        let mut said = Said::default();
+        let bytes = self.live.present(&mut said, &mut Letters).unwrap();
+        self.window.apply(&bytes).unwrap();
+        self.live.views.drawn - before
+    }
+
+    fn press(&mut self, what: &str) -> usize {
+        let parent = |node| self.live.views.parent(node);
+        let tap = self.window.press(what, "", parent).expect(what);
+        self.does(|live, out| live.deliver(out, &tap).unwrap());
+        self.draw()
+    }
+
+    fn has(&self, what: &str) -> bool {
+        let screen = self.window.screen.to_string();
+        screen.contains(&format!(" {what:?} size"))
+    }
+}
+
+const NOTES: &str = r#"
+state open = 0
+view Note() {
+  state marked = false
+  button(if marked { tr("Marked") } else { tr("Mark") }) { marked = !marked }
+}
+view Plain() { text("Drip") }
+screen Notes() {
+  text(tr("{open} notes", one: "One note"))
+  button("+") { open += 1 }
+  button("DE") { Language.use("de") }
+  Note()
+  Plain()
+}
+fn main() { go(Notes()) }
+"#;
+const GERMAN: &str = "{open} notes\n  one = Eine Notiz\n  other = {open} Notizen\nMark\n  = Merken\nMarked\n  = Gemerkt\n";
+const HINDI: &str = "{open} notes\n  one = {open} नोट\n  other = {open} नोट\n";
+
+#[test]
+fn another_language_draws_what_has_texts_and_keeps_every_state() {
+    let texts = [("de", GERMAN), ("hi", HINDI)];
+    let mut phone = Phone::new(NOTES, &texts, &["fr", "en"]);
+    assert!(phone.has("0 notes") && phone.has("Mark"));
+    phone.press("+");
+    phone.press("Mark");
+    assert!(phone.has("One note") && phone.has("Marked"));
+    // The screen and the note, but not the view without a text.
+    assert!(phone.press("DE") <= 3);
+    assert!(phone.has("Eine Notiz") && phone.has("Gemerkt"));
+    assert_eq!((&*phone.picked, phone.asked), ("de", 2));
+    // The user picks another one in the settings of the phone.
+    phone.picked = "hi".into();
+    phone.active();
+    assert!(phone.draw() > 0);
+    assert!(phone.has("1 नोट") && phone.has("Marked"));
+    phone.active();
+    assert_eq!(phone.draw(), 0);
+}
+
+#[test]
+fn the_first_frame_is_in_the_language_of_the_phone() {
+    let phone = Phone::new(NOTES, &[("de", GERMAN)], &["fr", "de", "en"]);
+    assert!(phone.has("0 Notizen"));
+    assert_eq!(phone.asked, 1);
+}
+
+#[test]
+fn a_module_has_only_what_its_languages_need() {
+    let names = |texts: &[(&str, &str)]| {
+        let (app, main) = app(NOTES, texts);
+        let names = |module: &drip_code::Module| {
+            let starts = module.starts.iter().map(|it| it.name.clone());
+            let states = module.states.iter().map(|it| it.name.clone());
+            starts.chain(states).collect::<Vec<_>>()
+        };
+        let built = build(&app, &[main]).unwrap();
+        (names(&built.module), built.module.funcs.len())
+    };
+    let (_, plain) = names(&[("de", "")]);
+    let (all, german) = names(&[("de", GERMAN)]);
+    assert!(all.iter().any(|it| it == "spoken") && all.iter().any(|it| it.contains("App.active")));
+    let polish = "{open} notes\n  one = 1\n  few = {open}\n  many = {open}\n";
+    let (_, polish) = names(&[("de", GERMAN), ("pl", polish)]);
+    assert!(
+        plain <= german && german < polish,
+        "{plain} {german} {polish}"
+    );
+    // An app without a language to pick asks nobody.
+    let quiet = "screen A() { text(tr(\"Mark\")) }\nfn main() { go(A()) }";
+    let (app, main) = app(quiet, &[]);
+    let module = build(&app, &[main]).unwrap().module;
+    assert!(
+        module.states.iter().all(|it| it.name != "spoken")
+            && module.effects.iter().all(|it| it.name != "Phone.language")
+    );
+}
+
+/// What Android says for German in Germany, and for Hindi in India with the digits of Hindi.
+fn german() -> String {
+    let short = "Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez.";
+    let long = "Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember";
+    let days = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
+    format!("0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}")
+}
+
+fn hindi() -> String {
+    let short = "जन॰|फ़र॰|मार्च|अप्रैल|मई|जून|जुल॰|अग॰|सित॰|अक्टू॰|नव॰|दिस॰";
+    let long = "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर";
+    let days = "सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार";
+    format!("०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}")
+}
+
+/// What each of these gives in a test, where the table is always the same.
+fn shown(values: &str) -> String {
+    let source = format!("fn main() -> text {{ [{values}].join(\" \") }}");
+    run(&source, &[]).trim_matches('"').to_string()
+}
+
+#[test]
+fn missing_translations_are_added_to_the_file() {
+    let (app, _) = app(
+        "enum No { Money \"There is no money left\" }\nfn main(n: int) -> text {\n  let off = tr(\"Off\", about: \"a day off\")\n  \
+         let again = tr(\"Off\", about: \"a day off\")\n  return \"{off}{again}{tr(\"{n} days\", one: \"One day\")}{tr(\"Save \\{x}\\n\\\"now\\\"\")}\"\n}",
+        &[],
+    );
+    let file = |text| {
+        missing(
+            &app,
+            Texts {
+                language: "ru",
+                text,
+            },
+        )
+    };
+    let all = file("").unwrap();
+    let own = "There is no money left\n  =\n\nOff\n  about a day off\n  =\n\n{n} days\n  one =\n  few =\n  many =\n\nSave \\{x}\\n\"now\"\n  =\n";
+    assert!(all.add.starts_with(own), "{}", all.add);
+    assert!(all.add.contains("Try again\n  =\n"));
+    // Everything is there now, but nothing says anything yet.
+    let again = file(&all.add).unwrap();
+    assert_eq!((again.add.as_str(), again.empty), ("", all.count));
+    let old =
+        file("Off\n  about a switch\n  = Выкл\n\nOff\n  about a day off\n  = Выходной").unwrap();
+    assert_eq!(old.unused, [(1, "Off".to_string())]);
+    assert_eq!((old.empty, old.count), (0, all.count - 1));
+    assert!(
+        old.add.starts_with("\n\nThere is no money left\n"),
+        "{:?}",
+        old.add
+    );
+    assert!(
+        missing(
+            &app,
+            Texts {
+                language: "xx",
+                text: ""
+            }
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn plain_texts_on_the_screen_are_found() {
+    let text = "screen A(name: text) {\n  let label = if name == \"b\" { \"Yes\" } else { tr(\"No\") }\n  text(\"Hello {name}\")\n  text(\"{name}: 3\")\n  \
+        button(label) { toast(\"Saved\") }\n  icon(\"bell\", about: \"News\")\n  B(title: name ?? \"None\")\n  text(tr(\"Good\"))\n}\n\
+        view B(title: text) { tabs([\"One\", title], 0) { _ => } }\nfn main() { go(A(\"x\")) }\n\
+        test \"a\" { open(A(\"y\")) }";
+    let text = text
+        .replace("name ?? ", "if name == \"\" { name } else { ")
+        .replace("\"None\")", "\"None\" })");
+    let (app, _) = app(&text, &[]);
+    let found = untranslated(&app);
+    let found: Vec<&str> = found
+        .iter()
+        .map(|it| &text[it.span.start..it.span.end])
+        .collect();
+    let want = [
+        "\"Yes\"",
+        "\"Hello {name}\"",
+        "\"Saved\"",
+        "\"News\"",
+        "\"None\"",
+        "\"One\"",
+        "\"x\"",
+    ];
+    assert_eq!(found, want);
+}
+
+#[test]
+fn numbers_are_shown_as_people_write_them() {
+    assert_eq!(
+        shown(
+            "0.show(), 999.show(), 1000.show(), (-1234567).show(), 9223372036854775807.show(), (-9223372036854775807 - 1).show()"
+        ),
+        "0 999 1,000 -1,234,567 9,223,372,036,854,775,807 -9,223,372,036,854,775,808"
+    );
+    assert_eq!(
+        shown(
+            "0.0.show(), 1.5.show(), (-1234.5678).show(), 0.0004.show(), (-0.0004).show(), 2.0.show(), 1.05.show(), 100000000000000000000.0.show(), (1.0 / 0).show()"
+        ),
+        "0 1.5 -1,234.568 0 0 2 1.05 100,000,000,000,000,000,000 inf"
+    );
+    assert_eq!(
+        shown(
+            "8.5.show(digits: 2), 1999.995.show(digits: 1), 2.5.show(digits: 0), (-0.04).show(digits: 1), 1.0.show(digits: -3)"
+        ),
+        "8.50 2,000.0 3 0.0 1"
+    );
+    assert_eq!(
+        shown(
+            "0.756.show(.Percent), 12.0.show(.Percent), (-0.5).show(.Percent), 0.7564.show(.Percent, digits: 1)"
+        ),
+        "76% 1,200% -50% 75.6%"
+    );
+}
+
+/// The time of a test begins with 1970. Counts the days one by one, so that it can't have the same mistake.
+#[test]
+fn every_day_has_its_date() {
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let week = [
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+    ];
+    let (mut year, mut month, mut day) = (1970, 0, 1);
+    let mut want = vec![];
+    for n in 0..160_000 {
+        if n % 53 == 0 || month == 1 && day > 27 && n % 5 == 0 {
+            want.push((n, format!("{day} {} {year} {}", months[month], week[n % 7])));
+        }
+        let leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
+        let length = [
+            31,
+            if leap { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        day += 1;
+        if day > length[month] {
+            (day, month) = (1, month + 1);
+        }
+        if month == 12 {
+            (month, year) = (0, year + 1);
+        }
+    }
+    let days: Vec<String> = want.iter().map(|it| format!("{}d", it.0)).collect();
+    for (days, want) in days.chunks(400).zip(want.chunks(400)) {
+        let source = format!(
+            "fn main() -> text {{\n  let zero = Clock.now()\n  return [{}].map(it => {{\n    let day = (zero + it).date(in: Zone {{ ahead: [0] }})\n    \
+             return \"{{day.show()}} {{day.show(.Weekday)}}\"\n  }}).join(\"|\")\n}}",
+            days.join(", ")
+        );
+        let want: Vec<&str> = want.iter().map(|it| &*it.1).collect();
+        assert_eq!(run(&source, &[]).trim_matches('"'), want.join("|"));
+    }
+}
+
+#[test]
+fn a_time_is_shown_in_its_zone() {
+    // It is an hour ahead, and two from the second day on.
+    let source = "fn main() -> [text] {\n  let zone = Zone { ahead: [3600000, 86400000, 7200000] }\n  let at = Clock.now()\n  \
+         return [at.show(), at.show(in: zone), (at + 82799999ms).show(in: zone), (at + 1d).show(in: zone), \
+         (at - 1m).show(in: Zone { ahead: [0] }), (at - 1ms).date(in: Clock.zone()).show(.Long), (at + 23h).date(in: zone).show(), (at - 25567d).date(in: zone).show()]\n}";
+    assert_eq!(
+        run(source, &[]),
+        "[\"00:00\", \"01:00\", \"23:59\", \"02:00\", \"23:59\", \"31 December 1969\", \"2 Jan 1970\", \"1 Jan 1900\"]"
+    );
+}
+
+/// The 3rd of June 2026, 19:51:40 in UTC
+const NOW: i64 = 1_780_516_300_000;
+
+const FIGURES: &str = r#"
+state at: time? = nil
+screen Figures() {
+  text(1234567.show())
+  text((-0.1255).show(.Percent, digits: 1))
+  text(tr("{1200.show()} seats", one: "One seat"))
+  text("{Language.week()}")
+  if let at = at {
+    text(at.show())
+    text(at.date(in: Clock.zone()).show())
+    text(at.date(in: Clock.zone()).show(.Long))
+    text(at.date(in: Clock.zone()).show(.Weekday))
+  }
+  button("Now") { at = Clock.now() }
+  button("HI") { Language.use("hi") }
+}
+fn main() { go(Figures()) }
+"#;
+
+#[test]
+fn numbers_and_dates_follow_the_phone() {
+    let texts = [
+        (
+            "de",
+            "{1200.show()} seats\n  one = Ein Platz\n  other = {1200.show()} Plätze\n",
+        ),
+        (
+            "hi",
+            "{1200.show()} seats\n  one = X\n  other = {1200.show()} सीटें\n",
+        ),
+    ];
+    let texts =
+        texts.map(|(name, text)| (name, text.replace("one = X", "one = {1200.show()} सीट")));
+    let texts = [(texts[0].0, &*texts[0].1), (texts[1].0, &*texts[1].1)];
+    let mut phone = Phone::new(FIGURES, &texts, &["de"]);
+    phone.press("Now");
+    for text in [
+        "1.234.567",
+        "-12,6\u{a0}%",
+        "1.200 Plätze",
+        "0",
+        "21:51",
+        "03.06.2026",
+        "3. Juni 2026",
+        "Mittwoch",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+    phone.press("HI");
+    for text in [
+        "१२,३४,५६७",
+        "-१२.६%",
+        "१,२०० सीटें",
+        "6",
+        "९:५१ pm",
+        "३ जून २०२६",
+        "बुधवार",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+    // The phone goes to India.
+    phone.zone = vec![0, 1_000, 19_800_000];
+    phone.active();
+    phone.draw();
+    assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
+}

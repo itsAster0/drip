@@ -179,8 +179,8 @@ saving leaves either all of an event's changes or none.
       used or dropped. Only while developing
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
-- [ ] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
-- [ ] `wide`, in looks and in views
+- [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`
+- [x] `wide`, in looks and in views
 - [ ] Blocks for taps, in the library: `exclusive` first, so that "Sign in" and "Send a new code" can't run together. It lets go
       after success, failure and cancelling. `latest`, `debounce` and `throttle` when an app needs them
 
@@ -220,6 +220,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 - [ ] The interface for native halves, and `app.drip` that picks who answers an effect
 - [ ] Words, behaviours and design systems from plugins
+- [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
+- [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
+- [ ] The engine without a screen, for a job
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`

@@ -381,31 +381,13 @@ impl<'t> Lower<'t> {
     }
 
     fn text(&mut self, pieces: &'t [Piece]) -> Slot {
-        let types: Vec<Type> = pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                Piece::Value(value) => Some(self.ty(&value.ty)),
-                Piece::Text(_) => None,
-            })
-            .collect();
-        let values: Vec<_> = pieces
-            .iter()
-            .filter_map(|piece| match piece {
-                Piece::Value(value) => Some(value),
-                Piece::Text(_) => None,
-            })
-            .collect();
-        let given: Vec<_> = values.iter().copied().zip(&types).collect();
-        let mut given = self.operands(&given).into_iter().zip(values);
+        let mut values = self.shown_values(pieces).into_iter();
         let mut all = None;
         for piece in pieces {
             let next = match piece {
                 Piece::Text(text) if text.is_empty() => continue,
                 Piece::Text(text) => self.text_of(text),
-                Piece::Value(_) => {
-                    let (slots, value) = given.next().expect("one for each value");
-                    self.shown(&slots, value)
-                }
+                Piece::Value(_) => values.next().expect("one for each value").1,
             };
             all = Some(match all {
                 Some(before) => self.act(Op::Join, Raw::Text, &[before, next]),
@@ -416,6 +398,45 @@ impl<'t> Lower<'t> {
             Some(all) => all,
             None => self.text_of(""),
         }
+    }
+
+    /// The first slot of each value in a text, and the value as a text.
+    pub(super) fn shown_values(&mut self, pieces: &'t [Piece]) -> Vec<(Slot, Slot)> {
+        let values: Vec<&Expr> = pieces
+            .iter()
+            .filter_map(|piece| match piece {
+                Piece::Value(value) => Some(value),
+                Piece::Text(_) => None,
+            })
+            .collect();
+        // For `n.show()` the value is still `n`, which can say how many there are.
+        let shows: Vec<Option<(Id, &Expr)>> = values.iter().map(|it| self.shows_int(it)).collect();
+        let values: Vec<&Expr> = values
+            .iter()
+            .zip(&shows)
+            .map(|(value, of)| of.map_or(*value, |it| it.1))
+            .collect();
+        let types: Vec<Type> = values.iter().map(|value| self.ty(&value.ty)).collect();
+        let given: Vec<_> = values.iter().copied().zip(&types).collect();
+        let given = self.operands(&given).into_iter().zip(values).zip(shows);
+        given
+            .map(|((slots, value), of)| {
+                let text = match of {
+                    Some((show, _)) => {
+                        let show = self.function(Key::Decl(show, [].into()));
+                        self.call_function(show, slots.clone(), &Type::Text)[0]
+                    }
+                    None => self.shown(&slots, value),
+                };
+                (slots.first().copied().unwrap_or(text), text)
+            })
+            .collect()
+    }
+
+    /// The function and the number of a `n.show()`.
+    fn shows_int(&self, value: &'t Expr) -> Option<(Id, &'t Expr)> {
+        let (id, n) = crate::check::shows_int(value)?;
+        self.is_language(id, "show").then_some((id, n))
     }
 
     /// A value inside of a text.
