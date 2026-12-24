@@ -4,10 +4,12 @@ import android.annotation.SuppressLint
 import android.graphics.Rect
 import android.os.Build
 import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
 import android.text.Layout
 import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.method.PasswordTransformationMethod
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -22,6 +24,9 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
     override val access = Access(this, screen)
 
     private var form: Form? = null
+
+    /** A password that the user has typed, and not one that only was there. */
+    val signsIn get() = form?.purpose in 2..3 && run > 0
     private var run = 0
     private var byEngine = false
     private val natural = TextPaint()
@@ -36,7 +41,19 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         // The engine keeps the state. Android would also write a password into the app's saved state.
         isSaveEnabled = false
         addTextChangedListener(this)
-        setOnEditorActionListener { _, _, event ->
+        filters = arrayOf(InputFilter { text, start, end, all, from, to ->
+            val most = form?.most ?: 0
+            // What the engine says is always shown.
+            if (byEngine || most == 0) return@InputFilter null
+            val left = maxOf(0, most - (all.length - (to - from)))
+            if (left >= end - start) return@InputFilter null
+            // Never half of a letter that takes two places.
+            val cut = if (left > 0 && text[start + left - 1].isHighSurrogate()) left - 1 else left
+            text.subSequence(start, start + cut)
+        })
+        setOnEditorActionListener { _, action, event ->
+            // Android goes to the next field by itself.
+            if (action == EditorInfo.IME_ACTION_NEXT) return@setOnEditorActionListener false
             val oneLine = form?.lines == 1
             // A real keyboard sends the key twice, down and up.
             if (oneLine && (event == null || event.action == KeyEvent.ACTION_DOWN)) node?.let(screen.events::submit)
@@ -49,8 +66,8 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         val new = field.form
         form = new
         val oneLine = new.lines == 1
-        if (old == null || old.kind != new.kind || (old.lines == 1) != oneLine) setKind(new.kind, oneLine)
-        if (old == null || old.style != new.style || old.kind != new.kind || old.lines != new.lines) setStyle(new, oneLine)
+        if (old == null || !old.typesLike(new)) setKind(new, oneLine)
+        if (old == null || old.style != new.style || !old.typesLike(new) || old.lines != new.lines) setStyle(new, oneLine)
         if (old?.hint != new.hint) hint = new.hint
         if (isEnabled != new.on) isEnabled = new.on
         recolour()
@@ -61,24 +78,40 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
         }
     }
 
-    private fun setKind(kind: Int, oneLine: Boolean) {
+    private fun setKind(form: Form, oneLine: Boolean) {
         val text = InputType.TYPE_CLASS_TEXT
         val from = selectionStart
         val to = selectionEnd
         byEngine = true
-        inputType = when (kind) {
-            1 -> InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
-            2 -> text or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-            3 -> text or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            4 -> text or InputType.TYPE_TEXT_VARIATION_URI
+        inputType = when (form.kind) {
+            1 -> InputType.TYPE_CLASS_NUMBER or
+                if (form.hidden) InputType.TYPE_NUMBER_VARIATION_PASSWORD else InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
             5 -> InputType.TYPE_CLASS_PHONE
-            else -> if (oneLine) text else text or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            else -> text or when {
+                form.hidden -> InputType.TYPE_TEXT_VARIATION_PASSWORD
+                form.purpose == 2 || form.purpose == 3 -> InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                form.kind == 2 -> InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+                form.kind == 4 -> InputType.TYPE_TEXT_VARIATION_URI
+                else -> 0
+            } or (if (form.exact) InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS else 0) or
+                (if (form.capitals) InputType.TYPE_TEXT_FLAG_CAP_SENTENCES else 0) or
+                if (oneLine || form.hidden) 0 else InputType.TYPE_TEXT_FLAG_MULTI_LINE
         }
+        // Without the text, a hidden phone number would be in sight.
+        if (form.hidden && form.kind == 5) transformationMethod = PasswordTransformationMethod.getInstance()
         imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or when {
-            kind == 6 -> EditorInfo.IME_ACTION_SEARCH
-            oneLine -> EditorInfo.IME_ACTION_DONE
-            else -> EditorInfo.IME_ACTION_NONE
-        } or if (kind == 3) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+            !oneLine -> EditorInfo.IME_ACTION_NONE
+            form.enter == 1 -> EditorInfo.IME_ACTION_NEXT
+            form.enter == 2 -> EditorInfo.IME_ACTION_DONE
+            form.enter == 3 -> EditorInfo.IME_ACTION_GO
+            form.enter == 4 || form.kind == 6 -> EditorInfo.IME_ACTION_SEARCH
+            form.enter == 5 -> EditorInfo.IME_ACTION_SEND
+            // Then Android asks whether there is a field below, and says "next" or "done".
+            else -> EditorInfo.IME_ACTION_UNSPECIFIED
+        } or if (form.exact) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+        val hint = HINTS[form.purpose]
+        if (hint != null) setAutofillHints(hint) else setAutofillHints(*emptyArray<String>())
+        importantForAutofill = if (hint != null) IMPORTANT_FOR_AUTOFILL_YES else IMPORTANT_FOR_AUTOFILL_AUTO
         byEngine = false
         if (from >= 0 && to <= length()) setSelection(from, to)
     }
@@ -170,5 +203,10 @@ internal class InputPart(private val screen: Screen) : EditText(screen.context),
             info.hintText = label
             if (text.isEmpty()) info.text = label
         }
+    }
+
+    private companion object {
+        /** The names that Android's password managers know, by what a field is for. */
+        val HINTS = arrayOf(null, AUTOFILL_HINT_USERNAME, AUTOFILL_HINT_PASSWORD, "newPassword", "smsOTPCode")
     }
 }

@@ -243,3 +243,19 @@ fn it_offers_the_values_of_a_theme() {
     assert_eq!(wants(&name).as_deref(), Some("a name in `colors`"));
     assert!(fits(&name).contains(&"soon: Color".to_string()));
 }
+
+/// As everywhere else, the value of a source with a list is there from the start.
+#[test]
+fn the_value_of_a_list_is_never_missing() {
+    let value = |ty: &str| {
+        let code = format!(
+            "fn load() -> {ty}! {{ fail(\"\") }}\nsource all: {ty} = load()\nfn f() -> {ty}? {{ all.@ }}"
+        );
+        let names = ask(&code).unwrap().names;
+        names.into_iter().find(|it| it.name == "value").unwrap().ty
+    };
+    assert_eq!(
+        ["[int]", "[text: int]", "int"].map(value),
+        ["[int]", "[text: int]", "int?"]
+    );
+}

@@ -5,10 +5,10 @@ mod list;
 mod ons;
 mod tree;
 
-use super::looks::{Kind as LookKind, Looks};
+use super::looks::{Kind as LookKind, Looks, Trail};
 use super::sources::Seen;
 use super::told::Tale;
-use crate::layout::{self, Id, Tree, WINDOW};
+use crate::layout::{self, Follow, Id, Places, Rest, Tree, WINDOW};
 use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use list::Rows;
@@ -18,6 +18,21 @@ use ons::{On, When};
 const CALL: &str = "call () -> nil";
 /// The one for the block of a field.
 const TYPED: &str = "call (text) -> nil";
+/// The one for a function that takes the number of a page.
+const PAGED: &str = "call (int) -> nil";
+
+/// What follows a track in one box. What it runs along is looked up when everything is there.
+struct Trails {
+    node: Id,
+    view: u32,
+    follows: Vec<(Trail, Follow)>,
+}
+
+/// A sheet is where it belongs, and a finger can pull it to where nobody sees it.
+const AWAY: Rest = Rest {
+    places: Places::Away,
+    at: 0,
+};
 
 /// No node, no view.
 const NONE: u32 = u32::MAX;
@@ -60,6 +75,10 @@ enum Means {
     On(When),
     /// A finger moves the part around it.
     Drag,
+    /// A finger pulls the part around it away.
+    Swipe,
+    /// Rests at each of its children.
+    Pages,
     List,
     /// A view of the app, which has a start of the same name.
     View,
@@ -78,12 +97,12 @@ enum Means {
 impl Means {
     fn holds(self) -> bool {
         use Means::*;
-        matches!(self, Holder(_) | Card | Dressed | Themed | Above)
+        matches!(self, Holder(_) | Card | Dressed | Themed | Above | Pages)
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 41] = {
+const MEANS: [(&str, Means); 43] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -106,6 +125,8 @@ const MEANS: [(&str, Means); 41] = {
         ("draw.says", Means::Says),
         ("draw.wears", Means::Wears),
         ("draw.drag", Means::Drag),
+        ("draw.swipe", Means::Swipe),
+        ("draw.pages", Means::Pages),
         ("on.open", Means::On(When::Open)),
         ("on.every", Means::On(When::Every)),
         ("on.change", Means::On(When::Change)),
@@ -241,8 +262,32 @@ enum Is {
     Found(u32),
 }
 
+/// Why a view was drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// It wasn't there before.
+    New,
+    /// It read this, and it changed.
+    Read(Cell),
+    /// What it gets from the view around it is another value.
+    Inputs,
+    /// Its screen can be seen again, or there is a new version.
+    Again,
+}
+
+/// The views that were drawn, for `drip profile`.
+#[derive(Default)]
+pub struct Watch {
+    /// The name of the start of each, and why.
+    pub drawn: Vec<(u32, Why)>,
+    /// Those that wait for it.
+    marked: Vec<(u32, Why)>,
+}
+
 /// All that the engine keeps for screens.
 pub struct Views {
+    /// Nothing on a phone.
+    pub watch: Option<Watch>,
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
@@ -286,6 +331,9 @@ pub struct Views {
     says: Vec<(Id, u32)>,
     /// What a finger moves now.
     slid: Option<Slid>,
+    trails: Vec<Trails>,
+    /// The page that each pager was told last. A finger can have gone on to another one since then.
+    paged: Vec<(Id, i64)>,
     /// Fields that someone typed into, and the task that hears of it.
     typing: Vec<(Id, u64)>,
     /// The field with the keyboard.
@@ -315,6 +363,7 @@ pub struct Views {
 impl Views {
     pub(super) fn new() -> Self {
         Views {
+            watch: None,
             all: Vec::new(),
             free: Vec::new(),
             lists: Vec::new(),
@@ -340,6 +389,8 @@ impl Views {
             hears: Vec::new(),
             says: Vec::new(),
             slid: None,
+            trails: Vec::new(),
+            paged: Vec::new(),
             typing: Vec::new(),
             focused: NONE,
             busy: Vec::new(),
@@ -543,7 +594,7 @@ impl Views {
             let Some(view) = view.as_mut().filter(|view| !view.stale) else {
                 continue;
             };
-            view.stale = view.reads.iter().any(|&cell| {
+            let read = view.reads.iter().find(|&&cell| {
                 let from = order(cell);
                 let at = changed.partition_point(|it| order(it.0) < from);
                 let mut found = changed[at..].iter().take_while(|it| match (cell, it.0) {
@@ -555,6 +606,10 @@ impl Views {
                 // The first values of its own state are no news to a view.
                 found.any(|it| it.1 != v as u32)
             });
+            view.stale = read.is_some();
+            if let (Some(watch), Some(&cell)) = (&mut self.watch, read) {
+                watch.marked.push((v as u32, Why::Read(cell)));
+            }
         }
         changed.clear();
         self.changed = changed;

@@ -3,8 +3,11 @@ package drip.renderer
 import android.app.Activity
 import android.graphics.Color
 import android.os.Build
+import android.view.MotionEvent
 import android.view.View
+import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -29,7 +32,7 @@ class Renderer(
     private val texts = Texts(activity, colours)
     private val measuring = Measuring(texts)
     private val tree = Tree(texts, phones.keys)
-    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver)
+    private val screen = Screen(activity, tree.window, texts, colours, phones, fetched, deliver, ::bars)
 
     /** The window, which is node 0. */
     val view: View get() = screen.root
@@ -53,9 +56,41 @@ class Renderer(
         @Suppress("DEPRECATION")
         window.navigationBarColor = Color.TRANSPARENT
         activity.setContentView(view)
-        if (Build.VERSION.SDK_INT >= 33) {
-            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+        // Android's own frames around it lose the wheel in the same way as `Group` says, on the right side of a wide window.
+        window.decorView.setOnGenericMotionListener { _, event ->
+            event.actionMasked == MotionEvent.ACTION_SCROLL && view.dispatchGenericMotionEvent(event)
         }
+        if (Build.VERSION.SDK_INT >= 33) {
+            val back = OnBackInvokedCallback(::back)
+            activity.onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
+            forget = { activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back) }
+        }
+    }
+
+    /** Dark letters in Android's bars on a light page. */
+    private fun bars(light: Boolean) {
+        val window = activity.window
+        if (Build.VERSION.SDK_INT >= 30) {
+            val both = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (light) both else 0, both)
+            return
+        }
+        @Suppress("DEPRECATION")
+        window.decorView.run {
+            val both = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+            systemUiVisibility = if (light) systemUiVisibility or both else systemUiVisibility and both.inv()
+        }
+    }
+
+    private var forget = {}
+
+    /**
+     * Tells where each scroll is, and nothing after that. For another renderer of the same engine, which goes on from there. This one
+     * gives Android's back away and shows no more changes.
+     */
+    fun close() {
+        screen.close()
+        forget()
     }
 
     /** Android's back, for an activity on Android 12 and older, which gets it in `onBackPressed`. */
@@ -69,7 +104,7 @@ class Renderer(
     fun present(changes: ByteBuffer) {
         var mistake: BadBytes? = null
         val good = tree.read(changes) { mistake = it }
-        if (good.isNotEmpty()) screen.main.post { screen.show(good) }
+        if (good.isNotEmpty()) screen.come(good)
         mistake?.let { throw it }
     }
 

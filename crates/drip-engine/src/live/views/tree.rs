@@ -5,9 +5,9 @@ use super::super::looks::{
 };
 use super::*;
 use crate::layout::{
-    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
-    Motion, Paragraph, Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
-    hears,
+    Align, Along, Changes, Color, Columns, Content, Enter, Fit, Input, InputKind, Justify, Kind,
+    Look, Measure, Mistake, Motion, Paragraph, Places, Plain, Pressed, Purpose, Rest, Role, Saying,
+    Size, Style, TextAlign, Values, Way, Ways, hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -17,9 +17,18 @@ const KEYBOARD: usize = 3;
 const HINT: usize = 4;
 const SECRET: usize = 5;
 /// Whether the app gave it a `submit`, which is true or not after all other inputs.
-pub(super) const SUBMITS: usize = 10;
-const IS_DISABLED: usize = 6;
-pub(super) const AUTOFOCUS: usize = 7;
+pub(super) const SUBMITS: usize = 15;
+const PURPOSE: usize = 6;
+const MOST: usize = 7;
+const CORRECTS: usize = 8;
+const CAPITALS: usize = 9;
+const ENTER: usize = 10;
+const IS_DISABLED: usize = 11;
+pub(super) const AUTOFOCUS: usize = 12;
+
+/// Where a scroll and a list have the number that something follows them by.
+const SCROLL_NUMBER: usize = 3;
+const LIST_NUMBER: usize = 5;
 
 /// Where a button says that it's off.
 const IS_OFF: usize = 3;
@@ -30,6 +39,7 @@ const LABEL: usize = 3;
 const SAID: usize = 4;
 const ON: usize = 5;
 const OFF: usize = 6;
+const LIVE: usize = 7;
 
 /// Those of docs/screen.md, in the order of the cases of `Role`.
 const ROLES: [Role; 11] = [
@@ -54,6 +64,7 @@ mod state {
     pub const DISABLED: u8 = 8;
     pub const HIDDEN: u8 = 16;
     pub const OVER: u8 = 32;
+    pub const LIVE: u8 = 64;
 }
 
 /// How much larger than its letters an icon next to a text is.
@@ -78,14 +89,34 @@ const KEYBOARDS: [InputKind; 5] = [
     InputKind::Web,
 ];
 
+/// In the order of the cases of `Purpose` and `Enter`.
+const PURPOSES: [Purpose; 5] = [
+    Purpose::Any,
+    Purpose::UserName,
+    Purpose::Password,
+    Purpose::NewPassword,
+    Purpose::Code,
+];
+const ENTERS: [Enter; 6] = [
+    Enter::Auto,
+    Enter::Next,
+    Enter::Done,
+    Enter::Go,
+    Enter::Search,
+    Enter::Send,
+];
+
 /// How many inputs a part has before what is written of its look. The first two are the site and the look.
 fn inputs(means: Means) -> usize {
     match means {
         Means::Text | Means::Icon | Means::Phone => 4,
         Means::Space | Means::Tap | Means::Themed | Means::Dressed | Means::Above => 3,
-        Means::Holder(Kind::Grid(_) | Kind::Scroll { .. }) => 3,
-        Means::Button | Means::List => 5,
-        Means::Input => 11,
+        Means::Holder(Kind::Grid(_)) => 3,
+        Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER + 1,
+        Means::Pages => 4,
+        Means::Button => 5,
+        Means::List => LIST_NUMBER + 1,
+        Means::Input => SUBMITS + 1,
         _ => 2,
     }
 }
@@ -127,6 +158,7 @@ impl Views {
             Means::Holder(kind) => tree.add(kind),
             Means::Card => tree.add(Kind::Box),
             Means::Themed | Means::Dressed | Means::Above => tree.add(Kind::Column),
+            Means::Pages => tree.add(Kind::Scroll { across: true }),
             Means::Text => tree.add_leaf(text()),
             Means::Space => tree.add(Kind::Space),
             Means::Icon => tree.add_leaf(Content::Image {
@@ -375,6 +407,24 @@ impl Views {
             };
         }
         tree.set_ways(part.node, ways).expect("it's there");
+        if part.means == Means::Pages {
+            // Drawn again with the same page, it stays where the finger has brought it.
+            let at = tale.int(line, 2);
+            let told = self.paged.iter_mut().find(|it| it.0 == part.node);
+            let same = told.as_ref().is_some_and(|it| it.1 == at);
+            match told {
+                Some(told) => told.1 = at,
+                None => self.paged.push((part.node, at)),
+            }
+            if !same {
+                let rest = Rest {
+                    places: Places::Children,
+                    at: usize::try_from(at).unwrap_or(0),
+                };
+                tree.set_places(part.node, Some(rest))
+                    .expect("it's a scroll");
+            }
+        }
 
         if matches!(part.means, Means::Text | Means::Button) {
             let words = Words {
@@ -410,19 +460,33 @@ impl Views {
                 tale.text(line, VALUE)
             };
             let kind = usize::try_from(tale.int(line, KEYBOARD)).unwrap_or(0);
-            let secret = tale.is_true(line, SECRET);
+            let purpose = usize::try_from(tale.int(line, PURPOSE)).unwrap_or(0);
+            let purpose = PURPOSES.get(purpose).copied().unwrap_or_default();
+            // The keyboard would learn a name or a code, and offer it somewhere else.
+            let plain = purpose != Purpose::Any || !tale.is_true(line, CORRECTS);
+            let bit = |is: bool, bit| if is { bit } else { 0 };
+            let bits = bit(tale.is_true(line, SECRET), Input::HIDDEN)
+                | bit(plain, Input::PLAIN)
+                | bit(tale.is_true(line, CAPITALS), Input::CAPITALS);
+            let enter = usize::try_from(tale.int(line, ENTER)).unwrap_or(0);
+            let enter = match ENTERS.get(enter).copied().unwrap_or_default() {
+                // Only a field that does nothing with it leads to the next one.
+                Enter::Auto if tale.is_true(line, SUBMITS) => Enter::Done,
+                enter => enter,
+            };
             let input = Input {
                 run: old.run,
                 value: value.to_owned(),
                 hint: tale.text(line, HINT).to_owned(),
                 style: style(looks, tree.unit() * font_scale, inside),
                 hint_color: looks.color_of(worn.theme, named("hint")),
-                kind: match KEYBOARDS.get(kind) {
-                    Some(&kind) if !secret => kind,
-                    _ => InputKind::Password,
-                },
+                kind: KEYBOARDS.get(kind).copied().unwrap_or_default(),
                 lines: set.int("lines").unwrap_or(1).clamp(0, 1000) as u16,
                 on: !tale.is_true(line, IS_DISABLED),
+                purpose,
+                bits,
+                most: tale.int(line, MOST).clamp(0, 65_535) as u16,
+                enter,
             };
             let good = tree.set_content(field, Content::Input(input));
             good.expect("it's a field");
@@ -472,10 +536,24 @@ impl Views {
                 | Means::Phone
                 | Means::List
                 | Means::Space
+                | Means::Pages
                 | Means::Holder(Kind::Scroll { .. })
         );
         if !plain {
+            let mirror = if tree.right_to_left() { -1.0 } else { 1.0 };
+            let follows = follows(looks, &set, tree.unit(), mirror);
+            let old = self.trails.iter().position(|it| it.node == part.node);
+            match old {
+                Some(old) => self.trails[old].follows = follows,
+                None if follows.is_empty() => {}
+                None => self.trails.push(Trails {
+                    node: part.node,
+                    view: v,
+                    follows,
+                }),
+            }
             let mut look = look(looks, tree.unit(), worn.theme, &set, &pressed);
+            look.shift[0] *= mirror;
             if part.means == Means::Above && look.fill == Color::None {
                 look.fill = SHADE;
             }
@@ -564,8 +642,9 @@ impl Views {
         let role = role.and_then(|at| ROLES.get(at).copied());
         let role = role.unwrap_or(Role::None);
         let is = |at, bit| if tale.is_true(line, at) { bit } else { 0 };
-        let mut state = is(OFF, state::DISABLED);
+        let mut state = is(OFF, state::DISABLED) | is(LIVE, state::LIVE);
         match role {
+            Role::None if state & state::LIVE != 0 => {}
             Role::None => state |= state::HIDDEN,
             Role::Switch | Role::Checkbox | Role::Radio => {
                 state |= state::CAN_BE_ON | is(ON, state::ON);
@@ -707,8 +786,19 @@ impl Views {
         let of_node = self.hears.iter().filter(|it| it.0 == node);
         of_node.fold(0, |bits, &(_, v, line)| {
             bits | match self.means_of(v, line) {
-                Means::Drag if self.way(v, line) == 1 => hears::DRAG_DOWN,
-                Means::Drag => hears::DRAG_ACROSS,
+                Means::Drag => {
+                    let way =
+                        [hears::DRAG_ACROSS, hears::DRAG_DOWN][usize::from(self.way(v, line) == 1)];
+                    // What rests somewhere is a sheet or a drawer, and a list in it goes first.
+                    way | if self.rests(v, line).is_empty() {
+                        0
+                    } else {
+                        hears::AFTER_SCROLLS
+                    }
+                }
+                Means::Swipe => hears::DRAG_DOWN | hears::AFTER_SCROLLS,
+                // It says where it came to rest without being asked.
+                Means::Pages => 0,
                 _ => hears::TAP,
             }
         })
@@ -782,6 +872,86 @@ impl Views {
         Ok(())
     }
 
+    /// Gives the renderer what follows a track, once every list is there.
+    pub(super) fn send_trails(&mut self, tree: &mut Tree) {
+        let mut trails = std::mem::take(&mut self.trails);
+        trails.retain(|it| {
+            let Trails {
+                node,
+                view,
+                follows,
+            } = it;
+            if tree.parent(*node).is_none() {
+                return false;
+            }
+            let found = follows.iter().filter_map(|(trail, it)| {
+                let mut follow = it.clone();
+                let mut way = tree.unit();
+                match *trail {
+                    Trail::Time => return Some(follow),
+                    Trail::List(number) => {
+                        follow.along = Along::Scroll(self.scroll(*view, number)?)
+                    }
+                    Trail::Finger(number, axis) => {
+                        let (of, upright) = self.finger(tree, *node, number)?;
+                        if axis == 2 || axis == 0 && upright {
+                            follow.along = Along::FingerDown(of);
+                        } else {
+                            follow.along = Along::FingerAcross(of);
+                            way *= if tree.right_to_left() { -1.0 } else { 1.0 };
+                        }
+                    }
+                }
+                for point in &mut follow.points {
+                    point[0] *= way;
+                }
+                Some(follow)
+            });
+            tree.set_follows(*node, found.collect())
+                .expect("only a box has a look");
+            !follows.is_empty()
+        });
+        self.trails = trails;
+        self.paged.retain(|it| tree.parent(it.0).is_some());
+        self.looks.forget_tracks();
+    }
+
+    /// The closest list with this number: in this view, or else in one around it and what that holds.
+    fn scroll(&self, mut v: u32, number: u32) -> Option<Id> {
+        loop {
+            if let Some(found) = self.scroll_in(v, number) {
+                return Some(found);
+            }
+            v = Some(self.view(v).parent).filter(|&it| it != NONE)?;
+        }
+    }
+
+    /// The closest box around a part, or the part itself, that hears the drag with this number, and whether it goes up and down.
+    fn finger(&self, tree: &Tree, mut node: Id, number: u32) -> Option<(Id, bool)> {
+        loop {
+            let of_node = self.hears.iter().filter(|it| it.0 == node);
+            let mut drags = of_node.filter(|it| self.means_of(it.1, it.2) == Means::Drag);
+            if let Some(&(_, v, line)) = drags.find(|it| self.is_drag(it.1, it.2, number)) {
+                return Some((node, self.way(v, line) == 1));
+            }
+            node = tree.parent(node)?;
+        }
+    }
+
+    fn scroll_in(&self, v: u32, number: u32) -> Option<Id> {
+        let view = self.view(v);
+        view.parts.iter().find_map(|part| {
+            let at = match part.means {
+                Means::List => LIST_NUMBER,
+                Means::Holder(Kind::Scroll { .. }) => SCROLL_NUMBER,
+                Means::View if part.of != NONE => return self.scroll_in(part.of, number),
+                _ => return None,
+            };
+            let is = view.tale.int(part.line as usize, at) == i64::from(number);
+            (is && part.node != NONE).then_some(part.node)
+        })
+    }
+
     /// What holds for the whole window.
     pub(super) fn set_now(&mut self, dark: bool, wide: bool, less_motion: bool) {
         let bit = |is: bool, bit| if is { bit } else { 0 };
@@ -842,6 +1012,8 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
         shadow_down: shadow / 2.0,
         opacity: set.plain("opacity").unwrap_or(1.0),
         scale: set.plain("scale").unwrap_or(1.0),
+        shift: ["move", "move_down"].map(|it| set.plain(it).unwrap_or(0.0) * unit),
+        turn: set.plain("rotate").unwrap_or(0.0),
         blur: set.plain("blur").unwrap_or(0.0) * unit,
         ..Look::default()
     };
@@ -860,6 +1032,37 @@ fn look(looks: &mut Looks, unit: f32, theme: i64, set: &Set, pressed: &Set) -> L
         look.pressed = Some(press);
     }
     look
+}
+
+/// What moves in this look, and along what. The list or the drag may only come later, so its number isn't looked up yet.
+fn follows(looks: &Looks, set: &Set, unit: f32, mirror: f32) -> Vec<(Trail, Follow)> {
+    let all = [
+        ("opacity", Changes::Opacity, 1.0),
+        ("scale", Changes::Scale, 1.0),
+        ("move", Changes::Across, unit * mirror),
+        ("move_down", Changes::Down, unit),
+        ("rotate", Changes::Turn, 1.0),
+    ];
+    let one = |(name, what, value): (&str, Changes, f32)| {
+        let Some(Got::Track(place)) = set.got(name) else {
+            return None;
+        };
+        let track = looks.track(place);
+        let points = if track.points.is_empty() {
+            // As far as the finger went, in units. No screen is larger than this.
+            &[[-10_000.0; 2], [10_000.0; 2]]
+        } else {
+            &track.points[..]
+        };
+        let follow = Follow {
+            what,
+            along: Along::Time(track.run),
+            again: track.again,
+            points: points.iter().map(|it| [it[0], it[1] * value]).collect(),
+        };
+        Some((track.along, follow))
+    };
+    all.into_iter().filter_map(one).collect()
 }
 
 fn style(looks: &mut Looks, unit: f32, worn: Worn) -> Style {

@@ -40,6 +40,9 @@ class Skin(
     val shadow: Ink = Ink.NONE,
     val opacity: Float = 1f,
     val scale: Float = 1f,
+    val right: Float = 0f,
+    val below: Float = 0f,
+    val turn: Float = 0f,
     val behind: Float = 0f,
     val cutOff: Boolean = false,
     val pressed: Press? = null,
@@ -86,7 +89,7 @@ class Writer {
         u8(5).i32(node).ink(skin.fill).ink(skin.second).f32(skin.angle)
         skin.corners.forEach(::f32)
         f32(skin.border).ink(skin.edge).f32(skin.blur).f32(skin.down).ink(skin.shadow)
-        f32(skin.opacity).f32(skin.scale).f32(skin.behind).bool(skin.cutOff).bool(skin.pressed != null)
+        f32(skin.opacity).f32(skin.scale).f32(skin.right).f32(skin.below).f32(skin.turn).f32(skin.behind).bool(skin.cutOff).bool(skin.pressed != null)
         skin.pressed?.let { f32(it.opacity).f32(it.scale).ink(it.fill) }
         u16(motion)
     }
@@ -100,7 +103,8 @@ class Writer {
 
     fun input(
         node: Int, run: Int, value: String, hint: String, font: Font, hintInk: Ink, kind: Int = 0, lines: Int = 1, on: Boolean = true,
-    ) = u8(9).i32(node).i32(run).text(value).text(hint).font(font).ink(hintInk).u8(kind).u16(lines).bool(on)
+        purpose: Int = 0, bits: Int = 0, most: Int = 0, enter: Int = 0,
+    ) = u8(9).i32(node).i32(run).text(value).text(hint).font(font).ink(hintInk).u8(kind).u16(lines).bool(on).u8(purpose).u8(bits).u16(most).u8(enter)
 
     fun scroll(node: Int, across: Boolean, width: Int, height: Int) = u8(10).i32(node).bool(across).i32(width).i32(height)
     fun scrollTo(node: Int, x: Int, y: Int, smooth: Boolean) = u8(11).i32(node).i32(x).i32(y).bool(smooth)
@@ -114,6 +118,19 @@ class Writer {
     fun timed(ms: Float, x1: Float, y1: Float, x2: Float, y2: Float) = u8(1).f32(ms).f32(x1).f32(y1).f32(x2).f32(y2)
     fun spring(stiffness: Float, damping: Float) = u8(2).f32(stiffness).f32(damping)
     fun focus(node: Int) = u8(16).i32(node)
+    /** The caller writes the follows. Each is a value, and what it goes along. */
+    fun follows(node: Int, count: Int) = u8(19).i32(node).u8(count)
+    fun follow(what: Int, along: Int, source: Int, points: List<Pair<Float, Float>>, again: Boolean = false) = apply {
+        u8(what).u8(along).i32(source).bool(again).u16(points.size)
+        for ((way, value) in points) f32(way).f32(value)
+    }
+
+    fun rest(node: Int, places: List<Float>, at: Int) = apply {
+        u8(20).i32(node).u16(places.size)
+        places.forEach(::f32)
+        u16(at)
+    }
+
     fun phone(node: Int, name: String, data: ByteArray) = u8(17).i32(node).text(name).raw(data)
 
     fun question(width: Int, words: Words) = i32(width).words(words)

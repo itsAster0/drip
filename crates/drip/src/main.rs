@@ -1,6 +1,7 @@
 //! The `drip` command.
 
 mod app;
+mod costs;
 mod explain;
 mod guide;
 mod json;
@@ -20,10 +21,14 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
-drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`
+drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`.
+                                           Ends with 0 when there are only warnings
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
+drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
+                                           A part of the test's name is enough
+drip profile <file> [test]                 Says what each step of a test takes, what it draws and why, and what each line takes
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
 drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
@@ -76,6 +81,10 @@ fn main() -> ExitCode {
         }
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
+        ("show", [file]) => Some(run::show(file, None)),
+        ("show", [file, test]) => Some(run::show(file, Some(test))),
+        ("profile", [file]) => Some(run::profile(file, None)),
+        ("profile", [file, test]) => Some(run::profile(file, Some(test))),
         ("build", [file, to]) => Some(run::build(file, to)),
         ("native", [file, to]) => Some(native::write(file, to)),
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
@@ -197,17 +206,28 @@ fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
         println!("{}", json::messages(good, &messages));
         return good;
     }
+    // All of it goes to one place, so nobody sees "1 warning" without the warning.
     for message in messages.iter().take(SHOWN) {
-        eprintln!("{message}");
+        println!("{message}");
     }
     if messages.len() > SHOWN {
-        eprintln!("And {} more", messages.len() - SHOWN);
+        println!("And {} more", messages.len() - SHOWN);
     }
     if good {
         let files = count(apps.iter().map(|app| app.files.len()).sum(), "file");
+        let mut checked = format!("{files} checked");
+        // Nobody gave these, so their names say where the number comes from.
+        let also: Vec<_> = apps
+            .iter()
+            .flat_map(|app| &app.files[app.given..])
+            .collect();
+        if (1..=3).contains(&also.len()) {
+            let names: Vec<_> = also.iter().map(|file| file.path.as_str()).collect();
+            checked += &format!(" (also {})", names.join(", "));
+        }
         match warnings {
-            0 => println!("{files} checked, no mistakes"),
-            _ => println!("{files} checked, {}", count(warnings, "warning")),
+            0 => println!("{checked}, no mistakes"),
+            _ => println!("{checked}, {}", count(warnings, "warning")),
         }
         if not_yet > 0 {
             println!(

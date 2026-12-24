@@ -1247,7 +1247,11 @@ impl<'a> Checker<'a> {
             "W02",
             tree.span,
             format!("{why} `{err}` goes on from here. Whoever calls this can no longer tell its kind, such as `.{first}`"),
-            format!("write `fail({right})`"),
+            if right == err {
+                format!("write `fail({err})`, or `fail({err}, \"why\")` for other words")
+            } else {
+                format!("write `fail({right})`")
+            },
         )
         .edit(tree.span, right);
     }

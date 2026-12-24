@@ -179,8 +179,8 @@ impl<'t> Lower<'t> {
                 None if matches!(&value.ty, Type::Named(id, _) if self.is_language(*id, "Drag")) => {
                     self.cannot(
                         value.span,
-                        "What a finger does can't be drawn yet",
-                        "set a `state` in `on drag.moved`, and draw that",
+                        "What a finger does isn't known while drawing",
+                        "write `move: drag.x` or `drag.follow([0: 1, 100: 0])` in a look",
                     );
                     self.zeros(&ty)
                 }

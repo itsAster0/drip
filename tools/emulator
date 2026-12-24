@@ -12,4 +12,6 @@ for _ in $(seq 180); do
   sleep 1
 done
 [ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed)" = 1 ] || { tail /tmp/emulator.log; exit 1; }
+# A message that something of Android's own is slow would stand in front of every app.
+"$adb" -s emulator-5554 shell settings put global hide_error_dialogs 1
 "$adb" -s emulator-5554 shell 'getprop ro.build.version.release; getprop ro.product.cpu.abilist; wm size; wm density'

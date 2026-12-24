@@ -1275,17 +1275,24 @@ impl<'t> Lower<'t> {
         let one = self.int(1);
         self.add_to(&Hidden::Count(asked.clone()), one);
 
+        let (name, shown) = self.told_of(asked, &inputs);
+        let told = matches!(asked, Asked::Effect(id, at) if self.is_told(*id, *at));
+        // Also without an answer, because nobody waits for one.
+        if told {
+            let name = drip_code::needs::TELL.to_string() + &name;
+            self.tell(name, shown.clone(), vec![]);
+        }
         let kept = Hidden::Answer(asked.clone());
         let answer = self.read_state(&kept, None);
         let (there, missing) = (self.block(), self.block());
         let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
         self.begin(there);
         from.extend(&inputs);
-        let told = matches!(asked, Asked::Effect(id, at) if self.is_told(*id, *at));
         if !told {
             // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
-            let time = self.read_state(&Hidden::Late(asked.clone()), None);
-            self.ask("wait".into(), time, &Type::Nil);
+            let mut with = self.read_state(&Hidden::Late(asked.clone()), None);
+            with.extend(shown);
+            self.ask(name, with, &Type::Nil);
         }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
@@ -1320,6 +1327,44 @@ impl<'t> Lower<'t> {
                 self.give(slots);
             }
         }
+    }
+
+    /// The name by which a test tells that this was asked for, and the inputs that go with it.
+    fn told_of(&mut self, asked: &Asked, inputs: &[Slot]) -> (String, Vec<Slot>) {
+        let app = self.app;
+        let (id, of, types) = match asked {
+            Asked::Effect(id, at) => (*id, &[][..], self.effect_parts(*id, *at).0),
+            Asked::Decl(id, of) => match &app.decls[*id].kind {
+                DeclKind::Fn(function) => (*id, &**of, &*function.inputs),
+                _ => (*id, &**of, &[][..]),
+            },
+        };
+        let types: Vec<Type> = types.iter().map(|it| it.ty.fill(id, of)).collect();
+        // An effect gets copies on a phone too. A function may get records that hold half of the app.
+        let records = matches!(asked, Asked::Effect(..));
+        let (mut told, mut given, mut from) = (vec![], vec![], 0);
+        for ty in types {
+            let stored = self.types.stored(&ty);
+            let slots = self.types.slots(&stored).len();
+            if self.types.is_plain(&ty, records) {
+                given.extend(&inputs[from..from + slots]);
+                told.push(Ok(ty));
+            } else {
+                let private = matches!(ty, Type::Private(_));
+                told.push(Err(if private { "private" } else { ".." }));
+            }
+            from += slots;
+        }
+        let name = self.asked_name(asked);
+        // A test writes it without its file.
+        let shown = name.split_once('.').map_or(&*name, |it| it.1).to_string();
+        let name = crate::ANSWERED.to_string() + &name;
+        let answer = Answer {
+            name: shown,
+            inputs: told,
+        };
+        self.answers.insert(name.clone(), answer);
+        (name, given)
     }
 
     /// `event { }` in a test. The engine starts an event of its own, which finds here what to do.

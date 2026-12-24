@@ -1,0 +1,49 @@
+// Everything that moves by itself or with a finger, for the tests.
+
+state page = 0
+state asks = false
+state runs = 0
+
+fn lean(t: num) -> num { 60 * t * (1 - t) }
+
+state rests = 0
+
+behavior Pull() {
+  let drag = drag(.Sideways, rest: [0, 100])
+  look { move: drag.x  opacity: drag.follow([0: 1, 100: 0.5]) }
+  on drag.end { place => rests = round(place) }
+}
+
+screen Moves() {
+  let where = scrolled()
+  column(height: .fill, width: .fill, pad: .medium, gap: .medium) {
+    row(gap: .medium) {
+      box(opacity: where.follow([0: 1, 200: 0]), move_down: where.follow([0: 0, 200: -20])) { text("Fades", .title) }
+      box(scale: steps(400ms, [0: 0, 60: 1.2, 100: 1], again: runs)) { badge("{runs}") }
+      box(rotate: over(600ms, lean, repeat: true)) { icon("bell", about: "Bell") }
+      button("Again") { runs += 1 }
+      button("Sheet") { asks = true }
+    }
+    pager(["One", "Two", "Three"], page, at => { page = at }) { name =>
+      card { text("Page {name}") }
+    }
+    row(gap: .small) {
+      card(width: 140) {
+        Pull()
+        text("Pull me")
+      }
+      text("rests at {rests}")
+      text("page {page}")
+      button("Last") { page = 2 }
+    }
+    scroll(scroll: where) {
+      for n in 1..80 { text("Line {n}") }
+    }
+  }
+  sheet(asks, () => { asks = false }) {
+    text("A sheet", .title)
+    column(height: 300) { list(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]) { one => card { text("Row {one}") } } }
+  }
+}
+
+fn main() { open(Moves()) }

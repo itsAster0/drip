@@ -32,7 +32,7 @@ screen Seats(id: bus.StopId) {
 | `.loading` `.error` | A fetch is running. Why the last one failed, or `nil` |
 | `.updated` `.is_old` | When the last good answer came, or `nil`. Past its `fresh for` |
 | `.refresh()` | Fetch now, or join the fetch that is running |
-| `.expire()` | Count it as old from now on |
+| `.expire()` | Count it as old from now on, so it's fetched when a screen shows it. After a failure it still waits |
 | `.get()` | For code without a screen: the value if it's fresh, or else a new one. Gives a `T!` |
 
 - The right side gives a `T!`. It runs when a screen first shows the source. When no open screen shows it any more, its fetch
@@ -42,7 +42,11 @@ screen Seats(id: bus.StopId) {
 - **`fresh for 6h`:** when older, it's fetched again by itself and the old value stays on the screen meanwhile. Without it, once
   each time the app opens.
 - **`keep for 7d`:** when older, it isn't shown and is removed. Without it, it stays until the phone needs the space.
-- After a failure it tries again by itself.
+- **After a failure** it tries again by itself while a screen shows it: after 2 seconds, then after twice as long each time, up to
+  5 minutes. The network coming back, showing it again or `.refresh()` ends the wait. `.expire()` doesn't, so "Try again" is a `.refresh()`.
+- **What it fetches with may change state,** as an event may: `fn fetch_stops() -> [Stop]! { tries += 1  return load() }`.
+- **Fetched only after a tap?** If it's shown, let the tap open a view or screen that reads the source. If only the event needs it, call the
+  function there: `let free = bus.fetch_seats(id) else { return }`. `.get()` is for when a source may have a fresh one already.
 
 ## Merging
 

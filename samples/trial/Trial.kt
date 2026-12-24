@@ -2,12 +2,9 @@ package drip.trial
 
 import android.app.Activity
 import android.content.Intent
-import android.content.res.Configuration
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.view.Window
-import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -19,6 +16,7 @@ import drip.engine.Engine
 import drip.engine.Phone
 import drip.engine.phones
 import drip.plugin.App
+import drip.renderer.FailedPage
 import drip.renderer.Renderer
 import java.io.File
 import java.nio.ByteBuffer
@@ -84,6 +82,9 @@ class AppActivity : Activity(), Phone {
     private lateinit var renderer: Renderer
     private lateinit var engine: Engine
 
+    /** The page for errors is shown, so nobody hears of Android's back. */
+    private var stopped = false
+
     override fun onCreate(state: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
         super.onCreate(state)
@@ -98,7 +99,6 @@ class AppActivity : Activity(), Phone {
         renderer = Renderer(this, plugins.phones()) { event -> engine.deliver(event) }
         engine.start(assets.open(app).use { it.readBytes() }, this)
         renderer.open()
-        bars(resources.configuration)
     }
 
     override fun present(changes: ByteBuffer) = renderer.present(changes)
@@ -111,6 +111,16 @@ class AppActivity : Activity(), Phone {
 
     override fun ended() = runOnUiThread(::finish)
 
+    override fun failed(why: Throwable) {
+        Log.e("drip", "the engine can't go on", why)
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            stopped = true
+            renderer.close()
+            setContentView(FailedPage(this, "$why") { recreate() })
+        }
+    }
+
     override fun onStart() {
         super.onStart()
         engine.active()
@@ -121,20 +131,8 @@ class AppActivity : Activity(), Phone {
         super.onStop()
     }
 
-    override fun onConfigurationChanged(configuration: Configuration) {
-        super.onConfigurationChanged(configuration)
-        bars(configuration)
-    }
-
-    private fun bars(configuration: Configuration) {
-        if (Build.VERSION.SDK_INT < 30) return
-        val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        val dark = configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        window.insetsController?.setSystemBarsAppearance(if (dark) 0 else light, light)
-    }
-
     @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION", "GestureBackNavigation")
-    override fun onBackPressed() = renderer.back()
+    override fun onBackPressed() = if (stopped) super.onBackPressed() else renderer.back()
 
     override fun onDestroy() {
         engine.close()

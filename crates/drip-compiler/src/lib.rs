@@ -34,7 +34,7 @@ pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use lower::NOT_YET;
 pub use made::{MadeCode, Runs, Stopped, check_and_make};
-pub use show::{Half, Looked, Why, quoted};
+pub use show::{Half, Looked, Why, duration, quoted};
 pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 
 /// The effect by which a function that was built to run tells what it gave.
@@ -43,6 +43,10 @@ pub const GAVE: &str = "gave";
 /// The effect of a test by which the engine starts an event of its own, and the name of its start. It waits until nothing goes on
 /// any more without time going by, and gives whether that event came to its end.
 pub const EVENT: &str = "event";
+
+/// Before the name of what a test answers. It has the time until the answer and then what [`Built::asked`] shows, and waits like a `wait`.
+/// One that nobody waits for has no time and is told.
+pub const ANSWERED: &str = "answered ";
 
 /// The name of a `saved` that a test sets with `older` begins with this. Then come its name in the older release, a space and its type.
 pub const OLDER: &str = "older ";

@@ -264,7 +264,9 @@ macro_rules! codes {
 codes! {
     TextAlign { Start = 0, Centre = 1, End = 2, }
     Fit { Fit = 0, Fill = 1, Stretch = 2, }
-    InputKind { Text = 0, Number = 1, Email = 2, Password = 3, Web = 4, Phone = 5, Search = 6, }
+    InputKind { Text = 0, Number = 1, Email = 2, Web = 4, Phone = 5, Search = 6, }
+    Purpose { Any = 0, UserName = 1, Password = 2, NewPassword = 3, Code = 4, }
+    Enter { Auto = 0, Next = 1, Done = 2, Go = 3, Search = 4, Send = 5, }
     Role {
         None = 0, Button = 1, Switch = 2, Checkbox = 3, Radio = 4, Heading = 5, Image = 6, Link = 7, Slider = 8,
         Tab = 9, Progress = 10,
@@ -363,6 +365,10 @@ records! {
         shadow_color: Color,
         opacity: f32 = 0.0 to 1.0,
         scale: f32 = 0.0 to 1000.0,
+        /// To the right and down from its place.
+        shift: [f32; 2] = -1_000_000.0 to 1_000_000.0,
+        /// Degrees, clockwise around the middle.
+        turn: f32 = -1_000_000.0 to 1_000_000.0,
         blur: f32 = 0.0 to 100_000.0,
         cut_off: bool,
         pressed: Option<Pressed>,
@@ -372,8 +378,8 @@ records! {
     #[derive(Default)]
     Says {
         role: Role,
-        /// 1 can be on, 2 is on, 4 selected, 8 disabled, 16 hidden, 32 over the rest of the screen.
-        state: u8 = 0 to 63,
+        /// 1 can be on, 2 is on, 4 selected, 8 disabled, 16 hidden, 32 over the rest of the screen, 64 told when it changes.
+        state: u8 = 0 to 127,
         label: String,
         value: String,
     }
@@ -390,6 +396,14 @@ records! {
         /// 0 is no limit.
         lines: u16,
         on: bool,
+        /// What it's for, so that the phone can fill it in.
+        purpose: Purpose,
+        /// 1 the text is hidden, 2 the keyboard corrects nothing, 4 each sentence begins with a capital.
+        bits: u8 = 0 to 7,
+        /// How many letters fit. 0 is no limit.
+        most: u16,
+        /// What the enter key says and does.
+        enter: Enter,
     }
 
     Shape {
@@ -431,6 +445,17 @@ impl Default for Style {
     }
 }
 
+impl Input {
+    pub const HIDDEN: u8 = 1;
+    pub const PLAIN: u8 = 2;
+    pub const CAPITALS: u8 = 4;
+
+    /// Nobody may read it, keep it or show it anywhere.
+    pub fn is_hidden(&self) -> bool {
+        self.bits & Self::HIDDEN != 0
+    }
+}
+
 impl Default for Look {
     fn default() -> Self {
         Look {
@@ -445,6 +470,8 @@ impl Default for Look {
             shadow_color: Color::None,
             opacity: 1.0,
             scale: 1.0,
+            shift: [0.0; 2],
+            turn: 0.0,
             blur: 0.0,
             cut_off: false,
             pressed: None,
@@ -629,6 +656,11 @@ pub enum Event {
         node: u32,
         size: Option<[i32; 2]>,
     },
+    /// A finger has let go, and the part goes to this one of its places to rest.
+    Rests {
+        node: u32,
+        place: u16,
+    },
 }
 
 impl Event {
@@ -680,6 +712,10 @@ impl Event {
                 };
                 Event::Pictured { node, size }
             }
+            11 => Event::Rests {
+                node: Wire::get(r)?,
+                place: Wire::get(r)?,
+            },
             _ => return r.wrong(0, "an unknown event"),
         };
         r.done()?;

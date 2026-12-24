@@ -9,9 +9,12 @@ import android.graphics.Path
 import android.graphics.Shader
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SoundEffectConstants
+import android.view.View
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -19,7 +22,7 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /** A box: fill, border, corners, shadow, taps and drags. */
-internal open class BoxPart(screen: Screen) : Group(screen) {
+internal open class BoxPart(screen: Screen) : Group(screen), Source, Mover {
     @Suppress("LeakingThis")
     override val access = Access(this, screen)
 
@@ -86,17 +89,93 @@ internal open class BoxPart(screen: Screen) : Group(screen) {
     private fun step(new: Float) {
         part = new
         for (i in now.indices) {
-            // A spring goes too far before it comes back, and only these two may be below zero.
+            // A spring goes too far before it comes back, and only these may be below zero.
             val value = if (new == 1f) to[i] else from[i] + (to[i] - from[i]) * new
-            now[i] = if (i == Look.ANGLE || i == Look.DOWN) value else max(0f, value)
+            now[i] = if (i == Look.ANGLE || i == Look.DOWN || i >= Look.RIGHT) value else max(0f, value)
         }
-        alpha = min(1f, now[Look.OPACITY])
-        scaleX = now[Look.SCALE]
-        scaleY = now[Look.SCALE]
+        arrange()
         stale = true
         gradient = null
         setWillNotDraw(new == 1f && glass == null && toColours.all { it == 0L })
         invalidate()
+    }
+
+    // Where it is besides its place: from a motion of the place, and from the look or what it follows.
+
+    var shiftX = 0f
+        private set
+    var shiftY = 0f
+        private set
+
+    fun shift(x: Float, y: Float) {
+        shiftX = x
+        shiftY = y
+        arrange()
+    }
+
+    /** What follows something counts in place of the look. */
+    private fun arrange() {
+        fun value(what: Int, of: Int) = if (followed and (1 shl what) != 0) followedTo[what] else now[of]
+        alpha = value(Follow.OPACITY, Look.OPACITY).coerceIn(0f, 1f)
+        val scale = value(Follow.SCALE, Look.SCALE).coerceIn(0f, 1000f)
+        scaleX = scale
+        scaleY = scale
+        translationX = shiftX + value(Follow.ACROSS, Look.RIGHT)
+        translationY = shiftY + value(Follow.DOWN, Look.BELOW)
+        rotation = value(Follow.TURN, Look.TURN)
+    }
+
+    private var follows = emptyList<Follow>()
+    val moves get() = follows.isNotEmpty()
+    private var began = LongArray(0)
+
+    /** A bit for each value that follows something, and those values. */
+    private var followed = 0
+    private val followedTo = FloatArray(5)
+    override val followers = ArrayList<BoxPart>(0)
+
+    override fun way(along: Int) = drag?.let { if (along == Follow.FINGER_ACROSS) it.x else it.y } ?: 0f
+
+    fun follow(new: List<Follow>) {
+        for (it in follows) (it.source?.view as Source?)?.followers?.remove(this)
+        // What is the same goes on from where it is.
+        began = LongArray(new.size) { i -> follows.indexOfFirst(new[i]::same).let { if (it < 0) NOT_YET else began[it] } }
+        follows = new
+        followed = 0
+        for (it in new) {
+            followed = followed or (1 shl it.what)
+            (it.source?.view as Source?)?.followers?.let { all -> if (this !in all) all += this }
+        }
+        if (new.any { it.source == null } && ValueAnimator.areAnimatorsEnabled()) screen.movers.add(this) else screen.movers.remove(this)
+        moved()
+    }
+
+    override fun step(now: Long): Boolean {
+        var goesOn = false
+        for (i in follows.indices) {
+            if (follows[i].source != null) continue
+            if (began[i] == NOT_YET) began[i] = now
+            if (now - began[i] < follows[i].end) goesOn = true
+            followedTo[follows[i].what] = follows[i].at((now - began[i]).toFloat())
+        }
+        arrange()
+        return goesOn
+    }
+
+    /** Something that it follows is in another place now. */
+    fun moved() {
+        for (i in follows.indices) {
+            val it = follows[i]
+            val source = it.source
+            followedTo[it.what] = when {
+                // Whatever is gone can't be followed, and the engine says so in the same block.
+                source != null -> it.at((source.view as Source?)?.way(it.along) ?: continue)
+                !ValueAnimator.areAnimatorsEnabled() -> it.still
+                began[i] == NOT_YET -> it.at(0f)
+                else -> continue
+            }
+        }
+        arrange()
     }
 
     private fun colour(which: Int): Int {
@@ -226,11 +305,64 @@ internal open class BoxPart(screen: Screen) : Group(screen) {
     fun hears(bits: Int) {
         isClickable = bits and TAP != 0
         isLongClickable = bits and LONG != 0
+        // The other button of a mouse.
+        isContextClickable = isLongClickable
         // Without this, a box that stops hearing under a finger would never let go.
         if (!isClickable && !isLongClickable) isPressed = false
         val axes = bits and (DRAG_ACROSS or DRAG_DOWN)
         isNestedScrollingEnabled = axes != 0
-        drag = if (axes == 0) null else drag?.takeIf { it.axes == axes } ?: Drag(this, screen, axes)
+        if (axes != drag?.axes) {
+            drag?.stop()
+            drag = if (axes == 0) null else Drag(this, screen, axes)
+            resting?.let { drag?.rest(it) }
+        }
+        drag?.afterScrolls = bits and AFTER_SCROLLS != 0
+        stopTab()
+    }
+
+    /** The Tab key stops at what the keyboard can use, and not at a card that only a finger moves. */
+    fun stopTab() {
+        isFocusable = isClickable || access.slides
+    }
+
+    override fun performContextClick() = performLongClick()
+    override fun performContextClick(x: Float, y: Float) = performLongClick()
+
+    /** A slider under the keyboard. Enter and the space bar are Android's own, as is going from part to part. */
+    override fun onKeyDown(code: Int, event: KeyEvent): Boolean {
+        val way = when (code) {
+            KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+            KeyEvent.KEYCODE_DPAD_LEFT -> -1
+            else -> 0
+        } * if (layoutDirection == LAYOUT_DIRECTION_RTL) -1 else 1
+        val action = if (way > 0) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        return way != 0 && access.act(action) || super.onKeyDown(code, event)
+    }
+
+    private var resting: Rest? = null
+
+    fun rest(new: Rest) {
+        resting = new
+        drag?.rest(new)
+    }
+
+    // A list in a sheet goes first. The sheet only takes what the list doesn't need.
+
+    override fun onStartNestedScroll(child: View, target: View, axes: Int) = drag?.shares(axes) ?: false
+
+    override fun onNestedPreScroll(target: View, x: Int, y: Int, used: IntArray) {
+        drag?.before(x, y, used)
+    }
+
+    override fun onNestedScroll(target: View, usedX: Int, usedY: Int, restX: Int, restY: Int) {
+        drag?.after(restX, restY)
+    }
+
+    override fun onNestedPreFling(target: View, x: Float, y: Float) = drag?.flung(x, y) ?: false
+
+    override fun onStopNestedScroll(target: View) {
+        super.onStopNestedScroll(target)
+        drag?.left()
     }
 
     /** Whether a finger can move something across it, as in a slider. */
@@ -283,11 +415,17 @@ internal open class BoxPart(screen: Screen) : Group(screen) {
 
     override fun reset() {
         super.reset()
+        follow(emptyList())
+        followers.clear()
+        resting = null
         hears(0)
+        shift(0f, 0f)
         show(Look.PLAIN, null)
     }
 
     private companion object {
+        const val NOT_YET = -1L
+
         fun mix(from: Int, to: Int, part: Float): Int {
             // What can't be seen has no colour, so only the other one counts.
             val a = if (from ushr 24 == 0) to and 0xFFFFFF else from

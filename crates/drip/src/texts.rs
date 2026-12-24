@@ -15,9 +15,9 @@ pub fn texts(file: &String, languages: &[&String]) -> bool {
         return false;
     };
     // A mistake of a translator is no reason to add nothing. It's shown at the end.
-    let checked = drip_compiler::check(&app.sources());
-    let Some(typed) = checked.app else {
-        for error in checked.errors.iter().filter(|error| !error.warning) {
+    let (typed, errors) = app.typed();
+    let Some(typed) = typed else {
+        for error in errors.iter().filter(|error| !error.warning) {
             eprintln!("{}", error.show_in(&app.shown()));
         }
         return false;

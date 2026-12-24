@@ -54,12 +54,18 @@ impl App {
         all
     }
 
-    /// The app with its types and translations when nothing is wrong, and what is.
-    pub fn check(&self) -> (Option<typed::App>, Vec<Error>) {
-        let mut checked = drip_compiler::check_and_make(&self.sources(), &crate::maker::run);
+    /// The app with its types when nothing is wrong, and what is.
+    pub fn typed(&self) -> (Option<typed::App>, Vec<Error>) {
+        let checked = drip_compiler::check_and_make(&self.sources(), &crate::maker::run);
         let _ = self.made.set(checked.made);
-        let Some(mut app) = checked.app else {
-            return (None, checked.errors);
+        (checked.app, checked.errors)
+    }
+
+    /// The same with its translations.
+    pub fn check(&self) -> (Option<typed::App>, Vec<Error>) {
+        let (app, mut all) = self.typed();
+        let Some(mut app) = app else {
+            return (None, all);
         };
         let texts: Vec<Texts> = self
             .texts
@@ -71,8 +77,8 @@ impl App {
             .collect();
         let errors = translate(&mut app, &texts);
         let good = errors.is_empty();
-        checked.errors.extend(errors);
-        (good.then_some(app), checked.errors)
+        all.extend(errors);
+        (good.then_some(app), all)
     }
 
     fn add_texts(&mut self, folder: &Path) -> Result<(), String> {

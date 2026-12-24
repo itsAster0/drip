@@ -7,7 +7,10 @@ import android.os.Looper
 import android.view.View
 import java.util.concurrent.Executors
 
-/** Why something failed, as in the language. */
+/**
+ * Why something failed, as in the language. `Offline`, `Denied` and `Full` promise that nothing happened, so a script may do it again.
+ * When that isn't sure, it's one of the others.
+ */
 sealed interface Error {
     data object Offline : Error
     data object TimedOut : Error

@@ -1248,15 +1248,7 @@ impl<'a> Checker<'a> {
                     Node::Record(_) => {
                         let fields = self.fields(id);
                         if let Some(at) = fields.iter().position(|field| field.name == text) {
-                            let mut ty = fields[at].ty.fill(id, types);
-                            // The value of a source with a list or a map is never `nil`.
-                            if id == self.known.source
-                                && text == "value"
-                                && let Type::Maybe(of) = &ty
-                                && matches!(**of, Type::List(_) | Type::Map(..))
-                            {
-                                ty = (**of).clone();
-                            }
+                            let ty = self.field_type(id, &fields[at], types);
                             return expr(ExprKind::Field(Box::new(of), at), hide(ty), span);
                         }
                     }
@@ -1347,6 +1339,21 @@ impl<'a> Checker<'a> {
         Some(self.decl(id, Some(Box::new(of)), span, None))
     }
 
+    fn field_type(&self, id: Id, field: &Input, types: &[Type]) -> Type {
+        let ty = field.ty.fill(id, types);
+        match &ty {
+            // The value of a source with a list or a map is never `nil`.
+            Type::Maybe(of)
+                if id == self.known.source
+                    && field.name == "value"
+                    && matches!(**of, Type::List(_) | Type::Map(..)) =>
+            {
+                (**of).clone()
+            }
+            _ => ty,
+        }
+    }
+
     /// Everything that can stand after the dot of a value of this type, with what it gives.
     pub fn members_of(&mut self, ty: &Type) -> Vec<(String, Type, &'static str)> {
         let ty = self.known(ty);
@@ -1362,7 +1369,8 @@ impl<'a> Checker<'a> {
         };
         if id != usize::MAX {
             for field in self.fields(id).iter() {
-                names.push((field.name.clone(), field.ty.fill(id, &types), "field"));
+                let ty = self.field_type(id, field, &types);
+                names.push((field.name.clone(), ty, "field"));
             }
             match self.nodes[id] {
                 Node::New(_) => {

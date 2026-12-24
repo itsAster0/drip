@@ -1,6 +1,7 @@
 import Drip.Read
 import Drip.Run
 import Drip.Saved
+import Drip.Share
 
 /-! One line for each module, as `docs/module.md` says under "Comparing". -/
 
@@ -61,8 +62,13 @@ def Bug.name : Bug → String
   | .Depth => "Depth"
   | .Stop k => "Stop " ++ toString k.toInt
 
-/-- Function 0 runs without inputs, so a module that has none, or one with inputs, is refused here. -/
-def line (bytes : ByteArray) : String :=
+/-- What the results look like -/
+def results (m : Module) (f : Func) (values : Array Value) (w : World) : String :=
+  if values.isEmpty then "none"
+  else " ".intercalate ((f.results.zip values).toList.map fun (t, v) => putValue m w 0 (m.ty t) "" v)
+
+/-- Function 0 runs without inputs, so a module that has none, or one with inputs, is refused here. `run` says how it ended. -/
+def lineOf (run : Module → Func → Nat → String) (bytes : ByteArray) : String :=
   match readModule bytes with
   | none => "refused"
   | some m =>
@@ -73,15 +79,48 @@ def line (bytes : ByteArray) : String :=
       | none => "refused"
       | some f =>
         if f.inputs ≠ 0 then "refused"
-        else match m.run (m.start f 10000) with
-          | some (.done #[] _) => "none"
-          | some (.done results w) =>
-            " ".intercalate ((f.results.zip results).toList.map fun (t, v) => putValue m w 0 (m.ty t) "" v)
-          | some (.bug b) => "bug " ++ b.name
-          | some .wrong => "wrong type"
-          | some .stopped => "stopped"
-          | some (.rest _ _) => "waits"
-          | none => "no end"
+        else run m f 10000
+
+def line : ByteArray → String := lineOf fun m f steps =>
+  match m.run (m.start f steps) with
+  | some (.done values w) => results m f values w
+  | some (.bug b) => "bug " ++ b.name
+  | some .wrong => "wrong type"
+  | some .stopped => "stopped"
+  | some (.rest _ _) => "waits"
+  | none => "no end"
+
+namespace Share
+
+/-- The plain value that somebody sees who reads this one -/
+partial def seen (cells : Cells) : Val → Value
+  | .plain x => x
+  | .some v => .some (seen cells v)
+  | .junk => .unset
+  | .ref p => match cells[p]? with
+    | none => .unset
+    | some c =>
+      let items := c.items.map (seen cells)
+      match c.keys with
+      | none => .list items
+      | some keys => .map (keys.zip items)
+
+partial def run (m : Module) (s : State) : End :=
+  match step m s with
+  | .ok s => run m s
+  | .error e => e
+
+/-- The same line, from the interpreter that changes lists and maps in place. `unseen` says that it's always the same. -/
+def line : ByteArray → String := lineOf fun m f steps =>
+  match run m (start f steps) with
+  | .done values cells rows =>
+    results m f (values.map (seen cells))
+      { rows := rows.map fun fields => { mod := m, record := 0, fields := fields.map (seen cells) } }
+  | .bug b => "bug " ++ b.name
+  | .wrong => "wrong type"
+  | .leftOut => "left out"
+
+end Share
 
 /-! ## What a release reads of what another one saved -/
 

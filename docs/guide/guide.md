@@ -1,18 +1,18 @@
 # Drip on one page
 
-This describes version 1 of the language. `drip run` calls `main`, `drip test` runs the tests, and `drip build stops.drip out/stops` makes
-what a phone runs, from `fn main() { open(Stops()) }`. `drip check` finds mistakes, `drip explain E013` says more, `drip fix` makes changes with
+This describes version 1 of the language. `drip run` calls `main`, `drip test` runs the tests, `drip show stops.drip` shows the screen as text, `drip profile stops.drip` says what takes time, and `drip build stops.drip out/stops` makes
+what a phone runs, from `fn main() { open(Stops()) }`. `drip check` finds mistakes and ends with 0 when there are only warnings, `drip explain E013` says more, `drip fix` makes changes with
 one right answer, `drip at stops.drip:12:7` tells what fits there, and `drip docs http` what a file offers. `check`, `at` and `docs` take `--json`.
 
 ## What people get wrong
 
 1. **A copied list holds the same records.** After `var draft = items`, `draft.push(x)` leaves `items` alone, but
    `draft[0].name = "New"` renames that record in both. To change one only in the copy, put a changed copy of the record there:
-   `draft[i] = Item { ..draft[i], name: "New" }`.
+   `if i < draft.len { draft[i] = Item { ..draft[i], name: "New" } }`.
 2. **An error keeps its kind with `fail(err)`.** `fail(err.message)` makes a plain text of it, and the caller can no longer tell
    `.Offline` from `.Denied`. `fail(err, "Couldn't load the stops")` keeps the kind and changes the words.
 3. **Drawing can't wait and can't change state.** That goes for the body of a `screen` or `view` and all that it calls. Fetched
-   data comes from a `source`. Everything else that waits belongs in an event, such as a button's block.
+   data comes from a `source`. All else that waits, also a fetch that only a tap needs, belongs in an event, such as a button's block.
 4. **There is no `async` or `await`.** `let page = Http.get(url) else fail` waits by itself. Other events run meanwhile, so read
    state again after it.
 5. **There are no exceptions.** A `T!` has to be handled with `else` where it is called. A `T?` has to be looked into.
@@ -156,7 +156,7 @@ fn show_first(stops: [Stop]) {
 
 - The block after `else` has to leave: `return`, `break`, `continue` or `fail`. `else fail` alone hands the error on as it is.
 - Other ways into a `T?`: `item.note ?? "None"` and `if let note = item.note { text(note) }`.
-- A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes.
+- A plain `T!` has the kinds `.Offline` `.TimedOut` `.Denied` `.Full` and `.Failed(message)`, which `fail("why")` makes. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 - `Http.post(url) else undo` takes back what this event changed in state when the call fails, and ends the event.
 - A bug, such as `xs[99]`, stops the event and undoes its changes since the last pause. What it said with `log("text")` stays.
 

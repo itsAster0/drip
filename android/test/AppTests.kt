@@ -2,24 +2,29 @@ package drip.test
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import drip.demo.DemoActivity
 import drip.renderer.BoxPart
+import drip.renderer.ScrollPart
 import drip.renderer.TextPart
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 import plugin.stand_in.Vtop
 
-/** Writes what the app shows into the folder that `tools/android-test` copies from. */
+/** The folder that `tools/android-test` copies from. */
+private fun World.shots() = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
+
+/** Writes what the app shows into that folder. */
 internal fun World.shot(name: String) {
-    val folder = File(runner.targetContext.getExternalFilesDir(null), "shots").apply { mkdirs() }
     settle()
     // With the bars and the keyboard, as a person sees it. They come in with a motion.
     Thread.sleep(400)
-    File(folder, "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    File(shots(), "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
 
 /** What a screen reader stops at, one line for each, next to the pictures. */
@@ -38,7 +43,7 @@ internal fun World.said(name: String): List<String> {
         )
         "${node.className.toString().substringAfterLast('.')} \"${node.contentDescription ?: node.text ?: ""}\" ${state.joinToString(" ")}".trim()
     }
-    File(runner.targetContext.getExternalFilesDir(null), "shots/$name.txt").writeText(lines.joinToString("\n"))
+    File(shots(), "$name.txt").writeText(lines.joinToString("\n"))
     return lines
 }
 
@@ -67,6 +72,16 @@ internal fun World.write(text: String, into: String) {
     until("the focus") { renderer.view.parts().any { it is EditText && it.hasFocus() } }
     type(text)
 }
+
+/** The closest box around a text that something moves. */
+private fun World.box(text: String): View {
+    var step = showing(text) ?: throw Wrong("no \"$text\"")
+    while (!(step is BoxPart && step.moves)) step = step.parent as? View ?: throw Wrong("nothing moves \"$text\"")
+    return step
+}
+
+private fun World.turning() = renderer.view.parts().first { it is BoxPart && it.rotation != 0f }
+private fun World.unit() = renderer.view.resources.displayMetrics.density
 
 /** Whatever a tap does something to has a name. */
 private fun named(lines: List<String>) = check(lines.none { "\"\" clickable" in it }) { "no name:\n${lines.joinToString("\n")}" }
@@ -97,6 +112,12 @@ private fun World.kit(name: String) {
     whole()
     press("Save")
     shows("Saved")
+    same(1, spoken().count { it.contentDescription == "Saved" && it.liveRegion == View.ACCESSIBILITY_LIVE_REGION_POLITE }, "a toast that is said")
+    if (android.os.Build.VERSION.SDK_INT >= 30) {
+        val dark = name.contains("dark")
+        val letters = main { activity.window.insetsController!!.systemBarsAppearance and android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS }
+        same(!dark, letters != 0, "dark letters in the phone's bar")
+    }
     shot("$name-2")
     press("Shapes")
     shows("Good news")
@@ -149,6 +170,10 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         Vtop.code = "111111"
         press("Sign in")
         shows("Signed in as 23BCE0001")
+        // The page has no field any more.
+        if (android.os.Build.VERSION.SDK_INT >= 30) until("the end of the keyboard") {
+            !renderer.view.rootWindowInsets.isVisible(android.view.WindowInsets.Type.ime())
+        }
         shot("signin-home")
         same("get /vtop/open/page", Vtop.asked.first())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
@@ -191,6 +216,205 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
             shows("kept")
             close()
         }
+    },
+
+    "signin: an answer comes to the new activity" to {
+        write("23BCE0001", "Registration number")
+        write("secret", "Password")
+        press("Sign in")
+        recreate()
+        shows("Enter the code from your email")
+        type("123456")
+        press("Sign in")
+        shows("Signed in as 23BCE0001")
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "broken: an app that can't go on says so, and begins again" to {
+        fun page() = activity.window.decorView.parts()
+        fun part(words: String) = page().firstOrNull { it is TextView && it.text.toString() == words }
+        until("the page") { part("Something went wrong") != null }
+        shot("failed")
+        check(spoken().any { it.className == "android.widget.Button" && it.text?.toString()?.lowercase() == "try again" }) { "no button" }
+        check(DemoActivity.troubles.any { "the app has no screen after a bug Range" in it }) { "${DemoActivity.troubles}" }
+        // In an app of a developer it says more.
+        same(null, main { page().firstOrNull { it is TextView && "Range" in it.text } })
+        main { part("Try again")!!.performClick() }
+        until("the app") { activity.renderer.view.isAttachedToWindow && activity.renderer.view.words() == listOf("Start 2") }
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end") { finishing }
+    },
+
+    "moves: what follows scrolling runs without the engine" to {
+        val title = main { box("Fades") }
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
+        same(1f, title.alpha)
+        // Android guesses a little ahead of a finger, and here only what the renderer does alone counts.
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { _, _ -> blocks.incrementAndGet() }
+        main { list.scrollTo(0, (100 * unit()).roundToInt()) }
+        same(true, title.alpha in 0.49f..0.51f, "half of the way, at ${title.alpha}")
+        down(500, 1700)
+        move(500, 1700, 500, 1000)
+        up(500, 1000)
+        until("the end of it") { title.alpha == 0f && title.translationY < -19 * unit() }
+        same(0, blocks.get(), "events and blocks")
+    },
+
+    "moves: steps run by themselves, once" to {
+        val badge = main { box("0") }
+        until("the end of the steps") { badge.scaleX == 1f }
+        val seen = java.util.Collections.synchronizedSet(sortedSetOf<Float>())
+        main { badge.viewTreeObserver.addOnPreDrawListener { seen += badge.scaleX; true } }
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        press("Again")
+        until("more than its size") { seen.isNotEmpty() && seen.last() > 1.05f }
+        until("the end of the steps") { box("1").scaleX == 1f }
+        // The one with the new number, whatever moved.
+        same(1, blocks.get(), "blocks")
+        // This one never ends.
+        val bell = main { turning() }
+        val before = main { bell.rotation }
+        until("another angle") { bell.rotation != before }
+    },
+
+    "moves: a pager stops at a page and tells which" to {
+        val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
+        val at = main { IntArray(2).also(pager::getLocationInWindow)[1] + pager.height / 2 }
+        val width = main { pager.width }
+        drag(900, at, 300, at)
+        until("the second page") { pager.scrollX == width }
+        shows("page 1")
+        shot("moves")
+        // Not far enough, and slowly: it goes back.
+        drag(500, at, 420, at)
+        until("the same page") { pager.scrollX == width }
+        press("Last")
+        until("the last page") { pager.scrollX == 2 * width }
+        shows("page 2")
+        turn(true)
+        until("the last page in the wide window") { pager.width > width && pager.scrollX == 2 * pager.width }
+        turn(false)
+        until("the first window") { pager.width == width && pager.scrollX == 2 * width }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "moves: a finger pulls the sheet away, and its list goes first" to {
+        press("Sheet")
+        shows("A sheet")
+        Thread.sleep(400)
+        fun sheet() = box("A sheet")
+        val (title, list) = main {
+            fun middle(view: View) = IntArray(2).also(view::getLocationInWindow).let { it[1] + view.height / 2 }
+            val inside = renderer.view.parts().filterIsInstance<ScrollPart>().last { !it.sideways }
+            middle(showing("A sheet")!!) to middle(inside)
+        }
+        fun inside() = renderer.view.parts().filterIsInstance<ScrollPart>().last { !it.sideways }
+        // Up in the list only scrolls it.
+        drag(500, list, 500, list - 200)
+        until("the list") { inside().scrollY > 100 && sheet().translationY == 0f }
+        // Down brings the list back first, and then the sheet comes along.
+        down(500, list)
+        move(500, list, 500, list + 500)
+        until("both") { inside().scrollY == 0 && sheet().translationY > 100 }
+        shot("moves-sheet")
+        up(500, list + 500)
+        settle()
+        if (main { showing("A sheet") } == null) press("Sheet")
+        until("its place") { showing("A sheet") != null && sheet().translationY == 0f }
+        Thread.sleep(400)
+        down(500, title)
+        move(500, title, 500, title + 500, steps = 6, rest = false)
+        up(500, title + 500)
+        until("the end of the sheet") { renderer.view.words().none { it == "A sheet" } }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "moves: a card follows its finger, and rests where the script says" to {
+        val card = main { box("Pull me") }
+        val at = main { IntArray(2).also(card::getLocationInWindow).let { it[0] + card.width / 2 to it[1] + card.height / 2 } }
+        val blocks = AtomicInteger()
+        DemoActivity.watch = { what, _ -> if (what == "block") blocks.incrementAndGet() }
+        same(false, main { card.isFocusable }, "a stop of the Tab key")
+        val far = (80 * unit()).roundToInt()
+        down(at.first, at.second)
+        move(at.first, at.second, at.first + far, at.second)
+        settle()
+        same(true, main { card.translationX } in 40 * unit()..90 * unit(), "with the finger")
+        same(true, main { card.alpha } < 0.9f, "it fades")
+        // No script ran for any of these frames.
+        same(0, blocks.get(), "blocks")
+        up(at.first + far, at.second)
+        until("its place") { kotlin.math.abs(card.translationX - 100 * unit()) < 1.5f }
+        shows("rests at 100")
+        // Nothing holds it there but the renderer, also when the screen is drawn again.
+        press("Again")
+        settle()
+        same(true, main { box("Pull me").translationX } > 98 * unit(), "still there")
+        shot("moves-drag")
+    },
+
+    "kit: the Tab key goes to each control, and Enter presses it" to {
+        shows("The kit")
+        val seen = ArrayList<String>()
+        fun focused() = renderer.view.findFocus() as? BoxPart
+        while (seen.size < 12 && seen.lastOrNull() != "How loud") {
+            key(KeyEvent.KEYCODE_TAB)
+            settle()
+            val part = main { focused() }
+            if (part == null) {
+                check(main { renderer.view.findFocus() is EditText }) { "nothing has the focus after $seen" }
+                seen += "a field"
+                continue
+            }
+            seen += main { part.contentDescription ?: part.words().joinToString(" ") }.toString()
+            if (seen.last() == "Loud alarms") {
+                key(KeyEvent.KEYCODE_ENTER)
+                val until = SystemClock.uptimeMillis() + 5000
+                fun on() = said("kit-keys").any { it.startsWith("Switch \"Loud alarms\"") && it.endsWith(" on") }
+                while (!on()) check(SystemClock.uptimeMillis() < until) { "Enter doesn't press the switch: ${said("kit-keys")}" }
+                shot("kit-keys")
+            }
+        }
+        // The one that is off is left out.
+        same(listOf("Loud alarms", "✓ I agree to the terms of the library", "Only small ones", "Small", "Medium", "Large", "How loud"), seen, "the stops")
+        repeat(3) { key(KeyEvent.KEYCODE_DPAD_RIGHT) }
+        until("the slider") { focused()?.stateDescription != "50%" }
+        press("People")
+        press("Dialog")
+        shows("Delete it?")
+        repeat(5) {
+            key(KeyEvent.KEYCODE_TAB)
+            settle()
+            check(main { focused()?.words() } in listOf(listOf("Keep"), listOf("Delete"))) { "${main { focused()?.words() }} is behind the dialog" }
+        }
+    },
+
+    "moves: a mouse wheel scrolls, and turns a page" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { !it.sideways } }
+        val pager = main { renderer.view.parts().filterIsInstance<ScrollPart>().single { it.sideways } }
+        fun middle(view: View) = main { IntArray(2).also(view::getLocationInWindow).let { it[0] + view.width / 2 to it[1] + view.height / 2 } }
+        val (x, y) = middle(list)
+        wheel(x, y, down = 2f)
+        until("the lines") { list.scrollY > 50 }
+        wheel(x, y, down = -5f)
+        until("the first line") { list.scrollY == 0 }
+        val (across, at) = middle(pager)
+        wheel(across, at, sideways = 1f)
+        until("the second page") { pager.scrollX == pager.width }
+        shows("page 1")
+        // A wheel that goes down isn't for a pager.
+        wheel(across, at, down = 1f)
+        same(pager.width, main { pager.scrollX })
+        // In a wide window, further to the right than the window is high.
+        turn(true)
+        until("the wide window") { renderer.view.width > renderer.view.height }
+        settle()
+        val low = middle(list).second
+        wheel(main { renderer.view.width } * 3 / 4, low, down = 2f)
+        until("the lines in the wide window") { list.scrollY > 50 }
+        turn(false)
     },
 
     "attendance: courses come, a card opens, and back returns" to {

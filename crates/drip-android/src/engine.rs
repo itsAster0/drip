@@ -114,8 +114,8 @@ impl Drop for Ends {
     }
 }
 
-/// Works until the inbox is closed or the user leaves the app. All that waits is answered with one block, so an engine that is
-/// behind catches up. `folders` hold the `saved` values.
+/// Works until the inbox is closed or the user leaves the app. An error says why it can't go on. All that
+/// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
     module: &[u8],
@@ -283,6 +283,21 @@ mod tests {
         assert!(ends(&app, Came::Event(vec![1, 2])).contains("at: 1"));
         assert!(ends(&app, Came::News(vec![1, 2])).contains("at 1"));
         assert!(ends(b"nothing", Came::News(vec![2])).contains("refused"));
+        // Nobody could do anything in an app without a screen.
+        let blank = module(
+            r#"
+            state all: [int] = []
+            screen Home() { text("{all.len}") }
+            fn main() {
+              if all[3] > 0 { open(Home()) }
+            }
+            "#,
+        );
+        let why = ends(&blank, Came::News(vec![2]));
+        assert!(
+            why.starts_with("the app has no screen after a bug Range"),
+            "{why}"
+        );
     }
 
     /// The second engine begins while the first one still writes, as when Android starts the activity again.

@@ -346,6 +346,7 @@ test "the list that was copied stays" {
   let copy = rename_in_copy(stops, 0)
   check(stops.len == 1 && stops[0].name == "Harbour")
   check(copy.len == 2 && copy[0].name == "Other" && copy[1].name == "New")
+  check(rename_in_copy(stops, 7).len == 2)
 }
 === types.md: type Page<T> { items: [T], next: text? }
 test "each one once" {

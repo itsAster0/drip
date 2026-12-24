@@ -8,7 +8,7 @@ own library, and needs Android 8 (API 26) or newer.
 | `renderer` | The renderer. [Renderer.kt](renderer/Renderer.kt) is its whole border: `present`, `measure` and a callback for `deliver` |
 | `engine` | [Engine.kt](engine/Engine.kt), the Kotlin side of the library in Rust, and [Vault.kt](engine/Vault.kt) for [saved values](../docs/saved.md) |
 | `plugin` | What a plugin in Kotlin is called through, as [native.md](../docs/native.md) says. Every plugin has this and nothing more |
-| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, and two more are the [examples](../docs/examples) |
+| `demo` | An Android app that runs what `drip build` made. [demo.drip](demo/demo.drip) has a field and 10,000 rows, [kit.drip](demo/kit.drip) has every part once, [moves.drip](demo/moves.drip) has what moves by itself or with a finger, and two more are the [examples](../docs/examples) |
 | `test` | Tests for the emulator, with Android's own `Instrumentation`. A name that begins with an app, such as `signin: ..`, runs that app. With `, dark`, `, large` or `, mirrored` after it, the app has those settings. The others write blocks by hand or look at the library |
 
 - **On the engine's thread:** `Tree` reads a block, checks all of it and lays out the texts. So a mistake is found with its
@@ -36,13 +36,30 @@ and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engi
 - The engine has a thread of its own, which Kotlin starts. `run` stays there until the engine ends.
 - An event goes into a queue. The engine takes all that wait and answers with one block, so it catches up when it's behind.
 - Kotlin holds a number and no address, so one of a closed engine does nothing.
-- A panic, damaged bytes and an exception in the renderer all end the thread with an exception that says why. **That still
-  closes the app.** What the user sees then comes with the first real screen.
 - JNI is written by hand, in [one file](../crates/drip-android/src/jni.rs). The build compares it with the NDK's `jni.h`, and
   the tests run with Android's own check of JNI.
 
 The tests also give 1,500 screens, about half of them with damage, to the renderer in Kotlin and to
 [the one for tests in Rust](../crates/drip-engine/src/layout/screen.rs). Both have to refuse the same ones.
+
+### When the engine can't go on
+
+A panic, damaged bytes, an exception in `Phone`, a module that is refused and `saved` values of a newer version end the engine. So does a bug that
+leaves the app without a screen and without anything that runs. `Phone.failed` hears why, and the app stays open.
+
+- **The user sees [FailedPage](renderer/FailedPage.kt)**: what happened in one line, that nothing saved is lost, and "Try again", which starts a new
+  engine and a new renderer. It is made of Android's own parts, so it doesn't need what has failed. An app gives its own words.
+- **Why it doesn't delete anything:** a button that removes what was saved would be pressed by people who only want to go on. Android's settings
+  can do it.
+- The reason goes to the app, for its log. The page shows it only in an app that can be debugged, because it says nothing to a user.
+- A bug in a view still only [leaves its place empty](../docs/views.md), and one in a task ends only that. An exception on the main thread, in the views
+  themselves, still closes the app.
+
+### When Android makes the activity again
+
+`Renderer.close`, then `onRetainNonConfigurationInstance` gives the engine to the next activity, which calls `Engine.attach` and `Renderer.open`.
+[DemoActivity](demo/DemoActivity.kt) does that. The script notices nothing: calls that wait for an answer get it, and neither `App.background` nor
+`App.active` runs. [What the new renderer gets](../docs/screen.md#a-renderer-that-starts-anew).
 
 ## Commands
 
@@ -53,6 +70,8 @@ The tests also give 1,500 screens, about half of them with damage, to the render
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
+
+`am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.
 
 The tests of the kit leave pictures and a list of what a screen reader stops at. `tools/android-test` copies both to `out/shots`.
 

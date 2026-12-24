@@ -65,6 +65,9 @@ A call is the slowest thing in a script, so a call of a small function is replac
   know how to read them.
 - In a test, `wait` and answered effects are pauses, but the time is made up. So a test finds what goes wrong while something else runs,
   and gives the same each time.
+- The pause of an answered effect is an effect of its own, `answered Http.get`, with the time and then the inputs. So the command sees all that a test was
+  asked for, and the engine knows nothing of it. Private inputs don't go along, and neither do the records that a function of the app gets,
+  because they may hold half of the app.
 
 ## Lists that nobody shares
 
