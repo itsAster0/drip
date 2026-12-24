@@ -1534,3 +1534,96 @@ failed: many
 "#;
     assert!(shown.contains(many), "{shown}");
 }
+
+const LONG_LIST: &str = r#"
+type Stop { key id: int, name: text, starred: bool = false }
+
+state stops: [Stop] = []
+state query = ""
+
+fn fill() { for i in 0..300 { stops.push(Stop { id: i, name: "Stop {i}" }) } }
+
+fn slow(n: int) -> int {
+  var sum = 0
+  for i in 0..n {
+    sum += i % 7
+  }
+  return sum
+}
+
+view Row(stop: Stop) {
+  row {
+    text(stop.name)
+    button(if stop.starred { "Unstar" } else { "Star" }) { stop.starred = !stop.starred }
+  }
+}
+
+screen Home() {
+  text("{slow(20000)}")
+  input(value: query, hint: "Search") { new => query = new }
+  list(stops.filter(s => s.name.has(query))) { stop => Row(stop) }
+}
+
+fn main() {
+  fill()
+  open(Home())
+}
+
+test "a search" {
+  fill()
+  open(Home())
+  press("Star")
+  write("Stop 29", by: "Search")
+  Clock.move(1s)
+  check(shows("Stop 29"))
+}
+
+test "wrong" { check(1 == 2) }
+"#;
+
+#[test]
+fn profile_says_what_takes_the_time() {
+    let run = |more: &[&str]| {
+        let args = [&["profile", "a.drip"], more].concat();
+        let (_, code, shown) = drip("profile", &[("a.drip", LONG_LIST)], &args);
+        (code, shown)
+    };
+    let (code, shown) = run(&["a search"]);
+    assert_eq!(code, 0, "{shown}");
+    // The times differ, so only the first words of a step count.
+    let steps: Vec<&str> = shown
+        .lines()
+        .take_while(|line| !line.starts_with("The script by line"))
+        .map(|line| match line.starts_with(' ') {
+            true => line,
+            false => line.split("  ").next().unwrap(),
+        })
+        .collect();
+    let want = [
+        "open",
+        "  drew Home: it's new",
+        "  drew a row of a list 26 times: it's new",
+        "  drew Row 26 times: it's new",
+        "press(\"Star\")",
+        "  drew Row: a `Stop` that it reads changed",
+        "write(\"Stop 29\", by: \"Search\")",
+        "  drew Home: `query` changed",
+        "  drew a row of a list 11 times: it's new",
+        "  drew Row 11 times: it's new",
+        "Clock.move(1s)",
+    ];
+    assert_eq!(steps, want, "{shown}");
+    // Two drawings with 20000 turns each. The search only changes the query, so the list is filled once.
+    let line = shown.lines().find(|it| it.ends_with("sum += i % 7"));
+    assert!(
+        line.unwrap().contains("  40000 times  a.drip:12  "),
+        "{shown}"
+    );
+
+    let (code, shown) = run(&[]);
+    assert_eq!(code, 0, "{shown}");
+    assert!(shown.starts_with("main()  "), "{shown}");
+    let (code, shown) = run(&["wrong"]);
+    assert_eq!(code, 1);
+    assert!(shown.starts_with("failed: wrong\n"), "{shown}");
+}

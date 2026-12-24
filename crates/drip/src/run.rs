@@ -1,6 +1,7 @@
 //! `drip run` and `drip test`: builds an app and runs it on this computer.
 
 use crate::app::{App, load};
+use crate::costs;
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
 use crate::native::{can, unanswered};
@@ -11,7 +12,7 @@ use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_
 use drip_engine::window::{Seen, Want};
 use drip_vm::{Failure, Limits};
 use std::path::Path;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Enough for a test that works hard for about a second. A script that never ends stops here.
 const LIMITS: Limits = Limits {
@@ -268,8 +269,12 @@ fn test_named(app: &App, typed: &typed::App, name: &str) -> Result<Id, String> {
     Err(why)
 }
 
-/// `drip show app.drip`: the screen that an app opens, or the one at the end of a test.
-pub fn show(file: &String, test: Option<&String>) -> bool {
+/// Builds the test with this name, or the start of the app without one, and gives it to `then`.
+fn one(
+    file: &String,
+    test: Option<&String>,
+    then: impl FnOnce(&App, &mut Built, (Id, &str), Want) -> bool,
+) -> bool {
     let Some(app) = &only(file) else {
         return false;
     };
@@ -278,9 +283,7 @@ pub fn show(file: &String, test: Option<&String>) -> bool {
     };
     let id = match test {
         Some(name) => test_named(app, &typed, name),
-        None => main_of(app, &typed).map_err(|why| {
-            why + ". Or say which test: `drip show app.drip \"its name\"` shows the screen at its end"
-        }),
+        None => main_of(app, &typed).map_err(|why| why + ". Or add the name of a test"),
     };
     let id = match id {
         Ok(id) => id,
@@ -305,17 +308,69 @@ pub fn show(file: &String, test: Option<&String>) -> bool {
     } else {
         Want::Start
     };
-    let (outcome, seen) = run_one(&built, 0, want);
-    let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
-    let good = stopped || show_wrong(app, &mut built, (id, &typed.decls[id].name), outcome, &seen);
-    print!("{}", seen::screen(app, &built, &seen));
-    good
+    then(app, &mut built, (id, &typed.decls[id].name), want)
+}
+
+/// `drip show app.drip`: the screen that an app opens, or the one at the end of a test.
+pub fn show(file: &String, test: Option<&String>) -> bool {
+    one(file, test, |app, built, id, want| {
+        let (outcome, seen) = run_one(built, 0, want, false);
+        let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
+        let good = stopped || show_wrong(app, built, id, outcome, &seen);
+        print!("{}", seen::screen(app, built, &seen));
+        good
+    })
+}
+
+/// How often `drip profile` runs a test in each of its two ways at most, and for how long. The fastest run of each step and of each line
+/// says most about the app: in others this computer did something else too.
+const TIMES: usize = 10;
+const LONG: Duration = Duration::from_secs(1);
+
+/// `drip profile app.drip`: what each step of a test took and what it drew, and what each line took.
+pub fn profile(file: &String, test: Option<&String>) -> bool {
+    one(file, test, |app, built, id, want| {
+        // Asking for the time at each instruction makes all else slow, so the steps are measured without it.
+        let run = |built: &Built, each| {
+            drip_vm::profile::start(each);
+            run_one(built, 0, want, true)
+        };
+        let began = Instant::now();
+        let (outcome, seen) = run(built, true);
+        let stopped = want == Want::Start && matches!(outcome, Outcome::Stopped);
+        if !stopped && !show_wrong(app, built, id, outcome, &seen) {
+            return false;
+        }
+        let mut lines = seen.spent;
+        let mut steps = run(built, false).1.costs.unwrap_or_default();
+        for _ in 1..TIMES {
+            if began.elapsed() > LONG {
+                break;
+            }
+            // A test does the same each time, so these are the same lines and steps.
+            for (best, other) in lines.iter_mut().zip(run(built, true).1.spent) {
+                best.2 = best.2.min(other.2);
+            }
+            for (best, other) in steps
+                .iter_mut()
+                .zip(run(built, false).1.costs.unwrap_or_default())
+            {
+                if other.time < best.time {
+                    *best = other;
+                }
+            }
+        }
+        print!("{}", costs::steps(&steps));
+        print!("{}", costs::lines(app, built, &lines));
+        true
+    })
 }
 
 /// Runs a test, or the start of an app, with a time that is made up.
-fn run_one(built: &Built, at: usize, want: Want) -> (Outcome, Seen) {
+fn run_one(built: &Built, at: usize, want: Want, costs: bool) -> (Outcome, Seen) {
     let mut seen = Seen {
         want,
+        costs: costs.then(Vec::new),
         ..Seen::default()
     };
     let mut time = MadeUp { left: PAUSES };
@@ -391,7 +446,7 @@ pub fn test(files: &[&String]) -> bool {
                 show_errors(app, errors);
                 continue;
             }
-            let (outcome, seen) = run_one(&built, at, Want::Texts);
+            let (outcome, seen) = run_one(&built, at, Want::Texts, false);
             if show_wrong(app, &mut built, (id, name), outcome, &seen) {
                 passed += 1;
                 println!("passed: {name}");

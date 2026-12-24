@@ -166,7 +166,23 @@ impl Vm {
         // SAFETY: `new_task` made the stack long enough. The inputs are good because `begin` or `Vm::run` tested them, or they come
         // from registers of the same types. The same goes for each answer. All other registers that are set were so when the
         // task came to rest, and cleanup started from them since then.
-        let halt = unsafe { go(&mut self.heap, &mut self.world, task, engine) };
+        #[cfg(not(feature = "profile"))]
+        let halt = unsafe { go::<_, false>(&mut self.heap, &mut self.world, task, engine) };
+        #[cfg(feature = "profile")]
+        let halt = {
+            let each = crate::profile::each();
+            crate::profile::enter();
+            // SAFETY: as above.
+            let halt = unsafe {
+                if each {
+                    go::<_, true>(&mut self.heap, &mut self.world, task, engine)
+                } else {
+                    go::<_, false>(&mut self.heap, &mut self.world, task, engine)
+                }
+            };
+            crate::profile::leave();
+            halt
+        };
         // Copying counts as for `Append`.
         let took = steps - task.steps + (copies - task.copies) / 64;
         *used = used.saturating_add(took + RUN);

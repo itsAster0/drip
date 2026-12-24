@@ -78,6 +78,21 @@ pub enum Came {
     Dropped(Duration, Option<String>),
 }
 
+/// What a step of a test took, such as a tap with all that came of it before time went on.
+pub struct Cost {
+    /// As the test writes it.
+    pub what: String,
+    pub time: Duration,
+    /// The part of it in the script, also of the script that draws.
+    pub script: Duration,
+    /// Where everything goes, and what the renderer is told.
+    pub layout: Duration,
+    /// Bytes for the values of the script.
+    pub made: usize,
+    /// The views that were drawn, and why.
+    pub drawn: Vec<(String, String)>,
+}
+
 /// What a test saw of its screen last.
 #[derive(Default)]
 pub struct Seen {
@@ -89,6 +104,10 @@ pub struct Seen {
     pub parts: Vec<(Part, Vec<i64>, Vec<i64>)>,
     /// What the test was asked for and has an answer to, in this order.
     pub asked: Vec<Asked>,
+    /// Only when someone wants to know.
+    pub costs: Option<Vec<Cost>>,
+    /// What the instruction of a function at a place took in all, and how often it ran.
+    pub spent: Vec<(usize, usize, Duration, u64)>,
     /// The effects without an answer, for [`Want::Start`].
     pub waits: Vec<String>,
 }

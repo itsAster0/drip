@@ -12,7 +12,7 @@ unsafe_code = "forbid"
 drip-code = { path = "../drip-code" }
 drip-compiler = { path = "../drip-compiler" }
 drip-engine = { path = "../drip-engine" }
-drip-vm = { path = "../drip-vm" }
+drip-vm = { path = "../drip-vm", features = ["profile"] }
 drip-release = { path = "../drip-release" }
 
 [build-dependencies]

@@ -19,6 +19,8 @@ pub type Block<T> = Vec<T, Rc<Space>>;
 unsafe impl Allocator for Space {
     #[inline]
     fn allocate(&self, layout: Layout) -> Result<NonNull<[u8]>, AllocError> {
+        #[cfg(feature = "profile")]
+        crate::profile::made(layout.size());
         match self {
             Space::Event(arena) => arena.allocate(layout),
             Space::Lasts(pool) => pool.allocate(layout),
@@ -43,6 +45,8 @@ unsafe impl Allocator for Space {
         old: Layout,
         new: Layout,
     ) -> Result<NonNull<[u8]>, AllocError> {
+        #[cfg(feature = "profile")]
+        crate::profile::made(new.size() - old.size());
         // SAFETY: as above.
         unsafe {
             match self {

@@ -8,6 +8,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Measures what runs take. Only the command has it, never a phone.
+profile = []
+
 [dependencies]
 drip-code = { path = "../drip-code" }
 

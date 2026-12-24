@@ -1,15 +1,17 @@
 //! Runs one function of a module on this computer, with the engine around it and only the clock from outside.
 
 use drip_code::Checked;
-use drip_code::border::{APP, Interpreter, Value};
+use drip_code::border::{APP, Cell, Interpreter, Value};
 use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
-use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER};
-use drip_engine::live::{End, Live, Out, Outside, take_older};
+use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
+use drip_engine::live::{End, Live, Out, Outside, Watch, Why, take_older};
 use drip_engine::saved::{Memory, Saved, ToyVault};
 use drip_engine::timers::Timers;
-use drip_engine::window::{Asked as Told, Came, Letters, Missed, Part, Seen, Text, Want, Window};
-use drip_vm::{Failure, Limits, Vm};
+use drip_engine::window::{
+    Asked as Told, Came, Cost, Letters, Missed, Part, Seen, Text, Want, Window,
+};
+use drip_vm::{Failure, Limits, Vm, profile};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -121,11 +123,92 @@ fn event(live: &mut Live<Vm>, said: &mut Said, start: u32) -> Option<u64> {
 }
 
 /// What a phone does before each frame. The renderer for tests refuses what the one on the phone refuses.
-fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window) {
+fn draw(live: &mut Live<Vm>, said: &mut Said, window: &mut Window, meter: &mut Meter) {
+    let (began, script) = (Instant::now(), profile::total().time);
     let drawn = live.present(said, &mut Letters);
     let good = drawn.and_then(|bytes| window.apply(&bytes));
     good.expect("the engine and the renderer know the same bytes");
+    meter.layout += began
+        .elapsed()
+        .saturating_sub(profile::total().time - script);
 }
+
+/// A step of a test that isn't over yet.
+struct Begun {
+    call: u64,
+    what: String,
+    at: Instant,
+    script: profile::Total,
+    layout: Duration,
+    /// How many views were drawn before.
+    drawn: usize,
+}
+
+/// Measures the steps of a test, for `drip profile`.
+#[derive(Default)]
+struct Meter {
+    on: bool,
+    layout: Duration,
+    begun: Vec<Begun>,
+}
+
+impl Meter {
+    fn begin(&mut self, live: &Live<Vm>, call: u64, what: String) {
+        if self.on {
+            self.begun.push(Begun {
+                call,
+                what,
+                script: profile::total(),
+                layout: self.layout,
+                drawn: live.views.watch.as_ref().map_or(0, |it| it.drawn.len()),
+                at: Instant::now(),
+            });
+        }
+    }
+
+    fn end(&mut self, live: &Live<Vm>, call: u64, seen: &mut Seen) {
+        let Some(at) = self.begun.iter().position(|it| it.call == call) else {
+            return;
+        };
+        let begun = self.begun.remove(at);
+        let (time, script) = (begun.at.elapsed(), profile::total());
+        let drawn = live.views.watch.iter().flat_map(|it| &it.drawn);
+        let drawn = drawn.skip(begun.drawn).map(|&(start, why)| {
+            let why = match why {
+                Why::New => "it's new".into(),
+                Why::Read(cell) => match live.vm.cell_name(cell) {
+                    Some(name) if matches!(cell, Cell::Field { .. }) => {
+                        format!("a `{}` that it reads changed", in_file(&name))
+                    }
+                    Some(name) => format!("`{}` changed", in_file(&name)),
+                    None => "something that it reads changed".into(),
+                },
+                Why::Inputs => "it gets other inputs".into(),
+                Why::Again => "it can be seen again".into(),
+            };
+            // The block of a `list` has no name.
+            let view = live.vm.text(start).strip_prefix("view ");
+            (view.map_or("a row of a list", in_file).into(), why)
+        });
+        let drawn = drawn.collect();
+        seen.costs.get_or_insert_default().push(Cost {
+            what: begun.what,
+            time,
+            script: script.time - begun.script.time,
+            layout: self.layout - begun.layout,
+            made: script.made - begun.script.made,
+            drawn,
+        });
+    }
+}
+
+/// A name without its file, as it's written there.
+fn in_file(name: &str) -> &str {
+    name.split_once('.').map_or(name, |it| it.1)
+}
+
+/// The start of an app isn't a call.
+const MAIN: u64 = u64::MAX;
 
 /// What a test asked of its screen, which gets its answer when nothing else is due now.
 enum Asked {
@@ -139,6 +222,12 @@ enum Asked {
 
 /// What the last drawing left on the screen.
 fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
+    if seen.costs.is_some() {
+        let spent = live.vm.spent().into_iter();
+        seen.spent = spent
+            .map(|it| (it.place.func, it.place.at, it.time, it.times))
+            .collect();
+    }
     let texts = |found: Vec<(u32, String)>| {
         let with_sites = |(node, text)| Text {
             text,
@@ -200,6 +289,7 @@ pub fn run_test(
         }
         *seen = Seen {
             want: seen.want,
+            costs: seen.costs.is_some().then(Vec::new),
             ..Seen::default()
         };
         take_older(&mut open(), OLDER).expect("it had room for the same values");
@@ -225,6 +315,16 @@ fn once(
     let kinds = module.scopes.clone();
     let mut live = Live::new(Vm::empty(limits), module, saved, &mut said);
     let start = live.vm.name(start);
+    let mut meter = Meter {
+        on: seen.costs.is_some(),
+        ..Meter::default()
+    };
+    if meter.on {
+        live.views.watch = Some(Watch::default());
+    }
+    if seen.want == Want::Start {
+        meter.begin(&live, MAIN, "main()".into());
+    }
     let mut own = None;
     if !said.outs.contains(&Out::BadFirst) {
         live.tick(&mut said, time.now(*now));
@@ -277,14 +377,20 @@ fn once(
         }
         for out in out {
             match &out {
+                Out::Start {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    if let ("Clock.move", [Value::Int(time)]) = (live.vm.text(*effect), &**inputs) {
+                        meter.begin(&live, *call, format!("Clock.move({})", duration(*time)));
+                    }
+                }
                 Out::Cancel { call } => {
                     if let Some(at) = answers.remove(call) {
                         let why = match &closed {
                             _ if undone => Some("an `else undo` ended its event".into()),
-                            Some(scope) => {
-                                let name = scope.split_once('.').map_or(&**scope, |it| it.1);
-                                Some(format!("`{name}` closed"))
-                            }
+                            Some(scope) => Some(format!("`{}` closed", in_file(scope))),
                             None => None,
                         };
                         seen.asked[at].came = Came::Dropped(*now, why);
@@ -320,14 +426,14 @@ fn once(
                     inputs,
                 } => match (live.vm.text(effect), &*inputs) {
                     (GAVE, _) if seen.want == Want::Start => {
-                        draw(&mut live, &mut said, &mut window);
+                        draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Started(inputs));
                         timers.quiet(call, *now);
                     }
                     (GAVE, _) => {
                         // Its last lines may have changed something, and nobody looked since.
                         if seen.want == Want::Screen {
-                            draw(&mut live, &mut said, &mut window);
+                            draw(&mut live, &mut said, &mut window, &mut meter);
                         }
                         see(&live, &window, seen);
                         // The app may be closed now, and what it did is saved.
@@ -356,20 +462,22 @@ fn once(
                         });
                     }
                     ("screen.drawn", _) => {
-                        draw(&mut live, &mut said, &mut window);
+                        meter.begin(&live, call, "open".into());
+                        draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Drawn);
                         timers.quiet(call, *now);
                     }
                     ("screen.resize", [Value::Int(width)]) => {
                         let width = i32::try_from(*width).unwrap_or(0).clamp(1, 10_000);
+                        meter.begin(&live, call, format!("resize({width})"));
                         live.deliver(&mut said, &Window::sized(width))
                             .expect("a window has a size");
-                        draw(&mut live, &mut said, &mut window);
+                        draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Drawn);
                         timers.quiet(call, *now);
                     }
                     ("screen.shows", [Value::Text(what)]) => {
-                        draw(&mut live, &mut said, &mut window);
+                        draw(&mut live, &mut said, &mut window, &mut meter);
                         asked.insert(call, Asked::Shows(what.clone()));
                         timers.quiet(call, *now);
                     }
@@ -378,7 +486,13 @@ fn once(
                         [Value::Text(what), Value::Text(by)],
                     ) => {
                         let types = does == "screen.write";
-                        draw(&mut live, &mut said, &mut window);
+                        draw(&mut live, &mut said, &mut window, &mut meter);
+                        let name = if types { "write" } else { "press" };
+                        let near = match &**by {
+                            "" => String::new(),
+                            by => format!(", by: {}", quoted(by)),
+                        };
+                        meter.begin(&live, call, format!("{name}({}{near})", quoted(what)));
                         let parent = |node| live.views.parent(node);
                         let event = if types {
                             window.write(what, by, parent)
@@ -399,6 +513,7 @@ fn once(
                         timers.quiet(call, *now);
                     }
                     (EVENT, _) => {
+                        meter.begin(&live, call, "event { }".into());
                         let start = live.vm.name(EVENT);
                         if let Some(task) = event(&mut live, &mut said, start) {
                             events.insert(call, (task, false));
@@ -428,13 +543,14 @@ fn once(
         live.tick(&mut said, time.now(*now));
         let call = timers.over(*now).expect("it was due next");
         if asked.contains_key(&call) {
-            draw(&mut live, &mut said, &mut window);
+            draw(&mut live, &mut said, &mut window, &mut meter);
             // What it shows now may have begun something, such as a fetch.
             if !said.outs.is_empty() {
                 timers.quiet(call, *now);
                 continue;
             }
         }
+        meter.end(&live, call, seen);
         if let Some(at) = answers.remove(&call) {
             seen.asked[at].came = Came::Answered(*now, answered);
             answered += 1;
@@ -444,6 +560,7 @@ fn once(
             (_, Some(Asked::Shows(what))) => vec![Value::Bool(window.shows(&what))],
             (_, Some(Asked::Found(good))) => vec![Value::Bool(good)],
             (_, Some(Asked::Started(results))) => {
+                meter.end(&live, MAIN, seen);
                 see(&live, &window, seen);
                 return Outcome::Gave(results);
             }

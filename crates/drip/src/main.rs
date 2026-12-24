@@ -1,6 +1,7 @@
 //! The `drip` command.
 
 mod app;
+mod costs;
 mod explain;
 mod guide;
 mod json;
@@ -26,6 +27,7 @@ drip run <file>                            Calls the `main` of a file and prints
 drip test <files>                          Runs the tests of files
 drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
                                            A part of the test's name is enough
+drip profile <file> [test]                 Says what each step of a test takes, what it draws and why, and what each line takes
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
 drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
@@ -77,6 +79,8 @@ fn main() -> ExitCode {
         ("run", [file]) => Some(run::run(file)),
         ("show", [file]) => Some(run::show(file, None)),
         ("show", [file, test]) => Some(run::show(file, Some(test))),
+        ("profile", [file]) => Some(run::profile(file, None)),
+        ("profile", [file, test]) => Some(run::profile(file, Some(test))),
         ("build", [file, to]) => Some(run::build(file, to)),
         ("native", [file, to]) => Some(native::write(file, to)),
         ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),

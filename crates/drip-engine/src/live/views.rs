@@ -241,8 +241,32 @@ enum Is {
     Found(u32),
 }
 
+/// Why a view was drawn.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Why {
+    /// It wasn't there before.
+    New,
+    /// It read this, and it changed.
+    Read(Cell),
+    /// What it gets from the view around it is another value.
+    Inputs,
+    /// Its screen can be seen again, or there is a new version.
+    Again,
+}
+
+/// The views that were drawn, for `drip profile`.
+#[derive(Default)]
+pub struct Watch {
+    /// The name of the start of each, and why.
+    pub drawn: Vec<(u32, Why)>,
+    /// Those that wait for it.
+    marked: Vec<(u32, Why)>,
+}
+
 /// All that the engine keeps for screens.
 pub struct Views {
+    /// Nothing on a phone.
+    pub watch: Option<Watch>,
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
@@ -315,6 +339,7 @@ pub struct Views {
 impl Views {
     pub(super) fn new() -> Self {
         Views {
+            watch: None,
             all: Vec::new(),
             free: Vec::new(),
             lists: Vec::new(),
@@ -543,7 +568,7 @@ impl Views {
             let Some(view) = view.as_mut().filter(|view| !view.stale) else {
                 continue;
             };
-            view.stale = view.reads.iter().any(|&cell| {
+            let read = view.reads.iter().find(|&&cell| {
                 let from = order(cell);
                 let at = changed.partition_point(|it| order(it.0) < from);
                 let mut found = changed[at..].iter().take_while(|it| match (cell, it.0) {
@@ -555,6 +580,10 @@ impl Views {
                 // The first values of its own state are no news to a view.
                 found.any(|it| it.1 != v as u32)
             });
+            view.stale = read.is_some();
+            if let (Some(watch), Some(&cell)) = (&mut self.watch, read) {
+                watch.marked.push((v as u32, Why::Read(cell)));
+            }
         }
         changed.clear();
         self.changed = changed;
