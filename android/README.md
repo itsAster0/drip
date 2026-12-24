@@ -34,7 +34,7 @@ and `close` for the engine, and `look`, `piece` and `came` for [updates](../docs
   also gives `mirrored` on to `Renderer.mirrored`, and sets it from `Engine.mirrored` when it makes a renderer.
 - The demo has the plugin [stand_in](demo/plugins/stand_in) in place of the web. It answers `Http` in Kotlin and `Captcha` in Rust, so the
   tests use both ways.
-- **An app keeps one [`AppEngine`](engine/AppEngine.kt).** `open` gives an activity its engine, and `job` runs a job [without a screen](../docs/native.md#an-engine-without-a-screen)
+- **An app keeps one [`AppEngine`](engine/AppEngine.kt).** `open` gives an activity its engine, `leave` takes it back when the user is gone, and `job` runs a job [without a screen](../docs/native.md#an-engine-without-a-screen)
   or next to it.
 - `active`, `background` and `online` tell what the phone does. At `background`, all that is `saved` is written, because Android may end
   the app without a word.

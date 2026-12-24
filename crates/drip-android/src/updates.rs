@@ -149,6 +149,11 @@ impl Running {
         });
     }
 
+    /// Nobody has seen it, so what it saves may still go.
+    pub fn is_unsure(&self) -> bool {
+        self.is_new && self.step != Step::Good
+    }
+
     /// Nothing that it saves may be on the disk yet.
     pub fn is_new(&self) -> bool {
         self.is_new
@@ -717,6 +722,74 @@ mod tests {
         });
         assert_eq!((ended, test.firsts), (Ok(()), 1));
         assert_eq!(test.worked, [(7, None)]);
+    }
+
+    /// The user closes the app, or goes back from the last screen.
+    #[test]
+    fn a_job_goes_on_when_the_user_leaves() {
+        let app = release(1, &works("one", "wait(300ms)  done += 10"));
+        let job = || Came::News(job_news(7, "main.Count", 60_000));
+        for leaves in [|| Came::News(vec![11]), || Came::Event(vec![8])] {
+            let place = Place::new("leaves");
+            place.shows(&app, "one 0");
+            // Nobody closes the engine. It ends by itself after the job, and not before.
+            let (ended, test) = place.starts(&app, true, first(), |inbox, screens| {
+                inbox.send(job());
+                sees(screens, "one 1");
+                inbox.send(leaves());
+                ends(inbox);
+            });
+            assert_eq!((ended, test.lefts), (Ok(()), 1));
+            assert_eq!(test.worked, [(7, None)]);
+            // The user comes back before it's over, and it's all one engine.
+            let (ended, test) = place.starts(&app, true, first(), |inbox, screens| {
+                sees(screens, "one 11");
+                inbox.send(job());
+                sees(screens, "one 12");
+                inbox.send(leaves());
+                std::thread::sleep(Duration::from_millis(50));
+                inbox.send(Came::News(vec![7]));
+                inbox.send(Came::Event(Window::begins()));
+                sees(screens, "one 22");
+                inbox.send(leaves());
+                ends(inbox);
+            });
+            assert_eq!((ended, test.lefts, test.swaps), (Ok(()), 1, 1));
+            assert_eq!(test.worked, [(7, None)]);
+        }
+    }
+
+    /// What it saves isn't on the disk before its first screen was seen, so it can't tell that a job is done.
+    #[test]
+    fn a_job_of_a_release_that_nobody_has_seen_ends_with_its_screen() {
+        let place = Place::new("unsure");
+        let app = release(1, COUNTS);
+        place.shows(&app, "one 0");
+        let new = release(2, &works("two", "wait(300ms)"));
+        assert_eq!(place.brings(&new), Ok(Wants::Ready));
+        let (ended, test) = place.starts(&app, false, first(), |inbox, screens| {
+            inbox.send(Came::News(job_news(7, "main.Count", 60_000)));
+            sees(screens, "two 1");
+            inbox.send(Came::News(vec![11]));
+            ends(inbox);
+        });
+        assert_eq!((ended, test.lefts), (Ok(()), 0));
+        assert_eq!(test.worked, []);
+        assert_eq!(test.troubles, [""; 0]);
+        place.shows(&app, "two 0");
+    }
+
+    fn first() -> Vec<Came> {
+        vec![Came::Event(Window::begins())]
+    }
+
+    /// Waits until the engine takes nothing any more. It hears that the network is back until then, which changes nothing.
+    fn ends(inbox: &Inbox) {
+        let began = std::time::Instant::now();
+        while inbox.send(Came::News(vec![4])) {
+            assert!(began.elapsed() < Duration::from_secs(20), "it goes on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     #[test]

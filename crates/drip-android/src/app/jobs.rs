@@ -246,6 +246,40 @@ pub mod tests {
     }
 
     #[test]
+    fn nothing_is_fetched_for_screens_that_nobody_sees() {
+        let text = r#"
+            use more
+            effect Net { get(path: text) -> text! }
+            source news: text = Net.get("news") fresh for 1s
+            job Sync(every: 1h) { wait(1m) }
+            screen Home() { text("news {news.value ?? "none"}") }
+            fn main() { open(Home()) }
+        "#;
+        let mut runs = Runs::of(&module_with(text, MORE));
+        let news = |text: &str| {
+            let ok = [Value::Bool(false), Value::Int(0), Value::Nil];
+            let end = [Value::Text("".into()), Value::Text(text.into())];
+            [&ok[..], &end[..]].concat()
+        };
+        runs.answers("main.Net.get", &news("one"));
+        asks(&mut runs, 1, "Sync");
+        runs.hear(News::Leaves);
+        let blocks = runs.phone.blocks;
+        for _ in 0..5 {
+            runs.wait(1_000);
+        }
+        assert_eq!((runs.phone.calls.len(), runs.phone.blocks), (0, blocks));
+        // It isn't woken for a screen either.
+        let rests = runs.rests().unwrap();
+        assert!(rests > std::time::Duration::from_secs(10), "{rests:?}");
+        // What was there comes back at once, and is fetched then because it's old.
+        runs.comes_back();
+        assert!(runs.shows("news one"));
+        runs.answers("main.Net.get", &news("two"));
+        assert!(runs.shows("news two"));
+    }
+
+    #[test]
     fn a_job_of_a_scope_waits_for_main_and_no_longer() {
         let mut runs = Runs::of(&module_with(JOBS, MORE));
         asks(&mut runs, 1, "Sync");

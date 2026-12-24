@@ -216,19 +216,23 @@ A `job` of a plugin runs when the phone has time for it, also when nobody has op
 the one engine of the app:
 
 ```kotlin
-val engine = AppEngine({ Engine(context, Plugins(App(context))) }) { engine, phone -> engine.start(Updates(context, server), phone) }
+val app = AppEngine({ Engine(context, Plugins(App(context))) }) { engine, phone -> engine.start(Updates(context, server), phone) }
 
-// The activity
-engine.open(this, phone)
+// The activity: in onCreate, and in onDestroy when it isn't made anew
+val engine = app.open(this, phone)
+app.leave(engine, phone)
 // Whatever Android wakes for the job
-engine.job("main.Sync") { why -> jobFinished(params, why != null) }
+app.job("main.Sync") { why -> jobFinished(params, why != null) }
 ```
 
-- **There is one engine at a time, so nothing `saved` has two owners.** With the app open, a job runs in its engine and the screen shows what it
-  changes. Otherwise an engine begins without an activity, and ends after its last job.
+- **There is one engine at a time, so nothing `saved` has two owners.** It's there while the app is open or a job runs or waits, and ends when neither is so. With
+  the app open, the screen shows what a job changes.
 - **When the user opens the app during a job**, the same engine goes on with the screen, and the job with it. Nothing is fetched twice, and
   the user waits for nothing.
-- **When the user leaves the app during a job**, the job ends and is told as failed, so Android tries it again.
+- **When the user leaves the app during a job**, all that is saved is written, and the job goes on without the screen. Nothing is fetched for screens that nobody sees.
+  Who comes back before it's over finds the app as it was, with its open screens.
+- **One case ends the job with the screen:** a new release that nobody has seen yet. What it saves is held back until then, so the job couldn't
+  say that it's done. It's told as failed, and Android tries it again.
 - **Jobs run one after the other**, in the order in which they were asked for.
 - **`main` runs first, as at any start**, because it opens the scopes. It also names the first screen, but nothing draws that, so no `source` on it is
   fetched. A job in a scope runs in each one that is open, and isn't there without one. `on App.active` waits for the user.
@@ -264,6 +268,6 @@ engine.job("main.Sync") { why -> jobFinished(params, why != null) }
 | `Log` can't be answered in Drip | Lines come in the middle of drawing and in first values, where nothing else may run. Each would be an event, and an answer that shows its state in a view with a `log` would never end |
 | Each bug is told once in a start | It ends every circle without a rule about what an answer may call, and a report twice says nothing new |
 | `Bugs` gives a text and no list of callers | It's what `drip bug` reads. The lines of the source aren't on the phone, and shouldn't be |
-| The app takes over the engine of a job, and doesn't end it first | A job may be in the middle of sending something. Ending it would leave open whether that arrived |
+| The app takes over the engine of a job, and leaves it to the job when the user goes | A job may be in the middle of sending something. Ending it would leave open whether that arrived, and people open an app for a few seconds all the time |
 | `main` runs before a job | Only `main` knows who is signed in. A second way to start an app would be one more thing to write and to get wrong |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |

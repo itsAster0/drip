@@ -278,7 +278,7 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
     "jobs: one engine works with a screen and without one" to {
         val app = DemoActivity.engine(runner.targetContext, "jobs")
         val ends = java.util.concurrent.LinkedBlockingQueue<String>()
-        fun job(name: String, most: Long = 20_000) = app.job("jobs.$name", most, { ends += it }) { ends += "$name $it" }
+        fun job(name: String, most: Long = 20_000) = app.job("jobs.$name", most) { ends += "$name $it" }
         fun end() = ends.poll(20, java.util.concurrent.TimeUnit.SECONDS)
         shows("0 done")
         job("Count")
@@ -298,12 +298,24 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         shows("slow: over")
         shows("3 done")
         same("Slow null", end())
-        // Leaving the app ends what runs, and the phone hears that it has to be done again.
+        // Leaving the app doesn't end what runs, and coming back finds it.
         restart()
         shows("3 done")
         job("Slow")
         shows("slow: begins")
-        restart { same("Slow the app was closed", end()) }
+        restart { same(null, ends.poll(300, java.util.concurrent.TimeUnit.MILLISECONDS), "the job without the app") }
+        shows("slow: begins")
+        press("Enough")
+        shows("4 done")
+        same("Slow null", end())
+        // Nobody comes back after the last screen.
+        job("Slow", 2000)
+        shows("slow: begins")
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end of the activity") { finishing }
+        same("Slow it took too long", end())
+        job("Count")
+        same("Count null", end())
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 

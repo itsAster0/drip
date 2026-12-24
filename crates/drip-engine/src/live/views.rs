@@ -323,6 +323,8 @@ pub struct Watch {
 pub struct Views {
     /// Nothing on a phone.
     pub watch: Option<Watch>,
+    /// Nobody calls `present`.
+    pub(super) hidden: bool,
     all: Vec<Option<View>>,
     free: Vec<u32>,
     lists: Vec<Option<Rows>>,
@@ -456,6 +458,7 @@ impl Views {
             left: false,
             coming: false,
             drawn: 0,
+            hidden: false,
             dead: Vec::new(),
             fresh: Vec::new(),
             kids: Vec::new(),

@@ -281,6 +281,14 @@ impl<I: Interpreter + Draws> Live<I> {
     pub fn begin_again(&mut self) {
         let tree = self.views.tree.as_mut().expect("it's there between frames");
         tree.begin_again();
+        self.views.hidden = false;
+    }
+
+    /// The user has left, and nobody draws the screens until [`begin_again`](Self::begin_again). They stay as they are, but what they show
+    /// isn't fetched any more.
+    pub fn hide_all(&mut self, out: &mut impl Outside) {
+        self.views.hidden = true;
+        self.cover_sources(out);
     }
 
     /// Whether nothing is there for the user, and nothing runs that could bring it.
