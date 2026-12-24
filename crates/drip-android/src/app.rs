@@ -837,11 +837,18 @@ pub mod tests {
             state taps = 0
             state name = ""
             state kind = 0
+            fn sum(to: int) -> int {
+              var all = 0
+              for n in 0..to { all += n }
+              return all
+            }
             on App.active { taps += 100 }
             on every(1s) { kind += 1 }
             screen Second() {
               input(value: name, hint: "Name") { new => name = new }
               text("{taps} old {kind}")
+              // A view keeps the answer of a loop, but not over an edit.
+              text("sum {sum(4)}")
               button("Tap") { taps += 1 }
               button("Slow") { wait(500ms)  taps = 0 }
             }
@@ -854,6 +861,7 @@ pub mod tests {
                 "+= 10 }\n              button",
             )
             .replace("+= 100", "+= 1000")
+            .replace("all += n", "all += 10")
             .replace(" old ", " new ")
             .replace("state kind = 0", "state kind = \"text\"")
             .replace("kind += 1", "taps += 5");
@@ -863,6 +871,7 @@ pub mod tests {
         runs.press("Tap");
         runs.wait(1_000);
         assert!(runs.shows("1 old 1"), "{}", runs.phone.window.screen);
+        assert!(runs.shows("sum 6"));
         // It waits in code that is gone after the edit, so it ends.
         runs.press("Slow");
         runs.hear(News::Edit(module(&after)));
@@ -873,7 +882,7 @@ pub mod tests {
             "{screen}"
         );
         runs.press("Tap");
-        assert!(runs.shows("11 new text"));
+        assert!(runs.shows("11 new text") && runs.shows("sum 40"));
         runs.wait(1_000);
         assert!(runs.shows("16 new text"), "{}", runs.phone.window.screen);
         runs.hear(News::Active);
@@ -886,6 +895,7 @@ pub mod tests {
         // And back again.
         runs.hear(News::Edit(module(BEFORE)));
         assert!(runs.shows("1016 old 0"), "{}", runs.phone.window.screen);
+        assert!(runs.shows("sum 6"));
     }
 
     #[test]

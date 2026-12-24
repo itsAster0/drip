@@ -397,6 +397,27 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 
+    "library: Kotlin and Rust from two builds don't run together" to {
+        val app = drip.plugin.App(runner.targetContext)
+        val real = drip.app.Plugins(app).made
+        same(true, Regex("drip native [0-9a-f]{64}").matches(real), real)
+        fun ends(name: String): String? {
+            val plugins = object : drip.plugin.Plugins(app) {
+                override val made = name
+                override val views = emptyMap<String, (drip.plugin.App) -> drip.plugin.PhoneView>()
+                override fun asked(call: Long, effect: String, inputs: drip.plugin.Slots) = false
+            }
+            val notes = Notes()
+            val folder = scratch()
+            val engine = Engine(folder, folder, folder, plugins)
+            engine.start(module("demo"), notes)
+            engine.close()
+            return notes.next()
+        }
+        same("ended", ends(real))
+        same(true, "two runs of `drip native`" in ends(real.dropLast(1) + "x")!!, "what the developer reads")
+    },
+
     "library: whoever has the engine last hears how it ends" to {
         val (one, two, three) = List(3) { Notes() }
         val engine = Engine(scratch())
