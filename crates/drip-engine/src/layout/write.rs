@@ -45,10 +45,11 @@ impl Tree {
         let mut out = std::mem::take(&mut self.room.out);
         out.clear();
         out.push(VERSION);
-        if self.colors.take_changed() {
+        let bare = std::mem::take(&mut self.bare);
+        if self.colors.take_changed() || bare && !self.colors.now.is_empty() {
             self.write_colors(&mut out);
         }
-        if self.motions.take_changed() {
+        if self.motions.take_changed() || bare && !self.motions.now.is_empty() {
             change::MOTIONS.put(&mut out);
             put_short(&self.motions.now, &mut out);
         }
@@ -74,10 +75,14 @@ impl Tree {
                 smooth.put(&mut out);
             }
         }
+        let lost = std::mem::take(&mut self.lost);
         if let Some(id) = self.focus.take()
             && self.paint[slot(id)].made
         {
             start(&mut out, change::FOCUS, id);
+        } else if lost {
+            // Nobody is there any more to type into, so the keyboard closes.
+            start(&mut out, change::FOCUS, WINDOW);
         }
         // A place that isn't in the table is an error for the renderer. So it gets one, which can't be seen.
         if self.colors_used > self.colors_sent {
@@ -384,10 +389,15 @@ impl Tree {
                 self.leaving.retain(|it| it.0 != id);
             }
             paint.made = false;
+            if self.typing == Some(id) {
+                self.typing = None;
+                self.lost = true;
+            }
             paint.regroup = true;
             paint.host = NOBODY;
             paint.place = None;
             paint.scroll = None;
+            paint.scrolled = None;
             paint.furthest = 0;
             if self.nodes[slot(id)].alive {
                 // It can come back, and then the renderer has to hear everything again.

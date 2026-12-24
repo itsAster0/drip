@@ -450,6 +450,135 @@ fn a_scroll_is_as_large_inside_as_its_children() {
     check_screen(&tree, &screen);
 }
 
+/// The one before says where its scrolls are, also those that nobody hears.
+#[test]
+fn another_renderer_goes_on_where_the_last_one_was() {
+    for right_to_left in [false, true] {
+        let mut tree = Tree::new();
+        tree.set_window(300, 200, 1.0, right_to_left);
+        tree.set_colors(vec![1, 2, 3]);
+        tree.set_motions(vec![QUICK]);
+        let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+        let tall = put(
+            &mut tree,
+            WINDOW,
+            Kind::Scroll { across: false },
+            sized(FILL, Size::Fixed(90.0)),
+        );
+        put(&mut tree, tall, Kind::Box, sized(FILL, Size::Fixed(900.0)));
+        let wide = put(
+            &mut tree,
+            WINDOW,
+            Kind::Scroll { across: true },
+            sized(FILL, Size::Fixed(50.0)),
+        );
+        put(&mut tree, wide, Kind::Box, sized(Size::Fixed(900.0), FILL));
+        let input = Content::Input(Input {
+            value: "ada".into(),
+            ..Input::default()
+        });
+        let field = put_leaf(&mut tree, WINDOW, input, sized(FILL, Size::Fixed(20.0)));
+        let ways = Ways {
+            enter: Way::Fade,
+            exit: Way::Fade,
+            motion: 1,
+        };
+        let card = put(&mut tree, WINDOW, Kind::Box, sized(FILL, FILL));
+        tree.set_ways(card, ways).unwrap();
+        tree.comes(card).unwrap();
+        let mut screen = Screen::new();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+
+        let scrolled = |id: Id, x: i32, y: i32| {
+            let mut event = vec![4];
+            event.extend(id.to_le_bytes());
+            event.extend(x.to_le_bytes());
+            event.extend(y.to_le_bytes());
+            event
+        };
+        assert_eq!(tree.deliver(&scrolled(tall, 0, 333)), Ok(None));
+        assert_eq!(tree.deliver(&scrolled(wide, 111, 0)), Ok(None));
+        let typed = [
+            &[5][..],
+            &field.to_le_bytes(),
+            &1u32.to_le_bytes(),
+            &4u32.to_le_bytes(),
+            b"ada!",
+        ];
+        tree.deliver(&typed.concat()).unwrap();
+        let focus = [&[7][..], &field.to_le_bytes(), &[1]];
+        tree.deliver(&focus.concat()).unwrap();
+        // One that is on its way out isn't seen again.
+        tree.goes(card).unwrap();
+        tree.remove(card).unwrap();
+        screen.apply(&tree.present(ruler).unwrap()).unwrap();
+        assert!(screen.nodes.contains_key(&card));
+
+        for _ in 0..2 {
+            tree.begin_again();
+            // Something late from the renderer before.
+            assert_eq!(tree.deliver(&scrolled(tall, 0, 1)), Ok(None));
+            let mut screen = Screen::new();
+            screen.apply(&tree.present(ruler).unwrap()).unwrap();
+            check_screen(&tree, &screen);
+            assert_eq!(screen.colors, [1, 2, 3]);
+            assert_eq!(screen.motions, [QUICK]);
+            assert_eq!(screen.nodes[&tall].scrolled, [0, 333]);
+            assert_eq!(screen.nodes[&wide].scrolled, [111, 0]);
+            assert_eq!(screen.focus, field);
+            let Some(Content::Input(input)) = &screen.nodes[&field].content else {
+                panic!("a field stays one");
+            };
+            assert_eq!((input.run, &*input.value), (1, "ada!"));
+            assert!(tree.present(ruler).unwrap().is_empty());
+            // It says so itself after its first frame.
+            tree.deliver(&scrolled(tall, 0, 333)).unwrap();
+            tree.deliver(&scrolled(wide, 111, 0)).unwrap();
+        }
+    }
+}
+
+/// The keyboard closes with the last field, and stays when another one takes over.
+#[test]
+fn a_field_that_leaves_takes_the_keyboard_along() {
+    let mut tree = window(300, 400);
+    let ruler = &mut |block: &[u8]| Ruler::default().measure(block);
+    let field = |tree: &mut Tree| {
+        let page = put(tree, WINDOW, Kind::Column, Values::default());
+        let input = Content::Input(Input::default());
+        (page, put_leaf(tree, page, input, Values::default()))
+    };
+    let typing = |tree: &mut Tree, id: Id| {
+        let event = [&[7][..], &id.to_le_bytes(), &[1]].concat();
+        tree.deliver(&event).unwrap();
+    };
+    let mut screen = Screen::new();
+    let (first, one) = field(&mut tree);
+    tree.set_focus(one).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    typing(&mut tree, one);
+
+    let (second, two) = field(&mut tree);
+    tree.remove(first).unwrap();
+    tree.set_focus(two).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, two);
+    typing(&mut tree, two);
+
+    // Something else goes, and the field stays.
+    let (third, _) = field(&mut tree);
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    tree.remove(third).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, two);
+
+    let away = tree.add(Kind::Column);
+    tree.insert(away, 0, second).unwrap();
+    screen.apply(&tree.present(ruler).unwrap()).unwrap();
+    assert_eq!(screen.focus, WINDOW);
+    assert!(tree.present(ruler).unwrap().is_empty());
+}
+
 #[test]
 fn texts_are_asked_for_together_and_remembered() {
     let mut tree = window(200, 2000);
@@ -1198,6 +1327,10 @@ fn a_changed_tree_is_laid_out_like_a_new_one() {
                 random_change(&mut tree, &mut rng, &mut known);
                 ruler.calls = 0;
             }
+            if rng.percent(10) {
+                tree.begin_again();
+                screen = Screen::new();
+            }
             let block = tree
                 .present(&mut |block: &[u8]| ruler.measure(block))
                 .unwrap();
@@ -1272,6 +1405,11 @@ fn parts_that_go_leave_nothing_behind() {
                 }
                 random_change(&mut tree, &mut rng, &mut known);
                 tree.set_motions(vec![QUICK]);
+            }
+            if rng.percent(5) {
+                tree.begin_again();
+                screen = Screen::new();
+                assert_eq!(tree.next_end(), None);
             }
             let ends = rng.percent(30);
             now += if ends { 200 } else { rng.below(90) as i64 };
@@ -1567,6 +1705,18 @@ fn a_fast_fling_has_rows_two_frames_ahead() {
         let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
         node.scrolled[Y] -= 2 * by;
     }
+    // An engine that is behind hears of three frames at once, and the page is three frames further again when its rows are shown.
+    for _ in 0..3 {
+        rows.finger(200);
+        rows.finger(200);
+        rows.finger(50);
+        rows.update();
+    }
+    let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+    node.scrolled[Y] += 2 * 450;
+    rows.check_full();
+    let node = rows.screen.nodes.get_mut(&rows.scroll).unwrap();
+    node.scrolled[Y] -= 2 * 450;
     // A slow finger needs no more than half a window on each side.
     rows.finger(5);
     rows.update();
