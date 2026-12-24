@@ -95,7 +95,7 @@ class HttpAnswer(private val app: App) : Http {
   developer hears why.
 - A plugin only fails with the `Error` of the language, because a script that has another plugin tomorrow should still know the reasons.
   An effect with an `enum` of its own for failures can only be answered in Drip.
-- What is told has no `call`. It happens in the order of the script, after the event is over without a bug. Whoever answers keeps what
+- What is told has no `call`. It happens in the order of the script, when the event pauses or ends without a bug. Whoever answers keeps what
   can't be sent yet.
 - When the engine ends, everything that is still open is closed, and every call that waits is cancelled.
 - **The engine asks before the plugin:** an address outside `needs` never reaches the plugin. The script gets `.Denied`, and the developer

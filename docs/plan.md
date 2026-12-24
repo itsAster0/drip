@@ -232,7 +232,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The engine without a screen, for a job
 - [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
 - [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
-- [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
+- [x] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
       or cancelling, and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`

@@ -337,6 +337,27 @@ fn back_comes_to_the_same_place() {
     assert_eq!(scrolled(&phone), 10_000);
 }
 
+#[test]
+fn what_a_tap_told_goes_on_when_its_screen_closes() {
+    let sync = r#"
+pub effect Sync { note() }
+pub state sent = 0
+answer Sync { note() { wait(1s)  sent += 1 } }
+"#;
+    let main = r#"
+use sync
+screen Home() { text("{sync.sent} sent")  button("Open") { go(Other()) } }
+screen Other() { button("Do") { Sync.note()  back() } }
+fn main() { go(Home()) }
+"#;
+    let mut phone = Phone::of(app_with(main, Some(("sync", sync))));
+    phone.press("Open", "");
+    phone.press("Do", "");
+    assert!(phone.has("0 sent"));
+    phone.goes_on();
+    assert!(phone.has("1 sent"));
+}
+
 /// It counts on from the time that it is now.
 #[test]
 fn a_clock_that_was_set_back_does_not_keep_a_toast() {

@@ -696,7 +696,7 @@ pub unsafe fn go<E: Engine>(
                         step!();
                         // Without results, the inputs come after the one register that is kept free for them.
                         let row = r.add(usize::from((*i).a) + 1);
-                        make!(tell(heap, world, engine, version, (*i).k as usize, row));
+                        make!(tell(heap, world, engine, spot!(), (*i).k as usize, row));
                         made!();
                     }
                     Do::Ask | Do::Single | Do::Together | Do::Open | Do::Forget => {
