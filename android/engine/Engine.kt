@@ -1,5 +1,6 @@
 package drip.engine
 
+import android.content.Context
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -29,11 +30,18 @@ interface Phone {
 /**
  * The engine in Rust, on a thread of its own. The other side of this border is `crates/drip-android/src/lib.rs`.
  *
- * What the app keeps is in [files], and only one engine at a time has it open. The next one waits for that.
+ * What the app keeps is in three folders: [files] is in backups, [device] isn't, and the phone may clear [cache], also while
+ * the app runs. Only one engine at a time has them open. The next one waits for that.
  */
-class Engine(files: File) {
+class Engine(files: File, device: File, cache: File) {
+    /** The folders that Android has for this. */
+    constructor(context: Context) : this(context.filesDir, context.noBackupFilesDir, context.cacheDir)
+
+    /** One folder for all, for tests. */
+    constructor(folder: File) : this(folder, folder, folder)
+
     private val number = open()
-    private val folder = File(files, "saved")
+    private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
     private val vault = Vault(File(files, "vault"))
     private lateinit var phone: Phone
 
@@ -49,7 +57,8 @@ class Engine(files: File) {
     /** What the thread does, until the engine ends. */
     internal fun work(module: ByteArray, phone: Phone) {
         this.phone = phone
-        run(number, direct(module), direct(folder.path.encodeToByteArray()))
+        val (files, device, cache) = folders.map(::direct)
+        run(number, direct(module), files, device, cache)
     }
 
     private fun direct(bytes: ByteArray) = ByteBuffer.allocateDirect(bytes.size).put(bytes)
@@ -100,7 +109,7 @@ class Engine(files: File) {
     private fun unseal(sealed: ByteBuffer): ByteBuffer? = vault.open(sealed.asReadOnlyBuffer())
 
     private external fun open(): Long
-    private external fun run(engine: Long, module: ByteBuffer, folder: ByteBuffer)
+    private external fun run(engine: Long, module: ByteBuffer, files: ByteBuffer, device: ByteBuffer, cache: ByteBuffer)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)
     private external fun tell(engine: Long, news: ByteBuffer, size: Int)
     private external fun close(engine: Long)

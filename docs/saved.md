@@ -156,7 +156,7 @@ over a limit is refused as a whole, with an error that says the size. But first 
 
 - **From 28 MB on, answers and values `in: .cache` leave the phone, those not used for longest first.** An answer is used when it comes, a
   plain `saved` when it's set, and both when a screen begins or stops to show them. For that there is an entry ` used`, with milliseconds
-  since 1970 as an `i64`. When only a screen showed it, that is written at most once a day.
+  since 1970 as an `i64`. It's written at most once a day.
 - **What a screen shows stays, and so does what the user set.** Once something else than its fetch sets the value of a source, or a field in
   it, all of that answer moves from `cache-7` to `saved`, and is like any other `saved` from then on. That ends when `keep for` empties it.
 - **The running app loses nothing.** Only the files do, and the next change of such an answer writes all of it again.
@@ -192,7 +192,7 @@ saved(in: .device) last_sync: time? = nil        // never cleared, and in no bac
 | `.device` | `noBackupFilesDir` | Never | No |
 | `.cache`, and the answers of every `saved source` | `cacheDir` | When it's short of space | No |
 
-The app gives the three folders to `Saved::open`. Each place has the same rules for names, types, `private` and `forget`.
+`Engine(context)` in [Engine.kt](../android/engine/Engine.kt) picks these folders, and `Saved::open` gets them. Each place has the same rules for names, types, `private` and `forget`.
 
 **Changing the place loses nothing and asks nothing.** The place isn't part of the key, and the engine reads all files. It finds the value
 where the older release left it, and moves it with the next write, as the bytes it has. An older release that comes back does the same. So this is no

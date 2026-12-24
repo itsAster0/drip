@@ -19,8 +19,8 @@ own library, and needs Android 8 (API 26) or newer.
 [drip-android](../crates/drip-android/src/lib.rs) is `libdrip.so`. Its border has five functions, `open`, `run`, `send`, `tell`
 and `close`. It calls `present`, `measure`, `said`, `seal` and `unseal` of `Engine.kt`.
 
-- **`run` takes a module and a folder.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
-  of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folder holds what is `saved`.
+- **`run` takes a module and three folders.** `drip build app.drip out/app` makes the module, and next to it `out/app.lines`, which shows the line
+  of a bug with `drip bug`. That file has the sources in it, so it stays off the phone. The folders hold what is [`saved`](../docs/saved.md#where-a-value-is-kept). `Engine(context)` picks those of Android.
 - The library reads the clock itself, and sleeps until a [`wait`, an `every` or the end of a motion](../docs/events.md) needs it.
 - **`Phone` is what an app fills in.** `asked` hears each effect that isn't the engine's own, with its number, name and inputs. Its answer goes
   back with `Engine.answer`, from any thread and at any time. An effect that the app may not use is refused before `asked` hears of it, and

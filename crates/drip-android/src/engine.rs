@@ -3,7 +3,7 @@
 use crate::app::{App, Now, load};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
-use drip_engine::saved::{Saved, Vault};
+use drip_engine::saved::{Folders, Saved, Vault};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -93,11 +93,11 @@ impl Drop for Using {
 }
 
 /// Works until the inbox is closed or the user leaves the app. All that waits is answered with one block, so an engine that is
-/// behind catches up. `folder` holds the `saved` values.
+/// behind catches up. `folders` hold the `saved` values.
 pub fn run(
     inbox: &Inbox,
     module: &[u8],
-    folder: &Path,
+    folders: &Folders,
     vault: impl Vault,
     phone: &mut dyn Phone,
 ) -> Result<(), String> {
@@ -111,8 +111,8 @@ pub fn run(
     };
     let module = load(module)?;
     // It goes after the app, which writes the last values when it goes.
-    let _using = Using::new(folder);
-    let saved = Saved::open(folder, vault);
+    let _using = Using::new(folders.files);
+    let saved = Saved::open(folders, vault);
     let saved = saved.map_err(|why| format!("the saved values: {why}"))?;
     let mut app = App::new(module, Some(saved), now(), phone);
     let mut most = None;
@@ -201,7 +201,13 @@ mod tests {
         shown: Sender<String>,
     ) -> Result<(), String> {
         let phone = &mut Shows(Test::default(), shown);
-        run(inbox, app, &folder.0, ToyVault::default(), phone)
+        let [files, device, cache] = ["files", "device", "cache"].map(|name| folder.0.join(name));
+        let folders = Folders {
+            files: &files,
+            device: &device,
+            cache: &cache,
+        };
+        run(inbox, app, &folders, ToyVault::default(), phone)
     }
 
     #[test]
@@ -244,22 +250,35 @@ mod tests {
         let app = module(
             r#"
             saved visits = 0
-            on App.background { visits += 1 }
-            screen Home() { text("{visits} visits") }
+            saved(in: .cache) seen = 0
+            saved(in: .device) starts = 0
+            on App.background {
+              visits += 1
+              seen += 1
+              starts += 1
+            }
+            screen Home() { text("{visits} visits {seen} {starts}") }
             fn main() { open(Home()) }
             "#,
         );
         let folder = Folder::new("saved");
         for visits in 0..5 {
+            // Before the last start the phone clears its cache.
+            let seen = if visits == 4 { 0 } else { visits };
+            if seen != visits {
+                std::fs::remove_dir_all(folder.0.join("cache")).unwrap();
+            }
             let (shown, screens) = channel();
             let inbox = Inbox::default();
             std::thread::scope(|scope| {
                 scope.spawn(|| runs(&inbox, &app, &folder, shown));
                 inbox.send(Came::Event(Window::begins()));
                 let screen = screens.recv().unwrap();
-                assert!(screen.contains(&format!("\"{visits} visits\"")), "{screen}");
+                let text = format!("\"{visits} visits {seen} {visits}\"");
+                assert!(screen.contains(&text), "{screen}");
                 inbox.send(Came::News(vec![3]));
-                let more = format!("\"{} visits\"", visits + 1);
+                let more = visits + 1;
+                let more = format!("\"{more} visits {} {more}\"", seen + 1);
                 assert!(screens.recv().unwrap().contains(&more));
                 inbox.close();
             });
