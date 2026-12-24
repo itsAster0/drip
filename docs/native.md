@@ -93,6 +93,8 @@ class HttpAnswer(private val app: App) : Http {
 - **An exception in the function or in `work` is a failure:** the script gets `.Failed`, and the developer hears the plugin and the kind of
   exception. Its message may hold something private, so it isn't told. Without a `T!` there is no failure to give: the task waits, and the
   developer hears why.
+- **`.Offline`, `.Denied` and `.Full` promise that nothing happened,** so a script may do it again. When that isn't sure, such as after a
+  connection that broke off, it's `.TimedOut` or `.Failed`. See [the kinds](spec.md#kinds-of-errors).
 - A plugin only fails with the `Error` of the language, because a script that has another plugin tomorrow should still know the reasons.
   An effect with an `enum` of its own for failures can only be answered in Drip.
 - What is told has no `call`. It happens in the order of the script, after the event is over without a bug. Whoever answers keeps what
