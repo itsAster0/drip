@@ -821,12 +821,10 @@ fn names_that_a_plugin_adds_work_on_a_screen() {
         assert_eq!(code, 0, "{text}");
         text
     };
-    assert!(
-        run(&["test", "app.drip"]).contains("2 passed"),
-        "{}",
-        run(&["test", "app.drip"])
-    );
-    assert_eq!(run(&["check", "app.drip"]), "");
+    let tested = run(&["test", "app.drip"]);
+    assert!(tested.contains("2 passed"), "{tested}");
+    let checked = run(&["check", "app.drip"]);
+    assert!(checked.ends_with("no mistakes\n"), "{checked}");
     assert_eq!(run(&["fmt", "app.drip", "--check"]), "");
     // Who reads `outing` finds the line with it, and this shows what is behind it.
     let made = run(&["expand", "app.drip", "outing"]);
