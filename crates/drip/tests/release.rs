@@ -90,6 +90,31 @@ impl Project {
         text
     }
 
+    /// What `--try` says, and that it changes no file.
+    fn tried(&self) -> (bool, String) {
+        let before = self.files();
+        let said = self.drip(&["release", "app.drip", "AndroidManifest.xml", "--try"]);
+        assert!(self.files() == before, "it wrote something");
+        said
+    }
+
+    fn files(&self) -> Vec<(PathBuf, Vec<u8>)> {
+        let (mut files, mut left) = (vec![], vec![self.0.clone()]);
+        while let Some(folder) = left.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    left.push(path);
+                } else {
+                    let bytes = std::fs::read(&path).unwrap();
+                    files.push((path, bytes));
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
     fn build(&self, number: u32) -> List {
         List::decode(&self.read(&format!("release/builds/{number}.list"))).unwrap()
     }
@@ -692,6 +717,50 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     );
 }
 
+/// `--try` says what a release would, also on a computer without the key.
+#[test]
+fn a_try_says_the_same_and_writes_nothing() {
+    let project = Project::new("try");
+    let end = "This was only a try: nothing is signed or written\n";
+    let no_key = "There is no key to sign with. `drip keys app.drip` makes it\n";
+    let keys = project.0.join(".keys");
+    let away = project.0.join("away");
+    std::fs::rename(&keys, &away).unwrap();
+    // Before the first release of all.
+    let first = "Release 1, version 1.0\nThe store needs build 1:\n  no build is in the store yet\n\
+                 New web addresses that the app may ask:\n  a.com\n";
+    assert_eq!(project.tried(), (true, format!("{first}{end}{no_key}")));
+    assert_eq!(project.refused(), no_key);
+    std::fs::rename(&away, &keys).unwrap();
+    assert_eq!(project.tried(), (true, format!("{first}{end}")));
+    project.release();
+
+    for script in [
+        SCRIPT.to_string(),
+        SCRIPT.replace("\"/\"", "\"/new\""),
+        SCRIPT.replace("found", "seen"),
+        SCRIPT
+            .replace("found =", "seen =")
+            .replace("\"\"", "\"\" was found"),
+    ] {
+        project.write("app.drip", &script);
+        std::fs::rename(&keys, &away).unwrap();
+        let without = project.tried();
+        std::fs::rename(&away, &keys).unwrap();
+        let (good, said) = project.tried();
+        let (really, text) = project.drip(&["release", "app.drip", "AndroidManifest.xml"]);
+        assert_eq!(good, really, "{said}");
+        if good {
+            assert_eq!(said, decided(&text) + end);
+            assert_eq!(without, (good, said + no_key));
+        } else {
+            assert_eq!(said, text);
+            assert!(said.contains("saved `app.found` is gone"), "{said}");
+            assert_eq!(without, (good, said));
+        }
+    }
+}
+
 /// The old line of a renamed value may go once everybody has opened a release with both.
 #[test]
 fn a_saved_value_with_a_new_name_says_when_the_old_one_can_go() {
@@ -757,9 +826,18 @@ fn a_release_takes_a_value_along_to_its_new_name() {
         assert!(why.contains(says), "{why}");
     }
     project.write("app.drip", &named(account("b = 0 was a", " was User"), "b"));
-    assert!(project.release().contains("Release 2"));
-    project.write("app.drip", &named(account("b = 0 was a", " was User"), "b"));
-    assert!(project.release().contains("Nothing has changed"));
+    // It says how long they have to stay, and the same after that.
+    let stays = "\
+saved `app.b` was `app.a` before release 2. Its `was` has to stay for as long as people may have a release before 2. After that, take it out and add this line to `release/gone`: app.a
+saved `app.pins in app.Account(text)` was `app.pins in app.User(text)` before release 2. Its `was` has to stay for as long as people may have a release before 2. After that, take it out and add this line to `release/gone`: app.pins in app.User(text)
+";
+    let text = project.release();
+    assert!(text.contains("Release 2") && text.contains(stays), "{text}");
+    let text = project.release();
+    assert!(
+        text.starts_with("Nothing has changed") && text.ends_with(stays),
+        "{text}"
+    );
 
     // Of another type it's no new name.
     project.write(
@@ -794,7 +872,15 @@ fn a_release_takes_a_value_along_to_its_new_name() {
         "app.drip",
         &named(account("c = 0 was b, a", " was User"), "c"),
     );
-    assert!(project.release().contains("Release 3"));
+    let text = project.release();
+    assert!(text.contains("Release 3"), "{text}");
+    // Who has release 2 has it under the name of that one.
+    for says in [
+        "saved `app.c` was `app.b` before release 3.",
+        "saved `app.c` was `app.a` before release 2.",
+    ] {
+        assert!(text.contains(says), "{text}");
+    }
 
     // And when nobody has them any more.
     project.write("app.drip", &named(account("c = 0", ""), "c"));

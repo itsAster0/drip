@@ -875,20 +875,34 @@ impl<'t> Lower<'t> {
 
     // Tests.
 
-    pub(super) fn test(&mut self, decl: Id, body: &'t Body) {
-        let record = self.types.new_record();
-        let number = self.raw(Raw::Int);
-        let report = Report {
-            record,
-            shared: Shared {
-                slots: vec![number],
-            },
-            checks: vec![],
-        };
-        self.reports.insert(decl, report);
+    /// The test, or the `earlier { }` with this number. All give the same report.
+    pub(super) fn test(&mut self, decl: Id, body: &'t Body, part: usize) {
+        if !self.reports.contains_key(&decl) {
+            let record = self.types.new_record();
+            let number = self.raw(Raw::Int);
+            let report = Report {
+                record,
+                shared: Shared {
+                    slots: vec![number],
+                },
+                checks: vec![],
+            };
+            self.reports.insert(decl, report);
+        }
+        let record = self.reports[&decl].record;
         self.f.test = Some(decl);
         let ty = self.raw(Raw::Record(record));
         self.f.func.results = vec![self.raw(Raw::Opt(ty))];
+        let earlier: Vec<&Block> = (body.earlier(self.names["earlier"][0]))
+            .map(|it| it.1)
+            .collect();
+        if part > 0 {
+            return self.body(earlier[part - 1]);
+        }
+        // A test can't run when one of these can't.
+        for part in 1..=earlier.len() {
+            self.function(Key::Test(decl, part));
+        }
         self.body(&body.block);
     }
 

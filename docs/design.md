@@ -382,9 +382,9 @@ match its version and work without a network.
 
 | What | Holds |
 |---|---|
-| `drip guide` | The whole language on one page of at most 200 lines, then `drip guide sources` and other topics |
+| `drip guide` | The whole language on one page of at most 200 lines, then `drip guide sources` and other topics. `drip guide rename` shows where it has a word |
 | `drip guide habits` | What people write from JavaScript, Kotlin, Swift and Rust, and what to write here |
-| `drip docs Camera.scan` | Inputs, result, errors, whether it may pause, permissions and an example. Comes from the `///` in the source, also for plugins |
+| `drip docs Camera.scan` | Inputs, result, errors, whether it may pause, permissions and an example. Comes from the `///` in the source, also for plugins. `drip docs Error` does it for what the language has |
 | `drip bug lines "Range 3:7"` | The line of a bug that a phone told of |
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |

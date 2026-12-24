@@ -632,7 +632,8 @@ use http
 needs Http("a.com")
 fn f() { Http.get("/") else { return } }
 === E081 Only in a test
-`answer` puts a prepared answer in place of a real one. In the app itself that would hide what really happens.
+`answer` puts a prepared answer in place of a real one. In the app itself that would hide what really happens. `earlier { }` is another start of the
+app before the test, so it comes first in one, and `older` says in it what an older release saved.
 --- wrong
 use bus
 fn f() { answer(bus.fetch_stops, []) }

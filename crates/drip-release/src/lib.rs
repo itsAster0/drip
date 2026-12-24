@@ -301,6 +301,30 @@ pub fn swapped<'a>(
     out
 }
 
+/// A line for each name in a `was` that some older release has, with how long it has to stay. `names` and `moved` are as for [`swapped`] and
+/// [`lost`], and `number` is the release that is made now.
+pub fn stays<'a>(
+    names: impl Iterator<Item = &'a Vec<String>>,
+    old: impl Iterator<Item = &'a List>,
+    moved: &BTreeMap<String, BTreeMap<String, u64>>,
+    number: u64,
+) -> String {
+    let known: BTreeSet<&String> = old.flat_map(own).map(|it| it.0).collect();
+    let mut out = String::new();
+    for names in names {
+        for (at, name) in names.iter().enumerate().skip(1) {
+            if !known.contains(name) {
+                continue;
+            }
+            // Whoever opened a release with one of the later names has the value there.
+            let since = |new| moved.get(name)?.get(new).copied();
+            let since = names[..at].iter().filter_map(since).min();
+            out += &message::stays(name, &names[0], since.unwrap_or(number));
+        }
+    }
+    out
+}
+
 /// A message for each `saved` that an older release has and the source hasn't any more, unless it's in `may_go`. `now` has all that is in
 /// the source. What the phone kept under such a name is never read again. `moved` has other names that started with an old one, each with
 /// its first release.

@@ -60,7 +60,8 @@ enum Key {
     Decl(Id, Rc<[Type]>),
     /// A `let` outside of functions.
     Let(Id),
-    Test(Id),
+    /// A test, or one of its `earlier { }`, counted from 1.
+    Test(Id, usize),
     /// `==` for this type.
     Same(Type),
     /// The message of this kind of error.
@@ -97,8 +98,8 @@ enum Key {
     Add(Hidden),
     /// A value of the second type out of a function with the first one.
     Wrap(Type, Type),
-    /// Runs a function or a test, and tells what it gave with an effect.
-    Run(Id),
+    /// Runs a function or a test, and tells what it gave with an effect. The number is as in `Test`.
+    Run(Id, usize),
     /// A function of this type that always gives the same, which it takes along.
     Always(Type),
     /// Draws a screen or a view.
@@ -135,6 +136,8 @@ pub(crate) enum Hidden {
     Late(Asked),
     /// In a test, the function that `event { }` was given.
     Event,
+    /// In a test, what an older release saved under this name.
+    Older(Rc<str>, Type),
     /// Of a `state` in a view.
     View(Id, LocalId, views::Keeps),
     /// Of an `on change` in a view: the last value, which has this type, or else how often it was another one.
@@ -337,6 +340,8 @@ pub struct Made<'t> {
     pub uses: Vec<Vec<FuncId>>,
     pub applies: HashMap<FuncId, usize>,
     pub reports: HashMap<Id, Report>,
+    /// The starts of each `earlier { }` of a test.
+    pub earlier: HashMap<Id, Vec<String>>,
     pub stops: Vec<Stop>,
     pub(crate) tables: Tables,
     /// By their sites, for what a test shows of a screen.
@@ -377,6 +382,7 @@ pub(crate) struct Lower<'t> {
     uses: Vec<Vec<FuncId>>,
     errors: HashMap<FuncId, Vec<Error>>,
     reports: HashMap<Id, Report>,
+    earlier: HashMap<Id, Vec<String>>,
     stops: Vec<Stop>,
     tables: Tables,
     state_at: HashMap<Hidden, usize>,
@@ -425,6 +431,8 @@ pub(crate) fn lower<'t>(
                 lower.others.push(func);
                 ids[at].1 = name;
             }
+            let earlier = lower.earlier_starts(id);
+            lower.earlier.insert(id, earlier);
         }
     }
     if tells != Tells::Nothing {
@@ -460,6 +468,7 @@ pub(crate) fn lower<'t>(
         uses: lower.uses,
         applies,
         reports: lower.reports,
+        earlier: lower.earlier,
         stops: lower.stops,
         tables: lower.tables,
         drawn: lower.drawn,
@@ -526,6 +535,7 @@ impl<'t> Lower<'t> {
             uses: vec![],
             errors: HashMap::new(),
             reports: HashMap::new(),
+            earlier: HashMap::new(),
             stops: vec![],
             tables: Tables::default(),
             state_at: HashMap::new(),
@@ -634,7 +644,7 @@ impl<'t> Lower<'t> {
                 self.gives(&result);
                 self.body(&value.body.block);
             }
-            Job::Key(Key::Test(decl)) => {
+            Job::Key(Key::Test(decl, part)) => {
                 let DeclKind::Test(body) = &app.decls[decl].kind else {
                     unreachable!("only a test is asked for like this");
                 };
@@ -643,7 +653,7 @@ impl<'t> Lower<'t> {
                     code(decl, [].into(), &body.locals),
                     app.decls[decl].span,
                 );
-                self.test(decl, body);
+                self.test(decl, body, part);
             }
             Job::Small {
                 inputs,
@@ -696,7 +706,7 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Event) => self.event_body(id),
             Job::Key(Key::Asked(asked)) => self.asked_body(id, &asked),
             Job::Key(Key::Add(state)) => self.add_body(id, &state),
-            Job::Key(Key::Run(decl)) => self.run_body(id, decl),
+            Job::Key(Key::Run(decl, part)) => self.run_body(id, decl, part),
             Job::Key(Key::Wrap(from, ty)) => self.answer_body(id, Some(&from), &ty),
             Job::Key(Key::Always(ty)) => self.answer_body(id, None, &ty),
             Job::Key(Key::View(decl, of)) => {

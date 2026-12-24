@@ -121,6 +121,14 @@ pub fn moved(name: &str, new: &str, since: u64) -> String {
     )
 }
 
+/// The same while the `was` is still there.
+pub fn stays(name: &str, new: &str, since: u64) -> String {
+    format!(
+        "saved `{new}` was `{name}` before release {since}. Its `was` has to stay for as long as people may have a release before {since}. \
+         After that, take it out and add this line to `release/gone`: {name}\n"
+    )
+}
+
 /// A type as the source has it.
 fn shown(ty: &Type) -> String {
     let all = |of: &[Type]| of.iter().map(shown).collect::<Vec<_>>().join(", ");

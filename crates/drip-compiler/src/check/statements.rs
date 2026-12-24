@@ -1,6 +1,7 @@
 //! Bodies: statements, what they may change, and what leaves a block.
 
 use super::values::{Role, a, expr, wrong};
+use super::walk::{Part, each_expr};
 use super::{Checker, Node};
 use crate::error::Span;
 use crate::tree::{self, ExprKind as Tree};
@@ -20,6 +21,15 @@ pub(crate) fn leaves(block: &Block) -> bool {
             StmtKind::Expr { value, .. } => value.ty == Type::Never,
             _ => false,
         })
+}
+
+/// `weekly` or `settings.weekly`.
+fn is_saved_name(name: &str) -> bool {
+    let word = |it: &str| {
+        it.starts_with(|c: char| c.is_ascii_lowercase())
+            && it.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    name.split('.').count() <= 2 && name.split('.').all(word)
 }
 
 /// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
@@ -85,6 +95,46 @@ impl<'a> Checker<'a> {
             c.settle(&mut body);
             body
         })
+    }
+
+    /// `earlier { }` comes first in a test, because there the app wasn't open yet, and `older` is only in one.
+    fn earlier(&mut self, body: &Body) {
+        let (earlier, older) = (self.known.earlier, self.known.older);
+        let first: Vec<Span> = body.earlier(earlier).map(|(call, _)| call).collect();
+        each_expr(Part::Block(&body.block), &mut |value| {
+            let ExprKind::Call(call) = &value.kind else {
+                return;
+            };
+            let Target::Decl(id) = call.to else {
+                return;
+            };
+            let within = |it: &Span| it.start <= value.span.start && value.span.end <= it.end;
+            if id == earlier && !first.contains(&value.span) {
+                self.error(
+                    "E081",
+                    value.span,
+                    "`earlier { }` comes first in a `test`",
+                    "write it on a line of its own at the start of the test, because the app closes after it",
+                );
+            } else if id == older && !first.iter().any(within) {
+                self.error(
+                    "E081",
+                    value.span,
+                    "`older` works only in `earlier { }`",
+                    "write `earlier { older(\"weekly\", true) }` at the start of the test",
+                );
+            } else if id == older
+                && let Some(Some(name)) = call.inputs.first()
+                && !written(name).is_some_and(is_saved_name)
+            {
+                self.error(
+                    "E081",
+                    name.span,
+                    "This isn't the name of a `saved`",
+                    "write it as in the older release: `\"weekly\"`, or `\"settings.weekly\"` when it was in another file",
+                );
+            }
+        });
     }
 
     /// Writes down the types that were still open when a value was checked.
@@ -239,6 +289,7 @@ impl<'a> Checker<'a> {
                     c.ctx.result = Some(result);
                     c.block(&it.body)
                 });
+                self.earlier(&body);
                 self.decls[id].name.clone_from(&it.name);
                 self.decls[id].kind = DeclKind::Test(body);
             }

@@ -19,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+pub use disk::Memory;
 use disk::{Disk, Folder};
 use drip_code::Place;
 use files::Files;
@@ -156,6 +157,11 @@ impl Saved {
         let disks = [folders.files, folders.device, folders.cache];
         let [files, device, cache] = disks.map(Folder::new);
         Self::open_on([files?, device?, cache?], vault)
+    }
+
+    /// The same for a test on a computer, whose files are only in memory.
+    pub fn in_memory(files: &Memory, vault: impl Vault) -> Result<Self, Error> {
+        Self::open_on([files.clone(), files.clone(), files.clone()], vault)
     }
 
     pub(crate) fn open_on(disks: [impl Disk; 3], mut vault: impl Vault) -> Result<Self, Error> {

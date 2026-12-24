@@ -33,6 +33,8 @@ pub struct Run {
     pub func: Result<usize, Vec<Error>>,
     /// What the engine starts it by.
     pub start: String,
+    /// Of a test: the starts of each `earlier { }` in it, which run before, each with a new app and the values that the one before saved.
+    pub earlier: Vec<String>,
 }
 
 /// Makes a module from these tests and functions, and from all that they use. One that can't run yet is left out of it. A function
@@ -230,6 +232,7 @@ fn build_all<'t>(
             decl,
             func: numbers.get(&id).copied().ok_or_else(|| made.why_not(&[id])),
             start,
+            earlier: made.earlier.get(&decl).cloned().unwrap_or_default(),
         })
         .collect();
     Ok(Built {

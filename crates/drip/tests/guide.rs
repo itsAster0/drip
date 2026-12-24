@@ -4,8 +4,9 @@
 use drip_compiler::{Error, Source, check, format};
 use std::process::Command;
 
-const TOPICS: [&str; 9] = [
+const TOPICS: [&str; 10] = [
     "habits", "types", "errors", "sources", "state", "screens", "looks", "plugins", "tests",
+    "release",
 ];
 
 fn drip(args: &[&str]) -> (i32, String, String) {
@@ -118,6 +119,29 @@ fn an_unknown_topic_names_the_closest() {
         assert!(text.contains("drip guide habits "), "{text}");
     }
     assert_eq!(drip(&["guide", "types", "errors"]).0, 2);
+}
+
+#[test]
+fn a_word_shows_where_the_guide_has_it() {
+    let (code, text, _) = drip(&["guide", "rename"]);
+    assert_eq!(code, 0);
+    assert!(
+        text.starts_with("The guide has `rename` here:\n\ndrip guide "),
+        "{text}"
+    );
+    assert!(
+        text.contains("\ndrip guide state\n  - To rename one "),
+        "{text}"
+    );
+    // A point that goes on in a second line is whole, and a list has an end.
+    let (_, text, _) = drip(&["guide", "saved"]);
+    assert!(text.lines().count() < 30, "{text}");
+    let (code, _, text) = drip(&["guide", "xylophone"]);
+    assert_eq!(code, 2);
+    assert!(
+        text.starts_with("There is no topic `xylophone`. "),
+        "{text}"
+    );
 }
 
 #[test]

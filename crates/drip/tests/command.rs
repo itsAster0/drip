@@ -700,12 +700,12 @@ fn docs_need_a_file_that_can_be_read() {
     ];
     let (_, code, text) = drip("docs-bad", &files, &["docs", "bad"]);
     assert!(code == 1 && text.starts_with("bad.drip:1:5: "), "{text}");
-    let (_, code, text) = drip("docs-bad", &files, &["docs", "nothing"]);
+    let (_, code, text) = drip("docs-bad", &files, &["docs", "nowhere"]);
     assert_eq!(
         (code, text.as_str()),
         (
             1,
-            "There is no `nothing.drip` here, and none in `plugins`\n"
+            "There is no `nowhere.drip` here, and none in `plugins`\n"
         )
     );
     // A mistake in a body says nothing about what the file offers.
@@ -1014,4 +1014,256 @@ fn a_failed_press_says_what_can_be_pressed() {
     );
     let got = said("missed", "press(\"Add one\")");
     assert!(got.contains("  No screen is open."), "{got}");
+}
+
+const STARTS: &str = r#"use settings
+
+type Item { key id: int, name: text }
+type Trip { key id: int, name: text }
+enum Show { Week, Day }
+
+saved items: [Item] = []
+saved compact = false was small_rows
+saved notes: [Item] = [] was remarks, hints
+saved theme = 0 was settings.colour
+saved weekly = false
+saved show = if weekly { Show.Week } else { Show.Day }
+saved secret: private text = "none" was word
+saved source trips: [Trip] = fetch() fresh for 6h
+state opened = 0
+
+fn fetch() -> [Trip]! {
+  wait(1s)
+  return []
+}
+fn add(name: text) {
+  opened += 1
+  items.push(Item { id: items.len, name })
+}
+screen Home() {
+  for item in items { text(item.name) }
+  for trip in trips.value { text(trip.name) }
+  button("Add") { add("Bread") }
+}
+"#;
+
+/// What `drip test` says of these tests.
+fn starts(test: &str, tests: &str) -> (i32, String) {
+    let app = format!("{STARTS}{tests}");
+    let files = [("a.drip", &*app), ("settings.drip", "pub let any = 1\n")];
+    let (_, code, text) = drip(test, &files, &["test", "a.drip"]);
+    (code, text)
+}
+
+#[test]
+fn a_test_can_close_the_app_and_open_it_again() {
+    let (code, text) = starts(
+        "earlier",
+        r#"
+test "what is saved stays, and a state begins again" {
+  earlier {
+    add("Milk")
+    check(opened == 1)
+    open(Home())
+    press("Add")
+  }
+  earlier {
+    check(items.len == 2 && opened == 0)
+    items[0].name = "Oats"
+  }
+  check(items.len == 2 && items[1].name == "Bread" && opened == 0)
+  open(Home())
+  check(shows("Oats"))
+}
+test "each test begins with nothing saved" { check(items.len == 0) }
+test "the time goes on, and an answer stays fresh" {
+  earlier {
+    answer(fetch, [Trip { id: 1, name: "Harbour" }])
+    open(Home())
+    check(calls(fetch) == 1)
+    Clock.move(5h)
+  }
+  answer(fetch, [])
+  open(Home())
+  check(shows("Harbour") && calls(fetch) == 0)
+  Clock.move(2h)
+  check(calls(fetch) == 1 && !shows("Harbour"))
+}
+test "what waits when the app closes is lost, and what it set stays" {
+  earlier {
+    let ended = event {
+      add("Milk")
+      wait(1s)
+      add("Oats")
+    }
+    check(!ended)
+  }
+  Clock.move(1h)
+  check(items.len == 1)
+}
+"#,
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.ends_with("4 tests: 4 passed\n"), "{text}");
+}
+
+#[test]
+fn a_test_can_begin_with_what_an_older_release_saved() {
+    let (code, text) = starts(
+        "older",
+        r#"
+test "under the old name" {
+  earlier { older("small_rows", true) }
+  check(compact)
+}
+test "with records, and the last name counts" {
+  earlier {
+    let one = Item { id: 1, name: "Milk" }
+    older("hints", [Item { id: 2, name: "Oats" }])
+    older("remarks", [one, Item { id: 3, name: "Bread" }])
+    one.name = "Oat milk"
+  }
+  check(notes.map(note => note.name) == ["Oat milk", "Bread"])
+  notes[0].name = "Tea"
+  check(notes[0].name == "Tea")
+}
+test "a value under the new name wins" {
+  earlier {
+    older("small_rows", true)
+    compact = false
+    older("remarks", [Item { id: 2, name: "Oats" }])
+    notes = [Item { id: 1, name: "Milk" }]
+  }
+  check(notes.len == 1 && notes[0].name == "Milk")
+}
+test "from another file" {
+  earlier { older("settings.colour", 7) }
+  check(theme == 7)
+}
+test "a value that starts with the old one" {
+  earlier { weekly = true }
+  check(show == Show.Week)
+}
+test "a private one" {
+  earlier { older("word", hidden("Open sesame")) }
+  open(Secret())
+  check(shows("sesame"))
+}
+test "a second start still has it" {
+  earlier { older("small_rows", true) }
+  earlier { check(compact) }
+  check(compact)
+}
+test "one of another type is as if nothing was there" {
+  earlier { older("small_rows", 3) }
+  check(!compact)
+}
+fn hidden(it: text) -> private text { it }
+screen Secret() { text(secret) }
+"#,
+    );
+    assert_eq!(code, 0, "{text}");
+    assert!(text.ends_with("8 tests: 8 passed\n"), "{text}");
+}
+
+#[test]
+fn a_check_in_an_earlier_start_shows_its_line() {
+    let (code, text) = starts(
+        "earlier-fails",
+        r#"
+test "a check" {
+  earlier { add("Milk") }
+  earlier { check(items.len == 2) }
+  check(false)
+}
+test "a press" {
+  earlier {
+    open(Home())
+    press("Remove")
+  }
+}
+fn undone() { fetch() else undo }
+test "it is undone" {
+  earlier {
+    answer(fetch, fail("No signal"))
+    undone()
+  }
+}
+"#,
+    );
+    assert_eq!(code, 1);
+    let wants = [
+        "earlier { check(items.len == 2) }",
+        "  Left:  1\n  Right: 2\n",
+        "  These can be pressed:\n",
+        "An `else undo` stopped it",
+        "3 tests: 0 passed, 3 failed\n",
+    ];
+    for want in wants {
+        assert!(text.contains(want), "{want}\n{text}");
+    }
+}
+
+#[test]
+fn docs_shows_what_the_language_has() {
+    let docs = |name| drip("docs-built-in", &[], &["docs", name]);
+    let want = r#"`Error` is part of the language. No file needs a `use` for it.
+
+/// Why something failed.
+enum Error {
+  Offline "There is no connection"
+  TimedOut "It took too long"
+  Denied "It isn't allowed"
+  Full "There is no space left"
+  Failed(message: text)
+}
+
+`drip guide errors` says more
+"#;
+    let (_, code, text) = docs("Error");
+    assert_eq!((code, text.as_str()), (0, want));
+    let has = [
+        ("App", "\neffect App { on active: nil  on background: nil }"),
+        ("App", "\n`drip guide state` says more\n"),
+        ("Clock.now", "\n  now() -> time\n"),
+        (
+            "Source",
+            "\nfn refresh<T>(self: Source<T>)  // may change state\n",
+        ),
+        (
+            "List",
+            "\nfn filter<T>(self: [T], by: (T) -> bool) -> [T]  // does what `by` does\n",
+        ),
+        ("Map", "\nfn has<K: Key, V>(self: [K: V], key: K) -> bool\n"),
+        ("wait", "\nfn wait(time: duration)  // may pause\n"),
+        (
+            "toggle",
+            "\n/// With a label, a tap on that counts too.\nview toggle(",
+        ),
+    ];
+    for (name, part) in has {
+        let (_, code, text) = docs(name);
+        assert!(code == 0 && text.contains(part), "{name}\n{text}");
+    }
+    // The language has these for itself.
+    for name in ["Engine", "Merged", "touched"] {
+        let (_, code, text) = docs(name);
+        assert!(
+            code == 1 && !text.contains("part of the language"),
+            "{text}"
+        );
+    }
+    // One that is no declaration, but a word of the language.
+    let (_, code, text) = docs("undo");
+    assert_eq!(code, 1);
+    let start = "There is no `undo.drip` here, and none in `plugins`\n\nThe guide has `undo` here:\n\ndrip guide ";
+    assert!(text.starts_with(start), "{text}");
+    let json = drip("docs-built-in", &[], &["docs", "Error", "--json"]).2;
+    assert!(
+        json.contains(r#""name":"Error","plugin":false,"built_in":true"#),
+        "{json}"
+    );
+    // A file with this name comes first.
+    let (_, _, text) = drip("docs-own", &[("Error.drip", GOOD)], &["docs", "Error"]);
+    assert!(!text.contains("part of the language"), "{text}");
 }

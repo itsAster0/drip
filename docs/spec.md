@@ -885,10 +885,19 @@ test "a like without network goes back" {
 - **`event { }` runs its block as an event of its own**, as a tap does. So `else undo` ends that event and not the test. It's a normal
   function: tests get no syntax of their own.
 - The test goes on when nothing in the app moves any more without time going by. `event` then gives `true` if the block came to its end.
+- **`earlier { }` is an earlier start of the app.** It runs its block, then the app closes, and the test begins with what is saved. It comes
+  first in a test, and two of them are two starts. In it, `older("weekly", true)` is what an older release saved under a name that is gone now, so a
+  [`was`](saved.md#a-new-name) can be tested. The test begins with new state and none of the answers. What still waited is lost, as on a phone, but the time goes on.
 - `after:` says how long an answer takes. The clock of a test stands still until `Clock.move(1s)` or `wait(1s)`.
 - **A test ends at its first false `check`, and the message says what was there:** both sides of a comparison, which half of an `&&` was false, and
   after a look at the screen all of its texts, each with the line that drew it, and the one that is most like the text that was looked for. A `press` that finds nothing
   says what can be pressed. Private texts are only named as that.
+
+| Decision about `earlier` | Reason |
+|---|---|
+| A block at the start, not a call that closes the app in the middle | Names, state and calls that wait are gone when an app closes. After such a call, the build would have to refuse half of the names above it |
+| `older` takes a name as text | Nothing in the app has that name any more, except its `was` |
+| `older` takes a value of a type that the app has now | A type that changed is what `drip release` looks at, with the types that the last release really had |
 
 ## How it runs
 
