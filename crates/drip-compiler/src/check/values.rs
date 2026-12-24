@@ -1977,6 +1977,7 @@ impl<'a> Checker<'a> {
         let call = Call {
             to: Target::Decl(to),
             inputs: vec![Some(record)],
+            names: vec![],
             of,
             scope: None,
             looks: vec![],
