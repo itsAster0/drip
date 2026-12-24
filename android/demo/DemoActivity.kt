@@ -10,6 +10,7 @@ import android.view.WindowManager
 import drip.app.Plugins
 import drip.engine.Engine
 import drip.engine.Phone
+import drip.engine.Updates
 import drip.engine.phones
 import drip.plugin.App
 import drip.renderer.FailedPage
@@ -17,10 +18,14 @@ import drip.renderer.Renderer
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 
-/** Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. */
+/**
+ * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
+ * made is a folder there, and gets updates, from the address in the extra `server`.
+ */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
-    private lateinit var engine: Engine
+    internal lateinit var engine: Engine
+        private set
 
     /** The engine goes on with another activity, or not at all. */
     @Volatile
@@ -63,8 +68,13 @@ class DemoActivity : Activity(), Phone {
             watch?.invoke("event", event)
             engine.deliver(event)
         }
+        renderer.mirrored = engine.mirrored
         val app = intent.getStringExtra("app") ?: "demo"
-        if (old == null) engine.start(assets.open(app).use { it.readBytes() }, this) else engine.attach(this)
+        when {
+            old != null -> engine.attach(this)
+            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server ?: intent.getStringExtra("server"), app) { Log.i("drip", it); looks += it }, this)
+            else -> engine.start(assets.open(app).use { it.readBytes() }, this)
+        }
         renderer.open()
         if (started) engine.active()
     }
@@ -83,6 +93,8 @@ class DemoActivity : Activity(), Phone {
     }
 
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
+
+    override fun mirrored(mirrored: Boolean?) = runOnUiThread { renderer.mirrored = mirrored }
 
     override fun trouble(what: String) {
         Log.w("drip", what)
@@ -103,7 +115,7 @@ class DemoActivity : Activity(), Phone {
             if (!left) {
                 left = true
                 renderer.close()
-                setContentView(FailedPage(this, "$why") { begin(null) })
+                if (engine.goesBack) begin(null) else setContentView(FailedPage(this, "$why") { begin(null) })
             }
         }
     }
@@ -139,6 +151,12 @@ class DemoActivity : Activity(), Phone {
 
         /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
         var settings: (Configuration.() -> Unit)? = null
+
+        /** Where the app looks for updates. */
+        var server: String? = null
+
+        /** What became of each look. */
+        val looks = java.util.concurrent.CopyOnWriteArrayList<String>()
 
         /** What went wrong since the process began. */
         val troubles = java.util.concurrent.CopyOnWriteArrayList<String>()

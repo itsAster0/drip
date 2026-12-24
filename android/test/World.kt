@@ -55,7 +55,7 @@ class World(val runner: Runner, private val app: String?) {
                     view.text = text
                 }
             }
-        }), fetched = { source -> if (source.endsWith("good")) activity.assets.open("hills.png") else null }) {
+        })) {
             val event = read(it)
             events += event
             answer(event)
@@ -84,6 +84,18 @@ class World(val runner: Runner, private val app: String?) {
         renderer = main { activity.renderer }
         until("the new window") { renderer.view.hasWindowFocus() && (renderer.view as ViewGroup).childCount > 0 }
         settle()
+    }
+
+    /** Closes the app and opens it again, in the same process. */
+    fun restart(between: () -> Unit = {}) {
+        val old = activity
+        main { old.finish() }
+        check(old.over.await(5, java.util.concurrent.TimeUnit.SECONDS)) { "the engine didn't end" }
+        until("the end of the activity") { old.isDestroyed }
+        between()
+        activity = runner.open(app) as drip.demo.DemoActivity
+        until("the window") { activity.window.decorView.hasWindowFocus() }
+        SystemClock.sleep(400)
     }
 
     fun <T> main(work: () -> T): T {

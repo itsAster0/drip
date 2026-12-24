@@ -1,0 +1,14 @@
+// Release 1 of the app in the tests for updates.
+
+saved taps = 0
+
+screen Home() {
+  column(pad: .large, gap: 10) {
+    text("One {taps}", .title)
+    button("Tap") { taps += 1 }
+  }
+}
+
+fn main() {
+  open(Home())
+}

@@ -252,6 +252,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         picks: checker.picks,
         fills: checker.fills,
         plain: checker.plain,
+        asks_user: Default::default(),
         languages: vec![],
         made: HashMap::new(),
         exact: HashSet::new(),

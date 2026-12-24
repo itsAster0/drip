@@ -8,7 +8,7 @@ use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
 use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
-use drip_code::needs::{ANSWER, without_hosts};
+use drip_code::needs::{ANSWER, is_for_a_plugin, without_hosts};
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -146,7 +146,7 @@ fn build_all<'t>(
     let all = first_values(&mut made, &mut funcs, all);
     let may = may(&made, &funcs, true);
     for (id, func) in &mut funcs {
-        (func.pauses, func.sets) = may[id];
+        (func.pauses, func.sets, func.tells) = (may[id].pauses, may[id].sets, may[id].tells);
     }
     let values = made.applies.iter();
     let cases: Cases = values
@@ -271,19 +271,29 @@ fn called(
     called
 }
 
-/// Whether each function may pause and may change something, also through others. Without `values`, a call of a function that is a
-/// value counts for nothing.
-fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<FuncId, (bool, bool)> {
+/// What a function may do, also through others.
+#[derive(Clone, Copy, Default, PartialEq)]
+struct May {
+    pauses: bool,
+    sets: bool,
+    /// It tells a plugin something.
+    tells: bool,
+}
+
+/// What each function may do. Without `values`, a call of a function that is a value counts for nothing.
+fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<FuncId, May> {
     let mut callers: HashMap<FuncId, Vec<FuncId>> = HashMap::new();
-    let mut may: HashMap<FuncId, (bool, bool)> = HashMap::new();
+    let mut may: HashMap<FuncId, May> = HashMap::new();
     for (&id, func) in funcs {
         let own = may.entry(id).or_default();
         let counts = values || !made.applies.contains_key(&id);
         for block in &func.blocks {
-            own.1 |= matches!(block.end, End::Quit);
+            own.sets |= matches!(block.end, End::Quit);
             for step in &block.steps {
-                own.0 |= step.what.pauses();
-                own.1 |= step.what.sets();
+                own.pauses |= step.what.pauses();
+                own.sets |= step.what.sets();
+                own.tells |= matches!(step.what, What::Tell(at)
+                    if is_for_a_plugin(&made.tables.effects[at].name));
                 let starts = match step.what {
                     What::Call(to) => vec![to],
                     What::Single(at) => made.tables.funcs(Op::Single, at),
@@ -301,7 +311,11 @@ fn may(made: &Made, funcs: &HashMap<FuncId, Func>, values: bool) -> HashMap<Func
         let own = may[&id];
         for &caller in callers.get(&id).into_iter().flatten() {
             let old = may[&caller];
-            let new = (old.0 || own.0, old.1 || own.1);
+            let new = May {
+                pauses: old.pauses || own.pauses,
+                sets: old.sets || own.sets,
+                tells: old.tells || own.tells,
+            };
             if new != old {
                 may.insert(caller, new);
                 left.push(caller);
@@ -319,8 +333,7 @@ fn first_values(
     mut all: Vec<FuncId>,
 ) -> Vec<FuncId> {
     let may_do = may(made, funcs, true);
-    let does =
-        |may: &HashMap<FuncId, (bool, bool)>, id| may.get(&id).is_some_and(|it| it.0 || it.1);
+    let does = |may: &HashMap<FuncId, May>, id| may.get(&id).is_some_and(|it| it.pauses || it.sets);
     let states = made.tables.states.iter();
     let firsts = states.flat_map(|state| [state.first].into_iter().chain(state.defaults.clone()));
     if !firsts.clone().any(|id| does(&may_do, id)) {

@@ -3,6 +3,7 @@ package plugin.all_kotlin
 import drip.plugin.App
 import drip.plugin.Call
 import drip.plugin.Error
+import drip.plugin.Image
 import drip.plugin.Tries
 import plugin.all.All
 import plugin.all.AllEvents
@@ -42,6 +43,7 @@ class AllAnswer(private val app: App) : All {
     override fun wide(call: Tries<Wide>, wide: Wide) = call.done(wide)
     override fun marks(call: Call<Map<Mark, Long>>, marks: Map<Mark, Long>, names: Map<String, Shape>) = call.done(marks.mapValues { it.value + names.size })
     override fun names(call: Tries<Map<String, Shape>>, names: Map<String, Shape>) = call.done(names)
+    override fun picture(call: Tries<Image>, image: Image, small: Image?) = call.done(small ?: image)
     override fun secret(call: Call<String>, of: String) = call.done(of)
     override fun fails(call: Tries<Unit>, why: Error) = call.fail(why)
     override fun fails_wide(call: Tries<Shape>, why: Error) = call.fail(why)

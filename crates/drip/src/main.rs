@@ -1,6 +1,7 @@
 //! The `drip` command.
 
 mod app;
+mod built;
 mod costs;
 mod explain;
 mod guide;
@@ -9,6 +10,7 @@ mod lists;
 mod live;
 mod maker;
 mod native;
+mod needs;
 mod release;
 mod run;
 mod seen;
@@ -39,6 +41,8 @@ drip expand <file> [function]              What was made for the types of an app
 drip release <app.drip> <manifest> [--try] Makes an update for each app build in use, or says why the store is needed.
                                            With --try it says the same, needs no key and writes nothing.
                                            After a change of the first key, the file of the second one follows
+drip built <app.drip> <manifest> <files>   Says whether the finished app is the one that its list promises. The files are each `libdrip.so`
+                                           and `classes.dex` that goes into it
 drip keys <app.drip>                       Makes the keys that sign releases
 drip explain <code>                        Explains a mistake, such as E013, with an example
 drip guide [topic or word]                 Explains the language, or shows where the guide has a word";
@@ -79,6 +83,7 @@ fn main() -> ExitCode {
         ("release", [file, manifest, second]) => {
             Some(release::release(file, manifest, Some(second), has("--try")))
         }
+        ("built", [file, manifest, files @ ..]) => Some(built::built(file, manifest, files)),
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
         ("show", [file]) => Some(run::show(file, None)),

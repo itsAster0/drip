@@ -1,0 +1,13 @@
+// Release 4 of the app in the tests for updates. Its first screen is empty, because of a bug in it.
+
+saved taps = 0
+state none: [int] = []
+
+screen Home() {
+  text("Four {taps} {none[3]}")
+}
+
+fn main() {
+  taps += 100
+  open(Home())
+}

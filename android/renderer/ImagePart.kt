@@ -11,6 +11,7 @@ import android.graphics.RectF
 import android.graphics.Rect
 import android.os.Build
 import android.util.LruCache
+import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.Executors
@@ -22,6 +23,9 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
     private var picture: Picture? = null
     private var ready: Decoded? = null
     private var asked = 0
+
+    /** Whether there is something to see. */
+    val isPictured get() = ready != null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private var tinted = -1
     private val whole = Rect()
@@ -97,8 +101,8 @@ internal class ImagePart(screen: Screen) : Leaf(screen) {
 /** A picture in memory, and how large its file says it is. */
 internal class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
 
-/** Loads pictures: from the app's files, or from what a plugin has fetched. */
-internal class Pictures(private val screen: Screen, private val fetched: (String) -> InputStream?) {
+/** Loads pictures: those of the app, or from a file of a plugin, whose name begins with `/`. */
+internal class Pictures(private val screen: Screen) {
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "drip pictures").apply { isDaemon = true } }
     val largest = screen.context.resources.displayMetrics.run { max(widthPixels, heightPixels) }
 
@@ -129,7 +133,7 @@ internal class Pictures(private val screen: Screen, private val fetched: (String
     }
 
     private fun open(source: String): InputStream? =
-        if (source.startsWith("http")) fetched(source) else screen.context.assets.open(source)
+        if (source.startsWith("/")) File(source).inputStream() else screen.context.assets.open(source)
 
     private fun decode(data: ByteArray, size: Int): Decoded? {
         var width = 0

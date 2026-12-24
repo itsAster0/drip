@@ -1,0 +1,81 @@
+// An app that uses the plugins of this folder: it reads a table out of a web page, shows a picture from the web, and shares a line.
+use html
+use http
+use pictures
+use share
+needs Http("marks.example.com")
+needs Pictures("marks.example.com")
+
+type Mark { key course: text, points: text }
+
+source marks: [Mark] = fetch_marks() fresh for 1h
+source photo: Image? = fetch_photo() fresh for 1d
+state problem = ""
+
+fn fetch_marks() -> [Mark]! {
+  let answer = Http.get("/marks") else fail
+  if answer.status != 200 { fail("The server says {answer.status}") }
+  return marks_in(answer.body)
+}
+
+fn marks_in(body: text) -> [Mark] {
+  let rows = html.rows(html.read(body), "#marks").filter(row => row.len == 2 && row[0] != "Course")
+  return rows.map(row => Mark { course: row[0], points: row[1] })
+}
+
+fn fetch_photo() -> Image?! {
+  let photo = Pictures.load("/photo.png") else fail
+  return photo
+}
+
+fn send(mark: Mark) {
+  problem = ""
+  Share.send("{mark.course}: {mark.points}") else err {
+    problem = err.message
+    return
+  }
+}
+
+view MarkRow(mark: Mark) {
+  row(justify: .between) {
+    text(mark.course)
+    text(mark.points)
+    button("Share") { send(mark) }
+  }
+}
+
+screen Marks() {
+  column(pad: 16, gap: 12, height: .fill) {
+    if let picture = photo.value { image(picture, .photo, about: "Your photo") }
+    if problem != "" { text(problem, .bad) }
+    page(marks) { all => list(all, gap: 12) { mark => MarkRow(mark) } }
+  }
+}
+
+look image.photo { width: 96  height: 96 }
+
+fn main() { open(Marks()) }
+
+let sample = "<table id=marks><tr><th>Course<th>Points<tr><td>Compilers<td>9 / 10<tr><td>Physics &amp; more<td>7 / 10</table>"
+
+test "the marks of a page, one shared, and its picture" {
+  answer(Http.get, http.Page { body: sample, status: 200 })
+  answer(Pictures.load, picture("photo.png"))
+  answer(Share.send, nil)
+  open(Marks())
+  check(shows("Physics & more") && shows("7 / 10") && !shows("Points") && photo.value != nil)
+  press("Share", by: "Compilers")
+  check(calls(Share.send) == 1 && problem == "")
+}
+
+test "without a screen to share from, it says so" {
+  answer(Share.send, fail(.Denied))
+  send(Mark { course: "Compilers", points: "9 / 10" })
+  check(problem != "")
+}
+
+test "a server that is down is an error, and no empty list" {
+  answer(Http.get, http.Page { body: "", status: 500 })
+  let all = fetch_marks() else err { return check(err.message == "The server says 500") }
+  check(all.len < 0)
+}

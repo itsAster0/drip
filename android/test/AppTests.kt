@@ -422,6 +422,49 @@ val appTests: List<Pair<String, World.() -> Unit>> = listOf(
         turn(false)
     },
 
+    "spoken: the language of the app changes, turns the page, and is there at the next start" to {
+        fun World.x(text: String) = IntArray(2).also(showing(text)!!::getLocationInWindow)[0]
+        shows("Good morning")
+        shows("1,234,567")
+        // The phone's own time, zone and region.
+        val now = java.time.ZonedDateTime.now()
+        val times = listOf(now, now.minusMinutes(1)).map { android.text.format.DateFormat.getTimeFormat(runner.targetContext).format(java.util.Date.from(it.toInstant())) }
+        check(texts().any { it in times }) { "none of $times in ${texts()}" }
+        shows(now.format(java.time.format.DateTimeFormatter.ofPattern("MMMM d, yyyy", java.util.Locale.ENGLISH)))
+        same(true, main { x("First") < x("Second") }, "from the left")
+        press("+")
+        shows("One tap")
+        press("العربية")
+        shows("صباح الخير")
+        // Every state stays.
+        shows("ضغطة واحدة")
+        until("the other direction") { x("الأول") > x("الثاني") }
+        shot("spoken")
+        // Android's settings know it, and which others there are.
+        val manager = runner.targetContext.getSystemService(android.app.LocaleManager::class.java)
+        same("ar", manager.applicationLocales.toLanguageTags())
+        if (android.os.Build.VERSION.SDK_INT >= 34) same("en,ar,hi", android.app.LocaleConfig(runner.targetContext).supportedLocales?.toLanguageTags())
+        close()
+
+        // Not one frame in another language.
+        val first = java.util.concurrent.LinkedBlockingQueue<String>()
+        DemoActivity.watch = { what, bytes -> if (what == "block") first += bytes.duplicate().let { ByteArray(it.remaining()).also(it::get) }.decodeToString() }
+        World(runner, "spoken").run {
+            shows("صباح الخير")
+            same(true, "صباح" in first.first() && "Good" !in first.first(), "the first frame is in Arabic")
+            // The user picks another one in the settings, and comes back.
+            main { activity.moveTaskToBack(true) }
+            until("the end of it") { !activity.window.decorView.isShown || activity.window.decorView.windowVisibility != View.VISIBLE }
+            manager.applicationLocales = android.os.LocaleList.forLanguageTags("hi")
+            runner.uiAutomation.executeShellCommand("am start -n drip.demo/.DemoActivity").close()
+            shows("सुप्रभात")
+            until("the first direction") { showing("पहला") != null && x("पहला") < x("दूसरा") }
+            shows("12,34,567")
+            same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+            close()
+        }
+    },
+
     "attendance: courses come, a card opens, and back returns" to {
         shows("Can skip 2")
         shows("Attend 10")

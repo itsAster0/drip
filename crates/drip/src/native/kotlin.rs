@@ -85,6 +85,7 @@ impl Names<'_> {
             }
             Ty::Maybe(of) => format!("{}?", self.ty(of)),
             Ty::Error => self.own("Error", "drip.plugin"),
+            Ty::Image => self.own("Image", "drip.plugin"),
             Ty::Named(at) => self.named(*at),
         }
     }
@@ -98,6 +99,7 @@ impl Names<'_> {
             Ty::Bool => format!("{kinds}.bool"),
             Ty::Text => format!("{kinds}.text"),
             Ty::Error => format!("{kinds}.error"),
+            Ty::Image => format!("{kinds}.image"),
             Ty::List(of) => format!("{kinds}.list({})", self.kind(of)),
             Ty::Map(key, of) => format!("{kinds}.map({}, {})", self.kind(key), self.kind(of)),
             Ty::Maybe(of) => format!("{kinds}.maybe({})", self.kind(of)),
@@ -244,7 +246,7 @@ fn named(out: &mut String, names: &Names, at: usize) {
 /// Inside of an `enum`, a case can be called like any type.
 fn full(names: &Names, ty: &Ty) -> String {
     let all = [
-        "Unit", "Long", "Double", "Boolean", "String", "List", "Map", "Error",
+        "Unit", "Long", "Double", "Boolean", "String", "List", "Map", "Error", "Image",
     ];
     let taken = all.iter().map(|it| it.to_string()).collect();
     Names { taken, ..*names }.ty(ty)
@@ -307,7 +309,7 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
 }
 
 /// Who does which effect, and which class is which view.
-pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
+pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String {
     let names = Names {
         typed,
         native,
@@ -316,7 +318,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
     let package = |file: usize| format!("plugin.{}", free(&typed.files[file].name, &TAKEN));
     let mut out = format!(
         "{FIRST}package drip.app\n\nimport drip.plugin.*\n\n/** The plugins in Kotlin of this app. */\n\
-         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n"
+         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n    override val made = \"{mark}\"\n\n"
     );
     for (at, effect) in native.effects.iter().enumerate() {
         let name = &typed.decls[effect.id].name;

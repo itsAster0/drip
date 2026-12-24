@@ -1,7 +1,10 @@
 package drip.engine
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
+import android.view.Choreographer
 import drip.plugin.Outlet
 import drip.plugin.Plugins
 import drip.plugin.Slots
@@ -24,9 +27,12 @@ interface Phone {
     /**
      * The engine can't go on: a mistake in it or in [Phone], a module it refuses, saved values of a newer version, or an app that a
      * bug has left without a screen. It is closed, and what was saved is safe. The user needs another screen now, as
-     * `FailedPage`, and the developer needs [why].
+     * `FailedPage`, and the developer needs [why]. But after a new release, see [Engine.goesBack], another engine begins at once.
      */
     fun failed(why: Throwable)
+
+    /** For `Renderer.mirrored`, whenever the app has asked for its language. */
+    fun mirrored(mirrored: Boolean?) {}
 }
 
 /**
@@ -34,7 +40,7 @@ interface Phone {
  *
  * What the app keeps is in three folders: [files] is in backups, [device] isn't, and the phone may clear [cache], also while
  * the app runs. Only one engine at a time has them open. The next one waits for that. [plugins] is what `drip native` wrote for the
- * app, and does its effects.
+ * app, and does its effects. Of those that the language has, `Permission` is done here.
  */
 class Engine(files: File, device: File, cache: File, val plugins: Plugins? = null) : Outlet {
     /** The folders that Android has for this. */
@@ -45,7 +51,12 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private val number = open()
     private val folders = listOf(files, device, cache).map { File(it, "saved").path.encodeToByteArray() }
+    private val permissions = plugins?.let { Permissions(it.app, ::answer) }
     private val vault = Vault(File(files, "vault"))
+    private val languages = plugins?.app?.context?.let(::Languages)
+
+    /** What a new renderer begins with, as `Renderer.mirrored`. */
+    val mirrored: Boolean? get() = languages?.mirrored
 
     /** The one that the engine's thread calls. */
     private lateinit var phone: Phone
@@ -54,22 +65,44 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var newest: Phone? = null
     private var end: ((Phone) -> Unit)? = null
 
+    /** What runs, once it's known. Always null without [Updates]. */
+    @Volatile
+    var release: Release? = null
+        private set
+
+    /**
+     * For [Phone.failed]: a new release has failed before anyone saw it. The next engine tries it once more, and the one after that runs
+     * what was there before. So there is no need to show the user anything about it.
+     */
+    val goesBack get() = release?.isNew == true
+
+    /** Looks for updates. Null without them, and before the start. */
+    @Volatile
+    private var server: Server? = null
+
     /** Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. */
-    fun start(module: ByteArray, phone: Phone) {
+    fun start(module: ByteArray, phone: Phone) = start(module, null, phone)
+
+    /** Runs the newest release that is good, or the one inside the app. */
+    fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
+
+    private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
+        server = updates?.server
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
             // A frame waits for it, so it goes before what a busy phone does besides.
             Process.setThreadPriority(Process.THREAD_PRIORITY_DISPLAY)
-            run(module, phone)
+            run(module, updates, phone)
         }, "engine", 1 shl 21).start()
     }
 
-    private fun run(module: ByteArray, phone: Phone) {
+    private fun run(module: ByteArray, updates: Updates?, phone: Phone) {
         val why = try {
-            work(module, phone)
+            work(module, phone, updates)
             null
         } catch (error: Throwable) {
+            server?.failed()
             error
         }
         close()
@@ -94,14 +127,17 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     }
 
     /** What the thread does, until the engine ends. */
-    internal fun work(module: ByteArray, phone: Phone) {
+    internal fun work(module: ByteArray, phone: Phone, updates: Updates? = null) {
         this.phone = phone
-        val (files, device, cache) = folders.map(::direct)
+        val parts = Bytes()
+        val made = plugins?.made ?: ""
+        for (part in folders + made.encodeToByteArray() + (updates?.parts() ?: emptyList())) parts.part(part)
         plugins?.app?.outlet = this
         try {
-            run(number, direct(module), files, device, cache)
+            run(number, direct(module), parts.take().slice(), updates)
         } finally {
             plugins?.ended()
+            permissions?.ended()
         }
     }
 
@@ -117,8 +153,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
     fun active() {
-        if (!seen) tell(Bytes().byte(2))
+        if (seen) return
         seen = true
+        tell(Bytes().byte(2))
+        server?.active()
     }
 
     /**
@@ -128,6 +166,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun background() {
         seen = false
         tell(Bytes().byte(3))
+        server?.background()
     }
 
     /** The network is back, so what failed is fetched again. */
@@ -141,7 +180,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     private fun tell(news: Bytes) = news.take().let { tell(number, it, it.remaining()) }
 
-    /** Events that wait are lost. */
+    /** Ends the engine. What came before is still done, but not shown. */
     fun close() = close(number)
 
     // Rust calls these. The bytes belong to Rust, so nobody may write to them.
@@ -161,13 +200,37 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> phone = synchronized(this) { newest!! }
+            // Before this, nobody has a folder for what comes.
+            6 -> {
+                if (release == null) server?.begins()
+                release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
+            }
+            7 -> drawn {
+                tell(Bytes().byte(8))
+                server?.drawn()
+            }
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
 
+    /**
+     * Runs the block when the user has seen what the renderer got last. The renderer does its work on the main thread, so what comes there
+     * after it finds the views, and what comes after the next frame finds them drawn. If that ends the app, this never runs.
+     */
+    private fun drawn(then: () -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        main.post { Choreographer.getInstance().postFrameCallback { main.post(then) } }
+    }
+
     /** `drip build` refuses an app in which nobody does this, so only a module from elsewhere comes to the message. */
     private fun asked(call: Long, effect: String, inputs: List<Any?>) {
-        if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) != true) phone.trouble("nobody does `$effect`")
+        // Here and now, so that the first frame is in the right language.
+        languages?.asked(effect, inputs)?.let {
+            phone.mirrored(languages.mirrored)
+            return answer(call, listOf(it))
+        }
+        if (plugins?.asked(call, effect, Slots(inputs.toMutableList())) == true) return
+        if (permissions?.asked(call, effect, inputs) != true) phone.trouble("nobody does `$effect`")
     }
 
     @Suppress("unused")
@@ -177,7 +240,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private fun unseal(sealed: ByteBuffer): ByteBuffer? = vault.open(sealed.asReadOnlyBuffer())
 
     private external fun open(): Long
-    private external fun run(engine: Long, module: ByteBuffer, files: ByteBuffer, device: ByteBuffer, cache: ByteBuffer)
+    private external fun run(engine: Long, module: ByteBuffer, parts: ByteBuffer, updates: Updates?)
     private external fun send(engine: Long, event: ByteBuffer, size: Int)
     private external fun tell(engine: Long, news: ByteBuffer, size: Int)
     private external fun close(engine: Long)

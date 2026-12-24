@@ -508,6 +508,7 @@ fn empty(place: Place) -> Func {
         inside: false,
         pauses: false,
         sets: false,
+        tells: false,
         results: vec![],
         slots: vec![],
         blocks: vec![new_block(place)],

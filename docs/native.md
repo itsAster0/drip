@@ -25,6 +25,7 @@ plugins/http_android/
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
+| `made` | A name for all native code of the app, which is also in the code itself. [`drip built`](release.md#whether-the-list-of-an-app-build-is-true) compares it with the list of a release |
 
 - **It stops when `http_android` says `answer Http` and has no code for it**, or when both languages have some. The types and interfaces
   are written before that, because whoever writes the code needs them.
@@ -68,14 +69,15 @@ class HttpAnswer(private val app: App) : Http {
 | `int`, `num`, `bool`, `text` | `Long`, `Double`, `Boolean`, `String` | `i64`, `f64`, `bool`, `String` |
 | `duration` and `time`, `date` | `Long`: milliseconds, days since 1970 | `i64` |
 | `[T]`, `[K: V]`, `T?` | `List<T>`, `Map<K, V>`, `T?` | `Vec<T>`, `drip_plugin::Map<K, V>`, `Option<T>` |
+| `Image` | `Image(file)`, with its `path` | `Image::file(path)` |
 | A `type` with fields | A `data class` | A `struct` |
 | An `enum` | A `sealed interface`, with an object or a class for each case | An `enum` |
 | A `type` without fields, which is a handle | A class with its `number` | A `struct` with its `number` |
 
 - A name that means something else in the other language gets `_`: an input `for` is `for_`, and a function `use` is `use_`.
 - `private` is only a rule for scripts: the plugin gets the value, and must not log it.
-- **`drip check` refuses what native code can't get**: functions, views, scopes, a `type` with `<T>`, what the language keeps open, such as an
-  `Image`, and an `enum` that can be an error. Its messages take room in the value, and the list of a release doesn't have them. So an
+- **`drip check` refuses what native code can't get**: functions, views, scopes, a `type` with `<T>`, what the language keeps open, such as a
+  `Theme`, and an `enum` that can be an error. Its messages take room in the value, and the list of a release doesn't have them. So an
   update could change that room while the native code still has the old one.
 
 ## A call
@@ -85,23 +87,26 @@ class HttpAnswer(private val app: App) : Http {
 | `call.done(value)` | Any thread, at any time | The script goes on |
 | `call.fail(Error.Offline)` | The same | Only in `Tries`, for `T!`. `Error.Failed("..")` has a text for the user |
 | `call.onCancel { }` | Any thread | Runs once, on the engine's thread, when nobody waits any more. At once if that already happened |
-| `call.work { }` | Any thread | Kotlin only: runs the block on a thread for slow work |
+| `call.work { }`, `call.main { }` | Any thread | Kotlin only: runs the block on a thread for slow work, or on Android's main thread |
 
 - **The functions of an answer run on the engine's thread and must return at once.** While one runs, the screen can't change. Slow
-  work goes to `work`, and Android's views to `app.main { }`.
+  work goes to `work`, and Android's views to `main`.
 - The first answer counts. A second one, or one after a cancel, does nothing, so nobody has to check.
-- **An exception in the function or in `work` is a failure:** the script gets `.Failed`, and the developer hears the plugin and the kind of
+- **An exception in the function, in `work` or in `main` is a failure:** the script gets `.Failed`, and the developer hears the plugin and the kind of
   exception. Its message may hold something private, so it isn't told. Without a `T!` there is no failure to give: the task waits, and the
   developer hears why.
 - **`.Offline`, `.Denied` and `.Full` promise that nothing happened,** so a script may do it again. When that isn't sure, such as after a
   connection that broke off, it's `.TimedOut` or `.Failed`. See [the kinds](spec.md#kinds-of-errors).
 - A plugin only fails with the `Error` of the language, because a script that has another plugin tomorrow should still know the reasons.
   An effect with an `enum` of its own for failures can only be answered in Drip.
-- What is told has no `call`. It happens in the order of the script, after the event is over without a bug. Whoever answers keeps what
+- What is told has no `call`. It happens in the order of the script, when the event pauses or ends without a bug. Whoever answers keeps what
   can't be sent yet.
 - When the engine ends, everything that is still open is closed, and every call that waits is cancelled.
 - **The engine asks before the plugin:** an address outside `needs` never reaches the plugin. The script gets `.Denied`, and the developer
   the address and the reason. Without a `T!` the task waits.
+
+A function that needs the user's yes, such as for the camera, is called [only after it](design.md#asking-the-user). So a plugin asks nobody, but
+the user can take the yes back at any time.
 
 ## Handles
 
@@ -111,6 +116,25 @@ class HttpAnswer(private val app: App) : Http {
   user leaves, or when nobody waits for the opening any more.
 - Other functions get the handle as an input: `fun scan(call: Tries<String>, camera: Session)`. One that is closed can't come, because it
   can't leave its block.
+
+## Pictures
+
+- **An `Image` is the path of a file, and the plugin keeps the file.** So the engine holds nothing for it, and nobody has to close it. The renderer
+  reads the file when the picture comes on the screen, about as large as it's shown.
+- Another picture gets another file name, because the renderer keeps what it has read by that name. When the file is gone, nothing is shown.
+- A picture from the web is an effect like any other: `source photo: Image? = Pictures.load(url)`. So `needs`, waiting, failing, trying again and tests
+  are those that every `source` has, and a row far down fetches nothing.
+- A script can keep an `Image` in a state, but not in a `saved`, because Android may clear the folder.
+
+## Examples
+
+The app in [samples/phone](../samples/phone/main.drip) has plugins that use nothing but this page:
+
+| Plugin | Shows |
+|---|---|
+| [http_android](../samples/phone/plugins/http_android) | Slow work, cancelling, which failure is which, and two effects done by one plugin. It only follows a server to itself, because the engine has checked no other address. Cookies are missing: a script can't say yet whose they are |
+| [html](../samples/phone/plugins/html.drip) | Needs no native code: a reader for web pages in Drip, so it changes over the air |
+| [share_android](../samples/phone/plugins/share_android) | Work on Android's main thread with the app's screen, and `.Denied` without one |
 
 ## Native views
 
@@ -131,6 +155,7 @@ class Map(app: App) : PhoneView {
   it's another one. The part has the size that Drip gives it.
 - `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it. Until everybody has a build with the view,
   `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
+  The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
 - `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
 
 ## What comes later fits in here
@@ -150,6 +175,7 @@ class Map(app: App) : PhoneView {
 | `onCancel` at the call, and no function `cancel` | The code that stops something is next to the code that began it, and there's no list of calls to keep |
 | A handle is the number of its call | It needs no counting, and it closes with the call |
 | No `enum` that can be an error, and nothing that the language keeps open | The room that they take isn't in the list of a release, so an update could change it unseen |
+| An `Image` is a path, and not a handle with a number | The plugin that made it knows best how long to keep it. Bytes in the engine would be there twice |
 | How values lie next to each other belongs to the version of the code | An app with older native code refuses a newer module. So a change of the layout needs a new version |
 | `on` for an event that nobody sends stops the build | It would never come, and nobody would hear why |
 | Failures only with `Error` | Every plugin for an effect then fails for the same reasons |

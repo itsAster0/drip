@@ -250,6 +250,21 @@ fn only_what_needs_the_store_goes_there() {
 }
 
 #[test]
+fn updates_need_the_internet_whatever_the_scripts_do() {
+    let project = Project::new("internet");
+    project.write("app.drip", "saved a = 1\nfn main() { a += 1 }\n");
+    let text = project.release();
+    assert!(!text.contains("Warning"), "{text}");
+    project.write("AndroidManifest.xml", &manifest(&[]));
+    let text = project.release();
+    let line = "add this line to AndroidManifest.xml: <uses-permission android:name=\"android.permission.INTERNET\" />";
+    assert!(
+        text.contains("its phones never get an update") && text.contains(line),
+        "{text}"
+    );
+}
+
+#[test]
 fn each_build_gets_the_release_that_fits() {
     let project = Project::new("scanner");
     project.release();
@@ -293,8 +308,11 @@ fn each_build_gets_the_release_that_fits() {
         asks.push((project.asks(&list), list.permissions.len()));
     }
     assert_eq!(asks[0], (vec!["http.Http.get a.com".to_string()], 1));
-    // Its other branch isn't there, and so it reaches no address either.
-    assert_eq!(asks[1], (vec!["camera.Camera.scan".to_string()], 1));
+    // Its other branch isn't there, and so it reaches no address either. The user has to allow the camera first.
+    let mut names = asks[1].clone();
+    names.0.sort();
+    let wanted = ["Permission.ask", "Permission.state", "camera.Camera.scan"];
+    assert_eq!(names, (wanted.map(String::from).to_vec(), 1));
 
     // The one for the new build is refused by a phone with the old one.
     let (mut phone, _) = project.phone("wrong", 1);
@@ -393,6 +411,41 @@ fn a_permission_is_never_missing_in_silence() {
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
 }
 
+/// The call itself brings Android's question, so it needs a way to hear a no.
+#[test]
+fn what_the_user_can_refuse_has_to_be_able_to_fail() {
+    let project = Project::new("refused");
+    project.with_camera();
+    let effects = |script: &str| {
+        project.write("app.drip", script);
+        let (good, said) = project.drip(&["build", "app.drip", "out/app"]);
+        assert!(good, "{said}");
+        let module = drip_code::decode(&project.read("out/app")).unwrap();
+        let names = module.effects.into_iter().map(|it| it.name);
+        names.collect::<Vec<String>>()
+    };
+    let asks = effects(SCANNER);
+    for name in ["Permission.ask", "camera.Camera.scan"] {
+        assert!(asks.iter().any(|it| it == name), "{asks:?}");
+    }
+    // The web needs no yes.
+    let asks = effects(SCRIPT);
+    assert!(asks.iter().all(|it| !it.contains("Permission")), "{asks:?}");
+
+    project.write("app.drip", SCANNER);
+    let told = CAMERA.replace("  on code", "  focus(at: int)  on code");
+    project.write("plugins/camera/camera.drip", &told);
+    let all = NEEDS_CAMERA.replace("Camera.scan", "Camera");
+    project.write("plugins/camera/plugin.drip", &all);
+    let why = "plugins/camera/plugin.drip: line 2: the user can say no to android.permission.CAMERA, and `Camera.focus` has no way to fail\n  \
+               Fix: write a `!` after its result, or `-> nil!` when it has none\n";
+    assert_eq!(project.refused(), why);
+    assert_eq!(
+        project.drip(&["build", "app.drip", "out/app"]),
+        (false, why.into())
+    );
+}
+
 #[test]
 fn a_plugin_that_is_not_right_says_why() {
     let project = Project::new("plugin");
@@ -457,6 +510,31 @@ fn the_plugin_that_was_picked_does_the_work() {
         &format!("answer Http with http_other\n{SCRIPT}"),
     );
     assert!(project.refused().contains("android.permission.NFC"));
+
+    // The one that wasn't picked does something else too, so its lines for `Http` are only idle.
+    project.write("plugins/clip.drip", "pub effect Clip { copy() -> nil }\n");
+    project.write(
+        "plugins/http_other/http_other.drip",
+        "use http\nuse clip\nanswer Http\nanswer Clip\n",
+    );
+    project.write(
+        "plugins/http_other/native/ClipAnswer.kt",
+        "class ClipAnswer",
+    );
+    project.write(
+        "app.drip",
+        &format!("answer Http with http_android\n{SCRIPT}"),
+    );
+    project.release();
+    project.write(
+        "plugins/http_other/plugin.drip",
+        &nfc.replace("Http", "Http.got"),
+    );
+    assert!(
+        project
+            .refused()
+            .contains("nothing that is called `Http.got`")
+    );
 }
 
 /// A native view is in the app from the store, with the permissions that its plugin asks for it.
@@ -1216,4 +1294,104 @@ fn holds(folder: &Path, ending: &str) -> bool {
             path.extension().is_some_and(|it| it == ending)
         }
     })
+}
+
+/// The finished app: what `drip native` wrote, inside a library and inside classes.
+fn puts_together(project: &Project) {
+    let (good, text) = project.drip(&["native", "app.drip", "out"]);
+    assert!(good, "{text}");
+    let made = String::from_utf8(project.read("out/made")).unwrap();
+    let mark = made.lines().next().unwrap();
+    let kotlin = String::from_utf8(project.read("out/kotlin/Plugins.kt")).unwrap();
+    assert!(
+        kotlin.contains(&format!("override val made = \"{mark}\"\n")),
+        "{kotlin}"
+    );
+    for file in ["arm/libdrip.so", "x86/libdrip.so", "classes2.dex"] {
+        project.write(file, &format!("\u{0}code{mark}code\u{0}"));
+    }
+    project.write("classes.dex", "other classes");
+}
+
+const FINISHED: [&str; 4] = [
+    "arm/libdrip.so",
+    "x86/libdrip.so",
+    "classes.dex",
+    "classes2.dex",
+];
+
+#[test]
+fn the_finished_app_can_do_what_its_list_says() {
+    let project = Project::new("built");
+    let built = |files: &[&str]| {
+        let args = ["built", "app.drip", "AndroidManifest.xml"];
+        project.drip(&[&args, files].concat())
+    };
+    let wrong = |why: &str| {
+        let (good, text) = built(&FINISHED);
+        assert!(!good && text.contains(why), "{text}");
+        text
+    };
+    wrong("There is no app for the store in release yet. `drip release` makes it");
+    project.release();
+    puts_together(&project);
+    let good = "Build 1 can do what its list says: 4 native files, 1 permissions and release 1\n";
+    assert_eq!(built(&FINISHED), (true, good.into()));
+    assert!(!built(&FINISHED[..2]).0, "nobody looked at the classes");
+    assert!(!built(&FINISHED[2..]).0, "nobody looked at a library");
+
+    // Only the scripts have changed. The app for the store stays as it is.
+    project.write("app.drip", &SCRIPT.replace("\"/\"", "\"/new\""));
+    project.release();
+    puts_together(&project);
+    assert_eq!(built(&FINISHED), (true, good.into()));
+
+    // Another library beside the right one, such as from a build before.
+    let right = project.read("arm/libdrip.so");
+    project.write("arm/libdrip.so", "drip native 0000");
+    let text = wrong("arm/libdrip.so: it has other native code than the list of build 1 says");
+    assert!(!text.contains("x86") && !text.contains("classes"), "{text}");
+    std::fs::write(project.0.join("arm/libdrip.so"), right).unwrap();
+
+    // A native half that has changed is in the app, and not in the list.
+    let half = "plugins/http_android/native/HttpAnswer.kt";
+    project.write(half, "class HttpAnswer // repaired");
+    puts_together(&project);
+    let text = wrong("x86/libdrip.so: it has other native code");
+    assert!(text.contains("run `drip release` before"), "{text}");
+    project.release();
+    assert_eq!(
+        built(&FINISHED).1,
+        "Build 2 can do what its list says: 4 native files, 1 permissions and release 3\n"
+    );
+
+    // The scripts can ask for more than the list says, although no native file is another one.
+    let more = HTTP.replace(" }", "  size(url: text) -> int! }");
+    project.write("plugins/http.drip", &more);
+    puts_together(&project);
+    wrong("classes.dex: it has other native code");
+    project.write("plugins/http.drip", HTTP);
+    puts_together(&project);
+    assert!(built(&FINISHED).0);
+
+    // The manifest.
+    project.write("AndroidManifest.xml", &manifest(&["INTERNET", "VIBRATE"]));
+    wrong("the permission android.permission.VIBRATE is here, and not in the app's list");
+    project.write("AndroidManifest.xml", &manifest(&[]));
+    wrong("the permission android.permission.INTERNET is in the app's list, and not here");
+    let other = manifest(&["INTERNET"]).replace("in.example", "in.other");
+    project.write("AndroidManifest.xml", &other);
+    wrong("the app is in.other, and its list is for in.example");
+    project.write("AndroidManifest.xml", &manifest(&["INTERNET"]));
+    assert!(built(&FINISHED).0);
+
+    // The release inside the app.
+    let file = format!("release/app/files/{}", project.build(2).files[0].name);
+    let module = project.read(&file);
+    project.write(&file, "x");
+    wrong("it's damaged");
+    std::fs::write(project.0.join(&file), module).unwrap();
+    let old = project.read("release/builds/1.list");
+    std::fs::write(project.0.join("release/app/release.list"), old).unwrap();
+    wrong("release/app: this isn't the list of build 2, the newest one");
 }

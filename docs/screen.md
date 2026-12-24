@@ -35,7 +35,7 @@ the end, each a `u8` and its values:
 | 4 | `place` | node, x, y, width, height `i32`, motion `u16` | Where it is in its parent |
 | 5 | `look` | node, look, motion `u16` | How a `box` is drawn |
 | 6 | `text` | node, paragraph | What a `text` shows |
-| 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or `http` for what a plugin has fetched |
+| 7 | `image` | node, source text, fit `u8`, tint colour | 0 `fit`, 1 `fill`, 2 `stretch`. The source is a file in the app, or a path that begins with `/` for a file of a plugin |
 | 8 | `canvas` | node, shapes | What a `canvas` draws |
 | 9 | `input` | node, run `u32`, value text, hint text, style, hint colour, kind `u8`, lines `u16`, on `bool`, purpose `u8`, bits `u8`, most `u16`, enter `u8` | See [typing](#typing) |
 | 10 | `scroll` | node, across `bool`, width, height `i32` | The size of what is inside |
@@ -236,16 +236,25 @@ how far from there on, and so forth: `[3600000, 1774746000000, 7200000, ..]`. Th
 `[19800000]`. `ZoneRules.getTransitions` and `nextTransition` have them. An empty list changes nothing. Both effects are asked in the same way
 and only by an app that uses them.
 
-What the phone has to do:
+What the phone does, on Android in [Languages.kt](../android/engine/Languages.kt):
 
-1. **Send `App.active` before the first frame**, and each time the app comes to the front. That runs every start whose name ends with
+1. **It sends `App.active` before the first frame**, and each time the app comes to the front. That runs every start whose name ends with
    ` App.active(nil)`.
-2. Keep a pick that isn't empty: `LocaleManager.setApplicationLocales` from Android 13 on, a setting of its own before that.
-3. Answer with the pick when it is among the languages, also with one that was picked in the phone's settings, else with
-   `LocaleList.getFirstMatch`, else with the first of input 2.
-4. Answer both at once, before the next `present`, as for `Clock.now`. Otherwise the first frame is in the wrong language.
-5. Send `window` again when the new language is written in the other direction. The activity handles a change of `locale` and
+2. It keeps a pick that isn't empty: `LocaleManager.setApplicationLocales` from Android 13 on, a setting of its own before that. When such a phone
+   gets Android 13, the pick moves over.
+3. It answers with the pick when that is among the languages, also with one that was picked in the phone's settings. Otherwise with the best one for
+   the first of the phone's languages that the app has, else with the first of input 2. Not with `LocaleList.getFirstMatch`: that says which language
+   of the phone fits, and not which of the app's.
+4. It answers both at once, before the next `present`, as for `Clock.now`. Otherwise the first frame is in the wrong language. So the
+   engine looks once more at what has come before it draws.
+5. It sends `window` again when the language of the app is written in the other direction. The activity handles a change of `locale` and
    `layoutDirection` itself, so Android doesn't start it again.
+6. From Android 14 on it tells the phone which languages the app has, so the settings of the phone offer them. A file in the app can't, because
+   they change over the air.
+
+**The direction is the one of the app's language, and not of the phone's.** An app in English on a phone in Arabic reads from the left, because its
+texts do. The next start knows it before the first frame. Only the very first start can show one frame in the direction of the phone, when that
+is another one. An app without translations never asks, and goes by the phone.
 
 ## Still missing for version 1
 

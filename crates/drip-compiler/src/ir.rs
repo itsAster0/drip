@@ -45,6 +45,8 @@ pub struct Func {
     /// What it may do, also through others. Known once everything is made.
     pub pauses: bool,
     pub sets: bool,
+    /// It may tell a plugin something.
+    pub tells: bool,
     /// The types of what it gives, at most 8.
     pub results: Vec<u16>,
     /// The type of each slot, as an index in the types of the module.

@@ -239,21 +239,22 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] [Functions made from a type](spec.md#functions-made-from-a-type), and `drip expand`
 - [x] [`json`](open.md#the-plugin-json), the first plugin that uses them
 - [x] [Calls with a dot](spec.md#calls-with-a-dot), and `if` in a case of a `match`
-- [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
+- [x] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
       or cancelling, and `camera` can't leave the block
-- [ ] Three examples outside the engine: `http_android`, `html` and `share`
+- [x] Three [examples](native.md#examples) outside the engine: `http_android`, `html` and `share`. Pictures through a plugin
 - [x] The list of what an app build can do, `has` and `needs`, for effects. Parts and `needs` on a screen come with the screens
 - [x] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
-- [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
+- [x] [Asking the user](design.md#asking-the-user) for permissions, with a screen that the app or a plugin can bring
 - [x] `drip release`, which decides between over the air and the store
 - [x] [Signed releases](release.md) that go back by themselves, on the phone's side and the computer's
 - [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day
       when the first one is lost
-- [ ] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-app-calls)
-- [ ] Looking for updates from native code, so that a broken script can't stop the repair
+- [x] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-start-of-the-engine-calls)
+- [x] [Looking for updates](release.md#the-download) from native code, so that a broken script can't stop the repair
+- [x] The build compares the [list of an app build](release.md#whether-the-list-of-an-app-build-is-true) with its native code
 - [x] The [download](release.md#the-download) without the network, and `drip release` as a command
-- [ ] The requests of the download, in the app's native code
+- [x] The requests of the download, in the app's native code
 
 **Done when**
 - a plugin in another repository adds an effect, a word, a behaviour and a part, without a change to the engine

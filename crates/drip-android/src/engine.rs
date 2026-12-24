@@ -1,6 +1,7 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
 use crate::app::{App, Now, Rust, load};
+use crate::updates::{Inside, Running};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
 use drip_engine::saved::{Folders, Saved, Vault};
@@ -43,7 +44,7 @@ impl From<Told> for News {
     }
 }
 
-fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+pub fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -58,8 +59,8 @@ impl Inbox {
         self.wake.notify_one();
     }
 
-    /// Waits for something to happen, but at most this long, and gives all there is. `None` when it was closed.
-    fn take(&self, most: Option<Duration>) -> Option<Vec<Came>> {
+    /// Waits for something to happen, but at most this long, and gives all there is, and whether it was closed.
+    fn take(&self, most: Option<Duration>) -> (Vec<Came>, bool) {
         let quiet = |it: &mut Waiting| it.all.is_empty() && !it.closed;
         let waiting = lock(&self.waiting);
         let mut waiting = match most {
@@ -69,7 +70,12 @@ impl Inbox {
                 woken.unwrap_or_else(PoisonError::into_inner).0
             }
         };
-        (!waiting.closed).then(|| std::mem::take(&mut waiting.all))
+        (std::mem::take(&mut waiting.all), waiting.closed)
+    }
+
+    /// What has come since.
+    fn more(&self) -> Vec<Came> {
+        std::mem::take(&mut lock(&self.waiting).all)
     }
 }
 
@@ -114,11 +120,20 @@ impl Drop for Ends {
     }
 }
 
-/// Works until the inbox is closed or the user leaves the app. An error says why it can't go on. All that
+/// What an engine works with.
+pub enum Runs<'a> {
+    /// One module and never another one.
+    Module(&'a [u8]),
+    /// The newest good release, or the one inside the app.
+    Releases(Inside),
+}
+
+/// Works until the inbox is closed or the user leaves the app. What came before the close is still done, but not shown: Android
+/// tells of the background and closes the app right after it, and a script may save something then. An error says why it can't go on. All that
 /// waits is answered with one block, so an engine that is behind catches up. `folders` hold the `saved` values.
 pub fn run<P: Plugins + 'static>(
     inbox: &Arc<Inbox>,
-    module: &[u8],
+    runs: Runs,
     folders: &Folders,
     vault: impl Vault,
     plugins: impl FnOnce(drip_plugin::App) -> P,
@@ -132,11 +147,20 @@ pub fn run<P: Plugins + 'static>(
             run: began.elapsed(),
         }
     };
-    let module = load(module)?;
     // It goes after the app, which writes the last values when it goes.
     let _using = Using::new(folders.files);
+    let (mut release, module) = match runs {
+        Runs::Module(module) => (None, load(module)?),
+        Runs::Releases(inside) => {
+            let (release, module) = Running::start(inside, &mut |it| phone.say(it))?;
+            (release, load(&module)?)
+        }
+    };
     let saved = Saved::open(folders, vault);
-    let saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    let mut saved = saved.map_err(|why| format!("the saved values: {why}"))?;
+    if release.as_ref().is_some_and(Running::is_new) {
+        saved.hold();
+    }
     let outside = inbox.clone();
     let own = drip_plugin::App::new(move |told| outside.send(Came::Told(told)));
     let _ends = Ends(own.clone());
@@ -146,36 +170,66 @@ pub fn run<P: Plugins + 'static>(
     };
     let mut app = App::new(module, Some(saved), now(), Some(rust), phone);
     let mut most = None;
-    while let Some(all) = inbox.take(most) {
+    loop {
+        let (mut all, closed) = inbox.take(most);
+        if closed && all.is_empty() {
+            break;
+        }
         let idle = all.is_empty();
         app.at(now(), phone);
-        for came in all {
-            match came {
-                Came::Event(bytes) => app
-                    .deliver(&bytes, phone)
-                    .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
-                Came::News(bytes) => {
-                    let news = read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
-                    let leaves = news == News::Background;
-                    app.hear(news, phone);
-                    if leaves {
-                        app.flush(phone);
+        // What the phone answers at once, such as its language, has come by now and belongs into the same frame. Only one more look,
+        // so nobody who tells something all the time holds a frame back.
+        for look in 0..2 {
+            if look == 1 {
+                all = inbox.more();
+            }
+            for came in all.drain(..) {
+                match came {
+                    Came::Event(bytes) => app
+                        .deliver(&bytes, phone)
+                        .map_err(|wrong| format!("an event with a mistake: {wrong:?}"))?,
+                    Came::News(bytes) => {
+                        let news =
+                            read(&bytes).map_err(|at| format!("news with a mistake at {at}"))?;
+                        let leaves = news == News::Background;
+                        if let (News::Drawn, Some(release)) = (&news, &mut release) {
+                            release.drawn();
+                        }
+                        app.hear(news, phone);
+                        if leaves {
+                            app.flush(phone);
+                            if let Some(release) = &mut release {
+                                release.went_well(&mut |it| phone.say(it));
+                            }
+                        }
                     }
+                    Came::Told(told) => app.hear(told.into(), phone),
                 }
-                Came::Told(told) => app.hear(told.into(), phone),
             }
         }
-        if app.done {
+        if app.done || closed {
             break;
         }
         app.present(phone)?;
+        if let Some(release) = &mut release {
+            if app.shows_something() {
+                release.given(&mut |it| phone.say(it));
+            }
+            if let Some(gone) = release.works(began.elapsed(), &mut |it| phone.say(it)) {
+                app.stays(gone);
+            }
+        }
         // The first round only shows. Cleanup waits until nothing else came.
         let more = if idle { app.clean() } else { true };
         most = if more {
             Some(Duration::ZERO)
         } else {
-            app.rests(now())
+            let release = release.as_ref().and_then(|it| it.rests(began.elapsed()));
+            app.rests(now()).into_iter().chain(release).min()
         };
+    }
+    if let Some(release) = &mut release {
+        release.ended(&mut |it| phone.say(it));
     }
     Ok(())
 }
@@ -185,6 +239,8 @@ mod tests {
     use super::*;
     use crate::Plugins;
     use crate::app::tests::{Test, demo, module};
+    use crate::values::tests::answer;
+    use drip_code::border::Value;
     use drip_engine::saved::ToyVault;
     use drip_engine::window::Window;
     use std::sync::mpsc::{Sender, channel};
@@ -241,7 +297,7 @@ mod tests {
         };
         let ended = run(
             inbox,
-            app,
+            Runs::Module(app),
             &folders,
             ToyVault::default(),
             Plugins::new,
@@ -341,6 +397,38 @@ mod tests {
         }
     }
 
+    /// Android closes the app right after it told of the background, so a busy engine finds both at once.
+    #[test]
+    fn what_came_before_the_close_is_done() {
+        let app = module(
+            r#"
+            saved visits = 0
+            on App.background { visits += 1 }
+            screen Home() { text("{visits} visits") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let folder = Folder::new("closed");
+        for _ in 0..3 {
+            let (shown, screens) = channel();
+            let inbox = Arc::new(Inbox::default());
+            inbox.send(Came::Event(Window::begins()));
+            inbox.send(Came::News(vec![3]));
+            inbox.close();
+            assert_eq!(runs(&inbox, &app, &folder, shown), Ok(()));
+            assert!(screens.recv().is_err(), "nobody sees it any more");
+        }
+        let (shown, screens) = channel();
+        let inbox = Arc::new(Inbox::default());
+        std::thread::scope(|scope| {
+            scope.spawn(|| runs(&inbox, &app, &folder, shown));
+            inbox.send(Came::Event(Window::begins()));
+            let screen = screens.recv();
+            inbox.close();
+            assert!(screen.unwrap().contains("\"3 visits\""));
+        });
+    }
+
     /// `crates/drip/tests/native.rs` builds this library with the plugins of an app and runs it here with the app.
     #[test]
     #[ignore = "it needs an app"]
@@ -363,6 +451,61 @@ mod tests {
             inbox.close();
             assert!(last.contains("\"all good\""), "{last}");
         });
+    }
+
+    /// The language and the time zone would otherwise be wrong in the first frame.
+    #[test]
+    fn what_the_phone_answers_at_once_is_in_the_same_frame() {
+        struct Answers(Shows, Arc<Inbox>);
+        impl Measure for Answers {
+            fn measure(&mut self, questions: &[u8]) -> Vec<u8> {
+                self.0.measure(questions)
+            }
+        }
+        impl Phone for Answers {
+            fn present(&mut self, block: &[u8]) -> Result<(), String> {
+                self.0.present(block)
+            }
+            fn say(&mut self, say: &Say) {
+                if let Say::Call { call, effect, .. } = say {
+                    assert_eq!(*effect, "Phone.zone");
+                    let zone = Value::List(vec![Value::Int(19_800_000)]);
+                    self.1.send(Came::News(answer(*call, &[zone])));
+                }
+            }
+        }
+        let app = module(
+            r#"
+            screen Home() { text("{Clock.zone().ahead[0]}") }
+            fn main() { open(Home()) }
+            "#,
+        );
+        let (folder, inbox) = (Folder::new("answers"), Arc::new(Inbox::default()));
+        let folders = Folders {
+            files: &folder.0,
+            device: &folder.0.join("device"),
+            cache: &folder.0.join("cache"),
+        };
+        let (shown, screens) = channel();
+        inbox.send(Came::News(vec![2]));
+        inbox.send(Came::Event(Window::begins()));
+        let phone = &mut Answers(Shows(Test::default(), shown), inbox.clone());
+        let ends = inbox.clone();
+        let first = std::thread::spawn(move || {
+            let first = screens.recv();
+            ends.close();
+            first.unwrap()
+        });
+        run(
+            &inbox,
+            Runs::Module(&app),
+            &folders,
+            ToyVault::default(),
+            Plugins::new,
+            phone,
+        )
+        .unwrap();
+        assert!(first.join().unwrap().contains("\"19800000\""));
     }
 
     /// One that waits for time asks nobody to wake it.

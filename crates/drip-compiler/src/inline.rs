@@ -208,8 +208,8 @@ fn take_in(
                 && one.size <= *room
                 && (one.size <= SMALL
                     || (one.values.iter()).any(|&at| made.get(step.from[at]) == Some(&true)))
-                // While it waits, the task has to be seen in its scope.
-                && (!(one.func.inside && one.func.pauses)
+                // While it waits, the task has to be seen in its scope. What it tells belongs to that one too.
+                && (!(one.func.inside && (one.func.pauses || one.func.tells))
                     || func.inside && step.from.first() == Some(&0))
             {
                 *room -= one.size;

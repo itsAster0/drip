@@ -4,15 +4,16 @@
 use crate::app::{self, load};
 use crate::lists::{add_own, add_part, add_saved, all_names, all_sources, saved_names};
 use crate::native;
+use crate::needs::{self, Needs, parts_of};
 use crate::run::{checked, main_of};
 use drip_code::{Checked, Of, Type, check, decode, encode};
 use drip_compiler::native::phones;
-use drip_compiler::typed::{App, DeclKind, From, Id};
+use drip_compiler::typed::{App, From, Id};
 use drip_compiler::{Spot, build_for, saved, show_place};
 use drip_engine::live::own_effects;
 use drip_engine::release::{Key, Kind, List, Name, file_path, lacks, list_path, sha256};
 use drip_release::{
-    Build, Keys, Made, Manifest, Plugin, Release, Way, gone, line_for, lost, plan, stays, swapped,
+    Build, Keys, Made, Manifest, Release, Way, gone, line_for, lost, plan, stays, swapped,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -21,7 +22,10 @@ use std::iter;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-type Result<T, E = Vec<String>> = std::result::Result<T, E>;
+/// The app's own code asks for updates, whatever its scripts do.
+const FOR_UPDATES: &str = "android.permission.INTERNET";
+
+pub type Result<T, E = Vec<String>> = std::result::Result<T, E>;
 
 pub fn keys(file: &str) -> bool {
     say(Keys::new(folder_of(file)).make_missing().map_err(one))
@@ -37,7 +41,7 @@ pub fn release(file: &str, manifest: &str, second: Option<&String>, tries: bool)
     ))
 }
 
-fn say(result: Result<String>) -> bool {
+pub fn say(result: Result<String>) -> bool {
     match &result {
         Ok(text) => println!("{}", text.trim_end()),
         Err(problems) => problems
@@ -47,11 +51,11 @@ fn say(result: Result<String>) -> bool {
     result.is_ok()
 }
 
-fn one(why: String) -> Vec<String> {
+pub fn one(why: String) -> Vec<String> {
     vec![why]
 }
 
-fn folder_of(file: &str) -> &Path {
+pub fn folder_of(file: &str) -> &Path {
     Path::new(file).parent().unwrap_or(Path::new(""))
 }
 
@@ -61,7 +65,8 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
         return Err(problems);
     };
     // It has shown the mistakes.
-    let typed = checked(app).ok_or(vec![])?;
+    let mut typed = checked(app).ok_or(vec![])?;
+    typed.asks_user = needs::asked(app, &typed)?;
     let manifest = Manifest::read(&read(manifest_path)?);
     let manifest = manifest.map_err(|why| one(format!("{}: {why}", manifest_path.display())))?;
     let scripts = Scripts::new(app, &typed, &manifest)?;
@@ -232,12 +237,6 @@ struct Scripts<'a> {
     lines: RefCell<BTreeMap<Name, Vec<u8>>>,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum Needs {
-    Part(Id, usize),
-    View(String),
-}
-
 /// Something in the scripts that needs a permission.
 struct Use {
     name: String,
@@ -281,35 +280,16 @@ impl<'a> Scripts<'a> {
     /// Reads what one plugin brings.
     fn plugin(&mut self, file: usize, native: &Path, manifest: &Manifest) -> Result<()> {
         let name = &self.app.files[file].name;
-        let folder = native.parent().unwrap_or(Path::new(""));
-        let about = folder.join("plugin.drip");
-        let plugin = if about.exists() {
-            let text = String::from_utf8_lossy(&read(&about)?).into_owned();
-            Plugin::read(&text).map_err(|why| one(format!("{}: {why}", about.display())))?
-        } else {
-            Plugin::default()
-        };
+        let (path, plugin) = needs::read(native).map_err(one)?;
         if let Some(oldest) = plugin.oldest.filter(|&it| it > manifest.oldest) {
             return Err(one(format!(
                 "The plugin `{name}` needs Android {oldest}, and the app also runs on {}\n  Fix: write `android:minSdkVersion=\"{oldest}\"` in AndroidManifest.xml, or take the plugin out",
                 manifest.oldest
             )));
         }
-        for permission in plugin.permissions {
-            for it in &permission.uses {
-                let parts = self.parts(file, it);
-                if parts.is_empty() {
-                    return Err(one(format!(
-                        "{}: line {}: the plugin does nothing that is called `{it}`",
-                        about.display(),
-                        permission.line
-                    )));
-                }
-                for part in parts {
-                    let all = self.permissions.entry(part).or_default();
-                    all.push(permission.name.clone());
-                }
-            }
+        for (part, permission) in needs::uses(self.typed, file, &path, &plugin).map_err(one)? {
+            let all = self.permissions.entry(part).or_default();
+            all.push(permission.name.clone());
         }
         let mut all = format!("oldest {:?}\n", plugin.oldest);
         for file in native::files_in(native).map_err(one)? {
@@ -322,28 +302,6 @@ impl<'a> Scripts<'a> {
         }
         self.native.insert(name.clone(), sha256(all.as_bytes()));
         Ok(())
-    }
-
-    /// `Camera.scan`, or `Camera` for all of it, when this plugin does it. Or its native view with this name.
-    fn parts(&self, file: usize, name: &str) -> Vec<Needs> {
-        let (effect, part) = name.split_once('.').unwrap_or((name, ""));
-        let mine = self.doers.iter().filter(|(_, doer)| **doer == file);
-        let mine = mine.filter(|(id, _)| self.typed.decls[**id].name == effect);
-        let all = mine.flat_map(|(id, _)| self.parts_of(*id));
-        let all = all
-            .filter(|&(id, at)| part.is_empty() || native::shown_part(self.typed, id, at) == name);
-        let view = format!("{}.{name}", self.app.files[file].name);
-        let view = self.views.contains_key(&view).then_some(Needs::View(view));
-        all.map(|(id, at)| Needs::Part(id, at))
-            .chain(view)
-            .collect()
-    }
-
-    fn parts_of(&self, effect: Id) -> Vec<(Id, usize)> {
-        match &self.typed.decls[effect].kind {
-            DeclKind::Effect { calls, .. } => (0..calls.len()).map(|at| (effect, at)).collect(),
-            _ => vec![],
-        }
     }
 
     /// The app as it would be built now.
@@ -364,7 +322,7 @@ impl<'a> Scripts<'a> {
         for (id, decl) in self.typed.decls.iter().enumerate() {
             let language = self.typed.files[decl.file].from == From::Language;
             if self.doers.contains_key(&id) || language {
-                for (id, part) in self.parts_of(id) {
+                for (id, part) in parts_of(self.typed, id) {
                     add_part(&mut list, self.typed, id, part);
                 }
             }
@@ -507,7 +465,8 @@ impl<'a> Scripts<'a> {
         }
         let used: BTreeSet<&String> = needs.iter().map(|need| &need.permission).collect();
         let idle = manifest.permissions.iter();
-        let idle = idle.filter(|it| !used.contains(it) && !manifest.own.contains(*it));
+        let idle = idle
+            .filter(|it| !used.contains(it) && !manifest.own.contains(*it) && *it != FOR_UPDATES);
         let idle = idle.map(|it| {
             format!(
                 "Warning: the app has the permission {it}, and nothing in its scripts uses it. The store will ask why\n  \
@@ -515,21 +474,42 @@ impl<'a> Scripts<'a> {
                 line_for(it)
             )
         });
-        Ok(idle.collect())
+        let mut all: String = idle.collect();
+        if !manifest.permissions.contains(FOR_UPDATES) {
+            all += &format!(
+                "Warning: the app doesn't have the permission {FOR_UPDATES}, so its phones never get an update over the air\n  \
+                 Fix: add this line to AndroidManifest.xml: {}\n",
+                line_for(FOR_UPDATES)
+            );
+        }
+        Ok(all)
     }
 }
 
+/// What `drip native` writes into the native code of this app.
+pub fn mark(app: &app::App, typed: &App) -> Result<String> {
+    // Whether a plugin runs on the app's oldest Android is for the release to say.
+    let manifest = Manifest {
+        oldest: u32::MAX,
+        ..Manifest::default()
+    };
+    let scripts = Scripts::new(app, typed, &manifest)?;
+    Ok(drip_release::mark(
+        &scripts.build(&manifest, Key::default())?,
+    ))
+}
+
 /// What earlier releases left in the folder `release`.
-struct Kept {
+pub struct Kept {
     folder: PathBuf,
-    builds: Vec<Build>,
+    pub builds: Vec<Build>,
     sent: Vec<List>,
     /// The saved values that may be lost, which the developer wrote down.
     gone: BTreeSet<String>,
 }
 
 impl Kept {
-    fn read(folder: &Path) -> Result<Self> {
+    pub fn read(folder: &Path) -> Result<Self> {
         let list = |path: &Path| {
             let list = List::decode(&read(path)?);
             list.map_err(|why| one(format!("{}: {why}", path.display())))
@@ -687,11 +667,11 @@ fn write_modules(folder: &Path, release: &Release) -> Result<()> {
     modules.try_for_each(|(name, bytes)| write(&folder.join(file_path(*name)), bytes))
 }
 
-fn at(path: &Path, error: std::io::Error) -> Vec<String> {
+pub fn at(path: &Path, error: std::io::Error) -> Vec<String> {
     one(format!("{}: {error}", path.display()))
 }
 
-fn read(path: &Path) -> Result<Vec<u8>> {
+pub fn read(path: &Path) -> Result<Vec<u8>> {
     fs::read(path).map_err(|error| at(path, error))
 }
 

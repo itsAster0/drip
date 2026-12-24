@@ -1,0 +1,23 @@
+// An app in three languages, for the tests of `Phone.language` and `Phone.zone`.
+
+state taps = 0
+
+screen Home(began: time) {
+  column(pad: .large, gap: 10) {
+    text(tr("Good morning"), .title)
+    text(tr("{taps} taps", one: "One tap"))
+    text(1234567.show())
+    text(began.show())
+    text(began.date(in: Clock.zone()).show(.Long))
+    row(gap: 10) {
+      text(tr("First"))
+      text(tr("Second"))
+    }
+    button("+") { taps += 1 }
+    button("हिन्दी") { Language.use("hi") }
+    button("العربية") { Language.use("ar") }
+    button("English") { Language.use("en") }
+  }
+}
+
+fn main() { open(Home(Clock.now())) }

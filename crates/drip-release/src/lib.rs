@@ -21,7 +21,7 @@ use drip_engine::release::{
 };
 
 pub use manifest::{Manifest, line_for};
-pub use plugin::{Permission, Plugin};
+pub use plugin::{Permission, Plugin, asks_user};
 pub use sign::{Keys, verify};
 
 /// What an app build brings from the store.
@@ -32,6 +32,20 @@ pub struct App {
     /// The native half of each plugin and the engine itself, by what they contain. A repair that changes no feature only
     /// shows here.
     pub native: BTreeMap<String, Name>,
+}
+
+/// What `drip native` writes into the code of an app. It's another one when a native half changes, or the engine, or something that the
+/// scripts can ask them for. The permissions aren't in it, because only the finished manifest has them.
+pub fn mark(app: &App) -> String {
+    let can = List {
+        features: app.list.features.clone(),
+        types: app.list.types.clone(),
+        ..List::default()
+    };
+    let native = app.native.iter();
+    let native: String = native.map(|(name, it)| format!("{name} {it}\n")).collect();
+    let all = format!("{}\n{native}", can.short_name());
+    format!("drip native {}", sha256(all.as_bytes()))
 }
 
 /// An app build from the store that somebody still uses.
