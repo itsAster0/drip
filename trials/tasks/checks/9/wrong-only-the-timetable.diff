@@ -1,0 +1,35 @@
+--- a/campus.drip
++++ b/campus.drip
+@@ -39,4 +39,14 @@
+ }
+ 
++view Advice(course: Course) {
++  if insights {
++    if at_risk(course) {
++      text("Attend {must_attend(course)}")
++    } else if skip_advice {
++      text("Can skip {can_skip(course)}")
++    }
++  }
++}
++
+ view AttendanceRow(course: Course) {
+   card {
+@@ -51,4 +61,5 @@
+     text(course.name, .title)
+     text("Slot {course.slot}")
++    Advice(course)
+   }
+ }
+@@ -101,2 +112,11 @@
+   check(shows("Slot B1"))
+ }
++
++test "advice on the timetable" {
++  answer(fetch_courses, sample())
++  open(Timetable())
++  check(!shows("Attend 10"))
++  insights = true
++  open(Timetable())
++  check(shows("Attend 10"))
++}

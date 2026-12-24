@@ -1,0 +1,71 @@
+// The cards of a student's courses.
+use staff
+
+pub type Course {
+  key id: text
+  name: text
+  /// As it is printed on the timetable, such as "RAO A".
+  teacher: text
+  teacher_id: text
+  attended: int
+  total: int
+}
+
+pub state courses: [Course] = [
+  Course { id: "CSE1001", name: "Compilers", teacher: "RAO A", teacher_id: "T17", attended: 18, total: 20 }
+  Course { id: "MAT2002", name: "Algebra", teacher: "SEN P", teacher_id: "T42", attended: 9, total: 15 }
+]
+
+source names(teacher_id: text): text = Staff.full_name(teacher_id)
+
+/// The teacher's name as the college writes it out.
+fn teacher_name(course: Course) -> text { names(course.teacher_id).value ?? "" }
+
+pub fn percent(course: Course) -> int {
+  if course.total == 0 { 0 } else { div(course.attended * 100, course.total) }
+}
+
+pub view CourseCard(course: Course, short: bool) {
+  state open = false
+
+  card {
+    tap { open = !open }
+    row(justify: .between) {
+      text(course.name, .title)
+      text("{percent(course)}%")
+    }
+    if !short { text(teacher_name(course)) }
+    if open { text("{course.attended} of {course.total} classes") }
+  }
+}
+
+pub screen Cards() {
+  state short = false
+
+  column(pad: 16, gap: 8, height: .fill) {
+    button(if short { "Show teachers" } else { "Hide teachers" }) { short = !short }
+    list(courses) { course => CourseCard(course, short) }
+  }
+}
+
+theme Base {
+  colors { card: #FFFFFF }
+  fonts { title: font("Sans", 20, bold: true) }
+}
+
+look card { fill: .card  pad: 12  gap: 4  corners: 12 }
+look text.title { font: .title }
+
+test "a tap on a card shows the classes" {
+  answer(Staff.full_name, "Dr. Asha Rao")
+  open(Cards())
+  check(shows("90%"))
+  press("Compilers")
+  check(shows("18 of 20 classes"))
+  check(!shows("9 of 15 classes"))
+}
+
+test "a course without classes is 0 percent" {
+  let course = Course { id: "a", name: "A", teacher: "SEN P", teacher_id: "T42", attended: 0, total: 0 }
+  check(percent(course) == 0)
+}

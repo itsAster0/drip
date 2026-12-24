@@ -87,6 +87,11 @@ fn task(number: u32, starter: usize, wrong: &[(&str, usize)]) {
 }
 
 #[test]
+fn open_the_right_course() {
+    task(1, 2, &[("last-one", 1), ("name-and-teacher", 2)]);
+}
+
+#[test]
 fn preview_an_edit() {
     task(2, 2, &[("all-copied", 1), ("empty-list", 1)]);
 }
@@ -104,6 +109,55 @@ fn repair_a_sum_for_labs() {
 #[test]
 fn show_a_grade_that_may_be_missing() {
     task(5, 1, &[("one-word", 1), ("zero-is-pending", 1)]);
+}
+
+#[test]
+fn draw_without_waiting() {
+    task(6, 5, &[("still-a-source", 4), ("tap-on-the-card", 1)]);
+}
+
+/// Leaving the old name passes too, but somebody has to read why.
+#[test]
+fn rename_a_setting() {
+    task(7, 0, &[("either-one", 2), ("renamed", 2)]);
+    let lines = solved(7, "starter");
+    let look = lines.iter().filter(|it| it.said == Said::Look);
+    let look: Vec<&str> = look.map(|it| it.text.as_str()).collect();
+    assert!(
+        matches!(look[..], [it] if it.starts_with("weekly kept its name")),
+        "{}",
+        shown(&lines)
+    );
+}
+
+#[test]
+fn switch_semesters_while_loading() {
+    let wrong = [
+        ("one-after-the-other", 2),
+        ("one-term", 1),
+        ("state-of-the-app", 1),
+    ];
+    task(8, 2, &wrong);
+}
+
+#[test]
+fn share_one_part() {
+    let wrong = [
+        ("one-for-all", 1),
+        ("only-the-timetable", 3),
+        ("two-switches", 1),
+    ];
+    task(9, 4, &wrong);
+}
+
+#[test]
+fn lose_a_reply() {
+    let wrong = [
+        ("first-list-decides", 1),
+        ("gone-with-the-page", 2),
+        ("still-sent-again", 3),
+    ];
+    task(10, 5, &wrong);
 }
 
 /// Everything in `trials/tasks` is written as `drip fmt` does.
@@ -128,5 +182,5 @@ fn the_files_are_formatted() {
             }
         }
     }
-    assert!(seen >= 8, "{seen}");
+    assert!(seen >= 20, "{seen}");
 }

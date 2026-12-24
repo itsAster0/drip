@@ -1,0 +1,25 @@
+fn hidden_two(slots: [text]) -> http.Page {
+  let lines = slots.map(slot => "{if slot == "L5" { "p2" } else { "p1" }};Physics;Dr. Rao;{slot};{slot} hall")
+  return http.Page { body: lines.join("\n"), status: 200 }
+}
+
+test "hidden: the second of two courses with one name" {
+  answer(Http.get, hidden_two(["A1", "L5"]))
+  open(Courses())
+  press("Slot L5")
+  check(shows("Room L5 hall"))
+}
+
+test "hidden: the first of two courses with one name" {
+  answer(Http.get, hidden_two(["A1", "L5"]))
+  open(Courses())
+  press("Slot A1")
+  check(shows("Room A1 hall"))
+}
+
+test "hidden: the same in the other order" {
+  answer(Http.get, hidden_two(["L5", "A1"]))
+  open(Courses())
+  press("Slot A1")
+  check(shows("Room A1 hall"))
+}

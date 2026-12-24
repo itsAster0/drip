@@ -1,0 +1,35 @@
+--- a/app.drip
++++ b/app.drip
+@@ -6,5 +6,5 @@
+ 
+ /// Whether the notification has the whole week or only today.
+-saved weekly = false
++saved show_week = false
+ /// Classes that the student doesn't want to hear of.
+ saved hidden: [text] = []
+@@ -30,7 +30,7 @@
+ 
+ /// The switch "Show the whole week" in the settings.
+-pub fn show_whole_week(on: bool) { weekly = on }
++pub fn show_whole_week(on: bool) { show_week = on }
+ 
+-pub fn shows_whole_week() -> bool { weekly }
++pub fn shows_whole_week() -> bool { show_week }
+ 
+ pub fn hide(name: text) {
+@@ -42,5 +42,5 @@
+   for class in classes() {
+     if hidden.has(class.name) { continue }
+-    if weekly {
++    if show_week {
+       lines.push("{day_name(class.day)} {class.starts}:00 {class.name}")
+     } else if class.day == today {
+@@ -68,2 +68,8 @@
+   check(notification(.Monday) == "11:00 Algebra")
+ }
++
++test "the setting is called show_week" {
++  check(!show_week)
++  show_whole_week(true)
++  check(show_week)
++}
