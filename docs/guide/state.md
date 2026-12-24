@@ -16,6 +16,8 @@ enum Order { Name, Time }
 
 saved dark = false
 saved order = Order.Name
+saved(in: .cache) searches: [text] = []
+saved(in: .device) last_sync: time? = nil
 
 view Settings() {
   button(if dark { "Light" } else { "Dark" }) { dark = !dark }
@@ -26,6 +28,8 @@ view Settings() {
 - What one event changes is saved together, or not at all.
 - A record that is in two `saved` values comes back as two records. Keep it in one, and only its id in the other.
 - **The name is the key**, with the file, the scope's key and a screen's inputs. Under another name it's another value.
+- What is `in: .cache` may be cleared by the phone, and then it has its first value again. What is `in: .device` stays out of backups. A later
+  release can change the place, and nothing is lost.
 - To rename one without losing what people chose, leave the old line there and start the new one with it: `saved compact = small_rows`.
   Then only the new one is set. `drip release` stops when a name is gone.
 - A new field with a default is fine, and so is a field that is gone. Any other change of a saved type doesn't build. Give the

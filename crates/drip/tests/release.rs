@@ -517,6 +517,29 @@ saved `app.weekly` is gone, so people lose what they have in it. In release 1 it
     );
 }
 
+/// The phone finds the value where the older release left it, so nobody loses anything.
+#[test]
+fn another_place_is_no_new_name() {
+    let project = Project::new("place");
+    let script = "saved recent = 1\nfn main() { recent = 2 }\n";
+    project.write("app.drip", script);
+    project.release();
+    for place in ["saved(in: .cache)", "saved(in: .device)", "saved"] {
+        project.write("app.drip", &script.replace("saved", place));
+        project.release();
+    }
+    let text = script.replace("saved", "saved(in: .cache)");
+    project.write("app.drip", &text.replace("1", "\"a\"").replace("2", "\"b\""));
+    let why = project.refused();
+    assert!(
+        why.contains("saved app.recent: it has another type, unlike in release 1"),
+        "{why}"
+    );
+    project.write("app.drip", &text.replace("recent", "last"));
+    let why = project.refused();
+    assert!(why.contains("saved `app.recent` is gone"), "{why}");
+}
+
 const COURSES: &str = "use http
 needs Http(\"a.com\")
 type Course { key id: int, name: text, pinned: bool = false }
