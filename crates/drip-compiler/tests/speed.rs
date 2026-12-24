@@ -15,7 +15,7 @@ fn copy(number: usize) -> String {
         let (kind, rest) = line.split_once(' ').unwrap_or_default();
         if matches!(
             kind,
-            "fn" | "let" | "type" | "view" | "screen" | "state" | "saved"
+            "fn" | "let" | "type" | "enum" | "view" | "screen" | "state" | "saved"
         ) {
             names.push(
                 rest.split(|c: char| !c.is_alphanumeric() && c != '_')

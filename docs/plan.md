@@ -136,7 +136,7 @@ what to write.
 - [x] A failed `check` shows its line and the value of each side. Each side is worked out once, and private values stay hidden
 - [x] A bug such as a place outside a list shows its line, and the lines of the functions on the way there. For a release,
       [`drip bug`](release.md#the-line-of-a-bug) reads them from a file that stays with the developer
-- [ ] The attendance example with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
+- [x] [The attendance example](examples/attendance.drip) with an `enum` for where a student stands, so that "safe" and "has to attend" can't both be true
 
 **Done when** the three tests in [attendance.drip](examples/attendance.drip) pass, a file of 1,000 lines is ready to run
 in less than 100 ms after a change, and the proof has no gaps left open.
