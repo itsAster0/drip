@@ -8,10 +8,11 @@ pub mod values;
 use crate::app::Now;
 use crate::values::News;
 use drip_code::border::{Cell, Interpreter, Value};
-use drip_code::needs::{hidden, without_hosts};
+use drip_code::needs::{hidden, without_hosts, without_marks};
 use drip_code::{Checked, Type};
 use drip_engine::layout::{Content, Id};
 use drip_engine::live::Live;
+use drip_engine::values::Reader;
 use drip_vm::Vm;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
@@ -32,6 +33,7 @@ const SCROLLED: u8 = 4;
 const TYPED: u8 = 5;
 const TAP: u8 = 1;
 const PICTURED: u8 = 10;
+const CALLED: u8 = 17;
 
 /// An event of the renderer, as docs/screen.md has them.
 pub struct Shape {
@@ -52,7 +54,7 @@ const fn event(number: u8, name: &'static str, has_node: bool, rest: &'static st
     }
 }
 
-pub const EVENTS: [Shape; 16] = [
+pub const EVENTS: [Shape; 17] = [
     event(TAP, "tap", true, "ff"),
     event(2, "long", true, ""),
     event(DRAG, "drag", true, "bffff"),
@@ -70,6 +72,8 @@ pub const EVENTS: [Shape; 16] = [
     event(14, "backs", false, "bb"),
     event(15, "arrives", true, ""),
     event(16, "zoomed", true, "f"),
+    // Which function of a native view, as an `i64`, and the values that it gets.
+    event(CALLED, "called", true, ""),
 ];
 
 /// Where the app keeps what is written down.
@@ -299,6 +303,18 @@ impl Recorder {
                 line.is_private |=
                     matches!(shown, Some((_, Some(Content::Input(it)))) if it.is_hidden());
                 line.rest = String::from_utf8_lossy(left).into_owned();
+            }
+            CALLED => {
+                let number = i64::from_le_bytes(take(&mut left)?);
+                let values = Reader::new(left, 0).all(0).ok()?;
+                let functions = live.views.functions(node);
+                // One from before, which nobody hears.
+                let which = functions.iter().position(|it| it.0 == number)?;
+                let start = live.vm.text(functions[which].1);
+                let types = self.kinds.calls.get(without_marks(start))?;
+                let hides = hidden(start).unwrap_or_default();
+                _ = write!(line.rest, " {which}");
+                put_all(&mut line.rest, &self.kinds, types, &hides, &values);
             }
             PICTURED if line.is_private => line.rest = " hidden".into(),
             _ => {

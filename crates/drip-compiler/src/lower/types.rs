@@ -565,6 +565,19 @@ impl<'t> Types<'t> {
         drip_code::needs::marks(&all)
     }
 
+    /// The same for the inputs of a function, which are one value each.
+    pub fn input_marks(&mut self, ty: &Type) -> String {
+        let Type::Fn(inputs, _) = ty else {
+            return String::new();
+        };
+        if !inputs.iter().any(|ty| self.holds_private(ty)) {
+            return String::new();
+        }
+        let hides = |ty| self.hides(ty, &mut vec![]).contains(&true);
+        let all: Vec<bool> = inputs.iter().map(hides).collect();
+        drip_code::needs::marks(&all)
+    }
+
     /// A type with everything in it that an old value depends on: also the cases of each `enum`. A record is only named, because
     /// its own entry says the rest. `inside` are the ones that this is a part of.
     pub fn means(&self, ty: &Type, inside: &mut Vec<Id>) -> String {

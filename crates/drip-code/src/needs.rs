@@ -61,6 +61,10 @@ pub fn hidden(name: &str) -> Option<Vec<bool>> {
     Some(all)
 }
 
+pub fn without_marks(name: &str) -> &str {
+    name.rsplit_once(HIDDEN).map_or(name, |it| it.0)
+}
+
 /// No record has more fields.
 const MOST_VALUES: usize = 256;
 

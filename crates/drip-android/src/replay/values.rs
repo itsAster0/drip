@@ -19,6 +19,8 @@ pub struct Kinds {
     /// What each event of a plugin brings that an `on` waits for.
     pub events: HashMap<String, Slots>,
     pub states: HashMap<String, Slots>,
+    /// What a native view gives a function of the app, by the start that calls it.
+    pub calls: HashMap<String, Vec<u16>>,
 }
 
 impl Kinds {
@@ -32,13 +34,19 @@ impl Kinds {
             (it.name.clone(), (types, hides(&it.means)))
         });
         let mut events = HashMap::new();
+        let mut calls = HashMap::new();
         for start in &module.starts {
+            let func = &module.funcs[start.func as usize];
+            // Such as `call fn(text)`. The function itself comes first.
+            if start.name.starts_with("call ") {
+                let types = func.regs[1..usize::from(func.inputs)].to_vec();
+                calls.insert(start.name.clone(), types);
+            }
             // Such as `main.on 1 camera.Camera.code(text)`.
             let mut words = start.name.splitn(3, ' ');
             if words.next().is_some_and(|first| first.ends_with(".on"))
                 && let Some((event, inputs)) = words.nth(1).and_then(|it| it.split_once('('))
             {
-                let func = &module.funcs[start.func as usize];
                 let types = func.regs[usize::from(func.inside)..usize::from(func.inputs)].to_vec();
                 let hides = vec![inputs.contains("private "); types.len()];
                 events.insert(event.to_string(), (types, hides));
@@ -57,6 +65,7 @@ impl Kinds {
                 .collect(),
             events,
             states: states.collect(),
+            calls,
         }
     }
 

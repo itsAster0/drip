@@ -369,6 +369,40 @@ fn a_move_that_changes_nothing_is_written_once() {
 }
 
 #[test]
+fn what_a_native_view_calls_is_written_down() {
+    let mut it = runs(
+        r#"
+        use more
+        state shown = ""
+        screen Home() {
+          text("here {shown}")
+          more.Pad(words: "a", typed: it => { shown = it }, secret: it => { shown = "more" })
+        }
+        fn main() { open(Home()) }
+        "#,
+        r#"pub view Pad(words: text, typed: (text) -> nil, secret: (private text) -> nil) {
+          phone("Pad", words: words, typed: typed, secret: secret)
+        }"#,
+        &Pretend::new(0),
+    );
+    let mut nodes = it.phone.window.screen.nodes.iter();
+    let is_pad = |node: &Option<Content>| matches!(node, Some(Content::Phone { .. }));
+    let pad = *nodes.find(|(_, node)| is_pad(&node.content)).unwrap().0;
+    let functions = it.app.views().functions(pad);
+    assert_eq!(functions.len(), 2);
+    for (function, word) in [(functions[0].0, "Ada"), (functions[1].0, SECRET), (99, "x")] {
+        let mut event = vec![CALLED];
+        event.extend(pad.to_le_bytes());
+        event.extend(function.to_le_bytes());
+        drip_engine::values::put_all(&mut event, &[Value::Text(word.into())]);
+        it.deliver(&event);
+    }
+    assert!(it.shows("here more"));
+    let want = ["5000 called AT 0 \"Ada\"", "5000 called AT 1 hidden"];
+    assert_eq!(lines(&mut it), want);
+}
+
+#[test]
 fn it_ends_when_it_is_large() {
     let mut it = runs(
         r#"

@@ -329,7 +329,7 @@ impl<'t> Lower<'t> {
             let class = format!("{}.{class}", self.app.files[self.f.code.file].name);
             values[0] = vec![self.text_of(&class)];
             // The engine has to know which of the slots are functions, and what calls them. So it gets a line for each: the name of the
-            // start that calls it, or nothing for a value.
+            // start that calls it and which of its inputs are private, or nothing for a value.
             let mut lines = String::new();
             let mut slots = vec![];
             for (_, value) in named_inputs(call) {
@@ -339,6 +339,7 @@ impl<'t> Lower<'t> {
                 for _ in &from {
                     if is_fn {
                         lines += &format!("call {}", self.types.means(&ty, &mut vec![]));
+                        lines += &self.types.input_marks(&self.filled(&value.ty));
                     }
                     lines.push('\n');
                 }

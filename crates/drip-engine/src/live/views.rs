@@ -40,6 +40,8 @@ struct Function {
     held: Held,
     /// The start that calls it.
     start: u32,
+    /// The same with what is private, as the script told it.
+    told: u32,
     /// The last one that it began.
     task: u64,
 }
@@ -613,6 +615,14 @@ impl Views {
         let mut lists = self.lists.iter().flatten();
         let list = lists.find(|it| it.node == node)?.list.as_ref()?;
         Some(list.scroll_for(self.tree.as_ref()?, top))
+    }
+
+    /// The functions that a native view can call: what it calls each, and the name of its start, with [`marks`](drip_code::needs::marks).
+    pub fn functions(&self, node: Id) -> Vec<(i64, u32)> {
+        let mut natives = self.natives.iter().flatten();
+        let native = natives.find(|it| it.node == node);
+        let functions = native.map_or(&[][..], |it| &it.functions);
+        functions.iter().map(|it| (it.number, it.told)).collect()
     }
 
     /// The size of a node, and what it shows.
