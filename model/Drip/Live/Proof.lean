@@ -571,8 +571,10 @@ theorem exec_ops {k : Control} {t : Task} (hid : ∀ x ∈ k.tasks, x.id ≠ t.i
     refine over _ ?_ _
     split
     · next hs =>
-      simp only [List.mem_singleton, forall_eq]
-      exact ⟨rfl, fun s x hc => by cases hc; simp [hs]⟩
+      split
+      · simp only [List.mem_singleton, forall_eq]
+        exact ⟨rfl, fun s x hc => by cases hc; simp [hs]⟩
+      · simp
     · simp
   | fail => exact over _ (by simp) _
   | bug => exact bug

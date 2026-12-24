@@ -29,7 +29,7 @@ module. Besides the lines there, it could print `wrong type` or `no end`. Either
 | [Others](Drip/Others.lean) | The same for what states, notes and other tasks hold |
 | [Live](Drip/Live.lean) and [Live/](Drip/Live) | The engine while requests run and code changes, in [docs/live.md](../docs/live.md) |
 
-`./compare` runs random modules and random apps in Rust and here, and reads random saved values with both. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 40,320 orders, and 100,000 random apps that
+`./compare` runs random modules and random apps in Rust and here, and reads random saved values with both. `./compare-live` runs the same apps in the Rust engine and in `drip-live`: all 40,680 orders, and 100,000 random apps that
 `drip-live run` reads from standard input.
 
 ## Proved, for every instruction
