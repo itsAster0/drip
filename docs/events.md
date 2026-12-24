@@ -95,6 +95,7 @@ those that Android has already. One in a scope is there for each such scope that
 
 - **In the module and not in a list next to it**, because the module is what an update brings. So nothing has to be kept the same in two places.
 - A private field isn't told. A list or a record isn't either, until a word needs that.
+- **`Live::event` with the start of a word runs its block.** The Android library does that [without a screen](native.md#an-engine-without-a-screen).
 - `let check = background.job("Check", every: 2h) { }` is only a value. It isn't among the words, because nobody gave it a name for the phone.
 
 ### What is only told

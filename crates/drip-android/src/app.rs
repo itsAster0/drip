@@ -1,5 +1,8 @@
 //! An app that runs: the engine with a script in it, the clock, and the effects that need no plugin.
 
+pub mod jobs;
+
+use self::jobs::Jobs;
 use crate::engine::Phone;
 use crate::values::{News, Say};
 use drip_code::border::{APP, Interpreter, Value};
@@ -123,6 +126,7 @@ pub struct App {
     told: BTreeSet<String>,
     /// What runs, such as `3-1f0c`, as `drip release` calls the file with its lines. Empty for an app without releases.
     release: String,
+    jobs: Jobs,
     /// There may be something to clean up.
     untidy: bool,
     /// The user left the last screen.
@@ -239,12 +243,14 @@ impl App {
             hears_bugs,
             told: BTreeSet::new(),
             release,
+            jobs: Jobs::default(),
             untidy: true,
             done: false,
         };
         app.settle(phone);
         if let Some(main) = main {
-            app.live.event(&mut app.said, APP, main, Vec::new());
+            let main = app.begins(APP, main);
+            app.jobs.main = main;
             app.settle(phone);
         }
         app
@@ -269,7 +275,8 @@ impl App {
             Duration::from_millis(left as u64)
         });
         let timer = self.timers.next().map(|at| at.saturating_sub(now.run));
-        tick.into_iter().chain(timer).min()
+        let job = self.jobs.ends().map(|at| at.saturating_sub(now.run));
+        tick.into_iter().chain(timer).chain(job).min()
     }
 
     /// An event from the renderer.
@@ -312,6 +319,7 @@ impl App {
                 self.live.begin_again();
                 self.has_window = false;
             }
+            News::Job(job) => self.jobs.add(job),
             // Only for the release.
             News::Drawn => {}
         }
@@ -338,6 +346,9 @@ impl App {
                 };
                 if self.timers.hear(&self.live.vm, &out, self.now.run) {
                     continue;
+                }
+                if let Out::Ended { task, end } = &out {
+                    self.jobs.ended(*task, *end);
                 }
                 match out {
                     Out::Start {
@@ -396,6 +407,9 @@ impl App {
 
     fn start(&mut self, call: u64, effect: u32, mut inputs: Vec<Value>, phone: &mut dyn Phone) {
         let name = self.live.vm.text(effect).to_string();
+        if self.jobs.hear(&name, &inputs) {
+            return self.live.answer(&mut self.said, call, Vec::new());
+        }
         let own = match (&*name, &*inputs) {
             ("Clock.now", _) => Value::Int(self.now.clock),
             ("Clock.zone", _) => Value::Record(Vec::new()),
@@ -608,6 +622,8 @@ pub mod tests {
         /// The number of each release that was told, and whether it was new.
         pub releases: Vec<(u64, bool)>,
         pub firsts: usize,
+        /// The number of each job that is over, and why it didn't work.
+        pub worked: Vec<(u64, Option<String>)>,
     }
 
     impl Measure for Test {
@@ -636,6 +652,7 @@ pub mod tests {
                 Say::Trouble(why) => self.troubles.push(why.into()),
                 Say::Release { number, is_new, .. } => self.releases.push((number, is_new)),
                 Say::First => self.firsts += 1,
+                Say::Worked { number, why } => self.worked.push((number, why.map(Into::into))),
                 Say::Renderer => {
                     self.window = Window::default();
                     self.swaps += 1;
@@ -644,18 +661,18 @@ pub mod tests {
         }
     }
 
-    struct Runs {
-        app: App,
-        phone: Test,
+    pub struct Runs {
+        pub app: App,
+        pub phone: Test,
         now: Now,
     }
 
     impl Runs {
-        fn new(text: &str) -> Runs {
+        pub fn new(text: &str) -> Runs {
             Runs::of(&module(text))
         }
 
-        fn of(module: &[u8]) -> Runs {
+        pub fn of(module: &[u8]) -> Runs {
             let mut phone = Test::default();
             let now = Now {
                 clock: 1_780_000_000_000,
@@ -676,19 +693,20 @@ pub mod tests {
             self.app.present(&mut self.phone).unwrap();
         }
 
-        fn hear(&mut self, news: News) {
+        pub fn hear(&mut self, news: News) {
             self.app.hear(news, &mut self.phone);
             self.app.present(&mut self.phone).unwrap();
         }
 
-        fn wait(&mut self, ms: u64) {
+        pub fn wait(&mut self, ms: u64) {
             self.now.clock += ms as i64;
             self.now.run += Duration::from_millis(ms);
             self.app.at(self.now, &mut self.phone);
+            self.app.work(&mut self.phone);
             self.app.present(&mut self.phone).unwrap();
         }
 
-        fn press(&mut self, what: &str) {
+        pub fn press(&mut self, what: &str) {
             let parent = |node| self.app.live.views.parent(node);
             let tap = self.phone.window.press(what, "", parent).expect(what);
             self.deliver(&tap);
@@ -700,12 +718,12 @@ pub mod tests {
             self.deliver(&typed);
         }
 
-        fn shows(&self, what: &str) -> bool {
+        pub fn shows(&self, what: &str) -> bool {
             self.phone.window.shows(what)
         }
 
         /// Answers the oldest call, which has to be this one, through the same bytes as Kotlin.
-        fn answers(&mut self, effect: &str, results: &[Value]) -> Vec<Value> {
+        pub fn answers(&mut self, effect: &str, results: &[Value]) -> Vec<Value> {
             let (call, name, inputs) = self.phone.calls.remove(0);
             assert_eq!(name, effect);
             self.hear(read(&answer(call, results)).unwrap());

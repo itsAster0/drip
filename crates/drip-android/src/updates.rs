@@ -52,6 +52,8 @@ pub struct Running {
     made_for: String,
     is_new: bool,
     step: Step,
+    /// When the user opened the app. `None` while it only works for a job.
+    opened: Option<Duration>,
     /// The start is known to have ended well.
     well: bool,
     /// When something that went wrong is tried again.
@@ -72,9 +74,11 @@ enum Step {
 }
 
 impl Running {
-    /// Picks what runs, and gives its module. No other engine may still work with this folder.
+    /// Picks what runs, and gives its module. No other engine may still work with this folder. Without a `screen`, how it goes says
+    /// nothing about the release until [`Running::opens`].
     pub fn start(
         inside: Inside,
+        screen: bool,
         say: &mut dyn FnMut(&Say),
     ) -> Result<(Option<Self>, Vec<u8>), String> {
         let list = List::decode(&inside.list);
@@ -88,7 +92,12 @@ impl Running {
         let mut held = lock(&updates);
         // A download that is on its way is over. The next look goes on where it was.
         *held = None;
-        let started = Releases::start(&inside.folder, list, inside.second, inside.verify);
+        let start = if screen {
+            Releases::start
+        } else {
+            Releases::start_unseen
+        };
+        let started = start(&inside.folder, list, inside.second, inside.verify);
         let (releases, release) = match started {
             Ok(started) => started,
             Err(why) => {
@@ -115,6 +124,7 @@ impl Running {
             made_for,
             is_new,
             step: Step::Nothing,
+            opened: screen.then_some(Duration::ZERO),
             well: false,
             again: Duration::ZERO,
             trouble: String::new(),
@@ -144,6 +154,16 @@ impl Running {
         self.is_new
     }
 
+    /// The user opens the app, `now` after a start for a job.
+    pub fn opens(&mut self, now: Duration) {
+        if self.opened.is_none() {
+            self.opened = Some(now);
+            if let Some(updates) = lock(&self.updates).as_mut() {
+                updates.releases.opens();
+            }
+        }
+    }
+
     /// The renderer has the first screen. It says when the user can see it.
     pub fn given(&mut self, say: &mut dyn FnMut(&Say)) {
         if self.step == Step::Nothing {
@@ -160,7 +180,7 @@ impl Running {
 
     /// Does what is due, `now` after the start. When the release has become good, this gives the saved values that may leave the phone.
     pub fn works(&mut self, now: Duration, say: &mut dyn FnMut(&Say)) -> Option<BTreeSet<String>> {
-        let is_well = now >= WELL && !self.well;
+        let is_well = now >= self.opened? + WELL && !self.well;
         if now < self.again || self.step != Step::Drawn && !is_well {
             return None;
         }
@@ -201,10 +221,11 @@ impl Running {
 
     /// How long nothing is due. `None` is for ever.
     pub fn rests(&self, now: Duration) -> Option<Duration> {
+        let opened = self.opened?;
         let due = if self.step == Step::Drawn {
             self.again
         } else if !self.well {
-            self.again.max(WELL)
+            self.again.max(opened + WELL)
         } else {
             return None;
         };
@@ -213,7 +234,7 @@ impl Running {
 
     /// The app can't be seen any more, or the user has left it. So this start was no crash, whatever happens from here on.
     pub fn went_well(&mut self, say: &mut dyn FnMut(&Say)) {
-        if self.well {
+        if self.well || self.opened.is_none() {
             return;
         }
         let ended = lock(&self.updates)
@@ -291,8 +312,10 @@ pub fn came(folder: &Path, look: i64) -> Result<Wants, String> {
 mod tests {
     use super::*;
     use crate::Plugins;
-    use crate::app::tests::{Test, module};
+    use crate::app::jobs::tests::MORE;
+    use crate::app::tests::{Test, module_with};
     use crate::engine::{Came, Inbox, Phone, Runs, run};
+    use crate::values::tests::job as job_news;
     use drip_engine::layout::Measure;
     use drip_engine::release::{File, Key, Want, join, list_path};
     use drip_engine::saved::{Folders, ToyVault};
@@ -318,7 +341,7 @@ mod tests {
     struct Made(List, Vec<u8>);
 
     fn release(number: u64, text: &str) -> Made {
-        let module = module(text);
+        let module = module_with(text, MORE);
         let mut list = List {
             app: "in.example".into(),
             number,
@@ -406,6 +429,18 @@ mod tests {
             draws: bool,
             acts: impl FnOnce(&Inbox, &Receiver<String>),
         ) -> (Result<(), String>, Test) {
+            self.starts(app, draws, vec![Came::Event(Window::begins())], acts)
+        }
+
+        /// The same, with what the engine finds when it begins. With a job first, it has no screen.
+        fn starts(
+            &self,
+            app: &Made,
+            draws: bool,
+            first: Vec<Came>,
+            acts: impl FnOnce(&Inbox, &Receiver<String>),
+        ) -> (Result<(), String>, Test) {
+            let screen = matches!(first[..], [Came::Event(_), ..]);
             let (shown, screens) = channel();
             let inbox = Arc::new(Inbox::default());
             let mut phone = Hears {
@@ -414,14 +449,24 @@ mod tests {
                 inbox: inbox.clone(),
                 draws,
             };
-            inbox.send(Came::Event(Window::begins()));
+            for came in first {
+                inbox.send(came);
+            }
             let files = self.0.join("saved");
             let ended = std::thread::scope(|scope| {
                 let engine = scope.spawn(|| {
                     let folders = Folders::one(&files);
                     let runs = Runs::Releases(self.inside(app));
                     let vault = ToyVault::default();
-                    run(&inbox, runs, &folders, vault, Plugins::new, &mut phone)
+                    run(
+                        &inbox,
+                        runs,
+                        screen,
+                        &folders,
+                        vault,
+                        Plugins::new,
+                        &mut phone,
+                    )
                 });
                 // Also when `acts` finds a mistake, or else the engine would go on for ever.
                 let closes = Closes(&inbox);
@@ -605,6 +650,61 @@ mod tests {
         place.shows(&app, "three 80");
     }
 
+    /// It counts what its job did, and has a bug in the job when it's told to.
+    fn works(name: &str, more: &str) -> String {
+        format!(
+            r#"
+            use more
+            saved done = 0
+            job Count(every: 1h) {{ done += 1  {more} }}
+            screen Home() {{ text("{name} {{done}}") }}
+            fn main() {{ open(Home()) }}
+            "#
+        )
+    }
+
+    #[test]
+    fn a_job_neither_tries_a_release_nor_undoes_one() {
+        let place = Place::new("jobs");
+        let app = release(1, &works("one", ""));
+        let job = |app: &Made, number: u64, why: Option<&str>| {
+            let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
+            let (ended, test) = place.starts(app, true, first, |_, _| {});
+            assert_eq!(ended, Ok(()));
+            assert_eq!(test.releases, [(number, false)]);
+            assert_eq!((test.blocks, test.firsts), (0, 0));
+            assert_eq!(test.worked, [(7, why.map(str::to_owned))]);
+        };
+        job(&app, 1, None);
+        place.shows(&app, "one 1");
+        let bug = release(2, &works("two", "let all: [int] = []  done = all[done]"));
+        assert_eq!(place.brings(&bug), Ok(Wants::Ready));
+        job(&app, 1, None);
+        place.shows(&app, "two 2");
+        // The app itself works, so no number of bad jobs undoes it.
+        for _ in 0..5 {
+            job(&app, 2, Some("a bug"));
+        }
+        place.shows(&app, "two 2");
+    }
+
+    #[test]
+    fn a_job_goes_on_when_the_app_opens() {
+        let place = Place::new("opens");
+        let app = release(1, &works("one", "wait(300ms)  done += 10"));
+        let first = vec![Came::News(job_news(7, "main.Count", 60_000))];
+        let (ended, test) = place.starts(&app, true, first, |inbox, screens| {
+            inbox.send(Came::News(vec![7]));
+            inbox.send(Came::Event(Window::begins()));
+            sees(screens, "one 1");
+            sees(screens, "one 11");
+            // The engine stays, because it has a screen now.
+            assert!(inbox.send(Came::News(vec![2])));
+        });
+        assert_eq!((ended, test.firsts), (Ok(()), 1));
+        assert_eq!(test.worked, [(7, None)]);
+    }
+
     #[test]
     fn a_start_ends_well_after_ten_seconds() {
         let place = Place::new("well");
@@ -618,7 +718,7 @@ mod tests {
             names.filter(|it| it.ends_with(".starts")).count()
         };
         let start = || {
-            let (running, _) = Running::start(place.inside(&app), &mut |_| {}).unwrap();
+            let (running, _) = Running::start(place.inside(&app), true, &mut |_| {}).unwrap();
             running.unwrap()
         };
         let mut running = start();
@@ -634,6 +734,15 @@ mod tests {
         drop(busy);
         running.works(WELL + BUSY, &mut |_| {});
         assert_eq!((starts(), running.rests(WELL + BUSY)), (0, None));
+        // One that began for a job counts from when the user came.
+        let (running, _) = Running::start(place.inside(&app), false, &mut |_| {}).unwrap();
+        let mut running = running.unwrap();
+        running.works(WELL, &mut |_| {});
+        assert_eq!((starts(), running.rests(WELL)), (0, None));
+        running.opens(WELL);
+        assert_eq!((starts(), running.rests(WELL)), (1, Some(WELL)));
+        running.works(WELL * 2, &mut |_| {});
+        assert_eq!((starts(), running.rests(WELL * 2)), (0, None));
     }
 
     #[test]
@@ -689,7 +798,7 @@ mod tests {
     fn a_list_of_another_module_is_refused() {
         let place = Place::new("other");
         let mut app = release(1, COUNTS);
-        app.1 = module(ADDS);
+        app.1 = module_with(ADDS, "");
         let (ended, _) = place.runs(&app, true, |_, _| {});
         assert!(ended.unwrap_err().contains("isn't the one of its list"));
     }
