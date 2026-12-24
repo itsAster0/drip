@@ -16,6 +16,29 @@ pub struct Window {
     pub screen: Screen,
 }
 
+/// A text on the screen, and the sites of the calls that drew it: [`Views::sites`](crate::live::Views::sites).
+pub struct Text {
+    pub text: String,
+    pub sites: Vec<i64>,
+}
+
+/// What a test saw of its screen last, for the message when it fails.
+#[derive(Default)]
+pub struct Seen {
+    /// `None` while no screen is open.
+    pub texts: Option<Vec<Text>>,
+    pub missed: Option<Missed>,
+}
+
+/// A `press` or a `write` that found nothing.
+pub struct Missed {
+    pub types: bool,
+    pub what: String,
+    pub by: String,
+    /// What it could have found.
+    pub among: Vec<Text>,
+}
+
 /// Letters of a fixed size. Lines break between words, and inside one that is too long.
 pub struct Letters;
 
@@ -106,6 +129,41 @@ impl Window {
     /// Takes over what `present` gave.
     pub fn apply(&mut self, bytes: &[u8]) -> Result<(), Mistake> {
         self.screen.apply(bytes)
+    }
+
+    /// All that can be read, in the order of reading, and which node shows it.
+    pub fn texts(&self) -> Vec<(Id, String)> {
+        self.reading(|id| text(&self.screen.nodes[&id]))
+    }
+
+    /// What `press` or `write` finds something by.
+    pub fn finds(&self, types: bool) -> Vec<(Id, String)> {
+        let is_field = |id: Id| {
+            let content = &self.screen.nodes[&id].content;
+            matches!(content, Some(Content::Input(input)) if input.on)
+        };
+        let mut found = self.reading(|id| {
+            let node = &self.screen.nodes[&id];
+            let is = if types {
+                is_field(id)
+            } else {
+                self.hears(id).is_some()
+            };
+            let label = Some(&node.says.label).filter(|it| !it.is_empty());
+            text(node).or(label.cloned()).filter(|_| is)
+        });
+        // A button says to a screen reader what it shows.
+        found.dedup_by(|a, b| a.1 == b.1 && self.hears(a.0) == self.hears(b.0));
+        found
+    }
+
+    fn reading(&self, says: impl Fn(Id) -> Option<String>) -> Vec<(Id, String)> {
+        let (mut found, mut left) = (vec![], vec![WINDOW]);
+        while let Some(id) = left.pop() {
+            found.extend(says(id).filter(|it| !it.is_empty()).map(|it| (id, it)));
+            left.extend(self.screen.nodes[&id].kids.iter().rev());
+        }
+        found
     }
 
     /// Whether a text that is there has this in it.

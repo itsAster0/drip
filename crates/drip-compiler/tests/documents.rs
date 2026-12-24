@@ -5,7 +5,7 @@
 
 use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, Why, build_to_run, check, format, read, read_fragment};
+use drip_compiler::{Looked, Source, Why, build_to_run, check, format, read, read_fragment};
 use drip_vm::Limits;
 use live::{MadeUp, Outcome};
 use std::collections::BTreeSet;
@@ -228,9 +228,13 @@ fn run(app: &App) -> (usize, String) {
         };
         match built.failed(id, &results).map(|(_, why)| why) {
             None => passed += 1,
-            Some(Why::False) => wrong += &format!("{name}: a check is false\n"),
             Some(Why::Error(message)) => wrong += &format!("{name}: {message}\n"),
-            Some(Why::Sides(left, right)) => wrong += &format!("{name}: {left} == {right}\n"),
+            Some(Why::Check(halves)) => {
+                wrong += &match &halves[0].looked {
+                    Looked::Sides(left, right) => format!("{name}: {left} == {right}\n"),
+                    _ => format!("{name}: a check is false\n"),
+                };
+            }
         }
     }
     (passed, wrong)

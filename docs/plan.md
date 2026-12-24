@@ -175,8 +175,9 @@ saving leaves either all of an event's changes or none.
 - [ ] Texts of different sizes in a row on one line of writing
 - [x] `measure`, `present` and `deliver`, and the renderer for tests
 - [ ] `drip show`, a screen as text. The ten tasks had screens already when they were [tried](#5-from-source-to-running)
-- [ ] A failed test of a screen shows the line and branch behind a text, the order of the effects, and why a late answer was
-      used or dropped. Only while developing
+- [x] A failed test of a screen shows its texts, each with the line behind it, and the one that is most like what was looked for
+- [ ] It also shows the order of the effects, and why a late answer was used or dropped. An answered effect is a plain function in a test, so
+      nothing outside sees it yet
 - [x] The kit in Drip: switch, sheet, tabs and the others
 - [ ] Headers that stay in a list, and pull to refresh
 - [x] [Texts in several languages](languages.md): `tr`, the files, `show` for numbers and dates, `Language.use`

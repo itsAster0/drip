@@ -303,6 +303,44 @@ impl Views {
         self.tree.as_ref()?.parent(node)
     }
 
+    /// The sites of the calls that drew a node: of its part, and of each view around that. For messages about a screen.
+    pub fn sites(&self, mut node: Id) -> Vec<i64> {
+        let mut sites = vec![];
+        let views = || {
+            (0..)
+                .zip(&self.all)
+                .filter_map(|(v, it)| Some((v, it.as_ref()?)))
+        };
+        let mut at = loop {
+            let part = views().find_map(|(v, view)| {
+                let part = view.parts.iter().find(|it| it.node == node)?;
+                Some((v, part.site))
+            });
+            match (part, self.parent(node)) {
+                (Some((v, site)), _) => {
+                    sites.push(site);
+                    break v;
+                }
+                (None, Some(parent)) => node = parent,
+                (None, None) => return sites,
+            }
+        };
+        while self.view(at).parent != NONE {
+            let parent = self.view(at).parent;
+            let told = self.view(parent).parts.iter().find(|it| match it.means {
+                Means::View => it.of == at,
+                Means::List if it.of != NONE => {
+                    let rows = self.rows(it.of);
+                    (0..rows.len()).any(|row| rows.view(row) == at)
+                }
+                _ => false,
+            });
+            sites.extend(told.map(|it| it.site));
+            at = parent;
+        }
+        sites
+    }
+
     /// Something is about to change, or a scope opens or closes.
     pub(super) fn change(&mut self, cell: Cell) {
         if !self.screens.is_empty() {

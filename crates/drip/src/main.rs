@@ -8,6 +8,7 @@ mod lists;
 mod live;
 mod release;
 mod run;
+mod seen;
 mod texts;
 
 use app::{App, load};

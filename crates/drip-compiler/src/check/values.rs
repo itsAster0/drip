@@ -132,6 +132,9 @@ impl<'a> Checker<'a> {
         self.learn(want, &value.ty);
         let (want, got) = (self.known(want), self.known(&value.ty));
         let value = Expr { ty: got, ..value };
+        if matches!(want, Type::Private(_)) && !value.ty.open().1 {
+            self.plain.insert((self.ctx.file, value.span));
+        }
         match self.convert(value, &want) {
             Ok(value) => value,
             Err(value) => {

@@ -165,6 +165,8 @@ pub(crate) struct Checker<'a> {
     pub words: Vec<Words>,
     pub picks: Vec<(usize, Span, String)>,
     pub fills: bool,
+    /// See [`App::plain`].
+    pub plain: HashSet<(usize, Span)>,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
 }
@@ -207,6 +209,7 @@ pub fn check(sources: &[Source]) -> Checked {
         words: checker.words,
         picks: checker.picks,
         fills: checker.fills,
+        plain: checker.plain,
         languages: vec![],
     };
     Checked {
@@ -302,6 +305,7 @@ impl<'a> Checker<'a> {
             rows: vec![],
             words: vec![],
             picks: vec![],
+            plain: HashSet::new(),
             fills: false,
             acts: does::Acts::default(),
             probe: None,

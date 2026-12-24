@@ -3,8 +3,11 @@
 use crate::app::{App, load};
 use crate::count;
 use crate::live::{self, MadeUp, Outcome, Time};
+use crate::seen;
+use drip_code::Bug;
 use drip_compiler::typed::{self, DeclKind, Id};
-use drip_compiler::{Built, Error, Lines, Spot, Why, build_for, build_to_run, show_place};
+use drip_compiler::{Built, Error, Lines, Looked, Spot, Why, build_for, build_to_run, show_place};
+use drip_engine::window::Seen;
 use drip_vm::{Failure, Limits};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
@@ -248,7 +251,9 @@ pub fn test(files: &[&String]) -> bool {
             }
             let mut time = MadeUp { left: PAUSES };
             let start = &built.runs[at].start;
-            let outcome = live::run(built.module.clone(), start, LIMITS, &mut time);
+            let mut seen = Seen::default();
+            let module = built.module.clone();
+            let outcome = live::run_seen(module, start, LIMITS, &mut time, &mut seen);
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,
@@ -261,8 +266,13 @@ pub fn test(files: &[&String]) -> bool {
             failed += 1;
             println!("failed: {name}");
             match (outcome, wrong) {
-                (_, Some((place, why))) => show_failed(app, place, &why),
-                (Outcome::Bug(failure), _) => show_bug(app, &built, &failure),
+                (_, Some((place, why))) => show_failed(app, &built, place, &why, &seen),
+                (Outcome::Bug(failure), _) => {
+                    show_bug(app, &built, &failure);
+                    if matches!(failure.bug, Bug::Stop(_)) {
+                        print!("{}", seen::missed(app, &built, &seen));
+                    }
+                }
                 (outcome, _) => println!("{}", why_not(&outcome)),
             }
         }
@@ -277,15 +287,21 @@ pub fn test(files: &[&String]) -> bool {
     good && failed + not_yet == 0
 }
 
-fn show_failed(app: &App, place: Spot, why: &Why) {
-    match why {
-        Why::False => show_at(app, place, "This is false"),
-        Why::Error(message) => show_at(app, place, &format!("It ended with an error: {message}")),
-        Why::Sides(left, right) => {
-            show_at(app, place, "This is false");
+fn show_failed(app: &App, built: &Built, place: Spot, why: &Why, seen: &Seen) {
+    let halves = match why {
+        Why::Error(message) => {
+            return show_at(app, place, &format!("It ended with an error: {message}"));
+        }
+        Why::Check(halves) => halves,
+    };
+    for half in halves {
+        let was = if half.was { "true" } else { "false" };
+        show_at(app, half.place, &format!("This is {was}"));
+        if let Looked::Sides(left, right) = &half.looked {
             println!("  Left:  {left}");
             println!("  Right: {right}");
             // Two values that look the same differ only when there is a record in them.
+            let place = half.place;
             let code = &app.files[place.file].text[place.span.start..place.span.end];
             if left == right && left.contains('{') && code.contains(" == ") {
                 println!(
@@ -294,4 +310,5 @@ fn show_failed(app: &App, place: Spot, why: &Why) {
             }
         }
     }
+    print!("{}", seen::looked(app, built, seen, halves));
 }

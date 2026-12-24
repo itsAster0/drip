@@ -819,3 +819,199 @@ fn texts_writes_what_is_missing() {
     let (_, code, _) = drip("texts-none", &files[..1], &["texts", "app.drip"]);
     assert_eq!(code, 1);
 }
+
+const LOGINS: &str = r#"type Login { key id: text, name: text, code: private text }
+
+state logins = [
+  Login { id: "a", name: "Ada", code: "1234" }
+  Login { id: "b", name: "Bob", code: "99" }
+]
+state on = false
+
+view Row(login: Login) {
+  text(login.name)
+  text(login.code)
+  if login.name == "Ada" { text("{login.name} is an owner") }
+}
+
+screen Home() {
+  toggle(on, "Alarms") { new => on = new }
+  list(logins) { login => Row(login) }
+  button("Add one") { toast("Saved") }
+  input(value: "", hint: "Your name") { new => }
+}
+
+screen Long() {
+  for n in 0..20 { text("Line {n}") }
+  text("A text that goes on and on, until nobody wants to read it any more, and further")
+}
+"#;
+
+/// What `drip test` says of a test with this body.
+fn said(name: &str, body: &str) -> String {
+    let text = format!("{LOGINS}\ntest \"it\" {{\n  {body}\n}}\n");
+    let files = [("a.drip", &*text)];
+    let (_, code, shown) = drip(name, &files, &["test", "a.drip"]);
+    assert_eq!(code, 1, "{shown}");
+    let shown = shown.strip_prefix("failed: it\n").expect(&shown);
+    let end = "1 test: 0 passed, 1 failed\n";
+    shown.strip_suffix(end).expect(shown).to_string()
+}
+
+const SHOWN: &str = r#"    a.drip:16  "Alarms"
+    a.drip:10  "Ada"
+    a.drip:11  a private text
+    a.drip:12  "Ada is an owner"
+    a.drip:10  "Bob"
+    a.drip:11  a private text
+    a.drip:18  "Add one"
+    a.drip:19  "Your name"
+"#;
+
+#[test]
+fn a_failed_check_says_what_the_screen_showed() {
+    let got = said("seen", "open(Home())\n  check(shows(\"Eda\"))");
+    let want = format!(
+        r#"a.drip:29:3: This is false
+  29 |   check(shows("Eda"))
+     |   ^^^^^^^^^^^^^^^^^^^
+  The screen shows:
+{SHOWN}  Closest to "Eda": "Ada", from a.drip:10
+"#
+    );
+    assert_eq!(got, want);
+
+    let ends = [
+        // The one that has it, also as a part.
+        (
+            "open(Home())\n  check(!shows(\"owner\"))",
+            format!("{SHOWN}  \"owner\" is in \"Ada is an owner\", from a.drip:12\n"),
+        ),
+        (
+            "open(Home())\n  check(!shows(\"23\"))",
+            format!("{SHOWN}  \"23\" is in a private text, from a.drip:11\n"),
+        ),
+        // A private one is never the closest, and neither is one that has little in common.
+        ("open(Home())\n  check(shows(\"1235\"))", SHOWN.into()),
+        // It may have looked before.
+        (
+            "open(Home())\n  let there = shows(\"Eve\")\n  check(there)",
+            format!("  The screen shows:\n{SHOWN}"),
+        ),
+        (
+            "open(Home())\n  press(\"Add one\")\n  check(shows(\"Safed\"))",
+            "    a toast    \"Saved\"\n  Closest to \"Safed\": \"Saved\", from a toast\n".into(),
+        ),
+        (
+            "check(shows(\"Ada\"))",
+            "  No screen is open. A test opens one with `open(Home())`\n".into(),
+        ),
+        (
+            "open(Long())\n  check(shows(\"Line 21\") || shows(\"Any more\"))",
+            "    a.drip:23  \"Line 11\"\n    and 9 more\n  Closest to \"Line 21\": \"Line 1\", from a.drip:23\n  \
+             Closest to \"Any more\": \"A text that goes on and on, until nobody wants to read it any more, and further\", \
+             from a.drip:24\n"
+                .into(),
+        ),
+    ];
+    for (body, end) in ends {
+        let got = said("seen", body);
+        assert!(got.ends_with(&end), "{body}\n{got}");
+    }
+    // What didn't look at the screen says nothing of it.
+    let got = said("seen", "open(Home())\n  check(logins.len == 3)");
+    assert!(got.ends_with("  Left:  2\n  Right: 3\n"), "{got}");
+}
+
+#[test]
+fn a_failed_check_says_which_half_was_false() {
+    let heads = |body: &str| -> Vec<String> {
+        let got = said("halves", body);
+        let lines: Vec<&str> = got.lines().collect();
+        let marks = lines
+            .windows(3)
+            .filter(|it| it[2].contains("| ") && it[2].ends_with('^'));
+        let marked = marks.map(|it| {
+            let from = it[2].find('^').unwrap();
+            format!(
+                "{}: {}",
+                it[0].rsplit(' ').next().unwrap(),
+                &it[1][from..=it[2].rfind('^').unwrap()]
+            )
+        });
+        marked.collect()
+    };
+    let cases: [(&str, &[&str]); 9] = [
+        ("check(on)", &["false: check(on)"]),
+        ("check(!!on)", &["false: check(!!on)"]),
+        ("check(!on && on)", &["false: on"]),
+        ("check(on && !on)", &["false: on"]),
+        (
+            "check(!on && !(logins.len == 2))",
+            &["false: !(logins.len == 2)"],
+        ),
+        (
+            "check(on || logins.len > 2)",
+            &["false: on", "false: logins.len > 2"],
+        ),
+        (
+            "check(!(on || logins.len == 2))",
+            &["true: logins.len == 2"],
+        ),
+        (
+            "check(!(!on && logins.len == 2))",
+            &["true: !on", "true: logins.len == 2"],
+        ),
+        (
+            "check(!on && (on || on && !on || logins.len == 1))",
+            &["false: on", "false: on && !on", "false: logins.len == 1"],
+        ),
+    ];
+    for (body, want) in cases {
+        assert_eq!(heads(body), want, "{body}");
+    }
+    let got = said("halves", "check(!on && logins.len == 3)");
+    assert!(got.ends_with("  Left:  2\n  Right: 3\n"), "{got}");
+}
+
+#[test]
+fn a_failed_press_says_what_can_be_pressed() {
+    let can = r#"  These can be pressed:
+    a.drip:16  "Alarms"
+    a.drip:18  "Add one"
+    a.drip:19  "Your name"
+"#;
+    let cases = [
+        (
+            "press(\"Add\")",
+            format!("{can}  Closest to \"Add\": \"Add one\", from a.drip:18\n"),
+        ),
+        (
+            "press(\"Ada\")",
+            format!("{can}  \"Ada\" from a.drip:10 takes no tap\n"),
+        ),
+        (
+            "press(\"Add one\", by: \"Adda\")",
+            format!(
+                "  Nothing shows exactly \"Adda\". The screen shows:\n{SHOWN}  Closest to \"Adda\": \"Ada\", from a.drip:10\n"
+            ),
+        ),
+        (
+            "write(\"x\", by: \"Your nam\")",
+            format!(
+                "  Nothing shows exactly \"Your nam\". The screen shows:\n{SHOWN}  Closest to \"Your nam\": \"Your name\", from a.drip:19\n"
+            ),
+        ),
+    ];
+    for (does, end) in cases {
+        let got = said("missed", &format!("open(Home())\n  {does}"));
+        assert!(got.ends_with(&end), "{does}\n{got}");
+    }
+    let got = said("missed", "open(Long())\n  write(\"x\")");
+    assert!(
+        got.ends_with("  Nothing on the screen can be written into\n"),
+        "{got}"
+    );
+    let got = said("missed", "press(\"Add one\")");
+    assert!(got.contains("  No screen is open."), "{got}");
+}
