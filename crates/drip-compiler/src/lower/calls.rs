@@ -120,6 +120,14 @@ impl<'t> Lower<'t> {
         if self.is_language(id, "event") {
             return (self.event(call, span), Type::Bool);
         }
+        if self.is_language(id, "earlier") {
+            // It's over when the rest of the test begins.
+            return (vec![], Type::Nil);
+        }
+        if self.is_language(id, "older") {
+            self.older(call, span);
+            return (vec![], Type::Nil);
+        }
         if self.is_change(id) {
             self.change(call, id);
             return (vec![], Type::Nil);

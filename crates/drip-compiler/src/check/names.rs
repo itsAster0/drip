@@ -391,6 +391,8 @@ impl<'a> Checker<'a> {
             whens: id("Whens"),
             change: id("change"),
             own_event: id("event"),
+            earlier: id("earlier"),
+            older: id("older"),
             list_view: id("list"),
             drag: id("drag"),
             text: id("Text"),

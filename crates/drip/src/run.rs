@@ -252,8 +252,9 @@ pub fn test(files: &[&String]) -> bool {
             let mut time = MadeUp { left: PAUSES };
             let start = &built.runs[at].start;
             let mut seen = Seen::default();
-            let module = built.module.clone();
-            let outcome = live::run_seen(module, start, LIMITS, &mut time, &mut seen);
+            let earlier = &built.runs[at].earlier;
+            let module = &built.module;
+            let outcome = live::run_test(module, earlier, start, LIMITS, &mut time, &mut seen);
             let wrong = match &outcome {
                 Outcome::Gave(results) => built.failed(id, results),
                 _ => None,

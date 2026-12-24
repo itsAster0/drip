@@ -6,14 +6,17 @@
 use drip_code::Bug;
 use drip_compiler::typed::{App, DeclKind};
 use drip_compiler::{Looked, Source, Why, build_to_run, check, format, read, read_fragment};
+use drip_engine::window::Seen;
 use drip_vm::Limits;
 use live::{MadeUp, Outcome};
 use std::collections::BTreeSet;
 
+// Every test runs with its `earlier { }`, so the shorter `run` isn't used here.
+#[expect(dead_code)]
 #[path = "../../drip/src/live.rs"]
 mod live;
 
-const DOCUMENTS: [(&str, &str); 13] = [
+const DOCUMENTS: [(&str, &str); 14] = [
     ("README.md", include_str!("../../../README.md")),
     ("spec.md", include_str!("../../../docs/spec.md")),
     ("guide.md", include_str!("../../../docs/guide/guide.md")),
@@ -26,6 +29,7 @@ const DOCUMENTS: [(&str, &str); 13] = [
     ("looks.md", include_str!("../../../docs/guide/looks.md")),
     ("plugins.md", include_str!("../../../docs/guide/plugins.md")),
     ("tests.md", include_str!("../../../docs/guide/tests.md")),
+    ("release.md", include_str!("../../../docs/guide/release.md")),
     ("views.md", include_str!("../../../docs/views.md")),
 ];
 const EXAMPLES: [(&str, &str); 2] = [
@@ -202,11 +206,13 @@ fn run(app: &App) -> (usize, String) {
             }
             continue;
         }
-        let results = match live::run(
-            built.module.clone(),
+        let results = match live::run_test(
+            &built.module,
+            &built.runs[at].earlier,
             &built.runs[at].start,
             LIMITS,
             &mut MadeUp { left: 100_000 },
+            &mut Seen::default(),
         ) {
             Outcome::Gave(results) => results,
             Outcome::Bug(failure) => {

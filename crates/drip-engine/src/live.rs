@@ -24,6 +24,7 @@ use drip_code::border::{
 use drip_code::views::{Hears, Held, Told, open_in};
 use drip_code::{Checked, Of};
 use notes::{Last, Notes};
+pub use room::take_older;
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;

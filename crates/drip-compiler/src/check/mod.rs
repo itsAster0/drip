@@ -85,6 +85,8 @@ pub(crate) struct Known {
     pub change: Id,
     /// The function, not the type of what `on` waits for
     pub own_event: Id,
+    pub earlier: Id,
+    pub older: Id,
     pub list_view: Id,
     pub drag: Id,
     pub text: Id,

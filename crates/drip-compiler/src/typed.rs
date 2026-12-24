@@ -358,6 +358,33 @@ pub struct Body {
     pub block: Block,
 }
 
+impl Body {
+    /// Where each `earlier { }` that a test begins with is, and its block. `id` is that function.
+    pub(crate) fn earlier(&self, id: Id) -> impl Iterator<Item = (Span, &Block)> {
+        self.block.statements.iter().map_while(move |statement| {
+            let StmtKind::Expr {
+                value,
+                handler: None,
+            } = &statement.kind
+            else {
+                return None;
+            };
+            let ExprKind::Call(call) = &value.kind else {
+                return None;
+            };
+            let Some(Some(run)) = call.inputs.first() else {
+                return None;
+            };
+            match &run.kind {
+                ExprKind::Small { body, .. } if matches!(call.to, Target::Decl(to) if to == id) => {
+                    Some((value.span, body))
+                }
+                _ => None,
+            }
+        })
+    }
+}
+
 pub struct Local {
     pub name: String,
     pub span: Span,

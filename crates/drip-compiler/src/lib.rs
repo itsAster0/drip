@@ -41,6 +41,9 @@ pub const GAVE: &str = "gave";
 /// any more without time going by, and gives whether that event came to its end.
 pub const EVENT: &str = "event";
 
+/// The name of a `saved` that a test sets with `older` begins with this. Then come its name in the older release, a space and its type.
+pub const OLDER: &str = "older ";
+
 /// What was read. The tree is whole only when there are no errors.
 pub struct Read {
     pub file: tree::File,

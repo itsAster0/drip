@@ -863,6 +863,11 @@ pub fn event(run: () -> nil) -> bool {
   run()
   return true
 }
+/// What people did in an earlier start of the app, such as `earlier { add("Milk") }`. Then the app closed, and the test begins with what is
+/// saved. It comes first in a test. Two of them are two starts.
+pub fn earlier(run: () -> nil) { touched += 1 }
+/// In `earlier { }`: what an older release saved under a name that is gone now, such as `older("weekly", true)`.
+pub fn older<T: Save>(name: text, value: T) { touched += 1 }
 
 // Looks and themes.
 

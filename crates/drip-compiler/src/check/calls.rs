@@ -101,6 +101,11 @@ impl<'a> Checker<'a> {
                             "call the function as it is. A tap and an `on` are events already",
                         );
                     }
+                    if (id == self.known.earlier || id == self.known.older) && !self.ctx.test {
+                        let message = format!("`{name}` works only in a `test`");
+                        let fix = "to take a value along to a new name, write `saved new = false was old`";
+                        self.error("E081", span, message, fix);
+                    }
                     self.call_decl(id, None, args, block, hint, span, of.span)
                 }
                 Some(Found::Local(id)) => {

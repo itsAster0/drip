@@ -9,7 +9,7 @@ impl<'t> Lower<'t> {
     /// Something that was asked for by its declaration, and what its start is called.
     pub(super) fn root(&mut self, id: Id) -> (FuncId, String) {
         let func = match &self.app.decls[id].kind {
-            DeclKind::Test(_) => self.function(Key::Test(id)),
+            DeclKind::Test(_) => self.function(Key::Test(id, 0)),
             DeclKind::On(On { event, .. }) => match event {
                 Event::Effect(effect, at) => {
                     let effect_name = self.effect_name(*effect, *at);
@@ -65,9 +65,27 @@ impl<'t> Lower<'t> {
             }
             _ => return None,
         };
-        let func = self.function(Key::Run(id));
+        let func = self.function(Key::Run(id, 0));
         self.start_of(func, name.clone());
         Some((func, name))
+    }
+
+    /// The starts of each `earlier { }` of a test.
+    pub(super) fn earlier_starts(&mut self, id: Id) -> Vec<String> {
+        let DeclKind::Test(body) = &self.app.decls[id].kind else {
+            return vec![];
+        };
+        let all = body.earlier(self.names["earlier"][0]).count();
+        let run = self.function(Key::Run(id, 0));
+        let name = self.tables.starts[self.start_at[&run]].name.clone();
+        let start = |part| {
+            let func = self.function(Key::Run(id, part));
+            self.others.push(func);
+            let name = format!("{name} earlier {part}");
+            self.start_of(func, name.clone());
+            name
+        };
+        (1..=all).map(start).collect()
     }
 
     /// Every `on change` and `on every` of the app, which nothing from outside starts.
@@ -91,7 +109,7 @@ impl<'t> Lower<'t> {
         funcs
     }
 
-    pub(super) fn run_body(&mut self, id: FuncId, decl: Id) {
+    pub(super) fn run_body(&mut self, id: FuncId, decl: Id, part: usize) {
         self.start_own(id);
         self.gives(&Type::Nil);
         let given = match &self.app.decls[decl].kind {
@@ -107,7 +125,7 @@ impl<'t> Lower<'t> {
                 self.packed(slots, &result)
             }
             _ => {
-                let func = self.function(Key::Test(decl));
+                let func = self.function(Key::Test(decl, part));
                 // It's made before this one.
                 let report = self.reports[&decl].record;
                 let report = self.raw(Raw::Record(report));
@@ -393,6 +411,7 @@ impl<'t> Lower<'t> {
             Hidden::Changes(on) => self.changes_type(*on),
             Hidden::Count(_) | Hidden::Late(_) => Type::Int,
             Hidden::Event => Type::Fn([].into(), Type::Nil.into()),
+            Hidden::Older(_, ty) => ty.clone(),
             Hidden::View(id, local, keeps) => self.kept_type(*id, *local, keeps).0,
             Hidden::Answer(asked) => Type::maybe(self.asked_type(asked)),
         }
@@ -422,6 +441,11 @@ impl<'t> Lower<'t> {
             }
             Hidden::Late(asked) => (format!("time for {}", self.asked_name(asked)), None),
             Hidden::Event => ("event".into(), None),
+            // Two tests can give one name values of two types.
+            Hidden::Older(name, ty) => {
+                let means = self.types.means(ty, &mut vec![]);
+                (format!("{}{name} {means}", crate::OLDER), None)
+            }
             Hidden::View(id, local, keeps) => (self.kept_type(*id, *local, keeps).1, Some(*id)),
         };
         let heard = self.heard(state);
@@ -444,6 +468,9 @@ impl<'t> Lower<'t> {
         {
             saved = *own;
             after = restart.is_some().then(|| self.after_start(*id).0);
+        }
+        if let Hidden::Older(..) = state {
+            saved = Some(drip_code::Place::default());
         }
         if let Some(&at) = self.state_at.get(state) {
             return at;
@@ -512,6 +539,11 @@ impl<'t> Lower<'t> {
                 _ => unreachable!("only a `state` is one"),
             },
             Hidden::Last(decl) => self.last_value(*decl, &ty),
+            Hidden::Older(_, ty) => {
+                self.keep(self.state_at[state], ty);
+                // Nobody reads it before it's set.
+                self.zeros(ty)
+            }
             _ => self.zeros(&ty),
         };
         self.give(slots);
@@ -1202,6 +1234,23 @@ impl<'t> Lower<'t> {
         let func = self.function(Key::Event);
         self.start_of(func, crate::EVENT.into());
         self.ask(crate::EVENT.into(), vec![], &Type::Bool)
+    }
+
+    /// `older(name, value)` sets a `saved` whose name says what it's for. Between two starts of the test it gets its real one.
+    pub(super) fn older(&mut self, call: &'t Call, span: Span) {
+        let [Some(name), Some(value)] = &*call.inputs else {
+            return self.own_mistake(span, "an older value without a name");
+        };
+        let name = written(name).unwrap_or_default();
+        let name = if name.contains('.') {
+            name.into()
+        } else {
+            let file = &self.app.files[self.f.code.file].name;
+            format!("{file}.{name}")
+        };
+        let ty = self.ty(&call.of[0]);
+        let slots = self.expr_as(value, &ty);
+        self.write_state(&Hidden::Older(name.into(), ty), None, slots);
     }
 
     pub(super) fn event_body(&mut self, id: FuncId) {
