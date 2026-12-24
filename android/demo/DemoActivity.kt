@@ -20,7 +20,7 @@ import java.util.concurrent.CountDownLatch
 
 /**
  * Runs an app that `drip build` made. The extra `app` picks one from the assets, and without it that's `demo.drip`. One that `drip release`
- * made is a folder there, and gets updates.
+ * made is a folder there, and gets updates, from the address in the extra `server`.
  */
 class DemoActivity : Activity(), Phone {
     lateinit var renderer: Renderer
@@ -72,7 +72,7 @@ class DemoActivity : Activity(), Phone {
         val app = intent.getStringExtra("app") ?: "demo"
         when {
             old != null -> engine.attach(this)
-            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server, app) { Log.i("drip", it); looks += it }, this)
+            assets.list(app)!!.isNotEmpty() -> engine.start(Updates(this, server ?: intent.getStringExtra("server"), app) { Log.i("drip", it); looks += it }, this)
             else -> engine.start(assets.open(app).use { it.readBytes() }, this)
         }
         renderer.open()

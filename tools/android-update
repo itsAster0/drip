@@ -1,0 +1,91 @@
+#!/bin/sh
+# An update from end to end on the emulator: the app is a process of its own that is stopped, killed and crashed, the server is a folder of files
+# on this machine, and every release comes from `drip release`, with keys that tools/apk made for this. Run tools/apk before. Takes about a minute.
+set -eu
+cd "$(dirname "$0")/.."
+adb="${ANDROID_HOME:-$HOME/android}/platform-tools/adb -s emulator-5554"
+port=8187
+web=$(mktemp -d)/updates
+mkdir -p "$web"
+python3 tools/update-server "$web" $port &
+server=$!
+trap 'kill $server; $adb reverse --remove tcp:$port > /dev/null 2>&1 || true; rm -rf "$(dirname "$web")"' EXIT
+
+# What a server has after so many releases. The files come before the list that names them.
+puts() { cp -r out/test-assets/server/"$1"/files "$web"/ && cp -r out/test-assets/server/"$1"/. "$web"/; }
+starts() { $adb shell am start -W -n drip.demo/.DemoActivity --es app updates --es server "http://127.0.0.1:$port" > /dev/null; }
+stops() { $adb shell am force-stop drip.demo; }
+# Closes it as a user does: first the home screen, then away with it. Android tells the app about a second later that nobody sees it.
+leaves() {
+  $adb shell input keyevent KEYCODE_HOME
+  for _ in $(seq 40); do
+    if $adb shell dumpsys activity activities | grep -A40 "Hist .*drip.demo/.DemoActivity" | grep -m1 "state=" | grep -q "state=STOPPED"; then
+      sleep 0.3
+      stops
+      return
+    fi
+    sleep 0.1
+  done
+  wrong "the app never went to the background"
+}
+wrong() {
+  echo "WRONG: $1"
+  $adb logcat -d -s drip AndroidRuntime:E | tail -20
+  cat "$web.log"
+  exit 1
+}
+# Waits until the user can read this.
+sees() {
+  for _ in $(seq 20); do
+    $adb shell 'uiautomator dump /data/local/tmp/seen.xml > /dev/null 2>&1; cat /data/local/tmp/seen.xml; rm -f /data/local/tmp/seen.xml' > "$web.seen"
+    if grep -q "\"$1\"" "$web.seen"; then echo "  the user sees \"$1\""; return; fi
+  done
+  wrong "nobody sees \"$1\", but $(grep -o 'text="[^"]\{1,\}"' "$web.seen" | tr '\n' ' ')"
+}
+# Waits until the app says this about a look for an update.
+hears() {
+  for _ in $(seq 60); do
+    if $adb logcat -d -s drip:I | grep -q "$1"; then echo "  the app says \"$1\""; $adb logcat -c; return; fi
+    sleep 0.25
+  done
+  wrong "the app never says \"$1\""
+}
+
+$adb reverse tcp:$port tcp:$port > /dev/null
+$adb shell pm clear drip.demo > /dev/null
+$adb logcat -c
+
+echo "A server without an update"
+starts; sees "One 0"; hears "there is no update"
+
+echo "Release 2, and the phone stops in the middle of its file"
+puts 2; echo 4000 > "$web.stops"
+stops; starts; sees "One 0"
+for _ in $(seq 40); do grep -q "/files/" "$web.log" && break; sleep 0.25; done
+sleep 1; stops
+rm "$web.stops"
+starts; sees "One 0"; hears "an update is here for the next start"
+grep -q "/files/.* 4000$" "$web.log" || wrong "the download began again"
+echo "  the server was asked for the rest alone"
+leaves; starts; sees "Two 0"
+
+echo "Release 3 is broken and undoes itself"
+puts 3
+# It looked a moment ago, and only looks again because it was stopped without a word.
+stops; starts; sees "Two 0"; hears "an update is here for the next start"
+leaves; starts; sees "Two 0"
+bugs=$($adb logcat -d -s drip | grep -c "the app has no screen after a bug" || true)
+[ "$bugs" = 2 ] || wrong "release 3 was tried $bugs times and not twice"
+echo "  it was tried twice, and the user saw nothing of it"
+
+echo "Release 5 is good, and then its process crashes three times"
+puts 5
+stops; starts; sees "Two 0"; hears "an update is here for the next start"
+leaves
+for _ in 1 2 3; do
+  starts; sees "Five 0"
+  $adb shell am crash drip.demo
+  for _ in $(seq 20); do [ -z "$($adb shell pidof drip.demo)" ] && break; sleep 0.25; done
+done
+starts; sees "Two 0"; hears "no update: this release was tried here and didn't work"
+echo "All of it worked"

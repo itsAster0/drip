@@ -74,6 +74,7 @@ leaves the app without a screen and without anything that runs. `Phone.failed` h
 | `tools/apk`, `tools/apk release` | Builds the library, the demo and the tests, or the small demo. Needs `kotlinc`, a JDK and the Android SDK in `ANDROID_HOME` |
 | `tools/emulator` | Starts the emulator on a cloud machine |
 | `tools/android-test`, `tools/android-test scroll` | Runs the tests, or those with that in their name. It first takes back that the demo may use the camera |
+| `tools/android-update` | Updates the demo from a folder on this machine, stops it in the middle, and sends it two bad releases. Run `tools/apk` before |
 | `tools/android-bench` | Sizes and times. They compare versions, and don't say how fast a phone is |
 
 `am instrument -w -e part 1/2 drip.test/.Runner` runs one half of the tests, so two emulators can share the work.
