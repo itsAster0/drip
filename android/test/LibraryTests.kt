@@ -1,5 +1,6 @@
 package drip.test
 
+import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -123,6 +124,66 @@ val libraryTests: List<Pair<String, World.() -> Unit>> = listOf(
         tap(row)
         until("the tap") { "1 tap" in renderer.view.words() }
         same("1 tap", row(row.number).count)
+    },
+
+    "demo: no frame of a fling has a hole" to {
+        val list = main { renderer.view.parts().filterIsInstance<ScrollPart>().single() }
+        val began = SystemClock.uptimeMillis()
+        fun now() = SystemClock.uptimeMillis() - began
+        // The last ones, for the message when it goes wrong.
+        val log = java.util.concurrent.ConcurrentLinkedDeque<String>()
+        fun note(what: String) {
+            log += "${now()} $what"
+            while (log.size > 24) log.poll()
+        }
+        DemoActivity.watch = { what, bytes ->
+            val own = bytes.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            if (what == "block") {
+                note("block of ${own.remaining()} bytes")
+            } else if (own.get(0).toInt() == 4) {
+                note("scrolled ${own.getInt(9)}")
+            }
+        }
+        var frames = 0
+        var holes = 0
+        var since = 0L
+        var longest = 0L
+        var worst = 0
+        var story = ""
+        val watcher = android.view.ViewTreeObserver.OnPreDrawListener {
+            var top = Int.MAX_VALUE
+            var bottom = 0
+            for (i in 0 until list.childCount) list.getChildAt(i).let {
+                top = minOf(top, it.top)
+                bottom = maxOf(bottom, it.bottom)
+            }
+            // Between two rows and at both ends there is space that is meant.
+            val hole = maxOf(top - list.scrollY, list.scrollY + list.height - bottom) - 60
+            frames++
+            if (hole > 0) {
+                holes++
+                if (since == 0L) since = now()
+                longest = maxOf(longest, now() - since)
+                if (hole > worst) {
+                    worst = hole
+                    story = "at ${now()} the page is at ${list.scrollY}, ${list.height} tall, and has ${list.childCount} rows from $top to $bottom. Before: ${log.joinToString(", ")}"
+                }
+            } else {
+                since = 0
+            }
+            true
+        }
+        main { renderer.view.viewTreeObserver.addOnPreDrawListener(watcher) }
+        for (way in listOf(1, 1, 1, -1, -1)) {
+            val (from, to) = if (way > 0) 1900 to 700 else 900 to 2100
+            down(500, from)
+            move(500, from, 500, to, steps = 6, rest = false)
+            up(500, to)
+            Thread.sleep(900)
+        }
+        main { renderer.view.viewTreeObserver.removeOnPreDrawListener(watcher) }
+        android.util.Log.i("drip", "fling: $frames frames, $holes with a hole, the largest $worst pixels, the longest $longest ms")
+        check(holes == 0) { "$holes of $frames frames have a hole, for up to $longest ms and $worst pixels. $story" }
     },
 
     "demo: a tapped row is still tapped when it comes back" to {

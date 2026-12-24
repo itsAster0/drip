@@ -34,12 +34,16 @@ private fun settingsOf(name: String): Configuration.() -> Unit {
 class Runner : Instrumentation() {
     private var only = ""
 
+    /** How often each test runs, to find what only goes wrong once in a while. */
+    private var times = 1
+
     /** Answers what an app asks from its very first call on. */
     lateinit var vtop: Vtop
 
     override fun onCreate(arguments: Bundle) {
         super.onCreate(arguments)
         only = arguments.getString("only") ?: ""
+        times = arguments.getString("times")?.toInt() ?: 1
         start()
     }
 
@@ -47,7 +51,8 @@ class Runner : Instrumentation() {
         super.onStart()
         var failed = 0
         val report = StringBuilder()
-        val chosen = (tests + libraryTests + appTests).filter { only in it.first }
+        val some = (tests + libraryTests + appTests).filter { only in it.first }
+        val chosen = List(times) { some }.flatten()
         for ((name, test) in chosen) {
             var world: World? = null
             val began = SystemClock.uptimeMillis()
@@ -57,6 +62,7 @@ class Runner : Instrumentation() {
                 for (folder in targetContext.run { listOf(filesDir, noBackupFilesDir, cacheDir) }) File(folder, "saved").deleteRecursively()
                 drip.demo.DemoActivity.answers = vtop::answer
                 drip.demo.DemoActivity.troubles.clear()
+                drip.demo.DemoActivity.watch = null
                 drip.demo.DemoActivity.settings = settingsOf(name)
                 world = World(this, name.substringBefore(":").substringBefore(",").takeIf { it in apps })
                 world.test()

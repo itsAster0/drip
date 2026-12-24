@@ -59,6 +59,7 @@ class DemoActivity : Activity(), Phone {
         this.bench = bench
         renderer = Renderer(this) { event ->
             bench?.heard(event)
+            watch?.invoke("event", event)
             engine.deliver(event)
         }
         val app = intent.getStringExtra("app") ?: "demo"
@@ -76,7 +77,11 @@ class DemoActivity : Activity(), Phone {
         return engine
     }
 
-    override fun present(changes: ByteBuffer) = bench?.present(renderer, changes) ?: renderer.present(changes)
+    override fun present(changes: ByteBuffer) {
+        watch?.invoke("block", changes)
+        bench?.present(renderer, changes) ?: renderer.present(changes)
+    }
+
     override fun measure(questions: ByteBuffer) = renderer.measure(questions)
 
     override fun asked(call: Long, effect: String, inputs: List<Any?>) {
@@ -147,6 +152,10 @@ class DemoActivity : Activity(), Phone {
     companion object {
         @Volatile
         var answers: Answers? = null
+
+        /** Sees every event and every block, each on its own thread. The position of the bytes stays. */
+        @Volatile
+        var watch: ((what: String, bytes: ByteBuffer) -> Unit)? = null
 
         /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
         var settings: (Configuration.() -> Unit)? = null
