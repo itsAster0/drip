@@ -213,6 +213,15 @@ pub(crate) fn mistakes(app: &App, views_asked: &[(usize, Span, Id)]) -> Vec<Erro
     all
 }
 
+/// `Camera.scan`
+pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
+    let decl = &typed.decls[effect];
+    match &decl.kind {
+        DeclKind::Effect { calls, .. } => format!("{}.{}", decl.name, calls[part].name),
+        _ => decl.name.clone(),
+    }
+}
+
 fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
     Error {
         code: "E094",

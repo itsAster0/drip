@@ -798,6 +798,36 @@ pub effect Random {
   num() -> num
 }
 
+// What the user has to allow.
+
+/// `Blocked`: Android doesn't ask any more, because the user said no before. Only its settings help.
+pub enum Access { Allowed, NotYet, Blocked }
+/// Each takes the function of an effect, as in `Permission.state(Camera.scan)`.
+pub effect Permission {
+  state(of: text) -> Access
+  /// Shows Android's question when it's `.NotYet`, and says whether it's allowed now.
+  ask(of: text) -> bool
+  /// Shows what Android has about this app, and goes on when the user is back.
+  open_settings() -> nil
+}
+/// What is needed: `name` is as in the script, such as `Camera.scan`.
+pub type Want { name: text, blocked: bool }
+/// Comes before Android's question. A plugin that answers it can show a screen. With `false` the call fails with `.Denied`.
+pub effect Reason { explain(want: Want) -> bool }
+answer Reason { explain(want: Want) -> bool { true } }
+/// The build puts it before each call that needs the user's yes. `of` is what the phone calls it.
+fn permission_for(of: text, name: text) -> nil! {
+  if Permission.state(of) != .Allowed { permission_from_user(of, name) else fail }
+}
+/// One question at a time. A second call for the same gets the answer of the first.
+single fn permission_from_user(of: text, name: text) -> nil! {
+  let before = Permission.state(of)
+  if before == .Allowed { return }
+  if !Reason.explain(Want { name, blocked: before == .Blocked }) { fail(.Denied) }
+  // The user may have been in the settings.
+  if Permission.state(of) != .Allowed && !Permission.ask(of) { fail(.Denied) }
+}
+
 // Events and screens.
 
 pub fn wait(time: duration) { Engine.wait() }

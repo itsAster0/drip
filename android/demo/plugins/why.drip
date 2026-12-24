@@ -1,0 +1,28 @@
+// An app's own screen before Android's question.
+answer Reason {
+  explain(want: Want) -> bool {
+    let yes = ask(WhyWeAsk(want)) else { return false }
+    return yes
+  }
+}
+
+screen WhyWeAsk(want: Want) -> bool {
+  let reasons = ["Lens.look": "To see what is in front of you"]
+
+  text(reasons[want.name] ?? want.name, .title)
+  if want.blocked {
+    button("Open settings", .main) {
+      Permission.open_settings()
+      back(true)
+    }
+  } else {
+    button("Continue", .main) { back(true) }
+  }
+  button("Not now") { back(false) }
+}
+
+test "a person who said no before gets to the settings" {
+  open(WhyWeAsk(Want { name: "Lens.look", blocked: true }))
+  check(shows("To see what is in front of you"))
+  check(!shows("Continue"))
+}

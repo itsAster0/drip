@@ -495,6 +495,12 @@ impl<'a> Checker<'a> {
                     result: result.clone(),
                 };
                 self.effect_needed(id, span);
+                let of_effect = self.decls[id].file == self.language
+                    && self.decls[id].name == "Permission"
+                    && self.ctx.file != self.language;
+                if let ([_], true) = (&*sig.inputs, of_effect) {
+                    return self.about_permission(Target::Effect(id, at), &sig, args, block, span);
+                }
                 let given = self.apply(&sig, None, args, block, hint, span);
                 call(Target::Effect(id, at), given, None, span)
             }
@@ -1553,6 +1559,41 @@ impl<'a> Checker<'a> {
             }
         };
         call(Target::Back, simple(Type::Nil, inputs), None, span)
+    }
+
+    /// `Permission.ask(Camera.scan)`: the function itself is the input, so that nobody asks for something with a wrong name.
+    fn about_permission(
+        &mut self,
+        to: Target,
+        sig: &Sig,
+        args: &'a [tree::Arg],
+        block: Option<&'a tree::Block>,
+        span: Span,
+    ) -> Expr {
+        let of = match (args, block) {
+            ([arg], None) if arg.name.is_none() => match self.subject(&arg.value) {
+                Some(of) => Some(of),
+                None => return wrong(span),
+            },
+            _ => None,
+        };
+        let Some(Expr {
+            kind: kind @ ExprKind::Fn(Target::Effect(..)),
+            span: at,
+            ..
+        }) = of
+        else {
+            let shown = &sig.shown;
+            self.error(
+                "E020",
+                span,
+                format!("`{shown}` takes the function of an effect"),
+                format!("write its name without `( )`, as in `{shown}(Camera.scan)`"),
+            );
+            return wrong(span);
+        };
+        let of = expr(kind, Type::Text, at);
+        call(to, simple(sig.result.clone(), vec![Some(of)]), None, span)
     }
 
     /// What `answer` and `calls` are about: a function, an effect or a source.

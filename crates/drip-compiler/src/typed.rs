@@ -82,6 +82,8 @@ pub struct App {
     pub(crate) fills: bool,
     /// Values that aren't private, where one that is would do as well. Their type says private.
     pub(crate) plain: HashSet<(usize, Span)>,
+    /// The functions of effects that need the user's yes, with what the phone calls that. The build fills it in.
+    pub asks_user: std::collections::HashMap<(Id, usize), String>,
     /// Filled in by [`crate::translate`].
     pub(crate) languages: Vec<Language>,
 }

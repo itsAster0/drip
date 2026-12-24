@@ -20,9 +20,12 @@ fn good(args: &[&str]) -> String {
 
 #[test]
 fn the_app_and_its_plugins_pass_their_own_tests() {
-    assert!(good(&["test", "main.drip"]).ends_with("3 tests passed\n"));
-    assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests passed\n"));
-    assert_eq!(good(&["check", "main.drip"]), "");
+    assert!(good(&["test", "main.drip"]).ends_with("3 tests: 3 passed\n"));
+    assert!(good(&["test", "plugins/html.drip"]).ends_with("5 tests: 5 passed\n"));
+    assert_eq!(
+        good(&["check", "main.drip"]),
+        "7 files checked, no mistakes\n"
+    );
 }
 
 #[test]

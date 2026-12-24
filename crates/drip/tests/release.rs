@@ -293,8 +293,11 @@ fn each_build_gets_the_release_that_fits() {
         asks.push((project.asks(&list), list.permissions.len()));
     }
     assert_eq!(asks[0], (vec!["http.Http.get a.com".to_string()], 1));
-    // Its other branch isn't there, and so it reaches no address either.
-    assert_eq!(asks[1], (vec!["camera.Camera.scan".to_string()], 1));
+    // Its other branch isn't there, and so it reaches no address either. The user has to allow the camera first.
+    let mut names = asks[1].clone();
+    names.0.sort();
+    let wanted = ["Permission.ask", "Permission.state", "camera.Camera.scan"];
+    assert_eq!(names, (wanted.map(String::from).to_vec(), 1));
 
     // The one for the new build is refused by a phone with the old one.
     let (mut phone, _) = project.phone("wrong", 1);
@@ -393,6 +396,41 @@ fn a_permission_is_never_missing_in_silence() {
     assert_eq!(project.look(&mut phone), Ok(Next::Nothing));
 }
 
+/// The call itself brings Android's question, so it needs a way to hear a no.
+#[test]
+fn what_the_user_can_refuse_has_to_be_able_to_fail() {
+    let project = Project::new("refused");
+    project.with_camera();
+    let effects = |script: &str| {
+        project.write("app.drip", script);
+        let (good, said) = project.drip(&["build", "app.drip", "out/app"]);
+        assert!(good, "{said}");
+        let module = drip_code::decode(&project.read("out/app")).unwrap();
+        let names = module.effects.into_iter().map(|it| it.name);
+        names.collect::<Vec<String>>()
+    };
+    let asks = effects(SCANNER);
+    for name in ["Permission.ask", "camera.Camera.scan"] {
+        assert!(asks.iter().any(|it| it == name), "{asks:?}");
+    }
+    // The web needs no yes.
+    let asks = effects(SCRIPT);
+    assert!(asks.iter().all(|it| !it.contains("Permission")), "{asks:?}");
+
+    project.write("app.drip", SCANNER);
+    let told = CAMERA.replace("  on code", "  focus(at: int)  on code");
+    project.write("plugins/camera/camera.drip", &told);
+    let all = NEEDS_CAMERA.replace("Camera.scan", "Camera");
+    project.write("plugins/camera/plugin.drip", &all);
+    let why = "plugins/camera/plugin.drip: line 2: the user can say no to android.permission.CAMERA, and `Camera.focus` has no way to fail\n  \
+               Fix: write a `!` after its result, or `-> nil!` when it has none\n";
+    assert_eq!(project.refused(), why);
+    assert_eq!(
+        project.drip(&["build", "app.drip", "out/app"]),
+        (false, why.into())
+    );
+}
+
 #[test]
 fn a_plugin_that_is_not_right_says_why() {
     let project = Project::new("plugin");
@@ -457,6 +495,31 @@ fn the_plugin_that_was_picked_does_the_work() {
         &format!("answer Http with http_other\n{SCRIPT}"),
     );
     assert!(project.refused().contains("android.permission.NFC"));
+
+    // The one that wasn't picked does something else too, so its lines for `Http` are only idle.
+    project.write("plugins/clip.drip", "pub effect Clip { copy() -> nil }\n");
+    project.write(
+        "plugins/http_other/http_other.drip",
+        "use http\nuse clip\nanswer Http\nanswer Clip\n",
+    );
+    project.write(
+        "plugins/http_other/native/ClipAnswer.kt",
+        "class ClipAnswer",
+    );
+    project.write(
+        "app.drip",
+        &format!("answer Http with http_android\n{SCRIPT}"),
+    );
+    project.release();
+    project.write(
+        "plugins/http_other/plugin.drip",
+        &nfc.replace("Http", "Http.got"),
+    );
+    assert!(
+        project
+            .refused()
+            .contains("nothing that is called `Http.got`")
+    );
 }
 
 /// A native view is in the app from the store, with the permissions that its plugin asks for it.

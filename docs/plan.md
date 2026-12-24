@@ -244,7 +244,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] Three [examples](native.md#examples) outside the engine: `http_android`, `html` and `share`. Pictures through a plugin
 - [x] The list of what an app build can do, `has` and `needs`, for effects. Parts and `needs` on a screen come with the screens
 - [x] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
-- [ ] Asking the user for permissions, with a screen that the app or a plugin can bring
+- [x] [Asking the user](design.md#asking-the-user) for permissions, with a screen that the app or a plugin can bring
 - [x] `drip release`, which decides between over the air and the store
 - [x] [Signed releases](release.md) that go back by themselves, on the phone's side and the computer's
 - [x] Two tries before a release counts as bad, going back after crashes, and a [second key](release.md#the-two-keys) for the day

@@ -728,7 +728,7 @@ account.balance = left                   // warning: worked out before the pause
 - `if has Camera.scan { } else { }` checks for it. Without one of these two, the build fails when a
   supported engine lacks the feature. `if has maps.map { }` does the same for a view of a plugin that shows a
   [native one](native.md#native-views).
-- The language brings only `App`, `Clock` and `Random`. `Http`, `Camera` and the rest come from [plugins](#plugins).
+- The language brings only `App`, `Clock` and `Random`, and `Permission` and `Reason` for [what the user has to allow](design.md#asking-the-user). `Http`, `Camera` and the rest come from [plugins](#plugins).
 
 ## Plugins
 

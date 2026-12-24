@@ -218,6 +218,7 @@ pub fn check(sources: &[Source]) -> Checked {
         picks: checker.picks,
         fills: checker.fills,
         plain: checker.plain,
+        asks_user: Default::default(),
         languages: vec![],
     };
     if good {

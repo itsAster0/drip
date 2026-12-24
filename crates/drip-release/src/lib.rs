@@ -21,7 +21,7 @@ use drip_engine::release::{
 };
 
 pub use manifest::{Manifest, line_for};
-pub use plugin::{Permission, Plugin};
+pub use plugin::{Permission, Plugin, asks_user};
 pub use sign::{Keys, verify};
 
 /// What an app build brings from the store.

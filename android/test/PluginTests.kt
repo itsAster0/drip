@@ -1,8 +1,12 @@
 package drip.test
 
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.Instrumentation.ActivityResult
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.view.accessibility.AccessibilityNodeInfo
 import drip.demo.DemoActivity
 import drip.plugin.App
 import drip.plugin.Kind
@@ -49,6 +53,16 @@ private class Script(world: World) : Outlet {
 }
 
 private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
+
+/** Presses a button of Android's own question. */
+private fun World.system(button: String) {
+    val id = "com.android.permissioncontroller:id/$button"
+    // Only then Android tells the names of the views.
+    runner.uiAutomation.serviceInfo = runner.uiAutomation.serviceInfo.apply { flags = flags or AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS }
+    fun found() = runner.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId(id)?.firstOrNull()
+    until("Android's $button") { found() != null }
+    check(found()!!.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "Android doesn't take the press on $button" }
+}
 
 /** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
 val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
@@ -164,6 +178,41 @@ val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
         } finally {
             runner.removeMonitor(monitor)
         }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+
+    "asks: a no, a last no and then a yes in Android's settings" to {
+        val camera = "android.permission.CAMERA"
+        check(activity.checkSelfPermission(camera) != PackageManager.PERMISSION_GRANTED) { "the camera is allowed already. tools/android-test takes it back first" }
+        fun state(words: String) {
+            press("State")
+            shows(words)
+        }
+        shows("nothing yet")
+        state("not yet")
+        // The app's own no comes before Android's question.
+        press("Look")
+        shows("To see what is in front of you")
+        press("Not now")
+        shows("no: true")
+        state("not yet")
+        repeat(2) { time ->
+            press("Look")
+            press("Continue")
+            system(if (time == 0) "permission_deny_button" else "permission_deny_and_dont_ask_again_button")
+            shows("no: true")
+            state(if (time == 0) "not yet" else "blocked")
+        }
+        // The user goes to the settings, which stand above the app, and allows it there.
+        press("Look")
+        press("Open settings")
+        until("the settings") { runner.uiAutomation.rootInActiveWindow?.packageName == "com.android.settings" }
+        runner.uiAutomation.grantRuntimePermission("drip.demo", camera)
+        runner.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+        shows("I can see")
+        state("allowed")
+        press("Look")
+        shows("I can see")
         same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
     },
 )

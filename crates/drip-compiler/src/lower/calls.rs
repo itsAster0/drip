@@ -7,7 +7,9 @@ use drip_code::views::number_of;
 
 /// Whether this function of the language does all it says in its body, also when it changes something or pauses.
 fn is_whole(name: &str) -> bool {
-    name.starts_with("language_") || ["timeout", "ends", "is_late"].contains(&name)
+    name.starts_with("language_")
+        || name.starts_with("permission_")
+        || ["timeout", "ends", "is_late"].contains(&name)
 }
 
 impl<'t> Lower<'t> {

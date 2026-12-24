@@ -104,6 +104,9 @@ class HttpAnswer(private val app: App) : Http {
 - **The engine asks before the plugin:** an address outside `needs` never reaches the plugin. The script gets `.Denied`, and the developer
   the address and the reason. Without a `T!` the task waits.
 
+A function that needs the user's yes, such as for the camera, is called [only after it](design.md#asking-the-user). So a plugin asks nobody, but
+the user can take the yes back at any time.
+
 ## Handles
 
 - **A function with a block opens something.** `call.done(Unit)` says that it's open. The script gets a handle, `Session`, and its `number` is
@@ -151,6 +154,7 @@ class Map(app: App) : PhoneView {
   it's another one. The part has the size that Drip gives it.
 - `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it. Until everybody has a build with the view,
   `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
+  The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
 - `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
 
 ## What comes later fits in here
