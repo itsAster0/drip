@@ -395,6 +395,21 @@ const FORMS: &[Form] = &[
         &["", ".split(", ").join(", ")"],
         |_, v| Ok(V::Text(parts(&v[0], &v[1]).join(text(&v[2])))),
     ),
+    // The characters after those of the text.
+    (
+        Type::Text,
+        &[Type::Text],
+        &["", ".codes().map(n => character(n + 1)).join(\"\")"],
+        |_, v| {
+            let next = |c| char::from_u32(u32::from(c) + 1).ok_or("Range");
+            let all: Result<String, _> = text(&v[0]).chars().map(next).collect();
+            all.map(V::Text)
+        },
+    ),
+    (Type::Int, &[Type::Text], &["", ".codes().sum()"], |_, v| {
+        let codes = text(&v[0]).chars().map(|c| i64::from(u32::from(c)));
+        whole(Some(codes.sum()))
+    }),
     (
         Type::Text,
         &[Type::Text, Type::Text],

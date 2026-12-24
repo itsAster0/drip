@@ -649,6 +649,14 @@ pub unsafe fn go<E: Engine, const EACH: bool>(
                         a!() = make!(heap.split(b!(), c!(), (*i).k as u16));
                         made!();
                     }),
+                    Do::CharT => {
+                        a!() = make!(heap.char_text(b!()));
+                        made!();
+                    }
+                    Do::CodesT => with_steps!(text_len!(b!()) / 512, {
+                        a!() = make!(heap.codes(b!(), (*i).k as u16));
+                        made!();
+                    }),
 
                     Do::GetS => {
                         let scope = if (*i).c == 1 { APP } else { b!() };

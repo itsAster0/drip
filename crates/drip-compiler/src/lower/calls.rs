@@ -337,6 +337,11 @@ impl<'t> Lower<'t> {
             }
             ("place_in", _) => vec![self.act(Op::FindT, Raw::Int, &slots)],
             ("slice", _) => vec![self.act(Op::CutT, Raw::Text, &slots)],
+            ("character", _) => vec![self.act(Op::CharT, Raw::Text, &slots)],
+            ("codes", _) => {
+                let int = self.raw(Raw::Int);
+                vec![self.act(Op::CodesT, Raw::List(int), &slots)]
+            }
             ("join", _) => vec![self.act(Op::JoinL, Raw::Text, &slots)],
             ("plus" | "minus", Some(ty)) => {
                 let with = if name == "plus" {

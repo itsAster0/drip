@@ -213,6 +213,8 @@ def Module.checkIns (m : Module) (f : Func) (pc : Nat) (i : Ins) : Bool :=
   | .FindT => a == some .int && b == some .text && c == some .text
   | .CutT => a == some .text && b == some .text && c == some .int && m.reg f (i.c.toNat + 1) == some .int
   | .SplitT => m.itemOf a == some .text && b == some .text && c == some .text
+  | .CharT => a == some .text && b == some .int
+  | .CodesT => m.itemOf a == some .int && b == some .text
 
   | .GetS | .SetS => 0 ≤ i.k && (i.op != .SetS || f.sets) && (match m.stateAt i.at with
     | some (state, types) => m.ofKind f i.b state.scope && m.checkSpan f i.a.toNat types types.size
@@ -260,7 +262,7 @@ def Module.waysOn (m : Module) (f : Func) (pc : Nat) (i : Ins) (st : States) : O
   match i.op with
   | .Int | .IntK | .Num | .Bool | .Text | .Nil | .NoRow | .NewL | .NewM => some [put]
   | .Move | .AddIK | .MulIK | .RemIK | .ToNum | .Floor | .Not | .Some | .GetF | .LenL | .SumF | .LenM | .LenT | .IntT
-  | .NumT => if isSet st b then some [put] else none
+  | .NumT | .CharT | .CodesT => if isSet st b then some [put] else none
   | .AddI | .SubI | .MulI | .DivI | .RemI | .AddN | .SubN | .MulN | .DivN | .RemN | .ScaleN
   | .EqI | .LtI | .LeI | .EqN | .LtN | .LeN | .EqT | .LtT | .EqR | .GetL | .GetLF | .KeyM | .Join | .JoinL | .FindT
   | .SplitT => if isSet st b && isSet st c then some [put] else none

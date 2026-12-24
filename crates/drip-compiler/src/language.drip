@@ -255,6 +255,10 @@ fn place_in(all: text, part: text) -> int { }
 pub fn has(self: text, part: text) -> bool { place_in(self, part) >= 0 }
 /// The characters from `from` to before `to`, which all have to be there.
 pub fn slice(self: text, from: int, to: int) -> text { }
+/// The number of each character, as Unicode has them: 97 for `a`. The quick way to go through a text.
+pub fn codes(self: text) -> [int] { }
+/// The character with this number, such as `character(2325)` for `क`. A number that no character has is a bug.
+pub fn character(code: int) -> text { }
 
 // Languages.
 

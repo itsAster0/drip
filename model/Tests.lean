@@ -56,7 +56,7 @@ def Drip.Of.bytes : Of → ByteArray
 
 def Drip.Module.bytes (m : Module) : ByteArray :=
   let ids (xs : Array UInt16) := many xs (number 2 ·.toNat)
-  "DRIP".toUTF8 ++ number 4 4 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
+  "DRIP".toUTF8 ++ number 4 5 ++ many m.types Ty.bytes ++ many m.records (fun r => text r.name ++ ids r.fields)
     ++ many m.scopes (fun s => text s.name ++ number 2 s.parent.toNat ++ ids s.key ++ flag s.many)
     ++ many m.states (fun s => number 2 s.scope.toNat ++ text s.name ++ text s.means
       ++ given s.saved (number 2 ·.toNat) ++ flag s.private ++ number 1 s.place.toNat
@@ -418,6 +418,20 @@ def tests : Array (String × ByteArray) := #[
   ("[\"\" \"\"]", about 15 1 1 #[i .SplitT 0 1 2]),
   ("[\"c3a9\" \"f09f9880\"]", about 15 2 0 #[i .SplitT 0 1 2]),
   ("[]", about 15 0 0 #[i .SplitT 0 1 2]),
+  (quoted "a", about 3 0 0 #[i .Int 3 (k := 97), i .CharT 0 3]),
+  (quoted "न", about 3 0 0 #[i .Int 3 (k := 2344), i .CharT 0 3]),
+  (quoted "😀", about 3 0 0 #[i .Int 3 (k := 128512), i .CharT 0 3]),
+  ("\"00\"", about 3 0 0 #[i .CharT 0 3]),
+  ("\"ed9fbf\"", about 3 0 0 #[i .Int 3 (k := 0xD7FF), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0xD800), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0xDFFF), i .CharT 0 3]),
+  ("\"ee8080\"", about 3 0 0 #[i .Int 3 (k := 0xE000), i .CharT 0 3]),
+  ("\"f48fbfbf\"", about 3 0 0 #[i .Int 3 (k := 0x10FFFF), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := 0x110000), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .Int 3 (k := -1), i .CharT 0 3]),
+  ("bug Range", about 3 0 0 #[i .IntK 3 (k := 0), i .CharT 0 3]),
+  ("[97 44 233 128512 44 44 98]", about 4 3 0 #[i .CodesT 0 1]),
+  ("[]", about 4 0 0 #[i .CodesT 0 1]),
   (quoted "a,,", one #[3] #[3, 15, 3] #[
     i .Text 0 (k := 1), i .Push 1 0, i .Text 2 (k := 4), i .Push 1 2, i .JoinL 0 1 2, ret]),
   (quoted "", one #[3] #[3, 15, 3] #[i .Text 2 (k := 4), i .JoinL 0 1 2, ret]),
@@ -506,6 +520,8 @@ def tests : Array (String × ByteArray) := #[
   ("refused", one #[] #[6, 0] #[i .GetLF 1 0 1, ret]),
   ("refused", one #[] #[13, 3, 0] #[i .SumF 1 0 (k := 1), ret]),
   ("refused", one #[] #[0, 3, 0] #[i .CutT 1 1 2, ret]),
+  ("refused", one #[] #[0, 3] #[i .CharT 0 1, ret]),
+  ("refused", one #[] #[15, 3] #[i .CodesT 0 1, ret]),
   ("refused", one #[] #[4, 10] #[i .Append 0 1, ret]),
   -- Shapes of functions
   ("none", input #[true] #[4] #[ret]),
@@ -717,7 +733,7 @@ def asking : List (String × ByteArray) := [
     scopes := #[{ name := "Account", parent := 0, key := #[0], many := true }]
     funcs := app.funcs.modify 0 fun f => { f with sets := false, code := #[i .Int 5, i .Open 4 (k := 1), ret] } }.bytes),
   ("asks", app.bytes),
-  ("refused", "DRIP".toUTF8 ++ number 4 3 ++ app.bytes.extract 8 app.bytes.size),
+  ("refused", "DRIP".toUTF8 ++ number 4 4 ++ app.bytes.extract 8 app.bytes.size),
   -- States: the register, its type, the scope, the table and the flag
   ("asks", does #[i .GetS 0, i .SetS 0]),
   ("asks", does #[i .GetS 0] (sets := false) (pauses := false)),

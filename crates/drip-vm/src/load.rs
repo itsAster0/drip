@@ -52,7 +52,7 @@ steps! {
     RemN ToNum Floor ScaleN MulAddN EqI LtI LeI EqN LtN LeN EqT LtT EqR Not Jump Back JumpIf JumpNot
     JumpLtI JumpLeI JumpLtIK Loop Some Nil JumpNil Call Ret Stop New NoRow GetF SetF NewL LenL GetL TryL
     GetLF Each SetL Push Insert Append RemoveL NewM LenM TryM SetM RemoveM KeyM Join JoinL LenT IntT NumT
-    FindT CutT SplitT GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
+    FindT CutT SplitT CharT CodesT GetS SetS KeyS Outer Current Open Close Ask Single Together Undo Quit
     Forget
 }
 
@@ -504,7 +504,7 @@ fn rewrite(mut ins: Ins, at: i32, func: &Accepted, version: &Version, heap: &Hea
             ins.k += heap.tables[record(ins.a)].first as i32;
         }
         // The empty list and map have no type of their own, and these make a new one from it.
-        Op::Push | Op::Insert | Op::Append | Op::SetM | Op::SplitT => {
+        Op::Push | Op::Insert | Op::Append | Op::SetM | Op::SplitT | Op::CodesT => {
             ins.k = version.types[ty(ins.a)].into();
         }
         Op::Text => {

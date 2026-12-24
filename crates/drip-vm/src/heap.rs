@@ -1092,7 +1092,7 @@ impl Heap {
 
     pub fn str(&self, text: u64) -> &str {
         // SAFETY: a text holds whole Unicode characters, as `Op::LenT` counts them: those of the module are a `String`, and
-        // every new one is made of others that are joined, or cut between two characters.
+        // every new one is made of others that are joined, or cut between two characters, or is written by Rust.
         unsafe { str::from_utf8_unchecked(&self.texts[text as usize]) }
     }
 
@@ -1164,6 +1164,38 @@ impl Heap {
             self.lists[to].items.push(part);
             start += len + step;
         }
+        Ok(to as u64)
+    }
+
+    /// The character with this number.
+    #[inline(never)]
+    pub fn char_text(&mut self, code: u64) -> Result<u64, Bug> {
+        // A number below 0 is a very large one here.
+        let code = u32::try_from(code).ok().and_then(char::from_u32);
+        let mut bytes = [0; 4];
+        let bytes = code.ok_or(Bug::Range)?.encode_utf8(&mut bytes).as_bytes();
+        self.new_text(bytes.len(), |_, text| text.extend_from_slice(bytes))
+    }
+
+    /// A list with the number of each character of `text`.
+    #[inline(never)]
+    pub fn codes(&mut self, text: u64, ty: u16) -> Result<u64, Bug> {
+        let count = self.text_len(text);
+        if count == 0 {
+            return Ok(0);
+        }
+        let event = Self::for_event(&mut self.budget, &self.marks.lists);
+        let to = self.place_list(event)?;
+        let mut items = self.budget.block(event, count)?;
+        // There is room for `count` of them. Without any longer character, the bytes are the numbers.
+        let bytes = &self.texts[text as usize][..];
+        if count == bytes.len() {
+            items.extend(bytes.iter().map(|&byte| u64::from(byte)));
+        } else {
+            items.extend(self.str(text).chars().map(|c| u64::from(u32::from(c))));
+        }
+        self.lists[to].items = items;
+        self.set_type(to, ty);
         Ok(to as u64)
     }
 

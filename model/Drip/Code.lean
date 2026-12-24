@@ -28,7 +28,7 @@ inductive Op where
   | New | NoRow | GetF | SetF
   | NewL | LenL | GetL | TryL | GetLF | Each | SumF | SetL | Push | Insert | Append | RemoveL
   | NewM | LenM | TryM | SetM | RemoveM | KeyM
-  | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT
+  | Join | JoinL | LenT | IntT | NumT | FindT | CutT | SplitT | CharT | CodesT
   | GetS | SetS | KeyS | Outer | Current | Open | Close
   | Ask | Single | Together | Undo | Quit | Forget
   deriving DecidableEq, Repr, Inhabited
@@ -46,7 +46,7 @@ def Op.all : Array Op := #[
   .New, .NoRow, .GetF, .SetF,
   .NewL, .LenL, .GetL, .TryL, .GetLF, .Each, .SumF, .SetL, .Push, .Insert, .Append, .RemoveL,
   .NewM, .LenM, .TryM, .SetM, .RemoveM, .KeyM,
-  .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT,
+  .Join, .JoinL, .LenT, .IntT, .NumT, .FindT, .CutT, .SplitT, .CharT, .CodesT,
   .GetS, .SetS, .KeyS, .Outer, .Current, .Open, .Close,
   .Ask, .Single, .Together, .Undo, .Quit, .Forget]
 

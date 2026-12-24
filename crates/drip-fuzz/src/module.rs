@@ -339,15 +339,16 @@ fn can_lend(m: &Module, t: u16) -> bool {
     matches!(inner, Type::List(_) | Type::Map(..))
 }
 
-/// At least one of each kind of type, a list of texts and one of records, and no entry twice.
+/// At least one of each kind of type, a list of texts, one of numbers and one of records, and no entry twice.
 fn tables(rng: &mut Rng, m: &mut Module) {
     let records = 1 + rng.below(3);
     m.types = vec![Type::Int, Type::Num, Type::Bool, Type::Text];
     m.types.extend((0..records).map(|r| Type::Record(r as u16)));
     // How many lists and maps are inside each other, which decides how long a value can get.
     let mut depth = vec![0; m.types.len()];
-    m.types.extend([Type::List(TEXT), Type::List(4)]);
-    depth.extend([1, 1]);
+    m.types
+        .extend([Type::List(TEXT), Type::List(INT), Type::List(4)]);
+    depth.extend([1, 1, 1]);
     for at in 0..3 + rng.below(6) {
         let inner = rng.below(m.types.len());
         let kind = if at < 3 { at } else { rng.below(3) };
@@ -365,9 +366,9 @@ fn tables(rng: &mut Rng, m: &mut Module) {
         if deep <= 3 && !m.types.contains(&t) {
             m.types.push(t);
             depth.push(deep);
-        } else if at < 2 {
-            // The first two are always there, also when the type inside is too deep.
-            let usual = [Type::List(INT), Type::Map(TEXT, INT)][at];
+        } else if at == 1 {
+            // There is always a map, also when the type inside is too deep.
+            let usual = Type::Map(TEXT, INT);
             if !m.types.contains(&usual) {
                 m.types.push(usual);
                 depth.push(1);
@@ -1077,7 +1078,7 @@ impl<'a> Body<'a> {
 
     fn text(&mut self) {
         let (b, c) = (self.src(TEXT), self.src(TEXT));
-        match self.rng.below(12) {
+        match self.rng.below(14) {
             0 => {
                 let a = self.dst(INT);
                 self.emit(Op::LenT, a, b, 0, 0);
@@ -1119,6 +1120,25 @@ impl<'a> Body<'a> {
                 let fine = self.jump(Op::JumpLtIK, self.len, 0, 200);
                 self.emit(Op::Text, a, 0, 0, 2);
                 self.land(fine);
+            }
+            9 => {
+                let mut code = self.src(INT);
+                // Most numbers that come up have no character.
+                if self.rng.percent(95) {
+                    let most = self.rng.pick(&[128, 0x3000, 0xD800]);
+                    self.emit(Op::RemIK, self.place, code, 0, most);
+                    if self.rng.percent(20) {
+                        self.emit(Op::AddIK, self.place, self.place, 0, 0xE000);
+                    }
+                    code = self.place;
+                }
+                let a = self.dst(TEXT);
+                self.emit(Op::CharT, a, code, 0, 0);
+            }
+            10 => {
+                let t = self.a_type(|t| t == Type::List(INT));
+                let a = self.dst(t);
+                self.emit(Op::CodesT, a, b, 0, 0);
             }
             _ => {
                 // Joining a text with itself in a loop would fill the memory.

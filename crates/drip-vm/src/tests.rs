@@ -2521,6 +2521,7 @@ fn with_texts(
         i(Op::IntK, 4, 0, 0, 1),
         match op {
             Op::CutT => i(op, 0, 1, 3, 0),
+            Op::CharT => i(op, 0, 3, 0, 0),
             Op::JoinL => i(op, 0, 5, 1, 0),
             _ => i(op, 0, 1, 2, 0),
         },
@@ -2589,6 +2590,42 @@ fn parts_of_texts() {
     assert_eq!(split("", "x"), list(&[""]));
     assert_eq!(split(text, ""), list(&["n", "é", "€", "😀"]));
     assert_eq!(split("", ""), "[]");
+
+    let character = |code| with_texts([""; 2], [code, 0], &[], Op::CharT, TEXT);
+    for c in [
+        '\0',
+        '\r',
+        'a',
+        '\x7f',
+        '\u{80}',
+        'é',
+        '\u{7ff}',
+        '\u{800}',
+        'क',
+        '\u{d7ff}',
+        '\u{e000}',
+        '\u{ffff}',
+        '😀',
+        '\u{10ffff}',
+    ] {
+        assert_eq!(character(c as i64), Ok(quoted(&c.to_string())));
+    }
+    for code in [
+        -1,
+        0xD800,
+        0xDFFF,
+        0x11_0000,
+        1 << 32,
+        (1 << 32) + 97,
+        i64::MIN,
+        i64::MAX,
+    ] {
+        assert_eq!(character(code), Err(Bug::Range), "{code}");
+    }
+    let codes = |text| with_texts([text, ""], [0; 2], &[], Op::CodesT, INTS).unwrap();
+    assert_eq!(codes("a\r~"), "[97 13 126]");
+    assert_eq!(codes(text), "[110 233 8364 128512]");
+    assert_eq!(codes(""), "[]");
 
     let join = |list: &[&str], by| with_texts([by, ""], [0; 2], list, Op::JoinL, TEXT).unwrap();
     assert_eq!(join(&[], ", "), quoted(""));
@@ -2858,6 +2895,7 @@ fn large_ones_take_steps() {
     }
     let texts = [
         i(Op::SplitT, ITEMS, TEXT1, TEXT2, 0),
+        i(Op::CodesT, LIST, TEXT1, 0, 0),
         i(Op::FindT, OUT, TEXT1, TEXT2, 0),
         i(Op::CutT, TEXT2, TEXT1, COUNT, 0),
         i(Op::LtT, FLAG, TEXT1, TEXT1, 0),

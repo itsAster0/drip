@@ -71,7 +71,7 @@
 //! | `Back`, `Loop`, `Each`, `Call`, `Ask`, `Single`, `Together`, `Open`, `Forget` | 1, also when a `Loop` or `Each` doesn't jump |
 //! | `SumF`, `Append`, `JoinL` | The length of the list `b` / 64, rounded down |
 //! | `Insert`, `RemoveL`, `RemoveM` | The length of `a` before it / 64, rounded down |
-//! | `SplitT`, `FindT`, `CutT` | The bytes of `b` / 512, rounded down |
+//! | `SplitT`, `FindT`, `CutT`, `CodesT` | The bytes of `b` / 512, rounded down |
 //! | `LtT` | The bytes of the shorter one of `b` and `c` / 512, rounded down |
 //!
 //! All others use none. An instruction uses its steps before it does anything else. When fewer are left than it needs, it is
@@ -356,6 +356,11 @@ pub enum Op {
     /// a: List(Text) = the parts of b: Text between each c: Text, found from the start and never overlapping. Without any c in
     /// b, that is b alone. An empty c gives each character of b, so nothing for an empty b
     SplitT,
+    /// a: Text = the Unicode character with the number b: Int. `Bug::Range` when none has it: below 0, above 0x10FFFF, and from
+    /// 0xD800 to 0xDFFF
+    CharT,
+    /// a: List(Int) = the numbers of the characters in b: Text
+    CodesT,
 
     // Scopes and states. See "Scopes and states" above
     /// a, a + 1, .. = the values of state k of the scope in b. Shares lists and maps

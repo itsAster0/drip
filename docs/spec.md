@@ -131,6 +131,9 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
+- `"aé".codes()` gives the number that Unicode has for each character, `[97, 233]`, and `character(233)` the character with a number, `é`. One that no
+  character has is a bug, as for a place in a list. A list of numbers is the quick way through a long text: any place in it is found at once, and a
+  number is compared faster than a text.
 - `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
   `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.

@@ -1702,6 +1702,24 @@ theorem step_same (hm : m.check = true) (g : Good m last s) (h : Together m o s)
       obtain ⟨t', h2, rfl⟩ := hx
       cases h1.symm.trans h2
       exact .plain rfl
+  case CharT =>
+    refine (same_int hs hl.1).bind fun n _ e => ?_
+    subst e
+    cases charText n with
+    | none => exact .bug
+    | some => exact same_set hf hl.2 hw hr h rfl
+  case CodesT =>
+    refine (same_text hs hl.1).bind fun _ _ e => ?_
+    subst e
+    refine same_steps rfl fun _ => same_put hf hl.2 hw (hr.keep keeps_push) hsize fun hlt =>
+      h.fresh (fun v hv => ?_) rfl ⟨by simp, fun j v x hv hx => ?_⟩ hlt
+    · obtain ⟨_, _, rfl⟩ := Array.mem_map.mp hv
+      exact fun _ e => by cases e
+    · simp only [Array.getElem?_map, Option.map_eq_some_iff] at hv hx
+      obtain ⟨t, h1, rfl⟩ := hv
+      obtain ⟨t', h2, rfl⟩ := hx
+      cases h1.symm.trans h2
+      exact .plain rfl
   all_goals exact Both.leftOut
 
 /-! ## A whole run -/

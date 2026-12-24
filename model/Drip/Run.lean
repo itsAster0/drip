@@ -544,6 +544,14 @@ def State.answer (m : Module) (s : State) (results : Array Value) : Option State
       let part ← s.text i.c
       let s ← s.useSteps (text.utf8ByteSize / 512)
       s.put i.a (.list ((splitText text part).map .text))
+    | .CharT => do
+      (match charText (← s.int i.b) with
+      | some text => s.put i.a (.text text)
+      | none => bug .Range)
+    | .CodesT => do
+      let text ← s.text i.b
+      let s ← s.useSteps (text.utf8ByteSize / 512)
+      s.put i.a (.list ((codesOf text).map .int))
 
     | .GetS => do
       let (state, types) ← need (m.stateAt i.at)
