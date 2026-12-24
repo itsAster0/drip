@@ -96,6 +96,22 @@ those that Android has already. One in a scope is there for each such scope that
 - A private field isn't told. A list or a record isn't either, until a word needs that.
 - `let check = background.job("Check", every: 2h) { }` is only a value. It isn't among the words, because nobody gave it a name for the phone.
 
+### What is only told
+
+`Track.event("opened")` pauses nothing. The engine keeps it with its copies until the task pauses or ends:
+
+| What happens | What becomes of it |
+|---|---|
+| A pause or the end | `Out::Tell` goes to the phone, before what the task waits for. An answer in Drip gets it as an event of the app |
+| A bug or `else undo` | It never happened. What was told before an earlier pause stays told |
+| The answer in Drip still works on the one before | It waits for its turn, as an event does for an `on` |
+| The new version of the app has no such answer | `Refused` |
+
+- **It's no call, so there is no answer, no failure and no cancelling.** What has to be sent for sure is for whoever answers to keep.
+- An answer in Drip belongs to the app. So it goes on when the screen or the account that told it is gone.
+- In a test nobody has to answer it. `calls(Track.event)` counts, and `answer(Track.event, name => ..)` sees what it got. The answer in Drip doesn't run there, because a
+  test says itself what the world does. It's tested through a function that it calls.
+
 ## What was wrong in the first plan
 
 | It said | Why not | Now |

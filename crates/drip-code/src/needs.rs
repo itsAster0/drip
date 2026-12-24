@@ -24,9 +24,19 @@ pub fn has_block(name: &str) -> bool {
     name.split(' ').nth(1) == Some(BLOCK)
 }
 
+/// Before the name of an effect that nobody waits for. Native code does it.
+pub const TELL: &str = "tell ";
+
+/// Before the name of an effect that nobody waits for, when its work is done in Drip. A start has the same name.
+pub const ANSWER: &str = "answer ";
+
+pub fn is_for_a_plugin(name: &str) -> bool {
+    name.starts_with(TELL) || name.starts_with(ANSWER)
+}
+
 /// The effect alone, and the hosts that it may reach. Nothing after it means that it has nothing to do with the web.
 pub fn without_hosts(name: &str) -> (&str, Vec<&str>) {
-    let mut parts = name.split(' ');
+    let mut parts = name.strip_prefix(TELL).unwrap_or(name).split(' ');
     let effect = parts.next().unwrap_or("");
     (effect, parts.filter(|it| *it != BLOCK).collect())
 }
