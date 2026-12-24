@@ -70,8 +70,12 @@ and round ends `bool`. The count of shapes is a `u32` in front.
 damping `f32`, in units of a second. A new change to the same node starts from where it is now. With "remove animations" on, everything jumps to the
 end.
 
-**Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab. State bits: 1 can be on,
-2 is on, 4 selected, 8 disabled, 16 hidden from screen readers.
+**Roles**: 0 none, 1 button, 2 switch, 3 checkbox, 4 radio, 5 heading, 6 image, 7 link, 8 slider, 9 tab, 10 progress. State bits: 1 can be on,
+2 is on, 4 selected, 8 disabled, 16 hidden from screen readers, 32 lies over the screen as a dialog does. A screen reader finds nothing of what
+comes before a node with 32 in the window, and announces the first text in it. A slider that hears drags across can be moved by a screen reader
+too: the renderer sends a drag of a twentieth of its width, and of more when the value stayed the same.
+
+What has a role or a label speaks for all that is in it, so a screen reader stops there once.
 
 ## `measure`: how large a text is
 

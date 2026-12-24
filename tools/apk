@@ -46,7 +46,7 @@ apps() {
   cp -r android/demo/assets/* "out/$kind-assets"
   for app in $1; do cp out/modules/$app "out/$kind-assets"; done
 }
-[ "$kind" = release ] && wanted=demo || wanted="demo signin attendance"
+[ "$kind" = release ] && wanted=demo || wanted="demo kit signin attendance"
 apps "$wanted" > out/apps.txt &
 apps=$!
 rm -rf "out/$kind-dex" out/test-dex && mkdir -p "out/$kind-dex" out/test-dex

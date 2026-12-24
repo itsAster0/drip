@@ -207,6 +207,7 @@ real script is taken out again.
       within 0.8 ms
 - [ ] The whole screen again for a renderer that starts anew, and a screen for errors. Now a mistake closes the app
 - [x] What a screen reader needs from the parts. Trying it with TalkBack itself comes with the first real screen
+- [x] Every part of the kit on the emulator, light and dark, with large letters and from right to left, and what a screen reader finds there
 - [ ] Bytes for where a tap was, for the end of a motion, and for a screen that follows the back gesture
 - [ ] The [list of what is missing](screen.md#still-missing-for-version-1): first moving, tracks, places to rest and fields for signing in.
       Then links, zoom, the table of the phone's language, a mouse and a keyboard, and the rest

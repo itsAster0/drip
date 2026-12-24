@@ -546,6 +546,67 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
         same(false, spoken().single { it.contentDescription == "Remind me" }.isChecked)
     },
 
+    "a screen reader finds a control that is off, and a name for all that is in a part" to {
+        show {
+            box(0, 1, 0, 0, 200, 1000, 200).says(1, 2, 1 or 2 or 8)
+            text(1, 2, 0, Words("Always on", black), 0, 0, 600, 60)
+            box(0, 3, 1, 0, 400, 1000, 200).says(3, 5, 0, "The title")
+            text(3, 4, 0, Words("The title", black), 0, 0, 600, 60)
+            // The picture of a person next to the name.
+            box(0, 5, 2, 0, 600, 1000, 200).hears(5, 1)
+            box(5, 6, 0, 0, 0, 100, 100).says(6, 6, 0, "Ada Lovelace")
+            text(6, 7, 0, Words("AL", black), 0, 0, 100, 60)
+            text(5, 8, 1, Words("Ada Lovelace", black), 200, 0, 600, 60)
+            text(5, 9, 2, Words("3", black), 800, 0, 50, 60)
+            text(5, 10, 3, Words("3", black), 900, 0, 50, 60)
+            // The box around a field takes taps only for the field.
+            box(0, 11, 3, 0, 800, 1000, 100).hears(11, 1)
+            make(12, Writer.INPUT).put(11, 12, 0).place(12, 10, 10, 900, 80).input(12, 0, "", "Your name", black, Ink.NONE)
+        }
+        val names = spoken().mapNotNull { (it.contentDescription ?: it.text)?.toString() }
+        same(listOf("Always on", "The title", "Ada Lovelace, 3, 3", "Your name"), names)
+        val off = spoken().single { it.contentDescription == "Always on" }
+        same("android.widget.Switch" to false, off.className to off.isEnabled)
+        same(1, spoken().count { it.isClickable && it.className == "android.view.ViewGroup" }, "boxes that can be tapped")
+    },
+
+    "a screen reader finds nothing behind a dialog, and can close it" to {
+        show {
+            text(0, 1, 0, Words("Behind", black), 0, 200, 500, 60)
+            box(0, 2, 1, 0, 0, 1080, 2000).hears(2, 1).says(2, 0, 32)
+            box(2, 3, 0, 100, 800, 800, 400).hears(3, 1)
+            text(3, 4, 0, Words("Delete it?", black), 0, 0, 500, 60)
+            box(3, 5, 1, 0, 200, 300, 100).hears(5, 1).says(5, 1, 0, "Keep")
+            text(0, 6, 2, Words("A toast", black), 0, 2100, 500, 60)
+        }
+        fun names() = spoken().mapNotNull { (it.contentDescription ?: it.text)?.toString() }
+        same(listOf("Delete it?", "Keep", "A toast"), names())
+        same(listOf("Keep"), spoken().filter { it.isClickable }.map { it.contentDescription.toString() })
+        if (Build.VERSION.SDK_INT >= 28) same("Delete it?", main { find(2)!!.accessibilityPaneTitle })
+        spoken().single { AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS in it.actionList }.performAction(AccessibilityNodeInfo.ACTION_DISMISS)
+        heard("tap 2")
+        show { drop(2) }
+        same(listOf("Behind", "A toast"), names())
+    },
+
+    "a screen reader moves a slider" to {
+        show { box(0, 1, 0, 0, 400, 1000, 200).hears(1, 4).says(1, 8, 0, "Volume", "50%") }
+        fun dragged(by: String) = until("a drag by $by") {
+            events.takeLast(3) == listOf("0 0.0", "1 $by", "2 $by").map { "drag 1 $it 0.0 0.0 0.0" }
+        }
+        fun move(action: Int) = spoken().single { it.className == "android.widget.SeekBar" }.performAction(action)
+        move(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        dragged("50.0")
+        // The app has rounded that away, so the next step is larger.
+        move(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        dragged("100.0")
+        show { says(1, 8, 0, "Volume", "60%") }
+        move(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+        dragged("-50.0")
+        show { says(1, 8, 8, "Volume", "60%").hears(1, 0) }
+        same(false, move(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+    },
+
     "a screen reader can scroll" to {
         show { list() }
         val list = spoken().single { it.className == "android.widget.ScrollView" }

@@ -1,6 +1,7 @@
 package drip.demo
 
 import android.app.Activity
+import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -25,6 +26,11 @@ class DemoActivity : Activity(), Phone {
 
     /** Reaches 0 when the engine has written everything and is over. */
     val over = CountDownLatch(1)
+
+    override fun attachBaseContext(base: Context) {
+        super.attachBaseContext(base)
+        settings?.let { applyOverrideConfiguration(Configuration().apply(it)) }
+    }
 
     override fun onCreate(state: Bundle?) {
         requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -100,6 +106,9 @@ class DemoActivity : Activity(), Phone {
     companion object {
         @Volatile
         var answers: Answers? = null
+
+        /** What a test sets for the app alone, so that the phone's own settings stay as they are. */
+        var settings: (Configuration.() -> Unit)? = null
 
         /** What went wrong since the process began. */
         val troubles = java.util.concurrent.CopyOnWriteArrayList<String>()

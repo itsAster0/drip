@@ -1,6 +1,7 @@
 package drip.test
 
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.View
 import android.widget.EditText
@@ -21,6 +22,26 @@ internal fun World.shot(name: String) {
     File(folder, "$name.png").outputStream().use { runner.uiAutomation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
 }
 
+/** What a screen reader stops at, one line for each, next to the pictures. */
+internal fun World.said(name: String): List<String> {
+    @Suppress("DEPRECATION") // What replaces `isChecked` needs Android 16.
+    val lines = spoken().filter { it.isVisibleToUser }.map { node ->
+        val state = listOfNotNull(
+            "clickable".takeIf { node.isClickable },
+            "scrollable".takeIf { node.isScrollable },
+            (if (node.isChecked) "on" else "off").takeIf { node.isCheckable },
+            "selected".takeIf { node.isSelected },
+            "disabled".takeIf { !node.isEnabled },
+            "heading".takeIf { android.os.Build.VERSION.SDK_INT >= 28 && node.isHeading },
+            node.stateDescription?.let { "state=$it" },
+            node.hintText?.let { "hint=$it" },
+        )
+        "${node.className.toString().substringAfterLast('.')} \"${node.contentDescription ?: node.text ?: ""}\" ${state.joinToString(" ")}".trim()
+    }
+    File(runner.targetContext.getExternalFilesDir(null), "shots/$name.txt").writeText(lines.joinToString("\n"))
+    return lines
+}
+
 /** The part that shows this text. */
 private fun World.showing(text: String): View? = renderer.view.parts().firstOrNull { view ->
     view is TextPart && view.lines?.words == text || view is EditText && (view.hint?.toString() == text || view.text.toString() == text)
@@ -28,9 +49,11 @@ private fun World.showing(text: String): View? = renderer.view.parts().firstOrNu
 
 internal fun World.shows(text: String) = until("\"$text\"") { renderer.view.words().any { text in it } }
 
-/** Taps the middle of what shows this text. */
+/** Taps the middle of what shows this text. Scrolls there first, as a person would. */
 internal fun World.press(text: String) {
     until("\"$text\"") { showing(text)?.isShown == true }
+    main { showing(text)!!.run { requestRectangleOnScreen(Rect(0, 0, width, height), true) } }
+    settle()
     val (x, y) = main {
         val view = showing(text)!!
         val at = IntArray(2).also(view::getLocationInWindow)
@@ -89,8 +112,69 @@ class Vtop {
     }
 }
 
+/** Whatever a tap does something to has a name. */
+private fun named(lines: List<String>) = check(lines.none { "\"\" clickable" in it }) { "no name:\n${lines.joinToString("\n")}" }
+
+/** No word is broken, however large the letters are. */
+private fun World.whole() = main {
+    for (part in renderer.view.parts()) {
+        val layout = (part as? TextPart)?.lines?.layout ?: continue
+        for (line in 0 until layout.lineCount - 1) {
+            check(layout.text[layout.getLineEnd(line) - 1].isWhitespace()) { "\"${layout.text}\" is broken in line $line" }
+        }
+    }
+}
+
+/** Goes through the whole kit and leaves a picture of each page. */
+private fun World.kit(name: String) {
+    shows("The kit")
+    shot("$name-1")
+    val controls = said("$name-1")
+    for (line in listOf(
+        "Switch \"Always on\" on disabled", "CheckBox \"I agree to the terms of the library\" clickable on",
+        "SeekBar \"How loud\" state=50%", "ProgressBar \"Loaded\" state=50%",
+    )) check(line in controls) { "no $line in\n${controls.joinToString("\n")}" }
+    // In the order of reading, also from right to left.
+    val sizes = controls.filter { it.startsWith("RadioButton") }.map { it.split('"')[1] }
+    same(listOf("Only small ones", "Small", "Medium", "Large"), sizes)
+    named(controls)
+    whole()
+    press("Save")
+    shows("Saved")
+    shot("$name-2")
+    press("Shapes")
+    shows("Good news")
+    shot("$name-3")
+    val shapes = said("$name-3")
+    check(shapes.none { "\"AK\"" in it }) { "the letters of a picture are read" }
+    named(shapes)
+    whole()
+    press("People")
+    shows("Alan Turing")
+    for (over in listOf("Dialog", "Sheet", "Menu")) {
+        val inside = mapOf("Dialog" to "Delete it?", "Sheet" to "A sheet", "Menu" to "Rename").getValue(over)
+        press(over)
+        shows(inside)
+        shot("$name-$over".lowercase())
+        val lines = said("$name-$over".lowercase())
+        check(lines.none { "\"The kit\"" in it || "Turing" in it }) { "what is behind is read:\n${lines.joinToString("\n")}" }
+        named(lines)
+        key(KeyEvent.KEYCODE_BACK)
+        until("the end of the $over") { renderer.view.words().none { inside in it } }
+    }
+    press("Alan Turing")
+    shows("Close")
+    press("Close")
+    shows("Ada Lovelace")
+    same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+}
+
 /** The examples of the docs, as a person uses them. Test code does the effects that have no plugin yet. */
 val appTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "kit: every part, as a person sees it" to { kit("kit") },
+    "kit, dark, large: every part, as a person sees it" to { kit("kit-dark-large") },
+    "kit, mirrored: every part, as a person sees it" to { kit("kit-mirrored") },
+
     "signin: a person signs in with a code" to {
         val vtop = runner.vtop
         shows("Sign in to VTOP")
