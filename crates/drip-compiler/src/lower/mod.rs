@@ -788,8 +788,8 @@ impl<'t> Lower<'t> {
     /// The first inputs of a function that was made out of a larger one: the scope, and what it uses from there.
     fn takes(&mut self, outside: Vec<LocalId>) {
         if let Some((scope, _)) = self.f.code.scope {
-            let slot = self.input(&Type::named(scope, &[]))[0];
-            self.f.code.scope = Some((scope, slot));
+            // While it waits, the scope stays, also when its view is gone.
+            self.runs_in(Some(scope));
         }
         for local in outside {
             let ty = self.ty(&self.f.code.locals[local].ty);

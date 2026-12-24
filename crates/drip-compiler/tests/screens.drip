@@ -309,6 +309,32 @@ test "without a screen nobody answers" {
   check(room == nil)
 }
 
+state went = "not yet"
+
+view Waits() {
+  state open = false
+  button("Wait") {
+    wait(1s)
+    open = true
+    went = "went on {open}"
+  }
+}
+
+screen Leaves() {
+  state there = true
+  text(went)
+  if there { Waits() }
+  button("Hide") { there = false }
+}
+
+test "a tap runs to its end, also when its view is gone" {
+  open(Leaves())
+  press("Wait")
+  press("Hide")
+  Clock.move(2s)
+  check(shows("went on true"))
+}
+
 test "a toast goes by itself" {
   open(Asks())
   press("Say")
