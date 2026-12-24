@@ -454,12 +454,24 @@ def Module.checkSource (m : Module) (s : Source) : Bool :=
        else f.inside && f.inputs == 1 && m.reg f 0 == some (.scope value.scope))) &&
     s.changed.all fun k => start k fun f => f.inputs.toNat == f.inside.toNat && f.results.size == 0
 
+/-- A name from before, as those in `checkNames`. `none` when it's of nothing that is saved. -/
+def Module.before (m : Module) (was : Was) : Option (Bool × UInt16 × String) :=
+  match was.of with
+  | .scope kind => (m.kind? kind.toNat).map fun s => (true, s.parent, was.name)
+  | .state k => (m.states[k.toNat]?.filter (·.saved.isSome)).map fun s => (false, s.scope, was.name)
+
+/-- Right inside one scope, no two kinds of scopes have the same name, and no two states. A name from before counts too, so the
+engine never finds the value of another one under it. -/
+def Module.checkNames (m : Module) : Bool :=
+  m.was.all (fun was => (m.before was).isSome) &&
+  apart (m.scopes.map (fun s => (true, s.parent, s.name)) ++ m.states.map (fun s => (false, s.scope, s.name)) ++
+    m.was.filterMap m.before)
+
 def Module.checkTables (m : Module) : Bool :=
   Nat.all m.scopes.size (fun place _ => m.scopes[place].parent.toNat ≤ place &&
     m.scopes[place].key.all fun t => (m.ty t).any Ty.isKey) &&
-  apart (m.scopes.map fun s => (s.parent, s.name)) &&
   m.states.all m.checkState &&
-  apart (m.states.map fun s => (s.scope, s.name)) &&
+  m.checkNames &&
   m.effects.all (fun e => e.inputs.all (fun t => (m.ty t).isSome) && e.results.all (fun t => (m.ty t).isSome) &&
     e.results.size ≤ 8 && (!e.tells || e.results.size == 0)) &&
   m.starts.all (fun s => (m.funcs[s.func.toNat]?).any fun f =>
