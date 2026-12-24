@@ -72,12 +72,19 @@ cat out/library.txt
 
 # One app with its updates, signed with keys that are made here. `updates` goes into the demo, and `server/<number>` into the tests: what a
 # server has after so many releases.
+# As the app's own for the store, but the server of the tests is on the phone itself, without https.
+manifest=android/demo/AndroidManifest.xml
+if [ "$kind" != release ]; then
+  manifest=out/AndroidManifest.xml
+  sed 's/<application /<application android:usesCleartextTraffic="true" /' \
+    android/demo/AndroidManifest.xml > $manifest
+fi
 release_all() {
   rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
   "$drip" keys out/updates/main.drip > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
-    "$drip" release out/updates/main.drip android/demo/AndroidManifest.xml > out/updates/said || { cat out/updates/said; exit 1; }
+    "$drip" release out/updates/main.drip $manifest > out/updates/said || { cat out/updates/said; exit 1; }
     [ $number = 1 ] || cp -r out/updates/release/server out/test-assets/server/$number
   done
   cp -r out/updates/release/app "out/$kind-assets/updates"
@@ -94,7 +101,7 @@ if [ "$kind" = release ]; then
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
-  pack demo android/demo/AndroidManifest.xml out/debug-dex "out/$kind-assets" out
+  pack demo $manifest out/debug-dex "out/$kind-assets" out
   # The tests may use what is `internal` in the renderer.
   friends="-Xfriend-paths=out/demo.jar"
   compile test "$android/android.jar:out/demo.jar" $friends android/test/*.kt

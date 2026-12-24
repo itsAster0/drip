@@ -76,6 +76,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
      */
     val goesBack get() = release?.isNew == true
 
+    /** Looks for updates. Null without them, and before the start. */
+    @Volatile
+    private var server: Server? = null
+
     /** Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. */
     fun start(module: ByteArray, phone: Phone) = start(module, null, phone)
 
@@ -83,6 +87,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun start(updates: Updates, phone: Phone) = start(updates.module, updates, phone)
 
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
+        server = updates?.server
         synchronized(this) { newest = phone }
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
@@ -97,6 +102,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             work(module, phone, updates)
             null
         } catch (error: Throwable) {
+            server?.failed()
             error
         }
         close()
@@ -146,8 +152,10 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /** The app can be seen, for `on App.active`. Again without [background] in between does nothing. On the main thread, as [background]. */
     fun active() {
-        if (!seen) tell(Bytes().byte(2))
+        if (seen) return
         seen = true
+        tell(Bytes().byte(2))
+        server?.active()
     }
 
     /**
@@ -157,6 +165,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     fun background() {
         seen = false
         tell(Bytes().byte(3))
+        server?.background()
     }
 
     /** The network is back, so what failed is fetched again. */
@@ -190,8 +199,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> phone = synchronized(this) { newest!! }
-            6 -> release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
-            7 -> drawn { tell(Bytes().byte(8)) }
+            // Before this, nobody has a folder for what comes.
+            6 -> {
+                if (release == null) server?.begins()
+                release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
+            }
+            7 -> drawn {
+                tell(Bytes().byte(8))
+                server?.drawn()
+            }
             else -> throw IllegalStateException("the engine said $kind")
         }
     }
