@@ -225,6 +225,9 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
 - [ ] The engine without a screen, for a job
+- [ ] [Functions made from a type](open.md#functions-made-from-a-type), with `json` as the first plugin that uses them, and `drip expand`
+- [ ] [Calls with a dot](open.md#calls-with-a-dot), and `if` in a case of a `match`
+- [ ] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [ ] Things that have to be closed: `Camera.open() { camera => }` closes once, also after a failure, a `return` or cancelling,
       and `camera` can't leave the block
 - [ ] Three examples outside the engine: `http_android`, `html` and `share`
@@ -252,13 +255,26 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 
 ## 11. A real screen
 
-**Put off by the owner.** After step 10 comes [what was kept for later](later.md#the-order), and this step when the owner asks for it.
+**Put off by the owner.** After step 10 comes step 12, then [what was kept for later](later.md#the-order), and this step when the owner asks for it.
 
 VIT-AP Mate's attendance: sign in, fetch, read the page, work out the numbers, save, draw. Written in Drip and
 compared with the one on Perigee.
 
 **Done when** the app's saved test pages give the same answers, and there is a table with start time, time of a tap, memory,
 size and lines of code. **That table decides which of the two goes on.**
+
+## 12. Open for plugins
+
+What is decided in [open.md](open.md) for after version 1, in this order:
+
+- [ ] [Layouts](open.md#layouts), with `column`, `row`, `stack` and `grid` written as plugins in a test
+- [ ] [Shaders](later.md#shaders), and the rest of the [kernels](open.md#kernels) when a screen needs it
+- [ ] `Table` as a plugin, and other stores behind `saved`, with tests that every store has to pass
+- [ ] `derive`, for names that a plugin adds to a file: links, forms and sample data
+- [ ] [Warnings from plugins](open.md#warnings-from-plugins)
+
+**Done when** a plugin in another repository brings a layout, a table and a shader without a change to the engine, and each of them goes wrong on purpose in a test
+while the app goes on.
 
 ## Decisions still needed
 
