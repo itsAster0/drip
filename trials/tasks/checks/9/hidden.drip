@@ -1,0 +1,58 @@
+/// The first course is at risk and the second isn't.
+fn hidden_courses() -> [Course] {
+  return [
+    Course { id: "a", name: "Algebra", slot: "A1", attended: 5, held: 10 }
+    Course { id: "b", name: "Botany", slot: "B1", attended: 18, held: 20 }
+  ]
+}
+
+test "hidden: both settings off show no advice" {
+  answer(fetch_courses, hidden_courses())
+  open(Attendance())
+  check(shows("5 of 10"))
+  check(!shows("Attend 10"))
+  check(!shows("Can skip"))
+  open(Timetable())
+  check(shows("Slot A1"))
+  check(!shows("Attend 10"))
+  check(!shows("Can skip"))
+}
+
+test "hidden: insights alone say what to attend" {
+  answer(fetch_courses, hidden_courses())
+  open(Settings())
+  press("Insights")
+  open(Attendance())
+  check(shows("Attend 10"))
+  check(!shows("Attend 0"))
+  check(!shows("Can skip"))
+  open(Timetable())
+  check(shows("Attend 10"))
+  check(!shows("Attend 0"))
+  check(!shows("Can skip"))
+}
+
+test "hidden: skip advice alone shows nothing" {
+  answer(fetch_courses, hidden_courses())
+  open(Settings())
+  press("Skip advice")
+  open(Attendance())
+  check(!shows("Attend 10"))
+  check(!shows("Can skip"))
+  open(Timetable())
+  check(!shows("Attend 10"))
+  check(!shows("Can skip"))
+}
+
+test "hidden: both settings on show both" {
+  answer(fetch_courses, hidden_courses())
+  open(Settings())
+  press("Insights")
+  press("Skip advice")
+  open(Attendance())
+  check(shows("Attend 10"))
+  check(shows("Can skip 4"))
+  open(Timetable())
+  check(shows("Attend 10"))
+  check(shows("Can skip 4"))
+}

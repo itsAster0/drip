@@ -12,6 +12,7 @@ use drip_engine::live::{APP, End, Live, Out, Outside};
 use drip_engine::saved::Saved;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::sync::LazyLock;
 
 /// `r` and `a` are registers. `up` counts outwards: 0 is the scope of the task, 1 the one around it.
 #[derive(Clone, Debug)]
@@ -144,6 +145,9 @@ impl Frame {
         }
     }
 }
+
+/// The numbers of a test's states and functions are their own names, and all are below this. The other names come after them.
+const OWN: usize = 10_000;
 
 #[derive(Default)]
 pub struct Toy {
@@ -405,24 +409,25 @@ impl Toy {
 impl Interpreter for Toy {
     fn name(&mut self, text: &str) -> u32 {
         let at = self.names.iter().position(|n| n == text);
-        at.unwrap_or_else(|| {
+        let at = at.unwrap_or_else(|| {
             self.names.push(text.into());
             self.names.len() - 1
-        }) as u32
+        });
+        (OWN + at) as u32
     }
 
     fn text(&self, name: u32) -> &str {
-        &self.names[name as usize]
+        static NUMBERS: LazyLock<Vec<String>> =
+            LazyLock::new(|| (0..OWN).map(|n| format!("number {n}")).collect());
+        let name = name as usize;
+        NUMBERS.get(name).unwrap_or_else(|| &self.names[name - OWN])
     }
 
     fn load(&mut self, version: u64, _: Checked) -> Code {
         let module = self.new.take().expect("a module that loads");
-        // The numbers of the test come first, so that they are their own names.
-        for state in &module.states {
-            while self.names.len() <= state.1 as usize {
-                self.names.push(format!("state {}", self.names.len()));
-            }
-        }
+        let own = module.states.iter().map(|state| state.1);
+        let mut own = own.chain(module.funcs.iter().map(|func| func.0));
+        assert!(own.all(|number| (number as usize) < OWN));
         let kinds = (1..10).filter(|k| !module.gone.contains(k));
         let kinds = kinds.map(|kind| Kind {
             kind,

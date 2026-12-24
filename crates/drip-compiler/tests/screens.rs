@@ -1043,3 +1043,31 @@ fn a_row_moves_out_when_its_item_is_gone() {
     phone.press("More", "");
     assert!(phone.window.shows("Dan"));
 }
+
+#[test]
+fn a_wide_window_has_other_looks_and_no_less_state() {
+    let before = "look card.side { width: 100  wide { width: 300 } }\nscreen A() {\n  state open = false\n  \
+        card(.side) { text(\"Side\") }\n  button(\"Open\") { open = true }\n  if open { text(\"Opened\") }\n}\nfn main() { go(A()) }";
+    let mut phone = Phone::new(before);
+    let side = |phone: &Phone| {
+        let mut nodes = phone.window.screen.nodes.values();
+        nodes.any(|it| it.place[2] == 300)
+    };
+    phone.press("Open", "");
+    assert!(!side(&phone));
+    let resize = |phone: &mut Phone, width| {
+        let event = Window::sized(width);
+        phone.live.deliver(&mut phone.said, &event).unwrap();
+        phone.draw()
+    };
+    // Only looks, so no view runs again.
+    assert_eq!(resize(&mut phone, 600), 0);
+    assert!(side(&phone) && phone.has("Opened"));
+    // A new version that asks for it knows at once, although the window has the same size.
+    phone.update(&before.replace("if open {", "if App.wide { text(\"Wide\") }\n  if open {"));
+    assert!(phone.has("Wide") && phone.has("Opened"));
+    assert!(resize(&mut phone, 599) > 0);
+    assert!(!phone.has("Wide") && !side(&phone) && phone.has("Opened"));
+    // Another height, such as that of a keyboard, tells the app nothing.
+    assert_eq!(resize(&mut phone, 500), 0);
+}

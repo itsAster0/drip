@@ -231,6 +231,25 @@ work() else err {
   return
 }
 check(false)
+=== spec.md: its inputs are worked out before any part starts
+state n = 2
+fn sets() -> int! {
+  n = 5
+  return 1
+}
+fn same(x: int) -> int! { x }
+---
+let a, b = together(sets(), same(n)) else fail
+check(b == 2)
+=== spec.md: A second call with the same inputs joins the first and gets its answer
+state runs = 0
+single fn once(x: int) -> int! {
+  runs += 1
+  return x
+}
+---
+let a, b = together(once(3), once(3)) else fail
+check(a + b == 6 && runs == 1)
 === spec.md: They all start at once, and the first failure cancels the others
 state started = 0
 state ended = 0

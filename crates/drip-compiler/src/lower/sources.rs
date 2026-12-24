@@ -467,7 +467,7 @@ impl<'t> Lower<'t> {
             self.adapt(slots, gives, &result)
         } else {
             // `fail` ends only the function that gives the answer.
-            let (func, takes) = self.alone(with, &result);
+            let (func, takes) = self.alone(with, &result, vec![]);
             self.call_function(func, takes, &result)
         };
         let (failed, why, value) = self.parts(given, error);

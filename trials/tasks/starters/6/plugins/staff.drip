@@ -1,0 +1,3 @@
+// The college's list of teachers. It has to be asked over the network, so an answer can take a while.
+
+pub effect Staff { full_name(id: text) -> text! }

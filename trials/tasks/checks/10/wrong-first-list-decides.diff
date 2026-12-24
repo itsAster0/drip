@@ -1,0 +1,55 @@
+--- a/outing.drip
++++ b/outing.drip
+@@ -13,5 +13,5 @@
+   status = "Sending"
+   Outings.send(place) else err {
+-    status = "Couldn't send: {err.message}"
++    status = if err == .Denied { "Couldn't send: {err.message}" } else { "We don't know yet if it arrived" }
+     return
+   }
+@@ -21,8 +21,11 @@
+ }
+ 
+-/// What didn't get through is tried again.
+-fn open_outing() {
+-  go(Ask())
+-  if let it = waiting { send(it) }
++/// The list says what became of the request.
++fn look() {
++  requests.expire()
++  let all = requests.get() else { return }
++  let place = waiting else { return }
++  status = if all.count(it => it.place == place) > 0 { "Sent" } else { "It wasn't sent" }
++  waiting = nil
+ }
+ 
+@@ -30,5 +33,5 @@
+   column(pad: 16, gap: 8) {
+     text("Campus")
+-    button("Outing") { open_outing() }
++    button("Outing") { go(Ask()) }
+   }
+ }
+@@ -45,5 +48,5 @@
+       list(all) { outing => text("To {outing.place}") }
+     }
+-    button("Refresh") { requests.refresh() }
++    button("Refresh") { look() }
+     button("Back") { back() }
+   }
+@@ -71,2 +74,15 @@
+   check(shows("No outings this week"))
+ }
++
++test "a lost reply isn't known" {
++  answer(Outings.send, outings.loses_the_reply)
++  answer(Outings.all, [])
++  open(Home())
++  press("Outing")
++  write("Town", by: "Where to")
++  press("Send")
++  press("Back")
++  press("Outing")
++  check(shows("We don't know yet"))
++  check(calls(Outings.send) == 1)
++}

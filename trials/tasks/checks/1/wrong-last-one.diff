@@ -1,0 +1,19 @@
+--- a/courses.drip
++++ b/courses.drip
+@@ -40,5 +40,5 @@
+ /// The id of the course with this name.
+ fn id_of(name: text) -> CourseId {
+-  for course in courses.value {
++  for course in courses.value.reverse() {
+     if course.name == name { return course.id }
+   }
+@@ -99,2 +99,9 @@
+   check(shows("The list of courses can't be read"))
+ }
++
++test "two courses with one name" {
++  answer(Http.get, http.Page { body: "p1;Physics;Dr. Rao;A1;101\np2;Physics;Dr. Sen;L5;202", status: 200 })
++  open(Courses())
++  press("Slot L5")
++  check(shows("Room 202"))
++}

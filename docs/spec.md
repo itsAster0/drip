@@ -130,8 +130,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
-- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()` and `day.show()` write as the
-  user's language does. Neither is built yet.
+- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
+  `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps
@@ -236,6 +236,8 @@ button("Dark") { dark = !dark }          // nothing else to do
   have a `saved`, because the file finds a value by its key.
 - The phone may clear the answer of a `saved source` when it's short of space, because it can be fetched
   again. It never clears a plain `saved`, and no answer in which the user set something.
+- `saved(in: .cache)` may be cleared by the phone too, and then has its first value again. `saved(in: .device)` stays out of backups.
+  Neither is [built yet](saved.md#where-a-value-is-kept).
 - Text, numbers, records, enums, lists and maps can be saved. Functions and handles can't, and the build says
   so.
 - `Account.forget("23BCE0001")` removes everything saved for that account.
@@ -478,8 +480,8 @@ on open { wait(350ms)  warm = true }          // only in a screen or a view
 let marks, exams = together(fetch_marks(id), fetch_exams()) else err { return }
 ```
 
-Each part has to give a `T!`. They all start at once, and the first failure cancels the others. This is the
-only place where `let` takes several names.
+Each part has to give a `T!`, and its inputs are worked out before any part starts. They all start at once, and the first
+failure cancels the others. This is the only place where `let` takes several names.
 
 ## Functions
 
@@ -534,6 +536,9 @@ one version for each way a value is stored, and only those that are used.
 `single fn sign_in()` never runs twice at once. A second call with the same inputs joins the first and gets
 its answer. A call with other inputs waits, and so does one from a newer version of the code. Once started, it goes on when its callers are gone, but not when its
 scope closes.
+
+So whoever calls it may have to wait, also when it never waits for anything itself. It can't be called where nothing can pause, such
+as in the first value of a state.
 
 ## Screens and views
 
@@ -660,6 +665,7 @@ A theme can change three things, from small to large: **values**, **looks** and 
 - States are `pressed` `focused` `selected` `disabled`. Conditions are `dark` `wide` and `less_motion`.
 - `wide` goes by the window and not by the phone: 600 units or more. So it changes when a phone is unfolded or two apps share the screen, and every
   `state` stays. A view can ask too: `if App.wide { row { .. } }` shows a list and its detail next to each other.
+  In a test the window has 400 units, and `resize(600)` makes it wide.
 - The theme without `from` decides which names exist. An unknown name doesn't build. The build warns about text
   that is hard to read on its fill, in every theme, and about looks that nothing uses.
 - A view of your own gets looks as well: `look CourseRow { }` and `look CourseRow.compact { }`.
@@ -731,6 +737,13 @@ answer Http
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
   `(host: text)`, and `url: text` as the first input of its functions.
 - Tests answer effects without the native code.
+
+These are decided, and [not built yet](later.md#one-feature-many-backends):
+
+- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
+  what couldn't be sent. `-> nil` waits until it's done.
+- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air.
+- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
 
 ### Words that make a name
 

@@ -11,6 +11,7 @@ mod names;
 mod old;
 mod signs;
 mod statements;
+mod texts;
 mod types;
 mod values;
 pub(crate) mod walk;
@@ -22,6 +23,7 @@ use crate::tree;
 use crate::typed::*;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+pub(crate) use texts::shows_int;
 
 /// One file of an app, or a plugin.
 #[derive(Clone, Copy)]
@@ -89,6 +91,8 @@ pub(crate) struct Known {
     pub num: Id,
     pub list: Id,
     pub map: Id,
+    pub tr: Id,
+    pub use_language: Id,
 }
 
 /// What is known inside the body that is being checked.
@@ -155,6 +159,8 @@ pub(crate) struct Checker<'a> {
     pub answered: Vec<(Id, usize, Span)>,
     /// Views that keep `saved` values in a row without a key.
     pub rows: Vec<(Id, usize, Span)>,
+    pub words: Vec<Words>,
+    pub picks: Vec<(usize, Span, String)>,
     pub acts: does::Acts,
     pub probe: Option<crate::at::Probe>,
 }
@@ -189,10 +195,18 @@ pub fn check(sources: &[Source]) -> Checked {
         a.file == b.file && a.span == b.span && a.code == b.code && a.message == b.message
     });
     let good = errors.iter().all(|error| error.warning);
-    let (files, decls) = (checker.files, checker.decls);
+    // The translators get them in this order, with those of the language at the end.
+    checker.words.sort_by_key(|it| (it.file, it.span.start));
+    let app = App {
+        files: checker.files,
+        decls: checker.decls,
+        words: checker.words,
+        picks: checker.picks,
+        languages: vec![],
+    };
     Checked {
         errors,
-        app: good.then_some(App { files, decls }),
+        app: good.then_some(app),
     }
 }
 
@@ -281,6 +295,8 @@ impl<'a> Checker<'a> {
             needed: HashSet::new(),
             answered: vec![],
             rows: vec![],
+            words: vec![],
+            picks: vec![],
             acts: does::Acts::default(),
             probe: None,
         }
@@ -308,6 +324,7 @@ impl<'a> Checker<'a> {
         self.hard_to_read();
         self.what_it_does();
         self.old_values();
+        self.messages();
     }
 
     // Errors.

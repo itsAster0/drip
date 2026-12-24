@@ -1,0 +1,20 @@
+--- a/reason.drip
++++ b/reason.drip
+@@ -11,5 +11,5 @@
+ 
+ pub fn load_marks(line: Line) -> text! {
+-  let marks = fetch(line) else err { fail(err.message) }
++  let marks = fetch(line) else err { fail("Couldn't load your marks") }
+   return marks
+ }
+@@ -19,2 +19,10 @@
+   check(marks == "9")
+ }
++
++test "offline has our words" {
++  let marks = load_marks(.NoSignal) else err {
++    check(err.message == "Couldn't load your marks")
++    return
++  }
++  check(marks == "")
++}

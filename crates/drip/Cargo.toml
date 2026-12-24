@@ -17,3 +17,8 @@ drip-release = { path = "../drip-release" }
 
 [build-dependencies]
 drip-engine = { path = "../drip-engine" }
+
+# Checks the tries of the ten tasks.
+[[example]]
+name = "check-task"
+path = "../../trials/tasks/check.rs"

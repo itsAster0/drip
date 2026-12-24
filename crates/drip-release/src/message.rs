@@ -61,7 +61,7 @@ pub fn lost<'a>(
         );
     }
     text + &format!(
-        "  Fix: write it again. Or if all of it may go, add this line to `release/gone`: {name}"
+        "  Fix: write it again. A plain `saved` with a new name can start with it, as `drip guide state` shows. Or if all of it may go, add this line to `release/gone`: {name}"
     )
 }
 

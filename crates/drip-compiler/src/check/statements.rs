@@ -1901,6 +1901,11 @@ impl<'a> Checker<'a> {
                 let (name, file, place) = (decl.name.clone(), decl.file, decl.span);
                 match self.nodes[*id] {
                     Node::State(_) if file == self.ctx.file => true,
+                    Node::State(_) if file == self.language => {
+                        let message = format!("`{source}` changes only with the window of the app");
+                        self.error("E031", span, message, "leave this out");
+                        false
+                    }
                     Node::State(_) => {
                         let from = self.files[file].name.clone();
                         self.error(

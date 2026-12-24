@@ -8,6 +8,7 @@ mod lists;
 mod live;
 mod release;
 mod run;
+mod texts;
 
 use app::{App, load};
 use drip_compiler::{Error, format};
@@ -16,11 +17,12 @@ use std::process::ExitCode;
 
 const USAGE: &str = "\
 drip fmt <files> [--check]                 Formats files. With --check it only says which ones it would change
-drip check <files> [--json]                Finds mistakes in files and in those they use
+drip check <files> [--json] [--texts]      Finds mistakes in files and in those they use. With --texts also what has no `tr`
 drip fix <files>                           Makes the changes that have only one right answer
 drip run <file>                            Calls the `main` of a file and prints what it gives
 drip test <files>                          Runs the tests of files
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
+drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`
 drip bug <file of lines> <report>          Shows the line of a bug on a phone
 drip at <file>:<line>:<column> [--json]    What can stand there: the type, the names that fit, and whether it may pause
 drip docs <file or plugin> [--json]        What a file offers to others, such as `drip docs http`
@@ -38,13 +40,16 @@ fn main() -> ExitCode {
     let (command, rest) = args
         .split_first()
         .map_or(("", &[][..]), |(first, rest)| (first.as_str(), rest));
-    let flag = match command {
-        "fmt" => "--check",
-        "check" | "at" | "docs" => "--json",
-        _ => "",
+    let known: &[&str] = match command {
+        "fmt" => &["--check"],
+        "check" => &["--json", "--texts"],
+        "at" | "docs" => &["--json"],
+        _ => &[],
     };
-    let (flags, rest): (Vec<&String>, Vec<&String>) = rest.iter().partition(|arg| *arg == flag);
-    let flag = !flags.is_empty();
+    let (flags, rest): (Vec<&String>, Vec<&String>) =
+        rest.iter().partition(|arg| known.contains(&arg.as_str()));
+    let has = |name: &str| flags.iter().any(|flag| *flag == name);
+    let flag = has("--json") || has("--check");
     let unknown = rest.iter().any(|arg| arg.starts_with('-'));
     let good = match (command, rest.as_slice()) {
         _ if unknown => None,
@@ -54,7 +59,7 @@ fn main() -> ExitCode {
         ("at", [place]) => question(place, flag),
         ("docs", [name]) => Some(docs(name, flag)),
         ("fmt", [_, ..]) => Some(fmt_all(&rest, flag)),
-        ("check", [_, ..]) => Some(check(&rest, flag)),
+        ("check", [_, ..]) => Some(check(&rest, flag, has("--texts"))),
         ("fix", [_, ..]) => Some(fix(&rest)),
         ("release", [file, manifest]) => Some(release::release(file, manifest, None)),
         ("release", [file, manifest, second]) => {
@@ -63,6 +68,7 @@ fn main() -> ExitCode {
         ("keys", [file]) => Some(release::keys(file)),
         ("run", [file]) => Some(run::run(file)),
         ("build", [file, to]) => Some(run::build(file, to)),
+        ("texts", [file, languages @ ..]) => Some(texts::texts(file, languages)),
         ("bug", [file, report]) => Some(run::bug(file, report)),
         ("test", [_, ..]) => Some(run::test(&rest)),
         _ => None,
@@ -152,14 +158,17 @@ fn read_apps(files: &[&String]) -> (Vec<App>, bool) {
     (apps, problems.is_empty())
 }
 
-fn check(files: &[&String], as_json: bool) -> bool {
+fn check(files: &[&String], as_json: bool, texts: bool) -> bool {
     let (apps, mut good) = read_apps(files);
     let mut messages = vec![];
     let mut warnings = 0;
     for app in &apps {
-        let errors = drip_compiler::check(&app.sources()).errors;
-        let shown = app.shown();
+        let (typed, mut errors) = app.check();
+        if let Some(typed) = typed.filter(|_| texts) {
+            errors.extend(drip_compiler::untranslated(&typed));
+        }
         for error in &errors {
+            let shown = app.shown_for(error);
             good &= error.warning;
             warnings += usize::from(error.warning);
             messages.push(if as_json {
@@ -207,7 +216,7 @@ fn fix(files: &[&String]) -> bool {
             }
             file.text = text;
         }
-        let errors = drip_compiler::check(&app.sources()).errors;
+        let (_, errors) = app.check();
         left += errors.iter().filter(|error| !error.warning).count();
     }
     match left {

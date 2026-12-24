@@ -633,7 +633,7 @@ impl<'t> Lower<'t> {
     /// What `go`, `open` and the like do. Nothing for any other function.
     pub(super) fn screen_effect(&mut self, id: Id, call: &'t Call) -> Option<(Vec<Slot>, Type)> {
         let name = [
-            "go", "open", "ask", "toast", "press", "write", "shows", "use",
+            "go", "open", "ask", "toast", "press", "write", "shows", "use", "resize",
         ]
         .into_iter()
         .find(|name| self.is_language(id, name))?;
@@ -669,6 +669,11 @@ impl<'t> Lower<'t> {
             "use" => {
                 let theme = self.expr(input(0)?);
                 self.tell("theme.use", theme, vec![]);
+                Some((vec![], Type::Nil))
+            }
+            "resize" => {
+                let width = self.expr_as(input(0)?, &Type::Int);
+                self.ask("screen.resize".into(), width, &Type::Nil);
                 Some((vec![], Type::Nil))
             }
             "press" | "write" => {

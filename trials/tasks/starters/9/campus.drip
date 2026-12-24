@@ -1,0 +1,102 @@
+// Timetable, attendance and settings of a student.
+use http
+needs Http("campus.example.com")
+
+/// A student needs this much of the classes, in percent.
+let needed = 75
+
+pub type Course {
+  key id: text
+  name: text
+  slot: text
+  attended: int
+  held: int
+}
+
+pub source courses: [Course] = fetch_courses() fresh for 6h
+
+saved insights = false
+saved skip_advice = false
+
+pub fn fetch_courses() -> [Course]! {
+  let page = Http.get("/courses") else fail
+  return [Course { id: "a", name: page.body, slot: "A1", attended: 0, held: 0 }] // a real one reads more out of the page
+}
+
+pub fn at_risk(course: Course) -> bool { course.attended * 100 < needed * course.held }
+
+/// How many classes in a row a student at risk has to attend.
+pub fn must_attend(course: Course) -> int {
+  let missing = needed * course.held - course.attended * 100
+  let gain = 100 - needed
+  return if missing <= 0 { 0 } else { div(missing + gain - 1, gain) }
+}
+
+/// How many classes a student can miss without being at risk.
+pub fn can_skip(course: Course) -> int {
+  let spare = course.attended * 100 - needed * course.held
+  return if spare <= 0 { 0 } else { div(spare, needed) }
+}
+
+view AttendanceRow(course: Course) {
+  card {
+    text(course.name, .title)
+    text("{course.attended} of {course.held}")
+    if at_risk(course) { text("Attend {must_attend(course)}") } else { text("Can skip {can_skip(course)}") }
+  }
+}
+
+view TimetableRow(course: Course) {
+  card {
+    text(course.name, .title)
+    text("Slot {course.slot}")
+  }
+}
+
+pub screen Attendance() {
+  page(courses, empty: "No courses yet") { all =>
+    list(all) { course => AttendanceRow(course) }
+  }
+}
+
+pub screen Timetable() {
+  page(courses, empty: "No courses yet") { all =>
+    list(all) { course => TimetableRow(course) }
+  }
+}
+
+pub screen Settings() {
+  column(pad: 16, gap: 8) {
+    toggle(insights, "Insights") { on => insights = on }
+    toggle(skip_advice, "Skip advice") { on => skip_advice = on }
+  }
+}
+
+theme Base {
+  colors { card: #FFFFFF }
+  fonts { title: font("Sans", 20, bold: true) }
+}
+
+look card { fill: .card  pad: 12  gap: 4  corners: 12 }
+look text.title { font: .title }
+
+fn sample() -> [Course] {
+  return [
+    Course { id: "a", name: "Algebra", slot: "A1", attended: 5, held: 10 }
+    Course { id: "b", name: "Botany", slot: "B1", attended: 18, held: 20 }
+  ]
+}
+
+test "the numbers of the advice" {
+  let all = sample()
+  check(must_attend(all[0]) == 10)
+  check(can_skip(all[1]) == 4)
+}
+
+test "both pages show the courses" {
+  answer(fetch_courses, sample())
+  open(Attendance())
+  check(shows("5 of 10"))
+  open(Timetable())
+  check(shows("Slot B1"))
+}
