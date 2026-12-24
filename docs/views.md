@@ -216,7 +216,7 @@ view When(at: time, set: (time) -> nil) {
 | | Android's own | Ours |
 |---|---|---|
 | What the user knows | The same as in other apps | A month as a grid is the same everywhere. A clock face with hands is Android's alone |
-| Size | Nothing for the plain ones. The ones of Material need a library | A few KB in an app that uses them, and none otherwise |
+| Size | Nothing for the plain ones. The ones of Material need a library | 10 KB for one and 16 KB for both in an app that uses them, a third of that when zipped, and none otherwise |
 | Themes | Colours of the whole app only, and set in XML | `calendar.day`, `calendar.week`, `calendar_step.step` and `clock_face.number`, as any other part |
 | A test without a phone | Can't open them | `press("24 December 2026")` |
 | An iPhone, later | Another one | The same |
