@@ -252,6 +252,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
       when the first one is lost
 - [x] The start of the engine calls `hold`, `shown`, `let_go` and `went_well` in the [right order](release.md#what-the-start-of-the-engine-calls)
 - [x] [Looking for updates](release.md#the-download) from native code, so that a broken script can't stop the repair
+- [x] The build compares the [list of an app build](release.md#whether-the-list-of-an-app-build-is-true) with its native code
 - [x] The [download](release.md#the-download) without the network, and `drip release` as a command
 - [x] The requests of the download, in the app's native code
 

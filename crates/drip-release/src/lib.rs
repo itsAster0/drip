@@ -34,6 +34,20 @@ pub struct App {
     pub native: BTreeMap<String, Name>,
 }
 
+/// What `drip native` writes into the code of an app. It's another one when a native half changes, or the engine, or something that the
+/// scripts can ask them for. The permissions aren't in it, because only the finished manifest has them.
+pub fn mark(app: &App) -> String {
+    let can = List {
+        features: app.list.features.clone(),
+        types: app.list.types.clone(),
+        ..List::default()
+    };
+    let native = app.native.iter();
+    let native: String = native.map(|(name, it)| format!("{name} {it}\n")).collect();
+    let all = format!("{}\n{native}", can.short_name());
+    format!("drip native {}", sha256(all.as_bytes()))
+}
+
 /// An app build from the store that somebody still uses.
 #[derive(Clone, Debug)]
 pub struct Build {

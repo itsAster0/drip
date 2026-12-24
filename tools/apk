@@ -81,6 +81,9 @@ if [ "$kind" != release ]; then
 fi
 release_all() {
   rm -rf out/updates out/test-assets && mkdir -p out/updates out/test-assets/server
+  # All plugins of the demo, so that the list says what this app can do.
+  cp -r out/apps/plugins out/updates
+  cp out/apps/*.drip out/updates
   "$drip" keys out/updates/main.drip > /dev/null
   for number in 1 2 3 4 5; do
     cp android/demo/updates/$number.drip out/updates/main.drip
@@ -100,6 +103,7 @@ if [ "$kind" = release ]; then
   wc -c out/release-dex/classes.dex out/release.apk out/phone.apk
 else
   "$tools/d8" --debug --min-api $min --lib "$android/android.jar" --output out/debug-dex out/demo.jar "$stdlib"
+  "$drip" built out/updates/main.drip $manifest out/lib/*/libdrip.so out/debug-dex/classes*.dex
   # Not `debuggable`: Android would never compile it, and the tests would see a list that lags as on no phone.
   pack demo $manifest out/debug-dex "out/$kind-assets" out
   # The tests may use what is `internal` in the renderer.

@@ -232,6 +232,26 @@ has to come before a plugin hears of a call. It takes only `https://`, and refus
 `https://a.com@b.com`. `/marks` belongs to the only host of the file, and is refused when there are several, so that a form never goes to
 the wrong one. A plugin that follows a redirect has to ask `allow` again.
 
+### Whether the list of an app build is true
+
+A phone believes the list inside its app. If that promises too much, a release comes that asks for something nobody there can do. So the last step of
+the build is `drip built app.drip AndroidManifest.xml <each libdrip.so> <each classes.dex>`. It stops unless all of this is true:
+
+- `release/app` belongs to the newest build in `release/builds`, and its files are whole.
+- The manifest has the same app id and the same permissions as the list. A permission that a library adds later is found here.
+- **The finished files were built from the native code that the list describes.** `drip native` makes a name out of each native half, the engine, and
+  every feature and type that the scripts can ask them for. The name goes into `Plugins.kt` and into the library, and `drip built` looks for it in the bytes.
+
+| Decision | Reason |
+|---|---|
+| It looks into the finished files | A folder with an old `libdrip.so` in it is the likely mistake, and only the file itself shows it |
+| The library isn't built when its engine is another one than `drip` knows | `drip` notes in `release/builds` which engine it was built from |
+| The engine doesn't start when Kotlin and the library have different names | That finds two halves which don't belong together at the first try, also without `drip built` |
+| `release/builds` isn't written by the build | It says what `drip release` decided. A build that wrote it could make any mistake true |
+
+It can't see Kotlin of the engine that was compiled earlier and put beside a new `Plugins.kt`. A build that compiles both together, as
+[tools/apk](../tools/apk) does, can't make that mistake.
+
 ## On the computer
 
 - **Builds with the same features, types and permissions get one release.** What a feature looks like counts, never a version.
@@ -335,5 +355,4 @@ stops.drip:12:9: There is no item at this place of a list
 
 - How the text of a bug reaches the developer. Now that is up to the app.
 - Checking the instructions on the phone. The engine does that when it loads a module. The computer does it before it signs.
-- Whether the list in an app build is true. Nothing compares it with the native code yet.
 - Taking a release into use while the app runs. Now it's always at the next start.

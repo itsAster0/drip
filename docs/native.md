@@ -25,6 +25,7 @@ plugins/http_android/
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
+| `made` | A name for all native code of the app, which is also in the code itself. [`drip built`](release.md#whether-the-list-of-an-app-build-is-true) compares it with the list of a release |
 
 - **It stops when `http_android` says `answer Http` and has no code for it**, or when both languages have some. The types and interfaces
   are written before that, because whoever writes the code needs them.

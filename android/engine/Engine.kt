@@ -130,7 +130,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     internal fun work(module: ByteArray, phone: Phone, updates: Updates? = null) {
         this.phone = phone
         val parts = Bytes()
-        for (part in folders + (updates?.parts() ?: emptyList())) parts.part(part)
+        val made = plugins?.made ?: ""
+        for (part in folders + made.encodeToByteArray() + (updates?.parts() ?: emptyList())) parts.part(part)
         plugins?.app?.outlet = this
         try {
             run(number, direct(module), parts.take().slice(), updates)
