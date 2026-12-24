@@ -10,7 +10,7 @@ mod maker;
 
 const BUS: &str = include_str!("plugins/bus.drip");
 const HTTP: &str = include_str!("plugins/http.drip");
-const FORM: &str = include_str!("plugins/form.drip");
+const PANE: &str = include_str!("plugins/pane.drip");
 const JSON: &str = include_str!("../../../plugins/json.drip");
 
 fn with<T>(code: &str, ask: impl FnOnce(&[Source], usize) -> T) -> T {
@@ -21,7 +21,7 @@ fn with<T>(code: &str, ask: impl FnOnce(&[Source], usize) -> T) -> T {
         source("app", code.as_str(), false),
         source("bus", BUS, false),
         source("http", HTTP, true),
-        source("form", FORM, true),
+        source("pane", PANE, true),
         source("json", JSON, true),
     ];
     ask(&sources, at)
@@ -159,11 +159,11 @@ fn it_knows_where_a_name_is_made() {
         made("use http\nfn f(it: http.@Page) { }"),
         place("http", "Page")
     );
-    let form =
-        "use form.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.@Draft) { }";
-    let (file, name) = made(form);
+    let pane =
+        "use pane.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.@Draft) { }";
+    let (file, name) = made(pane);
     assert!(
-        file.starts_with("form.of<") && name == "Draft",
+        file.starts_with("pane.of<") && name == "Draft",
         "{file} {name}"
     );
     assert_eq!(made("fn f() { @wait(1s) }").1, "wait");
@@ -233,14 +233,14 @@ fn a_new_name_goes_everywhere() {
         ),
         // What was made from it has the name too.
         (
-            "use form.of(Outing) as outing\ntype Outing { pl@ace: text }\nfn f(it: outing.Draft) -> text { it.place }",
+            "use pane.of(Outing) as outing\ntype Outing { pl@ace: text }\nfn f(it: outing.Draft) -> text { it.place }",
             "town",
-            "use form.of(Outing) as outing\ntype Outing { town: text }\nfn f(it: outing.Draft) -> text { it.town }",
+            "use pane.of(Outing) as outing\ntype Outing { town: text }\nfn f(it: outing.Draft) -> text { it.town }",
         ),
         (
-            "use form.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: ou@ting.Draft) { }",
+            "use pane.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: ou@ting.Draft) { }",
             "trip",
-            "use form.of(Outing) as trip\ntype Outing { place: text }\nfn f(it: trip.Draft) { }",
+            "use pane.of(Outing) as trip\ntype Outing { place: text }\nfn f(it: trip.Draft) { }",
         ),
         // The server still calls it `score`.
         (
@@ -281,7 +281,7 @@ fn a_new_name_that_would_change_the_app_is_refused() {
             "the name of a file",
         ),
         (
-            "use form.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.@Draft) { }",
+            "use pane.of(Outing) as outing\ntype Outing { place: text }\nfn f(it: outing.@Draft) { }",
             "Sheet",
             "was made by",
         ),
