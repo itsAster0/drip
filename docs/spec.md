@@ -284,7 +284,7 @@ button("Dark") { dark = !dark }          // nothing else to do
 ### When the phone closes the app
 
 A phone closes apps in the background to free memory. After that, the open screens, their `state` and how far
-they were scrolled come back too. When the user closes the app, only `saved` stays.
+they were scrolled come back too. When the user closes the app, only `saved` stays, unless [a job runs](native.md#an-engine-without-a-screen): then the app stays as it is until that is over.
 
 ## Choices and loops
 

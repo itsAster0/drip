@@ -36,15 +36,6 @@ interface Phone {
     fun mirrored(mirrored: Boolean?) {}
 }
 
-/** The phone of an engine that begins for a job. Nothing is drawn there. [told] is [Phone.trouble]. */
-class Unseen(private val told: (String) -> Unit) : Phone {
-    override fun present(changes: ByteBuffer) = throw IllegalStateException("nobody sees this")
-    override fun measure(questions: ByteBuffer) = throw IllegalStateException("nobody sees this")
-    override fun trouble(what: String) = told(what)
-    override fun ended() = Unit
-    override fun failed(why: Throwable) = told("an engine for a job can't go on: $why")
-}
-
 /**
  * The engine in Rust, on a thread of its own. The other side of this border is `crates/drip-android/src/lib.rs`.
  *
@@ -75,8 +66,20 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var newest: Phone? = null
     private var end: ((Phone) -> Unit)? = null
 
-    /** It began for a job, and no screen has come yet. Only for the engine's thread. */
-    private var unseen = false
+    /** What is only for the developer, while no app is open. As [Phone.trouble]. */
+    var trouble: (String) -> Unit = {}
+
+    /** While the engine works for a job without a screen. Nothing is drawn there. An engine that starts with it ends after its last job. */
+    val nobody = object : Phone {
+        override fun present(changes: ByteBuffer) = throw IllegalStateException("nobody sees this")
+        override fun measure(questions: ByteBuffer) = throw IllegalStateException("nobody sees this")
+        override fun trouble(what: String) = this@Engine.trouble.invoke(what)
+        override fun ended() = Unit
+        override fun failed(why: Throwable) = trouble("an engine for a job can't go on: $why")
+    }
+
+    /** The one that [leave] was called for, until it hears that the engine is done with it. Only inside `synchronized`. */
+    private var leaving: Phone? = null
 
     /** Who waits for each job. */
     private val jobs = HashMap<Long, (String?) -> Unit>()
@@ -98,8 +101,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private var server: Server? = null
 
     /**
-     * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [Unseen] the engine is here for the
-     * jobs that it got before, and ends after the last one.
+     * Starts the thread, which runs a [module] that `drip build` made. [phone] hears how it ended. With [nobody] the engine is here for the
+     * jobs that it got before.
      */
     fun start(module: ByteArray, phone: Phone) = start(module, null, phone)
 
@@ -109,7 +112,6 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
     private fun start(module: ByteArray, updates: Updates?, phone: Phone) {
         server = updates?.server
         synchronized(this) { newest = phone }
-        unseen = phone is Unseen
         // Laying out calls itself for each node inside another, up to 200 times.
         Thread(null, {
             // A frame waits for it, so it goes before what a busy phone does besides.
@@ -132,8 +134,8 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         val end: (Phone) -> Unit = { if (why == null) it.ended() else it.failed(why) }
         synchronized(this) {
             this.end = end
-            newest!!
-        }.let(end)
+            listOfNotNull(leaving, newest)
+        }.forEach(end)
     }
 
     /**
@@ -151,13 +153,33 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
 
     /**
      * The user opens the app while this engine works for a job: it goes on with [phone], as after [attach]. `false` when it's over or
-     * has had a screen before, and then the app needs another engine.
+     * has a screen, and then the app needs another engine.
      */
     fun show(phone: Phone): Boolean = synchronized(this) {
-        val before = newest
-        if (before !is Unseen || end != null) return false
+        if (newest !== nobody || end != null) return false
         newest = phone
-        tell(Bytes().byte(7)).also { if (!it) newest = before }
+        tell(Bytes().byte(7)).also { if (!it) newest = nobody }
+    }
+
+    /**
+     * The user has left the app for good, so [phone] goes. The engine ends, or goes on without a screen until its last job is over. [phone]
+     * hears [Phone.ended] in both cases, when all is on the disk.
+     */
+    fun leave(phone: Phone): Unit = synchronized(this) {
+        // It went back from the last screen, or another one is here already.
+        if (newest !== phone || end != null) return
+        newest = nobody
+        leaving = phone
+        tell(Bytes().byte(11))
+    }
+
+    /** The engine is done with whoever left. */
+    private fun left(phone: Phone?) {
+        synchronized(this) {
+            leaving = null
+            if (newest === phone) newest = nobody
+        }
+        phone?.ended()
     }
 
     /**
@@ -176,7 +198,7 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
         this.phone = phone
         val parts = Bytes()
         val made = plugins?.made ?: ""
-        for (part in folders + made.encodeToByteArray() + ByteArray(if (unseen) 0 else 1) + (updates?.parts() ?: emptyList())) parts.part(part)
+        for (part in folders + made.encodeToByteArray() + ByteArray(if (phone === nobody) 0 else 1) + (updates?.parts() ?: emptyList())) parts.part(part)
         plugins?.app?.outlet = this
         try {
             plugins?.begins()
@@ -264,14 +286,15 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
             3 -> phone.trouble(bytes.text())
             4 -> asked(0, bytes.text(), bytes.values())
             5 -> {
+                synchronized(this) { leaving }?.let(::left)
+                val before = phone
                 phone = synchronized(this) { newest!! }
-                if (unseen && release != null) server?.begins()
-                unseen = false
+                if (before === nobody && release != null) server?.begins()
             }
             // Before this, nobody has a folder for what comes.
             6 -> {
                 // A look for updates belongs to the user's time in the app. A job has little of its own.
-                if (release == null && !unseen) server?.begins()
+                if (release == null && phone !== nobody) server?.begins()
                 release = Release(bytes.getLong(), bytes.text(), bytes.get().toInt() == 1)
             }
             7 -> drawn {
@@ -283,6 +306,11 @@ class Engine(files: File, device: File, cache: File, val plugins: Plugins? = nul
                 val well = bytes.get().toInt() == 1
                 val why = bytes.text()
                 done?.invoke(if (well) null else why)
+            }
+            9 -> {
+                // Without a `leave` the user went back from the last screen. One that was made anew meanwhile stays.
+                left(synchronized(this) { leaving ?: phone.takeIf { it === newest } })
+                phone = nobody
             }
             else -> throw IllegalStateException("the engine said $kind")
         }

@@ -232,10 +232,11 @@ impl<I: Interpreter> Live<I> {
     /// happens in the next `present`.
     pub fn next_tick(&self) -> Option<i64> {
         let due = Some(self.sources.due).filter(|&due| due != i64::MAX);
+        let shown = !self.views.hidden;
         let ends = [
             self.views.toast_ends(),
-            self.views.next_end(),
-            self.views.next_on(),
+            self.views.next_end().filter(|_| shown),
+            self.views.next_on().filter(|_| shown),
         ];
         due.into_iter().chain(ends.into_iter().flatten()).min()
     }
@@ -288,6 +289,16 @@ impl<I: Interpreter> Live<I> {
         if new {
             self.settle(out);
         }
+    }
+
+    /// As if another screen lay over all of them.
+    pub(super) fn cover_sources(&mut self, out: &mut impl Outside) {
+        let shown = self.sources.places.iter().filter(|it| it.seen != Seen::Not);
+        let mut all: Vec<_> = shown
+            .map(|it| (it.scope, it.fetch, Seen::Covered))
+            .collect();
+        all.sort_unstable();
+        self.show_only(out, &all);
     }
 
     fn set_seen(&mut self, scope: u64, fetch: u32, seen: Seen) {

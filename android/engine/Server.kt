@@ -39,6 +39,7 @@ internal class Server(private val updates: Updates, address: String, folder: Fil
 
     /** An engine starts. Called on its thread. */
     fun begins() {
+        if (begun) return
         // Nothing here may stop the app from starting.
         looked = try {
             note.readText().toLong()

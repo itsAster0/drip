@@ -36,7 +36,7 @@ class DemoActivity : Activity(), Phone {
     @Volatile
     private var edits: Edits? = null
 
-    /** Reaches 0 when the engine has written everything and is over. */
+    /** Reaches 0 when the engine has written everything and is over, or goes on without this activity. */
     @Volatile
     var over = CountDownLatch(1)
         private set
@@ -140,7 +140,10 @@ class DemoActivity : Activity(), Phone {
     override fun onBackPressed() = if (!left) renderer.back() else super.onBackPressed()
 
     override fun onDestroy() {
-        if (!left) engine.close()
+        if (!left) {
+            left = true
+            engine(this, intent.getStringExtra("app") ?: "demo").leave(engine, this)
+        }
         // The next activity may have the engine already.
         if (::engine.isInitialized) engine.plugins?.app?.run { if (activity === this@DemoActivity) activity = null }
         super.onDestroy()
@@ -154,7 +157,7 @@ class DemoActivity : Activity(), Phone {
             val all = context.applicationContext
             engines.getOrPut(app) {
                 // What `drip native` wrote for this app.
-                AppEngine({ Engine(all, Plugins(App(all))) }) { engine, phone ->
+                AppEngine({ Engine(all, Plugins(App(all))) }, { Log.w("drip", it); troubles += it }) { engine, phone ->
                     if (all.assets.list(app)!!.isNotEmpty()) {
                         engine.start(Updates(all, server, app) { Log.i("drip", it); looks += it }, phone)
                     } else {
