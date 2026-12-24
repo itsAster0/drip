@@ -71,7 +71,7 @@ seven of the first ones.
 - [x] The rules proved in the model, for every order of steps
 - [x] The proof for all instructions, without memory cleanup: what passes the check can't go wrong in the model
 - [x] The engine gives the same trace as the model for all 2,160 orders
-- [x] The two joined: [what the engine needs](../crates/drip-engine/src/live/vm.md) from the interpreter
+- [x] The two joined: [what the engine needs](events.md#the-calls) from the interpreter
 - [x] Sources with inputs, such as `seats(bus)`, in the rules and the engine
 
 **Done when** this gives the right result in every order: start a refresh, swap the code, move the rows, switch
