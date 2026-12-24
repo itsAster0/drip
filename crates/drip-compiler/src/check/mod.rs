@@ -44,18 +44,19 @@ pub(crate) struct Seen {
     pub file: usize,
 }
 
-/// A file that the compiler wrote itself, for a function that is made.
-pub(crate) struct Written {
-    /// Such as `json.decode<trial.Mark>`
+/// A file that the compiler wrote itself, with what was made.
+pub struct Written {
+    /// Such as `json.decode<trial.Mark>`. It stands for the path of a file.
     pub name: String,
     pub text: String,
     /// The file whose names it sees.
-    pub home: Option<usize>,
+    pub(crate) home: Option<usize>,
     /// The types that it sees besides.
-    pub sees: Vec<Seen>,
+    pub(crate) sees: Vec<Seen>,
     /// The function in `home` that this is, for one of the types that it was asked for.
-    pub of: String,
-    /// It has names of its own for the files that asked for them, each with what it's called there. Nothing for a function.
+    pub(crate) of: String,
+    /// It has names of its own for the files that asked for them, each with what it's called there: the `outing` of
+    /// `use form.of(Outing) as outing`. Nothing for a function.
     pub used_as: Vec<(usize, String)>,
 }
 
@@ -95,7 +96,7 @@ pub struct Checked {
     /// Nothing when there is an error.
     pub app: Option<App>,
     /// What was made for this app. Its places come after those of the sources.
-    pub made: Vec<crate::MadeCode>,
+    pub made: Vec<Written>,
     /// The names that are still missing, and the app with [`Type::Wrong`] in their place.
     pub(crate) open: Option<(App, Vec<Ask>)>,
 }
@@ -155,6 +156,8 @@ pub(crate) struct Known {
     pub tr: Id,
     pub use_language: Id,
     pub shape: Id,
+    pub use_: Id,
+    pub use_warning: Id,
     pub fill_language: Id,
 }
 
@@ -228,6 +231,10 @@ pub(crate) struct Checker<'a> {
     pub used_looks: HashSet<(Id, String)>,
     /// Effects with inputs that a file `needs`.
     pub needed: HashSet<(usize, Id)>,
+    /// What is `checked by` a function, with its name.
+    pub checked: Vec<(Id, &'a tree::Name)>,
+    /// See [`App::checked_by`].
+    pub checked_by: HashMap<Id, Id>,
     /// Functions that a test answers: they have to be able to pause.
     pub answered: Vec<(Id, usize, Span)>,
     /// Views that keep `saved` values in a row without a key.
@@ -247,7 +254,7 @@ pub fn check(sources: &[Source]) -> Checked {
     let mut checked = check_with(sources, &[]);
     for ask in checked.open.take().map_or(vec![], |it| it.1) {
         checked.errors.push(Error {
-            code: "E058",
+            code: "E058".into(),
             file: ask.file,
             span: ask.span,
             message: format!("Nothing made `{}` here", ask.name),
@@ -302,6 +309,7 @@ pub(crate) fn check_with(sources: &[Source], written: &[Written]) -> Checked {
         decls: checker.decls,
         words: checker.words,
         picks: checker.picks,
+        checked_by: checker.checked_by,
         fills: checker.fills,
         plain: checker.plain,
         asks_user: Default::default(),
@@ -433,6 +441,8 @@ impl<'a> Checker<'a> {
             rows: vec![],
             words: vec![],
             picks: vec![],
+            checked: vec![],
+            checked_by: HashMap::new(),
             plain: HashSet::new(),
             fills: false,
             acts: does::Acts::default(),
@@ -444,6 +454,7 @@ impl<'a> Checker<'a> {
         self.declare();
         self.signatures();
         self.what_to_make();
+        self.who_checks();
         self.old_names();
         self.find_looks();
         self.note_needs();
@@ -492,7 +503,7 @@ impl<'a> Checker<'a> {
     ) -> &mut Error {
         let fix = fix.into();
         self.errors.push(Error {
-            code,
+            code: code.into(),
             warning: code.starts_with('W'),
             file,
             span,

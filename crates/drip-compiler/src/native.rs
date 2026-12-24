@@ -224,7 +224,7 @@ pub fn shown_part(typed: &App, effect: Id, part: usize) -> String {
 
 fn mistake(file: usize, span: Span, message: &str, fix: &str) -> Error {
     Error {
-        code: "E094",
+        code: "E094".into(),
         file,
         span,
         message: message.into(),

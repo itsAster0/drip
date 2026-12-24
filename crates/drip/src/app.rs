@@ -1,7 +1,8 @@
 //! Finds the files of an app: the ones that were given, and the ones they use.
 
-use drip_compiler::MadeCode;
-use drip_compiler::{Error, IN_TEXTS, Source, Texts, read, translate, tree::ItemKind, typed};
+use drip_compiler::{
+    Error, IN_TEXTS, Source, Texts, Written, ignored, read, translate, tree::ItemKind, typed,
+};
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -22,8 +23,10 @@ pub struct App {
     pub given: usize,
     /// The files `texts/hi.txt`, sorted by their names.
     pub texts: Vec<File>,
+    /// The warnings that a file of the app or `app.drip` turns off.
+    pub ignored: Vec<String>,
     /// What the check had made for types, which counts as files after the others.
-    pub made: OnceCell<Vec<MadeCode>>,
+    pub made: OnceCell<Vec<Written>>,
 }
 
 impl App {
@@ -79,6 +82,24 @@ impl App {
         let good = errors.is_empty();
         all.extend(errors);
         (good.then_some(app), all)
+    }
+
+    /// What the plugins warn about, when nothing is wrong.
+    pub fn warnings(&self, app: &typed::App) -> Vec<Error> {
+        let made = self.made.get().map_or(&[][..], |all| all);
+        let run = &crate::maker::run;
+        drip_compiler::warnings(app, &self.sources(), made, &self.ignored, run)
+    }
+
+    /// `app.drip` counts also when no file uses it. It isn't checked then.
+    fn add_ignored(&mut self, folder: &Path) {
+        let own = self.files.iter().filter(|it| !it.plugin);
+        self.ignored = own.flat_map(|it| ignored(&it.text)).collect();
+        if !self.files.iter().any(|it| it.name == "app")
+            && let Ok(text) = std::fs::read_to_string(folder.join("app.drip"))
+        {
+            self.ignored.extend(ignored(&text));
+        }
     }
 
     fn add_texts(&mut self, folder: &Path) -> Result<(), String> {
@@ -212,6 +233,7 @@ pub fn load(paths: &[&String]) -> (Vec<App>, Vec<String>) {
         problems.extend(app.add_doers(folder).err());
         problems.extend(app.add_used(folder).err());
         problems.extend(app.add_texts(folder).err());
+        app.add_ignored(folder);
     }
     let apps = apps.into_values().filter(|app| !app.files.is_empty());
     (apps.collect(), problems)

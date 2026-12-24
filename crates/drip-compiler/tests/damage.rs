@@ -1,7 +1,7 @@
 //! Damaged and random source is refused, but never stops the checker, `fix`, `at` or the build.
 
 use drip_compiler::typed::{App, DeclKind};
-use drip_compiler::{Source, at, build_to_run, check, check_and_make, fix};
+use drip_compiler::{Source, at, build_to_run, check, check_and_make, fix, warnings};
 use drip_vm::Limits;
 
 // How a run ends doesn't matter here.
@@ -40,6 +40,16 @@ fn samples() -> Vec<&'static str> {
         .map(|it| it.1)
         .collect();
     assert!(named.len() > 10);
+    let warned = include_str!("warnings.txt").split("\n=== ").skip(1);
+    let warned = warned.filter_map(|it| it.split_once("\n--- ")?.0.split_once('\n'));
+    let warned: Vec<&str> = warned
+        // One that never ends takes its whole time in each round.
+        .filter(|it| it.1.contains("use careful") && !it.1.contains("endless"))
+        .filter(|it| !it.1.contains(">>> "))
+        .map(|it| it.1)
+        .collect();
+    assert!(warned.len() >= 5);
+    samples.extend(warned.iter().cycle().take(40));
     // More of them than there are, or few would be tried.
     samples.extend(named.iter().cycle().take(60));
     samples
@@ -56,6 +66,7 @@ fn try_all(text: &str, random: &mut Random) {
         source("form", include_str!("plugins/form.drip"), true),
         source("links", include_str!("plugins/links.drip"), true),
         source("sample", include_str!("plugins/sample.drip"), true),
+        source("careful", include_str!("plugins/careful.drip"), true),
     ];
     let files: Vec<(&str, &str)> = sources.iter().map(|it| (it.name, it.text)).collect();
     let checked = check(&sources);
@@ -65,7 +76,7 @@ fn try_all(text: &str, random: &mut Random) {
     let wrong = checked.errors.iter().any(|error| !error.warning);
     assert_eq!(checked.app.is_none(), wrong);
     if checked.errors.iter().any(|error| !error.edits.is_empty()) {
-        fix(&sources);
+        fix(&sources, &[], &maker::run);
     }
     if let Some(app) = &checked.app {
         build_all(app, &files);
@@ -81,6 +92,16 @@ fn try_all(text: &str, random: &mut Random) {
         assert_eq!(checked.app.is_none(), wrong);
         if let Some(app) = &checked.app {
             build_all(app, &all);
+        }
+    }
+    if text.contains("careful") {
+        let checked = check_and_make(&sources, &maker::run);
+        if let Some(app) = &checked.app {
+            for error in warnings(app, &sources, &checked.made, &[], &maker::run) {
+                assert!(error.warning && error.file == 0, "{}", error.message);
+                error.show_in(&files);
+            }
+            fix(&sources, &[], &maker::run);
         }
     }
     let mut place = random.below(text.len() + 1);

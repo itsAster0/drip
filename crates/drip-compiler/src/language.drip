@@ -66,6 +66,45 @@ pub type ShapeField {
 /// The name of a value is empty when it has none.
 pub type ShapeCase { name: text, outside: text, values: [ShapeField] }
 
+// Warnings from plugins.
+
+/// One use of something that is `checked by` a function. The function gets it and gives what to warn about.
+pub type Use {
+  /// Without its file: `job` for `background.job`
+  name: text
+  /// One for each `T`
+  types: [Shape]
+  /// All inputs or fields, in their order
+  inputs: [UseInput]
+}
+pub type UseInput { name: text, value: UseValue }
+/// What is written at an input
+pub enum UseValue {
+  /// It isn't written out: it's a name, or has to be worked out.
+  Unknown
+  /// The default counts.
+  LeftOut
+  Nil
+  Bool(value: bool)
+  Int(value: int)
+  Num(value: num)
+  Text(value: text)
+  Duration(value: duration)
+  /// A case of an `enum`, such as `Middle`
+  Case(name: text)
+}
+pub type UseWarning {
+  /// Counted from 1. With 2, the plugin `http` warns as `http/2`.
+  code: int
+  message: text
+  /// The input to mark. Without it, that's the whole use.
+  input: text? = nil
+  /// What to do, in words
+  fix: text? = nil
+  /// The code that `drip fix` puts at the input. Without an `input` it's another name for what is used.
+  write: text? = nil
+}
+
 // Members.
 
 type Text { len: int }

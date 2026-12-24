@@ -39,7 +39,7 @@ const OTHERS: [(&str, &str, bool); 5] = [
 ];
 
 /// The codes of what is wrong, each one once.
-fn codes(example: &str) -> BTreeSet<&'static str> {
+fn codes(example: &str) -> BTreeSet<String> {
     let mut sources: Vec<Source> = OTHERS
         .iter()
         .map(|&(name, text, plugin)| Source { name, text, plugin })
@@ -59,12 +59,16 @@ fn codes(example: &str) -> BTreeSet<&'static str> {
         sources.push(Source { name, text, plugin });
     }
     let mut checked = check_and_make(&sources, &maker::run);
-    let mut codes: BTreeSet<&str> = checked.errors.iter().map(|it| it.code).collect();
+    let mut codes: BTreeSet<String> = checked
+        .errors
+        .iter()
+        .map(|it| it.code.to_string())
+        .collect();
     if let Some(app) = &mut checked.app {
-        codes.extend(translate(app, &texts).iter().map(|it| it.code));
+        codes.extend(translate(app, &texts).iter().map(|it| it.code.to_string()));
         // Nobody else has to mark a text.
         if example.contains("Save(run") {
-            codes.extend(untranslated(app).iter().map(|it| it.code));
+            codes.extend(untranslated(app).iter().map(|it| it.code.to_string()));
         }
     }
     // Some mistakes only show when it has to run.
@@ -76,7 +80,7 @@ fn codes(example: &str) -> BTreeSet<&'static str> {
             Ok(built) => built.runs[0].func.as_ref().err(),
             Err(errors) => Some(errors),
         };
-        codes.extend(errors.into_iter().flatten().map(|it| it.code));
+        codes.extend(errors.into_iter().flatten().map(|it| it.code.to_string()));
     }
     codes
 }
@@ -105,7 +109,7 @@ fn every_example_is_what_it_says() {
         };
         let (wrong, right) = examples.split_once("--- right\n").unwrap();
         let wrong = written_out(wrong);
-        assert_eq!(codes(&wrong), BTreeSet::from([code]), "{wrong}");
+        assert_eq!(codes(&wrong), BTreeSet::from([code.to_string()]), "{wrong}");
         assert_eq!(codes(right), BTreeSet::new(), "{code}: {right}");
     }
     // A mistake of the compiler has no example: one that is known gets repaired.

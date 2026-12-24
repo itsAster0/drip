@@ -6,6 +6,22 @@ const CODES: &str = include_str!("codes.txt");
 
 /// What there is to say about a code, or which codes there are.
 pub fn explain(code: &str) -> Result<String, String> {
+    if let Some((plugin, number)) = code.split_once('/') {
+        let what = if number == "0" {
+            format!(
+                "The plugin `{plugin}` looks at how its things are used, but the function that does it has a bug or never ends. Your code can be
+right. Tell the author of the plugin."
+            )
+        } else {
+            format!(
+                "The plugin `{plugin}` warns about how one of its own things is used, and its message says why. The app builds all the same.
+`drip docs {plugin}` shows what the plugin has, and `drip fix` makes the change when the plugin knows it."
+            )
+        };
+        return Ok(format!(
+            "{code} A warning of the plugin `{plugin}`\n\n{what}\n\nThis turns it off for the whole app, in `app.drip`:\n\n  ignore {code}\n"
+        ));
+    }
     let entries = || CODES.split("=== ").skip(1);
     let wanted = code.to_uppercase();
     let Some(entry) = entries().find(|entry| entry.split(' ').next() == Some(&wanted)) else {

@@ -91,6 +91,8 @@ struct Reader<'a> {
     fragment: bool,
     /// Inside a theme, where a `view` can stand too.
     theme: bool,
+    /// The function after `checked by` in what is being read.
+    checker: Option<Name>,
     tight: Vec<bool>,
     parts: Vec<Part>,
 }
@@ -111,6 +113,7 @@ pub fn read(source: &str, fragment: bool) -> (File, Vec<Error>, Layout) {
         unclosed: usize::MAX,
         fragment,
         theme: false,
+        checker: None,
         tight,
         parts: vec![],
     };
@@ -265,7 +268,7 @@ impl Reader<'_> {
             Some(fix.to_string())
         };
         self.errors.push(Error {
-            code: "E001",
+            code: "E001".into(),
             span,
             message: message.into(),
             fix,

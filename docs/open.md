@@ -9,7 +9,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 |---|---|---|---|
 | A | [Functions made from a type](#functions-made-from-a-type), for JSON, forms and tables | Yes | **Built**, see the [spec](spec.md#functions-made-from-a-type) |
 | B | [Names that a plugin adds](#names-that-a-plugin-adds) to a file (`derive`) | Yes, with what A builds | **Built**, see the [spec](spec.md#names-made-from-a-type) |
-| C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things | After version 1 |
+| C | [Warnings from plugins](#warnings-from-plugins) | Yes, about uses of the plugin's own things. Built | After version 1 |
 | D | [Layouts](#layouts) | Yes | After version 1, first of the hooks on the phone |
 | E | [Work that nobody waits for](#work-that-nobody-waits-for) | Yes, and it needs no new hook. Built | **Version 1** |
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
@@ -234,12 +234,33 @@ A kernel is a pure function with numbers, colours, `if` and loops with a fixed c
 
 ## Warnings from plugins
 
-A plugin can warn about how its own functions, types and parts are used, with a fix for `drip fix`. Its codes begin with its name, such as `http/1`.
+```
+// In the plugin `time`
+pub fn shown(at: time, as: text) -> text checked by pattern { .. }
 
-- **It sees calls of its own things**, with the types and the inputs that are written out, and not the whole file. If it saw all code, the way the compiler keeps code would be fixed for good,
-  and a plugin could complain about what isn't its business.
-- It can warn but never stop a build, and an app can turn off a code.
-- The example, an address with `http:`, needs none of it: `needs` allows only https already.
+fn pattern(of: Use) -> [UseWarning] {
+  match of.inputs[1].value {
+    .Text("YYYY") => [UseWarning { code: 1, input: "as", message: "`YYYY` is the year of the week", write: "\"yyyy\"" }]
+    _ => []
+  }
+}
+```
+
+**`pattern` runs in `drip check`, once for each different use of `shown` in the app, and gives what to warn about.** The app's author sees `warning time/1` at their own line, and
+`drip fix` puts what `write` says in place of the input.
+
+| Decision | Reason |
+|---|---|
+| `checked by` and an ordinary function, as with `made by` | The reader of `shown` sees that somebody looks at its uses. A function that is found by its name alone would be hidden, and wrong without a word when its name is misspelt |
+| It stands at a `fn`, a `word fn`, a `view`, a `behavior`, a `screen` or a `type` of the same file | So a plugin sees only uses of its own things. If it saw all code, the way the compiler keeps code would be fixed for good, and a plugin could complain about what isn't its business |
+| Not at the functions of an effect | `needs` looks at addresses already, and most plugins have functions around their effect. Open again when a plugin shows a case |
+| A `Use` has the types and what is written out: a text, a number, a case, `nil`, or that it's left out. All else is `.Unknown` | More would be the source itself. A value that is worked out can be anything, and a warning about it would be a guess |
+| The number is the plugin's, and the name before it comes from the file: `code: 1` is `time/1` | No plugin can use the code of another one, or of the language |
+| `ignore time/1` in `app.drip` turns it off for the whole app | An app has one opinion about it, and `app.drip` holds what the app decides about plugins already. The reason fits behind it as a comment |
+| Only for code of the app. Not for other plugins, nor for the plugin's own file or what was made | Nobody who reads the warning could do something about it |
+| It runs only in `drip check` and `drip fix`, and only when the app has no mistakes | So it can't stop or slow a build, a test or a release |
+| A check that has a bug, never ends or gives nonsense is the warning `time/0`, once. The app can ignore that one too | The author of the app has to know that nobody looks any more, but can't mend it |
+| `drip fix` keeps a change of a plugin only when the app still has no mistakes with it | The plugin's author can't know each place where the change goes |
 
 ## Why no abilities of one's own
 

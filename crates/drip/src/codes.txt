@@ -572,6 +572,20 @@ fn fields(shape: Shape) -> text! {
   if let .Record(fields) = shape.kind { return "return \"{fields.map(it => it.name).join(" ")}\"" }
   fail("an `{shape.name}` has no fields")
 }
+=== E059 This can't look at uses, or ignore a warning
+After `checked by` stands a function of the same file, which `drip check` asks about each use in the app. It takes a `Use` and gives a `[UseWarning]`,
+which is empty when all is well. A plugin can't `ignore` the warnings of another one: only the app decides that.
+--- wrong
+pub fn job(every: duration) -> duration checked by often { every }
+fn often(every: duration) -> text { "too often" }
+--- right
+pub fn job(every: duration) -> duration checked by often { every }
+fn often(of: Use) -> [UseWarning] {
+  match of.inputs[0].value {
+    .Duration(every) if every < 15m => [UseWarning { code: 1, input: "every", message: "This is too often", write: "15m" }]
+    _ => []
+  }
+}
 === E060 Only inside its scope
 A scope, such as an account, is open or closed. Its values exist only while it's open, so what uses them says `in Account`.
 --- wrong
