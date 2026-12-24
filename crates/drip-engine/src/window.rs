@@ -91,6 +91,8 @@ pub struct Cost {
     pub made: usize,
     /// The views that were drawn, and why.
     pub drawn: Vec<(String, String)>,
+    /// The sources that were fetched, and why.
+    pub fetched: Vec<(String, String)>,
 }
 
 /// What a test saw of its screen last.

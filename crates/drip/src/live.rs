@@ -5,7 +5,7 @@ use drip_code::border::{APP, Cell, Interpreter, Value};
 use drip_code::needs::TELL;
 use drip_code::needs::without_hosts;
 use drip_compiler::{ANSWERED, EVENT, GAVE, OLDER, duration, quoted};
-use drip_engine::live::{End, Live, Out, Outside, Watch, Why, Word, take_older};
+use drip_engine::live::{End, Live, Out, Outside, Watch, Why, WhyFetched, Word, take_older};
 use drip_engine::saved::{Pretend, Saved, ToyVault};
 use drip_engine::timers::{Spans, Timers};
 use drip_engine::window::{
@@ -129,8 +129,9 @@ struct Begun {
     at: Instant,
     script: profile::Total,
     layout: Duration,
-    /// How many views were drawn before.
+    /// How many views were drawn before, and how many sources fetched.
     drawn: usize,
+    fetched: usize,
 }
 
 /// Measures the steps of a test, for `drip profile`.
@@ -150,6 +151,7 @@ impl Meter {
                 script: profile::total(),
                 layout: self.layout,
                 drawn: live.views.watch.as_ref().map_or(0, |it| it.drawn.len()),
+                fetched: live.views.watch.as_ref().map_or(0, |it| it.fetched.len()),
                 at: Instant::now(),
             });
         }
@@ -180,6 +182,31 @@ impl Meter {
             (view.map_or("a row of a list", in_file).into(), why)
         });
         let drawn = drawn.collect();
+        let fetched = live.views.watch.iter().flat_map(|it| &it.fetched);
+        let fetched = fetched.skip(begun.fetched).map(|it| {
+            let why = match it.why {
+                WhyFetched::Empty => "it had no answer yet",
+                WhyFetched::Failed => "the last fetch failed",
+                WhyFetched::Late => "it's older than `fresh for`",
+                WhyFetched::Expired => "`expire()` was called",
+                WhyFetched::Refresh => "`refresh()` was called",
+                WhyFetched::Get => "`get()` was called, and it had no answer that isn't old",
+            };
+            // The last view of the app itself, because a `page` of the language says nothing.
+            let views = it.shown.iter().rev();
+            let mut views = views.filter_map(|&it| live.vm.text(it).strip_prefix("view "));
+            let by = views.find_map(|it| it.split_once('.'));
+            let why = match (it.why, by) {
+                (WhyFetched::Refresh | WhyFetched::Get, _) | (_, None) => why.into(),
+                (_, Some((_, view))) => format!("`{view}` shows it, and {why}"),
+            };
+            let name = live.vm.text(it.fetch);
+            (
+                in_file(name.strip_prefix("fetch ").unwrap_or(name)).into(),
+                why,
+            )
+        });
+        let fetched = fetched.collect();
         seen.costs.get_or_insert_default().push(Cost {
             what: begun.what,
             time,
@@ -187,6 +214,7 @@ impl Meter {
             layout: self.layout - begun.layout,
             made: script.made - begun.script.made,
             drawn,
+            fetched,
         });
     }
 }

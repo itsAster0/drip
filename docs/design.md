@@ -417,7 +417,7 @@ match its version and work without a network.
 | `drip explain E012` | One error: a wrong example, the right one and why |
 | `drip check --json`, `drip test --json` | Every message with its code, place and the exact change that fixes it. `drip fix` makes the safe ones |
 | `drip show app.drip "a test"` | The screen at the end of that test as text: its parts, their places and states, what a screen reader says and the line behind each. Without a test it's the screen that `main` opens, where no effect gets an answer. No phone needed |
-| `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, and which views were drawn and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
+| `drip profile app.drip "a test"` | For each step of a test, such as a tap: its time, that of the script and the layout in it, the memory made, which views were drawn and why, and which sources were fetched and why. Then the lines of the script that took the most time. It runs the test [more than once](#the-profiler) |
 | `AGENTS.md` from `drip new` | A short page in each app: the commands, the rules of that app and where to look further |
 
 - **Every example is built and run by the tests**, in the guide, in `///` and for each error. A wrong one can't be released.
@@ -437,6 +437,8 @@ kept apart.
   something else too.
 - **The loop that asks is a copy of the usual one**, made by the compiler from the same source. Only the `drip` command has it. So the interpreter is as fast as before, and the phone's
   library stays as small. `./check` looks for it there.
+- **A fetch has one of six reasons:** a view shows the source and it had no answer yet, the last fetch failed, it's older than `fresh for`, or `expire()`
+  was called. Or the script called `refresh()` or `get()`. The view is named too, because a fetch that nobody expected mostly comes from a view that nobody thought of.
 - The times are those of this computer. They say what is slow, not how long a phone takes.
 
 **What a message should know:** the names, inputs and plugins of this very app. The checker is the same one for the editor and for

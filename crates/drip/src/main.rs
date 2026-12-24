@@ -30,7 +30,7 @@ drip run <file>                            Calls the `main` of a file and prints
 drip test <files>                          Runs the tests of files
 drip show <file> [test]                    Shows the screen of an app as text: what its `main` opens, or what a test has open at its end.
                                            A part of the test's name is enough
-drip profile <file> [test]                 Says what each step of a test takes, what it draws and why, and what each line takes
+drip profile <file> [test]                 Says what each step of a test takes, what it draws and fetches and why, and what each line takes
 drip build <file> <module>                 Makes the module of an app, to try it on a phone
 drip native <file> <folder>                Writes the types and interfaces for the native code of an app's plugins
 drip texts <app.drip> [languages]          Adds what isn't translated yet to the files in `texts`, or begins one, as with `hi`

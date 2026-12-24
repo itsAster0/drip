@@ -1883,6 +1883,67 @@ test "it" {
 }
 
 #[test]
+fn profile_says_why_a_source_was_fetched() {
+    let text = r#"
+effect Net { get(path: text) -> text! }
+source news: text = Net.get("news") fresh for 1h
+source seats(bus: int): text = Net.get("seats/{bus}")
+state all = false
+view News() { text(news.value ?? "none") }
+view Seats(bus: int) { text(seats(bus).value ?? "?") }
+screen Home() {
+  page(news) { it => text(it) }
+  News()
+  if all { list([1, 2, 3]) { bus => Seats(bus) } }
+  button("Open") { all = true }
+  button("Again") { news.refresh() }
+  button("Old") { news.expire() }
+  button("Get") { let one = seats(9).get() else { return } }
+}
+test "it" {
+  answer(Net.get, fail("offline"))
+  open(Home())
+  answer(Net.get, "good")
+  Clock.move(2s)
+  press("Open")
+  press("Again")
+  press("Old")
+  press("Get")
+  Clock.move(1h)
+}
+"#;
+    let (_, code, shown) = drip("fetched", &[("a.drip", text)], &["profile", "a.drip", "it"]);
+    assert_eq!(code, 0, "{shown}");
+    let steps = shown
+        .lines()
+        .take_while(|line| !line.starts_with("The script by line"));
+    let steps: Vec<&str> = steps
+        .filter(|line| !line.starts_with("  drew"))
+        .map(|line| match line.starts_with(' ') {
+            true => line,
+            false => line.split("  ").next().unwrap(),
+        })
+        .collect();
+    let want = [
+        "open",
+        "  fetched news: `Home` shows it, and it had no answer yet",
+        "Clock.move(2s)",
+        "  fetched news: `Home` shows it, and the last fetch failed",
+        "press(\"Open\")",
+        "  fetched seats 3 times: `Seats` shows it, and it had no answer yet",
+        "press(\"Again\")",
+        "  fetched news: `refresh()` was called",
+        "press(\"Old\")",
+        "  fetched news: `Home` shows it, and `expire()` was called",
+        "press(\"Get\")",
+        "  fetched seats: `get()` was called, and it had no answer that isn't old",
+        "Clock.move(1h)",
+        "  fetched news: `Home` shows it, and it's older than `fresh for`",
+    ];
+    assert_eq!(steps, want, "{shown}");
+}
+
+#[test]
 fn profile_says_what_takes_the_time() {
     let run = |more: &[&str]| {
         let args = [&["profile", "a.drip"], more].concat();

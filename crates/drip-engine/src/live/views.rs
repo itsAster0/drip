@@ -306,9 +306,35 @@ pub enum Why {
     Again,
 }
 
-/// The views that were drawn, for `drip profile`.
+/// Why a source was fetched. All but the last two only happen while a screen shows it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum WhyFetched {
+    /// There was nothing yet, or `keep for` was over.
+    Empty,
+    /// The last time it failed.
+    Failed,
+    /// `fresh for` is over.
+    Late,
+    /// `expire()` said so.
+    Expired,
+    /// `refresh()`
+    Refresh,
+    /// `get()`
+    Get,
+}
+
+pub struct Fetched {
+    /// The name of its start.
+    pub fetch: u32,
+    pub why: WhyFetched,
+    /// The starts of the views that show it, from the screen to the one that reads it.
+    pub shown: Vec<u32>,
+}
+
+/// The views that were drawn and what was fetched, for `drip profile`.
 #[derive(Default)]
 pub struct Watch {
+    pub fetched: Vec<Fetched>,
     /// The name of the start of each, and why.
     pub drawn: Vec<(u32, Why)>,
     /// Those that wait for it.
@@ -534,6 +560,39 @@ impl Views {
                 }
             }
         }
+    }
+
+    /// The starts of the views from the last screen to the first one that reads something like this.
+    pub(super) fn way_to(&self, is: &dyn Fn(Cell) -> bool) -> Vec<u32> {
+        let mut way = vec![];
+        if let Some(screen) = self.screens.last() {
+            self.way_from(screen.view, is, &mut way);
+        }
+        way
+    }
+
+    fn way_from(&self, v: u32, is: &dyn Fn(Cell) -> bool, way: &mut Vec<u32>) -> bool {
+        let view = self.view(v);
+        way.push(view.start);
+        if view.reads.iter().any(|&cell| is(cell)) {
+            return true;
+        }
+        for part in view.parts.iter().filter(|it| it.of != NONE) {
+            let inside = match part.means {
+                Means::View => self.way_from(part.of, is, way),
+                Means::List => {
+                    let rows = self.rows(part.of);
+                    let mut near = (0..rows.len()).filter(|&row| rows.is_near(row));
+                    near.any(|row| self.way_from(rows.view(row), is, way))
+                }
+                _ => false,
+            };
+            if inside {
+                return true;
+            }
+        }
+        way.pop();
+        false
     }
 
     pub(super) fn each_held(&self, each: &mut dyn FnMut(Held)) {
