@@ -5,6 +5,7 @@ mod kotlin;
 mod rust;
 
 use crate::app::{self, load};
+use crate::release::mark;
 use crate::run::{checked, main_of};
 pub use drip_compiler::native::shown_part;
 use drip_compiler::native::{Case, Effect, How, Is, Native, Ty, Zero, answered, native, phones};
@@ -66,10 +67,13 @@ fn write_all(app: &app::App, typed: &App, to: &Path) -> Result<String, Vec<Strin
         files.push((format!("kotlin/{name}.kt").into(), text));
     }
     if missing.is_empty() {
+        let mark = mark(app, typed)?;
         files.push((
             "kotlin/Plugins.kt".into(),
-            kotlin::plugins(typed, &look(of(&code.kotlin)), &code),
+            kotlin::plugins(typed, &look(of(&code.kotlin)), &code, &mark),
         ));
+        // For the build of the library, which also wants to know which engine this was.
+        files.push(("made".into(), format!("{mark}\n{}\n", env!("DRIP_ENGINE"))));
         files.push((
             "rust/plugins.rs".into(),
             rust::plugins(typed, &look(of(&code.rust)), &code).map_err(|it| vec![it])?,

@@ -95,7 +95,11 @@ fn folder(bytes: Vec<u8>) -> Result<PathBuf, String> {
     path.map_err(|_| "a folder that isn't text".into())
 }
 
-/// `parts` are the three folders for `saved`. With `updates` come those of [`Inside`]: the folder, the list and the second key.
+/// What `drip native` wrote into this library. `drip built` looks for it in the finished file.
+#[used]
+static MADE: &str = env!("DRIP_MADE");
+
+/// `parts` are the three folders for `saved`, and what `drip native` wrote into the Kotlin of the app, or nothing without plugins. With `updates` come those of [`Inside`]: the folder, the list and the second key.
 #[unsafe(no_mangle)]
 extern "system" fn Java_drip_engine_Engine_run(
     env: Env,
@@ -112,14 +116,12 @@ extern "system" fn Java_drip_engine_Engine_run(
         let module = env.read_all(module)?;
         let parts = env.read_all(parts)?;
         const WRONG: &str = "the parts of `run`";
-        let (places, runs) = if updates.is_null() {
-            (
-                values::read_parts::<3>(&parts).ok_or(WRONG)?,
-                Runs::Module(&module),
-            )
+        let (places, made, runs) = if updates.is_null() {
+            let [files, device, cache, made] = values::read_parts(&parts).ok_or(WRONG)?;
+            ([files, device, cache], made, Runs::Module(&module))
         } else {
-            let parts = values::read_parts::<6>(&parts).ok_or(WRONG)?;
-            let [files, device, cache, releases, list, second] = parts;
+            let parts = values::read_parts(&parts).ok_or(WRONG)?;
+            let [files, device, cache, made, releases, list, second] = parts;
             let inside = Inside {
                 folder: folder(releases)?,
                 module,
@@ -127,8 +129,11 @@ extern "system" fn Java_drip_engine_Engine_run(
                 second,
                 verify: env.verify(updates)?,
             };
-            ([files, device, cache], Runs::Releases(inside))
+            ([files, device, cache], made, Runs::Releases(inside))
         };
+        if !made.is_empty() && made != MADE.as_bytes() {
+            return Err("the plugins in Kotlin and this library come from two runs of `drip native`. Build both again".into());
+        }
         let [files, device, cache] = places;
         let (files, device, cache) = (folder(files)?, folder(device)?, folder(cache)?);
         let folders = Folders {

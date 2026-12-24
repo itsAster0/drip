@@ -309,7 +309,7 @@ fn interface(out: &mut String, names: &Names, effect: &Effect) {
 }
 
 /// Who does which effect, and which class is which view.
-pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
+pub fn plugins(typed: &App, native: &Native, code: &Code, mark: &str) -> String {
     let names = Names {
         typed,
         native,
@@ -318,7 +318,7 @@ pub fn plugins(typed: &App, native: &Native, code: &Code) -> String {
     let package = |file: usize| format!("plugin.{}", free(&typed.files[file].name, &TAKEN));
     let mut out = format!(
         "{FIRST}package drip.app\n\nimport drip.plugin.*\n\n/** The plugins in Kotlin of this app. */\n\
-         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n"
+         class Plugins(app: App) : drip.plugin.Plugins(app) {{\n    override val made = \"{mark}\"\n\n"
     );
     for (at, effect) in native.effects.iter().enumerate() {
         let name = &typed.decls[effect.id].name;
