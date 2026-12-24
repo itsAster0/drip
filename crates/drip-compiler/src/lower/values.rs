@@ -406,15 +406,34 @@ impl<'t> Lower<'t> {
                 Piece::Text(_) => None,
             })
             .collect();
+        // For `n.show()` the value is still `n`, which can say how many there are.
+        let shows: Vec<Option<(Id, &Expr)>> = values.iter().map(|it| self.shows_int(it)).collect();
+        let values: Vec<&Expr> = values
+            .iter()
+            .zip(&shows)
+            .map(|(value, of)| of.map_or(*value, |it| it.1))
+            .collect();
         let types: Vec<Type> = values.iter().map(|value| self.ty(&value.ty)).collect();
         let given: Vec<_> = values.iter().copied().zip(&types).collect();
-        let given = self.operands(&given).into_iter().zip(values);
+        let given = self.operands(&given).into_iter().zip(values).zip(shows);
         given
-            .map(|(slots, value)| {
-                let text = self.shown(&slots, value);
+            .map(|((slots, value), of)| {
+                let text = match of {
+                    Some((show, _)) => {
+                        let show = self.function(Key::Decl(show, [].into()));
+                        self.call_function(show, slots.clone(), &Type::Text)[0]
+                    }
+                    None => self.shown(&slots, value),
+                };
                 (slots.first().copied().unwrap_or(text), text)
             })
             .collect()
+    }
+
+    /// The function and the number of a `n.show()`.
+    fn shows_int(&self, value: &'t Expr) -> Option<(Id, &'t Expr)> {
+        let (id, n) = crate::check::shows_int(value)?;
+        self.is_language(id, "show").then_some((id, n))
     }
 
     /// A value inside of a text.

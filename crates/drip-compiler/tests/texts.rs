@@ -567,6 +567,9 @@ struct Phone {
     wants: Vec<&'static str>,
     picked: String,
     asked: usize,
+    /// How it writes in each language, after the name of that, and its time zone.
+    writes: Vec<(&'static str, String)>,
+    zone: Vec<i64>,
 }
 
 #[derive(Default)]
@@ -596,6 +599,8 @@ impl Phone {
             wants: wants.to_vec(),
             picked: String::new(),
             asked: 0,
+            writes: vec![("de", german()), ("hi", hindi())],
+            zone: vec![7_200_000],
         };
         phone.does(|live, out| live.tick(out, 1_000));
         phone.does(|live, out| live.deliver(out, &Window::begins()).unwrap());
@@ -617,6 +622,18 @@ impl Phone {
                     effect,
                     inputs,
                 } => {
+                    let zone = self.zone.iter().map(|&it| Value::Int(it)).collect();
+                    let other = match self.live.vm.text(effect) {
+                        "Phone.zone" => Some(Value::List(zone)),
+                        "Clock.now" => Some(Value::Int(NOW)),
+                        _ => None,
+                    };
+                    if let Some(answer) = other {
+                        let mut said = Said::default();
+                        self.live.answer(&mut said, call, vec![answer]);
+                        waiting.extend(said.0);
+                        continue;
+                    }
                     assert_eq!(self.live.vm.text(effect), "Phone.language");
                     let [Value::Text(pick), Value::List(of)] = &*inputs else {
                         panic!("{inputs:?}");
@@ -635,7 +652,11 @@ impl Phone {
                     let mut wants =
                         std::iter::once(&*self.picked).chain(self.wants.iter().copied());
                     let best = wants.find(|it| of.contains(it)).unwrap_or(of[0]);
-                    let answer = Value::List(vec![Value::Text(best.into())]);
+                    let writes = self.writes.iter().find(|it| it.0 == best);
+                    let writes = writes.map_or("", |it| &it.1);
+                    let all =
+                        std::iter::once(best).chain(writes.split('|').filter(|it| !it.is_empty()));
+                    let answer = Value::List(all.map(|it| Value::Text(it.into())).collect());
                     let mut said = Said::default();
                     self.live.answer(&mut said, call, vec![answer]);
                     waiting.extend(said.0);
@@ -756,4 +777,191 @@ fn a_module_has_only_what_its_languages_need() {
         module.states.iter().all(|it| it.name != "spoken")
             && module.effects.iter().all(|it| it.name != "Phone.language")
     );
+}
+
+/// What Android says for German in Germany, and for Hindi in India with the digits of Hindi.
+fn german() -> String {
+    let short = "Jan.|Feb.|März|Apr.|Mai|Juni|Juli|Aug.|Sept.|Okt.|Nov.|Dez.";
+    let long = "Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember";
+    let days = "Montag|Dienstag|Mittwoch|Donnerstag|Freitag|Samstag|Sonntag";
+    format!("0123456789|,|.|331|-|0\u{a0}%|HH:mm|dd.MM.y|d. MMMM y|AM|PM|1|{short}|{long}|{days}")
+}
+
+fn hindi() -> String {
+    let short = "जन॰|फ़र॰|मार्च|अप्रैल|मई|जून|जुल॰|अग॰|सित॰|अक्टू॰|नव॰|दिस॰";
+    let long = "जनवरी|फ़रवरी|मार्च|अप्रैल|मई|जून|जुलाई|अगस्त|सितंबर|अक्टूबर|नवंबर|दिसंबर";
+    let days = "सोमवार|मंगलवार|बुधवार|गुरुवार|शुक्रवार|शनिवार|रविवार";
+    format!("०१२३४५६७८९|.|,|321|-|0%|h:mm a|d MMM y|d MMMM y|am|pm|7|{short}|{long}|{days}")
+}
+
+/// What each of these gives in a test, where the table is always the same.
+fn shown(values: &str) -> String {
+    let source = format!("fn main() -> text {{ [{values}].join(\" \") }}");
+    run(&source, &[]).trim_matches('"').to_string()
+}
+
+#[test]
+fn numbers_are_shown_as_people_write_them() {
+    assert_eq!(
+        shown(
+            "0.show(), 999.show(), 1000.show(), (-1234567).show(), 9223372036854775807.show(), (-9223372036854775807 - 1).show()"
+        ),
+        "0 999 1,000 -1,234,567 9,223,372,036,854,775,807 -9,223,372,036,854,775,808"
+    );
+    assert_eq!(
+        shown(
+            "0.0.show(), 1.5.show(), (-1234.5678).show(), 0.0004.show(), (-0.0004).show(), 2.0.show(), 1.05.show(), 100000000000000000000.0.show(), (1.0 / 0).show()"
+        ),
+        "0 1.5 -1,234.568 0 0 2 1.05 100,000,000,000,000,000,000 inf"
+    );
+    assert_eq!(
+        shown(
+            "8.5.show(digits: 2), 1999.995.show(digits: 1), 2.5.show(digits: 0), (-0.04).show(digits: 1), 1.0.show(digits: -3)"
+        ),
+        "8.50 2,000.0 3 0.0 1"
+    );
+    assert_eq!(
+        shown(
+            "0.756.show(.Percent), 12.0.show(.Percent), (-0.5).show(.Percent), 0.7564.show(.Percent, digits: 1)"
+        ),
+        "76% 1,200% -50% 75.6%"
+    );
+}
+
+/// The time of a test begins with 1970. Counts the days one by one, so that it can't have the same mistake.
+#[test]
+fn every_day_has_its_date() {
+    let months = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let week = [
+        "Thursday",
+        "Friday",
+        "Saturday",
+        "Sunday",
+        "Monday",
+        "Tuesday",
+        "Wednesday",
+    ];
+    let (mut year, mut month, mut day) = (1970, 0, 1);
+    let mut want = vec![];
+    for n in 0..160_000 {
+        if n % 53 == 0 || month == 1 && day > 27 && n % 5 == 0 {
+            want.push((n, format!("{day} {} {year} {}", months[month], week[n % 7])));
+        }
+        let leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
+        let length = [
+            31,
+            if leap { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
+        day += 1;
+        if day > length[month] {
+            (day, month) = (1, month + 1);
+        }
+        if month == 12 {
+            (month, year) = (0, year + 1);
+        }
+    }
+    let days: Vec<String> = want.iter().map(|it| format!("{}d", it.0)).collect();
+    for (days, want) in days.chunks(400).zip(want.chunks(400)) {
+        let source = format!(
+            "fn main() -> text {{\n  let zero = Clock.now()\n  return [{}].map(it => {{\n    let day = (zero + it).date(in: Zone {{ ahead: [0] }})\n    \
+             return \"{{day.show()}} {{day.show(.Weekday)}}\"\n  }}).join(\"|\")\n}}",
+            days.join(", ")
+        );
+        let want: Vec<&str> = want.iter().map(|it| &*it.1).collect();
+        assert_eq!(run(&source, &[]).trim_matches('"'), want.join("|"));
+    }
+}
+
+#[test]
+fn a_time_is_shown_in_its_zone() {
+    // It is an hour ahead, and two from the second day on.
+    let source = "fn main() -> [text] {\n  let zone = Zone { ahead: [3600000, 86400000, 7200000] }\n  let at = Clock.now()\n  \
+         return [at.show(), at.show(in: zone), (at + 82799999ms).show(in: zone), (at + 1d).show(in: zone), \
+         (at - 1m).show(in: Zone { ahead: [0] }), (at - 1ms).date(in: Clock.zone()).show(.Long), (at + 23h).date(in: zone).show(), (at - 25567d).date(in: zone).show()]\n}";
+    assert_eq!(
+        run(source, &[]),
+        "[\"00:00\", \"01:00\", \"23:59\", \"02:00\", \"23:59\", \"31 December 1969\", \"2 Jan 1970\", \"1 Jan 1900\"]"
+    );
+}
+
+/// The 3rd of June 2026, 19:51:40 in UTC
+const NOW: i64 = 1_780_516_300_000;
+
+const FIGURES: &str = r#"
+state at: time? = nil
+screen Figures() {
+  text(1234567.show())
+  text((-0.1255).show(.Percent, digits: 1))
+  text(tr("{1200.show()} seats", one: "One seat"))
+  text("{Language.week()}")
+  if let at = at {
+    text(at.show())
+    text(at.date(in: Clock.zone()).show())
+    text(at.date(in: Clock.zone()).show(.Long))
+    text(at.date(in: Clock.zone()).show(.Weekday))
+  }
+  button("Now") { at = Clock.now() }
+  button("HI") { Language.use("hi") }
+}
+fn main() { go(Figures()) }
+"#;
+
+#[test]
+fn numbers_and_dates_follow_the_phone() {
+    let texts = [
+        (
+            "de",
+            "{1200.show()} seats\n  one = Ein Platz\n  other = {1200.show()} Plätze\n",
+        ),
+        (
+            "hi",
+            "{1200.show()} seats\n  one = X\n  other = {1200.show()} सीटें\n",
+        ),
+    ];
+    let texts =
+        texts.map(|(name, text)| (name, text.replace("one = X", "one = {1200.show()} सीट")));
+    let texts = [(texts[0].0, &*texts[0].1), (texts[1].0, &*texts[1].1)];
+    let mut phone = Phone::new(FIGURES, &texts, &["de"]);
+    phone.press("Now");
+    for text in [
+        "1.234.567",
+        "-12,6\u{a0}%",
+        "1.200 Plätze",
+        "0",
+        "21:51",
+        "03.06.2026",
+        "3. Juni 2026",
+        "Mittwoch",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+    phone.press("HI");
+    for text in [
+        "१२,३४,५६७",
+        "-१२.६%",
+        "१,२०० सीटें",
+        "6",
+        "९:५१ pm",
+        "३ जून २०२६",
+        "बुधवार",
+    ] {
+        assert!(phone.has(text), "{text} in {}", phone.window.screen);
+    }
+    // The phone goes to India.
+    phone.zone = vec![0, 1_000, 19_800_000];
+    phone.active();
+    phone.draw();
+    assert!(phone.has("१:२१ am") && phone.has("४ जून २०२६"));
 }

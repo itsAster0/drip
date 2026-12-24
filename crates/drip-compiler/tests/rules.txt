@@ -325,6 +325,7 @@ fn f(n: int) -> bool { n.is_whole }
 app:1:26: E008: An `int` has no `is_whole`
   1 | fn f(n: int) -> bool { n.is_whole }
     |                          ^^^^^^^^
+  Fix: it has `show`
 === Text: `+` doesn't join text
 --- good
 fn hello(name: text) -> text { "Hello {name}" }

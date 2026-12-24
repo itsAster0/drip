@@ -688,8 +688,9 @@ impl<'t> Scan<'_, '_, 't> {
             }
             DeclKind::Fn(function) => {
                 self.defaults(&function.inputs);
-                // It has no body, but what it gives changes with the language.
-                if self.id == self.c.known.tr {
+                // These have no body, but what they give changes with the language.
+                let language = decl.file == self.c.language && function.body.is_none();
+                if language && ["tr", "show"].contains(&&*decl.name) {
                     self.step(Some(Act::Read), None, decl.span, Place::Here);
                 }
                 let word = function.kind == FnKind::Word;

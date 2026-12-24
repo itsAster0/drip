@@ -130,8 +130,8 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 - `"a, b".split(", ")` gives the parts. Without it in the text that is the whole text, and `split("")` gives each character.
 - `"milk".find("l")` gives the place where it first starts, or `nil`, and `has` only whether it's there. `"milk".slice(1, 3)` gives
   the characters 1 and 2. When one of them isn't there, that is a bug.
-- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()` and `day.show()` will write as
-  the user's language does, which isn't built yet.
+- `tr("Hello {name}")` is a text that has [translations](languages.md), with forms for one and many. `n.show()`, `day.show()` and
+  `t.show()` [write as the user's language does](languages.md#numbers-dates-and-times).
 - `text.len` counts Unicode characters. Some emoji are made of several, so they count as more than one.
 
 ### Lists and maps

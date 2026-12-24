@@ -48,6 +48,7 @@ fn rename_in_copy(stops: [Stop], i: int) -> [Stop] {
 - `/` gives a `num`, `div(a, b)` an `int`. `%` takes the sign of the right side.
 - Built in: `min` `max` `abs` `round` `floor` `ceil` `div` and `n.is_whole`.
 - `tr("{n} stops", one: "One stop")` is a text in the user's language, from files such as `texts/hi.txt`. It needs the text itself, not a name.
+- For people write `n.show()`, `share.show(.Percent)`, `day.show()` or `t.show()`, as in `1,234`, `76%`, `24 Dec 2026` and `18:45`. A plain `"{n}"` is for servers.
 - `\{` writes a brace. `text.len` counts Unicode characters, so some emoji count as more than one.
 
 ## Lists and maps

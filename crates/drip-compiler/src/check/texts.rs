@@ -46,6 +46,12 @@ impl<'a> Checker<'a> {
         };
         let order: Vec<usize> = raw.iter().filter_map(place).collect();
         let mut both = order.iter().zip(&typed);
+        let counts = |value: &Expr| {
+            let shown = shows_int(value).filter(|&(id, _)| {
+                self.decls[id].file == self.language && self.decls[id].name == "show"
+            });
+            *value.ty.open().0 == Type::Int || shown.is_some()
+        };
         let first = both.find(|(_, value)| counts(value)).map(|(at, _)| *at);
         let mut count = None;
         let key = written(&raw);
@@ -172,9 +178,15 @@ fn value_in(piece: &Piece) -> Option<&Expr> {
     }
 }
 
-/// Whether a value in a text can say how many there are.
-fn counts(value: &Expr) -> bool {
-    *value.ty.open().0 == Type::Int
+/// The function and the number of a call such as `n.show()`, which has only an `int`.
+pub(crate) fn shows_int(value: &Expr) -> Option<(Id, &Expr)> {
+    let ExprKind::Call(call) = &value.kind else {
+        return None;
+    };
+    match (&call.to, &*call.inputs) {
+        (Target::Decl(id), [Some(n)]) if n.ty == Type::Int => Some((*id, n)),
+        _ => None,
+    }
 }
 
 fn edge(raw: &[Raw]) -> bool {

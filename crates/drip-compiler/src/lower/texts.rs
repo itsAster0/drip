@@ -142,14 +142,19 @@ impl<'t> Lower<'t> {
     /// The start that asks the phone about this state. A test has no phone.
     pub(super) fn heard(&mut self, state: &Hidden) -> Option<usize> {
         let app = self.app;
-        let of_phone = matches!(state, Hidden::Own(id) if self.is_language(*id, "spoken"));
-        if self.test || !of_phone {
-            return None;
-        }
-        let on = app
-            .decls
-            .iter()
-            .rposition(|decl| decl.file == self.language && matches!(decl.kind, DeclKind::On(_)))?;
+        let named = |name| matches!(state, Hidden::Own(id) if self.is_language(*id, name));
+        // Their order in the file of the language.
+        let which = match state {
+            _ if self.test => return None,
+            _ if named("spoken") || named("phone") => 0,
+            _ if named("here") => 1,
+            _ => return None,
+        };
+        let ons =
+            app.decls.iter().enumerate().filter(|(_, decl)| {
+                decl.file == self.language && matches!(decl.kind, DeclKind::On(_))
+            });
+        let (on, _) = { ons }.nth(which)?;
         let func = self.root(on).0;
         self.start_at.get(&func).copied()
     }

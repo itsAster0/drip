@@ -1,6 +1,6 @@
 # Texts in several languages
 
-Decided on 24 December 2026, from the owner's third list, for version 1. `tr` and the files of the translators work. What doesn't yet says so.
+Decided on 24 December 2026, from the owner's third list, for version 1. What doesn't work yet says so.
 
 ## Marking a text
 
@@ -57,21 +57,28 @@ without translations pays nothing for its `tr`.
 
 ## Numbers, dates and times
 
-**Not built yet.** `"{n}"` stays the same in every language, because it also goes into addresses and to servers. Writing for people is asked for:
+`"{n}"` stays the same in every language, because it also goes into addresses and to servers. Writing for people is asked for:
 
 | Example | Gives, for English in India |
 |---|---|
 | `n.show()` | `12,34,567` |
-| `share.show(.percent)`, for 0.756 | `76%` |
-| `day.show()`, `.long`, `.weekday` | `24 Dec 2026`, `24 December 2026`, `Thursday` |
-| `t.show(in: zone)` | `6:45 pm`, or `18:45` when the phone is set to 24 hours |
+| `mark.show()`, `mark.show(digits: 2)`, for 8.5 | `8.5`, `8.50`. Without `digits` at most 3 after the point |
+| `share.show(.Percent)`, for 0.756 | `76%`. With `digits: 1` it's `75.6%` |
+| `day.show()`, `.Long`, `.Weekday` | `24 Dec 2026`, `24 December 2026`, `Thursday` |
+| `t.show()` | `6:45 pm`, or `18:45` when the phone is set to 24 hours. `t.show(in: zone)` is for another time zone |
+| `Clock.zone()`, `Language.week()` | The phone's time zone, and the first day of its week: 0 is Monday, 6 is Sunday |
 
-**The renderer sends a small table** when it starts and when the language changes: the signs for numbers, how digits are grouped, the names
-of days and months, the order of a date, the first day of the week, and 12 or 24 hours. The phone has all of this already. So:
-
-- the engine's library gets no tables of all languages
-- drawing never waits for the phone, and a view may call `show`
-- a test always gets the same table, English with 24 hours, or another one with `with Language("hi")`
+- **The phone sends a small table** with its [language](screen.md#the-phones-language): the signs for numbers, how digits are grouped, the names
+  of days and months, the order of a date, and 12 or 24 hours. It has all of this already. So drawing never waits for the phone, and a
+  view may call `show`. What shows such a value is drawn again when the table changes.
+- **All of it is written in Drip**, in the language's own file. The phone's library doesn't grow, and an app that never calls `show` has none of it.
+- `.Percent` and not `.percent`: these are cases of an `enum`, and those begin with a capital everywhere else.
+- `Clock.zone()` gives its answer without a pause, so a view may use it too. It was an effect in the first plan.
+- `tr("{n.show()} seats", one: "One seat")` counts by `n`.
+- An app that has no translations, but is on a German phone, shows English names in the German order: the table is for the language of the app
+  and the region of the phone.
+- A test and `drip run` always have the same table: English with 24 hours, as in `24 Dec 2026`, and UTC.
+- Only the Gregorian calendar, which is the usual one on Android in every language.
 
 ## Which language
 
@@ -91,5 +98,7 @@ of days and months, the order of a date, the first day of the week, and 12 or 24
 | What | Where |
 |---|---|
 | Money, "5 minutes ago", the order of names in a language | A plugin |
+| Short names of days, "December 2026", a span of two dates | When an app needs them. Each is one more text in the table |
+| Another table for a test, such as `with Language("hi")` | When an app needs it. `Language.use` in a test changes only the texts |
 | Forms for more than one number in a text, and for "he" and "she" | After version 1. Until then, two texts and an `if` |
 | Files for the programs of translators | A tool that turns `texts` into theirs and back |

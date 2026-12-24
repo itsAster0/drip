@@ -45,8 +45,8 @@ pub type Event<T> { }
 pub type Screen<T> { }
 /// A picture that the engine holds.
 pub type Image { }
-/// A time zone.
-pub type Zone { }
+/// A time zone: how many milliseconds it is ahead of UTC, then a time and the number from there on, and so forth.
+pub type Zone { ahead: [int] }
 
 /// One record of a source that came, went or got new fields.
 pub enum Change<T> { Added(new: T), Removed(old: T), Changed(old: T, new: T) }
@@ -198,7 +198,14 @@ fn duration_text(n: int) -> text {
 }
 /// How long ago it was, in words.
 pub fn ago(when: time?) -> text { }
+/// The day that it is then in this time zone.
 pub fn date(self: time, in: Zone) -> date { }
+// No body can use an input with the name `in`, so the compiler calls these two for them.
+fn date_in(at: time, zone: Zone) -> date { day_at(div(local(at, zone), 86400000)) }
+fn time_text(at: time, zone: Zone) -> text {
+  let clock = local(at, zone)
+  return patterned(phone[7], div(clock, 86400000), div(clock, 60000) % 1440)
+}
 pub fn split(self: text, at: text) -> [text] { }
 /// The place where `part` first starts.
 pub fn find(self: text, part: text) -> int? {
@@ -235,16 +242,174 @@ fn language_use(to: text) {
   }
 }
 // The phone says which of these fits best. With a `pick` it keeps that one from now on. A test has no phone, so it gets an empty list.
-effect Phone { language(pick: text, of: [text]) -> [text] }
+// What it says after that is how it writes numbers and dates in this language, as in `phone` below.
+effect Phone { language(pick: text, of: [text]) -> [text]  zone() -> [int] }
 fn language_hear(pick: text) {
   let said = Phone.language(pick, language_all())
   let best = said.get(0) else { return }
   for name, at in language_all() {
     if name == best && at != spoken { spoken = at }
   }
+  if said.len == phone.len && said != phone { phone = said }
 }
-// The user can change it in the settings of the phone meanwhile. Only a module that has a use for it has this start.
+// The user can change it in the settings of the phone meanwhile. Only a module that has a use for it has this start, and the same for
+// the time zone.
 on App.active { language_hear("") }
+on App.active {
+  let said = Phone.zone()
+  if said.len > 0 && said != here.ahead { here = Zone { ahead: said } }
+}
+
+// Numbers, dates and times as people write them.
+
+// The places: 0 the language, 1 the ten digits, 2 the point, 3 what stands between groups of digits, 4 the sizes of the last group and
+// of the others and how many digits have to be before the first sign, 5 minus, 6 a percentage, 7 a time, 8 a date, 9 a long one,
+// 10 and 11 the halves of a day, 12 the first day of a week, from 13 on the short names of the months, from 25 on the long ones, and
+// from 37 on the days from Monday on. A test always has these.
+state phone = "en|0123456789|.|,|331|-|0%|HH:mm|d MMM y|d MMMM y|am|pm|1|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec|January|February|March|April|May|June|July|August|September|October|November|December|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday".split("|")
+state here = Zone { ahead: [0] }
+/// The time zone of the phone.
+fn clock_zone() -> Zone { here }
+/// The first day of a week, where 0 is Monday and 6 is Sunday.
+fn language_week() -> int { digit(phone[12], 0) - 1 }
+
+pub enum NumberStyle { Plain, Percent }
+pub enum DateStyle { Short, Long, Weekday }
+
+/// The number as the user's language writes it, such as `12,34,567`.
+pub fn show(self: int) -> text {
+  let all = "{self}"
+  return if self < 0 { "{phone[5]}{grouped(all.slice(1, all.len))}" } else { grouped(all) }
+}
+/// The number as the user's language writes it: with at most 3 digits after the point, or exactly as many as `digits`. `.Percent` shows
+/// 0.76 as `76%`.
+pub fn show(self: num, style: NumberStyle = .Plain, digits: int? = nil) -> text {
+  let percent = style == .Percent
+  let n = if percent { self * 100 } else { self }
+  let size = abs(n)
+  let most = max(digits ?? if percent { 0 } else { 3 }, 0)
+  var ten = 1
+  for _ in 0..min(most, 18) { ten *= 10 }
+  var shown = ""
+  var minus = n < 0
+  if size * ten < 9000000000000000000.0 {
+    let all = round(size * ten)
+    minus = minus && all > 0
+    var rest = "{ten + all % ten}".slice(1, min(most, 18) + 1)
+    if digits == nil {
+      while rest.len > 0 && rest.slice(rest.len - 1, rest.len) == "0" { rest = rest.slice(0, rest.len - 1) }
+    }
+    let whole = grouped("{div(all, ten)}")
+    shown = if rest.len > 0 { "{whole}{phone[2]}{in_digits(rest)}" } else { whole }
+  } else {
+    shown = if whole(size) { grouped("{size}") } else { "{size}" }
+  }
+  if minus { shown = "{phone[5]}{shown}" }
+  return if percent { phone[6].split("0").join(shown) } else { shown }
+}
+/// The day as the user's language writes it: `24 Dec 2026`, `24 December 2026` when it's `.Long`, or only `Thursday` for `.Weekday`.
+pub fn show(self: date, style: DateStyle = .Short) -> text {
+  let days = raw(self)
+  if style == .Weekday { return phone[37 + (days + 3) % 7] }
+  return patterned(phone[if style == .Long { 9 } else { 8 }], days, 0)
+}
+/// The time of the day as the phone is set to, such as `18:45` or `6:45 pm`.
+pub fn show(self: time, in: Zone = clock_zone()) -> text { }
+
+// What the engine has as a number.
+fn raw<T>(of: T) -> int { }
+fn day_at(days: int) -> date { }
+// The milliseconds that a clock in this zone shows, since the beginning of 1970.
+fn local(at: time, zone: Zone) -> int {
+  let all = zone.ahead
+  var ahead = all[0]
+  var place = 1
+  while place + 1 < all.len && all[place] <= raw(at) {
+    ahead = all[place + 1]
+    place += 2
+  }
+  return raw(at) + ahead
+}
+fn digit(all: text, at: int) -> int { max(place_in("0123456789", all.slice(at, at + 1)), 0) }
+fn in_digits(plain: text) -> text {
+  let own = phone[1]
+  if own == "0123456789" { return plain }
+  return plain.split("").map(it => {
+    let at = place_in("0123456789", it)
+    return if at < 0 { it } else { own.slice(at, at + 1) }
+  }).join("")
+}
+fn grouped(plain: text) -> text {
+  let last = digit(phone[4], 0)
+  let others = max(digit(phone[4], 1), 1)
+  if last == 0 || plain.len < last + digit(phone[4], 2) { return in_digits(plain) }
+  var end = plain.len - last
+  var parts = [in_digits(plain.slice(end, plain.len))]
+  while end > 0 {
+    let from = max(end - others, 0)
+    parts.push(in_digits(plain.slice(from, end)))
+    end = from
+  }
+  return parts.reverse().join(phone[3])
+}
+fn two(n: int) -> text { if n < 10 { "0{n}" } else { "{n}" } }
+// A pattern of Unicode, where letters stand for the parts of a date or a time and all else for itself. Words are between `'`.
+fn patterned(pattern: text, days: int, minutes: int) -> text {
+  // The year begins in March here, so that a day more in February is at its end.
+  let since = days + 719468
+  let era = div(since, 146097)
+  let day = since - era * 146097
+  let year = div(day - div(day, 1460) + div(day, 36524) - div(day, 146096), 365)
+  let rest = day - (365 * year + div(year, 4) - div(year, 100))
+  let month = (div(5 * rest + 2, 153) + 2) % 12
+  let hour = div(minutes, 60)
+  let parts = pattern.split("")
+  var out: [text] = []
+  var quoted = false
+  var at = 0
+  while at < parts.len {
+    let part = parts[at]
+    var count = 1
+    if part == "'" {
+      if parts.get(at + 1) == "'" {
+        out.push(part)
+        count = 2
+      } else {
+        quoted = !quoted
+      }
+    } else if quoted {
+      out.push(part)
+    } else {
+      while parts.get(at + count) == part { count += 1 }
+      let short = count == 1
+      let number: (int) -> text = n => in_digits(if short { "{n}" } else { two(n) })
+      if part == "y" || part == "u" {
+        let whole = year + era * 400 + if month < 2 { 1 } else { 0 }
+        out.push(in_digits(if count == 2 { two(whole % 100) } else { "{whole}" }))
+      } else if part == "M" || part == "L" {
+        out.push(if count < 3 { number(month + 1) } else { phone[month + if count == 3 { 13 } else { 25 }] })
+      } else if part == "d" {
+        out.push(number(rest - div(153 * div(5 * rest + 2, 153) + 2, 5) + 1))
+      } else if part == "E" || part == "c" {
+        out.push(phone[37 + (days + 3) % 7])
+      } else if part == "H" {
+        out.push(number(hour))
+      } else if part == "h" {
+        out.push(number((hour + 11) % 12 + 1))
+      } else if part == "K" {
+        out.push(number(hour % 12))
+      } else if part == "m" {
+        out.push(number(minutes % 60))
+      } else if part == "a" || part == "b" || part == "B" {
+        out.push(phone[if hour < 12 { 10 } else { 11 }])
+      } else {
+        for _ in 0..count { out.push(part) }
+      }
+    }
+    at += count
+  }
+  return out.join("")
+}
 
 // Which form of a text goes with a number, by the rules of Unicode (CLDR) for whole numbers that aren't negative. `texts.rs` says which language
 // has which of these, and what the places mean.
@@ -486,7 +651,6 @@ fn same_map<K: Key, V: Equal>(a: [K: V], b: [K: V]) -> bool {
 pub effect App { on active: nil  on background: nil }
 pub effect Clock {
   now() -> time
-  zone() -> Zone
   /// Only for tests: moves the time on. Everything that is due until then happens.
   move(by: duration)
 }

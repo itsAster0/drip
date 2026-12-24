@@ -273,6 +273,9 @@ impl<'t> Lower<'t> {
         let slots = inputs.concat();
         let name = &*self.app.decls[decl].name;
         match (name, types.first()) {
+            ("raw" | "day_at", _) => slots,
+            ("date", _) => self.call_language("date_in", &[], slots, result),
+            ("show", _) => self.call_language("time_text", &[], slots, result),
             ("language_all", _) => vec![self.languages()],
             ("floor", _) => vec![self.act(Op::Floor, Raw::Int, &slots)],
             ("div", _) => vec![self.act(Op::DivI, Raw::Int, &slots)],

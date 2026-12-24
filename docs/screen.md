@@ -127,7 +127,31 @@ second way for the same answer. The engine's library knows nothing about languag
 |---|---|---|
 | Input 1 | text | What `Language.use` picked, such as `hi`. Empty when the app only asks |
 | Input 2 | list of texts | The languages of the app, the original first |
-| Answer | list of texts | First the one of input 2 that fits best. An empty list changes nothing |
+| Answer | list of texts | First the one of input 2 that fits best, then the table below. With fewer or more than these 44 texts only the language counts. An empty list changes nothing |
+
+| Place | What | Example, and where Android has it |
+|---|---|---|
+| 0 | The language | `hi` |
+| 1 | The ten digits, each one character | `0123456789`. `DecimalFormatSymbols` |
+| 2, 3 | The point, and what is between groups of digits | `.` and `,` |
+| 4 | Three digits: the size of the last group, the size of the others, and how many digits have to be before the first sign | `331`, in India `321`, in Spanish `332`. `000` never groups. `DecimalFormat` |
+| 5 | Minus | `-` |
+| 6 | A percentage, with `0` for the number | `0%`, `0 %`, `%0` |
+| 7 | A time | `HH:mm` or `h:mm a`: `DateFormat.getBestDateTimePattern` with `Hm` or `hm`, by `DateFormat.is24HourFormat` |
+| 8, 9 | A date, and a long one | `d MMM y`, `d MMMM y`: the same function with `yMMMd` and `yMMMMd` |
+| 10, 11 | The halves of a day | `am`, `pm` |
+| 12 | The first day of the week, where 1 is Monday | `1`, in India `7` |
+| 13 to 24 | The short names of the months, as in a date | `Jan` .. `Dec` |
+| 25 to 36 | The long ones, as in a date | `January` .. `December` |
+| 37 to 43 | The names of the days, Monday first | `Monday` .. `Sunday` |
+
+The table is for the language of place 0 with the region of the phone, always in the Gregorian calendar. In a pattern these letters
+have a meaning: `y` `u` `M` `L` `d` `E` `c` `H` `h` `K` `m` `a` `b` `B`, and `'` around words.
+
+**`Phone.zone`** has no input. Its answer is a list of whole numbers in milliseconds: how far the phone's time zone is ahead of UTC, then a time and
+how far from there on, and so forth: `[3600000, 1774746000000, 7200000, ..]`. The times are since 1970 and go up, from 1970 to ten years from now. India is
+`[19800000]`. `ZoneRules.getTransitions` and `nextTransition` have them. An empty list changes nothing. Both effects are asked in the same way
+and only by an app that uses them.
 
 What the phone has to do:
 
@@ -136,7 +160,7 @@ What the phone has to do:
 2. Keep a pick that isn't empty: `LocaleManager.setApplicationLocales` from Android 13 on, a setting of its own before that.
 3. Answer with the pick when it is among the languages, also with one that was picked in the phone's settings, else with
    `LocaleList.getFirstMatch`, else with the first of input 2.
-4. Answer at once, before the next `present`, as for `Clock.now`. Otherwise the first frame is in the wrong language.
+4. Answer both at once, before the next `present`, as for `Clock.now`. Otherwise the first frame is in the wrong language.
 5. Send `window` again when the new language is written in the other direction. The activity handles a change of `locale` and
    `layoutDirection` itself, so Android doesn't start it again.
 
@@ -158,7 +182,6 @@ Decided on 23 December 2026, from a list of the owner's and from [what Mate need
 | Saying that something changed | `says`: one more state bit. The text is read when it changes | A toast is made of a box and a text, so nothing else tells |
 | Another way than a swipe | `says`: a count and that many names. Event: node and number | A behaviour names what it does, and the build asks for it |
 | Icons of the status bar | One change: light or dark | The engine works it out from the colour of the page, so no app has to think of it |
-| How the phone writes numbers, dates and times | More texts in the answer of [`Phone.language`](#the-phones-language) | Mate had to guess. See [languages](languages.md#numbers-dates-and-times) |
 | A mouse and a keyboard | None. The wheel scrolls, a right click is `long`, Tab goes to the next part that can be tapped, and Enter taps it | Some people can't use a finger, and a tablet has a keyboard. The renderer does it alone |
 
 **Needs nothing new here**

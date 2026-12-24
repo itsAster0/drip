@@ -136,7 +136,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         live.answer(&mut said, call, vec![now]);
                     }
                     // This computer has no language to say.
-                    ("Phone.language", _) => {
+                    ("Phone.language" | "Phone.zone", _) => {
                         live.answer(&mut said, call, vec![Value::List(vec![])]);
                     }
                     ("screen.drawn", _) => {
