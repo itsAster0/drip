@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 drip-code = { path = "../drip-code" }
 drip-engine = { path = "../drip-engine" }
+drip-plugin = { path = "../drip-plugin" }
 drip-vm = { path = "../drip-vm" }
 
 [dev-dependencies]

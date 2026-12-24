@@ -1,12 +1,13 @@
 //! The engine's thread: takes what happened from the queue, and shows what that changed.
 
-use crate::app::{App, Now, load};
+use crate::app::{App, Now, Rust, load};
 use crate::values::{News, Say, read};
 use drip_engine::layout::Measure;
 use drip_engine::saved::{Saved, Vault};
+use drip_plugin::{Plugins, Told};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 /// What the engine hasn't seen yet. The other threads only ever hold the lock to add one.
@@ -28,6 +29,18 @@ pub enum Came {
     Event(Vec<u8>),
     /// [`News`]
     News(Vec<u8>),
+    /// From a plugin in Rust.
+    Told(Told),
+}
+
+impl From<Told> for News {
+    fn from(told: Told) -> Self {
+        match told {
+            Told::Answer { call, results } => News::Answer { call, results },
+            Told::Happened { event, inputs } => News::Happened { event, inputs },
+            Told::Trouble(why) => News::Trouble(why),
+        }
+    }
 }
 
 fn lock<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -92,13 +105,23 @@ impl Drop for Using {
     }
 }
 
+/// Closes what the plugins still have open, however the engine ends.
+struct Ends(drip_plugin::App);
+
+impl Drop for Ends {
+    fn drop(&mut self) {
+        self.0.ended();
+    }
+}
+
 /// Works until the inbox is closed or the user leaves the app. All that waits is answered with one block, so an engine that is
 /// behind catches up. `folder` holds the `saved` values.
-pub fn run(
-    inbox: &Inbox,
+pub fn run<P: Plugins + 'static>(
+    inbox: &Arc<Inbox>,
     module: &[u8],
     folder: &Path,
     vault: impl Vault,
+    plugins: impl FnOnce(drip_plugin::App) -> P,
     phone: &mut dyn Phone,
 ) -> Result<(), String> {
     let began = Instant::now();
@@ -114,7 +137,14 @@ pub fn run(
     let _using = Using::new(folder);
     let saved = Saved::open(folder, vault);
     let saved = saved.map_err(|why| format!("the saved values: {why}"))?;
-    let mut app = App::new(module, Some(saved), now(), phone);
+    let outside = inbox.clone();
+    let own = drip_plugin::App::new(move |told| outside.send(Came::Told(told)));
+    let _ends = Ends(own.clone());
+    let rust = Rust {
+        plugins: Box::new(plugins(own.clone())),
+        app: own,
+    };
+    let mut app = App::new(module, Some(saved), now(), Some(rust), phone);
     let mut most = None;
     while let Some(all) = inbox.take(most) {
         let idle = all.is_empty();
@@ -132,6 +162,7 @@ pub fn run(
                         app.flush(phone);
                     }
                 }
+                Came::Told(told) => app.hear(told.into(), phone),
             }
         }
         if app.done {
@@ -152,6 +183,7 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Plugins;
     use crate::app::tests::{Test, demo, module};
     use drip_engine::saved::ToyVault;
     use drip_engine::window::Window;
@@ -195,13 +227,22 @@ mod tests {
     }
 
     fn runs(
-        inbox: &Inbox,
+        inbox: &Arc<Inbox>,
         app: &[u8],
         folder: &Folder,
         shown: Sender<String>,
     ) -> Result<(), String> {
         let phone = &mut Shows(Test::default(), shown);
-        run(inbox, app, &folder.0, ToyVault::default(), phone)
+        let ended = run(
+            inbox,
+            app,
+            &folder.0,
+            ToyVault::default(),
+            Plugins::new,
+            phone,
+        );
+        phone.0.troubles.iter().for_each(|it| println!("{it}"));
+        ended
     }
 
     #[test]
@@ -210,7 +251,7 @@ mod tests {
         for last in [None, Some(vec![8])] {
             let folder = Folder::new("ends");
             let (shown, screens) = channel();
-            let inbox = Inbox::default();
+            let inbox = Arc::new(Inbox::default());
             std::thread::scope(|scope| {
                 let engine = scope.spawn(|| runs(&inbox, &app, &folder, shown));
                 inbox.send(Came::Event(Window::begins()));
@@ -228,7 +269,7 @@ mod tests {
     fn damage_ends_it_with_a_message() {
         let folder = Folder::new("damage");
         let ends = |app: &[u8], came| {
-            let inbox = Inbox::default();
+            let inbox = Arc::new(Inbox::default());
             inbox.send(came);
             runs(&inbox, app, &folder, channel().0).unwrap_err()
         };
@@ -252,7 +293,7 @@ mod tests {
         let folder = Folder::new("saved");
         for visits in 0..5 {
             let (shown, screens) = channel();
-            let inbox = Inbox::default();
+            let inbox = Arc::new(Inbox::default());
             std::thread::scope(|scope| {
                 scope.spawn(|| runs(&inbox, &app, &folder, shown));
                 inbox.send(Came::Event(Window::begins()));
@@ -264,6 +305,30 @@ mod tests {
                 inbox.close();
             });
         }
+    }
+
+    /// `crates/drip/tests/native.rs` builds this library with the plugins of an app and runs it here with the app.
+    #[test]
+    #[ignore = "it needs an app"]
+    fn an_app_with_its_plugins() {
+        let app = std::fs::read(std::env::var("DRIP_MODULE").unwrap()).unwrap();
+        let folder = Folder::new("plugins");
+        let (shown, screens) = channel();
+        let inbox = Arc::new(Inbox::default());
+        std::thread::scope(|scope| {
+            scope.spawn(|| println!("{:?}", runs(&inbox, &app, &folder, shown)));
+            inbox.send(Came::Event(Window::begins()));
+            // It ends with "over". An answer that never comes leaves the last screen for the message.
+            let mut last = String::new();
+            while !last.contains("\"over\"") {
+                match screens.recv_timeout(Duration::from_secs(20)) {
+                    Ok(screen) => last = screen,
+                    Err(_) => break,
+                }
+            }
+            inbox.close();
+            assert!(last.contains("\"all good\""), "{last}");
+        });
     }
 
     /// One that waits for time asks nobody to wake it.
@@ -279,7 +344,7 @@ mod tests {
         );
         let folder = Folder::new("time");
         let (shown, screens) = channel();
-        let inbox = Inbox::default();
+        let inbox = Arc::new(Inbox::default());
         std::thread::scope(|scope| {
             scope.spawn(|| runs(&inbox, &app, &folder, shown));
             inbox.send(Came::Event(Window::begins()));

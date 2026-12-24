@@ -8,6 +8,10 @@ use drip_code::border::Value;
 pub enum News {
     /// The results of an effect.
     Answer { call: u64, results: Vec<Value> },
+    /// Something that an `on` may wait for, such as `camera.Camera.code`.
+    Happened { event: String, inputs: Vec<Value> },
+    /// Something for the developer, from a plugin.
+    Trouble(String),
     /// The app can be seen again.
     Active,
     /// It can't be seen any more, and may be closed without another word.
@@ -22,6 +26,11 @@ pub enum Say<'a> {
     /// An effect that the engine doesn't do itself. `News::Answer` has its number.
     Call {
         call: u64,
+        effect: &'a str,
+        inputs: &'a [Value],
+    },
+    /// An effect that nobody waits for.
+    Tell {
         effect: &'a str,
         inputs: &'a [Value],
     },
@@ -51,6 +60,11 @@ pub fn write(say: &Say) -> Vec<u8> {
         Say::Trouble(why) => {
             out.push(3);
             put_text(&mut out, why);
+        }
+        Say::Tell { effect, inputs } => {
+            out.push(4);
+            put_text(&mut out, effect);
+            put_all(&mut out, inputs);
         }
     }
     out
@@ -119,6 +133,11 @@ pub fn read(bytes: &[u8]) -> Result<News, usize> {
         2 => News::Active,
         3 => News::Background,
         4 => News::Online,
+        5 => News::Happened {
+            event: left.text()?,
+            inputs: left.all(0)?,
+        },
+        6 => News::Trouble(left.text()?),
         _ => return Err(0),
     };
     if left.at == bytes.len() {
@@ -153,6 +172,13 @@ impl Reader<'_> {
         Ok(count)
     }
 
+    fn text(&mut self) -> Result<String, usize> {
+        let (size, from) = (self.count()?, self.at);
+        self.at += size;
+        let text = std::str::from_utf8(&self.bytes[from..self.at]);
+        Ok(text.map_err(|_| from)?.into())
+    }
+
     fn all(&mut self, depth: usize) -> Result<Vec<Value>, usize> {
         (0..self.count()?).map(|_| self.value(depth)).collect()
     }
@@ -170,12 +196,7 @@ impl Reader<'_> {
                 1 => true,
                 _ => return Err(self.at - 1),
             }),
-            4 => {
-                let (size, from) = (self.count()?, self.at);
-                self.at += size;
-                let text = std::str::from_utf8(&self.bytes[from..self.at]);
-                Value::Text(text.map_err(|_| from)?.into())
-            }
+            4 => Value::Text(self.text()?),
             5 => Value::List(self.all(depth + 1)?),
             6 => {
                 let pairs = (0..self.count()?)
@@ -219,6 +240,15 @@ pub mod tests {
         let bytes = answer(7, &results);
         assert_eq!(read(&bytes), Ok(News::Answer { call: 7, results }));
         assert_eq!(read(&[2]), Ok(News::Active));
+        let mut bytes = vec![5];
+        put_text(&mut bytes, "a.A.b");
+        put_all(&mut bytes, &[Value::Int(1)]);
+        let event = "a.A.b".into();
+        let inputs = vec![Value::Int(1)];
+        assert_eq!(read(&bytes), Ok(News::Happened { event, inputs }));
+        let mut bytes = vec![6];
+        put_text(&mut bytes, "why");
+        assert_eq!(read(&bytes), Ok(News::Trouble("why".into())));
         assert_eq!(read(&[2, 0]), Err(1));
         assert_eq!(read(&[9]), Err(0));
         assert_eq!(read(&[]), Err(0));

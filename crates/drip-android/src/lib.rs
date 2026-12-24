@@ -19,6 +19,9 @@ mod jni;
 #[forbid(unsafe_code)]
 mod values;
 
+// The plugins of the app, or none.
+include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
+
 use engine::{Came, Inbox};
 use jni::{Env, Object};
 use std::cell::RefCell;
@@ -101,6 +104,7 @@ extern "system" fn Java_drip_engine_Engine_run(
             &module,
             Path::new(&folder),
             vault,
+            Plugins::new,
             &mut env.phone(this)?,
         )
     });
