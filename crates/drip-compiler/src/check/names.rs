@@ -222,22 +222,31 @@ impl<'a> Checker<'a> {
             }
             ItemKind::Use(_) | ItemKind::UseMade(_) | ItemKind::Statement(_) => return,
         };
-        let was: &[tree::Path] = match node {
+        let was: &'a [tree::Was] = match node {
             Node::State(it) => &it.was,
             Node::Source(it) => &it.was,
             Node::Scope(it) => &it.was,
             _ => &[],
         };
         let own = &self.files[file].name;
-        let was = was.iter().map(|path| match path.names.as_slice() {
+        let was_name = |path: &tree::Path| match path.names.as_slice() {
             [name] => format!("{own}.{}", name.text),
             names => {
                 let names = names.iter().map(|name| &*name.text);
                 names.collect::<Vec<_>>().join(".")
             }
-        });
-        let was = was.collect();
+        };
+        let olds: Vec<String> = was.iter().map(|was| was_name(&was.path)).collect();
         let id = self.add_decl(file, name, span, scope, node);
+        let turns = was.iter().zip(olds).map(|(was, old)| {
+            let turn = was.turn.as_ref().map(|turn| {
+                // Nobody can call it by this name.
+                let called = format!("{name} was {}", turn.inputs[0].name.text);
+                self.add_decl(file, &called, was.path.span, None, Node::Turn(turn, id))
+            });
+            Old { name: old, turn }
+        });
+        let was = turns.collect();
         self.decls[id].public = item.public;
         self.decls[id].doc.clone_from(&item.doc);
         self.checked.extend(item.checker.iter().map(|it| (id, it)));
@@ -309,7 +318,8 @@ impl<'a> Checker<'a> {
                 _ => continue,
             };
             for (at, tree) in was.iter().enumerate() {
-                let name = self.decls[id].was[at].clone();
+                let span = tree.path.span;
+                let name = self.decls[id].was[at].name.clone();
                 let file = self.decls[id].file;
                 let kept = |c: &Self, other: Id| {
                     let kept = matches!(
@@ -321,25 +331,34 @@ impl<'a> Checker<'a> {
                 let there = (0..self.nodes.len())
                     .find(|&other| kept(self, other) && self.whole_name(other) == name);
                 if let Some(there) = there {
-                    let (of, span) = (self.decls[there].file, self.decls[there].span);
+                    let (of, place) = (self.decls[there].file, self.decls[there].span);
+                    if there == id && tree.turn.is_some() {
+                        let message = format!(
+                            "`{}` needs a new name to get another type",
+                            self.decls[id].name
+                        );
+                        let fix = "give it one, and write the old one after `was`. An older release that comes back looks for its value under the old name, and would find it with a type that it doesn't know";
+                        self.error_in(file, "E078", span, message, fix);
+                        continue;
+                    }
                     self.error_in(
                         file,
                         "E078",
-                        tree.span,
+                        span,
                         format!("`{name}` is still there, so nothing can take its place"),
                         "take the old line out, or leave it there and start the new value with it, without `was`",
                     )
-                    .note(of, span, "here it is");
+                    .note(of, place, "here it is");
                     continue;
                 }
-                let twice = self.decls[id].was[..at].contains(&name)
-                    || (0..id)
-                        .any(|other| kept(self, other) && self.decls[other].was.contains(&name));
+                let has = |all: &[Old]| all.iter().any(|old| old.name == name);
+                let twice = has(&self.decls[id].was[..at])
+                    || (0..id).any(|other| kept(self, other) && has(&self.decls[other].was));
                 if twice {
                     self.error_in(
                         file,
                         "E078",
-                        tree.span,
+                        span,
                         format!("`{name}` is the old name of something else already"),
                         "leave out one of the two",
                     );
@@ -1516,6 +1535,10 @@ impl<'a> Checker<'a> {
                     );
                 }
                 DeclKind::Fn(function)
+            }
+            // What it gives is the type of the `saved`, which `body` finds out.
+            Node::Turn(it, _) => {
+                DeclKind::Fn(self.function(id, tree::FnKind::Plain, &it.inputs, Type::Wrong))
             }
             Node::Screen(it) => {
                 let result = it.result.as_ref().map_or(Type::Nil, |ty| self.ty(ty));

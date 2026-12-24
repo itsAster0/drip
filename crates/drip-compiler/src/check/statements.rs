@@ -32,6 +32,22 @@ fn is_saved_name(name: &str) -> bool {
     name.split('.').count() <= 2 && name.split('.').all(word)
 }
 
+/// Whether the phone may have kept `got` where the source says `want`. A type of the app may have had other fields before.
+fn may_be_old(want: &Type, got: &Type) -> bool {
+    match (want, got) {
+        (Type::Private(want), got) => may_be_old(want, got),
+        (want, Type::Private(got)) => may_be_old(want, got),
+        (Type::List(want), Type::List(got)) | (Type::Maybe(want), Type::Maybe(got)) => {
+            may_be_old(want, got)
+        }
+        (Type::Map(key, want), Type::Map(old, got)) => {
+            may_be_old(key, old) && may_be_old(want, got)
+        }
+        (Type::Maybe(_), Type::Nil) | (Type::Named(..), Type::Named(..)) => true,
+        _ => want == got || got.is_wrong(),
+    }
+}
+
 /// So many values can be inside each other when the type of one more is needed. A long chain would use up the stack.
 const DEEPEST: usize = 64;
 
@@ -133,8 +149,43 @@ impl<'a> Checker<'a> {
                     "This isn't the name of a `saved`",
                     "write it as in the older release: `\"weekly\"`, or `\"settings.weekly\"` when it was in another file",
                 );
+            } else if id == older
+                && let [Some(name), Some(saved)] = &*call.inputs
+                && let Some(name) = written(name)
+            {
+                self.older_type(name, saved);
             }
         });
+    }
+
+    /// The source may say which type an older value had, and a test that gives it another one would find nothing of it.
+    fn older_type(&mut self, name: &str, saved: &Expr) {
+        let file = &self.files[self.ctx.file].name;
+        let whole = if name.contains('.') {
+            name.to_string()
+        } else {
+            format!("{file}.{name}")
+        };
+        let mut olds = self.decls.iter().flat_map(|decl| &decl.was);
+        let turn = olds.find(|old| old.name == whole).and_then(|old| old.turn);
+        let Some(DeclKind::Fn(function)) = turn.map(|turn| &self.decls[turn].kind) else {
+            return;
+        };
+        let want = function.inputs[0].ty.clone();
+        if may_be_old(&want, &saved.ty) {
+            return;
+        }
+        let (want, got) = (self.show(&want), self.show(&saved.ty));
+        self.error(
+            "E081",
+            saved.span,
+            format!(
+                "`{name}` was {}, as its `was` says, but this is {}",
+                a(&want),
+                a(&got)
+            ),
+            "give it a value of the old type",
+        );
     }
 
     /// Writes down the types that were still open when a value was checked.
@@ -233,6 +284,7 @@ impl<'a> Checker<'a> {
                 }
             }
             Node::Fn(it) => self.function_decl(id, &it.inputs, &it.body, &name),
+            Node::Turn(it, saved) => self.turn(id, it, saved, &name),
             Node::Screen(it) => {
                 if let Some(path) = &it.needs {
                     self.within(id, |c| c.effect_path(path, false));
@@ -300,6 +352,18 @@ impl<'a> Checker<'a> {
             Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
+    }
+
+    /// What makes the value of a `saved` from one that had another type.
+    fn turn(&mut self, id: Id, it: &'a tree::Turn, saved: Id, name: &str) {
+        let result = self.value_type(saved);
+        let DeclKind::Fn(function) = &mut self.decls[id].kind else {
+            return;
+        };
+        function.result = result;
+        let (old, ty) = (&it.inputs[0], function.inputs[0].ty.clone());
+        self.within(id, |c| c.can_be_saved(&old.name.text, &ty, old.ty.span));
+        self.function_decl(id, &it.inputs, &it.body, name);
     }
 
     fn finish_value(
@@ -410,7 +474,7 @@ impl<'a> Checker<'a> {
         // An empty body in the language's file is work for the engine.
         let engine = self.decls[id].file == self.language && block.statements.is_empty()
             || self.maker_of(id).is_some();
-        let draws = !matches!(self.nodes[id], Node::Fn(_));
+        let draws = !matches!(self.nodes[id], Node::Fn(_) | Node::Turn(..));
         let body = (!engine).then(|| {
             self.alone(id, |c| {
                 c.input_locals(trees, &inputs);
@@ -1097,8 +1161,16 @@ impl<'a> Checker<'a> {
                 }
                 let local = self.place(&it.name, ty.clone(), LocalKind::State);
                 if let (Some(place), Some(owner)) = (it.saved, self.ctx.owner) {
+                    if let Some(old) = it.was.iter().find(|old| old.turn.is_some()) {
+                        self.error(
+                            "E078",
+                            old.path.span,
+                            "A `saved` in a view can't be made from one of another type",
+                            "leave out the `was`, and it starts anew. One in a file or a scope can be made from an old one",
+                        );
+                    }
                     let own = self.full_path(owner);
-                    let was = it.was.iter().map(|path| match path.names.as_slice() {
+                    let was = it.was.iter().map(|old| match old.path.names.as_slice() {
                         [name] => format!("{own}.{}", name.text),
                         names => {
                             let names = names.iter().map(|name| &*name.text);

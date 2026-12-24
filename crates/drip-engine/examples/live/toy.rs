@@ -237,6 +237,8 @@ pub struct Toy {
     rows: Vec<Option<BTreeMap<u32, u64>>>,
     /// Parent, kind and key of each scope that isn't closed yet
     scopes: BTreeMap<u64, (u64, u32, u64)>,
+    /// Those of them that a `Forget` closed. The interpreter hears that only when no task runs.
+    forgotten: BTreeSet<u64>,
     /// The kinds of scopes that hold a source with inputs
     sources: BTreeSet<u32>,
     frames: BTreeMap<u64, Frame>,
@@ -317,6 +319,13 @@ impl Toy {
         (0..up).fold(own, |scope, _| self.scopes[&scope].0)
     }
 
+    /// The scope with this parent, kind and key that no `Forget` closed
+    fn find(&self, wanted: (u64, u32, u64)) -> Option<u64> {
+        let mut scopes = self.scopes.iter();
+        let found = scopes.find(|&(it, what)| *what == wanted && !self.forgotten.contains(it));
+        found.map(|it| *it.0)
+    }
+
     /// Whether the scope is still open. The interpreter only hears that it closed when no task runs.
     fn is_open(&self, engine: &impl Engine, scope: u64) -> bool {
         scope == APP
@@ -360,9 +369,7 @@ impl Toy {
                 Ins::Peek(r, up, kind, key, name) => {
                     let parent = self.up(frame, up);
                     let wanted = (parent, kind, number(key as i64));
-                    let mut scopes = self.scopes.iter();
-                    let found = scopes.find(|s| *s.1 == wanted).map(|s| *s.0);
-                    let found = found.filter(|_| self.is_open(engine, parent));
+                    let found = self.find(wanted).filter(|_| self.is_open(engine, parent));
                     let cell = found.and_then(|scope| self.cell(frame.version, scope, name));
                     frame.regs[r] = cell.map_or(0, |cell| self.get(cell));
                 }
@@ -405,12 +412,13 @@ impl Toy {
                     return Rest::Open { parent, kind, key };
                 }
                 Ins::Exit(up, kind) => {
-                    if let Some(scope) = engine.current(self.up(frame, up), kind) {
-                        return Rest::Close { scope };
-                    }
+                    // In the model this is a step also when nothing is open there. No scope has the number 0.
+                    let scope = engine.current(self.up(frame, up), kind).unwrap_or(0);
+                    return Rest::Close { scope };
                 }
                 Ins::Forget(up, kind, key) => {
                     let (parent, key) = (self.up(frame, up), number(key as i64));
+                    self.forgotten.extend(self.find((parent, kind, key)));
                     return Rest::Forget { parent, kind, key };
                 }
                 Ins::Done(a) => {
@@ -671,6 +679,7 @@ impl Interpreter for Toy {
 
     fn close(&mut self, scope: u64) {
         self.scopes.remove(&scope).expect("it was open");
+        self.forgotten.remove(&scope);
         self.state.retain(|&(s, _), _| s != scope);
     }
 
@@ -733,6 +742,10 @@ impl Interpreter for Toy {
 
     fn default_value(&mut self, _: u64, _: u32, _: &mut impl Engine) -> Option<Vec<Value>> {
         unreachable!("no field has one here")
+    }
+
+    fn turn(&mut self, _: u64, _: u32, _: &Kept, _: &mut impl Engine) -> Option<Kept> {
+        unreachable!("no type changes here")
     }
 
     fn begin(
@@ -1300,6 +1313,7 @@ impl App {
             Out::BadFirst => "bad first".into(),
             Out::NotSaved(error) => format!("not saved: {error}"),
             Out::NoFit { scope, state } => format!("no fit {scope} {state}"),
+            Out::BadTurn { scope, state } => format!("bad turn {scope} {state}"),
             Out::Leave => "leave".into(),
             Out::Tell { effect, .. } => format!("tell {effect}"),
             Out::Log { .. } | Out::SpanBegan { .. } | Out::SpanEnded { .. } => {

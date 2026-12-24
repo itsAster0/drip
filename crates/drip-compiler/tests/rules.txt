@@ -907,6 +907,132 @@ app:2:33: E078: `app.User` is still there, so nothing can take its place
   1 | scope User(key id: text) { saved a = 1 }
     |       ^^^^
   Fix: take the old line out, or leave it there and start the new value with it, without `was`
+=== Saved: another type needs a new name
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- bad
+enum Theme { Light, Dark }
+saved dark: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- says
+app:2:32: E078: `dark` needs a new name to get another type
+  2 | saved dark: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+    |                                ^^^^
+  Fix: give it one, and write the old one after `was`. An older release that comes back looks for its value under the old name, and would find it with a type that it doesn't know
+=== Saved: the function gives the new type
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+--- bad
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => dark
+--- says
+app:2:47: E010: `dark` is a `bool`, but this function gives a `Theme`
+  2 | saved theme: Theme = .Light was dark: bool => dark
+    |                                               ^^^^
+  Fix: `.Light`, `.Dark` and `theme` fit here
+=== Saved: the old value has the old type
+--- good
+saved size = 1 was width: num => floor(width)
+--- bad
+saved size = 1 was width: num => width
+--- says
+app:1:34: E010: `width` is a `num`, but this function gives an `int`
+  1 | saved size = 1 was width: num => width
+    |                                  ^^^^^
+  Fix: write `round(width)`, or use `floor` or `ceil`
+=== Saved: a new value is made from the old one alone
+--- good
+let SCALE = 2
+saved size = 1 was width: int => width * SCALE
+--- bad
+state scale = 2
+saved size = 1 was width: int => width * scale
+--- says
+app:2:42: E055: `scale` is state, so it can't be used in what makes the new value from the old one
+  2 | saved size = 1 was width: int => width * scale
+    |                                          ^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: a new value is made without a pause
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+use bus
+saved size = 1 was width: int => {
+  let seats = bus.fetch_seats(bus.StopId("a")) else { return width }
+  return seats
+}
+--- says
+app:3:15: E051: `bus.fetch_seats` may pause, so it can't be used in what makes the new value from the old one
+  3 |   let seats = bus.fetch_seats(bus.StopId("a")) else { return width }
+    |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  bus:15:14: `fetch_seats` pauses here, at `Http.get`
+  15 |   let page = Http.get("/seats/{id}") else fail
+     |              ^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: making a new value changes nothing
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+state count = 0
+fn add(n: int) -> int { count += n  return n }
+saved size = 1 was width: int => add(width)
+--- says
+app:3:34: E053: `add` changes state, so it can't be used in what makes the new value from the old one
+  3 | saved size = 1 was width: int => add(width)
+    |                                  ^^^^^^^^^^
+  app:2:25: `add` changes state here, at `count`
+  2 | fn add(n: int) -> int { count += n  return n }
+    |                         ^^^^^
+  Fix: work it out from the old value, with constants and functions that only do that
+=== Saved: an old type can be saved
+--- good
+type Old { name: text }
+saved name = "" was login: Old => login.name
+--- bad
+type Old { name: text, press: () -> nil }
+saved name = "" was login: Old => login.name
+--- says
+app:2:28: E074: `login` can't be saved, because it holds `() -> nil` in `Old.press`
+  2 | saved name = "" was login: Old => login.name
+    |                            ^^^
+  Fix: functions and what the engine owns can't be saved. Use `state`, or leave that part out
+=== Saved: a scope has no value to make another from
+--- good
+scope Account(key id: int) was User { saved a = 1 }
+--- bad
+scope Account(key id: int) was User: int => 3 { saved a = 1 }
+--- says
+app:1:38: E001: A scope has no type
+  1 | scope Account(key id: int) was User: int => 3 { saved a = 1 }
+    |                                      ^^^
+  Fix: write only its old name here, and the types at each `saved` in it
+=== Saved: one in a view isn't made from another type
+--- good
+screen Home() {
+  saved size = 1 was width
+  text("{size}")
+}
+--- bad
+screen Home() {
+  saved size = 1 was width: num => floor(width)
+  text("{size}")
+}
+--- says
+app:2:22: E078: A `saved` in a view can't be made from one of another type
+  2 |   saved size = 1 was width: num => floor(width)
+    |                      ^^^^^
+  Fix: leave out the `was`, and it starts anew. One in a file or a scope can be made from an old one
+=== Saved: an old type needs what makes the new value
+--- good
+saved size = 1 was width: int => width * 2
+--- bad
+saved size = 1 was width: int
+--- says
+app:1:30: E001: Nothing makes the new value from the old `width`
+  1 | saved size = 1 was width: int
+    |                              ^
+  Fix: write how after its type, as in `was width: bool => ..`. When the type is the same, only `was width`
 === Saved: a view in a `list` needs a `key` to keep a value
 --- good
 type Item { key id: int }
@@ -3243,6 +3369,26 @@ app:2:29: E081: `earlier { }` comes first in a `test`
   2 | test "it stays" { earlier { earlier { n = 1 } } }
     |                             ^^^^^^^^^^^^^^^^^
   Fix: write it on a line of its own at the start of the test, because the app closes after it
+=== Tests: `older` gives what `was` says
+--- good
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+test "it stays" {
+  earlier { older("dark", true) }
+  check(theme == .Dark)
+}
+--- bad
+enum Theme { Light, Dark }
+saved theme: Theme = .Light was dark: bool => if dark { .Dark } else { .Light }
+test "it stays" {
+  earlier { older("dark", 1) }
+  check(theme == .Dark)
+}
+--- says
+app:4:27: E081: `dark` was a `bool`, as its `was` says, but this is an `int`
+  4 |   earlier { older("dark", 1) }
+    |                           ^
+  Fix: give it a value of the old type
 === Tests: `older` is in `earlier`
 --- good
 saved n = 0 was m

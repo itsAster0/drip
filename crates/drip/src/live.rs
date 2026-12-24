@@ -363,6 +363,11 @@ impl Jobs {
     }
 }
 
+/// A bug in what gives a state its first value, or in what makes a `saved` from one of another type.
+fn is_bad_start(out: &Out) -> bool {
+    matches!(out, Out::BadFirst | Out::BadTurn { .. })
+}
+
 /// Runs one start of an app.
 fn once(
     module: Checked,
@@ -391,7 +396,7 @@ fn once(
         meter.begin(&live, MAIN, "main()".into());
     }
     let mut own = None;
-    if !said.outs.contains(&Out::BadFirst) {
+    if !said.outs.iter().any(is_bad_start) {
         live.tick(&mut said, time.now(*now));
         own = event(&mut live, &mut said, APP, start);
     }
@@ -415,7 +420,7 @@ fn once(
     loop {
         let out = std::mem::take(&mut said.outs);
         // Also one in something else that ran because of it, such as an `on change`.
-        let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
+        let bug = |out: &Out| is_bad_start(out) || matches!(out, Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
             see(&live, &window, seen);
             // The first one may have led to the others. There is none when a closed scope is used.

@@ -222,8 +222,24 @@ pub struct Decl {
     /// It is written inside `scope`, so there is one for each time the scope is open.
     pub member: bool,
     /// Of something `saved`, or a scope: the names that the phone may still have it under, as [`App::path`] gives them.
-    pub was: Vec<String>,
+    pub was: Vec<Old>,
     pub kind: DeclKind,
+}
+
+impl Decl {
+    /// Each of the names from before, with this after it.
+    pub fn names_before(&self, part: &str) -> Vec<String> {
+        let all = self.was.iter();
+        all.map(|old| format!("{}{part}", old.name)).collect()
+    }
+}
+
+/// A name from before.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Old {
+    pub name: String,
+    /// The function that makes the value of now when it had another type. Its only input is the old value.
+    pub turn: Option<Id>,
 }
 
 pub enum DeclKind {

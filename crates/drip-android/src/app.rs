@@ -405,7 +405,7 @@ impl App {
                     Out::Tell { effect, inputs } => self.tell(effect, inputs, phone),
                     Out::Log { text } => self.tell_native(SAID, &[Value::Text(text)], phone),
                     Out::Leave => self.done = true,
-                    Out::Ended { end: End::Bug, .. } | Out::BadFirst => {
+                    Out::Ended { end: End::Bug, .. } | Out::BadFirst | Out::BadTurn { .. } => {
                         for (_, failure) in self.live.vm.failures() {
                             let bug = failure.to_string();
                             phone.say(&Say::Trouble(&format!("bug {bug}")));

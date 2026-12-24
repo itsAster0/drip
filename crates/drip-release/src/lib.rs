@@ -154,11 +154,15 @@ pub fn plan(
         let changes = changes.into_iter();
         Err(changes
             .map(|(why, number)| {
-                let is = |name: &String| why.strip_prefix(&**name).is_some_and(|it| it.starts_with(':'));
-                let fix = if release.list.gone.iter().any(is) {
-                    "`was` takes a value along as it is. For another type, leave the old line there and start the new one with it"
-                } else {
-                    "Give the new value a new name"
+                let is = |name: &String| {
+                    why.strip_prefix(&**name)
+                        .is_some_and(|it| it.starts_with(':'))
+                };
+                let list = old.iter().find(|list| list.number == number);
+                let name = release.list.saved.keys().find(|name| is(name));
+                let fix = match (list, name) {
+                    (Some(list), Some(name)) => message::other_type(name, list, &release.list),
+                    _ => String::new(),
                 };
                 format!("saved {why}, unlike in release {number}. {fix}")
             })
@@ -349,12 +353,12 @@ pub fn lost<'a>(
     moved: &BTreeMap<String, BTreeMap<String, u64>>,
 ) -> Vec<String> {
     // The newest that has it.
-    let mut before: BTreeMap<&String, (u64, &Type)> = BTreeMap::new();
+    let mut before: BTreeMap<&String, (&List, &Type)> = BTreeMap::new();
     for list in old {
         for (name, ty) in own(list) {
-            let last = before.entry(name).or_insert((list.number, ty));
-            if list.number >= last.0 {
-                *last = (list.number, ty);
+            let last = before.entry(name).or_insert((list, ty));
+            if list.number >= last.0.number {
+                *last = (list, ty);
             }
         }
     }
@@ -363,14 +367,16 @@ pub fn lost<'a>(
     let gone = before
         .iter()
         .filter(|(name, _)| !now.saved.contains_key(**name) && !may_go.contains(**name));
-    gone.map(|(name, (number, ty))| {
+    gone.map(|(name, (old, ty))| {
         let new = moved.get(*name).into_iter().flatten();
         let new = new.filter(|(new, _)| now.saved.contains_key(*new));
         if let Some((new, since)) = new.min_by_key(|it| it.1) {
             return message::moved(name, new, *since);
         }
-        let same = fresh.iter().filter(|it| it.1 == *ty).map(|it| it.0);
-        message::lost(name, *number, ty, same)
+        let same = fresh
+            .iter()
+            .filter(|it| it.1 == *ty && message::is_same_type(ty, old, now));
+        message::lost(name, ty, old, now, same.map(|it| it.0), !fresh.is_empty())
     })
     .collect()
 }

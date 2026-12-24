@@ -115,7 +115,7 @@ fn make(file: &str, manifest_path: &Path, second: Option<&Path>, tries: bool) ->
     let moved = kept.moved();
     let mut lost = lost(&in_source, old(), &may_go, &moved);
     let names = all_saved.iter();
-    let names: Vec<_> = names.map(|(id, _)| saved_names(&typed, *id)).collect();
+    let names: Vec<_> = names.map(|it| saved_names(&typed, it.id)).collect();
     lost.extend(swapped(names.iter(), old()));
     if !lost.is_empty() {
         return Err(lost);
@@ -426,7 +426,7 @@ impl<'a> Scripts<'a> {
         let saved = built.saved();
         add_saved(&mut list, self.typed, &saved);
         let olds = saved.iter();
-        let olds = olds.flat_map(|(id, _)| saved_names(self.typed, *id).split_off(1));
+        let olds = olds.flat_map(|it| saved_names(self.typed, it.id).split_off(1));
         list.gone.extend(olds);
         let module = encode(&built.module);
         let lines = built.lines(&shown).encode();

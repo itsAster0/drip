@@ -102,8 +102,16 @@ pub fn cannot_run(app: &App, files: usize) -> Vec<Error> {
 
 /// Every `saved` in the source with its type, when somebody would notice that it's lost. That is each one but a `saved source` in
 /// which every field is fetched again.
-pub fn saved(app: &App) -> Vec<(Id, Type)> {
+pub fn saved(app: &App) -> Vec<SavedType> {
     lower::saved(app)
+}
+
+/// The types of a `saved`.
+pub struct SavedType {
+    pub id: Id,
+    pub now: Type,
+    /// The one that it had under each of its names from before.
+    pub was: Vec<Type>,
 }
 
 /// What an `on Push.opened` waits for.
@@ -345,14 +353,14 @@ fn first_values(
     let may_do = may(made, funcs, true);
     let does = |may: &HashMap<FuncId, May>, id| may.get(&id).is_some_and(|it| it.pauses || it.sets);
     let states = made.tables.states.iter();
-    let firsts = states.flat_map(|state| [state.first].into_iter().chain(state.defaults.clone()));
-    if !firsts.clone().any(|id| does(&may_do, id)) {
+    let firsts = states.flat_map(|state| [state.first].into_iter().chain(state.early()));
+    let mut left: Vec<FuncId> = firsts.collect();
+    if !left.iter().any(|&id| does(&may_do, id)) {
         return all;
     }
     let harmful = may(made, funcs, false);
     let mut next = free(made, &all);
     let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
-    let mut left: Vec<FuncId> = firsts.collect();
     while let Some(id) = left.pop() {
         if copies.contains_key(&id) || !does(&may_do, id) {
             continue;
@@ -377,7 +385,8 @@ fn first_values(
     }
     call_copies(funcs, &copies);
     for state in &mut made.tables.states {
-        for id in [&mut state.first].into_iter().chain(&mut state.defaults) {
+        state.first = copies.get(&state.first).copied().unwrap_or(state.first);
+        for id in state.early_mut() {
             *id = copies.get(id).copied().unwrap_or(*id);
         }
     }
@@ -385,9 +394,9 @@ fn first_values(
     all
 }
 
-/// The default of a field that a `saved` from before didn't have. It runs before any state is there, also before those of a `let` of
-/// a file. So it gets copies of the functions, which work out what such a `let` is and what a state of the app starts with. Without
-/// them the default would be a bug, and everything in the `saved` would be lost.
+/// The default of a field that a `saved` from before didn't have, and what makes a value of now from one of another type. Both run before
+/// any state is there, also before those of a `let` of a file. So they get copies of the functions, which work out what such a `let` is
+/// and what a state of the app starts with. Without them it would be a bug, and everything in the `saved` would be lost.
 fn defaults(
     made: &mut Made,
     funcs: &mut HashMap<FuncId, Func>,
@@ -396,7 +405,7 @@ fn defaults(
     let mut next = free(made, &all);
     let mut copies: HashMap<FuncId, FuncId> = HashMap::new();
     let states = &made.tables.states;
-    let mut left: Vec<FuncId> = states.iter().flat_map(|it| it.defaults.clone()).collect();
+    let mut left: Vec<FuncId> = states.iter().flat_map(|it| it.early()).collect();
     if left.is_empty() {
         return all;
     }
@@ -436,7 +445,7 @@ fn defaults(
     }
     call_copies(funcs, &copies);
     for state in &mut made.tables.states {
-        for id in &mut state.defaults {
+        for id in state.early_mut() {
             *id = copies.get(id).copied().unwrap_or(*id);
         }
     }
@@ -565,11 +574,11 @@ impl Built<'_> {
     }
 
     /// Those of [`saved`] that are in the module.
-    pub fn saved(&self) -> Vec<(Id, Type)> {
+    pub fn saved(&self) -> Vec<SavedType> {
         let states = self.module.states.iter();
         let names: HashSet<&str> = states.map(|it| &*it.name).collect();
         let mut all = saved(self.app);
-        all.retain(|(id, _)| names.contains(&*self.app.path(*id)));
+        all.retain(|it| names.contains(&*self.app.path(it.id)));
         all
     }
 

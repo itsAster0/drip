@@ -2,12 +2,12 @@
 
 use crate::{
     Case, Effect, Field, Func, Ins, Is, Module, Of, Op, Part, Place, Record, Refused, Scope,
-    ScopeState, Shape, Source, Start, Type, Was,
+    ScopeState, Shape, Source, Start, Turn, Type, Was,
 };
 
 const START: &[u8; 4] = b"DRIP";
 /// Of the instructions and their bytes.
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// Every instruction, at the place of its number.
 pub const OPS: [Op; Op::COUNT as usize] = [
@@ -235,6 +235,10 @@ pub fn encode(module: &Module) -> Vec<u8> {
         out.push(case);
         u32_out(out, &at);
         text(out, &was.name);
+        maybe(out, was.turn.as_ref(), |out, turn| {
+            u16_out(out, &turn.shape);
+            u32_out(out, &turn.func);
+        });
     });
     list(&mut out, &module.ints, |out, n| out.extend(n.to_le_bytes()));
     list(&mut out, &module.nums, |out, n| {
@@ -354,7 +358,7 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
             })
         })?,
         groups: r.list(4, |r| r.list(4, Reader::u32))?,
-        was: r.list(9, |r| {
+        was: r.list(10, |r| {
             let (is_state, at) = (r.bool()?, r.u32()?);
             let kind = u16::try_from(at).map(Of::Scope);
             Ok(Was {
@@ -363,6 +367,12 @@ pub fn decode(bytes: &[u8]) -> Result<Module, Refused> {
                     false => kind.map_err(|_| r.refused("there is no such kind of scope"))?,
                 },
                 name: r.text()?,
+                turn: r.maybe(|r| {
+                    Ok(Turn {
+                        shape: r.u16()?,
+                        func: r.u32()?,
+                    })
+                })?,
             })
         })?,
         ints: r.list(8, |r| Ok(i64::from_le_bytes(r.take()?)))?,
@@ -621,10 +631,15 @@ mod tests {
                 Was {
                     of: Of::Scope(1),
                     name: "User".into(),
+                    turn: None,
                 },
                 Was {
                     of: Of::State(0x0102_0304),
                     name: "sign_in".into(),
+                    turn: Some(Turn {
+                        shape: 0x0102,
+                        func: 0x0102_0304,
+                    }),
                 },
             ],
             ints: vec![i64::MIN, -1],
@@ -777,10 +792,12 @@ mod tests {
                 Was {
                     of: Of::Scope(1),
                     name: "O".into(),
+                    turn: None,
                 },
                 Was {
                     of: Of::State(2),
                     name: "o".into(),
+                    turn: Some(Turn { shape: 3, func: 4 }),
                 },
             ],
             ints: vec![-2],
@@ -804,7 +821,7 @@ mod tests {
             }],
         };
         let bytes: &[&[u8]] = &[
-            b"DRIP\x07\0\0\0",
+            b"DRIP\x08\0\0\0",
             b"\x01\0\0\0\x05\x03\0\x02\x01",
             b"\x01\0\0\0\x01\0\0\0R\x01\0\0\0\x05\0",
             b"\x01\0\0\0\x01\0\0\0A\x02\x01\x01\0\0\0\x03\0\x01",
@@ -825,8 +842,8 @@ mod tests {
             b"\x07\0\0\0",
             b"\x07\0\0\0\0\0\0\0\x01\0\0\0\x08\0\0\0",
             b"\x01\0\0\0\x01\0\0\0\x06\0\0\0",
-            b"\x02\0\0\0\0\x01\0\0\0\x01\0\0\0O",
-            b"\x01\x02\0\0\0\x01\0\0\0o",
+            b"\x02\0\0\0\0\x01\0\0\0\x01\0\0\0O\0",
+            b"\x01\x02\0\0\0\x01\0\0\0o\x01\x03\0\x04\0\0\0",
             b"\x01\0\0\0\xfe\xff\xff\xff\xff\xff\xff\xff",
             b"\x01\0\0\0\0\0\0\0\0\0\xf0\x3f",
             b"\x01\0\0\0\x02\0\0\0\xc3\xa9",

@@ -50,6 +50,8 @@ enum Place {
     Build,
     Theme,
     First,
+    /// What makes a `saved` from one that had another type.
+    Turn,
     Default,
     Age,
     Wait,
@@ -68,6 +70,7 @@ impl Place {
             Place::Build => "here, because the build works this out",
             Place::Theme => "in a theme",
             Place::First => "in the first value of a state",
+            Place::Turn => "in what makes the new value from the old one",
             Place::Default => "in the default of an input or a field",
             Place::Age => "in `fresh for` or `keep for`",
             Place::Wait => "in what an `on` waits for",
@@ -82,7 +85,9 @@ impl Place {
         match (self, act) {
             (Place::Here | Place::Event, _) | (_, Act::Save | Act::Wait | Act::Undo) => false,
             (Place::OnChange, act) => act == Act::Change,
-            (Place::Let | Place::Build | Place::Theme | Place::Word, Act::Read) => true,
+            (Place::Let | Place::Turn | Place::Build | Place::Theme | Place::Word, Act::Read) => {
+                true
+            }
             (_, act) => matches!(act, Act::Pause | Act::Change | Act::Tell),
         }
     }
@@ -95,6 +100,10 @@ impl Place {
             (Place::Draw, _) => "do it in an event, such as `button(..) { }` or `on open { }`",
             (Place::First, _) => {
                 "start with a plain value, and set it in an event such as `on open { }`"
+            }
+            // Nothing of the app is there yet when it runs.
+            (Place::Turn, _) => {
+                "work it out from the old value, with constants and functions that only do that"
             }
             (Place::Let, _) => {
                 "use a `state` and set it in an event, or write a function that works it out"
@@ -752,7 +761,11 @@ impl<'t> Scan<'_, '_, 't> {
                 one(
                     self,
                     &function.body,
-                    if word { Place::Word } else { Place::Here },
+                    match self.c.nodes[self.id] {
+                        _ if word => Place::Word,
+                        Node::Turn(..) => Place::Turn,
+                        _ => Place::Here,
+                    },
                 );
                 if let Some(maker) = function.maker {
                     self.step(

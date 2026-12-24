@@ -132,7 +132,9 @@ fn saved_for_the_model() {
         let module: &Module = &new.module;
         let root = module.states[0].saved.expect("it's saved");
         let shapes = Shapes::new(module);
-        let kept = Reader::new(&shapes, root, &entries[0].1).and_then(|reader| {
+        // A value under a name from before is read without the names of its types.
+        let names = rng.percent(60);
+        let kept = Reader::new(&shapes, root, &entries[0].1, names).and_then(|reader| {
             let missing = reader.missing().into_iter();
             let defaults: Defaults = missing.map(|func| (func, given(module, func))).collect();
             line(&reader.read(&entries, &defaults)?.kept)
@@ -141,6 +143,7 @@ fn saved_for_the_model() {
         let mut case = Vec::new();
         blob(&mut case, &drip_code::encode(module));
         case.extend(root.to_le_bytes());
+        case.push(names.into());
         case.extend((entries.len() as u32).to_le_bytes());
         for (number, bytes) in &entries {
             case.extend(number.to_le_bytes());

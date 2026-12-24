@@ -625,7 +625,9 @@ theorem exec_owned (hg : Good (k.with t)) (h : Nested k.tasks k.next) (hr : Runs
   | done a =>
     refine over_owned hg.tasks h hr _ _ _ _ ?_
     split
-    · exact write_owned hg hr hl _ _ _
+    · split
+      · exact write_owned hg hr hl _ _ _
+      · exact hl
     · exact hl
   | fail => exact over _ _
   | bug => exact bug
