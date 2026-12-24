@@ -1,5 +1,5 @@
 use drip_code::{
-    Effect, Func, Ins, Module, Op, Record, Scope, ScopeState, Source, Start, State, Type,
+    Effect, Func, Ins, Module, Op, Place, Record, Scope, ScopeState, Source, Start, State, Type,
 };
 
 use crate::Rng;
@@ -103,6 +103,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
             means: String::new(),
             saved: None,
             private: false,
+            place: Place::Files,
             first: sigs.len() as u32,
         });
         let inputs: Vec<u16> = (kind > 0).then(|| scoped(kind)).into_iter().collect();
@@ -172,6 +173,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
                 means: String::new(),
                 saved: None,
                 private: false,
+                place: Place::Files,
                 first: sigs.len() as u32,
             });
             sigs.push(Sig {
@@ -212,6 +214,7 @@ pub fn random_tasks(tables_seed: u64, code: u64) -> Module {
     for state in &mut m.states {
         state.saved = shapes.of(&sigs[state.first as usize].results);
         state.private = state.saved.is_some_and(|shape| shape % 3 == 0);
+        state.place = Place::ALL[state.saved.map_or(0, |shape| usize::from(shape) % 3)];
     }
     let defaults = shapes.defaults;
     m.shapes = shapes.all;

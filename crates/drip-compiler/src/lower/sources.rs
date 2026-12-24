@@ -1194,7 +1194,9 @@ pub(crate) fn saved(app: &App) -> Vec<(Id, Type)> {
     for (id, decl) in app.decls.iter().enumerate() {
         match &decl.kind {
             DeclKind::State {
-                saved: true, value, ..
+                saved: Some(_),
+                value,
+                ..
             } => all.push((id, value.ty.clone())),
             DeclKind::Source { saved: true, .. } => {
                 let given = lower.given_by(id);

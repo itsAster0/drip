@@ -817,6 +817,7 @@ impl Place<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Place;
     use crate::{Case, Field, OPS, Part, Record, Row};
 
     fn ins(op: Op, a: u8, b: u8, c: u8, k: i32) -> Ins {
@@ -999,6 +1000,7 @@ mod tests {
             means: String::new(),
             saved: None,
             private: false,
+            place: Place::Files,
             first,
         }
     }

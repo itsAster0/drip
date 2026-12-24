@@ -6,7 +6,7 @@ use drip_code::Checked;
 use drip_code::border::{APP, Interpreter, Value};
 use drip_compiler::{GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -189,6 +189,9 @@ impl App {
     }
 }
 
+/// The folder of each place
+const PLACES: [&str; 3] = ["files", "device", "cache"];
+
 /// Goes with its files when the test is over.
 pub struct Folder(PathBuf);
 
@@ -200,14 +203,29 @@ impl Folder {
     }
 
     pub fn open(&self) -> Saved {
-        Saved::open(&self.0, ToyVault::default()).unwrap()
+        let [files, device, cache] = PLACES.map(|name| self.0.join(name));
+        let folders = Folders {
+            files: &files,
+            device: &device,
+            cache: &cache,
+        };
+        Saved::open(&folders, ToyVault::default()).unwrap()
     }
 
     /// Whether some file has this text in it.
     pub fn has(&self, text: &str) -> bool {
-        let files = std::fs::read_dir(&self.0).unwrap();
+        PLACES.iter().any(|place| self.has_in(place, text))
+    }
+
+    pub fn has_in(&self, place: &str, text: &str) -> bool {
+        let files = std::fs::read_dir(self.0.join(place)).unwrap();
         let mut files = files.map(|file| std::fs::read(file.unwrap().path()).unwrap());
         files.any(|file| file.windows(text.len()).any(|it| it == text.as_bytes()))
+    }
+
+    /// The phone is short of space.
+    pub fn clear_cache(&self) {
+        std::fs::remove_dir_all(self.0.join("cache")).unwrap();
     }
 }
 

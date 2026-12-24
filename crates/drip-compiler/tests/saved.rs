@@ -4,7 +4,7 @@ use drip_code::border::{APP, Interpreter};
 use drip_compiler::typed::{self, DeclKind};
 use drip_compiler::{Built, GAVE, Source, build_to_run, check};
 use drip_engine::live::{Live, Out, Outside};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::{Limits, Vm};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -101,7 +101,7 @@ impl App {
     fn on(text: &str, folder: &Path, phone: u64) -> Self {
         let (app, built) = Self::build(text);
         let mut said = Said::default();
-        let saved = Saved::open(folder, ToyVault::new(phone)).unwrap();
+        let saved = Saved::open(&Folders::one(folder), ToyVault::new(phone)).unwrap();
         let live = Live::new(
             Vm::empty(LIMITS),
             built.module.clone(),
