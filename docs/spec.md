@@ -732,9 +732,19 @@ answer Http
   needs `Http` works with any of them, and an app can bring its own.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
+- **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
+  engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
+  state, a field, a list, a screen or a `single fn`, so nothing can use it later.
 - What `needs` allows is checked by the engine before a plugin hears of the call. It only knows web addresses: an effect for them has
   `(host: text)`, and `url: text` as the first input of its functions.
-- Tests answer effects without the native code.
+- Tests answer effects without the native code. For one with a block they only say whether it opens: `answer(Camera.open, nil)`.
+
+```
+let code = Camera.open() { camera =>
+  Camera.focus(camera, on: .Middle) else fail
+  return Camera.scan(camera)
+} else { return }
+```
 
 ### Words that make a name
 

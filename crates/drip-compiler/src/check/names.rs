@@ -915,6 +915,14 @@ impl<'a> Checker<'a> {
                 Node::Record(it) => &it.generics,
                 Node::Enum(it) => &it.generics,
                 Node::View(it) => &it.generics,
+                // Each call works out its own, so all functions of an effect can share the first one.
+                Node::Effect(it) => {
+                    let mut all = it.parts.iter().map(|part| &part.generics);
+                    match all.find(|it| !it.is_empty()) {
+                        Some(first) => first,
+                        None => continue,
+                    }
+                }
                 _ => continue,
             };
             if tree.is_empty() {

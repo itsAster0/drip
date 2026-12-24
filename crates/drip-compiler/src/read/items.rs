@@ -472,6 +472,7 @@ impl Reader<'_> {
                 r.bump();
             }
             let name = r.lower(if event { "an event" } else { "a function" })?;
+            let generics = r.generics()?;
             let kind = if event {
                 r.expect(Kind::Colon, "`:` and the type of what it sends")?;
                 r.join();
@@ -489,6 +490,7 @@ impl Reader<'_> {
             Ok(EffectPart {
                 doc,
                 name,
+                generics,
                 kind,
                 span: r.span(start),
             })

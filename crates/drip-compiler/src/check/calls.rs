@@ -465,7 +465,7 @@ impl<'a> Checker<'a> {
                 };
                 let sig = Sig {
                     shown: format!("{shown}.{}", name.text),
-                    owner: None,
+                    owner: opens(inputs).then_some(id),
                     view: None,
                     inputs: inputs.clone(),
                     result: result.clone(),
@@ -1545,7 +1545,9 @@ impl<'a> Checker<'a> {
             };
             return Some(expr(kind, Type::named(self.known.source, &[ty]), tree.span));
         }
+        self.ctx.asked = true;
         let value = self.infer(tree, None);
+        self.ctx.asked = false;
         if value.ty.is_wrong() {
             return None;
         }

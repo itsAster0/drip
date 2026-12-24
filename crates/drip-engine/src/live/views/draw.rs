@@ -88,6 +88,7 @@ impl<I: Interpreter> Live<I> {
                     self.views.dress = true;
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
+                Means::Close => self.close_open(out, told.int(line, 0) as u64),
                 _ => {}
             }
         }

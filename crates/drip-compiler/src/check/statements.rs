@@ -963,6 +963,13 @@ impl<'a> Checker<'a> {
             }
             return wrong(value.span);
         }
+        if of.has_open() {
+            // `retry(3) { fetch() }`: the block decides what is given.
+            self.learn(of, &got.clone());
+            if self.known(of) == **got {
+                return value;
+            }
+        }
         if got != of {
             let got = Expr {
                 kind: ExprKind::Wrong,
@@ -1627,6 +1634,9 @@ impl<'a> Checker<'a> {
                         ),
                         "write `return ..` with the value",
                     );
+                }
+                if result.has_open() {
+                    self.learn_result(&result, None);
                 }
                 StmtKind::Return(None)
             }

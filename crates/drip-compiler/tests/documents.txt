@@ -205,6 +205,17 @@ HERE
 HERE
 >>> http_android plugin
 HERE
+=== spec.md: let code = Camera.open() { camera =>
+pub enum Side { Middle, Edge }
+pub type Session { }
+pub effect Camera {
+  open<T>(run: (Session) -> T!) -> T!
+  focus(camera: Session, on: Side) -> nil!
+  scan(camera: Session) -> text!
+}
+fn example() {
+HERE
+}
 === spec.md: // In the plugin `background`
 >>> background plugin
 pub type Job { name: text, every: duration, run: () -> nil! }

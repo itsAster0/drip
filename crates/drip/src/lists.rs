@@ -1,6 +1,6 @@
 //! From the tree with types to what the list of a release says about it.
 
-use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input};
+use drip_compiler::typed::{self, App, DeclKind, EffectKind, Id, Input, opens};
 use drip_engine::release::{Feature, Field, Kind, List, Look, Shape, Type};
 
 /// Adds a part of an effect with what it looks like.
@@ -10,10 +10,21 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
     };
     let (kind, look) = match &calls[part].kind {
         EffectKind::Call { inputs, result } => {
+            // What native code sees of one with a block: it only opens something.
+            let (inputs, result) = match (result, &**inputs) {
+                (typed::Type::OrError(_, kind), [rest @ .., block]) if opens(inputs) => {
+                    let typed::Type::Fn(takes, _) = &block.ty else {
+                        return;
+                    };
+                    let opened = typed::Type::OrError(takes[0].clone().into(), *kind);
+                    (rest, opened)
+                }
+                _ => (&**inputs, result.clone()),
+            };
             let inputs = inputs.iter();
             let inputs = inputs.map(|it| (it.name.clone(), ty(list, app, &it.ty)));
             let inputs = inputs.collect();
-            let result = ty(list, app, result);
+            let result = ty(list, app, &result);
             (Kind::Effect, Look { inputs, result })
         }
         EffectKind::Event(sent) => {

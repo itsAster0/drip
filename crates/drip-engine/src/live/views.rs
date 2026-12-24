@@ -68,6 +68,8 @@ enum Means {
     Ask,
     Back,
     Toast,
+    /// The block of something open is over.
+    Close,
     Nothing,
 }
 
@@ -79,7 +81,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 39] = {
+const MEANS: [(&str, Means); 40] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -121,6 +123,7 @@ const MEANS: [(&str, Means); 39] = {
         ("screen.ask", Means::Ask),
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
+        ("close", Means::Close),
     ]
 };
 

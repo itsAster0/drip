@@ -776,6 +776,9 @@ impl<'t> Lower<'t> {
         span: Span,
     ) -> (Vec<Slot>, Type) {
         let (inputs, result) = self.effect_parts(id, at);
+        if opens(inputs) {
+            return self.open_call(id, at, call);
+        }
         let types = self.input_types(id, inputs, &[].into());
         let given = self.given(id, inputs, &call.inputs, &types, &[].into());
         let result = self.ty(result);
@@ -790,6 +793,61 @@ impl<'t> Lower<'t> {
         }
         let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
         (self.ask(name, given.concat(), &result), result)
+    }
+
+    /// `Camera.open() { camera => .. }`. The engine closes it when it's told `close`, or when the task ends before that.
+    fn open_call(&mut self, id: Id, at: usize, call: &'t Call) -> (Vec<Slot>, Type) {
+        let (inputs, result) = self.effect_parts(id, at);
+        let of: Rc<[Type]> = call.of.iter().map(|ty| self.ty(ty)).collect();
+        let types = self.input_types(id, inputs, &of);
+        let mut given = self.given(id, inputs, &call.inputs, &types, &of);
+        let result = self.types.stored(&result.fill(id, &of));
+        let (Some(block), Some(takes)) = (given.pop(), types.last()) else {
+            unreachable!("the block is its last input");
+        };
+        let (Type::OrError(value, kind), Type::Fn(opened, _)) = (&result, takes) else {
+            unreachable!("the check looked at that");
+        };
+        let block = self.fixed(block);
+        let opened = if self.test {
+            // Nothing is open in a test, so a number stands for it.
+            let asked = Asked::Effect(id, at);
+            let function = self.function(Key::Asked(asked.clone()));
+            let nothing = Type::OrError(Type::Nil.into(), *kind);
+            let mut slots = self.call_function(function, given.concat(), &nothing);
+            slots.extend(self.read_state(&Hidden::Count(asked), None));
+            slots
+        } else {
+            let name = drip_code::needs::with_block(&self.effect_name(id, at));
+            let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
+            let opened = Type::OrError(opened[0].clone().into(), *kind);
+            self.ask(name, given.concat(), &opened)
+        };
+        let (failed, error, handle) = self.parts(opened, *kind);
+        let at = self.types.function(takes);
+        self.report_type();
+        let slots = self.joined(&result, |lower, slots, done| {
+            let (yes, no) = (lower.block(), lower.block());
+            lower.end(End::If {
+                test: failed,
+                yes,
+                no,
+            });
+            lower.begin(yes);
+            let mut from = vec![failed];
+            from.extend(error);
+            from.extend(lower.zeros(value));
+            lower.copy_all(&from, slots);
+            lower.jump(done);
+            lower.begin(no);
+            let apply = lower.function(Key::Apply(at));
+            let from = [block, handle.clone()].concat();
+            let given = lower.call_function(apply, from, &result);
+            lower.copy_all(&given, slots);
+            lower.tell("close", handle, vec![]);
+            lower.jump(done);
+        });
+        (slots, result.clone())
     }
 
     /// Asks the engine, and waits for the answer.
@@ -1013,10 +1071,12 @@ impl<'t> Lower<'t> {
 
     /// The type of what can be asked, as a function.
     fn asked_type(&self, asked: &Asked) -> Type {
+        let own;
         let (id, of, inputs, result) = match asked {
             Asked::Effect(id, at) => {
                 let (inputs, result) = self.effect_parts(*id, *at);
-                (*id, &[][..], inputs, result)
+                own = plain(inputs, result);
+                (*id, &[][..], own.0, &own.1)
             }
             Asked::Decl(id, of) => match &self.app.decls[*id].kind {
                 DeclKind::Fn(function) => (*id, &**of, &*function.inputs, &function.result),

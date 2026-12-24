@@ -240,6 +240,21 @@ pub enum EffectKind {
     Event(Type),
 }
 
+/// Whether a function of an effect takes a block: what it opens is there for that long, and then it's closed.
+pub fn opens(inputs: &[Input]) -> bool {
+    matches!(inputs.last(), Some(input) if matches!(input.ty, Type::Fn(..)))
+}
+
+/// What a function of an effect asks for without its block, and whether that worked.
+pub(crate) fn plain<'t>(inputs: &'t [Input], result: &Type) -> (&'t [Input], Type) {
+    match (result, inputs) {
+        (Type::OrError(_, kind), [rest @ .., _]) if opens(inputs) => {
+            (rest, Type::OrError(Rc::new(Type::Nil), *kind))
+        }
+        _ => (inputs, result.clone()),
+    }
+}
+
 pub struct Function {
     pub kind: FnKind,
     pub generics: Rc<[Generic]>,

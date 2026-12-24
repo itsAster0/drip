@@ -1125,7 +1125,21 @@ impl<'a> Checker<'a> {
                     return wrong(span);
                 };
                 match &calls[at].kind {
+                    EffectKind::Call { inputs, .. } if opens(inputs) && !self.ctx.asked => {
+                        self.error(
+                            "E085",
+                            span,
+                            format!(
+                                "`{}` is open while a block runs, so it can only be called",
+                                name.text
+                            ),
+                            format!("write `{}.{}() {{ .. }}`", self.path_of(id), name.text),
+                        );
+                        wrong(span)
+                    }
                     EffectKind::Call { inputs, result } => {
+                        // A test answers whether it opens, and the block still runs.
+                        let (inputs, result) = plain(inputs, result);
                         let inputs: Vec<Type> = inputs.iter().map(|i| i.ty.clone()).collect();
                         let ty = Type::Fn(inputs.into(), std::rc::Rc::new(result.clone()));
                         self.effect_needed(id, span);

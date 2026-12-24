@@ -72,6 +72,21 @@ hidden scope that an instruction depends on, and calling into a scope is a plain
 - `sign_in_again` is a start in `Account`. Two pages that call it wait at one run. When the account closes, all three stop.
 - `session == used` is `EqR`: another sign-in makes another record.
 
+### What is open
+
+`Camera.open() { camera => .. }` is one call that stays there after its answer. The engine notes whose block it is.
+
+| What happens | What the phone hears |
+|---|---|
+| The block is over, also with `return` or a failure | `Cancel` of the call, before anything that comes after the block |
+| The task ends while the block runs: a bug, or its screen, scope or `together` is gone | `Cancel` of what it waits for, then of all that it opened, the last one first |
+| The task ends before the answer | `Cancel` once. An answer that still comes is `Dropped` |
+| The answer is a failure | Nothing. There is nothing to close |
+
+- **So each call has one end, and native code needs no word for closing.** `cancel` means "not needed any more", before and after the answer.
+- The script names what is open by the number of its call, and so does the native half. Nobody has to make up numbers.
+- A function that is kept can't pause, so it can't use what is open. The check only has to see to the values themselves.
+
 **Words.** `Live::words` runs the starts `word 0`, `word 1` and so on, and gives what they told: no block of the app runs for that, and nothing
 changes. So the native half of `background` knows all jobs of the newest version as soon as the module is loaded, and compares them with
 those that Android has already. One in a scope is there for each such scope that is open.

@@ -2101,6 +2101,205 @@ app:3:3: E054: `wait` may pause, so it can't be used in a `word fn`
   3 |   wait(1s)
     |   ^^^^^^^^
   Fix: do it in the block that the word gets
+=== Plugins: what an effect opens goes only into calls
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+state last = ""
+fn take(from: Session, times: int) -> text! {
+  for i in 0..times { Camera.photo(from) else fail }
+  return Camera.photo(from)
+}
+fn twice<T>(work: () -> T!) -> T! {
+  let first = work() else { return work() }
+  return first
+}
+fn f() -> text! {
+  let shown = Camera.open() { camera =>
+    let same = camera
+    last = take(same, times: 2) else fail
+    twice() { Camera.photo(camera) } else fail
+    return "{last}!"
+  } else fail
+  Camera.open() { camera =>
+    last = Camera.photo(camera) else fail
+    return
+  } else fail
+  return shown
+}
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> nil! { Camera.open() { camera => camera } else fail }
+--- says
+app:3:18: E086: What is open here is closed after its block, so nothing can keep it
+  3 | fn f() -> nil! { Camera.open() { camera => camera } else fail }
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: what an effect opens is in no list
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> text! { Camera.open() { camera => Camera.photo(camera) } }
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> nil! {
+  Camera.open() { camera =>
+    let all = [camera]
+    return
+  } else fail
+}
+--- says
+app:5:15: E086: What is open here is closed after its block, so nothing can keep it
+  5 |     let all = [camera]
+    |               ^^^^^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: what an effect opens is in no state
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+state last: text? = nil
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+state last: Session? = nil
+--- says
+app:3:7: E086: What is open here is closed after its block, so nothing can keep it
+  3 | state last: Session? = nil
+    |       ^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: what an effect opens is in no field
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+type Kept { photo: text }
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+type Kept { session: Session }
+--- says
+app:3:13: E086: What is open here is closed after its block, so nothing can keep it
+  3 | type Kept { session: Session }
+    |             ^^^^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: what an effect opens is not given back
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn same(from: Session) -> text! { Camera.photo(from) }
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn same(from: Session) -> Session { from }
+--- says
+app:3:4: E086: What is open here is closed after its block, so nothing can keep it
+  3 | fn same(from: Session) -> Session { from }
+    |    ^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: a run of its own takes nothing that is closed before it ends
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn take(from: Session) { }
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+single fn take(from: Session) { }
+--- says
+app:3:16: E086: What is open here is closed after its block, so nothing can keep it
+  3 | single fn take(from: Session) { }
+    |                ^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: a view takes nothing that is closed before it's gone
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+view Shows(photo: text) { text(photo) }
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+view Shows(from: Session) { }
+--- says
+app:3:12: E086: What is open here is closed after its block, so nothing can keep it
+  3 | view Shows(from: Session) { }
+    |            ^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: a screen can't use what is closed before it's gone
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+screen Shows(photo: text) { text(photo) }
+fn f() -> nil! {
+  Camera.open() { camera =>
+    let photo = Camera.photo(camera) else fail
+    go(Shows(photo))
+  } else fail
+}
+--- bad
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+screen Shows(photo: () -> text!) { button("Now") { photo() else { return } } }
+fn f() -> nil! {
+  Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else fail
+}
+--- says
+app:5:57: E086: What is open here is closed after its block, so nothing can keep it
+  5 |   Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else fail
+    |                                                         ^^^^^^
+  Fix: give it to a function, and keep what that gives
+=== Plugins: the block of an effect can fail
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T! }
+effect Lamp { lit(light: num, run: (Session) -> nil!) -> nil! }
+--- bad
+type Session { }
+effect A { open(run: (Session) -> nil) -> nil! }
+--- says
+app:2:12: E085: The block of an effect gets one thing that is open, and gives what the function gives
+  2 | effect A { open(run: (Session) -> nil) -> nil! }
+    |            ^^^^
+  Fix: write it as `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`
+=== Plugins: the block of an effect gets what is open
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T! }
+effect Lamp { lit(light: num, run: (Session) -> nil!) -> nil! }
+--- bad
+type Session { }
+effect B { open(run: () -> nil!) -> nil! }
+--- says
+app:2:12: E085: The block of an effect gets one thing that is open, and gives what the function gives
+  2 | effect B { open(run: () -> nil!) -> nil! }
+    |            ^^^^
+  Fix: write it as `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`
+=== Plugins: the block of an effect is its last input
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T! }
+effect Lamp { lit(light: num, run: (Session) -> nil!) -> nil! }
+--- bad
+type Session { }
+effect C { open(run: (Session) -> nil!, light: num) -> nil! }
+--- says
+app:2:12: E085: Native code can't take a function, a view or a value of any type
+  2 | effect C { open(run: (Session) -> nil!, light: num) -> nil! }
+    |            ^^^^
+  Fix: only the last input can be a function: the block for which something is open
+=== Plugins: an effect without a block is for plain types
+--- good
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T! }
+effect Lamp { lit(light: num, run: (Session) -> nil!) -> nil! }
+--- bad
+type Session { }
+effect D { get<T>(name: text) -> T! }
+--- says
+app:2:12: E085: Native code can't take a function, a view or a value of any type
+  2 | effect D { get<T>(name: text) -> T! }
+    |            ^^^
+  Fix: only the last input can be a function: the block for which something is open
 === Behaviours: two on one part can't want the same drag
 --- good
 use background

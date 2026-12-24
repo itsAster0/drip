@@ -190,6 +190,7 @@ pub struct Effect {
 pub struct EffectPart {
     pub doc: Option<String>,
     pub name: Name,
+    pub generics: Vec<Generic>,
     pub kind: EffectKind,
     pub span: Span,
 }

@@ -35,7 +35,6 @@ view ScanButton() {
 - The engine asks the user for permission at the first use. A no is the error `.Denied`.
 - An effect starts with a capital, because it may pause: use it in events, never while drawing.
 - The plugin that does the work of an effect says `answer Http`. When there are two, `app.drip` picks one: `answer Http with http_android`.
-
 - `drip release app.drip AndroidManifest.xml` makes an update, or says why the store is needed. A native half in `plugins/camera/native`
   says what it needs in `plugins/camera/plugin.drip`. The block `android` there has a line for each permission, such as
   `permission: "android.permission.CAMERA" for Camera.scan`.
@@ -72,6 +71,8 @@ pub behavior Swipe(away: () -> nil) {
 ```
 
 - An effect only says what it looks like. Its native half is apart, so an app can bring its own and tests can answer it.
+- What has to be closed takes a block that gets it: `(Session) -> T!`, with a `type Session { }`. The engine closes it however the block
+  ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made:
   `CheckForChanges.name`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. Until parts can

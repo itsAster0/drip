@@ -674,6 +674,29 @@ fn f() { Http.get("/") else { return } }
 use http
 needs Http("a.com")
 fn f() { Http.get("/") else { return } }
+=== E085 An effect can't open this
+Native code can't take a function or a view. Only the last input can be a function: the block for which something is open. It gets one
+thing, whose type has no fields, and gives what the function gives. So it's called as `Camera.open() { camera => .. }`.
+--- wrong
+pub type Session { }
+pub effect Camera { open(run: (Session) -> nil) -> nil! }
+--- right
+pub type Session { }
+pub effect Camera { open<T>(run: (Session) -> T!) -> T! }
+=== E086 This is closed after its block
+What `Camera.open() { camera => .. }` opens is closed when the block is over, also after a failure or when the user leaves. So `camera`
+can be given to a function, but nothing can keep it: no state, no field, no list, and no function that runs later.
+--- wrong
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> text! {
+  let session = Camera.open() { camera => camera } else fail
+  return Camera.photo(session)
+}
+--- right
+type Session { }
+effect Camera { open<T>(run: (Session) -> T!) -> T!  photo(from: Session) -> text! }
+fn f() -> text! { Camera.open() { camera => Camera.photo(camera) } }
 === E090 A private value would get out
 What is `private` goes only to places that say so. That holds for everything made from it as well.
 --- wrong

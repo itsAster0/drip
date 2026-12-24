@@ -9,6 +9,7 @@ mod does;
 mod looks;
 mod names;
 mod old;
+mod open;
 mod signs;
 mod statements;
 mod types;
@@ -113,6 +114,8 @@ pub(crate) struct Ctx {
     pub on_change: bool,
     /// Inside the block of `Account.open`, where sources can be filled in.
     pub filling: bool,
+    /// Right in `answer(..)` or `calls(..)`, where a function is only named.
+    pub asked: bool,
 }
 
 pub(crate) struct Checker<'a> {
@@ -308,6 +311,7 @@ impl<'a> Checker<'a> {
         self.hard_to_read();
         self.what_it_does();
         self.old_values();
+        self.what_is_open();
     }
 
     // Errors.

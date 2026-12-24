@@ -1434,7 +1434,7 @@ fn distances(units: &[Unit]) -> HashMap<(Id, Act), usize> {
 }
 
 /// Every body of a declaration. Defaults can't call anything that pauses or changes state, so they are left out.
-fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
+pub(super) fn each_body(kind: &mut DeclKind, f: &mut dyn FnMut(&mut Block)) {
     let mut one = |body: &mut Option<Body>| {
         if let Some(body) = body {
             f(&mut body.block);
