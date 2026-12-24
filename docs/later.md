@@ -96,6 +96,17 @@ Today native code [looks for updates](release.md#the-download) by itself, and th
 - **Start the ready one now**, for a bar "Restart to update". `saved` values stay, `state` begins anew. Never by itself while the user does something.
 - **Set it up** in one place of the app: how early to look, how often, and whether a ready release starts when the user leaves the app.
 
+**A weight for each release** (also the owner's idea). Whoever makes the release says how much it matters, and the app decides what it does with that:
+
+| Weight | What an app could do |
+|---|---|
+| Usual | Nothing. The next start shows it, as today |
+| Important | Show the bar "Restart to update" |
+| Urgent, such as a hole in the safety | Start it as soon as the user is not in the middle of something, or say that the app needs it |
+
+It belongs into the signed list, so that a server in the middle can't change it. A release that was skipped still counts: a phone that goes from 3 to 6
+takes the highest weight of 4, 5 and 6. An urgent release that doesn't work is undone like any other.
+
 **What has to stay:**
 
 - The look from native code goes on. A script can add looks and make them earlier. It can't stop, delay or hide one, because a broken release or one from
