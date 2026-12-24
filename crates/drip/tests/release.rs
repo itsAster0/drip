@@ -542,7 +542,7 @@ fn the_plugin_that_was_picked_does_the_work() {
 fn a_native_view_needs_the_store() {
     let project = Project::new("view");
     project.release();
-    let map = "pub view Map(place: text) { phone(\"Map\", place) }\n";
+    let map = "pub view Map(place: text) { phone(\"Map\", place: place) }\n";
     let needs = "android {\n  permission: \"android.permission.NFC\" for Map\n}\n";
     project.write("plugins/maps/maps.drip", map);
     project.write("plugins/maps/plugin.drip", needs);
@@ -578,6 +578,28 @@ fn a_native_view_needs_the_store() {
         refused.contains("The native view `maps.Map` isn't in build 1"),
         "{refused}"
     );
+    // An update that gives it something else needs another build too, and `has` tells the two apart.
+    shows("");
+    let more =
+        "pub view Map(place: text) { phone(\"Map\", place: place, pick: () => { return }) }\n";
+    project.write("plugins/maps/maps.drip", more);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 3:"), "{text}");
+    // Nobody uses the first build any more, which hasn't the view at all.
+    std::fs::remove_file(project.0.join("release/builds/1.list")).unwrap();
+    shows("maps.Map(\"Chennai\")");
+    let refused = project.refused();
+    assert!(
+        refused.contains("The native view `maps.Map` in build 2 of the app gets other inputs"),
+        "{refused}"
+    );
+    // So does one that holds other views now.
+    shows("");
+    let holds = "pub view Map(place: text) {\n  \
+                   phone(\"Map\", place: place, pick: () => { return }) { text(place) }\n}\n";
+    project.write("plugins/maps/maps.drip", holds);
+    let text = decided(&project.release());
+    assert!(text.contains("The store needs build 4:"), "{text}");
 }
 
 /// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,

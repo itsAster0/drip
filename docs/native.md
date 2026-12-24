@@ -21,7 +21,7 @@ plugins/http_android/
 
 | File | Holds |
 |---|---|
-| `kotlin/http.kt` | For each plugin with effects: its types and an interface for each effect, in the package `plugin.http` |
+| `kotlin/http.kt` | For each plugin with effects or native views: its types and an interface for each of them, in the package `plugin.http` |
 | `kotlin/Plugins.kt` | Which class does which effect, and which class draws which native view |
 | `rust/plugins.rs` | The same for the plugins in Rust |
 | `kotlin/files` | The files in Kotlin to compile, one on each line |
@@ -159,23 +159,86 @@ let marks = Http.get("/marks", cookies: cookies) else fail
 
 ```
 // plugins/maps/maps.drip
-pub view map(place: text) { phone("Map", data: place) }
+pub view map(place: text, moved: (Spot) -> nil) { phone("Map", place: place, moved: moved) }
 
 // plugins/maps/native/Map.kt
 package plugin.maps
-class Map(app: App) : PhoneView {
+class Map(app: App) : MapView {
     override val view = ..
-    override fun data(data: String) { }
+    override fun show(place: String, moved: (Spot) -> Unit) { .. }
 }
 ```
 
-- `phone(name, data:)` works only in a plugin. The name is written out, so that the build finds the class.
-- The object is made on the main thread when the part comes on the screen, and `data` is called there with the first text and each time that
-  it's another one. The part has the size that Drip gives it.
-- `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it. Until everybody has a build with the view,
-  `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
+- `phone` works only in a plugin. The name is written out, so that the build finds the class. **All that the class gets comes after it, each
+  with a name.** `drip native` writes the interface `MapView` from that, so a class that doesn't fit doesn't compile.
+- The object is made on the main thread when the part comes on the screen. `show` is called there right after that, and again when something
+  in it is another one. When all is the same as before, nothing is sent. The part has the size that Drip gives it.
+- **Values are those that an effect takes**, and a `private` one gets there under the same rule. A record is copied. When a script
+  changes a field of it, the view gets it again, although no script read that field.
+- **A function gives nothing back**, because a native view can't wait for a script. It can be called on any thread, and what it gets goes to the engine
+  right then. One that takes nothing runs once at a time, like that of a button. One that takes values hears of every call.
+- **An old function does nothing.** It's old when the script gives one in its place that does something else, such as one that took another value
+  along, and when the view is gone. One that is the same after drawing again goes on, so a finger that drags isn't cut off because a number
+  beside the map changed.
+- A name that is part of a look, such as `width`, belongs to the look. The value says the type, so one that doesn't, such as `[]`, first has to be an
+  input of the view around it.
+- A class gets the same names, types and order wherever it's shown, because it has one `show`.
+- `if has maps.map { maps.map(place) } else { .. }` asks whether the app from the store has it, **with these inputs**. Until everybody has a build
+  with the view, `drip release` wants it. A permission for it stands in `plugin.drip` as for an effect: `permission: ".." for Map`.
   The view itself has to do without until the user has [allowed it](design.md#asking-the-user).
-- `data` is one text, and the plugin decides what is in it. What the user does in the view comes back through an `on` event of an effect.
+
+### Views inside a native view
+
+```
+// plugins/sheets/sheets.drip
+pub view sheet(open: bool, close: () -> nil, content: view) {
+  phone("Sheet", open: open, close: close) { content() }
+}
+
+// plugins/sheets/native/Sheet.kt
+class Sheet(app: App) : SheetView {
+    override val view = FrameLayout(app.context)
+    override fun content(view: View) { this.view.addView(view) }
+    override fun show(open: Boolean, close: () -> Unit) { .. }
+}
+```
+
+- **Drip owns the size and what is inside. The plugin owns where that goes and what happens around it.** So a layout never waits for a
+  plugin, and a plugin never has to know a script.
+- With a block, `SheetView` has one function more. **`content` gets everything in the block as one view**, once, before the first `show`. The plugin puts
+  it into its own `view`, and may move it, turn it, clip it, make it fainter, and take it out and put it back. Nothing else changes these values.
+  The keyboard closes when the field that has it goes out.
+- The content is always as large as the part, also when the plugin's view leaves it less room. Then a part of it can't be seen.
+- **The engine takes the content out at the end**, and also what was in it. A plugin keeps no list of what to clean up. After another activity
+  there is a new object of the class, with a new `content`.
+- For everything else the part is a `box`: it has a look, a `pad`, taps, drags and motions, and it's as large as its content when nothing else is
+  said. Inside, a tap, a state, a `saved`, a track and an update over the air work as anywhere. The plugin hears nothing of them.
+- **The finger belongs to the innermost view that can move its way. What that doesn't need goes to the one around it.** Parts of Drip keep to
+  that by themselves. A plugin that wants drags keeps to it with Android's nested scrolling:
+  - When the finger comes, `startNestedScroll`, with `isNestedScrollingEnabled` on. So a list around it leaves the finger to
+    it, and gets the rest with `dispatchNestedScroll`.
+  - Say yes in `onStartNestedScroll` for its direction, and take a drag in `onInterceptTouchEvent` only while `nestedScrollAxes` hasn't that
+    direction. So a list inside goes first, and what it leaves comes in `onNestedPreScroll` and `onNestedScroll`.
+
+  [Pull.kt](../android/demo/plugins/stand_in/native/Pull.kt) does all of this.
+- Focus, the Tab key, screen readers and dialogs go through the plugin's view as if it weren't there. For that it has to be in the same window: a view that
+  opens a window of its own, such as Android's `Dialog`, can't have the content in it.
+- A `popover` opens where the engine has put the part that it belongs to. It doesn't know that a plugin has moved that part, so a plugin should be back in
+  its place when it rests.
+- A shadow that reaches out of the content is cut off by Android, unless the plugin's view has `clipChildren = false`.
+- `if has` and `drip release` tell a class with a block from one without. A class has a block everywhere or nowhere.
+
+**What it costs:** the list of the demo with 10,000 rows, alone and inside a `FrameLayout` of a plugin. The middle one of 12 rounds, each in turn, on one
+emulator:
+
+| | Alone | Inside a plugin's view |
+|---|---|---|
+| Until the first screen is shown | 702 ms | 701 ms |
+| A tap on a row, until the main thread has shown it | 0.82 ms | 0.83 ms |
+| A frame of a fling, the main thread's part | 0.27 ms | 0.27 ms |
+
+The same build differs from itself by up to 16% there, so a holder costs less than this can show, but not nothing. It's four views, with the one of the
+plugin, whatever is inside. No phone was measured. Other native views and screens without one do nothing for it.
 
 ## The log and bugs
 
@@ -271,3 +334,10 @@ app.job("main.Sync") { why -> jobFinished(params, why != null) }
 | The app takes over the engine of a job, and leaves it to the job when the user goes | A job may be in the middle of sending something. Ending it would leave open whether that arrived, and people open an app for a few seconds all the time |
 | `main` runs before a job | Only `main` knows who is signed in. A second way to start an app would be one more thing to write and to get wrong |
 | `drip native` is a command of its own | A build of an app without native plugins doesn't need it |
+| A native view gets values with types and not one text | Every plugin had to write and read a text of its own, and a mistake in it showed on the phone |
+| The inputs of `phone` are declared nowhere | The view around it names their types already. A second list would only repeat them |
+| A function of a native view ends when another one takes its place, and not each time the view is drawn | Whoever holds it now would have to be told each time, also when nothing changed |
+| A plugin gets one view for its whole block | With each child on its own, a plugin would have to keep up with every row that comes and goes. [open.md](open.md#many-children-that-a-native-view-places) has a design for pins on a map |
+| A native view with a block is a part of its own, known when it's made | A part that holds nothing, and any other part, does no work for it |
+| The inner view goes first when both want a drag | So does Drip inside itself. A list in a sheet has to scroll before the sheet closes |
+| The inputs of a native view are in the list of a release | A script over the air would otherwise give a class what its `show` doesn't take |

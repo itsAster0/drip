@@ -3749,40 +3749,145 @@ app:1:10: E031: `App.wide` changes only with the window of the app
 use maps
 screen Home() { if has maps.map { maps.map("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 --- bad
-screen Home() { phone("Map", "Vellore") }
+screen Home() { phone("Map", place: "Vellore") }
 --- says
 app:1:17: E094: Only a plugin can show a native view
-  1 | screen Home() { phone("Map", "Vellore") }
-    |                 ^^^^^^^^^^^^^^^^^^^^^^^
+  1 | screen Home() { phone("Map", place: "Vellore") }
+    |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: put it into a plugin, as a view that calls `phone`
 === Native code: the class of a native view is written out
 --- good
 pub fn f() { }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 --- bad
 pub fn f() { }
 >>> maps plugin
-pub view map(place: text, class: text) { phone(class, place) }
+pub view map(place: text, class: text) { phone(class, place: place) }
 --- says
 maps:1:42: E094: The build can't see which native view this is
-  1 | pub view map(place: text, class: text) { phone(class, place) }
-    |                                          ^^^^^^^^^^^^^^^^^^^
+  1 | pub view map(place: text, class: text) { phone(class, place: place) }
+    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: write the name of its class here, such as `"Map"`
+=== Native code: a native view gets values and functions, each with its name
+--- good
+pub fn f() { }
+>>> maps plugin
+pub type Place { name: text, at: [num] }
+pub view map(place: Place, zoom: int?, moved: (Place, num) -> nil) {
+  phone("Map", place: place, zoom: zoom, moved: moved, close: () => { log("closed") }, height: 200)
+}
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, place: "b") }
+--- says
+maps:1:56: E020: The input `place` is given twice
+  1 | pub view map(place: text) { phone("Map", place: place, place: "b") }
+    |                                                        ^^^^^
+  Fix: leave out one of them
+=== Native code: what a native view gets has a name
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place) }
+--- says
+maps:1:42: E020: `phone` takes 1 input, so `place` is left over
+  1 | pub view map(place: text) { phone("Map", place) }
+    |                                          ^^^^^
+  Fix: write a name before it, as in `phone("Map", place: place)`
+=== Native code: what a native view gets has a type
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(pins: [text] = []) { phone("Map", pins: pins) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map() { phone("Map", pins: nil) }
+--- says
+maps:1:37: E011: Nothing here says which type `pins` has
+  1 | pub view map() { phone("Map", pins: nil) }
+    |                                     ^^^
+  Fix: make it an input of the view around this, with its type, and pass that on
+=== Native code: a native view gets no answer
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(moved: (text) -> nil) { phone("Map", moved: moved) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(name: (int) -> text) { phone("Map", name: name) }
+--- says
+maps:1:37: E094: Nobody could wait for what `name` gives
+  1 | pub view map(name: (int) -> text) { phone("Map", name: name) }
+    |                                     ^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: pass a function that gives nothing
+=== Native code: a native view gets no other view
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(key: view) { phone("Map", key: key) }
+--- says
+maps:1:27: E094: Native code can't get a value of this type
+  1 | pub view map(key: view) { phone("Map", key: key) }
+    |                           ^^^^^^^^^^^^^^^^^^^^^^
+  Fix: use plain values, or a `type` without `<T>` that holds them
+=== Native code: one class gets the same everywhere
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, far: false) }
+pub view world() { phone("Map", place: "", far: true) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view map(place: text) { phone("Map", place: place, far: false) }
+pub view world() { phone("Map", far: true, place: "") }
+--- says
+maps:2:20: E094: `Map` gets other inputs here than before
+  2 | pub view world() { phone("Map", far: true, place: "") }
+    |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it the same names with the same types, in the same order
+=== Native code: one class holds other views everywhere or nowhere
+--- good
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint(content: view) { phone("Sheet", content: content, open: true) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub view sheet(open: bool, content: view) { phone("Sheet", open: open) { content() } }
+pub view hint() { phone("Sheet", open: true) }
+--- says
+maps:2:19: E094: `Sheet` holds other views only in one of two places
+  2 | pub view hint() { phone("Sheet", open: true) }
+    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^
+  Fix: give it a block everywhere or nowhere, or make a second class
 === Native code: `has` asks for the view that shows a native one
 --- good
 use maps
 screen Home() { if has maps.map { maps.town("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 pub view town(name: text) { map("{name}, India") }
 --- bad
 use maps
 screen Home() { if has maps.town { maps.town("Vellore") } }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 pub view town(name: text) { map("{name}, India") }
 --- says
 app:2:24: E094: `maps.town` shows no native view itself, so there is nothing to ask for
@@ -3842,6 +3947,22 @@ answer Doors
 doors:2:20: E094: Native code can't make a record with rules, because only scripts look at them
   2 | pub effect Doors { all() -> [Door]! }
     |                    ^^^
+  Fix: let it give a `type` without the rules, and make this one from it
+=== Native code: a view that it has passes no record with rules either
+--- good
+pub fn f() { }
+>>> maps plugin
+pub type Spot { key id: int, at: int, rule at > 0, "Nowhere" }
+pub view map(spot: Spot, tapped: (int) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+--- bad
+pub fn f() { }
+>>> maps plugin
+pub type Spot { key id: int, at: int, rule at > 0, "Nowhere" }
+pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+--- says
+maps:2:51: E094: Native code can't make a record with rules, because only scripts look at them
+  2 | pub view map(spot: Spot, tapped: (Spot) -> nil) { phone("Map", spot: spot, tapped: tapped) }
+    |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   Fix: let it give a `type` without the rules, and make this one from it
 === Native code: it fails only with `Error`
 --- good

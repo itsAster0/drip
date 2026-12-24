@@ -453,7 +453,7 @@ fn a_good_tree_is_whole() {
                         return;
                     };
                     assert_eq!(
-                        call.inputs.len(),
+                        call.inputs.len() - call.names.len(),
                         to.inputs.len(),
                         "{} in:\n{text}",
                         app.decls[id].name

@@ -45,7 +45,7 @@ the end, each a `u8` and its values:
 | 14 | `colors` | count `u16`, that many `u32` | The whole table of colours. Everything that uses one is drawn again, and nothing else happens |
 | 15 | `motions` | count `u16`, that many motions | The whole table. Motion 0 is none and isn't in it, so the first one is 1 |
 | 16 | `focus` | node | 0 takes the focus away and closes the keyboard |
-| 17 | `phone` | node, name text, data | A view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that only the plugin reads |
+| 17 | `phone` | node, name text, data | Of a `phone` or a `holder`: a view from a plugin, such as `maps.Map`. `data` is a `u32` with its size, and bytes that the renderer only passes on: the values of its inputs, as effects get theirs. A function is a number for `called` |
 | 18 | `scroll_by` | node, x, y `i32` | Moves from where it is now, at once. A finger or a fling goes on from there. See [lists](#lists) |
 | 19 | `follow` | node, count `u8`, that many follows | Values of a `box` that change by themselves or with a finger. All of them, so 0 ends it. See [what moves without the engine](#what-moves-without-the-engine) |
 | 20 | `rest` | node, count `u16`, that many places `f32`, place `u16` | Where a `box` that hears a drag, or a `scroll`, comes to rest, and the number of the place where it is |
@@ -54,7 +54,9 @@ the end, each a `u8` and its values:
 | 23 | `zoom` | node, most `f32`, now `f32` | How much larger two fingers can make the only child of a `box`, and how much larger it is. Both from 1 to 100, and a most of 1 ends it |
 | 24 | `tip` | node, text | What a `box` is, in Android's [tooltip](#a-tooltip). Empty ends it |
 
-Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`. Children are drawn in order, the last on top.
+Parts: 1 `box`, 2 `text`, 3 `image`, 4 `canvas`, 5 `input`, 6 `scroll`, 7 `phone`, 8 `holder`. Children are drawn in order, the last on
+top. A `holder` is a `box`, but nobody can zoom it, and its children are inside a [view from a plugin](native.md#views-inside-a-native-view), which it
+gets with `phone`.
 A box doesn't cut off its children unless its look says so. A scroll always does.
 
 **Colour**: a kind `u8` and a `u32`. Kind 0 is none, 1 is `0xAARRGGBB`, 2 is a place in the table from `colors`.
@@ -130,6 +132,7 @@ One block for each event. It starts with a `u8`:
 | 14 | `backs` | on `bool`, from the right `bool`. The phone's back gesture begins, or was given up and the page is in its place again. `back` comes when the user goes through with it |
 | 15 | `arrives` | node. A box that a finger let go of has come all the way to its place |
 | 16 | `zoomed` | node, scale `f32`. What is in a box with `zoom` is so much larger now, and rests |
+| 17 | `called` | node, function `i64`, then [values](../android/README.md) with their count. The view of a plugin calls a function whose number was in its data |
 
 ## Lists
 

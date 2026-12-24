@@ -26,6 +26,24 @@ const TYPED: &str = "call (text) -> nil";
 /// The one for a function that takes the number of a page.
 const PAGED: &str = "call (int) -> nil";
 
+/// What the native view of a plugin may call.
+struct Native {
+    node: Id,
+    view: u32,
+    functions: Vec<Function>,
+}
+
+#[derive(Clone, Copy)]
+struct Function {
+    /// What the native view calls it. No other function ever has it, so one from before does nothing.
+    number: i64,
+    held: Held,
+    /// The start that calls it.
+    start: u32,
+    /// The last one that it began.
+    task: u64,
+}
+
 /// What follows a track in one box. What it runs along is looked up when everything is there.
 struct Trails {
     node: Id,
@@ -81,6 +99,8 @@ enum Means {
     Image,
     /// A native view of a plugin.
     Phone,
+    /// One that has other parts inside.
+    PhoneHolder,
     Tap,
     /// The same, for a block that gets the place.
     TapAt,
@@ -119,13 +139,13 @@ impl Means {
         use Means::*;
         matches!(
             self,
-            Holder(_) | Card | Dressed | Themed | Above | Pages | Zoom | Paragraph
+            Holder(_) | Card | Dressed | Themed | Above | Pages | Zoom | Paragraph | PhoneHolder
         )
     }
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 52] = {
+const MEANS: [(&str, Means); 53] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -149,6 +169,7 @@ const MEANS: [(&str, Means); 52] = {
         ("draw.icon", Means::Icon),
         ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
+        ("draw.holder", Means::PhoneHolder),
         ("draw.tap", Means::Tap),
         ("draw.tap_at", Means::TapAt),
         ("draw.says", Means::Says),
@@ -217,7 +238,7 @@ struct Part {
     end: u32,
     /// In the tree, or `NONE` while it isn't there.
     node: Id,
-    /// The view, the list or the `on` that it stands for.
+    /// The view, the list, the `on` or the native view that it stands for.
     of: u32,
 }
 
@@ -359,6 +380,10 @@ pub struct Views {
     lists: Vec<Option<Rows>>,
     ons: Vec<Option<On>>,
     free_ons: Vec<u32>,
+    natives: Vec<Option<Native>>,
+    free_natives: Vec<u32>,
+    /// The number of the last function that a native view got.
+    functions: i64,
     /// How many lines of `look { }` in behaviours there are.
     wearing: usize,
     /// The views that get their looks again, because a behaviour in them says something else now.
@@ -452,6 +477,9 @@ impl Views {
             lists: Vec::new(),
             ons: Vec::new(),
             free_ons: Vec::new(),
+            natives: Vec::new(),
+            free_natives: Vec::new(),
+            functions: 0,
             wearing: 0,
             dress_again: Vec::new(),
             screens: Vec::new(),
@@ -672,6 +700,9 @@ impl Views {
         }
         for list in self.lists.iter().flatten() {
             list.each_held(each);
+        }
+        for native in self.natives.iter().flatten() {
+            native.functions.iter().for_each(|it| each(it.held));
         }
     }
 

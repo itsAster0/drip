@@ -759,6 +759,8 @@ pub enum Piece {
 pub struct Call {
     pub to: Target,
     pub inputs: Vec<Option<Expr>>,
+    /// Those of the last inputs, which only a `phone` has: it takes more than its declaration says.
+    pub names: Vec<String>,
     /// The types of the `T`s, in their order.
     pub of: Vec<Type>,
     /// A function that is `in` a scope, called through a value: `account.page(path)`.
@@ -836,5 +838,5 @@ pub struct Pattern {
     pub case: Option<usize>,
     pub names: Vec<Option<LocalId>>,
     /// What also has to be true. For `.Page(0)` the value has a local without a name, which is compared here.
-    pub test: Option<Expr>,
+    pub test: Option<Box<Expr>>,
 }

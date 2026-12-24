@@ -1426,8 +1426,10 @@ pub view link(label: text, run: () -> nil) { }
 /// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
-/// A native view of a plugin, only for that plugin. `name` is its class, and the view decides what `data` means.
-pub view phone(name: text, data: text = "") { }
+/// A native view of a plugin, only for that plugin. What its class gets comes after that, each with a name of its own:
+/// `phone("Map", place: place, moved: moved)`. With a block it holds other views: the class gets them all as one, and decides where that goes
+/// and what happens around it.
+pub view phone(class: text, content: view) { }
 pub enum Keyboard { Text, Number, Email, Phone, Web }
 /// What a field is for. A password manager fills in the first three, and the phone a code from a message.
 pub enum Purpose { Any, UserName, Password, NewPassword, Code }

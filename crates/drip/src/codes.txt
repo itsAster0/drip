@@ -811,17 +811,18 @@ Save
 === E094 Native code can't do this
 Native code gets plain values, `type`s with fields and `enum`s, and it fails only with `Error`. A function, a view or a type with `<T>` stays
 in the scripts. An `enum` that can be an error stays there too, because its messages are only for scripts. A native view belongs to a plugin
-that writes the name of its class as a plain text, so that the build can find it.
+that writes the name of its class as a plain text, so that the build can find it. It can get functions too, but only ones that give nothing.
+One class gets the same inputs wherever it's shown.
 --- wrong
 use maps
 screen Home() { maps.map("Vellore", "Map") }
 >>> maps plugin
-pub view map(place: text, class: text) { phone(class, place) }
+pub view map(place: text, class: text) { phone(class, place: place) }
 --- right
 use maps
 screen Home() { maps.map("Vellore") }
 >>> maps plugin
-pub view map(place: text) { phone("Map", place) }
+pub view map(place: text) { phone("Map", place: place) }
 === E100 This can't run yet
 The code is right, but a part of the language that it uses isn't built yet, such as motion. So `drip check` names it, and says
 that it's no mistake. `drip run` and `drip test` say it for what they would have to run, and run the rest.
