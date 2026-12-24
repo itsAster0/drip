@@ -429,7 +429,9 @@ impl Reads<'_> {
                             "pass a function that gives nothing",
                         );
                     }
-                    takes.iter().for_each(|ty| self.makes(ty, &mut HashSet::new()));
+                    takes
+                        .iter()
+                        .for_each(|ty| self.makes(ty, &mut HashSet::new()));
                     Input::Does(takes.iter().map(|ty| self.ty(ty)).collect())
                 }
                 _ => Input::Value(self.ty(ty)),
