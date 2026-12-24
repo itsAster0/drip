@@ -254,8 +254,8 @@ In this order, and only after a measurement: better instructions, plain Rust, Ru
   sees the engine's memory. Large data goes by handle.
 - It can also hear when the app opens, goes to the background, runs low on memory or closes, and can bring a native view.
 - Native code isn't fenced in: it can do what the app can do. Drip code can only do what its `needs` allow.
-- **What we give:** the interface and small examples, such as `http_android`. It would use Android's `HttpEngine` on
-  Android 14 and newer, and `HttpURLConnection` before that. An app can bring OkHttp instead.
+- **What we give:** the interface and small examples, such as [`http_android`](native.md#examples). It uses `HttpURLConnection`, which every
+  Android has. An app can bring OkHttp or Android's `HttpEngine` instead.
 - Each plugin is built and tested outside the engine's code. If one needs a private way in, the interface is wrong.
 - Ideas for plugins once the language is done are in [later.md](later.md#plugins-after-the-language).
 

@@ -241,7 +241,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [x] The four rules for [work that nobody waits for](open.md#work-that-nobody-waits-for), each with a test
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`
       or cancelling, and `camera` can't leave the block
-- [ ] Three examples outside the engine: `http_android`, `html` and `share`
+- [x] Three [examples](native.md#examples) outside the engine: `http_android`, `html` and `share`. Pictures through a plugin
 - [x] The list of what an app build can do, `has` and `needs`, for effects. Parts and `needs` on a screen come with the screens
 - [x] `plugin.drip`, and the comparison with the finished `AndroidManifest.xml`
 - [ ] Asking the user for permissions, with a screen that the app or a plugin can bring

@@ -55,6 +55,8 @@ pub enum Ty {
     Named(usize),
     /// Why something went wrong.
     Error,
+    /// A picture in a file.
+    Image,
 }
 
 pub struct Named {
@@ -320,6 +322,7 @@ impl Reads<'_> {
                 inner => Ty::Maybe(Box::new(inner)),
             },
             Type::Named(id, _) if *id == self.error => Ty::Error,
+            Type::Named(id, _) if self.types.is_image(*id) => Ty::Image,
             Type::Named(id, of) if of.is_empty() => self.named(*id),
             _ => {
                 self.refuse(

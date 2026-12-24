@@ -4,7 +4,7 @@
 mod kinds;
 
 pub use drip_code::border::Value;
-pub use kinds::{Kind, Map, Shared, Slots, wrong, zeros};
+pub use kinds::{Image, Kind, Map, Shared, Slots, wrong, zeros};
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};

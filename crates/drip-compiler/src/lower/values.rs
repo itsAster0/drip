@@ -790,6 +790,7 @@ impl<'t> Lower<'t> {
                     let (a, b) = (self.case_of(left, &cases), self.case_of(right, &cases));
                     return self.act(Op::EqI, Raw::Bool, &[a, b]);
                 }
+                _ if self.types.is_image(*id) => Op::EqT,
                 DeclKind::Scope { .. } | DeclKind::Handle(_) => Op::EqI,
                 _ => Op::EqR,
             },

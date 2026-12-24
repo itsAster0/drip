@@ -1,0 +1,169 @@
+package drip.test
+
+import android.app.Activity
+import android.app.Instrumentation.ActivityResult
+import android.content.Intent
+import drip.demo.DemoActivity
+import drip.plugin.App
+import drip.plugin.Kind
+import drip.plugin.Kinds
+import drip.plugin.Outlet
+import drip.plugin.Record
+import drip.plugin.Tries
+import drip.renderer.ImagePart
+import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
+import plugin.http.Page
+import plugin.http.PageKind
+import plugin.http_android.HttpAnswer
+import plugin.http_android.PicturesAnswer
+
+/** Asks a plugin without a script, as the engine does. */
+private class Script(world: World) : Outlet {
+    val app = App(world.activity.applicationContext).also { it.outlet = this }
+    private val answers = LinkedBlockingQueue<String>()
+    private var calls = 0L
+
+    override fun answer(call: Long, results: List<Any?>) {
+        // Whether it failed, the error in three values, and then the value.
+        answers += if (results[0] == true) "failed ${results[1]} ${results[3]}".trim() else results.drop(4).joinToString { if (it is Record) "${it.fields}" else "$it" }
+    }
+
+    override fun happened(event: String, inputs: List<Any?>) = Unit
+    override fun trouble(why: String) = answers.put("trouble: $why")
+
+    fun <T> begin(kind: Kind<T>, run: (Tries<T>) -> Unit): Long {
+        app.begins(++calls)
+        run(Tries(calls, app, "test", false, kind))
+        return calls
+    }
+
+    fun next(milliseconds: Long = 5000) = answers.poll(milliseconds, TimeUnit.MILLISECONDS)
+
+    fun <T> ask(kind: Kind<T>, run: (Tries<T>) -> Unit): String? {
+        begin(kind, run)
+        return next()
+    }
+}
+
+private fun World.hills() = activity.assets.open("hills.png").use { it.readBytes() }
+
+/** The plugins of `samples/phone`. Those with the name of the app run its scripts too. */
+val pluginTests: List<Pair<String, World.() -> Unit>> = listOf(
+    "http_android asks a server, and says what became of it" to {
+        val script = Script(this)
+        val http = HttpAnswer(script.app)
+        fun get(url: String) = script.ask(PageKind) { http.get(it, url) }
+        fun post(path: String) = script.ask(PageKind) { http.post(it, "https://a.example.com$path", mapOf("name" to "Zoë & co", "x" to "")) }
+        Web.asked.clear()
+        Web.answer = { asked ->
+            when (asked.path) {
+                "/old", "/sent" -> Reply(302, headers = listOf("Location: /new"))
+                "/again" -> Reply(307, headers = listOf("Location: /new"))
+                "/away" -> Reply(302, "elsewhere".toByteArray(), listOf("Location: https://b.example.com/new"))
+                "/round" -> Reply(302, headers = listOf("Location: /round"))
+                "/new" -> Reply(200, "${asked.method} Größe".toByteArray(Charsets.ISO_8859_1), listOf("Content-Type: text/html; charset=\"iso-8859-1\""))
+                "/cut" -> Reply(200, ByteArray(1000), cut = true)
+                "/long" -> Reply(200, ByteArray(8_000_001))
+                else -> Reply(404, "nicht da: Ü".toByteArray())
+            }
+        }
+        same("[GET Größe, 200]", get("https://a.example.com/new"))
+        same("[nicht da: Ü, 404]", get("https://a.example.com/none?a=1"))
+        same("[GET Größe, 200]", get("https://a.example.com/old"))
+        same("[elsewhere, 302]", get("https://a.example.com/away"), "the engine hasn't allowed the other server")
+        same("failed 4 The server sends this from one address to the next", get("https://a.example.com/round"))
+        same("[POST Größe, 200]", post("/again"))
+        same("[GET Größe, 200]", post("/sent"))
+        same("failed 4 The connection broke off", get("https://a.example.com/cut"))
+        same("failed 4 The answer is too long", get("https://a.example.com/long"))
+        same("failed 4 The connection to the server isn't safe", get("https://wrong.example.com/new"))
+        Web.online = false
+        try {
+            same("failed 0", get("https://a.example.com/new"), "offline")
+            same("failed 0", post("/again"), "offline")
+        } finally {
+            Web.online = true
+        }
+        val form = "name=Zo%C3%AB+%26+co&x="
+        same(listOf("POST /again $form", "POST /new $form", "POST /sent $form", "GET /new"), Web.asked.filter { "POST" in it || it == "GET /new" }.dropWhile { "POST" !in it }.take(4))
+        same(1, Web.asked.count { it == "GET /cut" }, "how often the broken one was asked")
+    },
+
+    "http_android closes the connection of a call that nobody waits for" to {
+        val script = Script(this)
+        val begun = LinkedBlockingQueue<Unit>()
+        Web.left.clear()
+        Web.answer = {
+            begun.put(Unit)
+            // It promises more than it sends, so the other side waits.
+            Reply(200, ByteArray(1000), cut = true)
+        }
+        val call = script.begin(PageKind) { HttpAnswer(script.app).get(it, "https://a.example.com/slow") }
+        begun.poll(5, TimeUnit.SECONDS)
+        check(Web.left.isEmpty()) { "closed too early" }
+        script.app.cancelled(call)
+        until("the end of the connection") { Web.left.isNotEmpty() }
+        same(null, script.next(200), "an answer after the cancel")
+    },
+
+    "http_android keeps a picture for a day, and an old one is better than none" to {
+        val script = Script(this)
+        val folder = File(activity.cacheDir, "pictures").apply { deleteRecursively() }
+        val url = "https://a.example.com/photo.png"
+        fun load() = script.ask(Kinds.image) { PicturesAnswer(script.app).load(it, url) }!!
+        fun ages() = folder.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() - 2 * 86_400_000L) }
+        Web.asked.clear()
+        Web.answer = { Reply(500) }
+        same("failed 4 There is no picture here (500)", load())
+        Web.answer = { Reply(200, hills()) }
+        val first = load()
+        check(File(first).readBytes().contentEquals(hills())) { first }
+        same(first, load())
+        same(2, Web.asked.size, "requests")
+        ages()
+        Web.online = false
+        same(first, try { load() } finally { Web.online = true }, "without a network")
+        same(first, load(), "the same picture again")
+        same(3, Web.asked.size, "requests")
+        ages()
+        Web.answer = { Reply(200, byteArrayOf(1, 2, 3)) }
+        val second = load()
+        check(second != first && File(first).exists()) { "$first and then $second" }
+        same(second, load())
+        folder.deleteRecursively()
+    },
+
+    "phone: a picture from the web, a table of a page, and a text for another app" to {
+        // The app has begun already, and its first request may have come before the test. So it's asked again.
+        File(activity.cacheDir, "pictures").deleteRecursively()
+        Web.answer = { Reply(200, hills()) }
+        shows("7 / 10")
+        until("the picture", 15) { renderer.view.parts().any { it is ImagePart && it.width > 0 && it.isPictured } }
+        val picture = main { renderer.view.parts().first { it is ImagePart } }
+        same((96 * activity.resources.displayMetrics.density).roundToInt(), picture.width)
+        shot("phone")
+        // Stands in for the list of apps.
+        val shared = LinkedBlockingQueue<Intent>()
+        val monitor = object : android.app.Instrumentation.ActivityMonitor() {
+            override fun onStartActivity(intent: Intent): ActivityResult? {
+                if (intent.action != Intent.ACTION_CHOOSER) return null
+                shared += intent
+                return ActivityResult(Activity.RESULT_OK, null)
+            }
+        }
+        runner.addMonitor(monitor)
+        try {
+            press("Share")
+            val chooser = shared.poll(5, TimeUnit.SECONDS) ?: throw Wrong("nothing was shared")
+            @Suppress("DEPRECATION")
+            val sent = chooser.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)!!
+            same("Compilers: 9 / 10", sent.getStringExtra(Intent.EXTRA_TEXT))
+        } finally {
+            runner.removeMonitor(monitor)
+        }
+        same(emptyList<String>(), DemoActivity.troubles.toList(), "troubles")
+    },
+)

@@ -94,7 +94,8 @@ test "an empty course is 0 percent" {
 | `time` | A moment |
 | `date` | A day, without a time zone |
 | `private T` | A `T` that stays out of logs, traces and replays |
-| Handles, such as `Image` | Something the engine owns |
+| Handles, such as a `Session` | Something that a plugin keeps open |
+| `Image` | The name of a picture in a file |
 
 Types are written on records, function inputs and results, and values that start empty, such as `[]` or `nil`. The
 compiler works out the rest, so `saved dark = false` is a `bool`. There is no `any`.
@@ -120,7 +121,7 @@ other. It costs nothing while running. A bare number is never a `duration`, so `
 
 ### Text
 
-- `"Hello {name}"` puts values in. `\{` writes a brace.
+- `"Hello {name}"` puts values in. `\{` writes a brace. `\"`, `\\`, `\n`, `\r` and `\t` are as elsewhere.
 - `+` doesn't join text. Use `"{a}{b}"` or `parts.join(", ")`.
 - A `num` in a text has the fewest digits that read back as the same number, and never an exponent: `1.5`, `0.1`,
   `100000000000000000000`. A whole one has no point: `"{2.0}"` is `2`. Zero can be `-0`, and
@@ -934,7 +935,8 @@ already knows what is in it, so nothing asks for a type or converts one.
 | `date` | A number | `i32` |
 | A record | Its row number | `u32` |
 | `text`, lists, maps | A reference | A reference |
-| Handles, such as `Image` | A number and a version | The same |
+| Handles, such as a `Session` | The number of a call | The same |
+| `Image` | A text | The same |
 | `enum` with values | Which case, then a slot for each value | One column each |
 | A function | Its number and the values it uses | A reference |
 | `T?` of a record or reference | 0 is `nil` | The same |

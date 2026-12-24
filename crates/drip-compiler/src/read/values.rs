@@ -1086,6 +1086,7 @@ fn unescape(raw: &str) -> String {
         out.push(match c {
             '\\' => match chars.next() {
                 Some('n') => '\n',
+                Some('r') => '\r',
                 Some('t') => '\t',
                 Some(c) => c,
                 None => '\\',

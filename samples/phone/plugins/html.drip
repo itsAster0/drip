@@ -1,0 +1,425 @@
+// Reads the HTML of a page. All of it is Drip, so an app whose pages change needs only an update over the air.
+//
+//   let page = html.read(answer.body)
+//   for row in html.rows(page, "#marks") { .. }
+
+/// A tag, or a text between two tags, which has no `tag`. What is inside of it comes after it, up to before `end`.
+pub type Part { at: int, tag: text, attributes: [text: text], words: text, end: int }
+pub type Page { parts: [Part] }
+
+/// Never fails: a page that isn't quite right is read as well as it can be.
+pub fn read(source: text) -> Page { tree(pieces(source)) }
+
+/// The parts that fit, in the order of the page. `"#marks tr.odd a"` are the `a` in a `tr` with the class `odd` in what has the id `marks`.
+pub fn all(page: Page, where: text, within: Part? = nil) -> [Part] {
+  var found: [Part] = if let part = within { [part] } else { [] }
+  var first = within == nil
+  for step in split_words(where) {
+    let wanted = wanted_of(step)
+    var next: [Part] = []
+    if first {
+      for part in page.parts { if fits(part, wanted) { next.push(part) } }
+    } else {
+      // One that is inside another one of them was looked at already.
+      var done = 0
+      for around in found {
+        for at in max(around.at + 1, done)..max(around.end, done) {
+          let part = page.parts[at]
+          if fits(part, wanted) { next.push(part) }
+        }
+        done = max(done, around.end)
+      }
+    }
+    found = next
+    first = false
+  }
+  return found
+}
+
+pub fn first(page: Page, where: text, within: Part? = nil) -> Part? { all(page, where, within).get(0) }
+
+/// What a person reads in this part.
+pub fn words(page: Page, part: Part) -> text {
+  if part.tag == "" { return clean(part.words) }
+  var found: [text] = []
+  for at in (part.at + 1)..part.end {
+    let one = page.parts[at]
+    if one.tag == "" { found.push(one.words) } else if !inline.has(" {one.tag} ") { found.push(" ") }
+  }
+  return clean(found.join(""))
+}
+
+/// The words in each cell of a table, row by row. A table inside of a cell belongs to its cell.
+pub fn rows(page: Page, where: text) -> [[text]] {
+  var rows: [[text]] = []
+  let table = first(page, where) else { return rows }
+  var row: [text] = []
+  var at = table.at + 1
+  while at < table.end {
+    let part = page.parts[at]
+    if part.tag == "tr" && row.len > 0 {
+      rows.push(row)
+      row = []
+    }
+    if part.tag == "td" || part.tag == "th" { row.push(words(page, part)) }
+    at = if part.tag == "td" || part.tag == "th" { max(part.end, at + 1) } else { at + 1 }
+  }
+  if row.len > 0 { rows.push(row) }
+  return rows
+}
+
+/// What a form would send for the field with this name, such as a hidden one.
+pub fn field(page: Page, name: text) -> text? {
+  for part in page.parts {
+    if part.tag == "input" && part.attributes["name"] == name { return part.attributes["value"] ?? "" }
+  }
+  return nil
+}
+
+// Reading.
+
+// Names in small letters, because a page has the same few again and again.
+type Names { small: [text: text] }
+
+fn name_of(names: Names, name: text) -> text {
+  if let known = names.small[name] { return known }
+  let new = small(name)
+  names.small[name] = new
+  return new
+}
+
+// These have nothing inside, and no end.
+let empty = " area base br col embed hr img input link meta source track wbr "
+// These don't part two words.
+let inline = " a abbr b bdi bdo cite code em font i kbd label mark q s small span strong sub sup u wbr "
+
+// What a new tag ends when it's still open, because pages may leave out the end of these.
+let ends = [
+  "tr": " td th tr ",
+  "td": " td th ",
+  "th": " td th ",
+  "tbody": " td th tr thead tbody ",
+  "tfoot": " td th tr thead tbody "
+  "li": " li ",
+  "dt": " dt dd ",
+  "dd": " dt dd ",
+  "option": " option "
+]
+// Each of these ends a `p`.
+let blocks = " article aside blockquote div dl fieldset footer form h1 h2 h3 h4 h5 h6 header hr main nav ol p pre section table ul "
+
+// The tags and texts one after the other. The end of a tag is one of its own, such as `/td`.
+fn pieces(source: text) -> [Part] {
+  let names = Names { small: [:] }
+  var all: [Part] = []
+  // Nothing counts before the end of a comment, or of a script or a style.
+  var in_comment = false
+  var closes = ""
+  for piece, i in source.split("<") {
+    var after = if i == 0 { piece } else { "<{piece}" }
+    let end = if i == 0 { -1 } else { tag_end(piece) }
+    if closes != "" {
+      if !starts(small(piece.slice(0, min(piece.len, 8))), "/{closes}") { continue }
+      all.push(tag("/{closes}", [:]))
+      closes = ""
+      after = piece.slice(end + 1, piece.len)
+    } else if in_comment || starts(piece, "!--") {
+      let last = piece.find("-->") ?? -1
+      in_comment = last < 0
+      after = if in_comment { "" } else { piece.slice(last + 3, piece.len) }
+    } else if end >= 0 && is_tag(piece) {
+      let inside = piece.slice(0, end)
+      after = piece.slice(end + 1, piece.len)
+      if !starts(inside, "!") && !starts(inside, "?") {
+        let is_end = starts(inside, "/")
+        let name = if is_end { inside.slice(1, inside.len) } else { inside }
+        let first = spaced(name).split(" ")[0].split("/")[0]
+        let called = name_of(names, first)
+        all.push(
+          if is_end { tag("/{called}", [:]) }
+            else { tag(called, attributes(names, inside.slice(first.len, inside.len))) }
+        )
+        if !is_end && (called == "script" || called == "style") {
+          closes = called
+          after = ""
+        }
+      }
+    } else if i > 0 && is_tag(piece) {
+      // The page ends in the middle of a tag.
+      after = ""
+    }
+    if after != "" { all.push(Part { at: 0, tag: "", attributes: [:], words: plain(after), end: 0 }) }
+  }
+  return all
+}
+
+fn tag(tag: text, attributes: [text: text]) -> Part { Part { at: 0, tag, attributes, words: "", end: 0 } }
+
+// Says where each part is, and where it ends.
+fn tree(pieces: [Part]) -> Page {
+  var parts: [Part] = []
+  // The places of the tags that are open.
+  var open: [int] = []
+  // The next word is another one.
+  var apart = false
+  for piece in pieces {
+    let at = parts.len
+    if starts(piece.tag, "/") {
+      let name = piece.tag.slice(1, piece.tag.len)
+      apart = !inline.has(" {name} ")
+      // An end without a beginning does nothing, and none reaches out of a table.
+      var from = open.len - 1
+      while from >= 0 && parts[open[from]].tag != name {
+        if parts[open[from]].tag == "table" { from = 0 }
+        from -= 1
+      }
+      while from >= 0 && open.len > from {
+        parts[open[open.len - 1]].end = at
+        open.remove(open.len - 1)
+      }
+      continue
+    }
+    let ended = if piece.tag == "" { "" }
+      else { ends[piece.tag] ?? if blocks.has(" {piece.tag} ") { " p " } else { "" } }
+    while ended != "" && open.len > 0 && ended.has(" {parts[open[open.len - 1]].tag} ") {
+      parts[open[open.len - 1]].end = at
+      open.remove(open.len - 1)
+    }
+    piece.at = at
+    piece.end = at + 1
+    if piece.tag == "" && apart { piece.words = " {piece.words}" }
+    apart = false
+    parts.push(piece)
+    if piece.tag != "" && !empty.has(" {piece.tag} ") { open.push(at) }
+  }
+  for at in open { parts[at].end = parts.len }
+  return Page { parts }
+}
+
+// Whether this comes after the `<` of a tag. One that somebody forgot to write as `&lt;` is a part of the text.
+fn is_tag(piece: text) -> bool {
+  if piece == "" { return false }
+  let first = piece.slice(0, 1)
+  let letter = if first == "/" && piece.len > 1 { piece.slice(1, 2) } else { first }
+  return first == "!" || first == "?" || letters.has(letter) || large.has(letter)
+}
+
+// A `>` in quotes doesn't end a tag. -1 when none does.
+fn tag_end(piece: text) -> int {
+  let at = piece.find(">") else { return -1 }
+  if !piece.slice(0, at).has("=") { return at }
+  var all = at
+  var quote = ""
+  var from = 0
+  while true {
+    let part = piece.slice(from, piece.len)
+    if quote != "" {
+      let end = part.find(quote) else { return -1 }
+      quote = ""
+      from += end + 1
+      continue
+    }
+    let end = part.find(">") else { return -1 }
+    let before = part.slice(0, end)
+    let double = before.find("=\"") ?? end
+    let single = before.find("='") ?? end
+    if double == end && single == end { return from + end }
+    quote = if double < single { "\"" } else { "'" }
+    from += min(double, single) + 2
+  }
+  return all
+}
+
+fn attributes(names: Names, inside: text) -> [text: text] {
+  var all: [text: text] = [:]
+  var rest = spaced(inside)
+  while true {
+    let at = rest.find("=") else { break }
+    // `disabled` in front of it has no value.
+    var name = ""
+    for word in split_words(rest.slice(0, at)) {
+      name = name_of(names, word)
+      all[name] = ""
+    }
+    rest = rest.slice(at + 1, rest.len)
+    while starts(rest, " ") { rest = rest.slice(1, rest.len) }
+    let quote = if rest == "" { "" } else { rest.slice(0, 1) }
+    let quoted = quote == "\"" || quote == "'"
+    if quoted { rest = rest.slice(1, rest.len) }
+    let end = rest.find(if quoted { quote } else { " " }) ?? rest.len
+    all[name] = plain(rest.slice(0, end))
+    rest = rest.slice(min(end + 1, rest.len), rest.len)
+  }
+  for name in split_words(rest) { if name != "/" { all[name_of(names, name)] = "" } }
+  return all
+}
+
+// Finding.
+
+type Wanted { tag: text, id: text, classes: [text] }
+
+fn wanted_of(step: text) -> Wanted {
+  let classes = step.split(".")
+  let names = classes[0].split("#")
+  return Wanted { tag: small(names[0]), id: names.get(1) ?? "", classes: classes.slice(1, classes.len) }
+}
+
+fn fits(part: Part, wanted: Wanted) -> bool {
+  if part.tag == "" || wanted.tag != "" && wanted.tag != part.tag { return false }
+  if wanted.id != "" && part.attributes["id"] != wanted.id { return false }
+  if wanted.classes.len == 0 { return true }
+  let has = " {spaced(part.attributes["class"] ?? "")} "
+  for class in wanted.classes { if !has.has(" {class} ") { return false } }
+  return true
+}
+
+// Texts.
+
+let letters = "abcdefghijklmnopqrstuvwxyz"
+let large = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+// The characters 32 to 126.
+let ascii = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz\{|}~"
+
+let named = [
+  "amp": "&",
+  "lt": "<",
+  "gt": ">",
+  "quot": "\"",
+  "apos": "'",
+  "nbsp": " ",
+  "copy": "©",
+  "reg": "®",
+  "euro": "€",
+  "pound": "£"
+  "ndash": "–",
+  "mdash": "—",
+  "hellip": "…",
+  "lsquo": "‘",
+  "rsquo": "’",
+  "ldquo": "“",
+  "rdquo": "”",
+  "middot": "·",
+  "deg": "°"
+]
+
+// Without `&amp;` and the like. One that isn't known stays as it is.
+fn plain(words: text) -> text {
+  if !words.has("&") { return words }
+  var all: [text] = []
+  for piece, i in words.split("&") {
+    let end = piece.find(";") ?? -1
+    let known = if i == 0 || end < 1 || end > 8 { nil } else { character(piece.slice(0, end)) }
+    if let one = known {
+      all.push(one)
+      all.push(piece.slice(end + 1, piece.len))
+    } else {
+      all.push(if i == 0 { piece } else { "&{piece}" })
+    }
+  }
+  return all.join("")
+}
+
+fn character(name: text) -> text? {
+  if !starts(name, "#") { return named[name] }
+  let digits = small(name.slice(1, name.len))
+  let is_hex = starts(digits, "x")
+  var number = 0
+  for i in (if is_hex { 1 } else { 0 })..digits.len {
+    let digit = "0123456789abcdef".find(digits.slice(i, i + 1)) ?? 99
+    if digit >= if is_hex { 16 } else { 10 } { return nil }
+    number = number * (if is_hex { 16 } else { 10 }) + digit
+  }
+  if number == 160 { return " " }
+  return if number < 32 || number > 126 { nil } else { ascii.slice(number - 32, number - 31) }
+}
+
+fn starts(words: text, with: text) -> bool { words.len >= with.len && words.slice(0, with.len) == with }
+
+fn spaced(words: text) -> text { words.split("\n").join(" ").split("\t").join(" ").split("\r").join(" ") }
+
+fn split_words(words: text) -> [text] { spaced(words).split(" ").filter(it => it != "") }
+
+fn clean(words: text) -> text { split_words(words).join(" ") }
+
+// With small letters, and only those of ASCII, as HTML has it.
+fn small(words: text) -> text {
+  var all = words
+  for i in 0..large.len {
+    let one = large.slice(i, i + 1)
+    if all.has(one) { all = all.split(one).join(letters.slice(i, i + 1)) }
+  }
+  return all
+}
+
+// What it can do.
+
+let sample = [
+  "<!DOCTYPE html><html><head><title>Marks &amp; more</title>"
+  "<script>if (a < b) \{ document.write('<td>no</td>') }</script><!-- <td>no</td> --></head>"
+  "<BODY class='wide  main'><p>First<p>Second <b>bo</b>ld<br>line"
+  "<form action=\"/login\"><input type=hidden name=_csrf value='a>b'><input name=user disabled></form>\r"
+  "<table id=\"marks\"><tr><th>Course<th>Marks\r"
+  "<tr class=\"odd\"><td>Compilers</td><td> 9 &#47;&nbsp;10 </td></tr>"
+  "<tr><td>Physics &lt;lab&gt;<td><table><tr><td>in</td><td>side</td></tr></table></td></table>"
+  "<ul><li>one<li class=\"odd\"><a href=/two?a=1&amp;b=2>two</a></ul>a < b"
+].join("\n")
+
+test "a table as rows, with a table in a cell" {
+  let page = read(sample)
+  check(rows(page, "#marks") == [["Course", "Marks"], ["Compilers", "9 / 10"], ["Physics <lab>", "in side"]])
+  check(rows(page, "#none") == [])
+}
+
+test "finds parts by their tag, id and class" {
+  let page = read(sample)
+  check(all(page, "p").map(it => words(page, it)) == ["First", "Second bold line"])
+  check(all(page, ".odd").map(it => it.tag) == ["tr", "li"])
+  check(all(page, "body.main ul .odd a").map(it => it.attributes["href"] ?? "") == ["/two?a=1&b=2"])
+  check(all(page, "table td").len == 6)
+  let list = first(page, "ul") else { return check(false) }
+  check(all(page, "td", within: list) == [])
+  check(all(page, "li", within: list).len == 2)
+}
+
+test "the fields of a form, with their quotes" {
+  let page = read(sample)
+  check(field(page, "_csrf") == "a>b")
+  check(field(page, "user") == "")
+  check(field(page, "password") == nil)
+}
+
+test "scripts, styles and comments aren't read" {
+  let page = read(sample)
+  let head = first(page, "head") else { return check(false) }
+  check(words(page, head) == "Marks & more")
+  let body = first(page, "body") else { return check(false) }
+  check(
+    words(page, body) ==
+        "First Second bold line Course Marks Compilers 9 / 10 Physics <lab> in side one two a < b"
+  )
+}
+
+fn shown(page: Page) -> text { page.parts.filter(it => it.tag == "").map(it => it.words).join("") }
+
+test "a damaged page is still read" {
+  check(shown(read("")) == "")
+  check(shown(read("no tags & one &unknown; &#1;")) == "no tags & one &unknown; &#1;")
+  for wrong in [
+    "<",
+    "<a",
+    "<a href=\"",
+    "</",
+    "</b>x",
+    "<!--",
+    "<!-- a > b",
+    "<script>",
+    "<td><",
+    "a<b x='>'",
+    "<p =>",
+    "< p>",
+    "<a b='c>d'"
+  ] {
+    let page = read(wrong)
+    for part in page.parts { check(part.end > part.at && part.end <= page.parts.len) }
+  }
+}

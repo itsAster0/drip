@@ -478,6 +478,49 @@ fn main() { go(Home()) }
     assert!(phone.has("At 2"));
 }
 
+/// A picture is the name of its file, whoever keeps that.
+#[test]
+fn a_picture_of_the_app_and_one_of_a_plugin() {
+    let main = r#"
+use camera
+state photo: Image? = nil
+state same = ""
+screen Home() {
+  if let it = photo { image(it, .small, about: "Ada") }
+  image(picture("logo.png"))
+  button("Take") {
+    photo = Camera.photo() else { return }
+    let again = Camera.photo() else { return }
+    same = "{photo == again} {again == picture("logo.png")}"
+  }
+  text(same)
+}
+look image.small { width: 40  height: 40 }
+fn main() { go(Home()) }
+"#;
+    let camera = "pub effect Camera { photo() -> Image! }";
+    let app = app_with(main, Some(("camera", camera)));
+    let mut phone = Phone::of(app);
+    line(&phone, "pictures/logo.png");
+    phone.press("Take", "");
+    for _ in 0..2 {
+        let asked = phone.said.0.iter().rev().find_map(|out| match out {
+            Out::Start { call, effect, .. } if phone.live.vm.text(*effect).ends_with("photo") => {
+                Some(*call)
+            }
+            _ => None,
+        });
+        let photo = Value::Text("/data/photos/1".into());
+        let good = [Value::Bool(false), Value::Int(0), Value::Nil, Value::Text("".into()), photo];
+        let call = asked.expect("the camera was asked");
+        phone.live.answer(&mut phone.said, call, good.into());
+        phone.draw();
+    }
+    let shown = line(&phone, "/data/photos/1");
+    assert!(shown.contains("Ada"), "{shown}");
+    assert!(phone.has("true false"), "{}", phone.window.screen);
+}
+
 /// The line that shows this text, and the one of the box around it.
 fn lines(phone: &Phone, text: &str) -> (String, String) {
     let screen = &phone.window.screen;

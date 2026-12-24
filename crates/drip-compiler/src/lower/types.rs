@@ -266,6 +266,8 @@ impl<'t> Types<'t> {
                     let kind = self.scope(*id);
                     [self.number(Raw::Scope(kind))].into()
                 }
+                // The name of its file.
+                _ if self.is_image(*id) => [self.number(Raw::Text)].into(),
                 // Something that a plugin holds. Its number says which.
                 DeclKind::Handle(_) if self.is_held(*id) => [self.number(Raw::Int)].into(),
                 _ => {
@@ -323,11 +325,15 @@ impl<'t> Types<'t> {
         matches!(self.app.decls[id].kind, DeclKind::Source { .. })
     }
 
+    pub fn is_image(&self, id: Id) -> bool {
+        let decl = &self.app.decls[id];
+        self.app.files[decl.file].from == From::Language && decl.name == "Image"
+    }
+
     /// Whether this handle can be in a register. The others of the language belong to screens and events.
     fn is_held(&self, id: Id) -> bool {
         let decl = &self.app.decls[id];
-        self.app.files[decl.file].from != From::Language
-            || ["Image", "Theme"].contains(&&*decl.name)
+        self.app.files[decl.file].from != From::Language || decl.name == "Theme"
     }
 
     /// How a function gives a value: one result for each slot. When these are too many, the value goes into a record. A `T!` still

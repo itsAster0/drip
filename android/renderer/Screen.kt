@@ -18,7 +18,6 @@ import android.view.WindowInsets
 import android.view.accessibility.AccessibilityManager
 import android.view.autofill.AutofillManager
 import android.view.inputmethod.InputMethodManager
-import java.io.InputStream
 import java.nio.ByteBuffer
 
 /** The main thread's half: the views, and everything they share. */
@@ -28,7 +27,6 @@ internal class Screen(
     private val texts: Texts,
     val colours: Colours,
     val phones: Map<String, PhoneMaker>,
-    fetched: (String) -> InputStream?,
     deliver: (ByteBuffer) -> Unit,
     private val light: (Boolean) -> Unit,
 ) {
@@ -36,7 +34,7 @@ internal class Screen(
 
     /** Android holds back normal messages while a frame waits. A change should still be in that frame. */
     val main = if (Build.VERSION.SDK_INT >= 28) Handler.createAsync(Looper.getMainLooper()) else Handler(Looper.getMainLooper())
-    val pictures = Pictures(this, fetched)
+    val pictures = Pictures(this)
     val fastest = ViewConfiguration.get(context).scaledMaximumFlingVelocity.toFloat()
 
     // Only one view draws at a time, so they share these.

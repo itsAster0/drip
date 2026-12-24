@@ -65,6 +65,7 @@ enum Means {
     Button,
     Input,
     Icon,
+    Image,
     /// A native view of a plugin.
     Phone,
     Tap,
@@ -102,7 +103,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 43] = {
+const MEANS: [(&str, Means); 44] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -120,6 +121,7 @@ const MEANS: [(&str, Means); 43] = {
         ("draw.button", Means::Button),
         ("draw.input", Means::Input),
         ("draw.icon", Means::Icon),
+        ("draw.image", Means::Image),
         ("draw.phone", Means::Phone),
         ("draw.tap", Means::Tap),
         ("draw.says", Means::Says),

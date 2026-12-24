@@ -48,8 +48,10 @@ pub type Source<T> {
 pub type Event<T> { }
 /// A screen with its inputs, for `go` and `ask`. It answers with a `T`.
 pub type Screen<T> { }
-/// A picture that the engine holds.
+/// A picture: the name of a file of the app, or of one that a plugin keeps.
 pub type Image { }
+/// The file `pictures/logo.png` of the app, for `picture("logo.png")`.
+pub fn picture(name: text) -> Image { }
 /// A time zone: how many milliseconds it is ahead of UTC, then a time and the number from there on, and so forth.
 pub type Zone { ahead: [int] }
 
@@ -1051,6 +1053,7 @@ pub look menu.panel { width: .fill  gap: 0  enter: .Slide  exit: .Slide }
 
 pub view box(body: view) { }
 pub view text(value: private text, bold: bool = false) { }
+/// A picture in its own shape. When its look sets both sides, what doesn't fit is cut off. `about` is for screen readers.
 pub view image(from: Image, about: text = "") { }
 pub view canvas() { }
 /// A native view of a plugin, only for that plugin. `name` is its class, and the view decides what `data` means.

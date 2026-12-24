@@ -648,9 +648,12 @@ val tests: List<Pair<String, World.() -> Unit>> = listOf(
     },
 
     "pictures say their size, or that there is none" to {
+        // A plugin keeps this one.
+        val kept = java.io.File(activity.cacheDir, "kept.png")
+        activity.assets.open("hills.png").use { from -> kept.outputStream().use(from::copyTo) }
         show {
             box(0, 9, 0, 0, 400, 1000, 1000)
-            for ((node, source) in listOf(1 to "hills.png", 2 to "missing.png", 3 to "https://x/good", 4 to "https://x/bad")) {
+            for ((node, source) in listOf(1 to "hills.png", 2 to "missing.png", 3 to kept.path, 4 to "$kept.gone")) {
                 make(node, Writer.IMAGE).put(9, node, 0).place(node, 100, node * 200, 160, 120).image(node, source, 1)
             }
         }
