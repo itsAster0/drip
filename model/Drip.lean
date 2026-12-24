@@ -12,6 +12,7 @@ import Drip.Tasks
 import Drip.Wrong
 import Drip.Replay
 import Drip.Share
+import Drip.ShareGood
 import Drip.Others
 import Drip.States
 import Drip.Num
