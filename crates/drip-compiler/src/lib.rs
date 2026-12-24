@@ -31,7 +31,7 @@ pub use format::format;
 pub use ir::Place as Spot;
 pub use lines::Lines;
 pub use lower::NOT_YET;
-pub use show::Why;
+pub use show::{Half, Looked, Why, quoted};
 pub use texts::{IN_TEXTS, Missing, Texts, missing, translate, untranslated};
 
 /// The effect by which a function that was built to run tells what it gave.

@@ -6,7 +6,7 @@ use drip_code::needs::without_hosts;
 use drip_compiler::{EVENT, GAVE};
 use drip_engine::live::{End, Live, Out, Outside};
 use drip_engine::timers::Timers;
-use drip_engine::window::{Letters, Window};
+use drip_engine::window::{Letters, Missed, Seen, Text, Window};
 use drip_vm::{Failure, Limits, Vm};
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
@@ -133,8 +133,37 @@ enum Asked {
     Drawn,
 }
 
+/// What the last drawing left on the screen.
+fn see(live: &Live<Vm>, window: &Window, seen: &mut Seen) {
+    let texts = |found: Vec<(u32, String)>| {
+        let with_sites = |(node, text)| Text {
+            text,
+            sites: live.views.sites(node),
+        };
+        found.into_iter().map(with_sites).collect()
+    };
+    // The window itself is always there.
+    if window.screen.nodes.len() > 1 {
+        seen.texts = Some(texts(window.texts()));
+    }
+    if let Some(missed) = &mut seen.missed {
+        missed.among = texts(window.finds(missed.types));
+    }
+}
+
 /// `start` is the name of a start that tells what it gave.
 pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -> Outcome {
+    run_seen(module, start, limits, time, &mut Seen::default())
+}
+
+/// The same, and says what the screen showed at the end of a test.
+pub fn run_seen(
+    module: Checked,
+    start: &str,
+    limits: Limits,
+    time: &mut impl Time,
+    seen: &mut Seen,
+) -> Outcome {
     let mut said = Said::default();
     let mut live = Live::new(Vm::empty(limits), module, None, &mut said);
     let start = live.vm.name(start);
@@ -157,6 +186,7 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
         // Also one in something else that ran because of it, such as an `on change`.
         let bug = |out: &Out| matches!(out, Out::BadFirst | Out::Ended { end: End::Bug, .. });
         if out.iter().any(bug) {
+            see(&live, &window, seen);
             // The first one may have led to the others. There is none when a closed scope is used.
             let mut failures = live.vm.failures().into_iter();
             return failures
@@ -180,7 +210,10 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                     effect,
                     inputs,
                 } => match (live.vm.text(effect), &*inputs) {
-                    (GAVE, _) => return Outcome::Gave(inputs),
+                    (GAVE, _) => {
+                        see(&live, &window, seen);
+                        return Outcome::Gave(inputs);
+                    }
                     ("Clock.now", _) => {
                         let now = Value::Int(time.now(now));
                         live.answer(&mut said, call, vec![now]);
@@ -221,6 +254,13 @@ pub fn run(module: Checked, start: &str, limits: Limits, time: &mut impl Time) -
                         };
                         if let Some(event) = &event {
                             live.deliver(&mut said, event).expect("it's there");
+                        } else {
+                            seen.missed = Some(Missed {
+                                types,
+                                what: what.clone(),
+                                by: by.clone(),
+                                among: vec![],
+                            });
                         }
                         asked.insert(call, Asked::Found(event.is_some()));
                         timers.quiet(call, now);
