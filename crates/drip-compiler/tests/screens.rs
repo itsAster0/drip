@@ -2475,3 +2475,80 @@ fn a_pull_stays_down_until_what_it_asked_for_is_there() {
     assert!(phone.has("asked 3"));
     assert_eq!(page(&phone).1.1, 1);
 }
+
+const SIGNS: &str = r#"
+state said = ""
+state rows: [int] = []
+fn sign_in() -> int! { wait(1s)  fail("no") }
+screen Home() {
+  button("Sign in", disabled: busy("sign in")) {
+    let ran = exclusive("sign in") {
+      sign_in() else err {
+        said = "{said}{err.message} "
+        return
+      }
+    }
+    said = "{said}{ran} "
+  }
+  button("New code") {
+    if !exclusive("sign in", () => { said = "{said}code " }) { said = "{said}not now " }
+  }
+  button("Bug") {
+    exclusive("sign in") {
+      wait(1s)
+      said = "{rows[3]}"
+    }
+  }
+  button("Another") { exclusive("other", () => { wait(1s) }) }
+  button("Page") { go(Page()) }
+  text("busy {busy("sign in")} {busy("other")}")
+  text("said {said}")
+}
+screen Page() {
+  on open { exclusive("sign in", () => { wait(1s) }) }
+  text("busy {busy("sign in")}")
+}
+fn main() { open(Home()) }
+"#;
+
+#[test]
+fn two_exclusives_with_one_name_never_run_together() {
+    let mut phone = Phone::new(SIGNS);
+    assert!(phone.has("busy false false"));
+    phone.press("Sign in", "");
+    assert!(phone.has("busy true false") && line(&phone, "Sign in").contains("disabled"));
+    phone.press("New code", "");
+    phone.press("Another", "");
+    assert!(phone.has("said not now ") && phone.has("busy true true"));
+    // It lets go after a failure too.
+    phone.goes_on();
+    assert!(phone.has("said not now no true ") && phone.has("busy false false"));
+    phone.press("New code", "");
+    assert!(phone.has("said not now no true code "));
+}
+
+#[test]
+fn an_exclusive_lets_go_when_its_event_ends_in_the_middle() {
+    let mut phone = Phone::new(SIGNS);
+    // The page is gone, and with it what it did.
+    phone.press("Page", "");
+    assert!(phone.has("busy true"));
+    phone.live.deliver(&mut phone.said, &[8]).unwrap();
+    phone.draw();
+    assert!(phone.has("busy false false"));
+
+    phone.press("Bug", "");
+    assert!(phone.has("busy true false"));
+    let mut waits = phone.said.0.iter().filter_map(|out| match out {
+        Out::Start { call, .. } => Some(*call),
+        _ => None,
+    });
+    let call = waits.next_back().unwrap();
+    phone.said.0.clear();
+    phone.live.answer(&mut phone.said, call, vec![]);
+    let bug = |out: &Out| matches!(out, Out::Ended { end: End::Bug, .. });
+    assert!(phone.said.0.iter().any(bug));
+    phone.said.0.clear();
+    phone.draw();
+    assert!(phone.has("busy false false"));
+}

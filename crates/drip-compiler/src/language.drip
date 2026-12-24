@@ -864,6 +864,26 @@ single fn permission_from_user(of: text, name: text) -> nil! {
 // Events and screens.
 
 pub fn wait(time: duration) { Engine.wait() }
+// The names of each `exclusive` that runs. Only the engine sets it, so no `else undo` takes back what another event did.
+state locked: [text] = []
+effect Lock { on held: [text] }
+on Lock.held { names => locked = names }
+// Whether nobody had this name. The engine takes it back when the event ends, however that is.
+fn lock_take(name: text) -> bool {
+  Engine.wait()
+  return true
+}
+fn lock_give(name: text) { }
+/// Runs the block unless another one with this name still runs, such as "Sign in" while a new code is on its way. Says whether it ran.
+/// The name is free again when the block is over, also after a bug or when its page is gone.
+pub fn exclusive(name: text, run: () -> nil) -> bool {
+  if !lock_take(name) { return false }
+  run()
+  lock_give(name)
+  return true
+}
+/// Whether an `exclusive` with this name runs, as in `button("Sign in", disabled: busy("sign in")) { }`.
+pub fn busy(name: text) -> bool { locked.has(name) }
 /// Does this, and fails with `.TimedOut` when it takes longer. Then what it still waits for is cancelled.
 pub fn timeout<T>(time: duration, run: () -> T!) -> T! {
   let kept: Kept<T> = Kept { how: .Late }

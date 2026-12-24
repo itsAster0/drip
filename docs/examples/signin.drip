@@ -133,19 +133,24 @@ screen OtpSheet(first: vtop_pages.Otp) -> vtop_pages.Session {
     text("Enter the code from your email", .title)
     input(value: code, keyboard: .number, purpose: .Code, autofocus: true) { new => code = new }
     if let why = problem { text(why, .bad) }
-    button("Sign in") {
-      let session = submit_code(otp, code) else err {
-        problem = err.message
-        return
+    // A new code makes the old one useless, so the two never run together.
+    button("Sign in", disabled: busy("code")) {
+      exclusive("code") {
+        let session = submit_code(otp, code) else err {
+          problem = err.message
+          return
+        }
+        back(session)
       }
-      back(session)
     }
-    button("Send a new code") {
-      otp = resend(otp) else err {
-        problem = err.message
-        return
+    button("Send a new code", disabled: busy("code")) {
+      exclusive("code") {
+        otp = resend(otp) else err {
+          problem = err.message
+          return
+        }
+        problem = nil
       }
-      problem = nil
     }
   }
 }

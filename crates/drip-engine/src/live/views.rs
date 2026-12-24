@@ -102,6 +102,8 @@ enum Means {
     Toast,
     /// The block of something open is over.
     Close,
+    /// The block of an `exclusive` is over.
+    Unlock,
     Nothing,
 }
 
@@ -116,7 +118,7 @@ impl Means {
 }
 
 /// All that drawing understands. A view of the app is told as `view home.Row`, and isn't here.
-const MEANS: [(&str, Means); 47] = {
+const MEANS: [(&str, Means); 48] = {
     use layout::{Columns, Kind};
     [
         ("draw.end", Means::End),
@@ -166,6 +168,7 @@ const MEANS: [(&str, Means); 47] = {
         ("screen.back", Means::Back),
         ("screen.toast", Means::Toast),
         ("close", Means::Close),
+        ("lock.give", Means::Unlock),
     ]
 };
 
@@ -182,6 +185,7 @@ pub fn own_effects() -> impl Iterator<Item = &'static str> {
     let others = [
         "wait",
         "every",
+        super::LOCK,
         "word",
         "word.field",
         "word.done",

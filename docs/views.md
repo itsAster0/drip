@@ -93,6 +93,16 @@ bottom counts as well as a `tab_bar`.
 **Handlers** are functions, kept by the engine with the part. A tap starts a task that calls it. It took its `let`s along when the part was
 drawn, and reads `state` new each time. A button takes no second tap while its task runs.
 
+**`exclusive("code") { .. }`** keeps two buttons from running together, such as "Sign in" and "Send a new code". While one with this name runs, another one does nothing
+and gives false.
+
+- **`busy("code")`** is true meanwhile, in any view: `button("Sign in", disabled: busy("code"))`.
+- **The name is free again however the event ends**: after the block, a `return`, a failure, a bug, `else undo`, or when its page or account is gone. A `state` of one's
+  own would stay true after a bug. So the engine keeps the names, each with its task, and `else undo` changes nothing about them.
+- The second one is dropped and doesn't wait. A tap that runs seconds later, when the page has changed, is one that nobody expects any more.
+- A name is a text and counts in the whole app, so two files can share one.
+- `latest`, `debounce` and `throttle` come when an app needs them. `on change(query, after: 300ms)` does the most common of these.
+
 **A field** shows what is typed at once, and its block hears of each change, also while the one before still runs. When the block is over,
 the field shows its `value` again. So `if new.len <= 6 { code = new }` keeps the seventh letter out of the field too, and one that waits before
 it sets anything loses nothing that was typed meanwhile. A tap on its edge puts the keyboard there.

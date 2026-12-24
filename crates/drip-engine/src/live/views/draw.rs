@@ -68,8 +68,9 @@ impl Engine for Drawing<'_> {
 }
 
 impl<I: Interpreter> Live<I> {
-    /// What a task told counts when it comes to rest. `from` is the screen that it belongs to.
-    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, version: u64, from: u64) {
+    /// What a task told counts when it comes to rest.
+    pub(in super::super) fn heard(&mut self, out: &mut impl Outside, task: &Task) {
+        let (version, from) = (task.version, task.screen);
         let told = std::mem::take(&mut self.views.told);
         for line in 0..told.len() {
             let means = self.views.means(&self.vm, told.effect(line));
@@ -97,6 +98,7 @@ impl<I: Interpreter> Live<I> {
                     self.views.dress = true;
                 }
                 Means::Back => self.go_back(out, from, told.held(line, 0)),
+                Means::Unlock => self.unlock(task.number, Some(told.text(line, 0))),
                 Means::Close => self.close_open(out, told.int(line, 0) as u64),
                 _ => {}
             }
