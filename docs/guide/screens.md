@@ -35,11 +35,11 @@ screen Detail(stop: Stop) {
 ```
 
 - **Drawing can't pause and can't change state.** Both belong in an event: the block of a `button`, `tap`, `input` or `on`.
-- `tap { }` makes the part around it react to a tap.
+- `tap { }` makes the part around it react to a tap, also a single text: `box { text("Terms")  tap { open = !open } }`. Of a `tap` inside another one, only the inner one runs.
 - `list(items) { item => }` builds only the rows that can be seen. A row's state follows its item.
 - `input` shows `value` and hands each new text to its block, which sets the state. What the block doesn't take goes from the field too.
   It can also have `hint`, `keyboard`, `secret` for a password, `disabled`, `autofocus`, and `submit`, a function for the enter key.
-- A button takes no second tap while its event is still running.
+- A `button` or `tap` takes no second tap while its event is still running.
 - `page(source) { value => }` shows a source with its loading, empty, offline and error states.
 
 ## Asking for an answer

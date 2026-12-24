@@ -206,6 +206,7 @@ fn a_folder_for_a_try() {
     let text = std::fs::read_to_string(made.join("TASK.md")).unwrap();
     assert!(text.starts_with("# 6. Draw without waiting\n"), "{text}");
     assert!(text.contains("./drip guide"), "{text}");
+    assert!(text.contains("the files in `plugins`"), "{text}");
     assert!(
         !text.contains("Rename a setting") && !text.contains("check.rs"),
         "{text}"
@@ -225,6 +226,10 @@ fn a_folder_for_a_try() {
         "release",
     ];
     assert_eq!(names, there);
+    // It has no plugins, so its rules don't speak of them.
+    let text = std::fs::read_to_string(made.join("TASK.md")).unwrap();
+    assert!(text.contains("Leave the tests that are there and the public functions as they are."));
+    assert!(!text.contains("plugins"), "{text}");
     let app = std::fs::read_to_string(made.join("app.drip")).unwrap();
     std::fs::write(made.join("app.drip"), app.replace("weekly", "show_week")).unwrap();
     let out = Command::new("./drip")

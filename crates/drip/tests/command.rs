@@ -489,7 +489,7 @@ b.drip:2:21: E100: `canvas` can't run yet
 
 2 places can't run yet. That is no mistake in the script: Drip doesn't have it yet
 ";
-    let shown: String = text.replace("2 files checked, no mistakes\n", "");
+    let shown: String = text.replace("2 files checked (also b.drip), no mistakes\n", "");
     assert_eq!(code, 0, "{text}");
     assert!(shown != text && shown.contains("2 places"), "{text}");
     for part in want.split("\n\n") {
@@ -1209,12 +1209,17 @@ fn docs_shows_what_the_language_has() {
     let docs = |name| drip("docs-built-in", &[], &["docs", name]);
     let want = r#"`Error` is part of the language. No file needs a `use` for it.
 
-/// Why something failed.
+/// Why something failed. After `.Offline`, `.Denied` and `.Full` the call surely had no effect. After the others it may have had one.
 enum Error {
+  /// No connection could be made, so nothing was sent.
   Offline "There is no connection"
+  /// No answer came in time.
   TimedOut "It took too long"
+  /// The phone or the user said no before it began.
   Denied "It isn't allowed"
+  /// There is no space, and nothing of it was kept.
   Full "There is no space left"
+  /// Anything else, such as a connection that broke off, and `fail("why")`.
   Failed(message: text)
 }
 
@@ -1266,4 +1271,42 @@ enum Error {
     // A file with this name comes first.
     let (_, _, text) = drip("docs-own", &[("Error.drip", GOOD)], &["docs", "Error"]);
     assert!(!text.contains("part of the language"), "{text}");
+}
+
+#[test]
+fn check_says_all_in_one_place() {
+    let files = [("a.drip", "look card.big { pad: 4 }\n")];
+    let (folder, ..) = drip("check-stream", &files, &["check", "a.drip"]);
+    let out = Command::new(env!("CARGO_BIN_EXE_drip"))
+        .args(["check", "a.drip"])
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert!(
+        text.contains("warning W03") && text.contains("1 warning"),
+        "{text}"
+    );
+}
+
+/// Whoever gave one file sees where the others come from. A long list would hide the rest.
+#[test]
+fn check_names_the_few_files_that_nobody_gave() {
+    let app = "use one\nuse two\nuse three\nfn f() -> int { one.n() }\n";
+    let n = "pub fn n() -> int { 1 }\n";
+    let mut files = vec![
+        ("a.drip", app),
+        ("plugins/one.drip", n),
+        ("plugins/two.drip", n),
+        ("plugins/three.drip", n),
+    ];
+    let (_, code, text) = drip("check-also", &files, &["check", "a.drip"]);
+    let names = "plugins/one.drip, plugins/two.drip, plugins/three.drip";
+    let want = format!("4 files checked (also {names}), no mistakes\n");
+    assert_eq!((code, text), (0, want));
+    files[1].1 = "use four\npub fn n() -> int { four.n() }\n";
+    files.push(("plugins/four.drip", n));
+    let (_, code, text) = drip("check-many", &files, &["check", "a.drip"]);
+    assert_eq!((code, text.as_str()), (0, "5 files checked, no mistakes\n"));
 }
