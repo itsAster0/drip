@@ -993,6 +993,59 @@ fn a_dialog_lies_over_the_screen() {
     assert!(!phone.has("Really?"));
 }
 
+/// Otherwise a tap that is meant for a tab would hit the toast.
+#[test]
+fn a_toast_stands_above_a_bar() {
+    let mut phone = Phone::new(
+        r#"
+        state at = 0
+        state bar = true
+        screen Home() {
+          column(height: .fill, width: .fill) {
+            column(height: .fill) {
+              button("Save") { toast("Saved") }
+              button("Without") { bar = false }
+            }
+            if bar { tab_bar(["One", "Two"], at) { new => at = new } }
+          }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    let window = |keyboard: i32| {
+        let mut event = Window::begins();
+        // After the size, the unit, the font and four edges, of which the last is what the phone's bar takes.
+        event[29..33].copy_from_slice(&24i32.to_le_bytes());
+        event[33..37].copy_from_slice(&keyboard.to_le_bytes());
+        event
+    };
+    let edges = |phone: &Phone, what: &str| {
+        let mut at = Some(node_of(phone, what));
+        let height = phone.window.screen.nodes[&at.unwrap()].place[3];
+        let mut top = 0;
+        while let Some(id) = at {
+            top += phone.window.screen.nodes[&id].place[1];
+            at = phone.window.screen.nodes[&id].parent;
+        }
+        (top, top + height)
+    };
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Save", "");
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(tabs.1 <= 800 - 24, "{}", phone.window.screen);
+    assert!(toast.1 < tabs.0, "{}", phone.window.screen);
+    // The keyboard pushes both up.
+    phone.live.deliver(&mut phone.said, &window(300)).unwrap();
+    phone.draw();
+    let (toast, tabs) = (edges(&phone, "Saved"), edges(&phone, "One"));
+    assert!(toast.1 < tabs.0 && tabs.1 <= 500, "{}", phone.window.screen);
+    // Without a bar it goes to the bottom.
+    phone.live.deliver(&mut phone.said, &window(0)).unwrap();
+    phone.press("Without", "");
+    let toast = edges(&phone, "Saved");
+    assert!((700..776).contains(&toast.1), "{}", phone.window.screen);
+}
+
 /// The node with this text.
 fn node_of(phone: &Phone, what: &str) -> u32 {
     let mut nodes = phone.window.screen.nodes.iter();

@@ -5,8 +5,9 @@ use super::super::looks::{
 };
 use super::*;
 use crate::layout::{
-    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Motion, Paragraph,
-    Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways, hears,
+    Align, Color, Columns, Content, Fit, Input, InputKind, Justify, Kind, Look, Measure, Mistake,
+    Motion, Paragraph, Plain, Pressed, Role, Saying, Size, Style, TextAlign, Values, Way, Ways,
+    hears,
 };
 use drip_code::views::{Told, named, number_of};
 
@@ -631,14 +632,6 @@ impl Views {
     pub(super) fn place_toast(&mut self, tree: &mut Tree, v: u32) {
         if self.view(v).root == NONE {
             let node = tree.add(Kind::Column);
-            let values = Values {
-                pad: [[16.0; 2], [32.0; 2]],
-                size: [Size::Fill(1.0); 2],
-                align: Some(Align::Centre),
-                justify: Justify::End,
-                ..Values::default()
-            };
-            tree.set_values(node, values).expect("it was just made");
             self.view_mut(v).root = node;
         }
         let node = self.view(v).root;
@@ -646,6 +639,34 @@ impl Views {
             tree.insert(WINDOW, usize::MAX, node)
                 .expect("the window has room");
         }
+    }
+
+    /// Lets the toast stand above a bar at the bottom of the screen, once everything has its place. A tap that is meant for a tab reaches it so.
+    pub(super) fn lift_toast(
+        &self,
+        tree: &mut Tree,
+        measure: &mut dyn Measure,
+    ) -> Result<(), Mistake> {
+        let (Some((toast, _)), Some(screen)) = (self.toast, self.screens.last()) else {
+            return Ok(());
+        };
+        tree.layout(measure)?;
+        let bar = tree.bar(self.view(screen.view).root) - tree.covered()[3];
+        let above = if bar > 0 {
+            bar as f32 / tree.unit() + 16.0
+        } else {
+            32.0
+        };
+        let values = Values {
+            pad: [[16.0; 2], [32.0, above]],
+            size: [Size::Fill(1.0); 2],
+            align: Some(Align::Centre),
+            justify: Justify::End,
+            ..Values::default()
+        };
+        let node = self.view(toast.view).root;
+        tree.set_values(node, values).expect("it was made for this");
+        Ok(())
     }
 
     /// What holds for the whole window.
