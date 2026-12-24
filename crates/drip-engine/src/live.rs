@@ -765,7 +765,13 @@ impl<I: Interpreter> Live<I> {
     /// Runs a task until it waits or ends.
     fn go(&mut self, out: &mut impl Outside, mut task: Task) {
         let quiet = task.quiet;
-        let (rest, undone) = self.run(out, &mut task);
+        let (mut rest, undone) = self.run(out, &mut task);
+        // Before anything counts that it told.
+        if let Rest::Single { start, scope } = rest
+            && self.cannot_run(&task, scope, start)
+        {
+            rest = Rest::Bug;
+        }
         if self.views.has_told() {
             // After a bug or an `Undo` it never happened.
             if rest == Rest::Bug || undone {
@@ -976,11 +982,24 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
+    fn job_of(&self, start: u32) -> Job {
+        if self.sources.has(start) {
+            Job::Source
+        } else {
+            Job::Single
+        }
+    }
+
+    /// The `single fn` is in a scope that is closed, and doesn't run any more. Only `task` itself can still be that run.
+    fn cannot_run(&self, task: &Task, scope: u64, start: u32) -> bool {
+        !self.scopes.is_live(scope) && !task.is(self.job_of(start), scope, start)
+    }
+
     /// Calls a `single fn`. Only a run of the same version with the same inputs can be joined.
     fn single(&mut self, out: &mut impl Outside, task: Task, scope: u64, start: u32) {
         // `get()` of a source is a fetch like any other.
-        let fetches = self.sources.has(start);
-        let job = if fetches { Job::Source } else { Job::Single };
+        let job = self.job_of(start);
+        let fetches = job == Job::Source;
         let mut tasks = std::iter::once(&task).chain(&self.tasks);
         let run = tasks.find(|t| t.is(job, scope, start)).map(|t| {
             let same = t.version == task.version && self.vm.same(t.number, task.number);
@@ -995,6 +1014,7 @@ impl<I: Interpreter> Live<I> {
             Some((run, false)) => {
                 self.pause(out, task, Wait::Turn { run, scope, start });
             }
+            // It asked before, and waited for its turn.
             None if !self.scopes.is_live(scope) => self.end(out, task, End::Bug),
             None => {
                 let version = task.version;

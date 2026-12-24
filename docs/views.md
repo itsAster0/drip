@@ -78,6 +78,7 @@ the slots of a `bool?`, which the engine keeps for a moment and gives on as it i
 - Leaving without an answer gives the record that reads as `nil`. So does a new version in which the screen or the type of its answer is another one,
   and `ask` when no screen is open.
 - When nobody waits any more, because the account closed or the other part of a `together` failed, the question closes too.
+- After a bug or `else undo` in the same event, none of `go`, `ask`, `back` and `toast` since its last pause happened.
 - **`back` closes the screen whose button was tapped**, also when it comes late. When that one is gone already, nothing closes and the answer is
   dropped. Without this, a slow answer would close whatever is there by then, such as the page below.
 
