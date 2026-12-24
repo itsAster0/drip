@@ -75,11 +75,16 @@ of days and months, the order of a date, the first day of the week, and 12 or 24
 
 ## Which language
 
-- **Not built yet:** the one that the user picked for this app in the phone's settings, else the first of the phone's languages that the app has, else the original.
+- The one that the user picked for this app in the phone's settings, else the first of the phone's languages that the app has, else the original.
 - `Language.use("hi")` changes it in the app. What shows a text is drawn again, and every `state` stays. One that the app doesn't have is a
   mistake when it's written right there, and changes nothing otherwise. `Language.all()` has the codes of all, the original first, and
   `Language.now()` is the one that is shown.
-- Right to left follows from the language.
+- **The phone keeps the pick, not the app.** Android has a setting for it, so the app and the settings always say the same, and
+  a pick is there before the app's first frame. The phone also finds the best match, because it knows that `pt-PT` can do for `pt-BR`.
+- The app asks the phone at each `App.active`, so before its first frame and when the user comes back from the settings. An app
+  without translations never asks. [What the phone answers](screen.md#the-phones-language) is an effect and no new event of the renderer.
+- A test and `drip run` have no phone. They start with the original, and `Language.use` works in them.
+- Right to left follows from the language. **The mirroring isn't built yet**; the phone says it with `window`.
 
 ## Later, or in a plugin
 

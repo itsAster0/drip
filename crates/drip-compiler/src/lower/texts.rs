@@ -139,6 +139,21 @@ impl<'t> Lower<'t> {
         all.unwrap_or_else(|| self.text_of(""))
     }
 
+    /// The start that asks the phone about this state. A test has no phone.
+    pub(super) fn heard(&mut self, state: &Hidden) -> Option<usize> {
+        let app = self.app;
+        let of_phone = matches!(state, Hidden::Own(id) if self.is_language(*id, "spoken"));
+        if self.test || !of_phone {
+            return None;
+        }
+        let on = app
+            .decls
+            .iter()
+            .rposition(|decl| decl.file == self.language && matches!(decl.kind, DeclKind::On(_)))?;
+        let func = self.root(on).0;
+        self.start_at.get(&func).copied()
+    }
+
     /// The codes of all languages, the original first.
     pub(super) fn languages(&mut self) -> Slot {
         let app = self.app;

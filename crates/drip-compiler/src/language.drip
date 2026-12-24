@@ -228,9 +228,23 @@ fn language_now() -> text { language_all()[spoken] }
 /// Changes the language of the app. The phone keeps it. One that the app doesn't have changes nothing.
 fn language_use(to: text) {
   for name, at in language_all() {
-    if name == to { spoken = at }
+    if name == to {
+      spoken = at
+      language_hear(to)
+    }
   }
 }
+// The phone says which of these fits best. With a `pick` it keeps that one from now on. A test has no phone, so it gets an empty list.
+effect Phone { language(pick: text, of: [text]) -> [text] }
+fn language_hear(pick: text) {
+  let said = Phone.language(pick, language_all())
+  let best = said.get(0) else { return }
+  for name, at in language_all() {
+    if name == best && at != spoken { spoken = at }
+  }
+}
+// The user can change it in the settings of the phone meanwhile. Only a module that has a use for it has this start.
+on App.active { language_hear("") }
 
 // Which form of a text goes with a number, by the rules of Unicode (CLDR) for whole numbers that aren't negative. `texts.rs` says which language
 // has which of these, and what the places mean.

@@ -1,7 +1,11 @@
 //! Texts in several languages: what `tr` gives in each, and the mistakes in `tr` and in the files of the translators.
 
-use drip_compiler::{Source, Texts, build_to_run, check, translate, typed::DeclKind};
-use drip_vm::Limits;
+use drip_code::border::{APP, Interpreter, Value};
+use drip_compiler::typed::{App, DeclKind};
+use drip_compiler::{Source, Texts, build, build_for, build_to_run, check, translate};
+use drip_engine::live::{End, Live, Out, Outside};
+use drip_engine::window::{Letters, Window};
+use drip_vm::{Limits, Vm};
 use live::Outcome;
 
 #[path = "../../drip/src/live.rs"]
@@ -530,5 +534,226 @@ fn a_text_is_not_worked_out_while_building() {
     assert!(
         given.starts_with("main:1:9: E055: `tr` uses state"),
         "{given}"
+    );
+}
+
+fn app(text: &str, texts: &[(&str, &str)]) -> (App, usize) {
+    let source = Source {
+        name: "main",
+        text,
+        plugin: false,
+    };
+    let checked = check(&[source]);
+    let shown = checked.errors.iter().map(|it| it.show("main", text));
+    let shown: String = shown.collect();
+    let mut app = checked.app.unwrap_or_else(|| panic!("{shown}"));
+    let texts: Vec<Texts> = texts
+        .iter()
+        .map(|&(language, text)| Texts { language, text })
+        .collect();
+    let errors = translate(&mut app, &texts);
+    assert!(errors.is_empty(), "{errors:?}");
+    let main = app.decls.iter().position(|decl| decl.name == "main");
+    (app, main.expect("the program has a `main`"))
+}
+
+/// A phone with an app on it, as the renderer has to do its half.
+struct Phone {
+    live: Live<Vm>,
+    window: Window,
+    /// Each `on App.active`.
+    actives: Vec<String>,
+    /// Its languages, the best one first, and the one that was picked for this app.
+    wants: Vec<&'static str>,
+    picked: String,
+    asked: usize,
+}
+
+#[derive(Default)]
+struct Said(Vec<Out>);
+
+impl Outside for Said {
+    fn say(&mut self, out: Out) {
+        self.0.push(out);
+    }
+}
+
+impl Phone {
+    fn new(text: &str, texts: &[(&str, &str)], wants: &[&'static str]) -> Phone {
+        let (app, main) = app(text, texts);
+        let built = build_for(&app, &[main], &|_, _| true).unwrap();
+        for run in &built.runs {
+            assert!(run.func.is_ok(), "{:?}", run.func);
+        }
+        let mut said = Said::default();
+        let live = Live::new(Vm::empty(LIMITS), built.module.clone(), None, &mut said);
+        let starts = built.module.starts.iter().map(|it| it.name.clone());
+        let actives = starts.filter(|it| it.ends_with(" App.active(nil)"));
+        let mut phone = Phone {
+            live,
+            window: Window::default(),
+            actives: actives.collect(),
+            wants: wants.to_vec(),
+            picked: String::new(),
+            asked: 0,
+        };
+        phone.does(|live, out| live.tick(out, 1_000));
+        phone.does(|live, out| live.deliver(out, &Window::begins()).unwrap());
+        // The app is in front before its first frame.
+        phone.active();
+        phone.start(&built.runs[0].start);
+        phone.draw();
+        phone
+    }
+
+    fn does(&mut self, what: impl FnOnce(&mut Live<Vm>, &mut Said)) {
+        let mut said = Said::default();
+        what(&mut self.live, &mut said);
+        let mut waiting = std::collections::VecDeque::from(said.0);
+        while let Some(out) = waiting.pop_front() {
+            match out {
+                Out::Start {
+                    call,
+                    effect,
+                    inputs,
+                } => {
+                    assert_eq!(self.live.vm.text(effect), "Phone.language");
+                    let [Value::Text(pick), Value::List(of)] = &*inputs else {
+                        panic!("{inputs:?}");
+                    };
+                    let of: Vec<&str> = of
+                        .iter()
+                        .map(|it| match it {
+                            Value::Text(it) => it.as_str(),
+                            other => panic!("{other:?}"),
+                        })
+                        .collect();
+                    if !pick.is_empty() {
+                        self.picked.clone_from(pick);
+                    }
+                    self.asked += 1;
+                    let mut wants =
+                        std::iter::once(&*self.picked).chain(self.wants.iter().copied());
+                    let best = wants.find(|it| of.contains(it)).unwrap_or(of[0]);
+                    let answer = Value::List(vec![Value::Text(best.into())]);
+                    let mut said = Said::default();
+                    self.live.answer(&mut said, call, vec![answer]);
+                    waiting.extend(said.0);
+                }
+                Out::BadFirst | Out::Ended { end: End::Bug, .. } => {
+                    panic!("{:?}", self.live.vm.failures())
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn start(&mut self, name: &str) {
+        let start = self.live.vm.name(name);
+        self.does(|live, out| live.event(out, APP, start, vec![]));
+    }
+
+    fn active(&mut self) {
+        for name in self.actives.clone() {
+            self.start(&name);
+        }
+    }
+
+    fn draw(&mut self) -> usize {
+        let before = self.live.views.drawn;
+        let mut said = Said::default();
+        let bytes = self.live.present(&mut said, &mut Letters).unwrap();
+        self.window.apply(&bytes).unwrap();
+        self.live.views.drawn - before
+    }
+
+    fn press(&mut self, what: &str) -> usize {
+        let parent = |node| self.live.views.parent(node);
+        let tap = self.window.press(what, "", parent).expect(what);
+        self.does(|live, out| live.deliver(out, &tap).unwrap());
+        self.draw()
+    }
+
+    fn has(&self, what: &str) -> bool {
+        let screen = self.window.screen.to_string();
+        screen.contains(&format!(" {what:?} size"))
+    }
+}
+
+const NOTES: &str = r#"
+state open = 0
+view Note() {
+  state marked = false
+  button(if marked { tr("Marked") } else { tr("Mark") }) { marked = !marked }
+}
+view Plain() { text("Drip") }
+screen Notes() {
+  text(tr("{open} notes", one: "One note"))
+  button("+") { open += 1 }
+  button("DE") { Language.use("de") }
+  Note()
+  Plain()
+}
+fn main() { go(Notes()) }
+"#;
+const GERMAN: &str = "{open} notes\n  one = Eine Notiz\n  other = {open} Notizen\nMark\n  = Merken\nMarked\n  = Gemerkt\n";
+const HINDI: &str = "{open} notes\n  one = {open} नोट\n  other = {open} नोट\n";
+
+#[test]
+fn another_language_draws_what_has_texts_and_keeps_every_state() {
+    let texts = [("de", GERMAN), ("hi", HINDI)];
+    let mut phone = Phone::new(NOTES, &texts, &["fr", "en"]);
+    assert!(phone.has("0 notes") && phone.has("Mark"));
+    phone.press("+");
+    phone.press("Mark");
+    assert!(phone.has("One note") && phone.has("Marked"));
+    // The screen and the note, but not the view without a text.
+    assert!(phone.press("DE") <= 3);
+    assert!(phone.has("Eine Notiz") && phone.has("Gemerkt"));
+    assert_eq!((&*phone.picked, phone.asked), ("de", 2));
+    // The user picks another one in the settings of the phone.
+    phone.picked = "hi".into();
+    phone.active();
+    assert!(phone.draw() > 0);
+    assert!(phone.has("1 नोट") && phone.has("Marked"));
+    phone.active();
+    assert_eq!(phone.draw(), 0);
+}
+
+#[test]
+fn the_first_frame_is_in_the_language_of_the_phone() {
+    let phone = Phone::new(NOTES, &[("de", GERMAN)], &["fr", "de", "en"]);
+    assert!(phone.has("0 Notizen"));
+    assert_eq!(phone.asked, 1);
+}
+
+#[test]
+fn a_module_has_only_what_its_languages_need() {
+    let names = |texts: &[(&str, &str)]| {
+        let (app, main) = app(NOTES, texts);
+        let names = |module: &drip_code::Module| {
+            let starts = module.starts.iter().map(|it| it.name.clone());
+            let states = module.states.iter().map(|it| it.name.clone());
+            starts.chain(states).collect::<Vec<_>>()
+        };
+        let built = build(&app, &[main]).unwrap();
+        (names(&built.module), built.module.funcs.len())
+    };
+    let (_, plain) = names(&[("de", "")]);
+    let (all, german) = names(&[("de", GERMAN)]);
+    assert!(all.iter().any(|it| it == "spoken") && all.iter().any(|it| it.contains("App.active")));
+    let polish = "{open} notes\n  one = 1\n  few = {open}\n  many = {open}\n";
+    let (_, polish) = names(&[("de", GERMAN), ("pl", polish)]);
+    assert!(
+        plain <= german && german < polish,
+        "{plain} {german} {polish}"
+    );
+    // An app without a language to pick asks nobody.
+    let quiet = "screen A() { text(tr(\"Mark\")) }\nfn main() { go(A()) }";
+    let (app, main) = app(quiet, &[]);
+    let module = build(&app, &[main]).unwrap().module;
+    assert!(
+        module.states.iter().all(|it| it.name != "spoken")
+            && module.effects.iter().all(|it| it.name != "Phone.language")
     );
 }
