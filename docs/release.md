@@ -188,6 +188,9 @@ The turn is in the name, so that a plain server still has the release with a new
 | Only `https`, except on the phone itself, for tests | The signature protects the release. This keeps others from seeing which app a phone has and which release it gets |
 | The server hears `drip` as the name of the client | Android's own name for it has the phone's model in it |
 
+[tools/android-update](../tools/android-update) does all this on the emulator, with a folder on the computer as the server: an update that the next start shows, a
+phone that stops in the middle of a file, a release that undoes itself, and one that crashes three times.
+
 A server that sends a byte every 14 seconds keeps a look open for long. It holds up nothing but that look. The app needs the permission INTERNET for all
 this, and `drip release` warns when it's missing.
 
@@ -310,6 +313,7 @@ stops.drip:12:9: There is no item at this place of a list
 - **A good release can still be thrown away**, when two starts end before its first screen: the user leaves twice, the
   battery dies, or the app is started twice only for work in the background. The engine can't tell this from a release that
   shows nothing. The same is true of three starts that the phone or a debugger ends within ten seconds.
+  Going to the home screen and closing the app there is fine once Android has told the app, which took 1.4 seconds on the emulator.
 - **A crash after ten seconds, or after the app was in the background once, counts for nothing.** So does one on a full
   disk, where the byte can't be written.
 - **What a crashing release saved stays**, also when it's wrong. And a release that fails can lead back to the one inside
