@@ -114,6 +114,8 @@ enum Key {
     Shows(Id, Rc<[Type]>),
     /// Calls a function of this type that the engine kept.
     Calls(Type),
+    /// Tells what a layout of this type gives, for the `arranged` at this place.
+    Arranges(Type, Id, Span),
     /// Tells a look or a theme.
     Dress(Id),
     /// `refresh()` of a source, for the button of a `page`.
@@ -803,6 +805,10 @@ impl<'t> Lower<'t> {
             Job::Key(Key::Calls(ty)) => {
                 self.start_own(id);
                 self.calls_body(&ty);
+            }
+            Job::Key(Key::Arranges(ty, owner, span)) => {
+                self.start(id, code(owner, [].into(), &[]), span);
+                self.arranges_body(&ty);
             }
             Job::Key(key) => self.make_own(id, key),
         }

@@ -10,6 +10,7 @@
 | Names for a type or a screen of the app | A function that takes its `Shape` | `use form.of(Outing) as outing` |
 | Warnings about its own things | `checked by` | `warning background/1: ..` |
 | Parts | `pub view`, or a native view in `phone` | `chart(marks)` |
+| Layouts | `pub view` around `arranged` | `masonry(3) { tags() }` |
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
 
@@ -44,3 +45,25 @@ pub behavior Swipe(away: () -> nil) {
   marks that input, and `drip fix` puts `write` there. The app turns it off with `ignore dates/1` in `app.drip`.
 - A behaviour draws nothing. It adds something to the part around it: a `look`, a `tap`, a `drag` or an `on`. With `move: drag.x` in the `look` the part [follows the finger](../views.md#tracks), and no script runs for that.
 - A `private` value fits only where a `private T` is asked for. What is made from it is private too.
+- `arranged(across, down) { body() }` asks two functions [where its parts go](../layout.md#a-layout-of-ones-own), first across and then down. Each gives one `Place { at, size }` for each part, in units from where
+  reading begins:
+
+```
+pub view steps(by: num = 20, body: view) {
+  arranged(area => aside(area, by), below, gap: 8) { body() }
+}
+fn aside(area: Area, by: num) -> Placed {
+  var parts: [Place] = []
+  for it, at in area.parts { parts.push(Place { at: at * by, size: it.wants }) }
+  return Placed { parts }
+}
+fn below(area: Area) -> Placed {
+  var top = 0.0
+  var parts: [Place] = []
+  for it in area.parts {
+    parts.push(Place { at: top, size: it.wants })
+    top += it.wants + area.gap
+  }
+  return Placed { parts }
+}
+```
