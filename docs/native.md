@@ -187,6 +187,7 @@ class Sheet(app: App) : SheetView {
   plugin, and a plugin never has to know a script.
 - With a block, `SheetView` has one function more. **`content` gets everything in the block as one view**, once, before the first `show`. The plugin puts
   it into its own `view`, and may move it, turn it, clip it, make it fainter, and take it out and put it back. Nothing else changes these values.
+  The keyboard closes when the field that has it goes out.
 - The content is always as large as the part, also when the plugin's view leaves it less room. Then a part of it can't be seen.
 - **The engine takes the content out at the end**, and also what was in it. A plugin keeps no list of what to clean up. After another activity
   there is a new object of the class, with a new `content`.
@@ -195,7 +196,7 @@ class Sheet(app: App) : SheetView {
 - **The finger belongs to the innermost view that can move its way. What that doesn't need goes to the one around it.** Parts of Drip keep to
   that by themselves. A plugin that wants drags keeps to it with Android's nested scrolling: say yes in `onStartNestedScroll` for its direction, take
   a drag in `onInterceptTouchEvent` only while `nestedScrollAxes` hasn't that direction, and use what comes in `onNestedPreScroll` and
-  `onNestedScroll`.
+  `onNestedScroll`. [Pull.kt](../android/demo/plugins/stand_in/native/Pull.kt) does all of this.
 - Focus, the Tab key, screen readers and dialogs go through the plugin's view as if it weren't there. For that it has to be in the same window: a view that
   opens a window of its own, such as Android's `Dialog`, can't have the content in it.
 - A shadow that reaches out of the content is cut off by Android, unless the plugin's view has `clipChildren = false`.
