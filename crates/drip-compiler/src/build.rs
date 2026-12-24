@@ -7,7 +7,7 @@ use crate::ir::{End, Func, FuncId, Place, Site, What};
 use crate::lines::{self, Lines};
 use crate::lower::{self, Has, Made, OWN_MISTAKE, TOO_LARGE, Tables, Tells, apply, lower};
 use crate::typed::{App, Decl, DeclKind, Event, Id, On, Type};
-use drip_code::needs::without_hosts;
+use drip_code::needs::{ANSWER, without_hosts};
 use drip_code::{Checked, Op};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -371,8 +371,8 @@ impl Built<'_> {
             for (ins, &place) in func.code.iter().zip(places) {
                 if ins.op == Op::Ask {
                     let name = &self.module.effects[ins.k as usize].name;
-                    // A view of the app is in the module itself.
-                    if name.starts_with("view ") {
+                    // A view of the app and an answer in Drip are in the module itself.
+                    if name.starts_with("view ") || name.starts_with(ANSWER) {
                         continue;
                     }
                     let (name, hosts) = without_hosts(name);

@@ -425,6 +425,55 @@ fn the_plugin_that_was_picked_does_the_work() {
     assert!(project.refused().contains("android.permission.NFC"));
 }
 
+/// An answer in Drip is in the scripts, so an app from before it takes it over the air. An effect that is only told is in the list,
+/// because the build has to know it.
+#[test]
+fn an_answer_in_drip_comes_over_the_air() {
+    let project = Project::new("in-drip");
+    project.release();
+    let track = "pub effect Track { event(name: text) }\n";
+    let app = SCRIPT.replace("fn main() {", "fn main() {\n  Track.event(\"opened\")\n ");
+    project.write("app.drip", &format!("use track\n{app}"));
+    project.write("plugins/track.drip", track);
+    let refused = project.refused();
+    assert!(
+        refused.contains("No plugin does the work of `Track.event`"),
+        "{refused}"
+    );
+    let send = "answer Track { event(name: text) { Http.get(\"/{name}\") else { return } } }\n";
+    let needs = "use http\nneeds Http(\"a.com\")\n";
+    project.write("plugins/track.drip", &format!("{needs}{track}{send}"));
+    let said = project.release();
+    assert!(!said.contains("versionCode"), "{said}");
+    // The app picks native code instead, and that needs the store.
+    project.write(
+        "plugins/track_android/track_android.drip",
+        "use track\nanswer Track\n",
+    );
+    project.write("plugins/track_android/native/Track.kt", "class Track");
+    let refused = project.refused();
+    assert!(
+        refused.contains("`Track.event` isn't in build 1"),
+        "{refused}"
+    );
+    let app = app.replace(
+        "Track.event(\"opened\")",
+        "if has Track.event { Track.event(\"opened\") }",
+    );
+    project.write("app.drip", &format!("use track\n{app}"));
+    let said = project.release();
+    assert!(said.contains("versionCode"), "{said}");
+    let list = project.build(2);
+    let told = |it: &&_| *it == "track.Track.event";
+    assert!(
+        list.features
+            .keys()
+            .map(|it| &*it.name)
+            .find(told)
+            .is_some()
+    );
+}
+
 /// The list says what native code has to do for a call with a block.
 #[test]
 fn what_is_opened_for_a_block_is_in_the_list() {

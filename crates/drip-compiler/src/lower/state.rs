@@ -768,11 +768,19 @@ impl<'t> Lower<'t> {
     pub(super) fn effect_parts(&self, id: Id, at: usize) -> (&'t [Input], &'t Type) {
         match &self.app.decls[id].kind {
             DeclKind::Effect { calls, .. } => match &calls[at].kind {
-                EffectKind::Call { inputs, result } => (inputs, result),
+                EffectKind::Call { inputs, result, .. } => (inputs, result),
                 EffectKind::Event(_) => (&[], &Type::Nil),
             },
             _ => (&[], &Type::Nil),
         }
+    }
+
+    /// Nobody waits for it.
+    fn is_told(&self, id: Id, at: usize) -> bool {
+        let DeclKind::Effect { calls, .. } = &self.app.decls[id].kind else {
+            return false;
+        };
+        matches!(calls[at].kind, EffectKind::Call { told: true, .. })
     }
 
     pub(super) fn effect_call(
@@ -800,6 +808,27 @@ impl<'t> Lower<'t> {
         let name = self.effect_name(id, at);
         if name == "Clock.move" {
             self.cannot(span, "`Clock.move` works only in a test", "");
+        }
+        let answer = self.app.answer_of(id, at);
+        let answer = answer.map(|it| (it, self.function(Key::Decl(it, [].into()))));
+        if self.is_told(id, at) {
+            let (name, starts) = match answer {
+                Some((decl, function)) => {
+                    let name = drip_code::needs::ANSWER.to_string() + &self.types.path(decl);
+                    self.start_of(function, name.clone());
+                    (name, vec![function])
+                }
+                None => {
+                    let name = drip_code::needs::TELL.to_string() + &name;
+                    (drip_code::needs::with_hosts(&name, &self.hosts(id)), vec![])
+                }
+            };
+            self.tell(name, given.concat(), starts);
+            return (vec![], result);
+        }
+        if let Some((_, function)) = answer {
+            let slots = self.call_function(function, given.concat(), &result);
+            return (slots, result);
         }
         let name = drip_code::needs::with_hosts(&name, &self.hosts(id));
         (self.ask(name, given.concat(), &result), result)
@@ -1206,9 +1235,12 @@ impl<'t> Lower<'t> {
         let mut from = self.is_there(&answer, &Type::maybe(ty.clone()), there, missing);
         self.begin(there);
         from.extend(&inputs);
-        // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
-        let time = self.read_state(&Hidden::Late(asked.clone()), None);
-        self.ask("wait".into(), time, &Type::Nil);
+        let told = matches!(asked, Asked::Effect(id, at) if self.is_told(*id, *at));
+        if !told {
+            // An answer is always a pause here too, so that a test finds what goes wrong when something else runs meanwhile.
+            let time = self.read_state(&Hidden::Late(asked.clone()), None);
+            self.ask("wait".into(), time, &Type::Nil);
+        }
         let at = self.types.function(&ty);
         let apply = self.function(Key::Apply(at));
         let slots = self.call_function(apply, from, result);
@@ -1222,6 +1254,8 @@ impl<'t> Lower<'t> {
                     let given = self.ask(name.into(), inputs, result);
                     self.give(given);
                 }
+                // Nobody waits for it, so a test only has to answer it to see what it was told.
+                _ if told => self.give(vec![]),
                 _ => self.stop("This effect has no answer. Give it one with `answer(..)`"),
             },
             Asked::Decl(decl, _) if self.is_language(*decl, "wait") => {

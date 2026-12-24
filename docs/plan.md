@@ -224,7 +224,7 @@ library for ARM phones is at most 1.5 MB. The size is measured from the first bu
 - [ ] The interface for native halves
 - [x] [Words](events.md#what-the-language-becomes) and [behaviours](views.md#behaviours) from plugins
 - [ ] Design systems from plugins
-- [ ] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
+- [x] [Many backends for one feature](later.md#one-feature-many-backends): effects that nobody waits for, answers in Drip, a default answer
 - [ ] `log` and `span`, and the effects `Log` and `Bugs`. `timeout` in the library. `Language.fill`
 - [ ] The engine without a screen, for a job
 - [x] [Things that have to be closed](events.md#what-is-open): `Camera.open() { camera => }` closes once, also after a failure, a `return`

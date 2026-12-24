@@ -1061,7 +1061,7 @@ fn a_row_moves_out_when_its_item_is_gone() {
 /// Behaviours, and what else a view does besides drawing.
 const BEHAVIORS: &str = r#"
 effect Push {
-  name(is: text)
+  name(is: text) -> nil
   on opened: text
 }
 type Saw { opened: int = 0, ticks: int = 0, told: text = "", taps: text = "", ended: num = 0, gone: bool = false, off: bool = false, bare: bool = false, name: text = "a" }

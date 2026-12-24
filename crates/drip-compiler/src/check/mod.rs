@@ -4,6 +4,7 @@
 //! comes out is the tree in [`crate::typed`]. After a mistake the type is [`Type::Wrong`], which fits everywhere, so nothing
 //! that follows from it is reported too.
 
+mod answers;
 mod calls;
 mod does;
 mod looks;
@@ -66,7 +67,7 @@ pub(crate) enum Node<'a> {
     Test(&'a tree::Test),
     Word(&'a tree::Word),
     Needs(&'a tree::Expr),
-    Answer(&'a tree::Path, Option<&'a tree::Path>),
+    Answer(&'a tree::Path, Option<&'a tree::Path>, &'a [tree::Fn]),
 }
 
 /// The declarations of the language that the compiler has to know about.
@@ -326,6 +327,7 @@ impl<'a> Checker<'a> {
         self.unused_looks();
         self.hard_to_read();
         self.what_it_does();
+        self.answer_circles();
         self.old_values();
         self.messages();
         self.what_is_open();

@@ -131,6 +131,16 @@ impl App {
         }
     }
 
+    /// Who does the work of an effect in this app, when somebody does.
+    pub fn doer(&self, effect: Id) -> Option<Doer<'_>> {
+        doer(&self.decls, effect)
+    }
+
+    /// The function that does this part of an effect in Drip.
+    pub fn answer_of(&self, effect: Id, part: usize) -> Option<Id> {
+        self.doer(effect)?.parts.get(part).copied()
+    }
+
     /// What the module calls a part of an effect, without the addresses that it may reach.
     pub fn effect_name(&self, effect: Id, part: usize) -> String {
         match &self.decls[effect].kind {
@@ -232,6 +242,8 @@ pub enum DeclKind {
     Answer {
         effect: Id,
         with: usize,
+        /// A function for each one of the effect, in its order. None when native code does it.
+        parts: Vec<Id>,
     },
 }
 
@@ -281,8 +293,42 @@ pub struct EffectCall {
 }
 
 pub enum EffectKind {
-    Call { inputs: Rc<[Input]>, result: Type },
+    Call {
+        inputs: Rc<[Input]>,
+        result: Type,
+        /// It has no `->`, so nobody waits for it.
+        told: bool,
+    },
     Event(Type),
+}
+
+/// Who does the work of an effect.
+#[derive(Clone, Copy)]
+pub struct Doer<'t> {
+    /// The plugin's file.
+    pub file: usize,
+    /// A function for each one of the effect. None when native code does it.
+    pub parts: &'t [Id],
+}
+
+/// The plugin that the app picked, or the only one. One that comes with the effect counts when there is no other.
+pub(crate) fn doer(decls: &[Decl], id: Id) -> Option<Doer<'_>> {
+    // With the file that says so.
+    let answers = || {
+        decls.iter().filter_map(|decl| match &decl.kind {
+            DeclKind::Answer {
+                effect,
+                with,
+                parts,
+            } if *effect == id => Some((decl.file, Doer { file: *with, parts })),
+            _ => None,
+        })
+    };
+    let picked = answers().find(|(file, it)| *file != it.file);
+    let picked = picked.map(|(_, it)| it.file);
+    let does = answers().filter(|(file, it)| *file == it.file);
+    does.map(|(_, it)| it)
+        .min_by_key(|it| (picked != Some(it.file), it.file == decls[id].file))
 }
 
 /// Whether a function of an effect takes a block: what it opens is there for that long, and then it's closed.

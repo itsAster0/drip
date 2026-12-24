@@ -9,7 +9,7 @@ use super::looks::{Kind as LookKind, Looks};
 use super::sources::Seen;
 use super::told::Tale;
 use crate::layout::{self, Id, Tree, WINDOW};
-use drip_code::border::{Cell, Interpreter};
+use drip_code::border::{Cell, Interpreter, Value};
 use drip_code::views::Held;
 use list::Rows;
 use ons::{On, When};
@@ -258,6 +258,8 @@ pub struct Views {
     tree: Option<Tree>,
     /// What the run told so far.
     pub(super) told: Tale,
+    /// The same for the plugins: an effect and what it gets.
+    pub(super) to_plugins: Vec<(u32, Vec<Value>)>,
     /// What it read, while it draws.
     pub(super) reads: Vec<Cell>,
     /// What changed since the last drawing, and which view did it.
@@ -320,6 +322,7 @@ impl Views {
             toast: None,
             tree: Some(Tree::new()),
             told: Tale::default(),
+            to_plugins: Vec::new(),
             reads: Vec::new(),
             changed: Vec::new(),
             drawing: NONE,
@@ -404,7 +407,7 @@ impl Views {
     }
 
     pub(super) fn has_told(&self) -> bool {
-        self.told.len() > 0
+        self.told.len() > 0 || !self.to_plugins.is_empty()
     }
 
     /// Whether a screen that was asked for still needs this version.
@@ -429,6 +432,7 @@ impl Views {
 
     pub(super) fn forget_told(&mut self) {
         self.told.clear();
+        self.to_plugins.clear();
     }
 
     fn view(&self, v: u32) -> &View {

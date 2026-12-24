@@ -9,7 +9,7 @@
 // - The types without `pub` say which members a built-in type has. `Look` and `Whens` say what a look can set and
 //   when.
 
-effect Engine { wait() }
+effect Engine { wait() -> nil }
 state touched = 0
 
 // Errors.
@@ -659,7 +659,7 @@ on Window.wide { is =>
 pub effect Clock {
   now() -> time
   /// Only for tests: moves the time on. Everything that is due until then happens.
-  move(by: duration)
+  move(by: duration) -> nil
 }
 pub effect Random {
   int(from: int, to: int) -> int

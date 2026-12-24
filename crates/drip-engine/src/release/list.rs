@@ -67,6 +67,8 @@ pub enum Kind {
     Effect,
     Part,
     Event,
+    /// An effect that is only told something. Nobody waits for it.
+    Tell,
 }
 
 /// What a feature looks like from the script.
@@ -117,7 +119,7 @@ impl fmt::Display for Feature {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self.kind {
             Kind::Code => write!(f, "version {} of the instructions", self.name),
-            Kind::Effect => write!(f, "the effect {}", self.name),
+            Kind::Effect | Kind::Tell => write!(f, "the effect {}", self.name),
             Kind::Part => write!(f, "the part {}", self.name),
             Kind::Event => write!(f, "the event {}", self.name),
         }
@@ -438,6 +440,7 @@ impl<'a> Reader<'a> {
             [1] => Kind::Effect,
             [2] => Kind::Part,
             [3] => Kind::Event,
+            [4] => Kind::Tell,
             _ => return Err("a kind of feature is unknown"),
         };
         let name = self.text()?;

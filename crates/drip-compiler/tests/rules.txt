@@ -2249,6 +2249,153 @@ app:5:57: E086: What is open here is closed after its block, so nothing can keep
   5 |   Camera.open() { camera => go(Shows(() => Camera.photo(camera))) } else fail
     |                                                         ^^^^^^
   Fix: give it to a function, and keep what that gives
+=== Plugins: nothing is told while drawing
+--- good
+effect Track { event(name: text) }
+screen Home() { button("Go") { Track.event("go") } }
+--- bad
+effect Track { event(name: text) }
+fn shown() -> text { Track.event("home")  return "Home" }
+screen Home() { text(shown()) }
+--- says
+app:3:22: E052: `shown` tells a plugin something, so it can't be used while drawing
+  3 | screen Home() { text(shown()) }
+    |                      ^^^^^^^
+  app:2:22: `shown` tells a plugin something here, at `Track.event`
+  2 | fn shown() -> text { Track.event("home")  return "Home" }
+    |                      ^^^^^^^^^^^^^^^^^^^
+  Fix: do it in an event, such as `button(..) { }` or `on open { }`
+=== Plugins: an answer in Drip has every function
+--- good
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text)  flush() -> nil }
+answer Track { event(name: text) { }  flush() -> nil { } }
+--- bad
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text)  flush() -> nil }
+answer Track { event(name: text) { } }
+--- says
+track:2:8: E087: This doesn't say what `Track.flush` does
+  2 | answer Track { event(name: text) { } }
+    |        ^^^^^
+  Fix: write `flush(..) { .. }` in the block
+=== Plugins: an answer in Drip has no other functions
+--- good
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) { close() } }
+fn close() { }
+--- bad
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) { }  close() { } }
+--- says
+track:2:39: E087: `Track` has no function `close`
+  2 | answer Track { event(name: text) { }  close() { } }
+    |                                       ^^^^^
+  Fix: leave it out
+=== Plugins: an answer in Drip looks like the effect
+--- good
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) { } }
+--- bad
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track { event(name: text) -> nil { } }
+--- says
+track:2:16: E087: `Track.event` looks different in the effect
+  2 | answer Track { event(name: text) -> nil { } }
+    |                ^^^^^
+  Fix: write `event(name: text) { .. }`
+=== Plugins: an answer in Drip sends nothing
+--- good
+use track
+on Track.lost { }
+>>> track plugin
+pub effect Track { event(name: text)  on lost: nil }
+answer Track
+--- bad
+use track
+on Track.lost { }
+>>> track plugin
+pub effect Track { event(name: text)  on lost: nil }
+answer Track { event(name: text) { } }
+--- says
+track:2:8: E087: `Track` sends something, which only native code can answer
+  2 | answer Track { event(name: text) { } }
+    |        ^^^^^
+  Fix: leave out the block, and write the native code in the folder `native` of the plugin
+=== Plugins: only a plugin answers
+--- good
+effect Track { event(name: text) }
+fn f() { Track.event("a") }
+--- bad
+use track
+answer Track with track { event(name: text) { } }
+>>> track plugin
+pub effect Track { event(name: text) }
+answer Track
+--- says
+app:2:8: E087: Only a plugin can do an effect
+  2 | answer Track with track { event(name: text) { } }
+    |        ^^^^^
+  Fix: write the block in the plugin, after `answer` and the name of the effect
+=== Plugins: an answer doesn't need itself
+--- good
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+>>> log plugin
+pub effect Log { line(what: text) }
+>>> own_track plugin
+use track
+use log
+answer Track { event(name: text) { say(name) } }
+fn say(name: text) { Log.line(name) }
+>>> own_log plugin
+use log
+answer Log { line(what: text) { } }
+--- bad
+use track
+fn f() { Track.event("a") }
+>>> track plugin
+pub effect Track { event(name: text) }
+>>> log plugin
+pub effect Log { line(what: text) }
+>>> own_track plugin
+use track
+use log
+answer Track { event(name: text) { say(name) } }
+fn say(name: text) { Log.line(name) }
+>>> own_log plugin
+use track
+use log
+answer Log { line(what: text) { Track.event(what) } }
+--- says
+own_track:3:16: E088: `Track.event` needs `Track.event` itself
+  3 | answer Track { event(name: text) { say(name) } }
+    |                ^^^^^
+  own_track:4:22: `Log.line` is called here
+  4 | fn say(name: text) { Log.line(name) }
+    |                      ^^^^^^^^^^^^^^
+  own_log:3:33: `Track.event` is called here
+  3 | answer Log { line(what: text) { Track.event(what) } }
+    |                                 ^^^^^^^^^^^^^^^^^
+  Fix: use another effect here, or do the work in native code
 === Plugins: the block of an effect can fail
 --- good
 type Session { }

@@ -189,7 +189,7 @@ struct Scripts<'a> {
     typed: &'a App,
     /// Where it starts.
     main: Id,
-    /// Which plugin does the work of an effect, by its file.
+    /// Which plugin does the work of an effect in native code, by its file.
     doers: BTreeMap<Id, usize>,
     /// The permissions that a part of an effect needs.
     permissions: HashMap<(Id, usize), Vec<String>>,
@@ -217,13 +217,10 @@ impl<'a> Scripts<'a> {
             app.files[0].path
         )))?;
         let mut doers = BTreeMap::new();
-        for picks in [false, true] {
-            for (_, decl) in decls() {
-                if let DeclKind::Answer { effect, with } = decl.kind
-                    && (with != decl.file) == picks
-                {
-                    doers.insert(effect, with);
-                }
+        for (id, _) in decls() {
+            // One in Drip needs nothing of the build but the effects that it uses itself.
+            if let Some(doer) = typed.doer(id).filter(|it| it.parts.is_empty()) {
+                doers.insert(id, doer.file);
             }
         }
         let engine = Name::read(env!("DRIP_ENGINE")).expect("the build script wrote it");
@@ -362,7 +359,7 @@ impl<'a> Scripts<'a> {
         let has = |effect: Id, part: usize| {
             let mut one = List::default();
             add_part(&mut one, self.typed, effect, part);
-            lacks(can, &one).is_empty()
+            self.typed.answer_of(effect, part).is_some() || lacks(can, &one).is_empty()
         };
         let shown = self.app.shown();
         let errors = |errors: &[drip_compiler::Error]| {

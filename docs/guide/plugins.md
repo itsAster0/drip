@@ -51,7 +51,7 @@ view ScanButton() {
 | Behaviours for any part | `pub behavior` | `card { Swipe { remove(c) } }` |
 | Looks and themes | `pub look` `pub theme` | `Theme.use(Paper)` |
 
-Only effects and native views need native code, in Rust or Kotlin. The rest is Drip.
+Only native views and most effects need native code, in Rust or Kotlin. The rest is Drip.
 
 ```
 pub effect Torch {
@@ -60,9 +60,7 @@ pub effect Torch {
 }
 
 pub type Job { name: text, every: duration, run: () -> nil! }
-
 pub word fn job(name: text, every: duration, run: () -> nil!) -> Job { Job { name, every, run } }
-
 pub behavior Swipe(away: () -> nil) {
   let drag = drag(.sideways)
   look { move: drag.x }
@@ -70,7 +68,9 @@ pub behavior Swipe(away: () -> nil) {
 }
 ```
 
-- An effect only says what it looks like. Its native half is apart, so an app can bring its own and tests can answer it.
+- An effect only says what it looks like. Whoever does the work is apart, so an app can bring its own and tests can answer it.
+- A function without `->`, such as `event(name: text)`, is only told: nobody waits for it. With `-> nil` the caller waits until it's done.
+- `answer Track { event(name: text) { send(name) } }` does the work in Drip, with every function of the effect. Beside the effect it's the default.
 - What has to be closed takes a block that gets it: `(Session) -> T!`, with a `type Session { }`. The engine closes it however the block
   ends, and nothing can keep it: `Camera.open() { camera => Camera.scan(camera) }`. A test says `answer(Camera.open, nil)`.
 - A word works at the top of a file or in a scope. It can't use effects or state. Its name stands for what it made:

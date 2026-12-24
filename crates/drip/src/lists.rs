@@ -9,7 +9,11 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
         return;
     };
     let (kind, look) = match &calls[part].kind {
-        EffectKind::Call { inputs, result } => {
+        EffectKind::Call {
+            inputs,
+            result,
+            told,
+        } => {
             // What native code sees of one with a block: it only opens something.
             let (inputs, result) = match (result, &**inputs) {
                 (typed::Type::OrError(_, kind), [rest @ .., block]) if opens(inputs) => {
@@ -25,7 +29,8 @@ pub fn add_part(list: &mut List, app: &App, effect: Id, part: usize) {
             let inputs = inputs.map(|it| (it.name.clone(), ty(list, app, &it.ty)));
             let inputs = inputs.collect();
             let result = ty(list, app, &result);
-            (Kind::Effect, Look { inputs, result })
+            let kind = if *told { Kind::Tell } else { Kind::Effect };
+            (kind, Look { inputs, result })
         }
         EffectKind::Event(sent) => {
             let result = ty(list, app, sent);

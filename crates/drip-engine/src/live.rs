@@ -23,7 +23,7 @@ pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
-use drip_code::needs::has_block;
+use drip_code::needs::{ANSWER, has_block};
 use drip_code::views::{Hears, Held, Told, open_in};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
@@ -61,6 +61,11 @@ pub enum Out {
     },
     Start {
         call: u64,
+        effect: u32,
+        inputs: Vec<Value>,
+    },
+    /// For an effect that nobody waits for. After a bug in the event it never comes.
+    Tell {
         effect: u32,
         inputs: Vec<Value>,
     },
@@ -271,6 +276,10 @@ struct Here<'a> {
 impl Hears for Here<'_> {
     fn tells(&mut self, effect: u32, inputs: &mut dyn Iterator<Item = Told<'_>>) {
         self.views.told.add(effect, inputs);
+    }
+
+    fn tells_plugin(&mut self, effect: u32, inputs: Vec<Value>) {
+        self.views.to_plugins.push((effect, inputs));
     }
 
     fn differs(&mut self, cell: Cell) {
@@ -807,6 +816,9 @@ impl<I: Interpreter> Live<I> {
             if rest == Rest::Bug || undone {
                 self.views.forget_told();
             }
+            for (effect, inputs) in std::mem::take(&mut self.views.to_plugins) {
+                self.tell_plugin(out, effect, inputs);
+            }
             self.heard(out, task.version, task.screen);
         }
         // A bug takes back what this run changed.
@@ -844,6 +856,19 @@ impl<I: Interpreter> Live<I> {
         }
         if quiet {
             self.changed = false;
+        }
+    }
+
+    /// An answer in Drip gets one after the other, as an `on` does.
+    fn tell_plugin(&mut self, out: &mut impl Outside, effect: u32, inputs: Vec<Value>) {
+        if self.vm.text(effect).starts_with(ANSWER) {
+            self.queue.push(Event {
+                scope: APP,
+                start: effect,
+                inputs,
+            });
+        } else {
+            out.say(Out::Tell { effect, inputs });
         }
     }
 

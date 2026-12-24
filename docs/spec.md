@@ -733,6 +733,11 @@ answer Http
   needs `Http` works with any of them, and an app can bring its own.
 - Two plugins that do the same effect don't build until the app picks one, with `answer Http with http_android` in its
   `app.drip`.
+- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
+  what couldn't be sent. `-> nil` waits until it's done. The plugin gets copies, and nothing after a bug or `else undo`: an event is told whole or not at all.
+- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air. It has every function of the effect, one that is told gets one call after the
+  other, and each call is a run of its own. What sends events, asks for web addresses or opens something for a block needs native code.
+- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
 - **Something that has to be closed takes a block:** `open<T>(run: (Session) -> T!) -> T!`, with a `type Session { }`. It's called as below. The
   engine closes it once, also after a `return`, a failure, a bug or when the user leaves. `camera` can go into functions, but not into a
   state, a field, a list, a screen or a `single fn`, so nothing can use it later.
@@ -747,12 +752,15 @@ let code = Camera.open() { camera =>
 } else { return }
 ```
 
-These are decided, and [not built yet](later.md#one-feature-many-backends):
-
-- **A function without `->` is only told, and nobody waits for it:** `event(name: text)` in `Track`. It doesn't pause, also not without a network. Whoever answers has to keep
-  what couldn't be sent. `-> nil` waits until it's done.
-- **An answer can be written in Drip**, with the effects that this plugin `needs`. So it can come over the air.
-- **A plugin with an effect may bring a default answer.** It counts when the app picks none and no other plugin answers.
+```
+// The plugin `track`, with a default answer
+use http
+needs Http("track.example.com")
+pub effect Track { event(name: text) }
+answer Track {
+  event(name: text) { Http.post("/event", form: ["name": name]) else { return } }
+}
+```
 
 ### Words that make a name
 

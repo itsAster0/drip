@@ -39,6 +39,8 @@ pub enum ItemKind {
     Answer {
         effect: Path,
         with: Option<Path>,
+        /// The functions of the effect, when the plugin does them in Drip and not in native code.
+        parts: Vec<Fn>,
     },
     Let(Let),
     State(State),

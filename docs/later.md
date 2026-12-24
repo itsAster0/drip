@@ -117,7 +117,7 @@ plugin is one.** The engine only gets what a plugin can't do, and that is open t
 | 5 | Jobs | A plugin with `job` and `answer Jobs with ..` | The engine runs a function of the app without a screen, in version 1. In a test, `Clock.move(2h)` runs what is due |
 | 6 | Settings from a server, and trying something with a part of the users | A plugin, all in Drip: a `saved source` of a type whose fields have defaults | Nothing |
 | 7 | Pictures | A plugin, [as decided](plan.md#10-plugins-and-updates) | A folder that the phone may clear, for the native half. The `.cache` of a `saved` isn't for this: it's all in memory |
-| 8 | Counting what users do | A plugin: `Track.event("opened")` | Effects that nobody waits for, in version 1 |
+| 8 | Counting what users do | A plugin: `Track.event("opened")` | Nothing any more: [effects that nobody waits for](spec.md#effects) work |
 | 9 | Links | A plugin that says `on Links.open(url)`. Which screen that is, a `match` in the app says | Nothing. [Links made from a screen's inputs](#plugins-after-the-language) come with the web. What was open when the phone closed the app is for the engine, [as the spec says](spec.md#when-the-phone-closes-the-app) |
 | 10 | Options on an effect, `with timeout(5s), retry(3)` | No. `retry(3) { .. }` and `timeout(5s) { .. }` do it for any function, and one way is enough | `timeout` in the library, in version 1. A plugin can't write it yet |
 

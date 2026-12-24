@@ -472,7 +472,7 @@ impl<'a> Checker<'a> {
                 let DeclKind::Effect { calls, .. } = &self.decls[id].kind else {
                     return wrong(span);
                 };
-                let EffectKind::Call { inputs, result } = &calls[at].kind else {
+                let EffectKind::Call { inputs, result, .. } = &calls[at].kind else {
                     self.error(
                         "E075",
                         span,

@@ -2,6 +2,7 @@
 
 use crate::Vm;
 use crate::heap::{Heap, SOME_ZERO};
+use crate::value::Records;
 use crate::world::World;
 use drip_code::border::{Engine, Value};
 use drip_code::views::{Draws, Held, Told};
@@ -22,6 +23,24 @@ pub unsafe fn tell(
     row: *mut u64,
 ) -> Result<(), Bug> {
     let of = &world.versions[version];
+    if of.outside[effect] {
+        let types = &of.module.effects[effect].inputs;
+        // SAFETY: the caller promises that these are there.
+        let row = unsafe { std::slice::from_raw_parts(row, types.len()) };
+        let row = || {
+            row.iter()
+                .zip(types)
+                .map(|(&value, &ty)| (value, of.types[usize::from(ty)]))
+        };
+        let mut left = heap.copies;
+        for (value, ty) in row() {
+            heap.measure(value, ty, Records::Copied, 0, &mut left)?;
+        }
+        heap.copies = left;
+        let copied = row().map(|(value, ty)| heap.value(value, ty, Records::Copied));
+        engine.tells_plugin(of.effects[effect], copied.collect());
+        return Ok(());
+    }
     let (starts, types) = (of.starts_too[effect], &of.module.effects[effect].inputs);
     // SAFETY: the caller promises that these are there.
     let row = unsafe { std::slice::from_raw_parts_mut(row, types.len()) };
@@ -127,7 +146,7 @@ impl Vm {
             // Nobody can change one that the compiler made, such as a function with what it took along.
             Type::Record(record) if self.is_hidden(record) => {
                 let (a, b) = (one as usize, other as usize);
-                let mut both = self.fields(record, a).zip(self.fields(record, b));
+                let mut both = self.heap.fields(record, a).zip(self.heap.fields(record, b));
                 a != 0
                     && b != 0
                     && both.all(|((a, ty), (b, _))| self.same_parts(ty, a, b, depth + 1))
@@ -154,7 +173,7 @@ impl Vm {
         match self.heap.types[usize::from(ty)] {
             Type::Text => mix(START, self.heap.str(value).as_bytes()),
             Type::Record(record) if value != 0 && self.is_hidden(record) => {
-                let fields = self.fields(record, value as usize);
+                let fields = self.heap.fields(record, value as usize);
                 fields.fold(START, |hash, (value, ty)| {
                     mix(hash, &self.found_by(ty, value).to_le_bytes())
                 })

@@ -1143,7 +1143,7 @@ impl<'a> Checker<'a> {
                         );
                         wrong(span)
                     }
-                    EffectKind::Call { inputs, result } => {
+                    EffectKind::Call { inputs, result, .. } => {
                         // A test answers whether it opens, and the block still runs.
                         let (inputs, result) = plain(inputs, result);
                         let inputs: Vec<Type> = inputs.iter().map(|i| i.ty.clone()).collect();

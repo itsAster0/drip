@@ -242,7 +242,7 @@ impl<'a> Checker<'a> {
             }
             Node::Word(it) => self.word(id, it),
             Node::Needs(it) => self.needs(id, it),
-            Node::Answer(effect, with) => self.answer_with(id, effect, with),
+            Node::Answer(effect, with, parts) => self.answer_with(id, effect, with, parts),
             Node::New(_) | Node::Enum(_) => {}
         }
     }
@@ -679,122 +679,6 @@ impl<'a> Checker<'a> {
             self.error("E080", tree.span, format!("`{source}` isn't an effect"), "");
         }
         None
-    }
-
-    fn answer_with(&mut self, id: Id, effect: &'a tree::Path, with: Option<&'a tree::Path>) {
-        let file = self.decls[id].file;
-        // Which plugin does the work is said in one place, without a `use` for it.
-        let first = &effect.names[0];
-        let known = self.own[..self.language]
-            .iter()
-            .filter_map(|own| own.get(&*first.text).copied())
-            .find(|&id| self.decls[id].public && matches!(self.nodes[id], Node::Effect(_)));
-        let found = known.or_else(|| {
-            self.within(id, |c| {
-                c.path(effect, "effect")
-                    .filter(|&id| matches!(c.nodes[id], Node::Effect(_)))
-            })
-        });
-        let Some(found) = found else { return };
-        let mut plugins = (0..self.language).filter(|&at| self.files[at].from == From::Plugin);
-        let plugin = match with {
-            None if self.files[file].from == From::Plugin => Some(file),
-            None => {
-                self.error_in(
-                    file,
-                    "E083",
-                    effect.span,
-                    format!("This doesn't say which plugin does `{}`", first.text),
-                    format!(
-                        "write `answer {} with` and the name of the plugin",
-                        first.text
-                    ),
-                );
-                None
-            }
-            Some(with) => {
-                let name = &with.names[with.names.len() - 1];
-                let plugin = plugins.find(|&at| self.files[at].name == name.text);
-                if plugin.is_none() {
-                    self.error_in(
-                        file,
-                        "E002",
-                        with.span,
-                        format!("There is no plugin called `{}`", name.text),
-                        "add the plugin that does the work",
-                    );
-                }
-                plugin
-            }
-        };
-        if let Some(with) = plugin {
-            self.decls[id].kind = DeclKind::Answer {
-                effect: found,
-                with,
-            };
-        }
-    }
-
-    /// Each effect is done by one plugin: the only one that says `answer Http`, or the one that the app picks.
-    pub(super) fn who_answers(&mut self) {
-        // The effect, the plugin, and the line that says so.
-        let (mut does, mut picks) = (vec![], vec![]);
-        for (id, decl) in self.decls.iter().enumerate() {
-            if let DeclKind::Answer { effect, with } = decl.kind {
-                let all = if with == decl.file {
-                    &mut does
-                } else {
-                    &mut picks
-                };
-                all.push((effect, with, id));
-            }
-        }
-        for (at, &(effect, with, id)) in picks.iter().enumerate() {
-            let (file, span) = (self.decls[id].file, self.decls[id].span);
-            let (name, plugin) = (
-                self.decls[effect].name.clone(),
-                self.files[with].name.clone(),
-            );
-            if let Some(&(_, _, before)) = picks[..at].iter().find(|pick| pick.0 == effect) {
-                let (first, place) = (self.decls[before].file, self.decls[before].span);
-                self.error_in(
-                    file,
-                    "E083",
-                    span,
-                    format!("`{name}` is answered twice"),
-                    "leave out one of the two lines",
-                )
-                .note(first, place, "the first one is here");
-            } else if !does.iter().any(|it| (it.0, it.1) == (effect, with)) {
-                self.error_in(
-                    file,
-                    "E083",
-                    span,
-                    format!("`{plugin}` doesn't say that it does `{name}`"),
-                    format!("name another plugin, or write `answer {name}` in `{plugin}.drip` if it does"),
-                );
-            }
-        }
-        for (at, &(effect, with, id)) in does.iter().enumerate() {
-            let before = does[..at].iter().find(|it| it.0 == effect);
-            let Some(&(_, first, place)) =
-                before.filter(|_| !picks.iter().any(|it| it.0 == effect))
-            else {
-                continue;
-            };
-            let name = self.decls[effect].name.clone();
-            let [one, two] = [first, with].map(|file| self.files[file].name.clone());
-            let (file, span) = (self.decls[id].file, self.decls[id].span);
-            let (first, place) = (self.decls[place].file, self.decls[place].span);
-            self.error_in(
-                file,
-                "E083",
-                span,
-                format!("Two plugins do `{name}`: `{one}` and `{two}`"),
-                format!("pick one in `app.drip`, as in `answer {name} with {one}`"),
-            )
-            .note(first, place, "the first one is here");
-        }
     }
 
     // Blocks.

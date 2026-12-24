@@ -20,7 +20,7 @@ impl Checker<'_> {
                 continue;
             };
             for call in calls {
-                if let EffectKind::Call { inputs, result } = &call.kind {
+                if let EffectKind::Call { inputs, result, .. } = &call.kind {
                     match self.opened_by(inputs, result) {
                         Ok(id) => opened.extend(id),
                         Err((message, fix)) => wrong.push((decl.file, call.span, message, fix)),
@@ -125,7 +125,7 @@ impl Checker<'_> {
                 DeclKind::Effect { calls, .. } => {
                     for call in calls {
                         match &call.kind {
-                            EffectKind::Call { inputs, result } => {
+                            EffectKind::Call { inputs, result, .. } => {
                                 spans.extend(hands_on(inputs));
                                 wrong.push((result, call.span));
                             }

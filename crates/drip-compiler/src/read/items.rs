@@ -70,7 +70,16 @@ impl Reader<'_> {
                 } else {
                     None
                 };
-                Ok(ItemKind::Answer { effect, with })
+                let parts = if self.kind() == Kind::BraceOpen {
+                    self.braces(|r| r.function_of(FnKind::Plain))?
+                } else {
+                    vec![]
+                };
+                Ok(ItemKind::Answer {
+                    effect,
+                    with,
+                    parts,
+                })
             }
             "state" | "saved" | "source" if named => self.state_or_source(),
             "scope" if named => self.scope(),
@@ -340,6 +349,11 @@ impl Reader<'_> {
 
     fn function(&mut self, kind: FnKind) -> Res<ItemKind> {
         self.bump();
+        self.function_of(kind).map(ItemKind::Fn)
+    }
+
+    /// From its name on.
+    fn function_of(&mut self, kind: FnKind) -> Res<Fn> {
         let head = self.attempt(|r| {
             let name = r.lower("a function")?;
             let (generics, inputs) = (r.generics()?, r.inputs(false)?);
@@ -347,7 +361,7 @@ impl Reader<'_> {
         })?;
         let body = self.block(Place::Function, false)?;
         let (name, generics, inputs, result, within) = head.ok_or(Stop)?;
-        Ok(ItemKind::Fn(Fn {
+        Ok(Fn {
             kind,
             name,
             generics,
@@ -355,7 +369,7 @@ impl Reader<'_> {
             result,
             within,
             body,
-        }))
+        })
     }
 
     fn result(&mut self) -> Res<Option<Ty>> {
@@ -484,7 +498,7 @@ impl Reader<'_> {
                 }
             };
             if r.kind() == Kind::BraceOpen {
-                let fix = "leave out the block. The plugin's native code does the work";
+                let fix = "leave out the block, and write it in `answer Name { }`";
                 return Err(r.error("An effect only says what it looks like", fix));
             }
             Ok(EffectPart {
