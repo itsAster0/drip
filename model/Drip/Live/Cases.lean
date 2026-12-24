@@ -439,6 +439,12 @@ theorem forget_one : let app : Module := { seats with funs := seats.funs ++ [(2,
     = [.opened 2, .began 3 0, .start 4 7 (some 5), .opened 5, .began 6 0, .start 7 7 (some 6), .began 8 0, .cancel 4,
       .ended 3 .stopped none, .closed 2, .ended 8 .done (some 0), .ended 6 .done (some 60)] := by decide
 
+/-- An event forgets bus 5 and reads its seats right after that. They are gone, also in the same run. -/
+theorem forget_read : let app : Module := { seats with funs := seats.funs ++ [(4, [.forget 0 2 5, .peek 1 0 2 5 7, .write 0 5 1, .done 1])] }
+    let steps := [.entry 1 2 5 true, .refresh 2 7, .answer 4 (some 50), .event 1 4 9]
+    seen app steps = [.opened 2, .began 3 0, .start 4 7 (some 5), .ended 3 .done (some 50), .began 5 0, .closed 2, .ended 5 .done (some 0)] ∧
+    state (after app steps) 1 5 = .num 0 := by decide
+
 /-- Function 9 is an `every` and waits for its next turn. That needs no old code, or a third version would have to wait for it. -/
 theorem every_rests : let app : Module := ⟨[], [(9, [.call 1 9 0 false, .done 0])], [], [], [(0, 9)], [], []⟩
     let steps := [.on 1 9, .on 1 9, .load app false, .on 1 9, .load app false]
@@ -454,5 +460,16 @@ theorem get_waits : let app : Module := ⟨[⟨0, 7, 0⟩], [(1, [.single 1 7 0 
       [⟨0, 7, 71, 72, 73, none, none⟩], []⟩
     seen app [.fetch 1 7 none, .event 1 1 0, .leave 1 7, .cancel 1 7, .answer 3 (some 9)]
     = [.began 2 0, .start 3 7 (some 0), .began 4 0, .joined 2, .ended 2 .done (some 9), .ended 4 .done (some 9)] := by decide
+
+/-- An old task waits, and the new version has no source 7 any more. The task calls `get()`: its own code still fetches the source and sets it,
+so the starts with `after` run too. If the newest version said what is a source, the task would read a 0. -/
+theorem get_removed : let old : Module := ⟨[⟨0, 5, 0⟩, ⟨0, 7, 0⟩],
+      [(1, [.call 1 0 0 false, .single 1 7 0 0 false, .read 2 0 7, .write 0 5 2, .done 2]), (7, [.call 1 7 0 false, .done 1])], [], [], [],
+      [⟨0, 7, 71, 72, 73, none, none⟩], []⟩
+    let new : Module := ⟨[⟨0, 5, 0⟩], [(9, [.done 0])], [], [(0, 9)], [], [], []⟩
+    let steps := [.event 1 1 0, .load new false, .answer 3 (some 0), .answer 6 (some 8)]
+    seen old steps = [.began 2 0, .start 3 0 (some 0), .loaded 4, .began 5 0, .start 6 7 (some 0), .ended 5 .done (some 8),
+      .began 7 4, .ended 7 .done (some 0), .ended 2 .done (some 8), .began 8 4, .ended 8 .done (some 0)] ∧
+    state (after old steps) 1 5 = .num 8 := by decide
 
 end Drip.Live.Cases

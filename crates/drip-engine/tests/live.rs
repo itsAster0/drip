@@ -417,6 +417,32 @@ fn inputs_apart() {
     app.holds(APP, 5, 50);
 }
 
+/// Function 4 forgets bus 5 and reads its seats right after that, in the same run. They are gone, like in the model.
+#[test]
+fn input_forgotten() {
+    let mut app = App::new(module(
+        &[(0, 5, INT), (BUS, SEATS, INT)],
+        &[
+            (
+                4,
+                &[
+                    Forget(0, BUS, 5),
+                    Peek(1, 0, BUS, 5, SEATS),
+                    Write(0, 5, 1),
+                    Done(1),
+                ],
+            ),
+            (SEATS, &[Call(1, 7, 0, false), Done(1)]),
+        ],
+    ));
+    app.show(APP, 5);
+    app.answer(4, Some(50));
+    app.said();
+    app.event(APP, 4, 9);
+    app.heard("began 5 0, closed 2, ended 5 done 0");
+    app.holds(APP, 5, 0);
+}
+
 /// Bus 5 leaves the screen. Only its own fetch is cancelled.
 #[test]
 fn input_leaves() {

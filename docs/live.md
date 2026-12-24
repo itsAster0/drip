@@ -32,6 +32,8 @@ task waits for that call, it's dropped. Nothing else has to be compared.
 
 **Versions.**
 - A swap comes between events. New events use the new code, waiting tasks their old one.
+- **The code of a task says what a source is.** An old task that calls `get()` fetches the source and sets it as its own version does, also when
+  the new one has no such source (`get_removed`).
 - State is found by its name, not by its place in the module. State that the new version lacks goes with the old code.
 - Two reasons to stop tasks: a state has another type in the new code than in a loaded version, which stops all of them, or a
   third version would be loaded, which stops those of the oldest.
@@ -168,6 +170,10 @@ leaves, 5 comes back, and one step ends some. That one forgets all that nobody s
 And it runs all 5,040 orders of seven steps for a source that is old after a minute, next to an `every`: a screen shows it, no screen does, its answer
 comes, `expire()`, a minute passes, a new version comes, and the `every` has its turn. All answers are good (`good`), or the first one fails (`fails`).
 All 10,080 are right.
+
+And it runs all 120 orders of five steps for a source that maybe only one version has: an event starts that waits for it with `get()`, another one does,
+the first call of both gets its answer, the fetch gets its own, and a new version comes. Both versions have the source (`both`), or only the `old` or
+the `new` one. All 360 are right.
 
 And it runs all 5,040 orders of seven steps for a page that is a question: an event of the account asks it, one button answers, another one answers after a
 request, that request gets its answer, the phone goes back, the account closes, and all is drawn. Every step is drawn (`each`), or only the last one named

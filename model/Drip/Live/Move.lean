@@ -213,10 +213,11 @@ theorem undone_move (p : Nat → Nat) (k : Control) (t : Task) : endUndone (k.mo
 theorem done_move (p : Nat → Nat) (k : Control) (t : Task) (v : Val) :
     endDone (k.move p) (t.move p) (v.move p) = (endDone k t v).move p := by
   unfold endDone
-  rw [move_shown, ← over_move]
+  rw [move_shown, ← over_move, show (k.move p).brings (t.move p) = k.brings t from rfl, show (t.move p).scopes = t.scopes from rfl]
   congr 1
-  obtain ⟨_, j, s, _, _, _, _, _, _, _, _, _⟩ := t
-  cases j <;> cases s <;> rfl
+  split
+  · split <;> rfl
+  · rfl
 
 theorem end_move (p : Nat → Nat) (k : Control) (t : Task) : endStopped (k.move p) (t.move p) = (endStopped k t).move p := by
   have := stop_move p { k with running := none } (q := fun x => decide (x.root = t.root)) (fun _ => rfl)
