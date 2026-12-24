@@ -17,18 +17,18 @@ mod told;
 mod views;
 
 use crate::saved::{self, Saved};
-use drip_code::Checked;
 pub use drip_code::border::APP;
 use drip_code::border::{
     Cell, Code, Engine, Interpreter, Kept, Kind, Rest, Row, Start, State, Value,
 };
 use drip_code::views::{Hears, Held, Told, open_in};
+use drip_code::{Checked, ScopeState};
 use notes::{Last, Notes};
 use scopes::{Scope, Scopes, Stage, Stay};
 use shape::{Defaults, Shapes};
 use sources::Sources;
 use std::collections::BTreeSet;
-use store::Store;
+use store::{Keeps, Store};
 use views::Views;
 
 /// What the engine tells the app.
@@ -593,10 +593,10 @@ impl<I: Interpreter> Live<I> {
         }
     }
 
-    /// The phone is short of space, so every answer goes from it that can be fetched again. The app still has those that it uses now.
-    pub fn clear_fetched(&mut self) {
+    /// The phone is short of space, so everything in the cache goes. The app still has what it uses now.
+    pub fn clear_cache(&mut self) {
         if let Some(store) = &mut self.store {
-            store.clear_fetched();
+            store.clear_cache();
         }
     }
 
@@ -605,7 +605,7 @@ impl<I: Interpreter> Live<I> {
         self.store.as_mut().map(|store| &mut store.saved)
     }
 
-    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<(u16, bool)>], shapes: Shapes) {
+    fn learn(&mut self, version: u64, code: &Code, saved: &[Option<Keeps>], shapes: Shapes) {
         if let Some(store) = &mut self.store {
             store.learn(version, code, saved, shapes, &self.vm);
         }
@@ -637,12 +637,16 @@ impl<I: Interpreter> Live<I> {
     }
 }
 
-/// The shape of each state, when it's a `saved`, and whether something in it is private.
-fn saved_states(module: &Checked) -> Vec<Option<(u16, bool)>> {
-    let states = module.states.iter();
-    states
-        .map(|state| Some((state.saved?, state.private)))
-        .collect()
+/// For each state that is a `saved`.
+fn saved_states(module: &Checked) -> Vec<Option<Keeps>> {
+    let keeps = |state: &ScopeState| {
+        Some(Keeps {
+            shape: state.saved?,
+            private: state.private,
+            place: state.place,
+        })
+    };
+    module.states.iter().map(keeps).collect()
 }
 
 /// For what runs in no task.
@@ -953,8 +957,9 @@ impl<I: Interpreter> Live<I> {
         }
         let (sources, tasks) = (&self.sources, &self.tasks);
         let waits = |event| tasks.iter().any(|t| t.event() == event);
+        let now = sources.now;
         if let Some(store) = &mut self.store
-            && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits)
+            && let Err(error) = store.write(&self.vm, |store| sources.shown(store), waits, now)
         {
             out.say(Out::NotSaved(error));
         }

@@ -2,7 +2,7 @@
 
 use drip_code::border::{self, Cell, Engine, Interpreter, Rest};
 use drip_code::views::{Draws, Hears, Held, Told};
-use drip_code::{Effect, Func, Ins, Module, Op, Record, ScopeState, Start, Type, check};
+use drip_code::{Effect, Func, Ins, Module, Op, Place, Record, ScopeState, Start, Type, check};
 use drip_vm::{Limits, Vm};
 
 const INT: u16 = 0;
@@ -66,6 +66,7 @@ fn module() -> Module {
             means: String::new(),
             saved: None,
             private: false,
+            place: Place::Files,
             first: 0,
         }],
         effects: vec![

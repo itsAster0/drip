@@ -20,6 +20,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use disk::{Disk, Folder};
+use drip_code::Place;
 use files::Files;
 use format::size_of;
 use values::{Batch, Seal, Values};
@@ -91,6 +92,27 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// The folder for each [`Place`]. All can be the same one.
+pub struct Folders<'a> {
+    /// The phone never clears it, and puts it into backups: `filesDir` on Android.
+    pub files: &'a Path,
+    /// In no backup: `noBackupFilesDir`.
+    pub device: &'a Path,
+    /// Cleared when the phone is short of space: `cacheDir`.
+    pub cache: &'a Path,
+}
+
+impl<'a> Folders<'a> {
+    /// For a computer, which clears nothing.
+    pub fn one(folder: &'a Path) -> Self {
+        Folders {
+            files: folder,
+            device: folder,
+            cache: folder,
+        }
+    }
+}
+
 pub struct Saved {
     values: Values,
     most: usize,
@@ -130,12 +152,14 @@ impl Shared {
 
 impl Saved {
     /// Reads everything. Damaged files are no error: see [`Saved::unread`].
-    pub fn open(folder: &Path, vault: impl Vault) -> Result<Self, Error> {
-        Self::open_on(Folder::new(folder)?, vault)
+    pub fn open(folders: &Folders, vault: impl Vault) -> Result<Self, Error> {
+        let disks = [folders.files, folders.device, folders.cache];
+        let [files, device, cache] = disks.map(Folder::new);
+        Self::open_on([files?, device?, cache?], vault)
     }
 
-    pub(crate) fn open_on(disk: impl Disk, mut vault: impl Vault) -> Result<Self, Error> {
-        let (files, unread) = Files::open(disk, PIECE)?;
+    pub(crate) fn open_on(disks: [impl Disk; 3], mut vault: impl Vault) -> Result<Self, Error> {
+        let (files, unread) = Files::open(disks, PIECE)?;
         let mut values = files.values().clone();
         values.open_private(&mut vault);
         let shared = Arc::new(Shared::default());
@@ -176,36 +200,34 @@ impl Saved {
         self.values.get(key).map(|value| &**value)
     }
 
-    /// The same, and whether it can be fetched again.
-    pub(crate) fn find(&self, key: &[u8]) -> Option<(&[u8], bool)> {
+    /// The same, and where it is.
+    pub(crate) fn find(&self, key: &[u8]) -> Option<(&[u8], Place)> {
         self.values
             .find(key)
-            .map(|(value, fetched)| (&**value, fetched))
+            .map(|(value, place)| (&**value, place))
     }
 
-    pub(crate) fn is_fetched(&self, key: &[u8]) -> bool {
-        self.values.fetched.map.contains_key(key)
+    pub(crate) fn is_cached(&self, key: &[u8]) -> bool {
+        self.values.side(Place::Cache).map.contains_key(key)
     }
 
-    /// The first key after this one whose value can be fetched again.
-    pub(crate) fn next_fetched(&self, after: &[u8]) -> Option<&Bytes> {
+    /// The first key after this one in this place.
+    pub(crate) fn next_in(&self, place: Place, after: &[u8]) -> Option<&Bytes> {
         let from = (Bound::Excluded(after), Bound::Unbounded);
-        let mut all = self.values.fetched.map.range::<[u8], _>(from);
+        let mut all = self.values.side(place).map.range::<[u8], _>(from);
         all.next().map(|(key, _)| key)
     }
 
     /// The first key after this one.
     pub(crate) fn next(&self, after: &[u8]) -> Option<&Bytes> {
-        let from = (Bound::Excluded(after), Bound::Unbounded);
-        let mut kept = self.values.kept.map.range::<[u8], _>(from);
-        let kept = kept.next().map(|(key, _)| key);
-        kept.into_iter().chain(self.next_fetched(after)).min()
+        let places = Place::ALL.into_iter();
+        places.filter_map(|place| self.next_in(place, after)).min()
     }
 
-    /// Adds the removal of all that starts with this and can be fetched again, and gives how many bytes that takes now.
-    pub(crate) fn remove_fetched(&self, prefix: &[u8], changes: &mut Changes) -> usize {
+    /// Adds the removal of all in the cache that starts with this, and gives how many bytes that takes now.
+    pub(crate) fn remove_cached(&self, prefix: &[u8], changes: &mut Changes) -> usize {
         let from = (Bound::Included(prefix), Bound::Unbounded);
-        let all = self.values.fetched.map.range::<[u8], _>(from);
+        let all = self.values.side(Place::Cache).map.range::<[u8], _>(from);
         let all = all.take_while(|(key, _)| key.starts_with(prefix));
         let mut size = 0;
         for (key, value) in all {
@@ -220,8 +242,8 @@ impl Saved {
         self.values.size()
     }
 
-    pub(crate) fn fetched_size(&self) -> usize {
-        self.values.fetched.size
+    pub(crate) fn cache_size(&self) -> usize {
+        self.values.side(Place::Cache).size
     }
 
     pub(crate) fn most(&self) -> usize {
@@ -234,7 +256,7 @@ impl Saved {
     }
 
     /// How many bytes have to go before these changes fit. What makes it smaller is always fine. For a while an eighth more than the limit
-    /// is fine too, when that much can be fetched again: an event doesn't wait until it's removed.
+    /// is fine too, when that much is in the cache: an event doesn't wait until it's removed.
     pub(crate) fn over(&self, changes: &Changes) -> usize {
         let new = changes
             .iter()
@@ -246,10 +268,16 @@ impl Saved {
         }
         let size = self.values.size_after(changes);
         let over = size.saturating_sub(self.most);
-        if size <= self.size() || over <= self.fetched_size().min(self.most / 8) {
+        if size <= self.size() || over <= self.cache_size().min(self.most / 8) {
             return 0;
         }
         over
+    }
+
+    /// For tests
+    #[cfg(test)]
+    pub(crate) fn is_in(&self, place: Place, key: &[u8]) -> bool {
+        self.values.side(place).map.contains_key(key)
     }
 
     /// Whether the value of this key is sealed in the files.
@@ -284,13 +312,12 @@ impl Saved {
         Ok(())
     }
 
-    /// Removes every value that can be fetched again. It frees space first and needs none for that, so it also works when
-    /// the phone is full.
-    pub fn clear_fetched(&mut self) {
-        let changes = self.values.without_fetched();
+    /// Removes every value in the cache. It frees space first and needs none for that, so it also works when the phone is full.
+    pub fn clear_cache(&mut self) {
+        let changes = self.values.without_cache();
         self.give(Batch {
             changes,
-            clear_fetched: true,
+            clear_cache: true,
             ..Batch::default()
         });
     }

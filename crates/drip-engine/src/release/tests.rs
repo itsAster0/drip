@@ -7,6 +7,7 @@ use super::*;
 use crate::saved::tests::many;
 use crate::saved::tests::pretend::{Pretend, Rng};
 use crate::saved::{Saved, ToyVault, Value};
+use drip_code::Place;
 
 pub fn feature(kind: Kind, name: &str) -> Feature {
     Feature {
@@ -1026,7 +1027,7 @@ fn stopping_at_every_step() {
 fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64) {
     let (mut releases, running) = start(&disk.folder("releases/"), sample());
     let number = running.map_or(0, |release| release.list.number);
-    let mut saved = Saved::open_on(disk.folder("saved/"), ToyVault::default()).unwrap();
+    let mut saved = Saved::open_on(disk.places(), ToyVault::default()).unwrap();
     let read = |saved: &Saved| {
         let bytes = saved.get(b"by");
         bytes.map_or(0, |bytes| u64::from_le_bytes(bytes.try_into().unwrap()))
@@ -1040,7 +1041,7 @@ fn start_and_save(disk: &Pretend, shows: bool, promised: &mut u64) -> (u64, u64)
     }
     let value = Value {
         bytes: number.to_le_bytes()[..].into(),
-        fetched: false,
+        place: Place::Files,
         private: false,
     };
     let change = [(b"by"[..].into(), Some(value))];

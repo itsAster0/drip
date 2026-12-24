@@ -3,7 +3,7 @@
 use drip_code::border::{APP, Interpreter};
 use drip_engine::live::{Live, Out, Outside};
 use drip_engine::release::{Download, Error, List, Name, Next, Releases, Type, sha256};
-use drip_engine::saved::{Saved, ToyVault};
+use drip_engine::saved::{Folders, Saved, ToyVault};
 use drip_vm::Vm;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -593,7 +593,7 @@ impl Project {
         };
         let folder = self.0.join("values");
         std::fs::create_dir_all(&folder).unwrap();
-        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
         let mut live = Live::new(Vm::empty(limits), module, Some(saved), &mut Nobody);
         let main = live.vm.name("app.main()");
         live.event(&mut Nobody, APP, main, vec![]);
@@ -603,7 +603,7 @@ impl Project {
         while live.clean(1000) {}
         let _ = self.look(&mut releases);
         drop(live);
-        let saved = Saved::open(&folder, ToyVault::default()).unwrap();
+        let saved = Saved::open(&Folders::one(&folder), ToyVault::default()).unwrap();
         names.map(|name| {
             let has = |key: &[u8]| key.windows(name.len()).any(|it| it == name.as_bytes());
             saved.under(b"").filter(|(key, _)| has(key)).count()

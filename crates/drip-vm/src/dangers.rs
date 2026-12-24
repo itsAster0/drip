@@ -94,6 +94,7 @@ fn module(funcs: Vec<Func>) -> Module {
         means: String::new(),
         saved: None,
         private: false,
+        place: drip_code::Place::Files,
         first,
     };
     let list = |n: i32| {
@@ -579,6 +580,7 @@ fn a_state_is_zero_until_it_has_its_first_values() {
         more.states.push(ScopeState {
             name: name.into(),
             private: false,
+            place: drip_code::Place::Files,
             first,
             ..more.states[0].clone()
         });

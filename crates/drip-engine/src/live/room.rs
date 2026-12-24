@@ -1,16 +1,18 @@
-//! Makes room for `saved` values: fetched answers leave the phone, those that nobody used for longest first. `docs/saved.md#limits` has
+//! Makes room for `saved` values: what is in the cache leaves the phone, first what nobody used for longest. `docs/saved.md#limits` has
 //! the rules.
 //!
 //! An answer is all that a source keeps in one scope: its value, and the states with its name and a word after that, such as
-//! `app.courses updated`. They go together. It's known by the start of the key of its value.
+//! `app.courses updated`. They go together. It's known by the start of the key of its value. A plain `saved(in: .cache)` counts as one
+//! too, with only the word `used`.
 
 use super::sources::Sources;
 use super::store::{Store, put};
 use crate::saved::{Bytes, Changes, Saved};
+use drip_code::Place;
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, BinaryHeap};
 
-/// When a screen last showed it. Only the engine reads this one, so it has no shape: it's milliseconds since 1970.
+/// When a screen last showed it, or when a plain `saved` was last set. Only the engine reads this one, so it has no shape: it's milliseconds since 1970.
 const USED: &str = " used";
 /// An event set something in the answer and wasn't over when this was written. It's empty.
 const UNSURE: &str = " unsure";
@@ -26,10 +28,12 @@ pub struct Room {
     leaving: BinaryHeap<Reverse<(i64, Vec<u8>)>>,
     /// The last key of a search that goes on.
     search: Option<Vec<u8>>,
-    /// How many bytes the fetched values took when the last search began. Another one would find the same.
+    /// How many bytes the cache took when the last search began. Another one would find the same.
     searched_at: Option<usize>,
     /// Names of `saved` values to remove, and the last key that was looked at.
     gone: Option<(BTreeSet<String>, Vec<u8>)>,
+    /// The scope and state of each plain `saved` in the cache that a screen shows, in order.
+    shown: Vec<(u64, u32)>,
 }
 
 enum Step {
@@ -130,6 +134,7 @@ fn all_of(answer: &[u8]) -> [Bytes; 5] {
     STATES.map(|state| state_of(answer, state))
 }
 
+/// The key of a state that belongs to an answer.
 fn state_of(answer: &[u8], state: &str) -> Bytes {
     let (before, name, _) = name_in(answer).expect("it was made from one");
     key_of(&answer[..before], &[name, state.as_bytes()].concat()).into()
@@ -139,7 +144,11 @@ pub(super) fn unsure(answer: &[u8]) -> Bytes {
     state_of(answer, UNSURE)
 }
 
-/// The last time that the user had something of an answer: when it came, or when a screen showed it.
+pub(super) fn time_of_use(answer: &[u8]) -> Bytes {
+    state_of(answer, USED)
+}
+
+/// The last time that the user had something of an answer: when it came or was set, or when a screen showed it.
 fn used(saved: &Saved, answer: &[u8]) -> i64 {
     let [updated, used] = [" updated", USED].map(|state| state_of(answer, state));
     let time = |bytes: &[u8]| bytes.last_chunk().map(|it| i64::from_le_bytes(*it));
@@ -153,14 +162,40 @@ impl Store {
     /// A screen shows this answer now, or did until now.
     pub fn uses(&mut self, answer: &[u8], now: i64) {
         self.room.searched_at = None;
-        if self.saved.is_fetched(answer) && now.saturating_sub(used(&self.saved, answer)) >= DAY {
+        if self.saved.is_cached(answer) {
+            self.used_now(answer, now);
+        }
+    }
+
+    /// The open screens show these plain `saved` in the cache and no others.
+    pub fn shows(&mut self, all: Vec<(u64, u32)>, now: i64) {
+        let was = std::mem::replace(&mut self.room.shown, all);
+        let is = &self.room.shown;
+        let ended = was.iter().filter(|it| !is.contains(it));
+        let began = is.iter().filter(|it| !was.contains(it));
+        let changed: Vec<(u64, u32)> = ended.chain(began).copied().collect();
+        for (scope, state) in changed {
+            if let Some(answer) = self.answer(scope, state) {
+                self.uses(&answer, now);
+            }
+        }
+    }
+
+    /// Those, as keys.
+    pub fn shown(&self) -> impl Iterator<Item = Vec<u8>> {
+        let all = self.room.shown.iter();
+        all.filter_map(|&(scope, state)| self.answer(scope, state))
+    }
+
+    pub(super) fn used_now(&mut self, answer: &[u8], now: i64) {
+        if now.saturating_sub(used(&self.saved, answer)) >= DAY {
             let key = state_of(answer, USED);
             let bytes = now.to_le_bytes().as_slice().into();
             self.changes.insert(
                 key,
                 Some(crate::saved::Value {
                     bytes,
-                    fetched: true,
+                    place: Place::Cache,
                     private: false,
                 }),
             );
@@ -256,14 +291,14 @@ impl Store {
             }
             let mut free = 0;
             for key in &all {
-                free += self.saved.remove_fetched(key, changes);
+                free += self.saved.remove_cached(key, changes);
                 self.lose(key);
             }
             if free > 0 {
                 return Step::Free(free);
             }
         }
-        let size = Some(self.saved.fetched_size());
+        let size = Some(self.saved.cache_size());
         if self.room.searched_at == size {
             return Step::Nothing;
         }
@@ -275,7 +310,7 @@ impl Store {
     /// Finds the next answers in the files, and gives where to go on. This steps over the records in them.
     fn look(&mut self, mut after: Vec<u8>) -> Option<Vec<u8>> {
         for _ in 0..STEP {
-            let key = self.saved.next_fetched(&after)?;
+            let key = self.saved.next_in(Place::Cache, &after)?;
             let Some((before, name, end)) = name_in(key) else {
                 after = key.to_vec();
                 continue;
@@ -283,7 +318,7 @@ impl Store {
             let value = value_of(name);
             let answer = key_of(&key[..before], value);
             // Each answer once. Without its value the rest of it goes too.
-            if value.len() == name.len() || !self.saved.is_fetched(&answer) {
+            if value.len() == name.len() || !self.saved.is_cached(&answer) {
                 self.room
                     .leaving
                     .push(Reverse((used(&self.saved, &answer), answer)));
@@ -297,13 +332,13 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::saved::{MAX_STORE, ToyVault, Value, disk::Folder};
+    use crate::saved::{Folders, MAX_STORE, ToyVault, Value};
     use std::time::Instant;
 
     /// A store with answers of a source with an Int as its input. Each has a value of this size and came later than the one before.
     fn full(folder: &std::path::Path, count: i64, records: u32, size: usize) -> Store {
-        let disk = Folder::new(folder).unwrap();
-        let mut saved = Saved::open_on(disk, ToyVault::default()).unwrap();
+        let folders = Folders::one(folder);
+        let mut saved = Saved::open(&folders, ToyVault::default()).unwrap();
         for answer in 0..count {
             let mut before = vec![1];
             put(&mut before, b"app.feed");
@@ -313,7 +348,7 @@ mod tests {
             let mut add = |key: Vec<u8>, bytes: &[u8]| {
                 let value = Value {
                     bytes: bytes.into(),
-                    fetched: true,
+                    place: Place::Cache,
                     private: false,
                 };
                 changes.insert(key.into(), Some(value));
@@ -363,7 +398,7 @@ mod tests {
             let mut changes = Changes::new();
             let note = Value {
                 bytes: vec![1; 1000].into(),
-                fetched: false,
+                place: Place::Files,
                 private: false,
             };
             changes.insert(b"note"[..].into(), Some(note));

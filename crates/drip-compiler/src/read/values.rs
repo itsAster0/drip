@@ -147,7 +147,8 @@ impl Reader<'_> {
         let next = self.ahead(1);
         let word = self.text(self.at);
         let is_look = word == "look" && next == Kind::BraceOpen && place == Place::Behavior;
-        if next != Kind::Name && !is_look {
+        let has_place = word == "saved" && next == Kind::ParenOpen && self.ahead(2) == Kind::In;
+        if next != Kind::Name && !is_look && !has_place {
             return Ok(None);
         }
         let (kind, places) = match word {

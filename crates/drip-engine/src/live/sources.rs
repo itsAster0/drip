@@ -160,12 +160,12 @@ impl Sources {
         self.all.iter().position(|it| it.fetch == fetch)
     }
 
-    /// Those on an open screen, as the store knows them.
+    /// The answers on an open screen, as the store knows them, and what else it shows of the cache.
     pub fn shown(&self, store: &Store) -> Vec<Vec<u8>> {
         let shown = self.places.iter().filter(|place| place.seen != Seen::Not);
         let all = shown
             .filter_map(|place| store.answer(place.scope, self.all[self.with(place.fetch)?].value));
-        all.collect()
+        all.chain(store.shown()).collect()
     }
 
     pub fn has(&self, fetch: u32) -> bool {
