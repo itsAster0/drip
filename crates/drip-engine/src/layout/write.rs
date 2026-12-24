@@ -452,7 +452,7 @@ impl Tree {
 }
 
 /// Marks the most items that are already in the right order. The others have to move.
-fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
+pub(crate) fn longest_rising(slots: &[Option<u32>]) -> Vec<bool> {
     // `ends[k]` is the item with the smallest slot that ends a row of k + 1 rising ones.
     let mut ends: Vec<usize> = Vec::new();
     let mut before = vec![usize::MAX; slots.len()];

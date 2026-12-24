@@ -1230,7 +1230,7 @@ impl<I: Interpreter + Draws> Live<I> {
         if other {
             rows.function = function;
         }
-        let (mut gone, mut moved) = (Vec::new(), Vec::new());
+        let (mut gone, mut asleep) = (Vec::new(), Vec::new());
         if new || rows.told != told {
             rows.told = told;
             let (mut items, mut keys) = (Vec::new(), Vec::new());
@@ -1238,7 +1238,7 @@ impl<I: Interpreter + Draws> Live<I> {
                 items.push(item);
                 keys.push(key);
             });
-            rows.change(tree, items, keys, &mut gone, &mut moved);
+            rows.change(tree, items, keys, &mut gone, &mut asleep);
             if !self.views.coming {
                 rows.came.clear();
             }
@@ -1247,7 +1247,7 @@ impl<I: Interpreter + Draws> Live<I> {
             self.drop_view(out, view);
             self.views.bury_in(tree);
         }
-        for view in moved {
+        for view in asleep {
             self.views.sleep(tree, view);
         }
         for row in 0..self.views.rows(of).len() {

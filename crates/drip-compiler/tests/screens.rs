@@ -1773,6 +1773,87 @@ impl Phone {
     }
 }
 
+/// A row that gets another place is the same row there: its state, its field, and nothing is drawn again.
+#[test]
+fn a_row_that_moves_is_not_made_again() {
+    let mut phone = Phone::new(
+        r#"
+        type Stop { key id: int, name: text }
+        fn some(from: int, to: int) -> [Stop] {
+          var all: [Stop] = []
+          for i in from..to { all.push(Stop { id: i, name: "stop {i}" }) }
+          return all
+        }
+        state stops = some(1, 31)
+        look card.row { transition: 300ms  height: 40  pad: 0 }
+        view Row(stop: Stop) {
+          state taps = 0
+          card(.row) {
+            button("{stop.name} has {taps}") { taps += 1 }
+          }
+        }
+        fn move(from: int, to: int) {
+          let one = stops[from]
+          stops.remove(from)
+          stops.insert(to, one)
+        }
+        screen Home() {
+          row {
+            button("up") { move(5, 1) }
+            button("down") { move(0, 4) }
+            button("away") { move(2, 25) }
+            button("back") { move(25, 0) }
+            button("turn") { stops = stops.reverse() }
+            button("other") { stops = [stops[1], Stop { id: 90, name: "new" }, stops[0], stops[4], stops[3]] }
+          }
+          list(stops) { stop => Row(stop) }
+        }
+        fn main() { open(Home()) }
+        "#,
+    );
+    // The names of the rows from top to bottom, and the node of each button.
+    let rows = |phone: &Phone| {
+        let all = phone.window.parts().into_iter().filter(|it| !it.away);
+        let named = all.filter_map(|it| Some((it.text.clone()?.1, it.node, it.place[1])));
+        let mut rows: Vec<_> = named.filter(|it| it.0.contains(" has ")).collect();
+        rows.sort_by_key(|it| it.2);
+        rows.dedup_by(|a, b| a.0 == b.0);
+        rows
+    };
+    let names = |phone: &Phone, count: usize| {
+        let names = rows(phone).into_iter().map(|it| it.0.replace("stop ", ""));
+        let names: Vec<_> = names.take(count).collect();
+        names.join(", ")
+    };
+    phone.press("stop 6 has 0", "");
+    assert_eq!(names(&phone, 3), "1 has 0, 2 has 0, 3 has 0");
+    let drawn = |phone: &mut Phone, what: &str| {
+        let before: std::collections::HashMap<_, _> =
+            rows(phone).into_iter().map(|it| (it.0, it.1)).collect();
+        let (seen, drawn) = (before.len(), phone.press(what, ""));
+        let now = rows(phone);
+        let kept = now.iter().filter(|it| before.get(&it.0) == Some(&it.1));
+        (seen - kept.count(), drawn)
+    };
+    // The screen itself is drawn, because it reads the list. All rows that could be seen are the same nodes, and none is drawn.
+    assert_eq!(drawn(&mut phone, "up"), (0, 1), "{}", phone.window.screen);
+    assert_eq!(names(&phone, 7), "1 has 0, 6 has 1, 2 has 0, 3 has 0, 4 has 0, 5 has 0, 7 has 0");
+    assert_eq!(drawn(&mut phone, "down"), (0, 1));
+    assert_eq!(names(&phone, 6), "6 has 1, 2 has 0, 3 has 0, 4 has 0, 1 has 0, 5 has 0");
+    // One that goes where nobody can see it is taken out, and comes back with its state.
+    phone.press("stop 3 has 0", "");
+    drawn(&mut phone, "away");
+    assert!(!names(&phone, 30).contains("3 has 1"));
+    drawn(&mut phone, "back");
+    assert_eq!(names(&phone, 4), "3 has 1, 6 has 1, 2 has 0, 4 has 0");
+    drawn(&mut phone, "turn");
+    drawn(&mut phone, "turn");
+    assert_eq!(names(&phone, 4), "3 has 1, 6 has 1, 2 has 0, 4 has 0");
+    // With one that comes and many that go.
+    drawn(&mut phone, "other");
+    assert_eq!(names(&phone, 9), "6 has 1, new has 0, 3 has 1, 1 has 0, 4 has 0");
+}
+
 #[test]
 fn a_part_that_is_gone_moves_out_first() {
     let mut phone = Phone::moving(MOVING);

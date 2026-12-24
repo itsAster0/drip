@@ -14,6 +14,7 @@ mod wire;
 mod write;
 
 pub use list::List;
+pub(crate) use write::longest_rising;
 pub use moves::{Along, Changes, Follow, Places, Rest};
 pub use screen::{Screen, Shown, read_questions, write_answers};
 pub use ways::{LONGEST, Way, Ways};

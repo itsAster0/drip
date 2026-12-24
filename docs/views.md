@@ -315,6 +315,9 @@ with the function and its item.
 - After a change of the list, the engine compares both from the front and from the back. What is between is looked up. So one row that
   comes or goes in 1,000 costs a comparison of 1,000 numbers, about 1 µs, and draws one row.
 - The rows stay as they are when their item and what the function took along are the same.
+- **A row that goes to another place moves there.** It's the same row, so its state, its field with the keyboard and the finger on it stay, and nothing in
+  it is drawn again. With a `transition` in its look it's seen on its way. As many rows as possible stay where they are, and the others are put between
+  them. One that goes where nobody can see it leaves the tree, as if it had been scrolled away. A list where rows only come and go doesn't pay for this.
 - **A row that is scrolled away keeps its state**, and so does a screen under another one. Only their parts leave the tree. So an opened row is
   still open when it comes back, and `back` finds the list where it was.
 
@@ -573,4 +576,3 @@ the last one, the app is left.
 - **Views:** `saved` in a view with a type to fill in, and `saved .. for`.
 - **Screens:** an `answer(..)` for a screen in a test, which has to press its buttons.
 - **Looks:** `gradient` and `glass`. `focused` for more than a field. A `view` in a theme, and `Base.with`.
-- **[Motion](#tracks):** a row that goes to another place in its list is made again there, so it doesn't move yet.
