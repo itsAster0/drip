@@ -55,6 +55,7 @@ fn all<T>(
   // the rest
   else if let c = d.e { f() } else { }
   if has Camera.scan && ready { scan() else undo }
+  let far = course.next().percent(by: 2) + percent(next(course), by: 2)
   if let .Page(at, 0) = b { } else if let .Failed = b { }
   let copy = Item { ..old, count: 2, name }
   let empty = [:]

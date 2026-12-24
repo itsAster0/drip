@@ -15,7 +15,7 @@ The compiler runs only on the developer's computer. So a plugin that works while
 | F | [Tables](#tables), and other stores behind `saved` | Both yes, as plugins | After version 1 |
 | G | [Kernels](#kernels): one kind of function for tracks, shaders and hard motion | Yes. Tracks come first | Tracks in **version 1**, the rest after it |
 | H | Native views and effects | Being built, see step 10 of the [plan](plan.md#10-plugins-and-updates) | **Version 1** |
-| | [Calls with a dot](#calls-with-a-dot) | Yes | **Version 1** |
+| | [Calls with a dot](#calls-with-a-dot) | Yes | **Built**, see the [spec](spec.md#calls-with-a-dot) |
 | | `.AtRisk(n) if n > 10 => ..` in a `match` | Yes, as decided [before](plan.md#decisions-still-needed) | **Built**, with `.Page(0)` and `if let .AtRisk(n) = ..` |
 | | Abilities of one's own | No, until a real case needs them | |
 
@@ -64,7 +64,7 @@ written in a file.
 2. a function of this file whose first input has that type
 3. a `pub fn` of the file where that type is written. So `page.rows("#table")` works, because `html` has both `Page` and `rows`
 
-- **Two that fit don't build.** That counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
+- **Two that fit don't build.** A field counts only when it holds a function, because nothing else can be called. The rule also counts also when a later version of the language gets a function with the same name, so a call never changes its meaning in silence.
 - Functions of any other file need their name in front, as now: `money.format(12.5)`. Else one more `use` could change what a call means.
 - Nothing else is new: no classes, and no functions inside a type. `drip at` lists what fits after the dot, and that is most of the use.
 

@@ -954,3 +954,43 @@ fn f(load: Load, ready: bool) -> int {
     .Got(_) => -1
   }
 }
+
+// = [9, 10, 5, 3, 2, 8, 4, 1]
+fn main() -> [int] {
+  let item = Item { count: 3, name: "a" }
+  let missing: Item? = nil
+  let half = item.half() ?? 0
+  return [
+    item.times(3)
+    item.next().times(by: 2) + item.name.size() + missing.or_one()
+    [item, item.next(), item].longest() + item.or_one() - 1
+    [1, 2, 3].size_of()
+    item.changed_by(c => c - 1)
+    item.changed_by { c => c + 5 }
+    4.twice().half_of()
+    half
+  ]
+}
+type Item { count: int, name: text }
+fn times(item: Item, by: int) -> int { item.count * by }
+fn next(item: Item) -> Item { Item { ..item, count: item.count + 1 } }
+fn size(word: text) -> int { word.len }
+fn or_one(item: Item?) -> int { if let it = item { it.count } else { 1 } }
+fn longest(all: [Item]) -> int { all.len }
+fn size_of<T>(all: [T]) -> int { all.len }
+fn changed_by(item: Item, how: (int) -> int) -> int { how(item.count) }
+fn twice(n: num) -> num { n * 2 }
+fn half_of(n: num) -> int { round(n / 2) }
+fn half(item: Item) -> int? { if item.count > 2 { div(item.count, 2) } else { nil } }
+
+// = ["fetched 2", "nothing"]
+fn main() -> [text]! {
+  let first = Id(2).fetch() else fail
+  let second = Id(0).fetch() else err { return [first, err.message] }
+  return [first, second]
+}
+type Id = new int
+fn fetch(id: Id) -> text! {
+  if id.raw == 0 { fail("nothing") }
+  return "fetched {id.raw}"
+}

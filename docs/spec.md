@@ -514,6 +514,32 @@ let liked = cards.filter(c => c.likes > 0)
 - Inputs can be given by name.
 - A small function can read the names around it but can't set them. It can change state.
 
+### Calls with a dot
+
+`course.percent()` is the same as `percent(course)`, and both are fine:
+
+```
+use html
+
+fn low(courses: [Course]) -> [Course] { courses.filter(c => c.percent() < 75) }
+fn percent(c: Course) -> int { div(c.attended * 100, c.total) }
+
+fn read(page: html.Page) -> [text] {
+  return page.rows("#table").map(row => row.join(" "))   // `html.rows(page, "#table")`
+}
+```
+
+After the dot it finds:
+
+1. a field, or a function that the language has for this type
+2. a function of this file whose first input takes such a value
+3. a `pub fn` of the file where the type is written, such as `rows` beside `Page` in `html`. That needs no `use`
+
+- **Two that fit don't build**, and the message shows both. So a call never changes what it means in silence, also when the
+  language gets a new function. A field that holds no function can't be called, so it doesn't count.
+- The functions of any other file keep their name in front: `money.format(12.5)`.
+- There is nothing else to it: no classes, and no functions inside a type. `drip at` lists what fits after a dot.
+
 ### Functions as values
 
 - **A function that gets another one takes on what that one does.** `items.map(f)` may pause when `f` may. The compiler

@@ -190,6 +190,15 @@ fn f() -> Item { Item { id: 1 } }
 --- right
 type Item { id: int, name: text, count: int = 1 }
 fn f() -> Item { Item { id: 1, name: "Milk" } }
+=== E022 Two functions fit after the dot
+`course.percent()` is `percent(course)`. It finds what the type has itself, a function of this file, and a `pub fn` of the file where
+the type is written. When two of them fit, it doesn't build, so that a call never changes what it means in silence.
+--- wrong
+fn sum(all: [int]) -> int { all.len }
+fn f(all: [int]) -> int { all.sum() }
+--- right
+fn size(all: [int]) -> int { all.len }
+fn f(all: [int]) -> int { all.sum() + all.size() }
 === E023 Not every case is covered
 A `match` has an answer for each case. When a case is added later, the build shows every place that has to think about it.
 A case with an `if`, as in `.Done(n) if n > 9`, or with a value, as in `.Done(0)`, may not fit. So it doesn't count, and `.Done(n)` or `_`

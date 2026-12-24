@@ -35,6 +35,19 @@ fn show(why: text) { }
 fn example(a: bool, b: bool, c: bool, load: Load, items: [int], waiting: bool) {
 HERE
 }
+=== spec.md: use html
+type Course { name: text, attended: int, total: int }
+HERE
+test "a dot is a call" {
+  let sure = Course { name: "A", attended: 9, total: 10 }
+  let risky = Course { name: "B", attended: 1, total: 10 }
+  check([sure, risky].low() == [risky] && low([sure, risky]) == [risky])
+  check(read(html.sample()) == ["#table 1", "#table 2"])
+}
+>>> html plugin
+pub type Page { rows_of: [int] }
+pub fn sample() -> Page { Page { rows_of: [1, 2] } }
+pub fn rows(page: Page, of: text) -> [[text]] { page.rows_of.map(row => [of, "{row}"]) }
 === spec.md: let advice = match standing {
 enum Standing { AtRisk(n: int), Safe(n: int) }
 state warned = 0
